@@ -1,6 +1,6 @@
 //! A canvas of My Space in WebKit: its frames run side by side, each on its own, an element picked
 //! in one is changed in its file without starting it over, a bot's save loads that frame again,
-//! and seen from far the frames are pictures.
+//! what frames share changes in all of them, and seen from far the frames are pictures.
 //!
 //! Run on macOS with `cargo test --features visual-snapshot --test space_canvas -- --nocapture`.
 #[cfg(target_os = "macos")]
@@ -24,7 +24,7 @@ mod native {
         theme,
         views::file_page::{
             FilePage,
-            snapshot::{Board, board, commit_field, on_board, page},
+            snapshot::{Board, board, commit_field, commit_shared, on_board, page},
         },
     };
 
@@ -45,6 +45,29 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
   .observe(document.querySelector("h1"), { attributes: true });
 </script>
 "#;
+
+    /// A frame whose colors and nav come from files beside the canvas. It says each new color.
+    const KIT: &str = r#"<!doctype html>
+<link rel="stylesheet" href="../../design/look.css">
+<script src="../../design/parts.js"></script>
+<app-nav></app-nav>
+<h1>Kit</h1>
+<app-nav></app-nav>
+<script>
+let shown = "";
+setInterval(() => {
+  const now = getComputedStyle(document.querySelector("h1")).color;
+  if (now === shown) return;
+  shown = now;
+  const navs = [...document.querySelectorAll("nav")].map((nav) => nav.textContent).join(" ");
+  setTimeout(() => { throw new Error(`kit ${navs} ${now}`) });
+}, 50);
+</script>
+"#;
+    const LOOK: &str = "@import \"colors.css\";\nh1 { color: var(--accent); --edge: 1px }\n";
+    const COLORS: &str = ":root {\n  --accent: rgb(0, 0, 170);\n}\n";
+    const PARTS: &str = "customElements.define(\"app-nav\", class extends HTMLElement {\n  \
+        connectedCallback() { this.innerHTML = `<nav><a>Home</a></nav>`; }\n});\n";
 
     struct Run {
         cx: VisualTestAppContext,
@@ -77,6 +100,15 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
             }
         }
 
+        /// Runs the page until the file holds `text`.
+        fn until_saved(&mut self, space: &MySpace, path: &str, text: &str) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while space.read(path) != text {
+                assert!(Instant::now() < deadline, "saved: {}", space.read(path));
+                self.until("the save", |_| true);
+            }
+        }
+
         fn on_board(&mut self, script: &str) {
             self.cx.update(|cx| on_board(&self.page, script, cx));
         }
@@ -98,6 +130,10 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
         write("Home/look.css", "body { background: rgb(0, 170, 0) }");
         write("Home/Login.html", LOGIN);
         write("Home/Out.html", &reaching_out(outside.port));
+        write("Home/Kit.html", KIT);
+        write("../design/look.css", LOOK);
+        write("../design/colors.css", COLORS);
+        write("../design/parts.js", PARTS);
         write(
             "Home/Icon.svg",
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#0a0"/></svg>"##,
@@ -145,11 +181,11 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
         run.on_board(
             "{ const wait = setInterval(() => { \
              const drawn = [...document.querySelectorAll('.frame img')].filter((img) => img.naturalWidth > 100); \
-             if (drawn.length < 15) return; \
+             if (drawn.length < 16) return; \
              clearInterval(wait); \
-             webkit.messageHandlers.rushPage.postMessage('problem\\nall 15 pictures'); }, 100) }",
+             webkit.messageHandlers.rushPage.postMessage('problem\\nall 16 pictures'); }, 100) }",
         );
-        run.until("the pictures", |board| told(board, "all 15 pictures"));
+        run.until("the pictures", |board| told(board, "all 16 pictures"));
 
         // Close by they run, each with its screen, the files beside it and nothing else.
         let login = "App.canvas/Home/Login.html";
@@ -175,11 +211,7 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
             .update(|cx| commit_field(&run.page, "Color", "#ff0000", cx));
         let after = run.until("the color", |board| told(board, "now rgb(255, 0, 0)"));
         let written = LOGIN.replace("<h1>", r#"<h1 style="color: #ff0000">"#);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while space.read(login) != written {
-            assert!(Instant::now() < deadline, "saved: {}", space.read(login));
-            run.until("the save", |_| true);
-        }
+        run.until_saved(&space, login, &written);
         assert_eq!(after.error, None);
 
         // A bot's save starts that frame over.
@@ -187,6 +219,30 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
         run.until("the bot's save", |board| {
             told(board, "ran again 1440") && board.started > after.started
         });
+
+        // What frames share is read from beside the canvas, and changes there.
+        run.on_board("board.select({ frames: ['App.canvas/Home/Kit.html'], reveal: true })");
+        run.until("the kit", |board| {
+            told(board, "kit Home Home rgb(0, 0, 170)")
+        });
+        run.cx
+            .update(|cx| commit_shared(&run.page, "--accent", "#aa0000", cx));
+        run.until("the shared color", |board| {
+            told(board, "kit Home Home rgb(170, 0, 0)")
+        });
+        let red = COLORS.replace("rgb(0, 0, 170)", "#aa0000");
+        assert_eq!(space.read("design/colors.css"), red);
+        // An element of a component has a name of its script's; the canvas links two scripts.
+        for script in 1..=2 {
+            run.on_board(&format!(
+                "board.set({{ path: 'App.canvas/Home/Kit.html', node: {script}000001, \
+                 fields: {{ text: 'Start' }} }})"
+            ));
+        }
+        run.until("the component", |board| {
+            told(board, "kit Start Start rgb(170, 0, 0)")
+        });
+        run.until_saved(&space, "design/parts.js", &PARTS.replace("Home", "Start"));
 
         // Whatever a frame tries, nothing leaves it.
         run.on_board("board.select({ frames: ['App.canvas/Home/Out.html'], reveal: true })");

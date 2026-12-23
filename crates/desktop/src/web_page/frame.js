@@ -22,7 +22,15 @@
 
   const round = (n) => Math.round(n * 10) / 10;
   const nodeOf = (el) => Number(el.getAttribute(NODE));
-  const byNode = (node) => document.querySelector(`[${NODE}="${node}"]`);
+  const allOf = (node) => [...document.querySelectorAll(`[${NODE}="${node}"]`)];
+  // A shared script makes one element of its file many times over, all with one name. The one
+  // the board last heard of is meant, or the `nth` when the frame has loaded since.
+  let last = null;
+  const byNode = (node, nth) => {
+    if (nth === undefined && last && last.isConnected && nodeOf(last) === node) return last;
+    const all = allOf(node);
+    return all[nth || 0] || all[0] || null;
+  };
   const isSvg = (el) => el instanceof SVGElement && !(el instanceof SVGSVGElement && !el.ownerSVGElement);
   const isWhole = (el) => el === document.body || el === document.documentElement ||
     (el instanceof SVGSVGElement && el.parentElement === document.body && nodeOf(el) === 0);
@@ -30,6 +38,8 @@
     const r = el.getBoundingClientRect();
     return [r.x, r.y, r.width, r.height];
   };
+  const fileOf = (url) => url.host === location.host ? decodeURIComponent(url.pathname.slice(1)) : null;
+  let styled = Promise.resolve();
   const squash = (text) => text.split("\n").map((line) => line.replace(/[ \t\r\f]+/g, " ").trim())
     .join("\n");
   const keepsLines = (el) => getComputedStyle(el).whiteSpace.startsWith("pre");
@@ -75,7 +85,62 @@
     return !["inline", "contents"].includes(getComputedStyle(el).display) &&
       !getComputedStyle(el).display.startsWith("table-");
   };
+
+  // ---- Names: which shared value a color of the element is, from the declaration that wins ----
+  const weight = (selector) => {
+    const plain = selector.replace(/"[^"]*"|'[^']*'/g, "");
+    const count = (pattern) => (plain.match(pattern) || []).length;
+    return [count(/#[\w-]+/g), count(/\.[\w-]+|\[|:(?!:|not\(|is\(|where\()[\w-]+/g), count(/(^|[\s>+~(,])[a-z][\w-]*/gi)];
+  };
+  const heavier = (a, b) => (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0;
+  const rulesFor = (el, list, found) => {
+    for (const rule of list) {
+      if (rule instanceof CSSStyleRule) {
+        const matching = rule.selectorText.split(/,(?![^(]*\))/).filter((one) => {
+          try { return el.matches(one); } catch { return false; }
+        });
+        for (const one of matching) found.push([weight(one), rule.style]);
+      } else if (rule instanceof CSSImportRule) {
+        if (rule.styleSheet) rulesFor(el, rule.styleSheet.cssRules, found);
+      } else if (rule instanceof CSSMediaRule ? matchMedia(rule.conditionText).matches : rule.cssRules) {
+        rulesFor(el, rule.cssRules, found);
+      }
+    }
+    return found;
+  };
+  const declared = (el, names) => {
+    const said = (style) => names.map((name) => style.getPropertyValue(name)).find(Boolean);
+    const own = said(el.style);
+    if (own) return own;
+    let best = null;
+    const sheets = [...document.styleSheets].filter((sheet) => !sheet.disabled);
+    for (const sheet of sheets) {
+      for (const [heavy, style] of rulesFor(el, sheet.cssRules, [])) {
+        const value = said(style);
+        if (value && (!best || heavier(heavy, best.heavy))) best = { heavy, value };
+      }
+    }
+    return best ? best.value : names.map((name) => el.getAttribute(name)).find(Boolean) || null;
+  };
+  const COLORS = { "background-color": ["background-color", "background"], color: ["color"], fill: ["fill"], stroke: ["stroke"] };
+  const namesOf = (el) => {
+    const found = {};
+    for (const [property, names] of Object.entries(COLORS)) {
+      let at = el, value = declared(el, names);
+      // The color of text comes from what it is in, until something says otherwise.
+      while (property !== "background-color" && !value && (at = at.parentElement)) value = declared(at, names);
+      const name = /^\s*var\(\s*--([\w-]+)\s*(,[^()]*)?\)\s*$/.exec(value || "");
+      if (name) found[property] = name[1];
+    }
+    return found;
+  };
+  // The component a shared script drew the element in.
+  const partOf = (el) => {
+    for (let at = el.parentElement; at; at = at.parentElement) if (at.localName.includes("-")) return at.localName;
+    return null;
+  };
   const about = (el) => {
+    last = el;
     const computed = getComputedStyle(el);
     const style = {};
     for (const name of STYLE) style[name] = computed.getPropertyValue(name);
@@ -85,7 +150,8 @@
     }
     return {
       node: nodeOf(el), chain, tag: el.localName, box: boxOf(el), text: textOf(el), svg: isSvg(el),
-      way: wayOf(el), sizable: sizable(el), style,
+      way: wayOf(el), sizable: sizable(el), style, names: namesOf(el), classes: [...el.classList],
+      nth: allOf(nodeOf(el)).indexOf(el), part: partOf(el),
     };
   };
 
@@ -340,12 +406,45 @@
       const el = hit && hit.closest(`[${NODE}]`);
       return el && !isWhole(el) ? { node: nodeOf(el), box: boxOf(el) } : null;
     },
-    about({ node }) {
-      const el = byNode(node);
+    about({ node, nth }) {
+      const el = byNode(node, nth);
       return el && !isWhole(el) ? about(el) : null;
     },
     boxes({ nodes }) {
       return nodes.map((node) => { const el = byNode(node); return el ? boxOf(el) : null; });
+    },
+    // Loads a stylesheet that changed. The old one stays until the new one is there, so nothing
+    // flashes.
+    restyle({ file, n }) {
+      const again = async () => {
+        const links = [...document.querySelectorAll("link[rel~=stylesheet]")]
+          .filter((link) => fileOf(new URL(link.href, location.href)) === file);
+        await Promise.all(links.map((link) => new Promise((loaded) => {
+          const next = link.cloneNode();
+          const url = new URL(link.href, location.href);
+          url.searchParams.set("again", n);
+          next.href = url.href;
+          next.onload = next.onerror = () => { link.remove(); loaded(); };
+          link.after(next);
+        })));
+      };
+      return styled = styled.then(again, again);
+    },
+    // Gives the element another of the design's text styles, or none, and takes out what it says
+    // of its own that the style says.
+    wear({ node, style: name, among, clear }) {
+      const el = byNode(node);
+      if (!el || isWhole(el)) return null;
+      const drop = among.filter((one) => one !== name && el.classList.contains(one));
+      el.classList.remove(...drop);
+      if (name) el.classList.add(name);
+      if (!el.classList.length) el.removeAttribute("class");
+      note(el, "style");
+      changes.find((one) => one.node === nodeOf(el)).classes = { add: name, drop };
+      for (const property of clear) {
+        if (el.style.getPropertyValue(property)) style(el, property, null);
+      }
+      return { changes: done(), refused: [], info: about(el) };
     },
     // Sets named fields: a style, or the element's place, size or text.
     set({ node, fields }) {
@@ -428,7 +527,8 @@
     } catch (error) {
       console.error(error);
     }
-    port.postMessage({ id, reply });
+    if (reply instanceof Promise) reply.then(() => port.postMessage({ id, reply: true }));
+    else port.postMessage({ id, reply });
   };
 
   addEventListener("input", () => measure(), true);
@@ -462,7 +562,8 @@
     const url = new URL(link.href, location.href);
     if (url.host === location.host && url.pathname === location.pathname && url.hash) return;
     event.preventDefault();
-    say("link", url.host === location.host ? { file: decodeURIComponent(url.pathname.slice(1)) } : { url: url.href });
+    const file = fileOf(url);
+    say("link", file === null ? { url: url.href } : { file });
   });
   // The board needs the frame's elements, not its pictures.
   const ready = () => say("ready");

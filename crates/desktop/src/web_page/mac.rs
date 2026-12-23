@@ -117,8 +117,11 @@ pub struct Ivars {
     files: RefCell<PageFiles>,
     /// What the app does for a page of My Space.
     host: Option<PageHost>,
-    /// The files the page asked for since it started, also those that were not there.
-    asked_for: RefCell<HashSet<String>>,
+    /// The files the page, or each frame of a board, asked for since it started, by its host.
+    /// Those that were not there count too.
+    asked_for: RefCell<HashMap<String, HashSet<String>>>,
+    /// Files the frames of a board get from the app, not from the Space.
+    made: RefCell<HashMap<String, Rc<[u8]>>>,
     documents: RefCell<HashMap<String, Document>>,
     /// The address the page is at.
     address: String,
@@ -378,6 +381,10 @@ impl RushPageBridge {
         });
         let policy = match document {
             Some((Some((text, kind)), policy)) => {
+                // A frame starts over.
+                if ivars.host.is_none() {
+                    ivars.asked_for.borrow_mut().remove(&host);
+                }
                 self.answer(key(task), Some((&text, kind)), policy);
                 return;
             }
@@ -391,9 +398,17 @@ impl RushPageBridge {
             return;
         };
         let (files, asked) = (ivars.files.borrow().clone(), key(task));
+        let from = host;
         let host = ivars.host.clone().filter(|_| path == DATA);
         if host.is_none() {
-            ivars.asked_for.borrow_mut().insert(path.clone());
+            let mut asked_for = ivars.asked_for.borrow_mut();
+            asked_for.entry(from).or_default().insert(path.clone());
+        }
+        let made = ivars.made.borrow().get(&path).cloned();
+        if let Some(made) = made {
+            let kind = "text/javascript; charset=utf-8";
+            self.answer(asked, Some((&made, kind)), policy);
+            return;
         }
         let bridge = MainThreadBound::new(self.retain(), mtm);
         std::thread::spawn(move || {
@@ -561,8 +576,8 @@ impl WebPage {
         }
     }
 
-    /// A canvas board, which runs the frames [`WebPage::serve`] gives it. `files` are those
-    /// beside the frames.
+    /// A canvas board, which runs the frames [`WebPage::serve`] gives it. `files` are those they
+    /// may load.
     pub fn board(
         files: PageFiles,
         rules: &WKContentRuleList,
@@ -623,6 +638,7 @@ impl WebPage {
             files: RefCell::new(files),
             host,
             asked_for: RefCell::default(),
+            made: RefCell::default(),
             address: format!("{SCHEME}://{place}/{}", encoded(&document.name)),
             documents: RefCell::new(HashMap::from([(place.clone(), document)])),
             scrolled: Cell::new((0., 0.)),
@@ -710,9 +726,27 @@ impl WebPage {
 
     /// Loads the page again when it asked for `file`, which has changed.
     pub fn file_changed(&self, file: &str) {
-        if self.bridge.ivars().asked_for.borrow().contains(file) {
+        if self.asked_for(&self.place, file) {
             self.tell("rush-again", "");
         }
+    }
+
+    /// Whether what runs at `host` asked for `file` since it started.
+    pub fn asked_for(&self, host: &str, file: &str) -> bool {
+        let asked_for = self.bridge.ivars().asked_for.borrow();
+        asked_for
+            .get(host)
+            .is_some_and(|files| files.contains(file))
+    }
+
+    /// Gives the frames of a board a script at `path` other than the one of the Space, or that
+    /// one again.
+    pub fn serve_file(&self, path: &str, script: Option<&[u8]>) {
+        let mut made = self.bridge.ivars().made.borrow_mut();
+        match script {
+            Some(script) => made.insert(path.to_owned(), script.into()),
+            None => made.remove(path),
+        };
     }
 
     fn load(&self) {

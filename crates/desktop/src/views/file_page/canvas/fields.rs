@@ -1,6 +1,7 @@
 //! Properties of what is picked on the running board: a frame's place and size, several frames'
 //! arrangement, or an element's fields. A field shows only where it means something.
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, Hsla,
@@ -8,10 +9,11 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
-    color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect},
+    Disableable as _,
+    color_picker::{ColorPickerEvent, ColorPickerState},
     h_flex,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -19,13 +21,14 @@ use gpui_kit_assets::IconName;
 use serde_json::json;
 
 use super::FilePage;
+use super::styles::{NamedColor, Reach, SharedFields, color_control, named_colors};
 use crate::models::canvas::board::{Arrange, Field, Put};
 use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, index};
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control,
-    secondary_button, section_heading, segmented_control,
+    CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, color_text, field_control,
+    growing_field, secondary_button, section_heading, segmented_control, select_button,
 };
 
 const LABEL_WIDTH: f32 = 60.0;
@@ -52,6 +55,10 @@ pub(in super::super) struct Fields {
     target: Option<Target>,
     /// What each control was last given, so what the user wrote since is known.
     shown: HashMap<Field, String>,
+    /// Whether changes go to the picked element or to all that share its class.
+    pub(super) reach: Reach,
+    /// What the frames share, shown while nothing is picked.
+    pub(super) shared: SharedFields,
     pub(super) error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -117,21 +124,16 @@ impl Fields {
             controls,
             target: None,
             shown: HashMap::new(),
+            reach: Reach::default(),
+            shared: SharedFields::default(),
             error: None,
             _subscriptions: subscriptions,
         }
     }
 }
 
-fn color_text(color: Hsla) -> String {
-    let text = crate::web_page::css(color);
-    text.strip_suffix("ff")
-        .filter(|short| short.len() == 7)
-        .map_or(text.clone(), str::to_owned)
-}
-
 /// The color control cuts what it shows down to whole steps, so each part is kept a little above.
-fn parsed_color(text: &str) -> Option<Hsla> {
+pub(super) fn parsed_color(text: &str) -> Option<Hsla> {
     let color = gpui::Rgba::try_from(text).ok()?;
     let [r, g, b, a] =
         [color.r, color.g, color.b, color.a].map(|part| (part + 0.25 / 255.).min(1.));
@@ -209,12 +211,20 @@ impl FilePage {
                     .map(|(_, info)| info.clone());
                 // Without the element there is nothing to write it on.
                 let Some(info) = info else { return };
-                field.read(&written, &info).map(|fields| {
-                    self.live.tell(
-                        "set",
-                        &json!({ "path": target.path, "node": node, "fields": fields }),
-                    );
-                })
+                let reach = self.fields.reach.clone();
+                match (field.read(&written, &info), reach) {
+                    (Ok(fields), Reach::Class(class)) if !field.is_own() => {
+                        self.change_class(&target.path, node, &class, &declarations(&fields), cx)
+                    }
+                    (Ok(fields), _) => {
+                        self.live.tell(
+                            "set",
+                            &json!({ "path": target.path, "node": node, "fields": fields }),
+                        );
+                        Ok(())
+                    }
+                    (Err(error), _) => Err(error),
+                }
             }
             None => self.set_frame_field(&target.path, field, &written, cx),
         };
@@ -309,6 +319,7 @@ impl FilePage {
         if other {
             self.fields.target = target;
             self.fields.shown.clear();
+            self.fields.reach = Reach::This;
             self.fields.error = None;
         }
         for (field, control) in &self.fields.controls {
@@ -355,36 +366,43 @@ impl FilePage {
         let picked = self.canvas.picked_frames();
         let (target, values) = self.field_values(&picked);
         self.fill_fields(target, &values, window, cx);
-        let muted = |text: String| {
-            div()
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_muted)
-                .child(text)
-        };
-        let name = self.canvas.selection_label();
-        let mut panel = v_flex()
+        let panel = v_flex()
             .id("canvas-fields")
             .size_full()
             .overflow_y_scrollbar()
             .p_3()
-            .gap_4()
-            .child(
-                section_heading(div())
-                    .text_color(rush.text)
-                    .truncate()
-                    .child(name.unwrap_or_else(|| "Properties".to_owned())),
-            );
+            .gap_4();
+        let wrong = |error: &String| {
+            div()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.danger)
+                .child(error.clone())
+        };
         if picked.is_empty() {
+            let shared = self.render_shared_styles(&rush, window, cx);
             return panel
-                .child(muted("Click a frame, then an element in it.".to_owned()))
+                .children(shared)
+                .children(self.fields.error.as_ref().map(wrong))
                 .into_any_element();
         }
+        let name = self.canvas.selection_label().unwrap_or_default();
+        let mut panel = panel.child(
+            section_heading(div())
+                .text_color(rush.text)
+                .truncate()
+                .child(name),
+        );
         let versions = &self.canvas_editor.versions_of_frame;
         if let [frame] = picked.as_slice()
             && versions.earlier_text(&frame.frame.path).is_some()
         {
             return panel
-                .child(muted("Restore this version to change it.".to_owned()))
+                .child(
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child("Restore this version to change it."),
+                )
                 .into_any_element();
         }
         let colors = self
@@ -396,23 +414,43 @@ impl FilePage {
                 _ => Vec::new(),
             })
             .unwrap_or_default();
+        let mut values = values;
+        let mut offers = Offers {
+            colors,
+            ..Offers::default()
+        };
+        if let Some((path, info)) = self.live.element() {
+            let (path, info) = (path.to_owned(), info.clone());
+            let classes = self.shared_classes(&path, &info);
+            if let Some(frame) = self.canvas_frame(&path) {
+                offers.named = named_colors(&self.tokens_of(frame));
+            }
+            for field in Field::ALL {
+                let name = field.name(&info).map(str::to_owned);
+                offers.chosen.extend(name.map(|name| (field, name)));
+            }
+            panel = panel.children(self.render_reach(&info, &classes, &rush, cx));
+            if self.fields.reach == Reach::This {
+                let styles = self.text_styles_of(&path);
+                offers.text_style = self.render_text_styles(&info, &styles, &rush, cx);
+            } else {
+                values.retain(|field, _| !field.is_own());
+            }
+        }
         for rows in GROUPS {
-            let rows: Vec<_> = rows
+            let is_text = rows[0] == [Field::Text];
+            let mut rows: Vec<_> = rows
                 .iter()
-                .filter_map(|row| self.render_row(row, &values, &colors, &rush, cx))
+                .filter_map(|row| self.render_row(row, &values, &offers, &rush, window, cx))
                 .collect();
+            if is_text && let Some(style) = offers.text_style.take() {
+                rows.insert(rows.len().min(1), style);
+            }
             if !rows.is_empty() {
                 panel = panel.child(v_flex().gap_2().children(rows));
             }
         }
-        if let Some(error) = &self.fields.error {
-            panel = panel.child(
-                div()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.danger)
-                    .child(error.clone()),
-            );
-        }
+        panel = panel.children(self.fields.error.as_ref().map(wrong));
         if picked.len() > 1 {
             panel = panel.child(self.render_arrange(picked.len() > 2, cx));
         }
@@ -434,8 +472,9 @@ impl FilePage {
         &self,
         row: &[Field],
         values: &HashMap<Field, String>,
-        colors: &[Hsla],
+        offers: &Offers,
         rush: &RushTheme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let fields: Vec<_> = row
@@ -461,39 +500,31 @@ impl FilePage {
                     *field,
                     control,
                     &values[field],
-                    colors,
+                    offers,
                     rush,
+                    window,
                     cx,
                 ))
             })
             .collect();
+        let controls = h_flex().gap_2().children(
+            controls
+                .into_iter()
+                .map(|control| div().flex_1().min_w_0().child(control)),
+        );
         Some(
-            h_flex()
-                .items_start()
-                .gap_2()
+            div()
                 // Leaves what was written unsaid.
                 .on_action(cx.listener(|this, _: &Escape, window, cx| {
                     this.fields.shown.clear();
                     this.focus_board(window, cx);
                     cx.notify();
                 }))
-                .child(
-                    h_flex()
-                        .w(px(LABEL_WIDTH))
-                        .h(CONTROL_HEIGHT)
-                        .flex_shrink_0()
-                        .items_center()
-                        .type_size(TYPE_SECONDARY)
-                        .text_color(rush.text_muted)
-                        .child(label),
-                )
-                .child(
-                    h_flex().flex_1().min_w_0().gap_2().children(
-                        controls
-                            .into_iter()
-                            .map(|control| div().flex_1().min_w_0().child(control)),
-                    ),
-                )
+                .child(panel_row(
+                    label.to_owned(),
+                    controls.into_any_element(),
+                    rush,
+                ))
                 .into_any_element(),
         )
     }
@@ -562,12 +593,51 @@ impl FilePage {
     }
 }
 
+/// A row of the panel: what it is about, then its control.
+pub(super) fn panel_row(label: String, control: AnyElement, rush: &RushTheme) -> AnyElement {
+    h_flex()
+        .items_start()
+        .gap_2()
+        .child(
+            h_flex()
+                .w(px(LABEL_WIDTH))
+                .h(CONTROL_HEIGHT)
+                .flex_shrink_0()
+                .items_center()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(div().min_w_0().truncate().child(label)),
+        )
+        .child(div().flex_1().min_w_0().child(control))
+        .into_any_element()
+}
+
+/// What there is to choose from beside a field.
+#[derive(Default)]
+struct Offers {
+    /// The colors the frame is made of.
+    colors: Vec<Hsla>,
+    /// The colors the frames share, and which of them each field is.
+    named: Vec<NamedColor>,
+    chosen: HashMap<Field, String>,
+    text_style: Option<AnyElement>,
+}
+
+/// The CSS a frame would be asked for, as declarations.
+fn declarations(fields: &serde_json::Value) -> Vec<(String, Option<String>)> {
+    let fields = fields.as_object().into_iter().flatten();
+    fields
+        .map(|(name, value)| (name.clone(), value.as_str().map(str::to_owned)))
+        .collect()
+}
+
 fn render_control(
     field: Field,
     control: &Control,
     value: &str,
-    colors: &[Hsla],
+    offers: &Offers,
     rush: &RushTheme,
+    window: &Window,
     cx: &mut Context<FilePage>,
 ) -> AnyElement {
     match control {
@@ -592,15 +662,31 @@ fn render_control(
                 input.into_any_element()
             }
         }
-        Control::Lines(state) => Textarea::new(state)
+        Control::Lines(state) => growing_field(Textarea::new(state))
             .aria_label(field.label())
             .into_any_element(),
-        Control::Color(state) => ColorSelect::new(state)
-            .small()
-            .featured_colors(colors.to_vec())
-            .placeholder("None")
-            .accessibility_label(field.label())
-            .into_any_element(),
+        Control::Color(state) => {
+            let page = cx.entity().downgrade();
+            let pick = Rc::new(move |value: String, cx: &mut App| {
+                let _ = page.update(cx, |this, cx| {
+                    // Also the color it shows already, as a color of its own.
+                    this.fields.shown.remove(&field);
+                    this.commit_field(field, value, cx);
+                });
+            });
+            color_control(
+                format!("canvas-color-{}", field.label()),
+                field.label(),
+                state,
+                &offers.colors,
+                &offers.named,
+                offers.chosen.get(&field).map(String::as_str),
+                rush,
+                pick,
+                window,
+                cx,
+            )
+        }
         Control::Choice => {
             let options: Vec<_> = field
                 .choices()
@@ -608,10 +694,29 @@ fn render_control(
                 .map(|(value, name)| (*value, *name))
                 .collect();
             let page = cx.entity().downgrade();
-            let selected = options
-                .iter()
-                .find(|(known, _)| *known == value)
-                .map_or("", |(known, _)| *known);
+            let chosen = options.iter().find(|(known, _)| *known == value);
+            // More of them than the panel has room for side by side.
+            if options.len() > 3 {
+                let name = chosen.map_or("", |(_, name)| *name);
+                let value = value.to_owned();
+                return select_button(format!("canvas-field-{}", field.label()), name, rush)
+                    .w_full()
+                    .accessibility_label(field.label())
+                    .dropdown_menu(move |menu, _, _| {
+                        let menu = menu.min_w(px(160.0));
+                        options.iter().fold(menu, |menu, (choice, name)| {
+                            let (page, choice) = (page.clone(), *choice);
+                            let item = PopupMenuItem::new(*name).checked(choice == value);
+                            menu.item(item.on_click(move |_, _, cx| {
+                                let _ = page.update(cx, |this, cx| {
+                                    this.commit_field(field, choice.to_owned(), cx);
+                                });
+                            }))
+                        })
+                    })
+                    .into_any_element();
+            }
+            let selected = chosen.map_or("", |(known, _)| *known);
             segmented_control(
                 format!("canvas-field-{}", field.label()),
                 &options,
@@ -664,6 +769,9 @@ mod tests {
             way: None,
             sizable: false,
             style: std::collections::BTreeMap::new(),
+            names: std::collections::BTreeMap::new(),
+            classes: Vec::new(),
+            part: None,
         };
         assert_eq!(Field::Fill.value(&row).as_deref(), Some(""));
     }

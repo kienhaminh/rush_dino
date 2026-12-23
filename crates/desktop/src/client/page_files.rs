@@ -1,5 +1,5 @@
-//! What a running page may load: the files of My Space it is made of or reads. A frame of a canvas
-//! has only those beside it.
+//! What a running page or a frame of a canvas may load: the files of My Space it is made of or
+//! reads.
 use super::{ApiClient, ApiError, local_disk};
 use std::path::PathBuf;
 
@@ -69,9 +69,9 @@ fn content_type(path: &str) -> Option<&'static str> {
 }
 
 impl ApiClient {
-    /// What a frame of the canvas at `path` may load.
-    pub fn canvas_files(&self, id: &str, path: &str) -> Result<PageFiles, ApiError> {
-        Ok(PageFiles::new(self.local_space_root(id)?, path))
+    /// What the frames of a canvas may load: all of its Space, where the styles they share lie.
+    pub fn canvas_files(&self, id: &str) -> Result<PageFiles, ApiError> {
+        Ok(PageFiles::new(self.local_space_root(id)?, ""))
     }
 }
 

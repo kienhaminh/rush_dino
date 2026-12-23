@@ -190,13 +190,17 @@ impl AppState {
                 if open.space_id != canonical {
                     return;
                 }
-                if open.path == target_path {
-                    cx.defer(move |cx| crate::views::file_page::reload_open_page(page, cx));
-                } else {
-                    cx.defer(move |cx| {
+                let own = open.path == target_path;
+                // A canvas also holds files its frames load.
+                let other = open.path != path;
+                cx.defer(move |cx| {
+                    if own {
+                        crate::views::file_page::reload_open_page(page.clone(), cx);
+                    }
+                    if other {
                         crate::views::file_page::other_file_changed(page, &path, cx);
-                    });
-                }
+                    }
+                });
             }
         }
     }

@@ -240,6 +240,12 @@ pub mod snapshot {
         view.update(cx, |view, cx| view.commit_named(label, written, cx));
     }
 
+    /// Changes what the frames share: a value by its name (`--accent`), or a part of a class
+    /// (`.title font-size`).
+    pub fn commit_shared(view: &Entity<FilePage>, name: &str, written: &str, cx: &mut App) {
+        view.update(cx, |view, cx| view.commit_shared_named(name, written, cx));
+    }
+
     pub fn song_state(view: &Entity<FilePage>, cx: &App) -> (String, Option<Song>) {
         view.read(cx).song.fixture_state()
     }
@@ -298,10 +304,16 @@ pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
 
 /// Tells the open page that another file of its Space changed.
 pub(crate) fn other_file_changed(page: gpui::WeakEntity<FilePage>, path: &str, cx: &mut App) {
-    #[cfg(target_os = "macos")]
-    let _ = page.update(cx, |this, cx| this.page_file_changed(path, cx));
-    #[cfg(not(target_os = "macos"))]
-    let _ = (page, path, cx);
+    let _ = page.update(cx, |this, cx| {
+        let canvas = this.kind == FileKind::Canvas;
+        if canvas {
+            this.canvas_file_changed(path, cx);
+        }
+        #[cfg(target_os = "macos")]
+        if !canvas {
+            this.page_file_changed(path, cx);
+        }
+    });
 }
 
 pub(crate) fn rename_open_page(

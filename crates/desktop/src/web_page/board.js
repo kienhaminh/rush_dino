@@ -73,7 +73,7 @@
       zoomBy(data, x, y);
     } else if (data.said === "link") {
       if (data.url) return say("link", { url: data.url });
-      const to = [...frames.values()].find((one) => one.file === data.file);
+      const to = frames.get(data.file);
       if (to) { choose([to.path]); show([to]); } else say("open", { path: data.file });
     }
   };
@@ -151,7 +151,8 @@
   const again = async (frame) => {
     if (!element || element.path !== frame.path) return draw();
     const was = element, node = element.want ?? element.info?.node;
-    const info = node === undefined ? null : await ask(frame, "about", { node });
+    const nth = element.info?.nth ?? 0;
+    const info = node === undefined ? null : await ask(frame, "about", { node, nth });
     if (element === was) hold(frame, info);
   };
 
@@ -182,16 +183,16 @@
     const wanted = [];
     for (const f of frames.values()) {
       const seen = near.includes(f);
-      const undrawn = f.pictured === f.rev && !f.picture;
+      const undrawn = f.pictured === f.look && !f.picture;
       const still = far && !undrawn && !(element && element.path === f.path);
       f.runs = seen && !still;
-      if (seen && still && !f.note && f.rev && f.pictured !== f.rev) wanted.push(f);
+      if (seen && still && !f.note && f.rev && f.pictured !== f.look) wanted.push(f);
       for (const el of [f.el, f.next]) {
         if (el) el.style.display = f.runs || (seen && still && !f.picture) ? "" : "none";
       }
       if (f.picture) f.picture.style.display = seen && still ? "" : "none";
     }
-    const list = wanted.map((f) => `${f.path} ${f.rev}`).join("\n");
+    const list = wanted.map((f) => `${f.path} ${f.look}`).join("\n");
     if (list && list !== asked) say("pictures", { paths: wanted.map((f) => f.path) });
     asked = list;
     load();
@@ -713,7 +714,7 @@
         const moving = drag && drag.moving && drag.moving.includes(f);
         if (!moving) Object.assign(f, { x: next.x, y: next.y, w: next.w, h: next.h });
         f.name = next.name;
-        f.file = next.file;
+        f.look = next.look;
         f.html = next.html;
         f.url = next.url;
         if (f.rev !== next.rev) { f.rev = next.rev; f.stale = next.rev > 0; }
@@ -754,10 +755,20 @@
       const next = by > 0 ? STEPS.find((z) => z > view.z + 0.001) : STEPS.findLast((z) => z < view.z - 0.001);
       zoomTo(next ?? (by > 0 ? Math.min(FARTHEST, view.z * 2) : view.z / 2));
     },
-    // Sets fields of the picked element, from the inspector.
-    async set({ path, node, fields }) {
+    // A stylesheet these frames link has changed. One that is loading may have the old one still.
+    async restyle({ paths, file, n }) {
+      const styled = paths.map((path) => frames.get(path)).filter(Boolean);
+      await Promise.all(styled.map((frame) => {
+        if (frame.nextPort) frame.nextPort.postMessage({ ask: "restyle", args: { file, n } });
+        return ask(frame, "restyle", { file, n });
+      }));
+      const frame = element && styled.includes(frames.get(element.path)) && frames.get(element.path);
+      if (frame && !drag && !writing) again(frame); else draw();
+    },
+    // Sets fields of the picked element, from the inspector, or its text style.
+    async set({ path, node, fields, wear }) {
       const frame = frames.get(path);
-      const made = await ask(frame, "set", { node, fields });
+      const made = await (wear ? ask(frame, "wear", { node, ...wear }) : ask(frame, "set", { node, fields }));
       if (!made) return;
       edited(frame, made);
       if (made.refused.length) say("refused", { fields: made.refused });
@@ -777,26 +788,26 @@
       if (boxes) say("boxes", { path, boxes: nodes.map((node, i) => [node, boxes[i]]) });
     },
     // Without an address the frame has no picture, and goes on running.
-    picture({ path, rev, url }) {
+    picture({ path, look, url }) {
       const f = frames.get(path);
-      if (!f || f.rev !== rev) return;
+      if (!f || f.look !== look) return;
       if (!url) {
         if (f.picture) f.picture.remove();
         f.picture = null;
-        f.pictured = rev;
+        f.pictured = look;
         return cull();
       }
       const img = new Image();
       // Not once decoded: a window nobody sees never says so.
       img.onload = () => {
-        if (f.rev !== rev || frames.get(path) !== f) return;
+        if (f.look !== look || frames.get(path) !== f) return;
         if (f.picture) f.picture.remove();
         f.picture = img;
-        f.pictured = rev;
+        f.pictured = look;
         f.box.append(img);
         cull();
       };
-      img.onerror = () => board.picture({ path, rev });
+      img.onerror = () => board.picture({ path, look });
       img.src = url;
     },
     focus() { glass.focus({ preventScroll: true }); },

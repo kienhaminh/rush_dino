@@ -24,7 +24,8 @@ fn a_frames_size_comes_from_svg_attributes_its_viewbox_html_meta_or_the_default(
         parse_frame("<svg", FrameKind::Svg),
         ParsedFrame {
             size: DEFAULT_FRAME_SIZE,
-            layers: vec![]
+            layers: vec![],
+            links: vec![]
         }
     );
 }

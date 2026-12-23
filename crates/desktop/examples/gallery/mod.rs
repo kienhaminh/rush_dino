@@ -7,6 +7,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{
     Disableable,
     checkbox::Checkbox,
+    color_picker::ColorPickerState,
     h_flex,
     input::{Input, InputState, TextareaState},
     slider::SliderState,
@@ -33,6 +34,7 @@ pub struct Gallery {
     fields: [Entity<InputState>; 4],
     notes: Entity<TextareaState>,
     amounts: [Entity<SliderState>; 2],
+    color: Entity<ColorPickerState>,
     period: usize,
     region: &'static str,
     checked: bool,
@@ -80,6 +82,9 @@ impl Gallery {
                         .step(1.0)
                         .default_value(amount)
                 })
+            }),
+            color: cx.new(|cx| {
+                ColorPickerState::new(window, cx).default_value(RushTheme::light().accent)
             }),
             period: 1,
             region: "This computer",
@@ -200,7 +205,7 @@ impl Gallery {
             )
     }
 
-    fn selection(&self, r: &RushTheme, cx: &mut Context<Self>) -> Div {
+    fn selection(&self, r: &RushTheme, window: &Window, cx: &mut Context<Self>) -> Div {
         let model = cx.entity();
         let owner = cx.entity();
         let region = self.region;
@@ -241,6 +246,23 @@ impl Gallery {
                     menu
                 }),
             )))
+            .child(
+                row("Color", r)
+                    .child(div().w(px(220.)).child(t::color_select(
+                        &self.color,
+                        Vec::new(),
+                        "Fill",
+                        r,
+                        window,
+                        cx,
+                    )))
+                    .child(div().w(px(220.)).child(t::select_button_led(
+                        "named-color",
+                        Some(t::swatch(r.accent, r).into_any_element()),
+                        "accent",
+                        r,
+                    ))),
+            )
             .child(
                 row("Checkbox", r)
                     .child(
@@ -786,13 +808,13 @@ impl Gallery {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let r = *cx.rush_theme();
         let model = cx.entity();
         let content = match self.page {
             0 => self.buttons(&r, cx),
             1 => self.fields(&r),
-            2 => self.selection(&r, cx),
+            2 => self.selection(&r, window, cx),
             3 => self.feedback(&r, cx),
             4 => self.foundations(&r),
             5 => self.details(&r, cx),

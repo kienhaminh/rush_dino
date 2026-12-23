@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::markup::{self, TextEdit};
+use super::markup::{self, ClassEdit, TextEdit};
 use super::{FrameKind, FrameSize, PlacedFrame, index::Place};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -114,6 +114,9 @@ pub struct Change {
     pub attrs: BTreeMap<String, Option<String>>,
     #[serde(default)]
     pub text: Option<TextEdit>,
+    /// Another text style, in the place of the one it has.
+    #[serde(default)]
+    pub classes: Option<ClassEdit>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -124,6 +127,38 @@ pub struct Order {
 }
 
 impl Edit {
+    /// The elements it is about.
+    pub fn nodes(&self) -> impl Iterator<Item = usize> {
+        let changed = self.changes.iter().map(|change| change.node);
+        let order = self.order.iter();
+        changed.chain(order.flat_map(|order| [order.node, order.beside]))
+    }
+
+    /// The same edit to elements of other names.
+    pub fn renamed(&self, name: impl Fn(usize) -> usize) -> Self {
+        let mut edit = self.clone();
+        for change in &mut edit.changes {
+            change.node = name(change.node);
+        }
+        if let Some(order) = &mut edit.order {
+            order.node = name(order.node);
+            order.beside = name(order.beside);
+        }
+        edit
+    }
+
+    /// Whether it writes only text, which is compared with what was there.
+    pub fn is_only_words(&self) -> bool {
+        self.order.is_none()
+            && self.changes.iter().all(|change| {
+                let compared = change.text.as_ref().is_some_and(|text| text.was.is_some());
+                compared
+                    && change.style.is_empty()
+                    && change.attrs.is_empty()
+                    && change.classes.is_none()
+            })
+    }
+
     /// The frame's text with these changes in it, and the new name of an element that changed
     /// its place.
     pub fn apply(&self, source: &str, kind: FrameKind) -> Result<(String, Option<usize>), String> {
@@ -135,6 +170,9 @@ impl Edit {
             }
             for (name, value) in &change.attrs {
                 text = markup::set_attribute(&text, kind, change.node, name, value.as_deref())?;
+            }
+            if let Some(classes) = &change.classes {
+                text = markup::set_classes(&text, kind, change.node, classes)?;
             }
         }
         // New lines in a text rename the elements after it, so texts go last, the last one first.
@@ -189,6 +227,14 @@ pub struct Info {
     pub sizable: bool,
     #[serde(default)]
     pub style: BTreeMap<String, String>,
+    /// The shared values its colors are, by property.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
+    #[serde(default)]
+    pub classes: Vec<String>,
+    /// The component it was drawn in, by its tag.
+    #[serde(default)]
+    pub part: Option<String>,
 }
 
 // ---- Fields ----------------------------------------------------------------------------------
@@ -257,6 +303,26 @@ impl Field {
 
     pub fn is_color(self) -> bool {
         matches!(self, Self::Fill | Self::Stroke | Self::Color)
+    }
+
+    /// Whether the field is of this one element, never of all that share its class.
+    pub fn is_own(self) -> bool {
+        matches!(
+            self,
+            Self::X | Self::Y | Self::Width | Self::Height | Self::Text
+        )
+    }
+
+    /// The shared value the field's color is.
+    pub fn name(self, info: &Info) -> Option<&str> {
+        let property = match self {
+            Self::Fill if info.svg => "fill",
+            Self::Fill => "background-color",
+            Self::Stroke => "stroke",
+            Self::Color => "color",
+            _ => return None,
+        };
+        info.names.get(property).map(String::as_str)
     }
 
     /// The values the field is chosen from, with their names, when it is not written.
@@ -385,7 +451,14 @@ impl Field {
                 let size = lengths(written, 1).ok_or_else(|| wrong("a size"))?;
                 json!({ "font-size": size })
             }
-            Self::Weight => json!({ "font-weight": written }),
+            Self::Weight => {
+                let known = matches!(written, "normal" | "bold" | "bolder" | "lighter");
+                let named = number(written).is_some_and(|n| (1.0..=1000.0).contains(&n));
+                if !known && !named {
+                    return Err(wrong("a number from 1 to 1000"));
+                }
+                json!({ "font-weight": written })
+            }
             Self::Text => json!({ "text": written }),
         };
         Ok(fields)
@@ -693,6 +766,9 @@ mod tests {
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .collect(),
+            names: BTreeMap::new(),
+            classes: Vec::new(),
+            part: None,
         }
     }
 

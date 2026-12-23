@@ -615,6 +615,57 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
+// Failure case: the crate's color field is 4px shorter than the other fields of a form, and its
+// text area 4px taller.
+#[cfg(feature = "visual-snapshot")]
+#[gpui::test]
+fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, InteractiveElement as _, ParentElement as _};
+    use gpui_component::{
+        color_picker::ColorPickerState,
+        input::{Textarea, TextareaState},
+    };
+    struct Form(gpui::Entity<ColorPickerState>, gpui::Entity<TextareaState>);
+    impl gpui::Render for Form {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let rush = RushTheme::light();
+            let select = super::color_select(&self.0, Vec::new(), "Fill", &rush, window, cx);
+            let text = super::growing_field(Textarea::new(&self.1));
+            gpui::div()
+                .child(select.debug_selector(|| "color".to_owned()))
+                .child(gpui::div().child(text).debug_selector(|| "text".to_owned()))
+        }
+    }
+    cx.update(gpui_component::init);
+    let (form, cx) = cx.add_window_view(|window, cx| {
+        Form(
+            cx.new(|cx| ColorPickerState::new(window, cx)),
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8)),
+        )
+    });
+    cx.run_until_parked();
+    let text = cx.debug_bounds("text").unwrap();
+    assert_eq!(text.size.height, CONTROL_HEIGHT);
+    let color = cx.debug_bounds("color").unwrap();
+    assert_eq!(color.size.height, CONTROL_HEIGHT);
+    // What lies over the face opens the palette.
+    cx.simulate_click(color.center(), gpui::Modifiers::default());
+    form.read_with(cx, |form, cx| assert!(form.0.read(cx).is_open()));
+}
+
+// Failure case: the palette writes #16a34a into the file while the field reads #16A349.
+#[test]
+fn a_color_reads_as_the_file_holds_it() {
+    for text in ["#16a34a", "#4f46e5", "#f9fafb", "#00000080"] {
+        let color = gpui::Rgba::try_from(text).unwrap().into();
+        assert_eq!(super::color_text(color), text);
+    }
+}
+
 #[test]
 fn a_row_body_starts_where_the_row_name_does() {
     // A leading logo is ICON_TILE wide and list rows keep a 12px gap after it.

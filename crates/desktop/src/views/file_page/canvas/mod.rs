@@ -14,6 +14,8 @@ mod live;
 mod live_tests;
 #[cfg(target_os = "macos")]
 mod running;
+mod shared;
+mod styles;
 mod vector_paint;
 mod versions;
 
