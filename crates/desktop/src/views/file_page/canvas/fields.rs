@@ -130,8 +130,12 @@ fn color_text(color: Hsla) -> String {
         .map_or(text.clone(), str::to_owned)
 }
 
+/// The color control cuts what it shows down to whole steps, so each part is kept a little above.
 fn parsed_color(text: &str) -> Option<Hsla> {
-    gpui::Rgba::try_from(text).ok().map(Hsla::from)
+    let color = gpui::Rgba::try_from(text).ok()?;
+    let [r, g, b, a] =
+        [color.r, color.g, color.b, color.a].map(|part| (part + 0.25 / 255.).min(1.));
+    Some(gpui::Rgba { r, g, b, a }.into())
 }
 
 /// The colors a frame is made of, the most used first.
@@ -625,6 +629,8 @@ fn render_control(
 
 #[cfg(test)]
 mod tests {
+    use gpui_component::Colorize as _;
+
     use super::*;
     use crate::models::canvas::board::Info;
 
@@ -637,8 +643,15 @@ mod tests {
 
     #[test]
     fn a_color_keeps_its_digits_from_the_field_to_the_file() {
-        for text in ["#0a1b2c", "#ff001080", "#777777"] {
-            assert_eq!(color_text(parsed_color(text).unwrap()), text);
+        for text in ["#0a1b2c", "#ff001080", "#777777", "#5b5bd6", "#ffffff"] {
+            let color = parsed_color(text).unwrap();
+            assert_eq!(color_text(color), text);
+            assert_eq!(color.to_hex().to_ascii_lowercase(), text, "in the control");
+        }
+        for part in 0..=255 {
+            let text = format!("#{part:02x}{:02x}{:02x}", 255 - part, part / 2);
+            let color = parsed_color(&text).unwrap();
+            assert_eq!(color.to_hex().to_ascii_lowercase(), text, "in the control");
         }
         assert_eq!(parsed_color(""), None);
         let row = Info {

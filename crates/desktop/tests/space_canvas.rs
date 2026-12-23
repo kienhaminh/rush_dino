@@ -154,7 +154,7 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
         // Close by they run, each with its screen, the files beside it and nothing else.
         let login = "App.canvas/Home/Login.html";
         let near = format!(
-            "board.select({{ frames: ['{login}'], node: 1, reveal: true }}); board.zoom({{ to: 0.6 }})"
+            "board.zoom({{ to: 0.6 }}); board.select({{ frames: ['{login}'], node: 1, reveal: true }})"
         );
         run.on_board(&near);
         let board = run.until("the frame", |board| {
