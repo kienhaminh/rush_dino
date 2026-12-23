@@ -32,8 +32,8 @@ pub(super) fn folders_to(path: &str) -> Vec<(String, String)> {
     route
 }
 
-/// The last step of a trail, what is open: as large as the steps before it, and told from them
-/// by its weight and colour.
+/// The last step of a trail, what is open: told from the steps before it by its weight and
+/// colour, and only a little larger, so the row reads as one line beside the window's controls.
 pub(crate) fn open_step(name: String, rush: &RushTheme) -> gpui::Div {
     section_heading(div())
         .min_w_0()
