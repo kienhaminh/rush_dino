@@ -23,7 +23,7 @@ mod native {
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
         NSEventModifierFlags, NSEventType, NSScreen, NSToolbar, NSWindow, NSWindowButton,
-        NSWindowStyleMask, NSWindowToolbarStyle,
+        NSWindowOcclusionState, NSWindowStyleMask, NSWindowToolbarStyle,
     };
     use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
     use rushdino_desktop::{
@@ -427,6 +427,7 @@ mod native {
                 }
                 // The built-in Retina screen, when there is one.
                 watch("shown", &window, 300, cx).await;
+                let home = window.frame().origin;
                 let retina = NSScreen::screens(mtm)
                     .to_vec()
                     .into_iter()
@@ -438,6 +439,21 @@ mod native {
                         there.origin.y + there.size.height - window.frame().size.height - 20.,
                     ));
                     watch("moved to the Retina screen", &window, 700, cx).await;
+                }
+                // Behind a full-screen app or on a sleeping screen, nothing draws there.
+                let seen = |window: &NSWindow| {
+                    window
+                        .occlusionState()
+                        .contains(NSWindowOcclusionState::Visible)
+                };
+                println!(
+                    "INFO  on that screen the window can be seen: {}",
+                    seen(&window)
+                );
+                if !seen(&window) {
+                    window.setFrameOrigin(home);
+                    watch("back on the first screen", &window, 700, cx).await;
+                    println!("INFO  back there it can be seen: {}", seen(&window));
                 }
                 println!("INFO  the window is at {}x", window.backingScaleFactor());
                 // macOS keeps a window's first click for bringing it forward.
@@ -459,6 +475,11 @@ mod native {
                     measure(name, &file, window.frame().size.width);
                 };
                 look("1-home");
+                cx.update(|cx| {
+                    app_state.update(cx, |state, cx| state.navigate(NavSection::Spaces, cx))
+                });
+                watch("My Space", &window, 1500, cx).await;
+                look("1-space");
                 for (at, file, name, turns) in [
                     (2, "Kế hoạch.pptx", "deck", 40),
                     (3, "Danh sách.docx", "lists", 0),
