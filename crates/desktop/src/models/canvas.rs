@@ -4,6 +4,7 @@
 //! Frame markup is written by bots, so it is read by a small tokenizer that never runs it, never
 //! recurses on the input, and stops at fixed bounds.
 
+pub mod board;
 pub mod cursors;
 pub mod edit;
 pub mod index;
