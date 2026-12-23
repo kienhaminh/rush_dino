@@ -1146,6 +1146,16 @@ pub fn field_control<T: Styled + Sizable>(control: T) -> T {
         .text_size(FIELD_TEXT)
 }
 
+/// A field for text of any length that sits among [`field_control`]s: it grows with its lines,
+/// and is as tall as they are while it holds one.
+pub fn growing_field(control: Textarea) -> Textarea {
+    control
+        .small()
+        .py(px(1.0))
+        .rounded(RADIUS_SM)
+        .text_size(FIELD_TEXT)
+}
+
 /// The input owns the spacing on both sides of its search icon and clear button: a search that
 /// heads a list or popover.
 pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
@@ -1235,7 +1245,7 @@ pub fn color_select(
                 .when(marked, |this| this.focus_ring_style(window, cx))
                 .child(select_choice(
                     color.map(|color| swatch(color, rush).into_any_element()),
-                    color.map_or("None".into(), |color| color.to_hex()),
+                    color.map_or("None".into(), |color| color_text(color).to_uppercase()),
                     rush,
                 )),
         )
@@ -1246,6 +1256,15 @@ pub fn color_select(
                 .items_end()
                 .child(field.w_full()),
         )
+}
+
+/// A color as a file holds it: `#4f46e5`, with two more digits when it lets through what is
+/// behind it. The crate's `to_hex` cuts each part down, so many colors come out one step darker.
+pub fn color_text(color: Hsla) -> String {
+    let text = crate::web_page::css(color);
+    text.strip_suffix("ff")
+        .filter(|short| short.len() == 7)
+        .map_or(text.clone(), str::to_owned)
 }
 
 /// A color of the user's work, as large as an icon beside its name. The edge keeps one that is

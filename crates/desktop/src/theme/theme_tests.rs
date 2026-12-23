@@ -615,12 +615,17 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
-// Failure case: the crate's color field, 4px shorter, shows beside the other fields of a form.
+// Failure case: the crate's color field is 4px shorter than the other fields of a form, and its
+// text area 4px taller.
+#[cfg(feature = "visual-snapshot")]
 #[gpui::test]
-fn a_color_select_is_as_tall_as_the_fields_beside_it(cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
-    use gpui_component::color_picker::ColorPickerState;
-    struct Form(gpui::Entity<ColorPickerState>);
+fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, InteractiveElement as _, ParentElement as _};
+    use gpui_component::{
+        color_picker::ColorPickerState,
+        input::{Textarea, TextareaState},
+    };
+    struct Form(gpui::Entity<ColorPickerState>, gpui::Entity<TextareaState>);
     impl gpui::Render for Form {
         fn render(
             &mut self,
@@ -629,18 +634,36 @@ fn a_color_select_is_as_tall_as_the_fields_beside_it(cx: &mut gpui::TestAppConte
         ) -> impl gpui::IntoElement {
             let rush = RushTheme::light();
             let select = super::color_select(&self.0, Vec::new(), "Fill", &rush, window, cx);
-            select.debug_selector(|| "color".to_owned())
+            let text = super::growing_field(Textarea::new(&self.1));
+            gpui::div()
+                .child(select.debug_selector(|| "color".to_owned()))
+                .child(gpui::div().child(text).debug_selector(|| "text".to_owned()))
         }
     }
     cx.update(gpui_component::init);
-    let (form, cx) =
-        cx.add_window_view(|window, cx| Form(cx.new(|cx| ColorPickerState::new(window, cx))));
+    let (form, cx) = cx.add_window_view(|window, cx| {
+        Form(
+            cx.new(|cx| ColorPickerState::new(window, cx)),
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8)),
+        )
+    });
     cx.run_until_parked();
-    let bounds = cx.debug_bounds("color").unwrap();
-    assert_eq!(bounds.size.height, CONTROL_HEIGHT);
+    let text = cx.debug_bounds("text").unwrap();
+    assert_eq!(text.size.height, CONTROL_HEIGHT);
+    let color = cx.debug_bounds("color").unwrap();
+    assert_eq!(color.size.height, CONTROL_HEIGHT);
     // What lies over the face opens the palette.
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    cx.simulate_click(color.center(), gpui::Modifiers::default());
     form.read_with(cx, |form, cx| assert!(form.0.read(cx).is_open()));
+}
+
+// Failure case: the palette writes #16a34a into the file while the field reads #16A349.
+#[test]
+fn a_color_reads_as_the_file_holds_it() {
+    for text in ["#16a34a", "#4f46e5", "#f9fafb", "#00000080"] {
+        let color = gpui::Rgba::try_from(text).unwrap().into();
+        assert_eq!(super::color_text(color), text);
+    }
 }
 
 #[test]

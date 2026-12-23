@@ -9,10 +9,11 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Sizable as _,
+    Disableable as _,
     color_picker::{ColorPickerEvent, ColorPickerState},
     h_flex,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -26,8 +27,8 @@ use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, ind
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control,
-    secondary_button, section_heading, segmented_control,
+    CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, color_text, field_control,
+    growing_field, secondary_button, section_heading, segmented_control, select_button,
 };
 
 const LABEL_WIDTH: f32 = 60.0;
@@ -129,13 +130,6 @@ impl Fields {
             _subscriptions: subscriptions,
         }
     }
-}
-
-pub(super) fn color_text(color: Hsla) -> String {
-    let text = crate::web_page::css(color);
-    text.strip_suffix("ff")
-        .filter(|short| short.len() == 7)
-        .map_or(text.clone(), str::to_owned)
 }
 
 /// The color control cuts what it shows down to whole steps, so each part is kept a little above.
@@ -668,11 +662,7 @@ fn render_control(
                 input.into_any_element()
             }
         }
-        // One line of it is as tall as the fields beside it.
-        Control::Lines(state) => Textarea::new(state)
-            .small()
-            .py(px(1.0))
-            .text_size(TYPE_SECONDARY)
+        Control::Lines(state) => growing_field(Textarea::new(state))
             .aria_label(field.label())
             .into_any_element(),
         Control::Color(state) => {
@@ -704,10 +694,29 @@ fn render_control(
                 .map(|(value, name)| (*value, *name))
                 .collect();
             let page = cx.entity().downgrade();
-            let selected = options
-                .iter()
-                .find(|(known, _)| *known == value)
-                .map_or("", |(known, _)| *known);
+            let chosen = options.iter().find(|(known, _)| *known == value);
+            // More of them than the panel has room for side by side.
+            if options.len() > 3 {
+                let name = chosen.map_or("", |(_, name)| *name);
+                let value = value.to_owned();
+                return select_button(format!("canvas-field-{}", field.label()), name, rush)
+                    .w_full()
+                    .accessibility_label(field.label())
+                    .dropdown_menu(move |menu, _, _| {
+                        let menu = menu.min_w(px(160.0));
+                        options.iter().fold(menu, |menu, (choice, name)| {
+                            let (page, choice) = (page.clone(), *choice);
+                            let item = PopupMenuItem::new(*name).checked(choice == value);
+                            menu.item(item.on_click(move |_, _, cx| {
+                                let _ = page.update(cx, |this, cx| {
+                                    this.commit_field(field, choice.to_owned(), cx);
+                                });
+                            }))
+                        })
+                    })
+                    .into_any_element();
+            }
+            let selected = chosen.map_or("", |(known, _)| *known);
             segmented_control(
                 format!("canvas-field-{}", field.label()),
                 &options,

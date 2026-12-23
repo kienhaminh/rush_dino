@@ -18,7 +18,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use serde_json::json;
 
-use super::fields::{color_text, panel_row, parsed_color};
+use super::fields::{panel_row, parsed_color};
 use super::{FilePage, Panel, piece_id};
 use crate::models::canvas::FrameKind;
 use crate::models::canvas::board::{Field, Info};
@@ -26,7 +26,7 @@ use crate::models::canvas::shared::{self, Class, Sheet, Token, resolved, token_o
 use crate::models::spaces::file_name;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    DISCLOSURE_INSET, RushTheme, TYPE_MICRO, action_icon, color_select, disclosure_row,
+    DISCLOSURE_INSET, RushTheme, TYPE_MICRO, action_icon, color_select, color_text, disclosure_row,
     field_control, secondary_button, section_heading, section_label, select_button,
     select_button_led, swatch,
 };
@@ -789,7 +789,10 @@ impl FilePage {
                 part,
             })
         });
-        self.commit_shared_field(&place.expect("a shared value"), written.to_owned(), cx);
+        let place = place.expect("a shared value");
+        self.commit_shared_field(&place, written.to_owned(), cx);
+        // Nobody wrote in the field itself, so it has yet to show this.
+        self.fields.shared.shown.remove(&place);
     }
 
     /// Has changes go to everything that wears `class`, or to the picked element alone.

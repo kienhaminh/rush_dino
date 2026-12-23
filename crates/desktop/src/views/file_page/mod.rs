@@ -305,12 +305,14 @@ pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
 /// Tells the open page that another file of its Space changed.
 pub(crate) fn other_file_changed(page: gpui::WeakEntity<FilePage>, path: &str, cx: &mut App) {
     let _ = page.update(cx, |this, cx| {
-        if this.kind == FileKind::Canvas {
+        let canvas = this.kind == FileKind::Canvas;
+        if canvas {
             this.canvas_file_changed(path, cx);
-            return;
         }
         #[cfg(target_os = "macos")]
-        this.page_file_changed(path, cx);
+        if !canvas {
+            this.page_file_changed(path, cx);
+        }
     });
 }
 

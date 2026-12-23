@@ -46,8 +46,8 @@ enum Piece {
 fn past(css: &str, at: usize) -> Option<usize> {
     let rest = &css[at..];
     let first = rest.chars().next()?;
-    if rest.starts_with("/*") {
-        return Some(rest[2..].find("*/").map_or(css.len(), |end| at + end + 4));
+    if let Some(comment) = rest.strip_prefix("/*") {
+        return Some(comment.find("*/").map_or(css.len(), |end| at + end + 4));
     }
     if first == '\\' {
         return Some(at + 1 + rest[1..].chars().next().map_or(0, char::len_utf8));
@@ -398,8 +398,7 @@ pub fn set_token(css: &str, name: &str, value: &str) -> Result<String, String> {
         .iter()
         .filter(|(selectors, _)| is_root(selectors))
         .flat_map(|(_, body)| declarations(css, body))
-        .filter(|declaration| declaration.name == property)
-        .last()
+        .rfind(|declaration| declaration.name == property)
         .ok_or_else(|| format!("{name} is no longer in the file."))?;
     let mut out = css.to_owned();
     out.replace_range(place.value, value.trim());
