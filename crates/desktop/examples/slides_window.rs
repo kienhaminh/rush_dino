@@ -164,6 +164,52 @@ mod native {
         mouse(show, NSEventType::LeftMouseUp, x, y, 1);
     }
 
+    /// What the board says in place of the slide. It says nothing while it hangs itself.
+    fn note_of(show: &NSWindow) -> std::rc::Rc<std::cell::RefCell<Option<String>>> {
+        let said = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let Some(web) = web_view(&show.contentView().unwrap()) else {
+            return said;
+        };
+        let web = web.downcast_ref::<WKWebView>().unwrap();
+        let tell = said.clone();
+        let done = block2::RcBlock::new(
+            move |value: *mut AnyObject, _: *mut objc2_foundation::NSError| {
+                let text = unsafe { value.as_ref() }.and_then(|v| v.downcast_ref::<NSString>());
+                *tell.borrow_mut() = text.map(ToString::to_string);
+            },
+        );
+        let script = NSString::from_str(
+            "[...document.querySelectorAll('.note')].map((note) => note.textContent).join() || 'no note'",
+        );
+        unsafe { web.evaluateJavaScript_completionHandler(&script, Some(&done)) };
+        said
+    }
+
+    /// The web page processes of this Mac, each with its processor share in percent.
+    fn pages() -> std::collections::BTreeMap<u32, f32> {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-Axo", "pid=,pcpu=,comm="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.contains("WebKit.WebContent"))
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let pid = words.next()?.parse().ok()?;
+                Some((pid, words.next()?.replace(',', ".").parse().ok()?))
+            })
+            .collect()
+    }
+
+    /// The busiest of those that were not there `before`.
+    fn busiest(before: &std::collections::BTreeMap<u32, f32>) -> Option<(u32, f32)> {
+        let new = pages()
+            .into_iter()
+            .filter(|(pid, _)| !before.contains_key(pid));
+        new.max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     fn seen(window: &NSWindow) -> bool {
         window
             .occlusionState()
@@ -331,6 +377,93 @@ mod native {
                 cx,
             )
             .await;
+        }
+
+        /// Only what happens to a slide that hangs.
+        async fn hanging(&mut self, cx: &mut AsyncApp) {
+            self.until(
+                "one slide runs",
+                |now, _| now.started == 1 && !now.starting,
+                cx,
+            )
+            .await;
+            pause(cx, 1500).await;
+            self.click((500., 23.), 1, cx).await;
+            self.click((110., 505.), 1, cx).await;
+            self.is_on("the last slide", NAMES[4], cx).await;
+            let before = pages();
+            let Some(show) = self.present(cx).await else {
+                return;
+            };
+            show.makeKeyWindow();
+            pause(cx, 300).await;
+            hang(&show);
+            let began = Instant::now();
+            let mut noted = false;
+            while began.elapsed() < Duration::from_secs(45) && !noted {
+                pause(cx, 1000).await;
+                let note = note_of(&show);
+                pause(cx, 200).await;
+                let note = note.borrow().clone();
+                println!(
+                    "INFO  {:.0} s: seen {}, on the active Space {}, visible {}, its busiest page {:?}, the board says {note:?}",
+                    began.elapsed().as_secs_f32(),
+                    seen(&show),
+                    show.isOnActiveSpace(),
+                    show.isVisible(),
+                    busiest(&before),
+                );
+                noted = note.is_some_and(|note| note.contains("never ends"));
+            }
+            self.check(
+                &format!(
+                    "the slide that hangs is replaced by a note ({:.0} s)",
+                    began.elapsed().as_secs_f32()
+                ),
+                noted,
+            );
+            pause(cx, 300).await;
+            self.shot_of(&show, "show-hung", cx).await;
+            key(&show, "\u{f702}", 123, false);
+            self.is_on("the show goes on", NAMES[2], cx).await;
+            pause(cx, 900).await;
+            self.shot_of(&show, "show-after-hung", cx).await;
+            key(&show, "\u{1b}", 53, false);
+            pause(cx, 700).await;
+            self.check("esc ends the show", self.others().is_empty());
+            drop(show);
+
+            self.click((110., 505.), 1, cx).await;
+            self.is_on("the last slide again", NAMES[4], cx).await;
+            let before = pages();
+            let Some(show) = self.present(cx).await else {
+                return;
+            };
+            show.makeKeyWindow();
+            pause(cx, 300).await;
+            hang(&show);
+            pause(cx, 1500).await;
+            let hung = busiest(&before);
+            println!("INFO  its busiest page while it hangs: {hung:?}");
+            key(&show, "\u{1b}", 53, false);
+            pause(cx, 900).await;
+            self.check(
+                "esc ends the show while a slide hangs",
+                self.others().is_empty(),
+            );
+            drop(show);
+            let began = Instant::now();
+            let there = || hung.is_some_and(|(pid, _)| pages().contains_key(&pid));
+            while there() && began.elapsed() < Duration::from_secs(20) {
+                pause(cx, 1000).await;
+            }
+            self.check(
+                &format!(
+                    "its page is gone after the show ({:.0} s)",
+                    began.elapsed().as_secs_f32()
+                ),
+                !there(),
+            );
         }
 
         async fn everything(&mut self, cx: &mut AsyncApp) {
@@ -517,6 +650,7 @@ mod native {
             key(&show, "\u{f72b}", 119, false);
             self.is_on("the end key goes to the last", NAMES[4], cx)
                 .await;
+            show.makeKeyWindow();
             pause(cx, 700).await;
             hang(&show);
             pause(cx, 13_500).await;
@@ -704,7 +838,11 @@ body { margin: 0; width: 1920px; height: 1080px; padding: 120px 140px; backgroun
                     failed: 0,
                     shots: 0,
                 };
-                run.everything(cx).await;
+                if std::env::var_os("ONLY_HANG").is_some() {
+                    run.hanging(cx).await;
+                } else {
+                    run.everything(cx).await;
+                }
                 println!("DONE  {} failed", run.failed);
                 std::process::exit(i32::from(run.failed > 0));
             })
