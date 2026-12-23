@@ -1793,10 +1793,7 @@ mod tests {
     /// test still has to read.
     pub(super) static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    #[tokio::test]
-    async fn claims_receipts_and_revocations_obey_job_state() {
-        let _payloads = PAYLOADS.lock().await;
-        let temp = tempfile::tempdir().unwrap();
+    async fn space_with_device_grant(temp: &tempfile::TempDir) -> SqlitePool {
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
             .unwrap();
@@ -1809,6 +1806,14 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn claims_receipts_and_revocations_obey_job_state() {
+        let _payloads = PAYLOADS.lock().await;
+        let temp = tempfile::tempdir().unwrap();
+        let pool = space_with_device_grant(&temp).await;
         sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','file.txt','text',5,'rev')").execute(&pool).await.unwrap();
         enqueue(&pool, "s", "file.txt", "done").await.unwrap();
         let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
@@ -1887,18 +1892,7 @@ mod tests {
     async fn content_jobs_require_grant_and_are_conversation_scoped() {
         let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
-        let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Space','/test')")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES ('s',?)")
-            .bind(rushdino_common::digest::sha256_hex("device-token"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = space_with_device_grant(&temp).await;
         sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','file.txt','text',5,'rev')").execute(&pool).await.unwrap();
         enqueue_content(&pool, "s", "file.txt", "op", Content::READ, "bot", "chat")
             .await
@@ -1968,18 +1962,7 @@ mod tests {
     async fn create_jobs_are_scoped_and_require_a_capable_device() {
         let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
-        let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Space','/test')")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES ('s',?)")
-            .bind(rushdino_common::digest::sha256_hex("device-token"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = space_with_device_grant(&temp).await;
         sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind) VALUES ('s','dir','dir','folder')").execute(&pool).await.unwrap();
         let create = || {
             enqueue_create(
@@ -2057,18 +2040,7 @@ mod tests {
     async fn canvas_children_payload_eviction_and_validation_work() {
         let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
-        let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Space','/test')")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES ('s',?)")
-            .bind(rushdino_common::digest::sha256_hex("device-token"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = space_with_device_grant(&temp).await;
         sqlx::query(
             "INSERT INTO space_local_entries(space_id,local_id,path,kind,active) \
              VALUES ('s','c1','App.canvas','canvas',1),('s','f1','clip.mp4','footage',1)",
@@ -2289,18 +2261,7 @@ mod tests {
     async fn completed_read_retry_inline_entry_dead_letter_and_mission_scope_work() {
         let _payloads = PAYLOADS.lock().await;
         let temp = tempfile::tempdir().unwrap();
-        let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('s','Space','/test')")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES ('s',?)")
-            .bind(rushdino_common::digest::sha256_hex("device-token"))
-            .execute(&pool)
-            .await
-            .unwrap();
+        let pool = space_with_device_grant(&temp).await;
         sqlx::query(
             "INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at,active) \
              VALUES ('s','f1','note.md','doc',5,'rev1',1)",

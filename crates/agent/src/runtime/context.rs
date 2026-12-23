@@ -178,10 +178,6 @@ impl ToolExecutionContext {
         self.space_binding.is_desktop_space()
     }
 
-    pub fn is_space_bound(&self) -> bool {
-        self.space_binding.is_space()
-    }
-
     pub fn pinned_folder(&self) -> Option<&Path> {
         self.space_binding.pinned_root()
     }

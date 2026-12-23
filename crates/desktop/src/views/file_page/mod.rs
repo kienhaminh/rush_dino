@@ -175,15 +175,6 @@ pub mod snapshot {
         })
     }
 
-    /// Shows the team chat, or hides it.
-    pub fn show_panel(view: &Entity<FilePage>, open: bool, cx: &mut App) {
-        let app_state = view.read(cx).app_state.clone();
-        app_state.update(cx, |state, cx| {
-            state.file_panel = open;
-            cx.notify();
-        });
-    }
-
     /// What a page held after each save, newest first, with the text of the second newest on
     /// screen when `earlier` gives it.
     pub fn versions(

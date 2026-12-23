@@ -157,15 +157,6 @@ impl ViewerScope {
         Ok(space.filter(|id| !id.trim().is_empty()))
     }
 
-    pub async fn load_for_turn(
-        pool: &SqlitePool,
-        bot_id: &str,
-        audience: AudienceKind,
-        mission_id: Option<&str>,
-    ) -> Result<Self> {
-        Self::load_for_turn_with_conversation(pool, bot_id, audience, mission_id, None).await
-    }
-
     pub async fn load_for_turn_with_conversation(
         pool: &SqlitePool,
         bot_id: &str,
