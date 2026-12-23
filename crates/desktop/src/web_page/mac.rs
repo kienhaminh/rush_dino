@@ -910,8 +910,8 @@ fn close(view: Retained<WKWebView>) {
     let late = move || {
         let Some(view) = take() else { return };
         // WebKit has no public way to end a page's process.
-        if view.respondsToSelector(sel!(_killWebContentProcess)) {
-            let _: () = unsafe { msg_send![&view, _killWebContentProcess] };
+        if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
+            let _: () = unsafe { msg_send![&view, _killWebContentProcessAndResetState] };
         }
     };
     let limit = DispatchTime::try_from(CLOSING_LIMIT).unwrap_or(DispatchTime::NOW);
