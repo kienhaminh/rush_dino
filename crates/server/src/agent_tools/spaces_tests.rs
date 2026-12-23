@@ -25,6 +25,12 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         space_id: Some(space_id.to_owned()),
         path: None,
         content: None,
+        edits: None,
+        offset: None,
+        limit: None,
+        width: None,
+        height: None,
+        top: None,
         expected_modified_at: None,
         parent: None,
         name: None,
@@ -544,7 +550,16 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
     // Completed read retry via operation_id must still spotlight and record_outside("space").
     let op_id = "read-retry-spotlight";
     let queued = crate::spaces::local_jobs::enqueue_content(
-        pool, &space, "notes.md", op_id, "read", "main", "c1",
+        pool,
+        &space,
+        "notes.md",
+        op_id,
+        crate::spaces::local_jobs::Content::Read {
+            offset: 0,
+            limit: None,
+        },
+        "main",
+        "c1",
     )
     .await
     .unwrap();
@@ -576,4 +591,138 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
         .as_str()
         .unwrap()
         .contains("<outside-content source=\"space\""));
+}
+
+/// Finishes the only waiting job the way the desktop would.
+async fn answer(tool: &SpaceTool, space: &str, result: &str, more: Value) {
+    let pool = tool.store.pool();
+    let handle = |body: Value| crate::spaces::local_jobs::handle_for_test(pool, space, body);
+    let job = handle(json!({
+        "action":"claim","token":"device-token","botAccess":true,"supportsCreate":true,"supportsLook":true
+    }))
+    .await
+    .unwrap()["job"]
+        .clone();
+    let mut done = json!({
+        "action":"complete","token":"device-token","jobId":job["id"],"leaseId":job["leaseId"],"result":result
+    });
+    for (key, value) in more.as_object().unwrap() {
+        done[key] = value.clone();
+    }
+    handle(done).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_bot_sees_the_page_it_asked_for_and_what_failed_in_it() {
+    use base64::Engine as _;
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
+        .bind(&space)
+        .bind(rushdino_common::digest::sha256_hex("device-token"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'p','plan.html','text',10,'rev')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let ctx = ToolContext {
+        conversation_id: Some("c1".into()),
+        tool_image: Some(Arc::default()),
+        ..Default::default()
+    };
+    let ask = |operation: &str, wait| SpaceArgs {
+        path: Some("plan.html".into()),
+        operation_id: Some(operation.into()),
+        wait_ms: Some(wait),
+        ..args(SpaceAction::ViewPage, &space)
+    };
+    // The desktop has not answered: the bot is told how to go on, and shown nothing.
+    let waiting = tool.call(&ctx, ask("see", 0)).await.unwrap();
+    assert_eq!(waiting["state"], "waiting_for_device");
+    assert!(waiting["reason"].as_str().unwrap().contains("operation_id"));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 6, image::Rgb([200, 30, 30]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let picture = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+    let look = json!({"look":{"picture":picture,"pageHeight":2400,"problems":["d3 is not defined (line 3)"]}});
+    answer(&tool, &space, "seen", look).await;
+    let seen = tool.call(&ctx, ask("see", 1000)).await.unwrap();
+    assert_eq!(seen["result"], "seen");
+    assert_eq!(seen["page_height"], 2400);
+    assert_eq!(seen["picture"]["attached"], true);
+    assert!(seen["problems"][0]
+        .as_str()
+        .unwrap()
+        .contains("d3 is not defined"));
+    assert!(!seen.to_string().contains(&picture));
+    let shown = ctx.tool_image.as_ref().unwrap().get().unwrap();
+    assert_eq!((shown.width, shown.height), (8, 6));
+
+    tool.call(&ctx, ask("other", 0)).await.unwrap();
+    answer(&tool, &space, "unsupported", json!({})).await;
+    let unseen = tool.call(&ctx, ask("other", 1000)).await.unwrap();
+    assert!(unseen["reason"].as_str().unwrap().contains("have not seen"));
+    assert!(tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                width: Some(100),
+                ..ask("small", 0)
+            }
+        )
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn a_long_read_tells_the_bot_where_to_go_on() {
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
+        .bind(&space)
+        .bind(rushdino_common::digest::sha256_hex("device-token"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'p','plan.html','text',90000,'rev')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let ctx = ToolContext {
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let read = |offset, operation: &str| SpaceArgs {
+        path: Some("plan.html".into()),
+        offset: Some(offset),
+        operation_id: Some(operation.into()),
+        ..args(SpaceAction::ReadFile, &space)
+    };
+    for (offset, to, next) in [(0, 500, json!(500)), (500, 800, Value::Null)] {
+        let operation = format!("read-{offset}");
+        tool.call(&ctx, read(offset, &operation)).await.unwrap();
+        answer(
+            &tool,
+            &space,
+            "text:<p>",
+            json!({"lines":{"from":offset + 1,"to":to,"total":800}}),
+        )
+        .await;
+        let status = tool
+            .call(
+                &ctx,
+                SpaceArgs {
+                    operation_id: Some(operation),
+                    ..args(SpaceAction::LocalJobStatus, &space)
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(status["lines"]["next_offset"], next);
+    }
 }

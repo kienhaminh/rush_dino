@@ -186,7 +186,7 @@ pub(crate) mod imp {
     }
 
     thread_local! {
-        static RULES: RefCell<Option<Rules>> = const { RefCell::new(None) };
+        static RULES: RefCell<HashMap<&'static str, Rules>> = RefCell::new(HashMap::new());
         static LIVE: RefCell<HashMap<usize, Live>> = RefCell::new(HashMap::new());
         static NEXT: Cell<usize> = const { Cell::new(0) };
     }
@@ -323,7 +323,7 @@ pub(crate) mod imp {
         }
     }
 
-    fn png(image: &NSImage) -> Result<Vec<u8>, String> {
+    pub(crate) fn png(image: &NSImage) -> Result<Vec<u8>, String> {
         let tiff = image
             .TIFFRepresentation()
             .ok_or("The frame image has no data.")?;
@@ -348,7 +348,7 @@ pub(crate) mod imp {
             pixels_wide,
             reply,
         };
-        with_rules(mtm, move |result| match result {
+        with_rules(FRAME_RULES, mtm, move |result| match result {
             Ok(list) => start(job, &list, mtm),
             Err(err) => {
                 let _ = job.reply.send(Err(err));
@@ -356,12 +356,28 @@ pub(crate) mod imp {
         });
     }
 
+    /// A content rule list, by the name WebKit keeps its compiled form under.
+    #[derive(Clone, Copy)]
+    pub(crate) struct RuleList {
+        pub name: &'static str,
+        pub rules: &'static str,
+    }
+
+    const FRAME_RULES: RuleList = RuleList {
+        name: "rushdino-design-frames",
+        rules: CONTENT_RULES,
+    };
+
     /// Share only the immutable resource filter. Each caller creates its own WebKit context.
-    pub(crate) fn with_rules(mtm: MainThreadMarker, callback: impl FnOnce(RuleResult) + 'static) {
+    pub(crate) fn with_rules(
+        list: RuleList,
+        mtm: MainThreadMarker,
+        callback: impl FnOnce(RuleResult) + 'static,
+    ) {
         let callback: Pending = Box::new(callback);
         RULES.with(|state| {
             let mut rules = state.borrow_mut();
-            match rules.as_mut() {
+            match rules.get_mut(list.name) {
                 Some(Rules::Ready(list)) => {
                     let list = list.clone();
                     drop(rules);
@@ -374,61 +390,50 @@ pub(crate) mod imp {
                 }
                 Some(Rules::Compiling(waiting)) => waiting.push(callback),
                 None => {
-                    *rules = Some(Rules::Compiling(vec![callback]));
+                    rules.insert(list.name, Rules::Compiling(vec![callback]));
                     drop(rules);
-                    compile_rules(mtm);
+                    compile_rules(list, mtm);
                 }
             }
         });
     }
 
-    fn compile_rules(mtm: MainThreadMarker) {
+    fn compile_rules(source: RuleList, mtm: MainThreadMarker) {
         let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
-            fail_rules("The frame sandbox is not available.".to_owned());
+            settle_rules(source.name, Err("The sandbox is not available.".to_owned()));
             return;
         };
         let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
-            match unsafe { list.as_ref() } {
-                Some(list) => {
-                    let list: Retained<WKContentRuleList> = list.retain();
-                    let waiting = RULES.with(|rules| {
-                        match rules.borrow_mut().replace(Rules::Ready(list.clone())) {
-                            Some(Rules::Compiling(waiting)) => waiting,
-                            _ => Vec::new(),
-                        }
-                    });
-                    for callback in waiting {
-                        callback(Ok(list.clone()));
-                    }
-                }
-                None => fail_rules(unsafe { error.as_ref() }.map_or_else(
-                    || "The frame sandbox could not be set up.".to_owned(),
+            let result = match unsafe { list.as_ref() } {
+                Some(list) => Ok(list.retain()),
+                None => Err(unsafe { error.as_ref() }.map_or_else(
+                    || "The sandbox could not be set up.".to_owned(),
                     |e| e.localizedDescription().to_string(),
                 )),
-            }
+            };
+            settle_rules(source.name, result);
         });
-        let id = NSString::from_str("rushdino-design-frames");
-        let rules = NSString::from_str(CONTENT_RULES);
         unsafe {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                Some(&id),
-                Some(&rules),
+                Some(&NSString::from_str(source.name)),
+                Some(&NSString::from_str(source.rules)),
                 Some(&done),
             )
         };
     }
 
-    /// Without the rule list nothing is drawn (fail closed).
-    fn fail_rules(err: String) {
-        let waiting =
-            RULES.with(
-                |rules| match rules.borrow_mut().replace(Rules::Failed(err.clone())) {
-                    Some(Rules::Compiling(waiting)) => waiting,
-                    _ => Vec::new(),
-                },
-            );
+    /// Without its rule list nothing is drawn (fail closed).
+    fn settle_rules(name: &'static str, result: RuleResult) {
+        let settled = match &result {
+            Ok(list) => Rules::Ready(list.clone()),
+            Err(err) => Rules::Failed(err.clone()),
+        };
+        let waiting = RULES.with(|rules| match rules.borrow_mut().insert(name, settled) {
+            Some(Rules::Compiling(waiting)) => waiting,
+            _ => Vec::new(),
+        });
         for callback in waiting {
-            callback(Err(err.clone()));
+            callback(result.clone());
         }
     }
 

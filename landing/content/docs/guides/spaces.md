@@ -14,9 +14,25 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
 
 - **Documents, canvases, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
+- **Web pages** (`.html`) open running. See [Pages](#pages).
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
 
 If you leave a page with edits that aren't saved yet, RushDino asks what to do with them first.
+
+## Pages
+
+Ask your bots for a dashboard, a report, a small tool or a prototype, and they write it as a page: one `.html` file, with pictures, styles or data in files beside it when it needs them.
+
+- **It runs as soon as you open it**, inside the RushDino window. When a bot saves a change, the page loads again and stays where you had scrolled to.
+- **Its source is one click away.** Click the code button in the page header to read or edit it, and again to go back to the running page.
+- **Every save is kept.** The history button lists the versions with who saved each one. Pick one to look at it, then click **Restore this version** to bring it back. The versions after it stay in the list.
+- **Bots see what you see.** They look at the page as it runs, at the size of a computer or a phone, and read its errors before they tell you it is done. If something in a page fails, a line above it says what, and you can ask the team to fix it from there.
+
+A page runs offline: it can load the files beside it in the same folder and nothing else, from the web or from your computer. That includes Markdown files, so a page can show the text of your documents. A link to a file beside the page opens it in RushDino, ready to read or edit, and links to websites open in your browser.
+
+<Note>
+Pages run in the macOS app. On Windows and Linux a page opens as its source, with its history.
+</Note>
 
 ## Per-file team chat
 

@@ -113,6 +113,17 @@ const READ_MAX_SLOTS: usize = 128;
 const READ_MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ATTEMPTS: i64 = 5;
 const MAX_LONG_POLL_MS: u64 = 10_000;
+/// The most text one read brings back; a longer file is read in parts.
+const MAX_READ_BYTES: usize = 32 * 1024;
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_EDITS: usize = 50;
+/// A page's picture, as base64. The route takes 2 MiB in all.
+const MAX_PICTURE_BYTES: usize = 1536 * 1024;
+const MAX_PROBLEMS: usize = 20;
+const MAX_PROBLEM_CHARS: usize = 400;
+const MAX_REASON_CHARS: usize = 400;
+/// A failed job's result, with what the bot can do about it.
+const FAILED_BECAUSE: &str = "failed: ";
 
 fn payload_size(value: &Value) -> usize {
     match value {
@@ -324,6 +335,85 @@ pub(crate) enum Creation<'a> {
         content: String,
         revision: Option<String>,
     },
+    /// Replaces passages of the file as it is when the device gets to it, all or none. The
+    /// passages say what they expect to find, so edits of different places never conflict.
+    Edits(Vec<TextEdit>),
+}
+
+/// One passage to replace, found by its exact text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextEdit {
+    /// Exact text to replace, including whitespace
+    pub old_text: String,
+    /// Replacement text
+    pub new_text: String,
+    /// Replace every match instead of requiring exactly one (default false)
+    #[serde(default)]
+    pub replace_all: bool,
+}
+
+/// What a bot asks of a file's content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Content {
+    /// Lines from `offset` (0 is the first), as many as fit in one read.
+    Read { offset: u64, limit: Option<u64> },
+    /// A video project to MP4.
+    Render,
+    /// A picture of a page as it runs in a window of this size, scrolled down by `top`.
+    Look { width: u32, height: u32, top: u32 },
+}
+
+impl Content {
+    #[cfg(test)]
+    const READ: Self = Self::Read {
+        offset: 0,
+        limit: None,
+    };
+
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Read { .. } => "read",
+            Self::Render => "render",
+            Self::Look { .. } => "look",
+        }
+    }
+
+    fn request(self) -> String {
+        match self {
+            Self::Read {
+                offset: 0,
+                limit: None,
+            }
+            | Self::Render => String::new(),
+            Self::Read { offset, limit } => json!({"offset":offset,"limit":limit}).to_string(),
+            Self::Look { width, height, top } => {
+                json!({"width":width,"height":height,"top":top}).to_string()
+            }
+        }
+    }
+}
+
+/// Which lines of the file a read brought back, counted from 1.
+#[derive(Debug, Clone, Copy, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadLines {
+    from: u64,
+    to: u64,
+    total: u64,
+}
+
+/// A page as it ran on the device.
+#[derive(Debug, Clone, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageLook {
+    /// PNG or JPEG in base64.
+    picture: String,
+    /// How tall the whole page is, in CSS pixels.
+    page_height: u32,
+    /// Script errors and blocked requests, oldest first.
+    #[serde(default)]
+    problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, schemars::JsonSchema)]
@@ -349,10 +439,20 @@ pub struct Request {
     modified_at: Option<String>,
     #[serde(default)]
     entry: Option<CompletedEntry>,
+    /// Why a job failed, for the bot that asked. Never the file's own text.
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    lines: Option<ReadLines>,
+    #[serde(default)]
+    look: Option<PageLook>,
     #[serde(default)]
     bot_access: bool,
     #[serde(default)]
     supports_create: bool,
+    /// The device can run a page and take its picture.
+    #[serde(default)]
+    supports_look: bool,
 }
 
 async fn grant(pool: &SqlitePool, space: &str, token: &str) -> Result<String> {
@@ -386,7 +486,7 @@ pub(crate) async fn enqueue(
     path: &str,
     operation: &str,
 ) -> Result<Value> {
-    enqueue_inner(pool, space, path, operation, "check", "", "").await
+    enqueue_inner(pool, space, path, operation, "check", "", "", "").await
 }
 
 pub(crate) async fn enqueue_content(
@@ -394,24 +494,47 @@ pub(crate) async fn enqueue_content(
     space: &str,
     path: &str,
     operation: &str,
-    kind: &str,
+    content: Content,
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
-    if !matches!(kind, "read" | "render")
-        || actor.trim().is_empty()
-        || conversation.trim().is_empty()
-    {
+    if actor.trim().is_empty() || conversation.trim().is_empty() {
         return Err(AppError::Validation(
-            "content job requires kind, actor and conversation".into(),
+            "content job requires actor and conversation".into(),
         ));
     }
-    if kind == "render" && !path.to_ascii_lowercase().ends_with(".rdvideo") {
-        return Err(AppError::Validation(
-            "render job requires a .rdvideo project".into(),
-        ));
+    let lower = path.to_ascii_lowercase();
+    match content {
+        Content::Render if !lower.ends_with(".rdvideo") => {
+            return Err(AppError::Validation(
+                "render job requires a .rdvideo project".into(),
+            ));
+        }
+        Content::Look { .. }
+            if ![".html", ".htm", ".svg"]
+                .iter()
+                .any(|ext| lower.ends_with(ext)) =>
+        {
+            return Err(AppError::Validation(
+                "view_page looks at .html and .svg files".into(),
+            ));
+        }
+        Content::Read { limit: Some(0), .. } => {
+            return Err(AppError::Validation("limit must be at least 1".into()));
+        }
+        _ => {}
     }
-    enqueue_inner(pool, space, path, operation, kind, actor, conversation).await
+    enqueue_inner(
+        pool,
+        space,
+        path,
+        operation,
+        content.kind(),
+        &content.request(),
+        actor,
+        conversation,
+    )
+    .await
 }
 
 /// Request creation in the linked device's existing directory.
@@ -430,7 +553,7 @@ pub(crate) async fn enqueue_create(
     let template = match creation {
         Creation::Template(t) => t,
         Creation::Text { content, revision } => {
-            if content.len() > 1024 * 1024
+            if content.len() > MAX_TEXT_BYTES
                 || revision.as_ref().is_some_and(|r| r.len() > 256)
                 || leaf_lower.ends_with(".rdvideo")
                 || leaf_lower.ends_with(".canvas")
@@ -445,7 +568,39 @@ pub(crate) async fn enqueue_create(
             body = Some(value);
             &signature
         }
+        Creation::Edits(edits) => {
+            if edits.is_empty() || edits.len() > MAX_EDITS {
+                return Err(AppError::Validation(format!(
+                    "edits takes 1 to {MAX_EDITS} replacements"
+                )));
+            }
+            if edits
+                .iter()
+                .map(|e| e.old_text.len() + e.new_text.len())
+                .sum::<usize>()
+                > MAX_TEXT_BYTES
+            {
+                return Err(AppError::Validation("Invalid local text save".into()));
+            }
+            if let Some(index) = edits
+                .iter()
+                .position(|e| e.old_text.is_empty() || e.old_text == e.new_text)
+            {
+                return Err(AppError::Validation(format!(
+                    "edit {}: old_text must be the text to replace, and new_text must differ from it",
+                    index + 1
+                )));
+            }
+            let value = json!({ "edits": edits });
+            signature = format!(
+                "edit:{}",
+                rushdino_common::digest::sha256_hex(value.to_string())
+            );
+            body = Some(value);
+            &signature
+        }
     };
+    let is_edit = template.starts_with("edit:");
     let extension = match template {
         "doc" => Some(".md"),
         "file" => None,
@@ -562,7 +717,19 @@ pub(crate) async fn enqueue_create(
         None
     } else {
         if canvas_root.is_none() {
-            if let Some(revision) = body.as_ref().and_then(|v| v["revision"].as_str()) {
+            if is_edit {
+                let known: i64 = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM space_local_entries \
+                     WHERE space_id=? AND path=? AND active=1 AND kind NOT IN ('folder','canvas'))",
+                )
+                .bind(space)
+                .bind(path)
+                .fetch_one(&mut *tx)
+                .await?;
+                if known == 0 {
+                    return Err(AppError::NotFound("linked local file".into()));
+                }
+            } else if let Some(revision) = body.as_ref().and_then(|v| v["revision"].as_str()) {
                 let modified: Option<String> = sqlx::query_scalar(
                     "SELECT modified_at FROM space_local_entries \
                      WHERE space_id=? AND path=? AND active=1 AND kind NOT IN ('folder','canvas')",
@@ -634,12 +801,14 @@ pub(crate) async fn enqueue_create(
     status_inner(pool, space, operation, "content", actor, conversation, None).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn enqueue_inner(
     pool: &SqlitePool,
     space: &str,
     path: &str,
     operation: &str,
     kind: &str,
+    request: &str,
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
@@ -657,7 +826,7 @@ async fn enqueue_inner(
     // Check existing operation_id idempotency BEFORE checking current file revision so
     // retrying a completed read after a file edit returns the completed receipt cleanly.
     let existing = sqlx::query(
-        "SELECT id, local_id, path, size, modified_at, grant_hash, kind, actor, conversation, state \
+        "SELECT id, local_id, path, size, modified_at, grant_hash, kind, request, actor, conversation, state \
          FROM space_local_jobs WHERE space_id=? AND operation_id=?",
     )
     .bind(space)
@@ -682,6 +851,7 @@ async fn enqueue_inner(
         let grant_ok = existing_grant.as_deref() == Some(row_grant.as_str());
         if !grant_ok
             || row_kind != kind
+            || row.try_get::<String, _>("request")? != request
             || row_actor != actor
             || row_conv != conversation
             || row_path != path
@@ -725,7 +895,7 @@ async fn enqueue_inner(
     }
 
     let (local_id, parent_local_id, size, modified, grant_hash) = if let Some(root) =
-        canvas_child_root(path).filter(|_| matches!(kind, "read" | "check"))
+        canvas_child_root(path).filter(|_| matches!(kind, "read" | "check" | "look"))
     {
         let row = sqlx::query(
             "SELECT e.local_id, g.token_hash FROM space_local_entries e \
@@ -774,8 +944,8 @@ async fn enqueue_inner(
     let id = Uuid::new_v4().to_string();
     let inserted = sqlx::query(
         "INSERT INTO space_local_jobs \
-         (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,actor,conversation,parent_local_id) \
-         SELECT ?,?,?,?,?,?,?,?,?,?,?,? \
+         (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id) \
+         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? \
          WHERE EXISTS (SELECT 1 FROM space_local_grants WHERE space_id=? AND token_hash=?) \
          ON CONFLICT(space_id,operation_id) DO NOTHING",
     )
@@ -788,6 +958,7 @@ async fn enqueue_inner(
     .bind(&modified)
     .bind(&grant_hash)
     .bind(kind)
+    .bind(request)
     .bind(actor)
     .bind(conversation)
     .bind(&parent_local_id)
@@ -802,6 +973,19 @@ async fn enqueue_inner(
     }
     tx.commit().await?;
     status_inner(pool, space, operation, scope, actor, conversation, None).await
+}
+
+/// `text` on one line, cut to `max` characters.
+fn one_line(text: &str, max: usize) -> String {
+    let words = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    match words.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &words[..end]),
+        None => words,
+    }
 }
 
 fn in_mission_chat(conv: &str, root_conv: &str) -> bool {
@@ -981,16 +1165,27 @@ async fn status_inner(
     .ok_or_else(|| AppError::NotFound("local job".into()))?;
     let kind: String = row.try_get("kind")?;
     let mut result = row.try_get::<Option<String>, _>("result")?;
-    if kind == "read" {
-        if let Some(key) = result.as_deref().filter(|v| v.starts_with("read:")) {
-            result = Some(
-                read_payload(key)
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "expired; request another read".into()),
-            );
-        }
+    let mut payload = None;
+    let mut reason = None;
+    if let Some(key) = result
+        .as_deref()
+        .filter(|v| matches!(kind.as_str(), "read" | "look") && v.starts_with("read:"))
+    {
+        payload = read_payload(key);
+        result = Some(match (&payload, kind.as_str()) {
+            (Some(read), "read") => read["text"].as_str().unwrap_or_default().to_owned(),
+            (Some(_), _) => "seen".into(),
+            (None, "read") => "expired; request another read".into(),
+            (None, _) => "expired; look again with a new operation_id".into(),
+        });
+    } else if let Some(because) = result
+        .as_deref()
+        .and_then(|r| r.strip_prefix(FAILED_BECAUSE))
+    {
+        reason = Some(because.to_owned());
+        result = Some("failed".into());
     }
-    Ok(json!({
+    let mut job = json!({
         "id": row.try_get::<String, _>("id")?,
         "path": row.try_get::<String, _>("path")?,
         "size": row.try_get::<i64, _>("size")?,
@@ -998,7 +1193,45 @@ async fn status_inner(
         "state": row.try_get::<String, _>("state")?,
         "result": result,
         "kind": kind,
-    }))
+    });
+    if let Some(reason) = reason {
+        job["reason"] = json!(reason);
+    }
+    if let Some(payload) = payload {
+        // The picture is taken by `page_picture`: it belongs in the model's view, not in its text.
+        for part in ["lines", "pageHeight", "problems"] {
+            if !payload[part].is_null() {
+                job[part] = payload[part].clone();
+            }
+        }
+    }
+    Ok(job)
+}
+
+/// The picture a completed look brought back. Whoever may read the job's status may see it.
+pub(crate) async fn page_picture(
+    pool: &SqlitePool,
+    space: &str,
+    operation: &str,
+) -> Result<Option<Vec<u8>>> {
+    use base64::Engine as _;
+    let key: Option<String> = sqlx::query_scalar(
+        "SELECT result FROM space_local_jobs \
+         WHERE space_id=? AND operation_id=? AND kind='look' AND state='completed'",
+    )
+    .bind(space)
+    .bind(operation)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    Ok(key
+        .and_then(|key| read_payload(&key))
+        .and_then(|look| look["picture"].as_str().map(str::to_owned))
+        .and_then(|picture| {
+            base64::engine::general_purpose::STANDARD
+                .decode(picture)
+                .ok()
+        }))
 }
 
 pub(crate) async fn cancel(pool: &SqlitePool, space: &str, operation: &str) -> Result<Value> {
@@ -1115,6 +1348,12 @@ pub async fn handle(
     execute(&state.pool(), &space, req).await
 }
 
+#[cfg(test)]
+pub(crate) async fn handle_for_test(pool: &SqlitePool, space: &str, req: Value) -> Result<Value> {
+    let req = serde_json::from_value(req).unwrap();
+    Ok(execute(pool, space, req).await?.0)
+}
+
 async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Value>> {
     // The signed operator can cancel a check even while its owner is offline.
     // Claiming and completing always require the owner's grant.
@@ -1177,7 +1416,8 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             // Never hand a write job with a missing in-memory payload to the desktop.
             let pending_writes: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM space_local_jobs \
-                 WHERE space_id=? AND grant_hash=? AND kind='create' AND local_id LIKE 'write:%' \
+                 WHERE space_id=? AND grant_hash=? AND kind='create' \
+                   AND (local_id LIKE 'write:%' OR local_id LIKE 'edit:%') \
                    AND (state='waiting_for_device' OR (state='running' AND lease_until <= datetime('now'))) \
                    AND expires_at > datetime('now')",
             )
@@ -1206,12 +1446,12 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                  WHERE id=(SELECT j.id FROM space_local_jobs j \
                      WHERE j.space_id=? AND j.grant_hash=? AND {VALID_ENTRY_J} \
                        AND j.attempts < ? \
-                       AND (j.kind='check' OR (j.kind='create' AND ? AND ?) OR (j.kind IN ('read','render') AND ?)) \
+                       AND (j.kind='check' OR (j.kind='create' AND ? AND ?) OR (j.kind IN ('read','render') AND ?) OR (j.kind='look' AND ? AND ?)) \
                        AND j.expires_at > datetime('now') \
                        AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=j.space_id AND g.token_hash=j.grant_hash) \
                        AND (j.state='waiting_for_device' OR (j.state='running' AND j.lease_until <= datetime('now'))) \
                      ORDER BY j.created_at,j.id LIMIT 1) \
-                 RETURNING id,local_id,path,size,modified_at,kind"
+                 RETURNING id,local_id,path,size,modified_at,kind,request,actor"
             );
             let lease = Uuid::new_v4().to_string();
             let row = sqlx::query(&claim_sql)
@@ -1222,18 +1462,36 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .bind(req.supports_create)
                 .bind(req.bot_access)
                 .bind(req.bot_access)
+                .bind(req.supports_look)
+                .bind(req.bot_access)
                 .fetch_optional(&mut *tx)
                 .await?;
-            let mut job = row.map(|row| -> Result<Value> { Ok(json!({"id":row.try_get::<String,_>("id")?,"localId":row.try_get::<String,_>("local_id")?,"path":row.try_get::<String,_>("path")?,"size":row.try_get::<i64,_>("size")?,"modifiedAt":row.try_get::<String,_>("modified_at")?,"leaseId":lease,"kind":row.try_get::<String,_>("kind")?})) }).transpose()?;
+            let mut job = row
+                .map(|row| -> Result<Value> {
+                    let request: String = row.try_get("request")?;
+                    Ok(json!({
+                        "id": row.try_get::<String, _>("id")?,
+                        "localId": row.try_get::<String, _>("local_id")?,
+                        "path": row.try_get::<String, _>("path")?,
+                        "size": row.try_get::<i64, _>("size")?,
+                        "modifiedAt": row.try_get::<String, _>("modified_at")?,
+                        "leaseId": lease,
+                        "kind": row.try_get::<String, _>("kind")?,
+                        "request": serde_json::from_str::<Value>(&request).ok(),
+                        "actor": row.try_get::<String, _>("actor")?,
+                    }))
+                })
+                .transpose()?;
             if let Some(claimed) = job.as_mut() {
-                if claimed["kind"] == "create"
-                    && claimed["localId"]
-                        .as_str()
-                        .is_some_and(|t| t.starts_with("write:"))
-                {
+                let change = claimed["localId"].as_str().and_then(|t| {
+                    ["write", "edit"]
+                        .into_iter()
+                        .find(|kind| t.strip_prefix(kind).is_some_and(|r| r.starts_with(':')))
+                });
+                if let Some(change) = change.filter(|_| claimed["kind"] == "create") {
                     let id = claimed["id"].as_str().unwrap_or_default().to_owned();
                     if let Some(write) = write_payload(&id) {
-                        claimed["write"] = write;
+                        claimed[change] = write;
                     } else {
                         // Payload expired between check and claim; fail closed guarded by lease_id.
                         sqlx::query(
@@ -1272,7 +1530,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .ok_or_else(|| AppError::Validation("leaseId required".into()))?;
             let renew_sql = format!(
                 "UPDATE space_local_jobs SET lease_until=datetime('now','+2 minutes') \
-                 WHERE id=? AND space_id=? AND grant_hash=? AND kind IN ('read','render','create') \
+                 WHERE id=? AND space_id=? AND grant_hash=? AND kind IN ('read','render','create','look') \
                    AND state='running' AND lease_id=? AND lease_until>datetime('now') \
                    AND expires_at>datetime('now') \
                    AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=space_local_jobs.space_id AND g.token_hash=space_local_jobs.grant_hash) \
@@ -1324,7 +1582,15 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                         raw_result == "failed"
                             || raw_result
                                 .strip_prefix("text:")
-                                .is_some_and(|text| text.len() <= 32768)
+                                .is_some_and(|text| text.len() <= MAX_READ_BYTES)
+                    }
+                    "look" => {
+                        matches!(raw_result.as_str(), "failed" | "unsupported")
+                            || raw_result == "seen"
+                                && req
+                                    .look
+                                    .as_ref()
+                                    .is_some_and(|look| look.picture.len() <= MAX_PICTURE_BYTES)
                     }
                     "render" => raw_result == "failed" || raw_result == format!("Render-{id}.mp4"),
                     "create" => raw_result == "failed" || raw_result == path,
@@ -1375,14 +1641,27 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 }
                 _ => None,
             };
+            let brought = match kind.as_str() {
+                "read" if raw_result.starts_with("text:") => {
+                    Some(json!({ "text": raw_result, "lines": req.lines }))
+                }
+                "look" if raw_result == "seen" => req.look.map(|mut look| {
+                    look.problems.truncate(MAX_PROBLEMS);
+                    for problem in &mut look.problems {
+                        *problem = one_line(problem, MAX_PROBLEM_CHARS);
+                    }
+                    json!(look)
+                }),
+                _ => None,
+            };
             let stored_read_key;
-            let result = if kind == "read" && raw_result.starts_with("text:") {
+            let result = if let Some(brought) = brought {
                 let key = format!(
                     "read:{id}:{lease}:{}",
-                    rushdino_common::digest::sha256_hex(&raw_result)
+                    rushdino_common::digest::sha256_hex(brought.to_string())
                 );
                 if read_payload(&key).is_none() {
-                    remember_read(&key, json!(raw_result));
+                    remember_read(&key, brought);
                     stored_read_key = Some(key.clone());
                 } else {
                     stored_read_key = None;
@@ -1390,7 +1669,14 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 key
             } else {
                 stored_read_key = None;
-                raw_result
+                match req
+                    .reason
+                    .map(|reason| one_line(&reason, MAX_REASON_CHARS))
+                    .filter(|reason| !reason.is_empty() && raw_result == "failed")
+                {
+                    Some(reason) => format!("{FAILED_BECAUSE}{reason}"),
+                    None => raw_result,
+                }
             };
             let complete_sql = format!(
                 "UPDATE space_local_jobs \
@@ -1464,7 +1750,9 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 return Err(err.into());
             }
             if changed > 0 {
-                if kind == "create" && local_id.starts_with("write:") {
+                if kind == "create"
+                    && (local_id.starts_with("write:") || local_id.starts_with("edit:"))
+                {
                     forget(&id);
                 }
                 notify_change();
@@ -1476,10 +1764,14 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
 }
 
 #[cfg(test)]
+#[path = "local_jobs_page_tests.rs"]
+mod page_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn request(action: &str, job: Option<&Value>) -> Request {
+    pub(super) fn request(action: &str, job: Option<&Value>) -> Request {
         Request {
             action: action.into(),
             token: "device-token".into(),
@@ -1488,14 +1780,18 @@ mod tests {
             result: job.map(|_| "available".into()),
             modified_at: None,
             entry: None,
+            reason: None,
+            lines: None,
+            look: None,
             bot_access: false,
             supports_create: false,
+            supports_look: false,
         }
     }
 
     /// The payload caches are one per process, and a test that fills them evicts what another
     /// test still has to read.
-    static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(super) static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn claims_receipts_and_revocations_obey_job_state() {
@@ -1604,7 +1900,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','file.txt','text',5,'rev')").execute(&pool).await.unwrap();
-        enqueue_content(&pool, "s", "file.txt", "op", "read", "bot", "chat")
+        enqueue_content(&pool, "s", "file.txt", "op", Content::READ, "bot", "chat")
             .await
             .unwrap();
         assert!(status(&pool, "s", "op").await.is_err());
@@ -1834,7 +2130,7 @@ mod tests {
             "s",
             "clip.mp4",
             "bad-render",
-            "render",
+            Content::Render,
             "bot",
             "chat"
         )
@@ -1873,7 +2169,7 @@ mod tests {
             "s",
             "App.canvas/sub/Home.svg",
             "c-read",
-            "read",
+            Content::READ,
             "bot",
             "chat",
         )
@@ -1908,7 +2204,7 @@ mod tests {
             "s",
             "App.canvas/sub/Home.svg",
             "c-read",
-            "read",
+            Content::READ,
             "bot",
             "chat",
         )
@@ -2026,7 +2322,7 @@ mod tests {
             "s",
             "note.md",
             "op-read",
-            "read",
+            Content::READ,
             "scout",
             "inbox-scout@conv-sf1",
         )
@@ -2072,7 +2368,7 @@ mod tests {
             "s",
             "note.md",
             "op-read",
-            "read",
+            Content::READ,
             "scout",
             "inbox-scout@conv-sf1",
         )

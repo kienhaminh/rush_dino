@@ -4,13 +4,14 @@
 mod blocks;
 mod changes;
 mod hotkeys;
-#[cfg(target_os = "macos")]
-mod html;
 mod markdown;
 mod notion;
 mod outline;
+mod page;
 pub mod readonly;
 mod round_trip;
+#[cfg(target_os = "macos")]
+mod running;
 mod selection_bar;
 mod slash;
 
@@ -68,8 +69,8 @@ pub(super) struct DocumentState {
     slash_dismissed_prefix: Option<String>,
     selection_toolbar_pos: Option<Point<Pixels>>,
     last_mouse_up: Option<Point<Pixels>>,
-    #[cfg(target_os = "macos")]
-    html_window: Option<html::Preview>,
+    /// What a page keeps beside its text.
+    page: page::PageState,
     format_note: Option<String>,
     link_input: Option<Entity<InputState>>,
     link_selection: Option<(BlockSelection, String)>,
@@ -115,8 +116,7 @@ impl DocumentState {
             slash_dismissed_prefix: None,
             selection_toolbar_pos: None,
             last_mouse_up: None,
-            #[cfg(target_os = "macos")]
-            html_window: None,
+            page: page::PageState::default(),
             format_note: None,
             link_input,
             link_selection: None,
@@ -259,6 +259,25 @@ impl DocumentState {
         self.buffer.modified_at.as_deref()
     }
 
+    /// The file left the screen.
+    pub(super) fn hidden(&self) {
+        self.page.hidden();
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn fill_versions(
+        &mut self,
+        versions: Vec<crate::models::spaces::PageVersion>,
+        earlier: Option<String>,
+    ) {
+        self.page.fill(versions, earlier);
+    }
+
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn running_page(&self) -> Result<(Option<String>, Vec<String>), String> {
+        self.page.snapshot()
+    }
+
     pub fn is_saving(&self) -> bool {
         self.buffer.saving
     }
@@ -292,6 +311,7 @@ impl DocumentState {
         reset_mdx_mode: bool,
     ) {
         self.buffer.reset_for_retarget(clear_revision);
+        self.page = page::PageState::default();
         if clear_saved {
             self.saved = None;
         }
@@ -815,6 +835,7 @@ impl FilePage {
                         if let Some(input) = text.input.clone() {
                             this.set_input_text(&input, body.clone(), cx);
                         }
+                        this.load_versions(cx);
                         if !content.file.truncated
                             && let Some(rich) = this.document.rich.clone()
                         {
@@ -1026,6 +1047,7 @@ impl FilePage {
                             return;
                         }
                         this.document.saved = Some(saved);
+                        this.load_versions(cx);
                         match this
                             .document
                             .buffer
@@ -1129,16 +1151,7 @@ impl FilePage {
 
     /// What the text can be shown as, besides the editor, and Save for what was typed.
     pub(super) fn document_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut actions = Vec::new();
-        #[cfg(target_os = "macos")]
-        if self.document.is_loaded() && self.document.note.is_none() && html::supports(&self.path) {
-            actions.push(
-                ghost_button("file-html-preview")
-                    .label("Preview")
-                    .on_click(cx.listener(|this, _, _, cx| this.preview_html(cx)))
-                    .into_any_element(),
-            );
-        }
+        let mut actions = self.page_actions(cx);
         let partial = self.document.is_partial();
         if self.kind == FileKind::Doc
             && self.document.is_loaded()
@@ -1195,6 +1208,9 @@ impl FilePage {
             let changed = "This file changed while you were editing it.";
             return Some(notice_line(changed, false, actions, &rush));
         }
+        if let Some(notice) = self.page_notice(&rush, cx) {
+            return Some(notice);
+        }
         let said = text.note.as_ref().or(text.format_note.as_ref())?;
         Some(notice_line(said.clone(), false, actions, &rush))
     }
@@ -1203,13 +1219,20 @@ impl FilePage {
         &mut self,
         rush: RushTheme,
         width: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(input) = self.document.input.clone() else {
+        if let Some(page) = self.render_page(window, cx) {
+            return page;
+        }
+        let Some(mut input) = self.document.input.clone() else {
             return div().into_any_element();
         };
         let is_doc = self.kind == FileKind::Doc;
-        let truncated = self.document.is_partial();
+        let mut truncated = self.document.is_partial();
+        if let Some(earlier) = self.earlier_source(window, cx) {
+            (input, truncated) = (earlier, true);
+        }
         let preview = is_doc && self.document.preview;
         let rich_mode = is_doc && !self.document.source_mode && !preview && !truncated;
         let loaded = self.document.saved.is_some();

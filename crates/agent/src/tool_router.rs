@@ -22,6 +22,16 @@ use crate::{
 
 pub(crate) const MAX_TOOL_IMAGES: usize = 4;
 
+/// Whether a call may put a picture in the model's view.
+pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
+    match tool {
+        "view_image" | "render_preview" | "context_source" => true,
+        "browser" => arguments["action"] == "screenshot",
+        "space" => arguments["action"] == "view_page",
+        _ => false,
+    }
+}
+
 /// Timing data for a single tool execution, returned from the react loop for persistence.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolTimingRecord {
@@ -135,11 +145,7 @@ pub(crate) async fn dispatch_tool_calls(
         if context.turn_provider.is_none() {
             context.turn_provider = provider.clone();
         }
-        let wants_image = matches!(
-            call.name.as_str(),
-            "view_image" | "render_preview" | "context_source"
-        ) || (call.name == "browser" && call.arguments["action"] == "screenshot");
-        context.tool_image = if wants_image
+        context.tool_image = if shows_picture(&call.name, &call.arguments)
             && image_slots > 0
             && context
                 .turn_provider

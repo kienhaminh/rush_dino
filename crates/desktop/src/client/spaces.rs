@@ -1,6 +1,6 @@
 //! Local My Space files and their server-backed chats and references.
 
-use super::local_disk;
+use super::{local_disk, local_versions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -126,7 +126,9 @@ impl ApiClient {
     pub async fn space_delete_entry(&self, id: &str, path: &str) -> Result<Value, ApiError> {
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_disk::trash(root, &path).map(|_| json!({"ok":true}))
+            local_disk::trash(root, &path)?;
+            local_versions::deleted(root, &path);
+            Ok(json!({"ok":true}))
         })
         .await
     }

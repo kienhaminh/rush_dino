@@ -382,6 +382,34 @@ pub struct FileMessageRequest {
     pub parent_id: Option<String>,
 }
 
+/// Who a page's version came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedBy {
+    You,
+    /// The bot's id.
+    Bot(String),
+    /// Something other than RushDino wrote the file.
+    Elsewhere,
+}
+
+/// One save of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageVersion {
+    pub id: String,
+    pub saved_at: String,
+    pub by: SavedBy,
+    pub size: u64,
+}
+
+/// Whether the file at `path` is a page: it opens running, not as text.
+pub fn is_page(path: &str) -> bool {
+    file_name(path).rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty() && (ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+    })
+}
+
 /// The last segment of a `/`-separated path.
 pub fn file_name(path: &str) -> &str {
     path.trim_end_matches('/')

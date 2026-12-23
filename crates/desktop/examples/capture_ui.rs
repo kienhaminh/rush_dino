@@ -162,6 +162,46 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
     }
 }
 
+/// A page a bot wrote, for the scenes of its history.
+const REVENUE_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Revenue</title>
+<style>
+  body { font: 15px/1.5 system-ui; margin: 40px }
+  .card { border-radius: 14px; padding: 20px; background: #f5f5f8 }
+</style>
+<h1>Revenue, Q4</h1>
+<div class="card" id="total"></div>
+<script>
+  const months = { Oct: 412, Nov: 398, Dec: 430 };
+  const total = Object.values(months).reduce((a, b) => a + b);
+  document.getElementById("total").textContent = `$${total}k`;
+</script>
+"#;
+
+/// What the page held after each save, newest first.
+fn page_versions() -> Vec<rushdino_desktop::models::spaces::PageVersion> {
+    use rushdino_desktop::models::spaces::{PageVersion, SavedBy};
+    let bot = |id: &str| SavedBy::Bot(id.to_owned());
+    [
+        (bot("architect"), 4),
+        (SavedBy::You, 26),
+        (bot("architect"), 60 * 3),
+        (bot("main"), 60 * 30),
+        (SavedBy::Elsewhere, 60 * 24 * 6),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(ix, (by, minutes))| PageVersion {
+        id: ix.to_string(),
+        saved_at: (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339(),
+        by,
+        size: 640,
+    })
+    .collect()
+}
+
 /// A document long enough to show an outline, with the blocks a team's notes use.
 const LAUNCH_NOTES: &str = "# Launch notes
 
@@ -1796,6 +1836,8 @@ fn main() {
             ("file_document_cursors", "Launch.md", "doc"),
             ("file_document_plain_text", "notes.txt", "text"),
             ("file_document_revision", "Launch.md", "doc"),
+            ("file_page_history", "Revenue.html", "text"),
+            ("file_page_earlier", "Revenue.html", "text"),
             ("file_video_empty", "Launch.rdvideo", "video"),
             ("file_video_error", "Launch.rdvideo", "video"),
         ] {
@@ -1809,7 +1851,11 @@ fn main() {
             }) {
                 continue;
             }
-            let body = LAUNCH_NOTES;
+            let body = if path.ends_with(".html") {
+                REVENUE_PAGE
+            } else {
+                LAUNCH_NOTES
+            };
             cx.update(|app| {
                 app_state.update(app, |s, cx| {
                     apply_base_fixture(s);
@@ -1855,6 +1901,23 @@ fn main() {
                     let bots = [("architect", "review checklist"), ("main", "schedule")];
                     let cursors = file_page::at_work(path, &bots, vec![ticked]);
                     cx.update(|app| page_snapshot::cursors(&page, cursors, app));
+                }
+                if scene.starts_with("file_page_") {
+                    let earlier = (scene == "file_page_earlier").then(|| body.to_owned());
+                    let menu = earlier.is_none();
+                    let versions = page_versions();
+                    cx.update(|app| page_snapshot::versions(&page, versions, earlier, app));
+                    settle(&mut cx);
+                    if menu {
+                        // The header's third control from the right on macOS, the second
+                        // elsewhere: only macOS runs pages and so offers their source.
+                        let x = if cfg!(target_os = "macos") {
+                            1114.
+                        } else {
+                            1146.
+                        };
+                        click(&mut cx, window, x, 22.);
+                    }
                 }
                 window
             };

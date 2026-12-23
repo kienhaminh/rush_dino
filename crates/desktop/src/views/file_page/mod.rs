@@ -182,6 +182,28 @@ pub mod snapshot {
         });
     }
 
+    /// What a page held after each save, newest first, with the text of the second newest on
+    /// screen when `earlier` gives it.
+    pub fn versions(
+        view: &Entity<FilePage>,
+        versions: Vec<crate::models::spaces::PageVersion>,
+        earlier: Option<String>,
+        cx: &mut App,
+    ) {
+        view.update(cx, |view, cx| {
+            view.document.fill_versions(versions, earlier);
+            cx.notify();
+        });
+    }
+
+    /// The text the page runs now and what failed in it, or why it does not run.
+    pub fn running_page(
+        view: &Entity<FilePage>,
+        cx: &App,
+    ) -> Result<(Option<String>, Vec<String>), String> {
+        view.read(cx).document.running_page()
+    }
+
     pub fn song_state(view: &Entity<FilePage>, cx: &App) -> (String, Option<Song>) {
         view.read(cx).song.fixture_state()
     }
@@ -569,6 +591,7 @@ impl FilePage {
         self.song.stop();
         self.video.pause();
         self.viewer.pause();
+        self.document.hidden();
         cx.notify();
     }
 
@@ -632,7 +655,7 @@ impl FilePage {
             FileKind::Canvas => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
-            FileKind::Doc | FileKind::Text => self.render_document(rush, width, cx),
+            FileKind::Doc | FileKind::Text => self.render_document(rush, width, window, cx),
             _ => self.render_viewer(rush, width, window, cx),
         }
     }
