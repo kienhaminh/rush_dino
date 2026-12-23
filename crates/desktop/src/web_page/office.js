@@ -23,16 +23,21 @@
       .test(family)) return '"Times New Roman", serif';
     return '"Helvetica Neue", Arial, sans-serif';
   };
+  const whole = (family) => {
+    // Apple's own Times sets the marks of "ế" beside the letter. This one runs just as wide.
+    const marked = /^\s*["']?times["']?\s*(,|$)/i.test(family) ? '"Times New Roman", ' : "";
+    return `${marked}${family}, ${standIn(family)}`;
+  };
   const LOOKS = {
     letter: `
       .rush-paper { margin: 0 auto ${EDGE}px !important; background: #fff; box-shadow: ${LINE}; }
       .rush-typed { box-sizing: border-box; width: 612px; min-height: 792px; padding: 72px; }
       .rush-paper:not(.rush-typed) td { padding: 0 5px; }
       table.rush-lined td { border: thin solid #7f7f7f; }
-      img:not([src]) { border: 1px dashed #b5b5b5 !important; background: #f5f5f5; }`,
+      img:not([src]) { background: #f5f5f5; }`,
     deck: `
       .rush-paper { margin: 0 auto 20px !important; box-shadow: ${LINE} !important; }
-      img:not([src]) { border: 1px dashed #b5b5b5 !important; background: #f5f5f5; }`,
+      img:not([src]) { background: #f5f5f5; }`,
     workbook: `
       .rush-paper { position: relative; width: max-content; background: #fff; box-shadow: ${LINE}; }
       img:not([src]) { display: none; }`,
@@ -58,9 +63,8 @@
           if (name) without.add(name);
           continue;
         }
-        const whole = `${family}, ${standIn(family)}`;
-        rule.style.fontFamily = whole;
-        if (name) fonts.set(name, whole);
+        rule.style.fontFamily = whole(family);
+        if (name) fonts.set(name, rule.style.fontFamily);
       }
     }
     const fontOf = (el) => el && fonts.get(el.classList[0]);
@@ -75,6 +79,41 @@
     }
   };
 
+  /// Gives a letter's lists the marks and indents the file has. The converter leaves out many
+  /// marks, sets every level at one indent, and starts the first line right after its mark.
+  const mendLists = (items = []) => {
+    const lines = [...document.querySelectorAll("div[class] div[class]")]
+      .filter((line) => !line.querySelector("p, div, table"));
+    const markOf = (line) => {
+      const [first, next] = line.children;
+      const text = next ? first.textContent.trim() : "";
+      return /^([^\p{L}\p{N}\s]|o|[\p{L}\p{N}.]{1,8}[.)])$/u.test(text) ? first : null;
+    };
+    lines.forEach((line, i) => {
+      let mark = markOf(line);
+      const item = items.length === lines.length ? items[i] : null;
+      // A number the app counts another way stays as the converter wrote it.
+      const same = !mark || !/[\p{L}\p{N}]/u.test(mark.textContent) || mark.textContent.trim() === item?.mark;
+      if (item && same) {
+        line.style.marginLeft = `${item.left}px`;
+        line.style.textIndent = `${item.first}px`;
+        if (item.close) line.style.marginBottom = "0";
+        if (mark) mark.remove();
+        mark = null;
+        if (item.mark && line.firstElementChild) {
+          mark = document.createElement("span");
+          mark.className = line.firstElementChild.className;
+          mark.textContent = `${item.mark} `;
+          line.prepend(mark);
+        }
+      }
+      const room = -parseFloat(getComputedStyle(line).textIndent);
+      if (mark && room > 0) {
+        mark.style.cssText += `; display: inline-block; white-space: pre; text-indent: 0; min-width: ${room}px`;
+      }
+    });
+  };
+
   let kind = "letter";
   let papers = [];
   let own = { width: 1, height: 1 };
@@ -84,7 +123,8 @@
   const seen = () => { middle = (scrollY + innerHeight / 2) / Math.max(1, root().scrollHeight); };
 
   const scale = () => {
-    const wide = (innerWidth - 2 * EDGE) / own.width;
+    // Without the scroll bar, which some have always in view.
+    const wide = (root().clientWidth - 2 * EDGE) / own.width;
     if (kind === "workbook") return OWN_SIZE;
     if (kind === "letter") return Math.min(OWN_SIZE, wide);
     return Math.min(wide, (innerHeight - EDGE - DOCK) / own.height);
@@ -92,8 +132,14 @@
   /// Fits the pages to the window, times the user's zoom, with the same place in the middle.
   const lay = () => {
     const at = middle;
-    const now = Math.max(.1, scale() * zoom);
-    for (const paper of papers) paper.style.zoom = now;
+    const fit = () => {
+      const now = Math.max(.1, scale() * zoom);
+      for (const paper of papers) paper.style.zoom = now;
+    };
+    const room = root().clientWidth;
+    fit();
+    // The pages may have brought the scroll bar, or sent it away.
+    if (root().clientWidth !== room) fit();
     if (scrollY > 0) scrollTo(scrollX, at * root().scrollHeight - innerHeight / 2);
     seen();
   };
@@ -138,12 +184,14 @@
     const body = document.body;
     mendFonts();
     const style = document.createElement("style");
-    const font = note.font ? `"${note.font.replaceAll(/["\\]/g, "")}", ${standIn(note.font)}` : standIn("");
+    const font = note.font ? whole(`"${note.font.replaceAll(/["\\]/g, "")}"`) : standIn("");
+    const size = note.size ? `font-size: ${Number(note.size)}px;` : "";
     style.textContent = `${FACES}
       html { visibility: visible !important; scroll-padding: ${EDGE}px 0 ${DOCK}px; }
       body { box-sizing: border-box; width: max-content; min-width: 100%; margin: 0 !important;
         padding: ${EDGE}px ${EDGE}px ${DOCK}px; background: none !important; font-family: ${font};
-        ${note.size ? `font-size: ${Number(note.size)}px;` : ""} cursor: auto; }
+        ${size} cursor: auto; }
+      table { ${size} }
       ${LOOKS[kind]}`;
     document.head.append(style);
     papers = [...body.querySelectorAll(kind === "deck" ? ":scope > div.slide" : ":scope > div")];
@@ -157,10 +205,19 @@
     }
     papers.forEach((paper) => paper.classList.add("rush-paper"));
     const tables = document.getElementsByTagName("table");
-    if (note.lined && note.lined.length === tables.length) {
-      note.lined.forEach((lined, i) => lined && tables[i].classList.add("rush-lined"));
+    if (note.tables && note.tables.length === tables.length) {
+      note.tables.forEach(({ lined, after }, i) => {
+        if (lined) tables[i].classList.add("rush-lined");
+        if (after === undefined || !note.after) return;
+        // Only what has the document's room under it takes the table's.
+        for (const line of tables[i].querySelectorAll("p, td > div > div")) {
+          const has = parseFloat(getComputedStyle(line).marginBottom);
+          if (Math.abs(has - note.after) < .3) line.style.marginBottom = `${after}px`;
+        }
+      });
     }
     if (kind === "letter") {
+      mendLists(note.items);
       // A column is as wide as the file says, not as its words are. The converter only says "at most".
       for (const cell of body.querySelectorAll("td > div")) {
         const most = parseFloat(cell.style.maxWidth);

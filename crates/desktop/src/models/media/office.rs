@@ -12,6 +12,8 @@ use roxmltree::{Document, Node};
 use serde::Serialize;
 use zip::ZipArchive;
 
+mod lists;
+
 /// Where a zip's closing record is looked for: it is 22 bytes, then a comment of up to 64 KiB.
 const ZIP_END: u64 = 22 + 65_535;
 /// The most read of one part of a file, however large it unpacks.
@@ -59,10 +61,23 @@ struct Note {
     font: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<f32>,
-    /// For each table, whether its style draws its lines. The converter draws only those a table
-    /// or a cell names itself.
+    /// The room under a paragraph that names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<f32>,
+    /// What each table takes from its style. The converter knows only what a table, a cell or a
+    /// paragraph names itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    lined: Vec<bool>,
+    tables: Vec<Table>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    items: Vec<lists::Item>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+struct Table {
+    lined: bool,
+    /// The room under its paragraphs, in place of the document's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    after: Option<f32>,
 }
 
 impl Office {
@@ -196,7 +211,8 @@ fn gather(file: &Path, bytes: u64, made_in: tempfile::TempDir) -> Result<Office,
         .canonicalize()
         .map_err(unread)?;
     let text_of = |name: &str| {
-        std::fs::read(folder.join(name)).map(|text| String::from_utf8_lossy(&text).into_owned())
+        std::fs::read(folder.join(name))
+            .map(|text| with_styles(&String::from_utf8_lossy(&text), &folder))
     };
     let text = text_of(PAGE).map_err(unread)?;
     let kind = match extension(file).as_str() {
@@ -248,8 +264,7 @@ fn sheets(text: &str) -> Vec<(String, String)> {
             .strip_prefix("<a href=\"")
             .and_then(|after| after.split_once('"'))
             .map(|(page, _)| page)
-            // A file it wrote beside its page, never a path to another.
-            .filter(|page| page.starts_with("Attachment") && !page.contains(['/', '\\']));
+            .filter(|page| is_beside(page));
         if let Some(page) = page {
             let name = name
                 .replace("&lt;", "<")
@@ -262,6 +277,35 @@ fn sheets(text: &str) -> Vec<(String, String)> {
         rest = after;
     }
     found
+}
+
+/// The page with the style sheets beside it written into it: the page is mended before a file it
+/// links to is there.
+fn with_styles(text: &str, folder: &Path) -> String {
+    const LINK: &str = "<link href=\"";
+    let mut whole = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, link)) = rest.split_once(LINK) {
+        whole.push_str(before);
+        let styles = link.split_once('>').and_then(|(link, after)| {
+            let name = link.split('"').next().filter(|name| is_beside(name))?;
+            let styles = std::fs::read_to_string(folder.join(name)).ok()?;
+            (name.ends_with(".css") && !styles.contains("</")).then_some((styles, after))
+        });
+        rest = if let Some((styles, after)) = styles {
+            whole.push_str(&format!("<style>{styles}</style>"));
+            after
+        } else {
+            whole.push_str(LINK);
+            link
+        };
+    }
+    whole + rest
+}
+
+/// Whether the converter wrote this file beside its page: never a path to another.
+fn is_beside(name: &str) -> bool {
+    name.starts_with("Attachment") && !name.contains(['/', '\\'])
 }
 
 /// The newer formats are zips, whose last record is written last. The rest are taken as they are.
@@ -335,47 +379,67 @@ fn letter_note(archive: &mut ZipArchive<File>) -> Note {
         .and_then(|size| value(size, "val")?.parse::<f32>().ok())
         // Word counts in half points.
         .map(|half| half / 2.0);
-    let lined = part_of(archive, "word/document.xml")
-        .and_then(|text| {
-            let document = Document::parse(&text).ok()?;
-            Some(lined_tables(&document, &styles))
-        })
-        .unwrap_or_default();
-    Note { font, size, lined }
+    let after = child(styles.root_element(), "docDefaults")
+        .and_then(|defaults| child(defaults, "pPrDefault"))
+        .and_then(room_after);
+    let mut note = Note {
+        font,
+        size,
+        after,
+        ..Default::default()
+    };
+    let text = part_of(archive, "word/document.xml").unwrap_or_default();
+    let Ok(document) = Document::parse(&text) else {
+        return note;
+    };
+    note.tables = tables(&document, &styles);
+    let numbering = part_of(archive, "word/numbering.xml").unwrap_or_default();
+    if let Ok(numbering) = Document::parse(&numbering) {
+        note.items = lists::items(&document, &styles, &numbering);
+    }
+    note
 }
 
-/// For each table of the document, whether its style draws lines in it.
-fn lined_tables(document: &Document, styles: &Document) -> Vec<bool> {
+/// The style of this id, then those it is based on: it takes from them what it does not say.
+fn line_of<'a, 'i>(
+    styles: &'a Document<'i>,
+    id: Option<&str>,
+) -> impl Iterator<Item = Node<'a, 'i>> {
     let named = |id: &str| {
         styles.root_element().children().find(|style| {
             style.tag_name().name() == "style" && value(*style, "styleId") == Some(id)
         })
     };
-    let draws = |id: &str| {
-        let mut next = named(id);
-        // A style takes what it does not say from the one it is based on.
-        for _ in 0..16 {
-            let Some(style) = next else { return false };
-            let borders = child(style, "tblPr").and_then(|look| child(look, "tblBorders"));
-            if let Some(borders) = borders {
-                return borders
-                    .children()
-                    .filter_map(|side| value(side, "val"))
-                    .any(|line| !matches!(line, "nil" | "none"));
-            }
-            next = child(style, "basedOn")
-                .and_then(|on| value(on, "val"))
-                .and_then(named);
-        }
-        false
+    std::iter::successors(id.and_then(named), move |style| {
+        named(value(child(*style, "basedOn")?, "val")?)
+    })
+    .take(16)
+}
+
+/// The room under a paragraph as a style says it, in points; Word counts in twentieths.
+fn room_after(style: Node) -> Option<f32> {
+    let spacing = child(child(style, "pPr")?, "spacing")?;
+    Some(value(spacing, "after")?.parse::<f32>().ok()? / 20.0)
+}
+
+/// What each table of the document takes from its style.
+fn tables(document: &Document, styles: &Document) -> Vec<Table> {
+    let draws = |style: Node| {
+        let borders = child(child(style, "tblPr")?, "tblBorders")?;
+        let mut lines = borders.children().filter_map(|side| value(side, "val"));
+        Some(lines.any(|line| !matches!(line, "nil" | "none")))
     };
     document
         .descendants()
         .filter(|node| node.tag_name().name() == "tbl")
         .map(|table| {
-            child(table, "tblPr")
-                .and_then(|look| value(child(look, "tblStyle")?, "val"))
-                .is_some_and(draws)
+            let style =
+                child(table, "tblPr").and_then(|look| value(child(look, "tblStyle")?, "val"));
+            let line: Vec<_> = line_of(styles, style).collect();
+            Table {
+                lined: line.iter().find_map(|style| draws(*style)).unwrap_or(false),
+                after: line.iter().find_map(|style| room_after(*style)),
+            }
         })
         .collect()
 }
@@ -492,15 +556,18 @@ mod tests {
 
     const W: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
 
-    // Failure cases: a table drawn with Word's own "Table Grid" loses its lines, one that only
-    // lays text out gets some, and text in the document's default font shows in another.
+    // Failure cases: a table drawn with Word's own "Table Grid" loses its lines or gets rows too
+    // tall, one that only lays text out gets some, and text in the document's default font shows
+    // in another.
     #[test]
-    fn a_letter_tells_its_font_and_which_tables_have_lines() {
+    fn a_letter_tells_its_font_and_what_its_tables_look_like() {
         let styles = format!(
             "<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr>\
-             <w:rFonts w:asciiTheme=\"minorHAnsi\"/><w:sz w:val=\"23\"/></w:rPr></w:rPrDefault></w:docDefaults>\
+             <w:rFonts w:asciiTheme=\"minorHAnsi\"/><w:sz w:val=\"23\"/></w:rPr></w:rPrDefault>\
+             <w:pPrDefault><w:pPr><w:spacing w:after=\"160\"/></w:pPr></w:pPrDefault></w:docDefaults>\
              <w:style w:styleId=\"TableNormal\"><w:tblPr/></w:style>\
-             <w:style w:styleId=\"TableGrid\"><w:basedOn w:val=\"TableNormal\"/><w:tblPr><w:tblBorders>\
+             <w:style w:styleId=\"TableGrid\"><w:basedOn w:val=\"TableNormal\"/>\
+             <w:pPr><w:spacing w:after=\"0\" w:line=\"240\"/></w:pPr><w:tblPr><w:tblBorders>\
              <w:top w:val=\"single\"/></w:tblBorders></w:tblPr></w:style>\
              <w:style w:styleId=\"Mine\"><w:basedOn w:val=\"TableGrid\"/></w:style>\
              <w:style w:styleId=\"Bare\"><w:basedOn w:val=\"TableGrid\"/><w:tblPr><w:tblBorders>\
@@ -535,15 +602,27 @@ mod tests {
         assert_eq!(letter.kind, Kind::Letter);
         assert_eq!(letter.note.font.as_deref(), Some("Aptos"));
         assert_eq!(letter.note.size, Some(11.5));
-        assert_eq!(letter.note.lined, [false, true, true, false, false]);
+        assert_eq!(letter.note.after, Some(8.0));
+        let table = |lined, after| Table { lined, after };
+        assert_eq!(
+            letter.note.tables,
+            [
+                table(false, None),
+                table(true, Some(0.0)),
+                table(true, Some(0.0)),
+                table(false, Some(0.0)),
+                table(false, None),
+            ]
+        );
         let page = letter.page(0, "#eee", 1.5);
         assert!(page.starts_with("<meta name=\"rushdino\" content=\"{&quot;kind&quot;:&quot;letter&quot;,&quot;zoom&quot;:1.5,"), "{page}");
         assert!(page.ends_with("Kính gửi</div></body></html>"));
         assert!(!page.to_lowercase().contains("doctype"));
     }
 
-    // Failure cases: a sheet's name shows as markup, another file is read through a tab, and a
-    // workbook made by a script shows zeros nobody is told of.
+    // Failure cases: a sheet's name shows as markup, another file is read through a tab or a
+    // link, a sheet shows before its style is there, and a workbook made by a script shows zeros
+    // nobody is told of.
     #[test]
     fn a_workbook_has_its_sheets_and_says_what_it_lacks() {
         let tab = |name: &str, page: &str| {
@@ -561,8 +640,15 @@ mod tests {
         .concat();
         let made = [
             (PAGE, page.as_str()),
-            ("Attachment5.html", "hai"),
-            ("Attachment7.html", "một"),
+            (
+                "Attachment5.html",
+                "<link href=\"../secret.css\"><link href=\"Attachment9.css\">hai",
+            ),
+            (
+                "Attachment7.html",
+                "<link href=\"Attachment1.css\" rel=\"stylesheet\"><b>một</b>",
+            ),
+            ("Attachment1.css", "td > p { margin: 0 }"),
         ];
         let counted = "<row><c r=\"A1\"><f>B1+C1</f><v>3</v></c><c r=\"A2\" t=\"str\"><f>B2</f><v></v></c>\
                        <c r=\"A3\"><v>0</v></c></row>";
@@ -573,8 +659,11 @@ mod tests {
         );
         let names: Vec<_> = book.parts.iter().map(|part| part.name.as_str()).collect();
         assert_eq!(names, ["Ngân sách", "Q1 & <thử>"]);
-        assert!(book.page(0, "#eee", 1.0).ends_with("một"));
-        assert!(book.page(1, "#eee", 1.0).ends_with("hai"));
+        assert!(
+            book.page(0, "#eee", 1.0)
+                .ends_with("<style>td > p { margin: 0 }</style><b>một</b>")
+        );
+        assert_eq!(book.parts[1].text, made[1].1);
         assert_eq!(book.lacks, Vec::<&str>::new());
 
         for uncounted in [

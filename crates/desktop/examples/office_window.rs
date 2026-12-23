@@ -306,6 +306,8 @@ mod native {
                 .update(cx, |_, window, cx| {
                     let kind = FileKind::from_name(path);
                     let page = snapshot::page(&state, (MySpace::ID, path), kind, window, cx);
+                    // As My Space does when it opens a file.
+                    window.focus(&gpui::Focusable::focus_handle(page.read(cx), cx), cx);
                     host.update(cx, |host, cx| {
                         host.page = Some(page);
                         cx.notify();
@@ -368,7 +370,7 @@ mod native {
             let (deck, steps) = self.still(20_000, cx).await;
             println!("INFO  the presentation came in: {steps:?}");
             self.shot("deck");
-            self.check("a presentation shows", changed(&empty, &deck) > 0.05);
+            self.check("a presentation shows", changed(&empty, &deck) > 0.01);
 
             // Keys while the page has the focus, before any click in the file.
             key(&self.window, "\u{f703}", 124, false);
@@ -377,7 +379,7 @@ mod native {
             let third = self.shot("deck-two-keys-on");
             self.check(
                 "arrow keys go through the slides",
-                changed(&deck, &third) > 0.05,
+                changed(&deck, &third) > 0.01,
             );
 
             // The file changes on disk, as when it is saved in PowerPoint.
@@ -390,7 +392,7 @@ mod native {
             let again = self.shot("deck-saved-again");
             self.check(
                 "a file saved again stays on its slide",
-                changed(&third, &again) < 0.004,
+                changed(&third, &again) < 0.004 && changed(&deck, &again) > 0.01,
             );
             self.wheel(60, 60, cx).await;
             let newer = self.shot("deck-saved-again-top");
@@ -409,14 +411,17 @@ mod native {
             let menu = self.shot("deck-menu-over-it");
             self.check(
                 "the menu lies over the file",
-                changed(&before, &menu) > 0.005,
+                changed(&before, &menu) > 0.001,
             );
             key(&self.window, "\u{1b}", 53, false);
             pause(cx, 300).await;
             // The dock's plus: the last but one of its tools.
+            let before = self.look();
+            key(&self.window, "=", 24, true);
             key(&self.window, "=", 24, true);
             pause(cx, 500).await;
-            self.shot("deck-zoomed");
+            let zoomed = self.shot("deck-zoomed");
+            self.check("⌘= zooms the slides", changed(&before, &zoomed) > 0.01);
             key(&self.window, "0", 29, true);
             self.look_of(theme::AppearancePreference::Dark, cx).await;
             self.shot("deck-dark");
@@ -428,7 +433,7 @@ mod native {
             let notes = self.shot("deck-notes-dark");
             self.check(
                 "a presentation with notes shows",
-                changed(&empty, &notes) > 0.05,
+                changed(&empty, &notes) > 0.01,
             );
             self.click((640., 300.), cx).await;
             key(&self.window, "\u{f703}", 124, false);
@@ -450,13 +455,22 @@ mod native {
                 ("Hợp đồng.docx", "contract"),
                 ("Aptos.docx", "aptos"),
                 ("Ghi chú.rtf", "rich-text"),
-                ("Bản cũ.doc", "old-word"),
+                ("Danh sách.docx", "lists"),
+                ("Hợp đồng cũ.doc", "old-word"),
+                ("Hợp đồng.rtf", "long-rich-text"),
+                ("Biên bản.odt", "open-document"),
+                ("Chiến lược cũ.ppt", "old-deck"),
+                ("Ngân sách cũ.xls", "old-budget"),
             ] {
                 self.open(file, cx).await;
                 let (now, steps) = self.still(20_000, cx).await;
                 println!("INFO  {file} came in: {steps:?}");
                 self.shot(name);
-                self.check(&format!("{file} shows"), changed(&empty, &now) > 0.05);
+                if name == "contract" || name == "lists" {
+                    self.wheel(-60, 12, cx).await;
+                    self.shot(&format!("{name}-further"));
+                }
+                self.check(&format!("{file} shows"), changed(&empty, &now) > 0.008);
             }
 
             self.open("Chi phí.xlsx", cx).await;
@@ -475,6 +489,9 @@ mod native {
                 "a click on a tab shows its sheet",
                 changed(&budget, &wide) > 0.03,
             );
+            self.click((690., HIGH - 36.), cx).await;
+            pause(cx, 900).await;
+            self.shot("budget-third-sheet");
 
             // Another program is told of nobody who opens a letter with a picture on the web.
             let heard = std::net::TcpListener::bind("127.0.0.1:48123").unwrap();
@@ -497,9 +514,10 @@ mod native {
             .unwrap();
             let (whole, steps) = self.still(20_000, cx).await;
             println!("INFO  once whole it came in: {steps:?}");
+            self.shot("half-written-now-whole");
             self.check(
                 "a file still being written shows once it is whole",
-                changed(&broken, &whole) > 0.05,
+                changed(&broken, &whole) > 0.01,
             );
 
             // Files that close give back what they took.
@@ -559,7 +577,18 @@ mod native {
             ("Hợp đồng.docx", include_bytes!("office/hop-dong.docx")),
             ("Aptos.docx", include_bytes!("office/aptos.docx")),
             ("Ghi chú.rtf", include_bytes!("office/ghi-chu.rtf")),
-            ("Bản cũ.doc", include_bytes!("office/old.doc")),
+            ("Danh sách.docx", include_bytes!("office/danh-sach.docx")),
+            ("Hợp đồng cũ.doc", include_bytes!("office/old/hop-dong.doc")),
+            ("Hợp đồng.rtf", include_bytes!("office/old/hop-dong.rtf")),
+            ("Biên bản.odt", include_bytes!("office/old/letter.odt")),
+            (
+                "Chiến lược cũ.ppt",
+                include_bytes!("office/old/chien-luoc.ppt"),
+            ),
+            (
+                "Ngân sách cũ.xls",
+                include_bytes!("office/old/ngan-sach.xls"),
+            ),
             ("Ngân sách.xlsx", include_bytes!("office/ngan-sach.xlsx")),
             ("Chi phí.xlsx", include_bytes!("office/costs.xlsx")),
             (

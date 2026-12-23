@@ -18,15 +18,17 @@ div.slide{margin-left:8px;margin-right:8px}body{background:#ACB2BB}</style><styl
 .s6.s6.s6 {font-family:"";}
 .s7.s7.s7 {font-family:"Times New Roman";}
 </style>${SLIDE.repeat(slides)}</body></html>`;
-const letter = (body) => `<html><head><style>body{font-size:12;}table{border-collapse:collapse;}</style></head><style>
+const letter = (body) => `<html><head><style>body{font-size:12;}table{border-collapse:collapse;font-size:12;}</style></head><style>
 .s1.s1.s1 {overflow:hidden; position:relative; width:432; padding-left:90; padding-right:90; min-height:844;}
 .s9.s9.s9 {border-style:solid;border-width:thin;border-color:#cc3333;}
 </style><body><div class="s1">${body}</div></body></html>`;
-const cell = (text, face = "") => `<td class="${face}"><div style="max-width:113px;"><p>${text}</p></div></td>`;
+const cell = (text, face = "", after = 10) =>
+  `<td class="${face}"><div style="max-width:113px;"><p style="margin:0 0 ${after}px">${text}</p></div></td>`;
 const SHEET = `<html><head><style>td{white-space:pre}table{border-collapse:collapse;table-layout:fixed}.s0.s0.s0 {font-family:Calibri;font-size:11px;}</style></head>
 <body><div><table style="width:2120;"><tr>${"<td class=\"s0\">1</td>".repeat(40)}</tr></table><img class="s6"></div></body></html>`;
 
-const browser = await chromium.launch();
+// With its scroll bars in view, as on a Mac with a mouse.
+const browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 const open = async (text, note, size = { width: 1200, height: 800 }) => {
   const page = await browser.newPage({ viewport: size });
   const said = [];
@@ -53,9 +55,13 @@ const open = async (text, note, size = { width: 1200, height: 800 }) => {
   }, [selector, at]);
   const style = (selector, name, at = 0) => page.evaluate(([selector, name, at]) =>
     getComputedStyle(document.querySelectorAll(selector)[at])[name], [selector, name, at]);
+  const room = () => page.evaluate(() => {
+    const { clientWidth, scrollWidth } = document.documentElement;
+    return { width: clientWidth, over: scrollWidth - clientWidth };
+  });
   const at = () => said.findLast((one) => one.said === "at");
   assert.equal(await style("html", "visibility"), "visible");
-  return { page, said, run, settle, box, style, at, end: async () => { assert.deepEqual(failed, []); await page.close(); } };
+  return { page, said, run, settle, box, style, room, at, end: async () => { assert.deepEqual(failed, []); await page.close(); } };
 };
 const near = (a, b, by = 1.5) => assert.ok(Math.abs(a - b) <= by, `${a} is not ${b}`);
 
@@ -73,12 +79,12 @@ const tests = {
   },
   // Failure cases: a slide is cut off or lies under the dock; the number in the dock is off.
   async "a slide fits between the header and the dock, and the number follows"() {
-    const { box, at, run, end } = await open(deck(5), { kind: "deck" }, { width: 1500, height: 800 });
+    const { box, at, run, room, end } = await open(deck(5), { kind: "deck" }, { width: 1500, height: 800 });
     const first = await box(".slide");
     near(first.y, 32);
     near(first.width / first.height, 959 / 540, .02);
     near(first.height, 800 - 32 - 72);
-    near(first.x + first.width / 2, 750);
+    near(first.x + first.width / 2, (await room()).width / 2);
     assert.deepEqual(at(), { said: "at", page: 0, pages: 5 });
     await run("office.go(3)");
     assert.equal(at().page, 3);
@@ -91,18 +97,22 @@ const tests = {
     assert.equal(at().page, 0);
     await end();
   },
-  // Failure case: the team chat opens beside slide 3 and the user is at slide 5.
+  // Failure cases: the team chat opens beside slide 3 and the user is at slide 5; the slides are
+  // a little wider than the window and it scrolls sideways.
   async "another width or zoom keeps the slide that is read"() {
-    const { page, box, at, run, settle, end } = await open(deck(12), { kind: "deck" });
+    const { page, box, at, run, room, settle, end } = await open(deck(12), { kind: "deck" });
     await run("office.go(6)");
     await page.setViewportSize({ width: 860, height: 800 });
     await settle();
     assert.equal(at().page, 6);
-    near((await box(".slide", 6)).width, 860 - 64);
+    const { width, over } = await room();
+    assert.ok(width < 860, "the scroll bar is in view");
+    assert.equal(over, 0);
+    near((await box(".slide", 6)).width, width - 64);
     await run("office.zoom(2)");
     assert.equal(at().page, 6);
     const large = await box(".slide", 6);
-    near(large.width, 2 * (860 - 64), 3);
+    near(large.width, 2 * (width - 64), 3);
     await run("scrollTo(-9999, scrollY)");
     near((await box(".slide", 6)).x, 32, 2);
     await run("office.zoom(1)");
@@ -115,34 +125,86 @@ const tests = {
     assert.deepEqual(said.filter((one) => one.said === "zoom").map((one) => one.by), [1, -1, 0]);
     await end();
   },
-  // Failure cases: Word's plain table shows no lines, a layout table shows some, columns shrink
-  // to their words, and a table with lines of its own loses their color.
+  // Failure cases: Word's plain table shows no lines or rows too tall, a layout table shows some,
+  // columns shrink to their words, a table with lines of its own loses their color, and a room
+  // the user set goes.
   async "a table has the lines and columns the file gives it"() {
-    const row = (face) => `<tr>${cell("a", face)}${cell("bốn chữ ở đây", face)}</tr>`;
+    const row = (face) => `<tr>${cell("a", face)}${cell("bốn chữ ở đây", face, 4)}</tr>`;
     const tables = `<table>${row("")}</table><table>${row("")}</table><table>${row("s9")}</table>`;
-    const { style, box, end } = await open(letter(tables), { kind: "letter", lined: [false, true, true] });
+    const { style, box, end } = await open(letter(tables), { kind: "letter", size: 11, after: 10, tables: [{ lined: false }, { lined: true, after: 0 }, { lined: true, after: 2 }] });
     assert.equal(await style("td", "borderTopStyle", 0), "none");
     assert.equal(await style("td", "borderTopStyle", 2), "solid");
     assert.equal(await style("td", "borderTopColor", 4), "rgb(204, 51, 51)");
     near((await box("td", 2)).width, 113 * 4 / 3, 3);
     near((await box("td", 3)).width, 113 * 4 / 3, 3);
+    const rooms = [];
+    for (let i = 0; i < 6; i++) rooms.push(await style("td p", "marginBottom", i));
+    assert.deepEqual(rooms, ["10px", "4px", "0px", "4px", "2px", "4px"]);
+    assert.equal(await style("td", "fontSize"), "11px", "a cell is written as the letter is");
     await end();
     // What the app counted differently is left as it is.
-    const other = await open(letter(tables), { kind: "letter", lined: [true] });
+    const other = await open(letter(tables), { kind: "letter", tables: [{ lined: true }] });
     assert.equal(await other.style("td", "borderTopStyle", 0), "none");
     await other.end();
   },
   async "a letter is paper of its own size, narrower only in a narrow window"() {
-    const { page, box, style, settle, end } = await open(letter("<p><span>Thư</span></p>"), { kind: "letter", font: "Aptos\"}", size: 11 });
+    const { page, box, style, room, settle, end } = await open(letter("<p><span>Thư</span></p>"), { kind: "letter", font: "Aptos\"}", size: 11 });
     const paper = await box(".rush-paper");
     near(paper.width, 612 * 4 / 3);
-    near(paper.x + paper.width / 2, 600);
+    near(paper.x + paper.width / 2, (await room()).width / 2);
     assert.equal(await style(".rush-paper", "backgroundColor"), "rgb(255, 255, 255)");
     assert.match(await style("span", "fontFamily"), /^"?Aptos}"?, "Helvetica Neue"/);
     assert.equal(await style("body", "fontSize"), "11px");
     await page.setViewportSize({ width: 500, height: 800 });
     await settle();
-    near((await box(".rush-paper")).width, 500 - 64);
+    near((await box(".rush-paper")).width, (await room()).width - 64);
+    await end();
+  },
+  // Failure cases: a list has no marks or has them twice, every level stands at one indent, and
+  // a second line starts under the mark.
+  async "a list has the marks and indents the file gives it"() {
+    const words = "chữ ".repeat(60);
+    const list = `<style>.p {margin:0 0 10px 36px; text-indent:0} .b {font-weight:bold}</style><p class="p">Trước</p>
+      <div class="p"><span class="b">${words}</span></div><div class="p"><span>Hai</span></div>
+      <div class="p"><span>• </span><span>Ba</span></div><div class="p"><span>2. </span><span>Bốn</span></div>
+      <div class="p"><span>7. </span><span>Năm</span></div><table><tr><td><div style="max-width:90px"><p>Ô</p></div></td></tr></table>`;
+    const item = (mark, left, first, close) => ({ mark, left, first, close });
+    const items = [item("1.", 36, -18, true), item("a)", 72, -18), item("▪", 36, -18), item("2.", 0, 0), item("3.", 36, -18)];
+    const { page, style, end } = await open(letter(list), { kind: "letter", items });
+    const text = await page.evaluate(() => [...document.querySelectorAll("div.p")].map((line) => line.textContent.slice(0, 6).trim()));
+    assert.deepEqual(text, ["1. chữ", "a) Hai", "▪ Ba", "2. Bốn", "7. Năm"]);
+    assert.equal(await style("div.p", "marginBottom", 0), "0px");
+    assert.equal(await style("div.p", "marginBottom", 1), "10px");
+    assert.equal(await style("div.p > span", "fontWeight", 0), "700");
+    const [mark, first, second, deeper] = await page.evaluate(() => {
+      const [line, next] = document.querySelectorAll("div.p");
+      const left = (rect) => rect.x;
+      return [line.children[0].getBoundingClientRect(), ...[...line.children[1].getClientRects()].slice(0, 2),
+        next.children[1].getBoundingClientRect()].map(left);
+    });
+    near(second, first);
+    near(first - mark, 18 * 4 / 3);
+    near(deeper - first, 36 * 4 / 3);
+    await end();
+    // Lists the app counted otherwise are left as they are.
+    const other = await open(letter(list), { kind: "letter", items: items.slice(1) });
+    assert.equal(await other.page.evaluate(() => document.querySelectorAll("div.p")[1].textContent), "Hai");
+    await other.end();
+    // One whose mark is there gets the room its indent leaves for it.
+    const old = `<div class="q" style="margin-left:18; text-indent:-18"><span>• </span><span>${words}</span></div>`;
+    const older = await open(letter(old), { kind: "letter" });
+    const lefts = await older.page.evaluate(() =>
+      [...document.querySelector(".q").children[1].getClientRects()].slice(0, 2).map((rect) => rect.x));
+    near(lefts[0], lefts[1]);
+    await older.end();
+  },
+  // Failure case: the marks of "ế" stand beside it, as Apple's own Times sets them.
+  async "Apple's Times gives way to the one that sets every letter right"() {
+    const { style, end } = await open(letter(`<style>.a.a.a {font-family:"Times"} .b.b.b {font-family:Helvetica}
+      .c.c.c {font-family:"Times New Roman"}</style><p class="a">ế</p><p class="b">ế</p><p class="c">ế</p>`), { kind: "letter" });
+    assert.match(await style(".a", "fontFamily"), /^"Times New Roman", Times, /);
+    assert.match(await style(".b", "fontFamily"), /^Helvetica, "Helvetica Neue", /);
+    assert.match(await style(".c", "fontFamily"), /^"Times New Roman", "Times New Roman", serif/);
     await end();
   },
   async "text without pages gets paper"() {

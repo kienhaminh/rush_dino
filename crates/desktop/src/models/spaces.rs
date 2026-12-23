@@ -79,8 +79,7 @@ impl FileKind {
                 Self::Image
             }
             "pdf" => Self::Pdf,
-            "doc" | "docx" | "rtf" | "odt" | "ppt" | "pptx" | "xls" | "xlsx" | "pages" | "key"
-            | "numbers" => Self::Office,
+            "doc" | "docx" | "rtf" | "odt" | "ppt" | "pptx" | "xls" | "xlsx" => Self::Office,
             "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aiff" | "aif" | "mid" | "midi" => {
                 Self::Audio
             }
@@ -108,7 +107,12 @@ impl FileKind {
     /// Kinds with a page in the app: an editor, or a viewer for media (the rest are only shown
     /// in Finder).
     pub fn opens_as_page(self) -> bool {
-        !matches!(self, Self::Folder | Self::Other)
+        match self {
+            Self::Folder | Self::Other => false,
+            // What turns them into pages is part of macOS.
+            Self::Office => cfg!(target_os = "macos"),
+            _ => true,
+        }
     }
 
     /// The filter tab a kind falls under on the Space screen.
