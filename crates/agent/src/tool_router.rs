@@ -28,6 +28,7 @@ pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
         "view_image" | "render_preview" | "context_source" => true,
         "browser" => arguments["action"] == "screenshot",
         "space" => arguments["action"] == "view_page",
+        "video" => arguments["action"] == "look",
         _ => false,
     }
 }

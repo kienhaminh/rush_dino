@@ -63,7 +63,7 @@ async fn a_long_file_is_read_in_parts_that_say_where_they_stop() {
         offset: 400,
         limit: Some(50),
     };
-    enqueue_content(&pool, "s", "plan.html", "part", part, "bot", "chat")
+    enqueue_content(&pool, "s", "plan.html", "part", part.clone(), "bot", "chat")
         .await
         .unwrap();
     // The same request again is the same job; another part of the file is not.
@@ -167,7 +167,7 @@ async fn a_look_goes_only_to_a_device_that_can_and_keeps_its_picture_out_of_the_
         top: 0,
     };
     assert!(
-        enqueue_content(&pool, "s", "notes.md", "no", look, "bot", "chat")
+        enqueue_content(&pool, "s", "notes.md", "no", look.clone(), "bot", "chat")
             .await
             .is_err()
     );
@@ -197,8 +197,8 @@ async fn a_look_goes_only_to_a_device_that_can_and_keeps_its_picture_out_of_the_
     );
     assert!(!seen.to_string().contains(&picture));
     assert_eq!(
-        page_picture(&pool, "s", "see").await.unwrap().as_deref(),
+        brought_file(&pool, "s", "see").await.unwrap().as_deref(),
         Some(b"pixels".as_slice())
     );
-    assert!(page_picture(&pool, "s", "other").await.unwrap().is_none());
+    assert!(brought_file(&pool, "s", "other").await.unwrap().is_none());
 }

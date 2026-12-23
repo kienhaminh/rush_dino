@@ -32,7 +32,7 @@ impl AgentActivity {
             Some("glob" | "grep" | "web_search" | "skill_search") => Self::Searching,
             Some(
                 "read" | "web_fetch" | "skill_load" | "view_image" | "context_source"
-                | "channel_history",
+                | "channel_history" | "video",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
             Some("bash" | "background_process") => Self::Running,

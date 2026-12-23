@@ -7,12 +7,13 @@ mod my_space;
 #[cfg(target_os = "macos")]
 mod native {
     use crate::my_space::MySpace;
-    use gpui::{AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px};
+    use gpui::{AppContext as _, Entity, Modifiers, MouseButton, VisualTestAppContext, point, px};
     use rushdino_desktop::{
         assets::RushAssets, fonts, models::spaces::FileKind, state::AppState, theme,
         views::file_page::snapshot::page,
     };
-    use rushdino_video::Project;
+    use rushdino_retouch::sample::{Pose, paint};
+    use rushdino_video::{Edit, Project, Retouch, RetouchTool};
     use serde_json::Value;
     use std::{
         path::Path,
@@ -152,16 +153,11 @@ mod native {
     fn open(
         cx: &mut VisualTestAppContext,
         state: &Entity<AppState>,
+        file: &str,
         size: gpui::Size<gpui::Pixels>,
     ) -> gpui::AnyWindowHandle {
         cx.open_offscreen_window(size, |w, app| {
-            let page = page(
-                state,
-                (MySpace::ID, "Demo.rdvideo"),
-                FileKind::Video,
-                w,
-                app,
-            );
+            let page = page(state, (MySpace::ID, file), FileKind::Video, w, app);
             app.new(|cx| gpui_component::Root::new(page, w, cx))
         })
         .unwrap()
@@ -217,7 +213,7 @@ mod native {
             })
         });
         let size = gpui::size(px(1280.0), px(800.0));
-        let window = open(&mut cx, &state, size);
+        let window = open(&mut cx, &state, "Demo.rdvideo", size);
         // The library lists the Space's media beside the empty stage.
         let loading = cx.capture_screenshot(window).unwrap();
         wait_for(&mut cx, window, "the Space's media", |cx| {
@@ -297,7 +293,7 @@ mod native {
         cx.update_window(window, |_, w, _| w.remove_window())
             .unwrap();
         cx.run_until_parked();
-        let reopened = open(&mut cx, &state, size);
+        let reopened = open(&mut cx, &state, "Demo.rdvideo", size);
         wait_for(&mut cx, reopened, "reopen saved timeline", |cx| {
             is_red(cx, reopened, 640.0, 310.0)
         });
@@ -336,7 +332,12 @@ mod native {
                 s.set_appearance(theme::AppearancePreference::Dark, None, cx)
             });
         });
-        let narrow = open(&mut cx, &state, gpui::size(px(860.), px(520.)));
+        let narrow = open(
+            &mut cx,
+            &state,
+            "Demo.rdvideo",
+            gpui::size(px(860.), px(520.)),
+        );
         wait_for(&mut cx, narrow, "compact preview", |cx| {
             is_red(cx, narrow, 550.0, 190.0)
                 && (24..300).any(|x| is_red(cx, narrow, x as f32, 481.0))
@@ -350,6 +351,134 @@ mod native {
             compact.save(dir.with_file_name("06-compact.png")).unwrap();
             inspector.save(dir.with_file_name("07-clip.png")).unwrap();
         }
+        cx.update_window(narrow, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        retouch(&mut cx, &state, &space);
+    }
+
+    /// Drags a retouch slider over a painted face: the frame follows the hand, the project
+    /// changes when it lets go, and undo brings the filmed face back.
+    fn retouch(cx: &mut VisualTestAppContext, state: &Entity<AppState>, space: &MySpace) {
+        let (width, height) = (540, 960);
+        let face = paint(width, height, Pose::default());
+        let still = space.root.join("face.png");
+        image::RgbImage::from_raw(width as u32, height as u32, face)
+            .unwrap()
+            .save(&still)
+            .unwrap();
+        let film = space.root.join("face.mp4");
+        command(
+            "ffmpeg",
+            &[
+                "-v",
+                "error",
+                "-loop",
+                "1",
+                "-framerate",
+                "30",
+                "-i",
+                still.to_str().unwrap(),
+                "-t",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                film.to_str().unwrap(),
+            ],
+        );
+        let mut project = Project::new("Face");
+        project
+            .apply(Edit::Append {
+                path: "face.mp4".into(),
+                duration_us: 1_000_000,
+            })
+            .unwrap();
+        std::fs::write(
+            space.root.join("Face.rdvideo"),
+            serde_json::to_string(&project).unwrap(),
+        )
+        .unwrap();
+        let saved = || {
+            let project = Project::parse(&space.read("Face.rdvideo")).ok()?;
+            Some(project.clips[0].retouch)
+        };
+        let window = open(
+            cx,
+            state,
+            "Face.rdvideo",
+            gpui::size(px(1280.0), px(1100.0)),
+        );
+        // The part of the page the face is in, without the note at the foot of the stage.
+        let picture = |cx: &mut VisualTestAppContext| {
+            let scale = cx
+                .update_window(window, |_, w, _| w.scale_factor())
+                .unwrap();
+            let at = |n: f32| (n * scale) as u32;
+            let shot = cx.capture_screenshot(window).unwrap();
+            image::imageops::crop_imm(&shot, at(450.0), at(150.0), at(390.0), at(500.0)).to_image()
+        };
+        // Compression moves pixels by a little; a slimmer face moves many by a lot.
+        let changed = |a: &image::RgbaImage, b: &image::RgbaImage| {
+            a.pixels()
+                .zip(b.pixels())
+                .filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40))
+                .count()
+        };
+        let loading = picture(cx);
+        wait_for(cx, window, "the filmed face", |cx| {
+            changed(&picture(cx), &loading) > 50_000
+        });
+        let filmed = picture(cx);
+        let snapshot = |cx: &mut VisualTestAppContext, name: &str| {
+            if let Some(path) = std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT") {
+                let path = std::path::PathBuf::from(path).with_file_name(name);
+                cx.capture_screenshot(window).unwrap().save(path).unwrap();
+            }
+        };
+
+        click(cx, window, 1227.0, 559.0);
+        let at = |x: f32| point(px(x), px(607.0));
+        cx.simulate_mouse_move(window, at(1158.0), None, Modifiers::default());
+        cx.simulate_mouse_down(window, at(1158.0), MouseButton::Left, Modifiers::default());
+        for x in [1170.0, 1200.0, 1237.0] {
+            cx.simulate_mouse_move(window, at(x), MouseButton::Left, Modifiers::default());
+            pump(cx, window);
+        }
+        wait_for(cx, window, "the frame to follow the slider", |cx| {
+            changed(&picture(cx), &filmed) > 2_000
+        });
+        let dragged = picture(cx);
+        snapshot(cx, "08-retouch-drag.png");
+        assert_eq!(
+            saved(),
+            Some(Retouch::default()),
+            "nothing is saved while it moves"
+        );
+        cx.simulate_mouse_up(window, at(1237.0), MouseButton::Left, Modifiers::default());
+        wait_for(cx, window, "the retouch to be saved", |cx| {
+            // The face never leaves the stage while the new preview is made.
+            assert!(changed(&picture(cx), &dragged) < 2_000);
+            saved() == Some(Retouch::default().with(RetouchTool::Slim, 40.0))
+        });
+        // Past the pause and the render, so what shows is the new preview.
+        let until = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < until {
+            pump(cx, window);
+            thread::sleep(Duration::from_millis(20));
+            assert!(changed(&picture(cx), &dragged) < 2_000);
+        }
+        snapshot(cx, "09-retouched.png");
+
+        click(cx, window, 1061.0, 23.0);
+        wait_for(cx, window, "undo", |_| saved() == Some(Retouch::default()));
+        wait_for(cx, window, "the filmed face again", |cx| {
+            changed(&picture(cx), &filmed) < 500
+        });
+        click(cx, window, 1083.0, 523.0);
+        wait_for(cx, window, "the preset", |_| {
+            saved() == Some(Retouch::NATURAL)
+        });
+        snapshot(cx, "10-natural.png");
     }
 }
 #[cfg(target_os = "macos")]

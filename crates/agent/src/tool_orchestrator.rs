@@ -43,11 +43,13 @@ fn observable_args(call: &ToolInvocation) -> serde_json::Value {
     args
 }
 fn may_read(name: &str, args: &serde_json::Value) -> bool {
-    name == "space"
-        && matches!(
-            args.get("action").and_then(|a| a.as_str()),
+    matches!(
+        (name, args.get("action").and_then(|a| a.as_str())),
+        (
+            "space",
             Some("local_job_status" | "read_file" | "enqueue_local_read")
-        )
+        ) | ("video", Some("transcribe"))
+    )
 }
 pub(crate) fn observable_result<'a>(call: &ToolInvocation, result: &'a str) -> &'a str {
     if may_read(&call.tool_name, &call.arguments) && result.contains("text:") {
@@ -770,5 +772,19 @@ mod subagent_guard_tests {
         let out =
             execute_invocation(allowed_call, registry, TaintLevel::Clean, None, None, None).await;
         assert!(!out.is_error, "read_item must be allowed in RO subagent");
+    }
+
+    #[test]
+    fn what_is_said_in_a_video_stays_with_the_model() {
+        let call = |action: &str| ToolInvocation {
+            call_id: "c".to_owned(),
+            tool_name: "video".to_owned(),
+            arguments: serde_json::json!({ "action": action, "path": "talk.mp4" }),
+            context: ToolExecutionContext::default(),
+        };
+        let said = r#"{"state":"completed","result":"text:our secret"}"#;
+        assert!(!observable_result(&call("transcribe"), said).contains("secret"));
+        let seen = r#"{"state":"completed","result":"seen","times":[1.0]}"#;
+        assert_eq!(observable_result(&call("look"), seen), seen);
     }
 }

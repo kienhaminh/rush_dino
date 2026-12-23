@@ -297,6 +297,7 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
                 vec![("tool_search", json!({"query":"team_tasks, space"}))],
                 vec![("tool_search", json!({"query":"write, edit, glob"}))],
                 vec![("tool_search", json!({"query":"grep, background_process"}))],
+                vec![("tool_search", json!({"query":"watch a video"}))],
             ],
         )
         .await;
@@ -312,6 +313,7 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         "glob",
         "grep",
         "background_process",
+        "video",
     ] {
         assert!(available.contains(&json!(name)), "{listing}");
     }
@@ -323,7 +325,7 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         .iter()
         .filter_map(|r| r["tools"].as_array())
         .collect();
-    assert_eq!(menus.len(), 6);
+    assert_eq!(menus.len(), 7);
     assert_eq!(menus[0], menus[1]);
     for (step, name) in [(2, "team_tasks"), (3, "space")] {
         let menu = menus[step];
@@ -334,6 +336,7 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
     for (step, expected) in [
         (4, vec!["write", "edit", "glob"]),
         (5, vec!["grep", "background_process"]),
+        (6, vec!["video"]),
     ] {
         assert!(menus[step].starts_with(menus[step - 1]));
         let added = &menus[step][menus[step - 1].len()..];

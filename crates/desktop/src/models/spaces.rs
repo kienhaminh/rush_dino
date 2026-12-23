@@ -227,6 +227,9 @@ impl PendingCheck {
                 "{} {}",
                 match self.kind.as_str() {
                     "read" => "Reading",
+                    "frames" => "Looking at",
+                    "sound" => "Listening to",
+                    "extract" => "Taking the sound out of",
                     "render" => "Rendering",
                     "create" => "Creating",
                     _ => "Checking",

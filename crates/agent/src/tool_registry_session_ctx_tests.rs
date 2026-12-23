@@ -308,3 +308,34 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
         9
     );
 }
+
+#[tokio::test]
+async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_for() {
+    let registry = ToolRegistry::new();
+    let tools: Vec<Arc<dyn Tool>> = ["read", "space", "video"]
+        .into_iter()
+        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+        .collect();
+    let session = SessionToolContext::new(tools);
+    let ctx = crate::tool_contract::ToolContext::default();
+    let names = |menu: &crate::tool_search::TurnTools| {
+        let defs = menu.definitions();
+        defs.into_iter().map(|d| d.name).collect::<Vec<_>>()
+    };
+    // A turn that cannot search does not get it in any other way.
+    assert_eq!(
+        names(&session.turn_tools(&ctx, &registry)),
+        ["read", "space"]
+    );
+
+    let menu = session.workspace().turn_tools(&ctx, &registry);
+    assert_eq!(names(&menu), ["read", "tool_search"]);
+    assert!(menu.definitions()[1].description.contains("with video"));
+    let search = registry.get("tool_search").unwrap();
+    let found = search
+        .execute(json!({"query": "watch a video"}))
+        .await
+        .unwrap();
+    assert!(found.contains("video"), "{found}");
+    assert_eq!(names(&menu), ["read", "tool_search", "video"]);
+}

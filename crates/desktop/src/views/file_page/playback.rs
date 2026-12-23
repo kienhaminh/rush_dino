@@ -15,20 +15,12 @@ use gpui::{
 use rushdino_video::Aspect;
 
 use crate::models::media::picture::light_of_frame;
-use crate::models::video_media::Footage;
+use crate::models::video_media::{Footage, preview_size};
 
 pub(super) const FPS: f64 = 30.0;
 
 /// The longest side a camera's own file is decoded at: sharp in the page, light to push.
 const FOOTAGE_SIDE: u32 = 960;
-
-fn dimensions(aspect: &Aspect) -> (u32, u32) {
-    match aspect {
-        Aspect::Portrait => (360, 640),
-        Aspect::Landscape => (640, 360),
-        Aspect::Square => (640, 640),
-    }
-}
 
 /// A picture of any size within [`FOOTAGE_SIDE`], in its own shape and on even sides.
 fn within(width: u32, height: u32) -> (u32, u32) {
@@ -38,7 +30,7 @@ fn within(width: u32, height: u32) -> (u32, u32) {
 }
 
 /// One decoded picture and its light.
-struct Shown {
+pub(super) struct Shown {
     image: Arc<RenderImage>,
     light: Arc<RenderImage>,
 }
@@ -101,13 +93,15 @@ pub(super) struct Player {
     /// Where a drag went on to while the last picture was still being decoded.
     next: Option<u64>,
     shown: Option<Shown>,
+    /// On screen in place of the last picture until the next one is decoded.
+    held: Option<Shown>,
     error: Option<String>,
 }
 
 impl Player {
     /// A project's preview, rendered to one of its three shapes.
     pub(super) fn load(&mut self, path: PathBuf, frames: u64, aspect: &Aspect) {
-        self.show(path, frames, dimensions(aspect));
+        self.show(path, frames, preview_size(aspect));
     }
 
     /// Any video file, in its own shape.
@@ -147,8 +141,32 @@ impl Player {
         }
     }
 
+    /// Shows a picture made elsewhere. It stays through [`Player::clear`] and a new video, up to
+    /// the first picture decoded after it.
+    pub(super) fn hold(&mut self, picture: Option<Shown>) {
+        if let Some(old) = std::mem::replace(&mut self.held, picture) {
+            self.spent.extend([old.image, old.light]);
+        }
+    }
+
+    pub(super) fn holds(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Takes the picture on screen, to hold it over a change that clears the player.
+    pub(super) fn take_picture(&mut self) -> Option<Shown> {
+        self.held.take().or_else(|| self.shown.take())
+    }
+
+    /// The last picture decoded, once the player rests on it.
+    pub(super) fn settled(&self) -> Option<Arc<RenderImage>> {
+        let shown = self.shown.as_ref().filter(|_| !self.needs_tick())?;
+        Some(shown.image.clone())
+    }
+
     /// Every picture still held, for the page to let go of.
     pub(super) fn into_images(mut self) -> Vec<Arc<RenderImage>> {
+        self.hold(None);
         self.replace(None);
         self.spent
     }
@@ -239,6 +257,7 @@ impl Player {
         if let Some((frame, shown)) = frame {
             self.position = frame.min(self.frames.saturating_sub(1));
             self.replace(Some(shown));
+            self.hold(None);
             self.pending = false;
             if let Some(next) = self.next.take() {
                 self.position = next;
@@ -274,7 +293,7 @@ impl Player {
     }
     /// The picture now, filling the box it is put in.
     pub(super) fn image(&self) -> Option<AnyElement> {
-        self.shown.as_ref().map(|shown| {
+        self.on_screen().map(|shown| {
             img(ImageSource::Render(shown.image.clone()))
                 .size_full()
                 .object_fit(ObjectFit::Contain)
@@ -286,12 +305,15 @@ impl Player {
         self.dimensions.0.max(1) as f32 / self.dimensions.1.max(1) as f32
     }
     pub(super) fn light(&self) -> Option<Arc<RenderImage>> {
-        self.shown.as_ref().map(|shown| shown.light.clone())
+        self.on_screen().map(|shown| shown.light.clone())
+    }
+    fn on_screen(&self) -> Option<&Shown> {
+        self.held.as_ref().or(self.shown.as_ref())
     }
 }
 
 /// Decoded bytes, already blue first, as a picture and its light.
-fn shown((width, height): (u32, u32), bytes: Vec<u8>) -> Option<Shown> {
+pub(super) fn shown((width, height): (u32, u32), bytes: Vec<u8>) -> Option<Shown> {
     let picture = image::RgbaImage::from_raw(width, height, bytes)?;
     Some(Shown {
         light: light_of_frame(&picture),
@@ -449,6 +471,29 @@ mod tests {
         assert!(!player.needs_tick(), "decoder timed out");
         assert!(player.error().is_none(), "{:?}", player.error());
         assert!(player.shown.is_some());
+    }
+
+    #[test]
+    fn a_held_picture_outlasts_a_cleared_player() {
+        let picture = |shade| shown((2, 2), vec![shade; 16]);
+        let mut player = Player::default();
+        player.replace(picture(10));
+        let settled = player.settled().unwrap();
+        assert_eq!(settled.as_bytes(0).unwrap(), [10; 16]);
+        player.hold(picture(20));
+        player.clear();
+        assert!(player.settled().is_none());
+        assert!(player.image().is_some() && player.light().is_some());
+
+        // The picture that was on screen, whichever it is, goes over to the next video.
+        let kept = player.take_picture();
+        assert!(player.image().is_none());
+        player.hold(kept);
+        assert!(player.holds());
+        player.hold(None);
+        assert!(player.image().is_none());
+        // Every picture made is let go of: two of them, each with its light.
+        assert_eq!(player.into_images().len(), 4);
     }
 
     #[test]
