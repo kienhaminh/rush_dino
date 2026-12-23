@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::editor::Snapshot;
 use super::{FilePage, Panel, spawn_api};
-use crate::models::canvas::board::{Command, Edit, Field, Info, Said, View};
+use crate::models::canvas::board::{Change, Command, Edit, Field, Info, Said, View};
 use crate::models::canvas::{
     CanvasFrame, DEFAULT_ZOOM, FrameContent, FrameKind, MAX_FRAME_BYTES, find_layer, frame_key,
     index, layer_at, markup,
@@ -37,6 +37,8 @@ struct Run {
     /// Goes up when the frame must load again. The board's edits name the one they were made in.
     rev: u64,
     text: String,
+    /// What the load before this one ended with.
+    before: String,
 }
 
 /// Pictures the board asked for, to show frames from far.
@@ -161,12 +163,13 @@ impl Live {
             host: uuid::Uuid::new_v4().to_string(),
             rev: 0,
             text: String::new(),
+            before: String::new(),
         });
         if run.rev > 0 && run.text == text {
             return;
         }
         run.rev += 1;
-        text.clone_into(&mut run.text);
+        run.before = std::mem::replace(&mut run.text, text.to_owned());
         let host = run.host.clone();
         self.put(&host, name, markup::running(text, kind).as_bytes());
     }
@@ -179,6 +182,21 @@ impl Live {
         text.clone_into(&mut run.text);
         let host = run.host.clone();
         self.put(&host, name, markup::running(text, kind).as_bytes());
+    }
+
+    /// Whether text written in the load before this one still has its place in the frame. Its
+    /// words are compared when it is written.
+    fn still_there(&self, edit: &Edit, kind: FrameKind) -> bool {
+        let words_only = |change: &Change| {
+            let compared = change.text.as_ref().is_some_and(|text| text.was.is_some());
+            compared && change.style.is_empty() && change.attrs.is_empty()
+        };
+        edit.order.is_none()
+            && edit.changes.iter().all(words_only)
+            && self.runs.get(&edit.path).is_some_and(|run| {
+                edit.rev + 1 == run.rev
+                    && markup::count(&run.before, kind) == markup::count(&run.text, kind)
+            })
     }
 
     /// Makes the frame load again even if its text stays as it is.
@@ -496,24 +514,30 @@ impl FilePage {
 
     /// Writes into the file what the user changed in the running frame.
     fn board_edited(&mut self, edit: &Edit, cx: &mut Context<Self>) {
-        // The frame has loaded again since, and shows what the file holds.
-        if self.live.rev_of(&edit.path) != edit.rev {
-            return;
-        }
-        let result = self.apply_board_edit(edit, cx);
-        if let Err(error) = result {
+        let late = self.live.rev_of(&edit.path) != edit.rev;
+        if let Err(error) = self.apply_board_edit(edit, late, cx) {
             self.canvas_editor.error = Some(error);
-            // The running frame shows the edit, so it starts over from the file.
-            self.live.reload(&edit.path);
-            self.live.pick = true;
+            if !late {
+                // The running frame shows the edit, so it starts over from the file.
+                self.live.reload(&edit.path);
+                self.live.pick = true;
+            }
         }
     }
 
-    fn apply_board_edit(&mut self, edit: &Edit, cx: &mut Context<Self>) -> Result<(), String> {
+    /// `late` when the frame changed after the user began the edit.
+    fn apply_board_edit(
+        &mut self,
+        edit: &Edit,
+        late: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
         let kind = self.canvas_frame(&edit.path).map(|frame| frame.kind);
         let kind = kind.ok_or("This frame is no longer in the canvas.")?;
         let source = self.canvas_source(&edit.path)?;
-        if self.live.text_of(&edit.path) != Some(source) {
+        if self.live.text_of(&edit.path) != Some(source)
+            || (late && !self.live.still_there(edit, kind))
+        {
             return Err("This frame changed meanwhile. Try again.".into());
         }
         let (next, moved) = edit.apply(source, kind)?;
@@ -537,7 +561,7 @@ impl FilePage {
                 .map(|layer| layer.id.clone());
             self.live.pick = true;
         }
-        if same {
+        if same && !late {
             let name = index::key(&self.path, &edit.path);
             self.live.keep(&edit.path, name, kind, &next);
         }

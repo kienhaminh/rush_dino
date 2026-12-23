@@ -88,7 +88,7 @@ pub struct Seen {
     pub problems: Vec<String>,
 }
 
-/// Problems told of one page; the rest say nothing new.
+/// Problems told of one page or frame until its text changes; the rest say nothing new.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MAX_PROBLEMS: usize = 20;
 

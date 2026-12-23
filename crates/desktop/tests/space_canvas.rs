@@ -54,7 +54,7 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
 
     impl Run {
         fn until(&mut self, what: &str, done: impl Fn(&Board) -> bool) -> Board {
-            let deadline = Instant::now() + Duration::from_secs(20);
+            let deadline = Instant::now() + Duration::from_secs(60);
             loop {
                 turn();
                 self.cx.advance_clock(Duration::from_millis(100));
@@ -142,14 +142,14 @@ new MutationObserver(() => say("now " + getComputedStyle(document.querySelector(
 
         // Seen from far, the board takes pictures of the frames.
         run.until("the board", |board| board.view[2] < 0.35);
-        let count = "webkit.messageHandlers.rushPage.postMessage('problem\\n' + \
-             [...document.querySelectorAll('.frame img')].filter((img) => img.naturalWidth > 100).length + ' pictures')";
-        let began = Instant::now();
-        while !told(&run.until("a count", |_| true), "15 pictures") {
-            assert!(began.elapsed() < Duration::from_secs(60), "no pictures");
-            run.on_board(count);
-            std::thread::sleep(Duration::from_millis(200));
-        }
+        run.on_board(
+            "{ const wait = setInterval(() => { \
+             const drawn = [...document.querySelectorAll('.frame img')].filter((img) => img.naturalWidth > 100); \
+             if (drawn.length < 15) return; \
+             clearInterval(wait); \
+             webkit.messageHandlers.rushPage.postMessage('problem\\nall 15 pictures'); }, 100) }",
+        );
+        run.until("the pictures", |board| told(board, "all 15 pictures"));
 
         // Close by they run, each with its screen, the files beside it and nothing else.
         let login = "App.canvas/Home/Login.html";

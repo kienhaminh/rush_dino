@@ -298,6 +298,73 @@ const tests = {
     assert.equal((await b.heard("select", (one) => one.path === "Second.html")).info.node, 5);
     await b.close();
   },
+  async "a double click while the frame loads again writes in the new one"() {
+    const b = await open();
+    await b.click("Home.html", 60, 40);
+    await b.page.waitForTimeout(400);
+    b.bodies.get("f0.test").body = HOME.replace("Hello", "Welcome");
+    b.frames[0].rev = 2;
+    const at = await b.spot("Home.html", 60, 40);
+    // The new frame takes a while, so both clicks land in the old one.
+    let go;
+    const held = new Promise((then) => { go = then; });
+    await b.page.route("http://f0.test/**", async (route) => { await held; await route.fallback(); });
+    await b.sync();
+    await b.page.mouse.dblclick(...at);
+    await b.page.waitForTimeout(100);
+    go();
+    await b.page.waitForFunction(() => document.querySelector(".frame.open"));
+    await b.page.waitForTimeout(100);
+    await b.page.keyboard.press("ControlOrMeta+a");
+    await b.page.keyboard.type("Goodbye");
+    await b.page.keyboard.press("Escape");
+    const edit = await b.heard("edit");
+    assert.equal(edit.rev, 2);
+    assert.match(edit.changes[0].text.was, /Welcome/);
+    assert.equal(edit.changes[0].text.now, "Goodbye");
+    await b.close();
+  },
+  async "a frame changed while someone writes in it waits until they are done"() {
+    const b = await open();
+    await b.click("Home.html", 60, 40);
+    await b.page.mouse.dblclick(...await b.spot("Home.html", 60, 40));
+    await b.page.waitForFunction(() => document.querySelector(".frame.open"));
+    await b.page.waitForTimeout(100);
+    await b.page.keyboard.press("ControlOrMeta+a");
+    await b.page.keyboard.type("Good");
+    b.bodies.get("f0.test").body = HOME.replace("Hello", "Welcome");
+    b.frames[0].rev = 2;
+    await b.sync();
+    await b.heard("loaded");
+    await b.page.waitForTimeout(100);
+    await b.page.keyboard.type("bye");
+    await b.page.keyboard.press("Escape");
+    const edit = await b.heard("edit");
+    assert.equal(edit.rev, 1);
+    assert.equal(edit.changes[0].text.now, "Goodbye");
+    await b.page.waitForFunction(() => document.querySelectorAll(".frame:first-child iframe").length === 1);
+    await b.page.waitForTimeout(50);
+    assert.match(await b.inside("Home.html").evaluate(() => document.querySelector("h1").innerText), /Welcome/);
+    await b.close();
+  },
+  async "a drag ends where the pointer was, though the board never hears the button come up"() {
+    const b = await open();
+    const at = await b.spot("Home.html", 250, 225);
+    await b.page.mouse.click(...at);
+    await b.page.mouse.click(...at);
+    await b.heard("select", (s) => s.info);
+    await b.page.evaluate(() => addEventListener("pointerup", (event) => event.stopImmediatePropagation(), true));
+    await b.page.mouse.move(...at);
+    await b.page.mouse.down();
+    await b.page.mouse.move(at[0] + 40, at[1] + 20, { steps: 4 });
+    await b.page.mouse.up();
+    await b.page.mouse.move(at[0] + 300, at[1] + 300);
+    const { z } = await b.view();
+    const { changes: [{ style }] } = await b.heard("edit");
+    assert.ok(Math.abs(parseFloat(style.left) - (200 + 40 / z)) < 1, style.left);
+    assert.ok(Math.abs(parseFloat(style.top) - (200 + 20 / z)) < 1, style.top);
+    await b.close();
+  },
   async "a frame in use follows its links to the other frames"() {
     const b = await open();
     await b.page.evaluate(() => board.use(true));

@@ -45,14 +45,14 @@
   const ask = (frame, what, args) => new Promise((answer) => {
     if (!frame || !frame.port) return answer(null);
     const id = ++frame.asked;
-    frame.waiting.set(id, answer);
+    frame.waiting.set(id, { what, args, answer });
     frame.port.postMessage({ id, ask: what, args });
   });
   const heard = (frame, data) => {
     if (data.id) {
-      const answer = frame.waiting.get(data.id);
+      const asked = frame.waiting.get(data.id);
       frame.waiting.delete(data.id);
-      if (answer) answer(data.reply);
+      if (asked) asked.answer(data.reply);
       return;
     }
     if (data.said === "ready") return ran(frame);
@@ -65,6 +65,7 @@
         letUse();
         glass.focus({ preventScroll: true });
         if (element && element.path === frame.path) hold(frame, data.info);
+        swap(frame);
       }
     } else if (data.said === "escape") say("command", { name: "stop-using" });
     else if (data.said === "wheel") {
@@ -100,13 +101,17 @@
       return;
     }
     frame.stale = false;
+    // One that never took its place makes way for the newer one.
+    if (frame.next) frame.next.remove();
+    frame.nextPort = null;
+    frame.arrived = false;
     loading = frame;
     say("loading", { path: frame.path });
     const el = document.createElement("iframe");
     el.src = frame.url;
     el.style.visibility = "hidden";
     frame.next = el;
-    frame.running = frame.rev;
+    frame.coming = frame.rev;
     frame.box.append(el);
     frame.timer = setTimeout(() => ran(frame), 4000);
   };
@@ -115,26 +120,39 @@
     clearTimeout(frame.timer);
     loading = null;
     say("loaded", { path: frame.path });
+    frame.arrived = true;
+    swap(frame);
+    load();
+  };
+  // Asks that change nothing, so the frame that loaded meanwhile answers them as well.
+  const LOOKS = ["pick", "outline", "about", "boxes", "parent"];
+  // The new frame takes the place of the old one, once nobody writes or drags in that.
+  const swap = (frame) => {
+    if (!frame.arrived || frame.dropping || (writing && writing.path === frame.path) ||
+      (drag && drag.frame === frame)) return;
     const { next, el } = frame;
     // The old frame stays until the new one has drawn, so a reload never flashes.
     soon(() => {
       next.style.visibility = "";
       if (el) el.remove();
-      if (frame.next === next) frame.next = null;
-      again(frame);
+      if (frame.el === next) again(frame).then(() => { if (frame.then) frame.then(); frame.then = null; });
     });
-    frame.el = next;
-    if (frame.nextPort) { frame.port = frame.nextPort; frame.nextPort = null; }
-    frame.waiting.forEach((answer) => answer(null));
+    Object.assign(frame, {
+      el: next, next: null, port: frame.nextPort, nextPort: null, running: frame.coming, arrived: false,
+    });
+    const asked = [...frame.waiting.values()];
     frame.waiting.clear();
-    load();
+    for (const { what, args, answer } of asked) {
+      if (LOOKS.includes(what)) ask(frame, what, args).then(answer);
+      else answer(null);
+    }
   };
   // After a reload the picked element is looked up again by its place in the file.
   const again = async (frame) => {
     if (!element || element.path !== frame.path) return draw();
-    const node = element.want ?? element.info?.node;
+    const was = element, node = element.want ?? element.info?.node;
     const info = node === undefined ? null : await ask(frame, "about", { node });
-    if (element && element.path === frame.path) hold(frame, info);
+    if (element === was) hold(frame, info);
   };
 
   // ---- The view ----
@@ -439,6 +457,7 @@
     const from = { x: info.box[0], y: info.box[1], w: info.box[2], h: info.box[3] };
     const send = paced(async (wish) => {
       const now = await ask(frame, wish.what, wish.args);
+      if (drag && drag.last === wish) drag.last = null;
       if (!now || !drag || drag.frame !== frame) return;
       if (now.box) element.info.box = now.box;
       line = now.line ? { path: frame.path, box: now.line } : null;
@@ -450,17 +469,25 @@
         const by = [dx / view.z, dy / view.z];
         if (!dir) {
           if (now.shiftKey && info.way === "free") by[Math.abs(dx) > Math.abs(dy) ? 1 : 0] = 0;
-          return void send({ what: "drag", args: { dx: by[0], dy: by[1], ...within(frame, now.clientX, now.clientY) } });
+          this.last = { what: "drag", args: { dx: by[0], dy: by[1], ...within(frame, now.clientX, now.clientY) } };
+          return void send(this.last);
         }
         const to = resized(from, dir, by[0], by[1], 1);
-        send({ what: "stretch", args: { width: round(to.w), height: round(to.h), dx: to.x - from.x, dy: to.y - from.y } });
+        this.last = { what: "stretch", args: { width: round(to.w), height: round(to.h), dx: to.x - from.x, dy: to.y - from.y } };
+        send(this.last);
       },
       async end(keep) {
         line = null;
+        frame.dropping = true;
+        // Where the pointer let go, though the frame has not come that far yet.
+        if (keep && this.last) ask(frame, this.last.what, this.last.args);
         const made = await ask(frame, "drop", { keep });
-        if (!made) return;
-        edited(frame, made);
-        if (element && element.path === frame.path) hold(frame, made.info);
+        frame.dropping = false;
+        if (made) {
+          edited(frame, made);
+          if (element && element.path === frame.path) hold(frame, made.info);
+        }
+        swap(frame);
       },
     };
   };
@@ -497,7 +524,7 @@
     glass.focus({ preventScroll: true });
     if (writing) stopWriting();
     const target = event.target;
-    press = { x: event.clientX, y: event.clientY, id: event.pointerId, moved: false, then: null };
+    press = { x: event.clientX, y: event.clientY, id: event.pointerId, held: event.buttons, moved: false, then: null };
     glass.setPointerCapture(event.pointerId);
     const dir = target.dataset.dir;
     const frame = target.dataset.path ? frames.get(target.dataset.path) : frameAt(event.clientX, event.clientY);
@@ -537,6 +564,8 @@
       : () => { if (element) choose([path]); grabFrames(event, picked); };
   };
   const moved = (event) => {
+    // The button came up where nobody told the board.
+    if (press && press.held && !event.buttons) release(true);
     if (!press) return point(event);
     const dx = event.clientX - press.x, dy = event.clientY - press.y;
     if (!press.moved) {
@@ -587,12 +616,19 @@
   };
   const write = async (frame, info, x, y) => {
     if (writing) return;
+    let spot = x === undefined ? null : within(frame, x, y);
+    // A newer frame is about to take the place of this one, so the text is written in that.
+    if (frame.next || (frame.stale && frame.runs && !frame.note)) {
+      await new Promise((then) => { frame.then = then; });
+      if (writing || !element || element.path !== frame.path || !element.info) return;
+      info = element.info;
+    }
     writing = { path: frame.path, box: null };
     letUse();
     frame.el.focus();
-    const spot = x === undefined ? { x: info.box[0] + 1, y: info.box[1] + 1 } : within(frame, x, y);
+    spot = spot || { x: info.box[0] + 1, y: info.box[1] + 1 };
     const began = await ask(frame, "write", { node: info.node, ...spot });
-    if (!began) { writing = null; letUse(); glass.focus({ preventScroll: true }); draw(); }
+    if (!began) { writing = null; letUse(); glass.focus({ preventScroll: true }); draw(); swap(frame); }
   };
   const stopWriting = () => {
     const frame = writing && frames.get(writing.path);
@@ -659,6 +695,7 @@
       for (const [path, f] of [...frames]) {
         if (kept.has(path)) continue;
         f.box.remove();
+        if (writing && writing.path === path) { writing = null; letUse(); }
         if (loading === f) { clearTimeout(f.timer); loading = null; }
         frames.delete(path);
       }

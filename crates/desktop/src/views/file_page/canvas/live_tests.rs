@@ -199,6 +199,46 @@ fn an_edit_goes_to_the_file_and_undo_goes_back_to_the_board(cx: &mut TestAppCont
     canvas.says(cx, change(1, "blue"));
     canvas.saved(cx);
     assert_eq!(canvas.file("Home/Login.html"), LOGIN);
+    let error = canvas
+        .page
+        .read_with(cx, |page, _| page.canvas_editor.error.clone());
+    assert_eq!(
+        error.as_deref(),
+        Some("This frame changed meanwhile. Try again.")
+    );
+}
+
+// Failure case: a bot saves the frame while the user writes in it, and their words are gone.
+#[gpui::test]
+fn words_written_while_a_bot_saves_are_kept(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::open(cx, "Both");
+    let path = canvas.path("Home/Login.html");
+    let bots = |cx: &mut VisualTestContext, text: &str| {
+        std::fs::write(canvas.folder.join("Home/Login.html"), text).unwrap();
+        canvas.page.update(cx, |page, cx| page.load_canvas(cx));
+        canvas.wait(cx, "the bot's text", |page| {
+            page.live.text_of(&path) == Some(text)
+        });
+    };
+    let words = |rev: u64, was: &str, now: &str| {
+        json!({ "said": "edit", "path": path, "rev": rev, "changes": [
+            { "node": 2, "text": { "run": 0, "was": was, "now": now } },
+        ]})
+    };
+    let welcome = LOGIN.replace("Hello", "Welcome");
+    bots(cx, &welcome);
+    canvas.says(cx, words(1, "Sign in", "Log in"));
+    canvas.saved(cx);
+    let both = welcome.replace("Sign in", "Log in");
+    assert_eq!(canvas.file("Home/Login.html"), both);
+    assert_eq!(canvas.frames(cx)[1]["rev"], 3, "the board shows both");
+
+    // With an element more, the place of the words is not known.
+    let more = both.replace("<h1>", "<p>New</p><h1>");
+    bots(cx, &more);
+    canvas.says(cx, words(3, "Log in", "Enter"));
+    canvas.saved(cx);
+    assert_eq!(canvas.file("Home/Login.html"), more);
 }
 
 #[gpui::test]

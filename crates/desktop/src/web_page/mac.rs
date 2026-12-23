@@ -90,7 +90,8 @@ pub struct Ivars {
     address: String,
     /// Where the user has scrolled to, for the next load to go back to.
     scrolled: Cell<(f64, f64)>,
-    problems: Cell<usize>,
+    /// How many problems each frame has told of since it got its text.
+    problems: RefCell<HashMap<String, usize>>,
     /// Requests still being answered. WebKit takes no answer to one it has given up.
     open: RefCell<HashMap<usize, Retained<Task>>>,
     told: Box<dyn Fn(PageEvent)>,
@@ -128,14 +129,18 @@ define_class!(
             let ivars = self.ivars();
             match kind {
                 "problem" => {
-                    let count = ivars.problems.get();
-                    if count < MAX_PROBLEMS {
-                        ivars.problems.set(count + 1);
-                        let frame = unsafe { message.frameInfo() };
-                        let said = match self.name_of(&frame) {
-                            Some(name) => format!("{name}: {said}"),
-                            None => said.to_owned(),
-                        };
+                    let frame = unsafe { message.frameInfo() };
+                    let (host, said) = match self.frame_of(&frame) {
+                        Some((host, name)) => (host, format!("{name}: {said}")),
+                        None => (String::new(), said.to_owned()),
+                    };
+                    let count = {
+                        let mut problems = ivars.problems.borrow_mut();
+                        let count = problems.entry(host).or_default();
+                        *count += 1;
+                        *count
+                    };
+                    if count <= MAX_PROBLEMS {
                         (ivars.told)(PageEvent::Problem(said));
                     }
                 }
@@ -233,14 +238,16 @@ impl RushPageBridge {
         documents.get(&host).is_some_and(|doc| doc.name == path)
     }
 
-    /// The board's frame a message came from, by name. The one page of a view needs none.
-    fn name_of(&self, frame: &WKFrameInfo) -> Option<String> {
+    /// The board's frame a message came from: its host and its name. The one page of a view has
+    /// no need of them.
+    fn frame_of(&self, frame: &WKFrameInfo) -> Option<(String, String)> {
         if unsafe { frame.isMainFrame() } {
             return None;
         }
         let (host, _) = Self::parts(&*unsafe { frame.request() }.URL()?);
         let documents = self.ivars().documents.borrow();
-        documents.get(&host).map(|doc| doc.name.clone())
+        let name = documents.get(&host)?.name.clone();
+        Some((host, name))
     }
 
     /// Answers with the page's own text, or reads a file beside it away from the main thread.
@@ -435,7 +442,7 @@ impl WebPage {
             address: format!("{SCHEME}://{host}/{}", encoded(&document.name)),
             documents: RefCell::new(HashMap::from([(host.clone(), document)])),
             scrolled: Cell::new((0., 0.)),
-            problems: Cell::new(0),
+            problems: RefCell::default(),
             open: RefCell::default(),
             told: Box::new(told),
         });
@@ -486,7 +493,9 @@ impl WebPage {
 
     /// Puts a frame of a board, or a picture for it, at a host of its own.
     pub fn serve(&self, host: &str, name: &str, content: &[u8]) {
-        self.bridge.ivars().documents.borrow_mut().insert(
+        let ivars = self.bridge.ivars();
+        ivars.problems.borrow_mut().remove(host);
+        ivars.documents.borrow_mut().insert(
             host.to_owned(),
             Document {
                 name: name.to_owned(),
@@ -522,7 +531,7 @@ impl WebPage {
         if let Some(document) = ivars.documents.borrow_mut().get_mut(&self.host) {
             document.text = text.as_bytes().into();
         }
-        ivars.problems.set(0);
+        ivars.problems.borrow_mut().clear();
         self.load();
     }
 

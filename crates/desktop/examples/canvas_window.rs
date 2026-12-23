@@ -387,6 +387,10 @@ mod native {
             cx.update(|cx| snapshot::on_board(&self.page, "board.zoom({ fit: true })", cx));
             pause(cx, 300).await;
 
+            // macOS keeps a window's first click for bringing it forward.
+            let empty = self.spot(LOGIN, -30., -30., cx);
+            self.click(empty, 1, cx).await;
+
             // A click picks the frame, the next one the element under it.
             let title = self.spot(LOGIN, 100., 140., cx);
             self.click(title, 1, cx).await;
