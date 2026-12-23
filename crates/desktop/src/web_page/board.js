@@ -140,6 +140,8 @@
   // ---- The view ----
   let telling = false, asked = "";
   const settle = () => {
+    // One pixel of the screen, for what must stay a hairline however far away.
+    world.style.setProperty("--px", `${1 / view.z}px`);
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
     dots.style.backgroundPosition = `${view.x}px ${view.y}px`;
     draw();
@@ -196,6 +198,17 @@
       x: PAD.left + (w - all.w * z) / 2 - all.x * z, y: PAD.top + (h - all.h * z) / 2 - all.y * z, z,
     });
     settle();
+  };
+
+  // Moves the view as little as it takes to show the frame, and no nearer.
+  const reveal = (f) => {
+    const [x, y, w, h] = onScreen(f);
+    const right = innerWidth - PAD.right, bottom = innerHeight - PAD.bottom;
+    if (w <= right - PAD.left && h <= bottom - PAD.top) {
+      view.x += Math.max(PAD.left - x, 0) + Math.min(right - x - w, 0);
+      view.y += Math.max(PAD.top - y, 0) + Math.min(bottom - y - h, 0);
+      settle();
+    } else if (x + w < 40 || y + h < 40 || x > innerWidth - 40 || y > innerHeight - 40) show([f]);
   };
 
   // ---- What is picked ----
@@ -687,7 +700,7 @@
       settle();
     },
     // From the app's lists. An element is asked for by its place in the file.
-    async select({ frames: paths, node, reveal }) {
+    async select({ frames: paths, node, reveal: seen }) {
       picked = paths.filter((path) => frames.has(path));
       element = null;
       const frame = frames.get(picked[0]);
@@ -695,10 +708,7 @@
         element = { path: frame.path, info: null, want: node };
         if (frame.port && !frame.stale && loading !== frame) await again(frame);
       }
-      if (reveal && frame) {
-        const [x, y, w, h] = onScreen(frame);
-        if (x + w < 40 || y + h < 40 || x > innerWidth - 40 || y > innerHeight - 40) show([frame]);
-      }
+      if (seen && frame) reveal(frame);
       draw();
     },
     zoom({ by, to, fit }) {
@@ -740,14 +750,17 @@
         return cull();
       }
       const img = new Image();
-      img.src = url;
-      img.decode().then(() => {
+      // Not once decoded: a window nobody sees never says so.
+      img.onload = () => {
+        if (f.rev !== rev || frames.get(path) !== f) return;
         if (f.picture) f.picture.remove();
         f.picture = img;
         f.pictured = rev;
         f.box.append(img);
         cull();
-      }, () => {});
+      };
+      img.onerror = () => board.picture({ path, rev });
+      img.src = url;
     },
     focus() { glass.focus({ preventScroll: true }); },
     ping() { say("alive"); },

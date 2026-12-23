@@ -285,6 +285,13 @@ fn frames_are_copied_deleted_and_brought_back(cx: &mut TestAppContext) {
             Some((900.0, 10.0))
         );
     });
+    let told = canvas.told(cx);
+    let picked = told.iter().rev().find(|(what, _)| what == "select");
+    assert_eq!(
+        picked.map(|(_, with)| with["reveal"].clone()),
+        Some(json!(true)),
+        "a copy out of sight comes into it"
+    );
 
     canvas.says(cx, json!({ "said": "command", "name": "delete" }));
     canvas.saved(cx);
@@ -488,4 +495,32 @@ fn a_new_frame_is_a_page_to_draw_on(cx: &mut TestAppContext) {
             .file("Home/Frame 1.html")
             .contains("position: absolute")
     );
+}
+
+// Failure case: a bot's save loads the frame again, and its cursor stays where the element was
+// before, or on the frame's middle.
+#[gpui::test]
+fn an_element_a_bot_is_at_is_measured_again_once_the_frame_has_loaded(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::open(cx, "Boxes");
+    canvas.told(cx);
+    let path = canvas.path("Home/Login.html");
+    let bounds = |cx: &mut VisualTestContext| {
+        canvas
+            .page
+            .update(cx, |page, _| page.live.bounds_of(&path, 1))
+    };
+    let asked = |cx: &mut VisualTestContext| {
+        let told = canvas.told(cx);
+        told.iter().filter(|(what, _)| what == "boxes").count()
+    };
+    assert_eq!(bounds(cx), None);
+    assert_eq!((bounds(cx), asked(cx)), (None, 1), "asked once");
+    let boxes = json!({ "said": "boxes", "path": path, "boxes": [[1, [8, 20, 300, 40]]] });
+    canvas.says(cx, boxes);
+    assert_eq!(bounds(cx), Some([8.0, 20.0, 300.0, 40.0]));
+    canvas.says(cx, json!({ "said": "loading", "path": path }));
+    canvas.says(cx, json!({ "said": "loaded", "path": path }));
+    canvas.told(cx);
+    assert_eq!(bounds(cx), None);
+    assert_eq!(asked(cx), 1);
 }

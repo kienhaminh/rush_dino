@@ -252,6 +252,7 @@
     if (!writing) return;
     const { el, host, run, was, pre, before, undo, ends } = writing;
     writing = null;
+    getSelection().removeAllRanges();
     const now = pre ? written(host) : squash(written(host).replace(/\u200b/g, ""));
     undo();
     const changed = keep && now !== was;

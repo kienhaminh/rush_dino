@@ -14,6 +14,8 @@ mod native {
         size,
     };
     use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
+    use objc2::sel;
     use objc2::{AllocAnyThread as _, Encoding, MainThreadMarker, RefEncode, msg_send};
     use objc2_app_kit::{
         NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags,
@@ -136,6 +138,39 @@ mod native {
             CGEventSetIntegerValueField(event, 132, phase);
         }
         send(window, event, x, y);
+    }
+    extern "C-unwind" fn yes(_: *const AnyObject, _: Sel) -> Bool {
+        Bool::YES
+    }
+    /// The window takes clicks and keys as the key window does, while the user works elsewhere.
+    fn act_as_key(window: &NSWindow) {
+        let object: &AnyObject = window.as_ref();
+        let app = objc2::class!(NSApplication);
+        let same: extern "C-unwind" fn(*const AnyObject, Sel) -> Bool = yes;
+        for (class, name) in [
+            (object.class(), sel!(isKeyWindow)),
+            (object.class(), sel!(isMainWindow)),
+            (app, sel!(isActive)),
+        ] {
+            unsafe {
+                let class = std::ptr::from_ref::<AnyClass>(class).cast_mut();
+                objc2::ffi::class_replaceMethod(
+                    class,
+                    name,
+                    std::mem::transmute::<
+                        extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
+                        unsafe extern "C-unwind" fn(),
+                    >(same),
+                    c"B@:".as_ptr(),
+                );
+            }
+        }
+        let name = NSString::from_str("NSWindowDidBecomeKeyNotification");
+        unsafe {
+            let center: Retained<AnyObject> =
+                msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![&*center, postNotificationName: &*name, object: object];
+        }
     }
     fn web_view(view: &NSView) -> Option<Retained<NSView>> {
         view.subviews().iter().find_map(|sub| {
@@ -684,7 +719,6 @@ main { padding: 56px } h1 { font-size: 40px; margin: 0 0 32px }
                 cx.new(|cx| gpui_component::Root::new(page, window, cx))
             })
             .unwrap();
-            cx.activate(true);
             let page = opened.unwrap();
             cx.spawn(async move |cx| {
                 pause(cx, 600).await;
@@ -699,6 +733,7 @@ main { padding: 56px } h1 { font-size: 40px; margin: 0 0 32px }
                 window.setLevel(3);
                 window.setIgnoresMouseEvents(true);
                 window.orderFrontRegardless();
+                act_as_key(&window);
                 let mut run = Run {
                     page,
                     space,

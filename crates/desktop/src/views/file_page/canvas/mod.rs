@@ -268,6 +268,7 @@ impl FilePage {
                             });
                             this.canvas.select_frames(paths);
                             this.live.let_go();
+                            this.live.reveal = true;
                         } else if first_open && !this.live.runs() {
                             // The board starts with all of the canvas and nothing picked.
                             let first = this

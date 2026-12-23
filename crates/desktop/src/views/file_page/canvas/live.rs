@@ -72,6 +72,8 @@ pub(in super::super) struct Live {
     fitted: Option<String>,
     /// The app picked something the board does not know of yet.
     pick: bool,
+    /// The frame it picked may lie out of sight.
+    pub(super) reveal: bool,
     element: Option<(String, Info)>,
     /// The pointer goes to the frames instead of the board.
     pub(super) using: bool,
@@ -373,7 +375,8 @@ impl FilePage {
             self.live.tell("sync", &list);
         }
         if std::mem::take(&mut self.live.pick) {
-            self.tell_pick(false);
+            let reveal = std::mem::take(&mut self.live.reveal);
+            self.tell_pick(reveal);
         }
     }
 
@@ -420,6 +423,7 @@ impl FilePage {
                 }
                 // Its elements may lie elsewhere now.
                 self.live.boxes.retain(|(of, _), _| *of != path);
+                self.live.asked_boxes.retain(|(of, ..)| *of != path);
                 if !self.live.followed {
                     return;
                 }
@@ -662,6 +666,10 @@ impl FilePage {
                     return;
                 }
                 this.live.pictures.drawing.remove(&path);
+                if this.live.rev_of(&path) == rev {
+                    // It was asked for again while it was being drawn.
+                    this.live.pictures.wanted.retain(|wanted| *wanted != path);
+                }
                 // A frame that cannot be drawn goes on running.
                 let url = picture.ok().map(|png| {
                     let at = format!("picture-{host}");

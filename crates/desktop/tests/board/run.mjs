@@ -223,6 +223,23 @@ const tests = {
     await b.page.keyboard.press("Escape");
     await b.page.waitForTimeout(80);
     assert.equal(b.said.some((one) => one.said === "edit"), false);
+    assert.equal(await b.inside("Home.html").evaluate(() => String(getSelection())), "");
+    await b.close();
+  },
+  async "a frame picked in the list comes into sight, no nearer than it was"() {
+    const b = await open();
+    await b.page.evaluate(() => board.zoom({ to: 0.5 }));
+    await b.page.mouse.move(300, 300);
+    await b.page.mouse.wheel(4000, 0);
+    const away = await b.heard("view", (v) => v.x < -3000);
+    await b.page.evaluate(() => board.select({ frames: ["Second.html"], reveal: true }));
+    const near = await b.heard("view", (v) => v.x !== away.x);
+    assert.equal(near.z, 0.5);
+    assert.equal(near.y, away.y);
+    assert.equal(Math.round(near.x + 620 * near.z), 48);
+    await b.page.evaluate(() => { board.zoom({ to: 4 }); board.select({ frames: ["Icon.svg"], reveal: true }); });
+    const whole = await b.view();
+    assert.ok(whole.y + 520 * whole.z >= 0 && whole.y + 820 * whole.z <= 900, "shown whole when it does not fit");
     await b.close();
   },
   async "a placed element moves and stretches, one in line changes its place"() {
