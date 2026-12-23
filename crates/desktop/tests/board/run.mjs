@@ -462,8 +462,8 @@ const tests = {
     const now = await b.heard("select", (one) => one.info?.node === 3);
     assert.equal(now.info.style["background-color"], "rgb(255, 0, 0)");
     assert.deepEqual(now.info.names, {});
-    await b.page.waitForTimeout(60);
     for (const name of ["A.html", "B.html"]) {
+      await b.inside(name).waitForFunction(() => window.sizes.size > 1);
       assert.deepEqual(await b.inside(name).evaluate(() => [window.started, [...window.sizes],
         document.querySelectorAll("link").length]), ["once", ["8px", "20px"], 1]);
     }
@@ -583,6 +583,20 @@ const tests = {
     assert.equal((await b.heard("open")).path, "Two.html");
     assert.equal(b.said.some((one) => one.said === "command" || one.said === "view"), false);
     await b.close();
+  },
+  async "a slide lies on whole pixels, so nothing shows along its edges"() {
+    for (const as of ["show", "stage"]) {
+      const b = await open(SLIDES, true, {}, as);
+      for (const [width, height] of [[1470, 956], [1366, 768], [1001, 777]]) {
+        await b.page.setViewportSize({ width, height });
+        await b.page.waitForTimeout(200);
+        const { x, y, right, bottom } = await b.page.evaluate(() =>
+          document.querySelector(".frame").getBoundingClientRect().toJSON());
+        for (const edge of [x, y, right, bottom]) assert.ok(Math.abs(edge - Math.round(edge)) < 0.01, String(edge));
+        if (as === "show") assert.ok(Math.max(right - x - width, bottom - y - height) >= -1 && right <= width && bottom <= height);
+      }
+      await b.close();
+    }
   },
   async "an element of a component is picked where it was clicked, and found again there"() {
     const files = DESIGN.files();

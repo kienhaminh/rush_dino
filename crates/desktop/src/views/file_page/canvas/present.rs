@@ -166,7 +166,10 @@ impl FilePage {
                 // The speaker is back where the show began.
                 cx.on_release(move |show: &mut Show, cx| {
                     let _ = back.update(cx, |_, window, _| window.activate_window());
-                    let _ = show.from.update(cx, |_, cx| cx.notify());
+                    let _ = show.from.update(cx, |page, cx| {
+                        page.quiet_stage(false);
+                        cx.notify();
+                    });
                 })
                 .detach();
                 let mut show = Show::new(&from, files, slides, window, cx);
@@ -176,12 +179,22 @@ impl FilePage {
             })
         });
         match opened.and_then(|window| Ok((window.entity(cx)?.downgrade(), window.into()))) {
-            Ok(show) => self.canvas_editor.slides.show = Some(show),
+            Ok(show) => {
+                self.canvas_editor.slides.show = Some(show);
+                self.quiet_stage(true);
+            }
             Err(error) => {
                 self.canvas_editor.error = Some(format!("The slides could not be shown: {error}"));
             }
         }
         cx.notify();
+    }
+
+    /// What a slide plays is heard once, from the show.
+    fn quiet_stage(&self, quiet: bool) {
+        if let Some(web) = &self.live.web {
+            web.page.quiet(quiet);
+        }
     }
 
     fn slides_to_show(&self) -> Vec<Shown> {

@@ -73,11 +73,13 @@ setInterval(() => {
     const PARTS: &str = "customElements.define(\"app-nav\", class extends HTMLElement {\n  \
         connectedCallback() { this.innerHTML = `<nav><a>Home</a></nav>`; }\n});\n";
 
-    /// A slide that says it runs, on a ground of its own.
+    /// A slide that says it runs, on a ground of its own. Its title comes in slowly.
     fn slide(title: &str, ground: &str) -> String {
         format!(
-            "<!doctype html><style>body {{ background: {ground} }}</style><h1>{title}</h1>\
-             <script>addEventListener('load', () => setTimeout(() => {{ \
+            "<!doctype html><style>body {{ background: {ground} }} \
+             h1 {{ opacity: 0; transition: opacity .6s }} .on h1 {{ opacity: 1 }}</style>\
+             <h1>{title}</h1><script>addEventListener('load', () => setTimeout(() => {{ \
+             document.body.className = 'on'; \
              throw new Error(`{title} ran ${{innerWidth}} ${{innerHeight}}`) }}))</script>"
         )
     }
@@ -297,7 +299,8 @@ setInterval(() => {
         }
         run.until("the last slide", |board| told(board, "End ran 1920 1080"));
 
-        // The slide that is skipped is no page of the PDF. Its words stay words.
+        // The slide that is skipped is no page of the PDF. Words stay words, those that come in
+        // slowly too.
         let deadline = Instant::now() + Duration::from_secs(30);
         let pdf = loop {
             if let Some(pdf) = pdf.try_recv().unwrap() {

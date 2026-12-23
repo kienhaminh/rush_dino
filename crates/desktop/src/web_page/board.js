@@ -180,10 +180,10 @@
   // ---- The view ----
   let telling = false, asked = "";
   const settle = () => {
-    if (stage) keepIn();
+    const [across, down] = (stage && keepIn()) || [view.z, view.z];
     // One pixel of the screen, for what must stay a hairline however far away.
     world.style.setProperty("--px", `${1 / view.z}px`);
-    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${across}, ${down})`;
     dots.style.backgroundPosition = `${view.x}px ${view.y}px`;
     draw();
     if (telling) return;
@@ -219,15 +219,19 @@
     asked = list;
     load();
   };
-  // A slide that fits stays in the middle, and one that does not covers the stage.
+  // A slide that fits stays in the middle, and one that does not covers the stage. Its edges lie
+  // on whole pixels of the screen, or the paper behind it would show along them: answers the
+  // scale across and down for that, less than a pixel off the view's.
   const keepIn = () => {
     const [slide] = frames.values();
-    if (!slide) return;
+    if (!slide) return null;
+    const whole = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio;
     const [, , w, h] = onScreen(slide);
     const held = (at, size, before, room) => size <= room ? before + (room - size) / 2
       : clamp(at, before + room - size, before);
-    view.x = held(view.x + slide.x * view.z, w, PAD.left, innerWidth - PAD.left - PAD.right) - slide.x * view.z;
-    view.y = held(view.y + slide.y * view.z, h, PAD.top, innerHeight - PAD.top - PAD.bottom) - slide.y * view.z;
+    view.x = whole(held(view.x + slide.x * view.z, w, PAD.left, innerWidth - PAD.left - PAD.right)) - slide.x * view.z;
+    view.y = whole(held(view.y + slide.y * view.z, h, PAD.top, innerHeight - PAD.top - PAD.bottom)) - slide.y * view.z;
+    return [whole(w) / slide.w, whole(h) / slide.h];
   };
   const zoomTo = (z, x = innerWidth / 2, y = innerHeight / 2) => {
     fitted = false;

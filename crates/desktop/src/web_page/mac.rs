@@ -972,7 +972,8 @@ fn begin_look(
     });
 }
 
-/// Lets the page's fonts and first scripts finish, then takes its picture.
+/// Lets the page's fonts and first scripts finish, then takes its picture. Time stands still for
+/// the animations of a page out of sight, so it is drawn as they leave it.
 fn settle(id: uuid::Uuid) {
     LOOKS.with(|looks| {
         let looks = looks.borrow();
@@ -981,10 +982,18 @@ fn settle(id: uuid::Uuid) {
         };
         let body = format!(
             "const pause = (ms) => new Promise((done) => setTimeout(done, ms));\
+             const still = () => {{\
+               for (const one of document.getAnimations()) {{\
+                 if (one.playState !== 'running' || one.timeline !== document.timeline) continue;\
+                 try {{ one.finish() }} catch {{ /* It never ends. */ }}\
+               }}\
+             }};\
              if (document.fonts) await Promise.race([document.fonts.ready, pause(1500)]);\
              await pause({});\
+             still();\
              scrollTo(0, {});\
              await pause(200);\
+             still();\
              const root = document.scrollingElement || document.documentElement;\
              return String(root.scrollHeight);",
             looking.at.settle.as_millis(),
