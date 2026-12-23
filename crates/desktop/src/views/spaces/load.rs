@@ -88,7 +88,7 @@ fn finish_tree_read(load: &mut Load<SpaceTree, TreeError>, result: Result<SpaceT
 
 impl AppState {
     /// Subscribes once per active `ApiClient` to local Space filesystem and sync events.
-    pub fn start_space_events(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn start_space_events(&mut self, cx: &mut Context<Self>) {
         self.space_events_task = None;
         let Some(api) = self.api.clone() else {
             return;
