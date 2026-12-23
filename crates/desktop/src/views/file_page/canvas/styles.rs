@@ -516,7 +516,7 @@ impl FilePage {
         std::iter::once(head)
             .chain(group("Colors", colors))
             .chain(group("Text styles", styles))
-            .chain(group("Fonts and sizes", others))
+            .chain(group("Other values", others))
             .collect()
     }
 
