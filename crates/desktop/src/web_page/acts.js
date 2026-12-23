@@ -7,8 +7,9 @@
   const CONTROLS = "button, a, label, summary, input, textarea, select, [role], [onclick]";
   const FIELDS = "input:not([type=password], [type=hidden]), textarea, select";
 
+  // A box without a name of its own goes by the row it is in.
   const named = (el) => (el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.title ||
-    el.placeholder || el.name || "").trim();
+    el.placeholder || el.name || el.closest("li, tr")?.innerText || "").trim().slice(0, 200);
   const value = (el) => {
     if (el.matches("[type=checkbox], [type=radio]")) return el.checked ? "on" : "off";
     return el.matches("select") ? [...el.selectedOptions].map((one) => one.label).join(", ") : el.value;

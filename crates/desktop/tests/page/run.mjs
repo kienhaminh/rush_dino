@@ -163,6 +163,7 @@ const tests = {
       <h2>Gửi báo cáo</h2><label>Gửi tới <input name="to" value="lan@x.example"></label>
       <input type="password" name="code" value="hush"><label><input type="checkbox" checked> Kèm số liệu</label>
       <select aria-label="Kỳ"><option>Tuần</option><option selected>Tháng</option></select>
+      <ul><li><input type="checkbox" checked><span>Doanh thu</span></li></ul>
       <button><b>Gửi ngay</b></button></form>`);
     await page.evaluate(() => document.querySelector("button").click());
     await page.waitForTimeout(50);
@@ -170,7 +171,7 @@ const tests = {
     await page.click("b");
     assert.equal(acts.length, 1);
     assert.equal(acts[0].control, "Gửi ngay");
-    for (const part of ["Gửi báo cáo", "Gửi tới: lan@x.example", "Kèm số liệu: on", "Kỳ: Tháng"]) {
+    for (const part of ["Gửi báo cáo", "Gửi tới: lan@x.example", "Kèm số liệu: on", "Kỳ: Tháng", "Doanh thu: on"]) {
       assert.ok(acts[0].around.includes(part), `${part} in ${acts[0].around}`);
     }
     assert.ok(!/hush|Tuần này/.test(acts[0].around), acts[0].around);
