@@ -191,6 +191,10 @@ impl FilePage {
                     .tooltip("Exposure −5, saturation −5, contrast +5"),
                 ),
             )
+            .when(retouch::offered(clip), |col| {
+                col.child(divider())
+                    .child(self.video_retouch(p, index, rush, cx))
+            })
             .overflow_y_scrollbar()
             .into_any_element()
     }

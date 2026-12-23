@@ -1631,6 +1631,16 @@ field JobRequest.top
 field JobRequest.width
 field TextEdits.edits
 
+[level 10]
+# Bots look at videos, take their sound and retouch video projects.
+field Job.retouch
+field JobRequest.at
+field JobRequest.frames
+field JobRequest.from
+field JobRequest.to
+field RetouchAsk.clip
+field RetouchAsk.levels
+
 [renamed]
 # None yet.
 

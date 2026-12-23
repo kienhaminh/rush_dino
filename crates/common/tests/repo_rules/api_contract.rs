@@ -70,6 +70,10 @@ const LEVELS: &[(u32, &str)] = &[
         9,
         "5b5c0696b4d96504756535b8167e11e799d1856e1abbbdcafb71f812e198ef21",
     ),
+    (
+        10,
+        "8fb7e99cd798b2461843a9ce48ceedd8181d8801d3e61b5fea1aced2b953ccf0",
+    ),
 ];
 
 /// A struct by the file that declares it (relative to `crates/desktop`) and its name.

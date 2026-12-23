@@ -192,6 +192,7 @@ fn tool_status_label(tool: &str) -> String {
         "read" | "glob" | "grep" | "view_image" | "skill_load" | "context_source"
         | "channel_history" => "Reading files".to_owned(),
         "edit" | "write" => "Editing files".to_owned(),
+        "video" => "Working on a video".to_owned(),
         "bash" | "background_process" => "Running a command".to_owned(),
         "render_ui" | "render_preview" | "generate_image" => "Building visual".to_owned(),
         "message_agent" | "group_chat" | "context_handoff" => "Coordinating with team".to_owned(),

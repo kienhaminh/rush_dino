@@ -1,5 +1,7 @@
 //! Device jobs are bounded by both the server lease and the desktop folder grant.
-use super::{PageFiles, local_disk, local_render, local_spaces, local_versions, text_part};
+use super::{
+    PageFiles, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
+};
 use crate::client::{ApiClient, ApiError};
 use crate::models::spaces::{FileKind, SavedBy, file_name};
 use crate::web_page::{self, LookAt, Seen};
@@ -39,21 +41,34 @@ struct Job {
     lease_id: String,
     write: Option<TextWrite>,
     edit: Option<TextEdits>,
+    retouch: Option<RetouchAsk>,
     #[serde(default)]
     request: Option<JobRequest>,
     /// The bot that asked.
     #[serde(default)]
     actor: String,
 }
-/// What a job asks of its file besides the path: which lines, or the window to look at it in.
+/// What a job asks of its file besides the path: which lines, the window to look at it in, or
+/// which moments of a video.
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
-struct JobRequest {
+pub(super) struct JobRequest {
     offset: usize,
     limit: Option<usize>,
     width: u32,
     height: u32,
     top: u32,
+    /// Seconds to show a frame of; without any, `frames` of them between `from` and `to`.
+    pub(super) at: Vec<f64>,
+    pub(super) frames: u32,
+    pub(super) from: Option<f64>,
+    pub(super) to: Option<f64>,
+}
+/// New amounts for some retouch tools, on one clip or on all.
+#[derive(Deserialize, Clone)]
+pub(super) struct RetouchAsk {
+    pub(super) clip: Option<usize>,
+    pub(super) levels: serde_json::Map<String, Value>,
 }
 #[derive(Deserialize, Clone)]
 struct TextEdits {
@@ -110,7 +125,8 @@ fn prune_old_receipts() {
         let name = name.to_string_lossy();
         if !(name.starts_with("create-")
             || name.starts_with("write-")
-            || name.starts_with("render-"))
+            || name.starts_with("render-")
+            || name.starts_with("extract-"))
         {
             continue;
         }
@@ -251,6 +267,15 @@ impl Job {
         root: &Path,
         receipt: &Path,
     ) -> Result<String, String> {
+        if self.local_id.starts_with("retouch:") {
+            let ask = self
+                .retouch
+                .clone()
+                .ok_or("The retouch to set did not arrive")?;
+            return self.edit_once(api, space, root, receipt, |text| {
+                local_video::retouched(text, ask)
+            });
+        }
         if self.local_id.starts_with("write:") || self.local_id.starts_with("edit:") {
             if self.path.to_ascii_lowercase().ends_with(".rdvideo") {
                 return Err("Video projects change only through their editor".into());
@@ -259,7 +284,10 @@ impl Job {
                 (Some(write), None) if write.content.len() as u64 <= local_disk::MAX_BYTES => {
                     self.write_once(api, space, root, receipt, write)
                 }
-                (None, Some(edit)) => self.edit_once(api, space, root, receipt, &edit.edits),
+                (None, Some(edit)) => self.edit_once(api, space, root, receipt, |text| {
+                    apply_edits(text, &edit.edits, local_disk::MAX_BYTES as usize)
+                        .map(|(after, _)| after)
+                }),
                 _ => Err("The text to save did not arrive".into()),
             };
         }
@@ -330,15 +358,15 @@ impl Job {
         local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
         Ok(self.path.clone())
     }
-    /// Replaces passages of the file as it is now. The receipt holds the text it was about to
-    /// write, so a retry knows the edits are in, whatever they look for.
+    /// Changes the text of the file as it is now. The receipt holds the text it was about to
+    /// write, so a retry knows the change is in, whatever it looks for.
     fn edit_once(
         &self,
         api: &ApiClient,
         space: &str,
         root: &Path,
         receipt: &Path,
-        edits: &[EditSpec],
+        change: impl FnOnce(&str) -> Result<String, String>,
     ) -> Result<String, String> {
         let file = local_disk::read(root, &self.path)?.file;
         if file.truncated {
@@ -352,7 +380,7 @@ impl Job {
         if saved == Some(intent(&text)) {
             return Ok(self.path.clone());
         }
-        let (after, _) = apply_edits(&text, edits, local_disk::MAX_BYTES as usize)?;
+        let after = change(&text)?;
         local_spaces::save(receipt, &intent(&after)).map_err(|e| e.message)?;
         let by = SavedBy::Bot(self.actor.clone());
         local_versions::keeping(root, &self.path, &after, by, || {
@@ -395,6 +423,32 @@ impl Job {
             "Render-{}.mp4",
             uuid::Uuid::parse_str(&self.id).map_err(|_| "Bad job ID")?
         );
+        self.publish_once(api, space, root, path, |_| {
+            local_render::render(root, &self.path, &self.id, cancel).map(|_| ())
+        })
+    }
+    /// Saves the sound of a video beside it.
+    fn extract_once(
+        &self,
+        api: &ApiClient,
+        space: &str,
+        root: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<String, String> {
+        let path = rushdino_video::sound_path(&self.path);
+        self.publish_once(api, space, root, path, |path| {
+            local_video::extract(root, &self.path, path, cancel)
+        })
+    }
+    /// Makes the file at `path` out of this job's own, once however often the job is claimed.
+    fn publish_once(
+        &self,
+        api: &ApiClient,
+        space: &str,
+        root: &Path,
+        path: String,
+        make: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<String, String> {
         let receipt = self.receipt_path(api, space);
         let intent = json!({
             "phase": "intent",
@@ -422,16 +476,13 @@ impl Job {
                 let _ = local_spaces::save(&receipt, &signature(output));
                 return Ok(path);
             }
-            return Err("Output already exists".into());
+            return Err(format!("{path} already exists"));
         }
         local_spaces::save(&receipt, &intent).map_err(|e| e.message)?;
-        let path = match local_render::render(root, &self.path, &self.id, cancel) {
-            Ok(path) => path,
-            Err(e) => {
-                let _ = std::fs::remove_file(&receipt);
-                return Err(e);
-            }
-        };
+        if let Err(e) = make(&path) {
+            let _ = std::fs::remove_file(&receipt);
+            return Err(e);
+        }
         let output = local_disk::inspect(root, &path)?;
         local_spaces::save(&receipt, &signature(output)).map_err(|e| e.message)?;
         Ok(path)
@@ -519,7 +570,7 @@ impl ApiClient {
             if !local_access_async(self, space, token).await {
                 break;
             }
-            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true});
+            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true});
             let claim: Claim = self.post_json(&route, Some(&request)).await?;
             let Some(job) = claim.job else { break };
             if !local_access_async(self, space, token).await {
@@ -648,6 +699,58 @@ impl ApiClient {
                             "failed".to_owned()
                         }
                     },
+                    "frames" | "sound" => {
+                        let (task, dir) = (job.clone(), root.clone());
+                        let seen = local_video::bounded(revoked.clone(), move |cancel| {
+                            let ask = task.request.unwrap_or_default();
+                            match task.kind.as_str() {
+                                "frames" => local_video::look(&dir, &task.path, &ask, cancel)
+                                    .map(|film| ("film", film, "seen")),
+                                _ => local_video::hear(&dir, &task.path, &ask, cancel)
+                                    .map(|sound| ("sound", sound, "heard")),
+                            }
+                        })
+                        .await;
+                        match seen {
+                            Ok((field, brought, receipt)) => {
+                                more.insert(field.into(), brought);
+                                receipt.to_owned()
+                            }
+                            Err(why) => {
+                                more.insert("reason".into(), json!(why));
+                                "failed".to_owned()
+                            }
+                        }
+                    }
+                    "extract" => {
+                        // Still wanted, or nothing is saved.
+                        match self.post_json::<Value>(&route, Some(&lease)).await {
+                            Ok(_) => {}
+                            Err(e) if e.status_code == Some(409) => continue,
+                            Err(e) => return Err(e),
+                        }
+                        let (task, api, id, dir) =
+                            (job.clone(), self.clone(), space.to_owned(), root.clone());
+                        let saved = local_video::bounded(revoked.clone(), move |cancel| {
+                            let path = task.extract_once(&api, &id, &dir, cancel)?;
+                            let entry = completed_entry(&api, &id, &dir, &path);
+                            Ok((path, entry))
+                        })
+                        .await;
+                        match saved {
+                            Ok((path, entry)) => {
+                                inline_entry = entry;
+                                self.refresh_local(space);
+                                self.local_coordinator().emit_file_mutated(space, &path);
+                                self.local_coordinator().emit_catalog_changed(space);
+                                path
+                            }
+                            Err(why) => {
+                                more.insert("reason".into(), json!(why));
+                                "failed".to_owned()
+                            }
+                        }
+                    }
                     "render" => {
                         let stop = CancelOnDrop(Arc::default());
                         self.track_render(space, &stop.0);
@@ -794,7 +897,7 @@ impl ApiClient {
                     _ => break,
                 }
             };
-            if matches!(job.kind.as_str(), "read" | "look") {
+            if matches!(job.kind.as_str(), "read" | "look" | "frames" | "sound") {
                 if revoked.load(Ordering::Acquire) || !local_access_async(self, space, token).await
                 {
                     break;
@@ -832,7 +935,7 @@ impl ApiClient {
             }
             match self.post_json::<Value>(&route, Some(&completion)).await {
                 Ok(_) => {
-                    if matches!(job.kind.as_str(), "render" | "create") {
+                    if matches!(job.kind.as_str(), "render" | "create" | "extract") {
                         remove_receipt_async(job.receipt_path(self, space)).await;
                     }
                 }
@@ -859,6 +962,7 @@ mod tests {
             lease_id: "lease".into(),
             write: None,
             edit: None,
+            retouch: None,
             request: None,
             actor: "mira".into(),
         }
@@ -961,6 +1065,46 @@ mod tests {
         assert_eq!(first, "<h1>Plan</h1>\n<p>one</p>");
     }
 
+    #[tokio::test]
+    async fn a_retouch_is_saved_once_and_text_edits_stay_out_of_a_project() {
+        let api = ApiClient::new("http://127.0.0.1:1", &"57".repeat(32)).unwrap();
+        let space = api.personal_space().await.unwrap().id;
+        let root = api.local_space_root(&space).unwrap();
+        let mut project = rushdino_video::Project::new("Cut");
+        project
+            .apply(rushdino_video::Edit::Append {
+                path: "talk.mp4".into(),
+                duration_us: 4_000_000,
+            })
+            .unwrap();
+        let file = root.join("cut.rdvideo");
+        std::fs::write(&file, serde_json::to_string(&project).unwrap()).unwrap();
+        let job = |sort: &str, more: Value| {
+            let mut job = json!({
+                "kind":"create","id":uuid::Uuid::new_v4(),"path":"cut.rdvideo",
+                "localId":format!("{sort}:sha"),"size":0,"modifiedAt":"","leaseId":"lease",
+                "actor":"mira"
+            });
+            job[sort] = more;
+            serde_json::from_value::<Job>(job).unwrap()
+        };
+        let run = |job: &Job| {
+            let receipt = job.receipt_path(&api, &space);
+            job.change_once(&api, &space, &root, &receipt)
+        };
+        let set = job("retouch", json!({"clip":0,"levels":{"smooth":40.0}}));
+        assert_eq!(run(&set).unwrap(), "cut.rdvideo");
+        assert_eq!(run(&set).unwrap(), "cut.rdvideo");
+        let saved =
+            rushdino_video::Project::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved.clips[0].retouch.smooth, 40.0);
+
+        // The clip is checked again here.
+        assert!(run(&job("retouch", json!({"clip":4,"levels":{"smooth":40.0}}))).is_err());
+        let edits = json!({"edits":[{"old_text":"Cut","new_text":"Other"}]});
+        assert!(run(&job("edit", edits)).is_err());
+    }
+
     #[test]
     fn a_picture_is_sent_as_wide_as_the_window_that_was_asked_for() {
         let mut png = std::io::Cursor::new(Vec::new());
@@ -991,6 +1135,7 @@ mod tests {
             lease_id: "lease".into(),
             write: None,
             edit: None,
+            retouch: None,
             request: None,
             actor: "mira".into(),
         };
@@ -1092,6 +1237,7 @@ mod tests {
                 revision: None,
             }),
             edit: None,
+            retouch: None,
             request: None,
             actor: "mira".into(),
         };
@@ -1191,6 +1337,7 @@ mod tests {
                 revision: None,
             }),
             edit: None,
+            retouch: None,
             request: None,
             actor: "mira".into(),
         };

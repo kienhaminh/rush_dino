@@ -230,3 +230,22 @@ fn blank_space_id_defaults_and_empty_folder_skips_server_paths() {
     let server_glob = call(3, "glob", &[("path", "src")], now, true);
     assert_eq!(step(&server_glob, Path::new(""), "space-1").path, None);
 }
+
+#[test]
+fn a_bot_on_a_video_rests_on_the_file_it_works_on() {
+    let now = Utc::now();
+    for (action, does) in [
+        ("look", CursorAction::View),
+        ("transcribe", CursorAction::View),
+        ("extract_audio", CursorAction::Run),
+        ("retouch", CursorAction::Edit),
+    ] {
+        let args = [("action", action), ("path", "Clips/cut.rdvideo")];
+        // My Space is on the desktop: the server has no folder for it.
+        let step = step(&call(1, "video", &args, now, true), Path::new(""), "s");
+        assert_eq!(
+            (step.action, step.path.as_deref()),
+            (does, Some("Clips/cut.rdvideo"))
+        );
+    }
+}

@@ -617,7 +617,8 @@ async fn drive_cli_headless(
     tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let active_tools = session_ctx.offered_definitions(exec_ctx);
+    let active_tools =
+        crate::tool_search::without_search(session_ctx.offered_definitions(exec_ctx));
     let mut all_timing = Vec::new();
     let mut ui_widgets = Vec::new();
     let mut round = 0;

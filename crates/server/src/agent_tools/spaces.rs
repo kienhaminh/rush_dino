@@ -158,19 +158,8 @@ impl TypedTool for SpaceTool {
         ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
     }
 
-    /// The operator's Spaces stay out of turns started by an outside channel's message
-    /// or fenced to a server folder.
     fn offered(&self, ctx: &ToolContext) -> bool {
-        let space_allowed = match ctx.space_binding {
-            rushdino_agent::SpaceBinding::DesktopSpace { .. }
-            | rushdino_agent::SpaceBinding::None => true,
-            rushdino_agent::SpaceBinding::LegacyPinnedFolder { .. } => false,
-        };
-        rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
-            && ctx.telegram_card_dm_id.is_none()
-            && ctx.channel_receipt_id.is_none()
-            && !ctx.channel_group
-            && space_allowed
+        reaches_spaces(ctx)
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
@@ -195,6 +184,22 @@ impl TypedTool for SpaceTool {
     }
 }
 
+/// The operator's Spaces stay out of turns started by an outside channel's message or fenced to
+/// a server folder.
+pub(super) fn reaches_spaces(ctx: &ToolContext) -> bool {
+    let space_allowed = match ctx.space_binding {
+        rushdino_agent::SpaceBinding::DesktopSpace { .. } | rushdino_agent::SpaceBinding::None => {
+            true
+        }
+        rushdino_agent::SpaceBinding::LegacyPinnedFolder { .. } => false,
+    };
+    rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
+        && ctx.telegram_card_dm_id.is_none()
+        && ctx.channel_receipt_id.is_none()
+        && !ctx.channel_group
+        && space_allowed
+}
+
 fn space_file_link(space_id: &str, path: &str) -> String {
     let encoded: String = path
         .bytes()
@@ -208,7 +213,7 @@ fn space_file_link(space_id: &str, path: &str) -> String {
     format!("rushdino://space/{space_id}/{encoded}")
 }
 
-fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
+pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
     job["spaceId"] = json!(space_id);
     if !include_link {
         return;
@@ -220,7 +225,7 @@ fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
     if job["state"].as_str() == Some("completed") {
         let kind = job["kind"].as_str();
         if let Some(result) = job["result"].as_str().filter(|p| !p.is_empty()) {
-            let is_render_output = kind == Some("render")
+            let is_render_output = matches!(kind, Some("render" | "extract"))
                 && !matches!(result, "available" | "failed" | "changed" | "unavailable");
             let is_create_output =
                 kind == Some("create") && result != "failed" && Some(result) != job_path.as_deref();
@@ -231,7 +236,7 @@ fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
     }
 }
 
-fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
+pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
     // `from` and `to` count from 1, `offset` from 0: the line after `to` is offset `to`.
     if let Some(to) = job["lines"]["to"]
         .as_u64()
@@ -239,7 +244,7 @@ fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
     {
         job["lines"]["nextOffset"] = json!(to);
     }
-    if let Some(problems) = job["problems"].as_array_mut() {
+    if let Some(problems) = job.get_mut("problems").and_then(Value::as_array_mut) {
         for problem in problems {
             ctx.source_reads.record_outside("space");
             *problem = json!(rushdino_security::spotlight::wrap(
@@ -248,7 +253,7 @@ fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
             ));
         }
     }
-    if job["kind"].as_str() != Some("read") {
+    if !matches!(job["kind"].as_str(), Some("read" | "sound")) {
         return;
     }
     if let Some(body) = job["result"].as_str().and_then(|s| s.strip_prefix("text:")) {
@@ -395,7 +400,7 @@ impl SpaceTool {
                 let path = require_non_empty(args.path, "path")?;
                 if path.to_ascii_lowercase().ends_with(".rdvideo") {
                     return Err(AppError::Validation(
-                        "video projects must be changed with typed video edits".into(),
+                        "a video project is not edited as text: the operator edits it in the app, and the video tool sets its retouch".into(),
                     ));
                 }
                 let creation = if matches!(args.action, SpaceAction::EditFile) {
@@ -535,7 +540,7 @@ impl SpaceTool {
         job["operationId"] = json!(operation);
         match (job["state"].as_str(), job["result"].as_str()) {
             (Some("completed"), Some("seen")) => {
-                let picture = local_jobs::page_picture(pool, space, &operation).await?;
+                let picture = local_jobs::brought_file(pool, space, &operation).await?;
                 job["picture"] = match picture {
                     Some(picture) if ctx.tool_image.is_some() => {
                         super::vision::attach(ctx, move || Ok(picture)).await?

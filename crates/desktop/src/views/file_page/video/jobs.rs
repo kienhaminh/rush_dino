@@ -61,6 +61,10 @@ impl MediaCache {
         self.0.get(path)?.strip.get()?.as_ref()
     }
 
+    pub(super) fn file(&self, path: &str) -> Option<PathBuf> {
+        Some(self.0.get(path)?.file.clone())
+    }
+
     /// A source already on this computer, looked at right away.
     #[cfg(feature = "visual-snapshot")]
     pub(super) fn insert_fixture(&mut self, path: &str, file: PathBuf, duration_us: u64) {
@@ -161,7 +165,7 @@ async fn compose(
     path: Option<PathBuf>,
     cancel: Arc<AtomicBool>,
     mut media: MediaCache,
-) -> Result<(tempfile::TempDir, PathBuf, MediaCache), String> {
+) -> Result<(tempfile::TempDir, PathBuf, MediaCache, Vec<String>), String> {
     let preview = path.is_none();
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let output = path.unwrap_or_else(|| dir.path().join("preview.mp4"));
@@ -184,8 +188,8 @@ async fn compose(
         .map(|(path, item)| (path.clone(), item.file.clone()))
         .collect();
     tokio::task::spawn_blocking(move || {
-        video_media::render(&project, &sources, &output, preview, &cancel)?;
-        Ok((dir, output, media))
+        let faceless = video_media::render(&project, &sources, &output, preview, &cancel)?;
+        Ok((dir, output, media, faceless))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -462,9 +466,13 @@ impl FilePage {
                 v.job = None;
                 match result {
                     Err(e) => v.error = Some(e),
-                    Ok((dir, path, media)) if preview && v.buffer.generation == revision => {
+                    Ok((dir, path, media, faceless))
+                        if preview && v.buffer.generation == revision =>
+                    {
                         v.media = media;
                         v.proxy = Some(dir);
+                        v.retouch.faceless = faceless;
+                        v.retouch.settle();
                         v.player.load(path, frames, &aspect);
                         if v.position > 0 {
                             v.player.seek(v.position);
@@ -474,7 +482,7 @@ impl FilePage {
                         }
                         this.tick_video(cx);
                     }
-                    Ok((_, path, media)) if !preview => {
+                    Ok((_, path, media, _)) if !preview => {
                         if v.buffer.generation == revision {
                             v.media = media;
                         }
@@ -657,7 +665,7 @@ mod hybrid_tests {
             project.apply(edit).unwrap();
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        let (_preview_dir, preview, media) = compose(
+        let (_preview_dir, preview, media, _) = compose(
             api.clone(),
             "s".into(),
             project.clone(),
@@ -668,7 +676,7 @@ mod hybrid_tests {
         .await
         .unwrap();
         assert!(video_media::probe(&preview).unwrap() > 0);
-        let (_out_dir, output, _) = compose(
+        let (_out_dir, output, _, _) = compose(
             api.clone(),
             "s".into(),
             project,

@@ -18,6 +18,14 @@ mod rank;
 mod eval;
 
 const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_status"];
+/// Tools no turn starts with, not even one that cannot search: a bot has to look for them.
+const ON_DEMAND: &[&str] = &["video"];
+
+/// What a turn that cannot search for tools is offered.
+pub(crate) fn without_search(mut tools: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
+    tools.retain(|def| !ON_DEMAND.contains(&def.name.as_str()));
+    tools
+}
 
 pub(crate) struct TurnTools {
     initial: Vec<ToolDefinition>,
@@ -35,7 +43,7 @@ impl TurnTools {
         let name = crate::tool_catalog::TOOL_SEARCH.name;
         if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
-                initial,
+                initial: without_search(initial),
                 search: None,
             };
         }
@@ -80,6 +88,10 @@ impl TurnTools {
             (
                 "view_image",
                 include_str!("../../catalog/prompts/tools/find-view-image.md"),
+            ),
+            (
+                "video",
+                include_str!("../../catalog/prompts/tools/find-video.md"),
             ),
             (
                 "context_source",

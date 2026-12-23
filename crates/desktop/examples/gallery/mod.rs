@@ -9,6 +9,7 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState, TextareaState},
+    slider::SliderState,
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -31,6 +32,7 @@ pub struct Gallery {
     page: usize,
     fields: [Entity<InputState>; 4],
     notes: Entity<TextareaState>,
+    amounts: [Entity<SliderState>; 2],
     period: usize,
     region: &'static str,
     checked: bool,
@@ -69,6 +71,15 @@ impl Gallery {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 4)
                     .placeholder("Add a note…")
+            }),
+            amounts: [(0.0, 40.0), (-50.0, -15.0)].map(|(min, amount)| {
+                cx.new(|_| {
+                    SliderState::new()
+                        .min(min)
+                        .max(min + 100.0)
+                        .step(1.0)
+                        .default_value(amount)
+                })
             }),
             period: 1,
             region: "This computer",
@@ -261,6 +272,15 @@ impl Gallery {
                             .checked(true)
                             .disabled(true),
                     ),
+            )
+            .child(
+                row("Slider", r).child(
+                    h_flex()
+                        .w(px(440.))
+                        .gap_4()
+                        .child(t::slider_row("Smooth", &self.amounts[0], r))
+                        .child(t::slider_row("Chin", &self.amounts[1], r)),
+                ),
             )
             .child(
                 row("Choice card", r).child(

@@ -28,7 +28,7 @@ pub enum CursorAction {
     Create,
     /// Lists or searches files.
     Search,
-    /// Renders a video project on the desktop.
+    /// Renders a video project on the desktop, or takes the sound out of a video.
     Run,
     /// Messages a teammate.
     Message,
@@ -164,6 +164,15 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "send_user" => (CursorAction::Reply, None),
         "request_user_input" => (CursorAction::Ask, None),
         "space" => space_step(call, space_id),
+        "video" => (
+            match call.arg("action") {
+                Some("retouch") => CursorAction::Edit,
+                Some("extract_audio") => CursorAction::Run,
+                _ => CursorAction::View,
+            },
+            call.arg("path")
+                .and_then(|raw| relative(Path::new(""), raw)),
+        ),
         _ => (CursorAction::Other, None),
     };
     CursorStep {

@@ -60,6 +60,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [team_tasks](tools/team_tasks.yaml) | [TeamTasksTool](../agent/src/tools/team_tasks.rs) |
 | [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
 | [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
+| [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |
 | [view_image](tools/view_image.yaml) | [ViewImage](../server/src/agent_tools/vision.rs) |
 | [web_fetch](tools/web_fetch.yaml) | [WebFetchTool](../agent/src/tools/web_fetch.rs) |
 | [web_search](tools/web_search.yaml) | [WebSearchTool](../agent/src/tools/web_search.rs) |

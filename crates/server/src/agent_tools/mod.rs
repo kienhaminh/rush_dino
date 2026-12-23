@@ -16,6 +16,7 @@ pub mod channels;
 mod context_source;
 mod preview_render;
 pub mod spaces;
+pub mod video;
 mod vision;
 
 /// Server-owned core tools exposed to Main and teammates.
@@ -46,6 +47,10 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.pool.clone(),
                 self.data_dir.clone(),
             ))),
+            Arc::new(video::VideoTool::new(
+                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
+                self.audio_transcriber.clone(),
+            )),
             Arc::new(capabilities::CapabilitiesTool),
             Arc::new(vision::ViewImage(self.data_dir.clone())),
             Arc::new(vision::RenderPreview(self.data_dir.clone())),
@@ -108,5 +113,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<context_source::ContextSource>();
     check_schema::<vision::RenderPreview>();
     check_schema::<spaces::SpaceTool>();
+    check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();
 }

@@ -2,6 +2,7 @@
 //! selection used by the inspector, the keyboard and the file's team chat.
 mod inspector;
 mod library;
+mod retouch;
 mod timeline;
 
 use gpui::{
@@ -62,6 +63,9 @@ impl FilePage {
                 .child(crate::theme::loading_line("Opening video…", &rush))
                 .into_any_element();
         };
+        if let Some(index) = v.selected() {
+            v.retouch.sync(&p.clips[index], window, cx);
+        }
         let empty = p.clips.is_empty();
         let compact = width < 980.;
         let padding = page_content_padding(window);
@@ -225,6 +229,7 @@ impl FilePage {
         let empty = p.clips.is_empty();
         let preparing = v.job.as_ref().is_some_and(|j| j.preview);
         let image = v.player.image();
+        let held = v.player.holds();
         let at = v.position;
         let disabled = empty || v.job.is_some();
         let playing = v.player.is_playing();
@@ -277,6 +282,17 @@ impl FilePage {
                                 cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
                             )
                             .into_any_element(),
+                    })
+                    // The picture on screen stays while a new preview is made behind it.
+                    .when(held && preparing, |stage| {
+                        stage.child(
+                            crate::theme::floating_surface(div(), &rush)
+                                .absolute()
+                                .bottom_4()
+                                .px_3()
+                                .py_1p5()
+                                .child(crate::theme::loading_line("Updating the preview…", &rush)),
+                        )
                     }),
             )
             .when(!empty, |page| {

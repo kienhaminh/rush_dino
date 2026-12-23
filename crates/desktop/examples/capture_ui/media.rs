@@ -17,7 +17,8 @@ use rushdino_desktop::{
     theme::AppearancePreference,
     views::file_page::snapshot::{self, Contents},
 };
-use rushdino_video::{Aspect, Edit, Project};
+use rushdino_retouch::sample::{Pose, paint};
+use rushdino_video::{Aspect, Edit, Project, Retouch, RetouchTool};
 use serde_json::json;
 
 use super::{apply_base_fixture, file_page, settle};
@@ -25,7 +26,7 @@ use super::{apply_base_fixture, file_page, settle};
 const SPACE: &str = "space-film";
 
 /// (scene, file, how long its reading may take).
-const SCENES: [(&str, &str); 8] = [
+const SCENES: [(&str, &str); 9] = [
     ("file_picture", "Campaign/dunes.png"),
     ("file_picture_cutout", "Campaign/logo.svg"),
     ("file_sound", "Campaign/voice-over.wav"),
@@ -34,6 +35,7 @@ const SCENES: [(&str, &str); 8] = [
     ("file_pdf", "Campaign/brief.pdf"),
     ("file_edit", "Campaign/launch.rdvideo"),
     ("file_edit_cursors", "Campaign/launch.rdvideo"),
+    ("file_edit_retouch", "Campaign/interview.rdvideo"),
 ];
 
 /// What the server says a file is, by its extension.
@@ -70,7 +72,10 @@ pub fn capture(
             println!("skipped {scene}: ffmpeg is needed to make its file");
             continue;
         }
-        for (size, suffix) in [((1280.0, 820.0), ""), ((860.0, 560.0), "_small")] {
+        // Tall enough for every tool under the clip's other settings.
+        let retouch = *scene == "file_edit_retouch";
+        let tall = if retouch { 1100.0 } else { 820.0 };
+        for (size, suffix) in [((1280.0, tall), ""), ((860.0, 560.0), "_small")] {
             cx.update(|app| {
                 app.set_reduce_motion(true);
                 app_state.update(app, |state, cx| {
@@ -98,7 +103,9 @@ pub fn capture(
                 (SPACE, path),
                 size,
                 Some(detail),
-                if kind_of(path) == "video" {
+                if retouch {
+                    interview(files.path())
+                } else if kind_of(path) == "video" {
                     edit(files.path())
                 } else {
                     Contents::File(file.clone())
@@ -198,6 +205,57 @@ fn edit(files: &Path) -> Contents {
         (logo, files.join("dunes.png")),
     ];
     let preview = files.join("preview.mp4");
+    if !preview.exists() {
+        rushdino_desktop::models::video_media::render(
+            &project,
+            &sources.iter().cloned().collect(),
+            &preview,
+            true,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .expect("render the preview");
+    }
+    Contents::Edit {
+        project: Box::new(project),
+        sources,
+        preview,
+    }
+}
+
+/// Two clips of a painted face, the second one retouched.
+fn interview(files: &Path) -> Contents {
+    let mut project = Project::new("Interview");
+    let film = "Campaign/interview.mp4".to_owned();
+    let retouch = Retouch::NATURAL.with(RetouchTool::Slim, 20.0);
+    for op in [
+        Edit::Append {
+            path: film.clone(),
+            duration_us: 3_000_000,
+        },
+        Edit::Split { at: 20 },
+        Edit::SetRetouch { index: 1, retouch },
+    ] {
+        project.apply(op).expect("edit the fixture");
+    }
+    let file = files.join("interview.mp4");
+    if !file.exists() {
+        let (width, height) = (540, 960);
+        let frame = image::RgbImage::from_raw(
+            width,
+            height,
+            paint(width as usize, height as usize, Pose::default()),
+        );
+        frame.unwrap().save(files.join("face.png")).unwrap();
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-loop", "1", "-framerate", "30"])
+            .args(["-i", "face.png", "-t", "3", "-pix_fmt", "yuv420p"])
+            .arg("interview.mp4")
+            .current_dir(files)
+            .status();
+        assert!(status.is_ok_and(|status| status.success()), "film the face");
+    }
+    let sources = vec![(film, file)];
+    let preview = files.join("interview-preview.mp4");
     if !preview.exists() {
         rushdino_desktop::models::video_media::render(
             &project,
