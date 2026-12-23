@@ -57,6 +57,9 @@ open = "5"
 dirs = "5"
 # PDF pages as pictures, in pure Rust: the viewer needs no system library.
 hayro = "0.10.0"
+# What an Office file says about itself: a zip of XML.
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
+roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 rushdino-dino = { path = "dino" }
 rushdino-retouch = { path = "retouch" }

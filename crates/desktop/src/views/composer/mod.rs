@@ -2047,7 +2047,7 @@ pub fn kind_icon(kind: FileKind) -> KitIcon {
         FileKind::Canvas => KitIcon::PanelsTopLeft,
         FileKind::Song => KitIcon::Music,
         FileKind::Video | FileKind::Footage => KitIcon::Play,
-        FileKind::Doc | FileKind::Text | FileKind::Pdf => KitIcon::FileText,
+        FileKind::Doc | FileKind::Text | FileKind::Pdf | FileKind::Office => KitIcon::FileText,
         FileKind::Image => KitIcon::Image,
         FileKind::Audio => KitIcon::AudioLines,
         FileKind::Other => KitIcon::File,

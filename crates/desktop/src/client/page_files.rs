@@ -58,6 +58,9 @@ fn content_type(path: &str) -> Option<&'static str> {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "avif" => "image/avif",
+        // Drawings of an Office file (`models/media/office.rs`); WebKit shows both as pictures.
+        "pdf" => "application/pdf",
+        "tif" | "tiff" => "image/tiff",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",

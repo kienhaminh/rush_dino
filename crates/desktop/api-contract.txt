@@ -1685,3 +1685,8 @@ struct Order in src/models/canvas/board.rs
 struct Put in src/models/canvas/board.rs
 struct TextEdit in src/models/canvas/markup.rs
 struct View in src/models/canvas/board.rs
+# What the app tells an Office file's page to mend.
+struct Item in src/models/media/office/lists.rs
+struct Note in src/models/media/office.rs
+struct Table in src/models/media/office.rs
+struct Whole in src/models/media/office.rs

@@ -42,6 +42,10 @@ pub enum FileKind {
     Text,
     Image,
     Pdf,
+    /// Word, Excel, PowerPoint and what is like them. The server knows it as any other file, and
+    /// one of before this kind would refuse a name it does not know.
+    #[serde(rename(serialize = "other"), skip_deserializing)]
+    Office,
     Audio,
     Footage,
     #[default]
@@ -75,6 +79,7 @@ impl FileKind {
                 Self::Image
             }
             "pdf" => Self::Pdf,
+            "doc" | "docx" | "rtf" | "odt" | "ppt" | "pptx" | "xls" | "xlsx" => Self::Office,
             "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aiff" | "aif" | "mid" | "midi" => {
                 Self::Audio
             }
@@ -92,6 +97,7 @@ impl FileKind {
             Self::Text => "Text",
             Self::Image => "Image",
             Self::Pdf => "PDF",
+            Self::Office => "Office",
             Self::Audio => "Audio",
             Self::Footage => "Video source",
             Self::Other => "File",
@@ -101,7 +107,12 @@ impl FileKind {
     /// Kinds with a page in the app: an editor, or a viewer for media (the rest are only shown
     /// in Finder).
     pub fn opens_as_page(self) -> bool {
-        !matches!(self, Self::Folder | Self::Other)
+        match self {
+            Self::Folder | Self::Other => false,
+            // What turns them into pages is part of macOS.
+            Self::Office => cfg!(target_os = "macos"),
+            _ => true,
+        }
     }
 
     /// The filter tab a kind falls under on the Space screen.
@@ -109,7 +120,7 @@ impl FileKind {
         match self {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
-            Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
+            Self::Doc | Self::Text | Self::Pdf | Self::Office => FileFilter::Docs,
             Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,

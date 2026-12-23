@@ -18,7 +18,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use serde_json::json;
 
-use super::{FilePage, live};
+use super::FilePage;
 use crate::models::canvas::board::{Arrange, Field, Put};
 use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, index};
 use crate::models::spaces::FileKind;
@@ -124,7 +124,7 @@ impl Fields {
 }
 
 fn color_text(color: Hsla) -> String {
-    let text = live::css(color);
+    let text = crate::web_page::css(color);
     text.strip_suffix("ff")
         .filter(|short| short.len() == 7)
         .map_or(text.clone(), str::to_owned)

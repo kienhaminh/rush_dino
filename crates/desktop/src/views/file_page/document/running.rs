@@ -8,8 +8,7 @@ use gpui::{
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKContentRuleList;
 
-use super::super::FilePage;
-use crate::app_menu::{CloseWindow, Hide, Minimize, Quit};
+use super::super::{FilePage, keep_app_keys};
 use crate::client::PageFiles;
 use crate::models::spaces::file_name;
 use crate::theme::ActiveRushTheme as _;
@@ -124,11 +123,7 @@ impl FilePage {
             mtm,
         );
         let view = page.attach(window, cx).map_err(|e| e.to_string())?;
-        // Whatever the page does with its keys, these stay the app's.
-        view.reserve_action::<CloseWindow>();
-        view.reserve_action::<Quit>();
-        view.reserve_action::<Hide>();
-        view.reserve_action::<Minimize>();
+        keep_app_keys(&view);
         view.set_background(gpui::white(), cx);
         cx.spawn(async move |this, cx| {
             // Ends with the page, which holds the other end.

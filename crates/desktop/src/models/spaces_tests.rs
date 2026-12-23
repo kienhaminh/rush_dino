@@ -554,6 +554,13 @@ fn source_files_and_legacy_catalog_entries_open_as_plain_text() {
         assert!(kind.opens_as_page());
         assert_eq!(json!(kind), "text");
     }
+    // A server knows no such kind, and one that is told of it refuses the whole list.
+    for name in ["Plan.PPTX", "letter.docx", "costs.xlsx", "old.doc"] {
+        let kind = FileKind::from_name(name);
+        assert_eq!(kind, FileKind::Office);
+        assert_eq!(kind.opens_as_page(), cfg!(target_os = "macos"));
+        assert_eq!(json!(kind), "other");
+    }
     assert_eq!(FileKind::from_name("photo.heic"), FileKind::Image);
     assert_eq!(FileKind::from_name("track.ogg"), FileKind::Audio);
     assert_eq!(FileKind::from_name("song.midi"), FileKind::Audio);

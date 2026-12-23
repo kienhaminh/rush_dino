@@ -562,7 +562,16 @@ impl ApiClient {
                     ..Default::default()
                 }];
                 for item in local_disk::scan(root)? {
-                    entries.push(serde_json::from_value(item).map_err(|e| e.to_string())?);
+                    let mut entry: TreeEntry =
+                        serde_json::from_value(item).map_err(|e| e.to_string())?;
+                    // The scan names kinds as servers know them, and to them an Office file is
+                    // any other file: its name tells.
+                    if entry.kind == FileKind::Other
+                        && FileKind::from_name(&entry.path) == FileKind::Office
+                    {
+                        entry.kind = FileKind::Office;
+                    }
+                    entries.push(entry);
                 }
                 let mut child_counts = HashMap::<String, u64>::new();
                 for entry in &entries {
@@ -1110,6 +1119,31 @@ mod tests {
     async fn record(State(events): State<Events>, Json(request): Json<Value>) -> Json<Value> {
         events.lock().unwrap().push(request);
         Json(json!({"ok":true}))
+    }
+    // Failure cases: an Office file listed in My Space comes back as a file no page shows, so a
+    // click only reveals it in Finder; a file that merely ends in .canvas turns into a board.
+    #[tokio::test]
+    async fn office_files_keep_their_kind_in_the_folder_list() {
+        use crate::models::spaces::FileKind;
+        let api = ApiClient::new("http://127.0.0.1:1", &"48".repeat(32)).unwrap();
+        let space = api.personal_space().await.unwrap();
+        let root = api.local_space_path(&space.id, "").unwrap();
+        for name in [
+            "Plan.pptx",
+            "letter.DOCX",
+            "costs.xlsx",
+            "archive.zip",
+            "fake.canvas",
+        ] {
+            fs::write(root.join(name), "x").unwrap();
+        }
+        let tree = api.space_tree(&space.id).await.unwrap();
+        let kind = |name: &str| tree.entries.iter().find(|e| e.path == name).unwrap().kind;
+        for name in ["Plan.pptx", "letter.DOCX", "costs.xlsx"] {
+            assert_eq!(kind(name), FileKind::Office, "{name}");
+        }
+        assert_eq!(kind("archive.zip"), FileKind::Other);
+        assert_eq!(kind("fake.canvas"), FileKind::Other);
     }
     #[tokio::test]
     async fn personal_space_is_local_offline_and_refuses_replacements() {

@@ -82,6 +82,12 @@ impl Canvas {
         }
     }
 
+    /// Reads the folder again. A read that is still under way would take the place of this one.
+    fn reread(&self, cx: &mut VisualTestContext) {
+        self.wait(cx, "the earlier read", |page| !page.canvas_editor.reading);
+        self.page.update(cx, |page, cx| page.load_canvas(cx));
+    }
+
     fn saved(&self, cx: &mut VisualTestContext) {
         self.wait(cx, "the save", |page| {
             !page.canvas_editor.dirty() && !page.canvas_editor.creating
@@ -215,7 +221,7 @@ fn words_written_while_a_bot_saves_are_kept(cx: &mut TestAppContext) {
     let path = canvas.path("Home/Login.html");
     let bots = |cx: &mut VisualTestContext, text: &str| {
         std::fs::write(canvas.folder.join("Home/Login.html"), text).unwrap();
-        canvas.page.update(cx, |page, cx| page.load_canvas(cx));
+        canvas.reread(cx);
         canvas.wait(cx, "the bot's text", |page| {
             page.live.text_of(&path) == Some(text)
         });
@@ -260,7 +266,7 @@ fn a_bots_edit_reaches_the_board_and_ends_the_steps_back(cx: &mut TestAppContext
 
     let theirs = LOGIN.replace("Hello", "Welcome back, everyone");
     std::fs::write(canvas.folder.join("Home/Login.html"), &theirs).unwrap();
-    canvas.page.update(cx, |page, cx| page.load_canvas(cx));
+    canvas.reread(cx);
     canvas.wait(cx, "the bot's text", |page| {
         page.live.text_of(&path) == Some(&theirs)
     });
@@ -406,7 +412,7 @@ fn a_frame_a_bot_moves_goes_there_and_is_known_as_moved(cx: &mut TestAppContext)
     canvas.told(cx);
     let index = json!({ "frames": { "Home/Card.svg": { "x": 0, "y": 1200 } } });
     std::fs::write(canvas.folder.join("canvas.json"), index.to_string()).unwrap();
-    canvas.page.update(cx, |page, cx| page.load_canvas(cx));
+    canvas.reread(cx);
     canvas.wait(cx, "the move", |page| page.canvas.placed()[0].y == 1200.0);
     assert_eq!(canvas.frames(cx)[0]["y"], json!(1200.0));
     let moved = canvas.page.read_with(cx, |page, _| {
@@ -442,7 +448,7 @@ fn a_frame_that_never_starts_is_left_out(cx: &mut TestAppContext) {
     // With another text it gets another chance.
     let theirs = LOGIN.replace("Hello", "Hello again");
     std::fs::write(canvas.folder.join("Home/Login.html"), theirs).unwrap();
-    canvas.page.update(cx, |page, cx| page.load_canvas(cx));
+    canvas.reread(cx);
     let path = canvas.path("Home/Login.html");
     canvas.wait(cx, "the new text", |page| {
         page.live.text_of(&path).is_some()
