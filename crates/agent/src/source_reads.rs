@@ -29,7 +29,6 @@ pub struct SourceReads(Arc<Mutex<Reads>>);
 #[derive(Default)]
 struct Reads {
     sources: BTreeMap<String, String>,
-    pages: BTreeMap<String, String>,
     outside: BTreeSet<String>,
 }
 
@@ -56,14 +55,6 @@ impl SourceReads {
             .or_insert_with(|| name.to_owned());
     }
 
-    pub fn record_knowledge(&self, url: &str, title: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pages
-            .insert(url.to_owned(), title.to_owned());
-    }
-
     /// Notes that content written outside the workspace reached this run through `source` (a
     /// tool name, or what woke the run: a teammate's message that carried such content, an
     /// outside chat).
@@ -88,24 +79,13 @@ impl SourceReads {
 
     /// Append links as a separate block so a code fence or JSON answer keeps its contents.
     pub(crate) fn cite(&self, reply: &mut RichContent) -> Option<String> {
-        let sources = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if (sources.sources.is_empty() && sources.pages.is_empty())
-            || crate::channel_turn::is_no_reply(&reply.fallback_text)
-        {
+        let reads = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if reads.sources.is_empty() || crate::channel_turn::is_no_reply(&reply.fallback_text) {
             return None;
         }
         let mut links = Vec::new();
-        for (url, name) in sources
-            .sources
-            .iter()
-            .map(|(id, name)| (format!("rushdino://source/{id}"), name))
-            .chain(
-                sources
-                    .pages
-                    .iter()
-                    .map(|(url, title)| (url.clone(), title)),
-            )
-        {
+        for (id, name) in &reads.sources {
+            let url = format!("rushdino://source/{id}");
             let linked = reply.blocks.iter().any(|block| match block {
                 RichContentBlock::FormattedText {
                     text,
