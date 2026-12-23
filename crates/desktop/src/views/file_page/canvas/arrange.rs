@@ -17,7 +17,10 @@ const MAX_STEP_BYTES: usize = 16 * 1024 * 1024;
 /// Moves of the same frames within this time are one step back, as when an arrow key is held.
 const ONE_MOVE: Duration = Duration::from_millis(900);
 
-const NEW_FRAME: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" \
+const NEW_PAGE: &str = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+<style>\nbody { margin: 0; background: #fff; font: 16px/1.5 system-ui, sans-serif }\n</style>\n\
+</head>\n<body>\n</body>\n</html>\n";
+const NEW_DRAWING: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" \
 viewBox=\"0 0 960 640\">\n</svg>\n";
 
 /// Moves on their way to the canvas's index.
@@ -311,12 +314,18 @@ impl FilePage {
             "" => self.path.clone(),
             folder => format!("{}/{folder}", self.path),
         };
+        // The app draws only drawings itself.
+        let (kind, text) = if self.live.runs() {
+            ("html", NEW_PAGE)
+        } else {
+            ("svg", NEW_DRAWING)
+        };
         let taken = self.frame_names();
         let path = (1..)
-            .map(|n| format!("{parent}/Frame {n}.svg"))
+            .map(|n| format!("{parent}/Frame {n}.{kind}"))
             .find(|path| !taken.contains(&path.to_lowercase()))
             .expect("the names never run out");
-        self.make_frames(vec![(path, NEW_FRAME.to_owned(), None)], cx);
+        self.make_frames(vec![(path, text.to_owned(), None)], cx);
     }
 
     /// Makes copies of frames where the user dropped them.

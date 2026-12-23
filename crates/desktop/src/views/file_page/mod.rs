@@ -206,6 +206,34 @@ pub mod snapshot {
         view.read(cx).document.running_page()
     }
 
+    /// What a canvas's board does now, or why its frames do not run.
+    pub struct Board {
+        /// How many times a frame has started, and whether one is starting.
+        pub started: u64,
+        pub starting: bool,
+        /// Where the board's own origin is on it, and the zoom.
+        pub view: [f64; 3],
+        /// The picked frames, and the element with the lines it is on.
+        pub frames: Vec<String>,
+        pub place: Option<String>,
+        pub problems: Vec<String>,
+        pub error: Option<String>,
+    }
+
+    pub fn board(view: &Entity<FilePage>, cx: &App) -> Result<Board, String> {
+        view.read(cx).board_now()
+    }
+
+    /// Runs a script in the board's page, in the app's own world.
+    pub fn on_board(view: &Entity<FilePage>, script: &str, cx: &mut App) {
+        view.update(cx, |view, _| view.run_on_board(script));
+    }
+
+    /// Fills a field beside the board, as leaving it does.
+    pub fn commit_field(view: &Entity<FilePage>, label: &str, written: &str, cx: &mut App) {
+        view.update(cx, |view, cx| view.commit_named(label, written, cx));
+    }
+
     pub fn song_state(view: &Entity<FilePage>, cx: &App) -> (String, Option<Song>) {
         view.read(cx).song.fixture_state()
     }

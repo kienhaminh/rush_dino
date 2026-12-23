@@ -690,7 +690,11 @@ impl FilePage {
             .into_iter()
             .find(|p| p.frame.path == path)?;
         let text = markup::running(self.live.text_of(path)?, frame.frame.kind);
-        let name = index::key(&self.path, path).to_owned();
+        let mut name = index::key(&self.path, path).to_owned();
+        if frame.frame.kind == FrameKind::Svg {
+            // What runs is a page with the drawing in it.
+            name.push_str(".html");
+        }
         let files = api.space_page_files(&self.space_id, &format!("{}/x", self.path));
         let at = LookAt {
             width: frame.size.width.round().max(1.0) as u32,
@@ -749,5 +753,52 @@ impl FilePage {
         })
         .detach();
         cx.notify();
+    }
+}
+
+/// What tests on a real web view see and do.
+#[cfg(feature = "visual-snapshot")]
+impl FilePage {
+    pub(in super::super) fn board_now(&self) -> Result<super::super::snapshot::Board, String> {
+        if let Some(why) = &self.live.failed {
+            return Err(why.clone());
+        }
+        let errors = [&self.canvas_editor.error, &self.fields.error];
+        Ok(super::super::snapshot::Board {
+            started: self.live.started,
+            starting: self.live.loading.is_some(),
+            view: self
+                .live
+                .view
+                .map_or([0.0, 0.0, 1.0], |view| [view.x, view.y, view.z]),
+            frames: self
+                .canvas
+                .picked_frames()
+                .iter()
+                .map(|placed| placed.frame.path.clone())
+                .collect(),
+            place: self.canvas_selection().and_then(|picked| picked.place),
+            problems: self.live.problems.clone(),
+            error: errors.into_iter().flatten().next().cloned(),
+        })
+    }
+
+    pub(in super::super) fn run_on_board(&self, script: &str) {
+        #[cfg(target_os = "macos")]
+        if let Some(web) = &self.live.web {
+            web.page.run(script);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = script;
+    }
+
+    pub(in super::super) fn commit_named(
+        &mut self,
+        label: &str,
+        written: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let field = Field::ALL.into_iter().find(|field| field.label() == label);
+        self.commit_field(field.expect("a field"), written.to_owned(), cx);
     }
 }

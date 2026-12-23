@@ -91,6 +91,12 @@ required-features = ["visual-snapshot"]
 harness = false
 
 [[test]]
+name = "space_canvas"
+path = "tests/space_canvas.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[test]]
 name = "composer_restart"
 path = "tests/composer_restart.rs"
 required-features = ["visual-snapshot"]

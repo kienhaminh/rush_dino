@@ -446,9 +446,40 @@ fn a_field_is_sent_to_the_element_it_was_filled_for(cx: &mut TestAppContext) {
         page.commit_field(Field::Width, "390".into(), cx)
     });
     canvas.page.read_with(cx, |page, _| {
-        assert_eq!((&page.fields.error, &page.canvas_editor.error), (&None, &None));
+        assert_eq!(
+            (&page.fields.error, &page.canvas_editor.error),
+            (&None, &None)
+        );
     });
     canvas.saved(cx);
     let index: Value = serde_json::from_str(&canvas.file("canvas.json")).unwrap();
     assert_eq!(index["frames"]["Home/Login.html"]["w"], json!(390));
+}
+
+// A new frame is a page here, and takes shapes right away.
+#[gpui::test]
+fn a_new_frame_is_a_page_to_draw_on(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::open(cx, "Fresh");
+    canvas
+        .page
+        .update(cx, |page, cx| page.create_canvas_frame(cx));
+    canvas.wait(cx, "the frame", |page| {
+        let placed = page.canvas.placed();
+        placed.len() == 3 && placed.iter().all(|placed| page.is_frame_read(placed))
+    });
+    let made = canvas.path("Home/Frame 1.html");
+    canvas.page.read_with(cx, |page, _| {
+        assert_eq!(page.canvas.selected_frame.as_deref(), Some(made.as_str()));
+    });
+    canvas.page.update(cx, |page, cx| {
+        page.add_canvas_shape(crate::models::canvas::edit::ShapeKind::Rect, cx);
+        assert_eq!(page.canvas_editor.error, None);
+        assert!(page.canvas.selected_layer.is_some());
+    });
+    canvas.saved(cx);
+    assert!(
+        canvas
+            .file("Home/Frame 1.html")
+            .contains("position: absolute")
+    );
 }

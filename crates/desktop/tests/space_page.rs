@@ -6,17 +6,16 @@
 #[cfg(target_os = "macos")]
 #[path = "support/my_space.rs"]
 mod my_space;
+#[cfg(target_os = "macos")]
+#[path = "support/web.rs"]
+mod web;
 
 #[cfg(target_os = "macos")]
 mod native {
-    use std::io::Read as _;
-    use std::net::TcpListener;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use gpui::{AppContext as _, VisualTestAppContext, px, size};
-    use objc2_foundation::{NSDate, NSRunLoop};
     use rushdino_desktop::{
         assets::RushAssets,
         fonts,
@@ -28,11 +27,7 @@ mod native {
     };
 
     use crate::my_space::MySpace;
-
-    /// WebKit answers on the main thread's run loop.
-    fn turn() {
-        NSRunLoop::mainRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.01));
-    }
+    use crate::web::{Listener, reaching_out, turn};
 
     fn look(
         space: &MySpace,
@@ -60,28 +55,6 @@ mod native {
             std::fs::write(std::path::Path::new(&dir).join(name), &seen.picture).unwrap();
         }
         image::load_from_memory(&seen.picture).unwrap().to_rgba8()
-    }
-
-    /// Every way out a page could try, at a listener that must hear nothing.
-    fn reaching_out(port: u16) -> String {
-        let at = format!("127.0.0.1:{port}");
-        format!(
-            r#"<!doctype html><meta http-equiv="refresh" content="1; url=http://{at}/refresh">
-<link rel="stylesheet" href="http://{at}/css"><script src="http://{at}/script"></script>
-<img src="http://{at}/img"><iframe src="http://{at}/frame"></iframe>
-<style>@import url("http://{at}/import"); body {{ background: url("http://{at}/bg") }}</style>
-<form id="f" action="http://{at}/form"></form>
-<script>
-fetch("http://{at}/fetch").catch(() => {{}});
-try {{ new WebSocket("ws://{at}/socket"); }} catch {{}}
-try {{ navigator.sendBeacon("http://{at}/beacon"); }} catch {{}}
-try {{ new EventSource("http://{at}/events"); }} catch {{}}
-try {{ new RTCPeerConnection({{ iceServers: [{{ urls: "stun:{at}" }}] }}); }} catch {{}}
-try {{ window.open("http://{at}/open"); }} catch {{}}
-setTimeout(() => document.getElementById("f").submit(), 100);
-setTimeout(() => {{ location.href = "http://{at}/leave"; }}, 200);
-</script>"#
-        )
     }
 
     pub fn run() {
@@ -142,21 +115,10 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         );
 
         // Nothing it tries leaves the page.
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let heard = Arc::new(AtomicUsize::new(0));
-        let count = heard.clone();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut request = [0; 256];
-                let read = stream.unwrap().read(&mut request).unwrap_or(0);
-                println!("heard: {}", String::from_utf8_lossy(&request[..read]));
-                count.fetch_add(1, Ordering::SeqCst);
-            }
-        });
-        write("out.html", &reaching_out(port));
+        let outside = Listener::start();
+        write("out.html", &reaching_out(outside.port));
         let _ = look(&space, "out.html", (400, 300), 0);
-        assert_eq!(heard.load(Ordering::SeqCst), 0, "the page reached outside");
+        assert_eq!(outside.heard(), 0, "the page reached outside");
 
         // A page that never ends does not hold the bot.
         write("stuck.html", "<script>for (;;) {}</script>");
