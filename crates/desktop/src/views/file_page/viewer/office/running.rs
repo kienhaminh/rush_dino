@@ -139,7 +139,7 @@ impl FilePage {
                 self.office_failed("Its pages stopped working.".to_owned());
                 cx.notify();
             }
-            PageEvent::Loaded | PageEvent::Problem(_) => {}
+            PageEvent::Started | PageEvent::Loaded | PageEvent::Problem(_) => {}
         }
     }
 }

@@ -16,6 +16,8 @@ pub enum Purpose {
     TriggerCheck,
     /// Who in a group should act on a message.
     GroupHearing,
+    /// A question a page of My Space asks.
+    Page,
 }
 
 impl Purpose {
@@ -32,6 +34,7 @@ impl Purpose {
             Self::Dreaming => "dreaming",
             Self::TriggerCheck => "trigger_check",
             Self::GroupHearing => "group_hearing",
+            Self::Page => "page",
         }
     }
 
@@ -46,6 +49,7 @@ impl Purpose {
                 | Self::BotAdmin
                 | Self::TriggerCheck
                 | Self::GroupHearing
+                | Self::Page
         )
     }
 }

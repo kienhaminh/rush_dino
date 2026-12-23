@@ -30,6 +30,7 @@ pub mod eval_turn;
 pub mod fresh_bootstrap;
 pub mod live_stream;
 pub mod model_choice;
+pub mod page_requests;
 pub(crate) mod present_message;
 pub(crate) mod prompt_cache;
 pub mod react_loop;

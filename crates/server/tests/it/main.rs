@@ -65,6 +65,7 @@ mod openrouter_discovery;
 mod openrouter_oauth;
 mod operator_auth;
 mod operator_only_http;
+mod pages;
 mod pairing;
 mod per_run_models;
 mod personal_space;

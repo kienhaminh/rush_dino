@@ -560,6 +560,12 @@ api_routes! {
     "/api/mcp/servers/:name/tools-reviewed" {
         POST routes::connectors::tools_reviewed [body crate::routes::common::EmptyBody] => "Mark a connector's changed tools reviewed",
     }
+    "/api/pages/ask" {
+        POST routes::pages::ask [body crate::routes::pages::PageQuestion] => "Answer a question a page of My Space asks",
+    }
+    "/api/pages/call" {
+        POST routes::pages::call [body crate::routes::pages::PageCall] => "Call a connector for a page of My Space",
+    }
     "/api/context-handoffs" {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",
         POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",

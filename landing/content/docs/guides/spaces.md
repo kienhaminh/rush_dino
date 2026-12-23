@@ -29,7 +29,19 @@ Ask your bots for a dashboard, a report, a small tool or a prototype, and they w
 - **Every save is kept.** The history button lists the versions with who saved each one. Pick one to look at it, then click **Restore this version** to bring it back. The versions after it stay in the list.
 - **Bots see what you see.** They look at the page as it runs, at the size of a computer or a phone, and read its errors before they tell you it is done. If something in a page fails, a line above it says what, and you can ask the team to fix it from there.
 
-A page runs offline: it can load the files beside it in the same folder and nothing else, from the web or from your computer. That includes Markdown files, so a page can show the text of your documents. A link to a file beside the page opens it in RushDino, ready to read or edit, and links to websites open in your browser.
+A page runs offline: it can load files in My Space and nothing else, from the web or from your computer. A link to a file opens it in RushDino, ready to read or edit, and links to websites open in your browser.
+
+### Pages with data
+
+A page can be a small app of your own: a task list, an expense log, a dashboard over your spreadsheets. Say what you want to keep, read or do, and your bots build it in.
+
+- **It keeps what you enter.** A page saves to a file beside it: `plan.html` keeps its data in `plan.data.json`. You and your bots can read and change that file, and the open page shows the change at once. The file goes along when you rename or delete the page. A page keeps up to 1 MB.
+- **It reads your files.** A page can show the CSV, JSON and Markdown files anywhere in My Space, and loads again when one of them changes.
+- **It uses your connectors.** A page can read from the services you connected under **Settings › Connectors**, such as your latest mail. It names the tools it uses in its source, and can use no others. Your accounts and keys never reach the page.
+- **It changes things only when you click.** Before a page sends a mail or changes a record, RushDino checks that this is what the button you clicked says. When that isn't clear, nothing happens and the page says why.
+- **It asks your bot.** A page can ask a question, such as a summary of the numbers on screen, and show the answer. Dino's model answers without tools and without your chats, and it counts in your usage.
+
+While a bot looks at a page, or while you look at an earlier version, the page saves nothing, sends nothing and asks nothing. Opened in another browser it still runs, with the data of that browser and without connectors or questions.
 
 <Note>
 Pages run in the macOS app. On Windows and Linux a page opens as its source, with its history.

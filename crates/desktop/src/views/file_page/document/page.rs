@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
 use super::super::{FilePage, spawn_api};
-use crate::models::spaces::{PageVersion, SavedBy, ago, is_page, parent_path};
+use crate::models::spaces::{PageVersion, SavedBy, ago, is_page, join_path, parent_path};
 use crate::theme::{RushTheme, action_icon, ghost_button};
 use crate::web_page::RUNS;
 
@@ -360,23 +360,26 @@ impl FilePage {
         Some(notice_line(said, false, actions, rush))
     }
 
-    /// Opens the file a link of the page leads to; `path` starts at the page's folder.
+    /// Opens the file a link of an Office file leads to; `path` starts at the file's folder.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(in crate::views::file_page) fn open_beside(&mut self, path: &str, cx: &mut Context<Self>) {
-        let full = match parent_path(&self.path) {
-            "" => path.to_owned(),
-            folder => format!("{folder}/{path}"),
-        };
+        let full = join_path(parent_path(&self.path), path);
+        self.open_linked(&full, &format!("./{path}"), cx);
+    }
+
+    /// Opens the file at `path`, or says that a link leads to `shown`, which is not there.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(super) fn open_linked(&mut self, path: &str, shown: &str, cx: &mut Context<Self>) {
         let there = self
             .api(cx)
-            .and_then(|api| api.local_space_path(&self.space_id, &full).ok())
+            .and_then(|api| api.local_space_path(&self.space_id, path).ok())
             .is_some_and(|file| file.is_file());
         if there {
             let space_id = self.space_id.clone();
             self.app_state
-                .update(cx, |state, cx| state.open_file(&space_id, &full, cx));
+                .update(cx, |state, cx| state.open_file(&space_id, path, cx));
         } else {
-            let problem = format!("A link leads to ./{path}, which is not there");
+            let problem = format!("A link leads to {shown}, which is not there");
             self.document.page.told(problem);
             cx.notify();
         }

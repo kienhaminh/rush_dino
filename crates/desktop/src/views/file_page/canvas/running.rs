@@ -52,7 +52,7 @@ impl FilePage {
             return;
         }
         // Frames load what is in the canvas, wherever in it they lie.
-        let files = api.space_page_files(&self.space_id, &format!("{}/x", self.path));
+        let files = api.canvas_files(&self.space_id, &self.path);
         let (ready, rules) = oneshot::channel();
         web_page::with_rules(mtm, move |result| {
             let _ = ready.send(result);
@@ -134,7 +134,7 @@ impl FilePage {
             }
             PageEvent::Stopped => self.board_stopped(cx),
             // Links reach the board, which knows the frames.
-            PageEvent::Loaded | PageEvent::Link(_) | PageEvent::File(_) => {}
+            PageEvent::Started | PageEvent::Loaded | PageEvent::Link(_) | PageEvent::File(_) => {}
         }
     }
 }

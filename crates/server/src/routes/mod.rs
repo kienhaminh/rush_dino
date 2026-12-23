@@ -25,6 +25,7 @@ pub mod input_requests;
 pub mod logs;
 pub mod media;
 pub mod metrics;
+pub mod pages;
 pub mod pair;
 pub mod providers;
 pub mod runs;

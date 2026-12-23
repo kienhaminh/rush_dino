@@ -207,6 +207,11 @@ pub mod snapshot {
         view.read(cx).document.running_page()
     }
 
+    /// Another file of the page's Space changed, as the watcher of the Space tells it.
+    pub fn file_changed(view: &Entity<FilePage>, path: &str, cx: &mut App) {
+        super::other_file_changed(view.downgrade(), path, cx);
+    }
+
     /// What a canvas's board does now, or why its frames do not run.
     pub struct Board {
         /// How many times a frame has started, and whether one is starting.
@@ -289,6 +294,14 @@ pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
             this.load_contents(cx);
         }
     });
+}
+
+/// Tells the open page that another file of its Space changed.
+pub(crate) fn other_file_changed(page: gpui::WeakEntity<FilePage>, path: &str, cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    let _ = page.update(cx, |this, cx| this.page_file_changed(path, cx));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (page, path, cx);
 }
 
 pub(crate) fn rename_open_page(

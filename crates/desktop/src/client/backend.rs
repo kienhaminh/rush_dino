@@ -32,7 +32,7 @@ pub const DESKTOP_API_VERSION: u32 = 3;
 /// The level of server data this desktop reads: the highest level in `api-contract.txt`. A
 /// server below it lacks some of the routes and fields the app shows, so the app shows none of
 /// its data until it updates. The repo rules keep it equal to the server's `API_LEVEL`.
-pub const DESKTOP_API_LEVEL: u32 = 10;
+pub const DESKTOP_API_LEVEL: u32 = 11;
 
 #[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;

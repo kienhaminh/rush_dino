@@ -1,10 +1,10 @@
 //! Device jobs are bounded by both the server lease and the desktop folder grant.
 use super::{
-    PageFiles, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
+    PageHost, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
 };
 use crate::client::{ApiClient, ApiError};
-use crate::models::spaces::{FileKind, SavedBy, file_name};
-use crate::web_page::{self, LookAt, Seen};
+use crate::models::spaces::{FileKind, SavedBy};
+use crate::web_page::{self, LookAt, PageSource, Seen};
 use rushdino_local_client::tools::edit::{EditSpec, apply_edits};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -392,7 +392,7 @@ impl Job {
         Ok(self.path.clone())
     }
     /// Runs the page and takes its picture, small enough to send.
-    async fn look(&self, root: &Path) -> Result<Seen, String> {
+    async fn look(&self, api: &ApiClient, space: &str, root: &Path) -> Result<Seen, String> {
         let ask = self.request.clone().unwrap_or_default();
         let (dir, path) = (root.to_owned(), self.path.clone());
         let text = tokio::task::spawn_blocking(move || local_disk::read_for_bot(&dir, &path))
@@ -403,8 +403,10 @@ impl Job {
             ask.height.clamp(240, 1920),
             ask.top,
         );
-        let files = PageFiles::new(root.to_owned(), &self.path);
-        let mut seen = web_page::look(files, file_name(&self.path).to_owned(), text, at).await?;
+        let runtime = tokio::runtime::Handle::current();
+        let root = root.to_owned();
+        let page = PageHost::new(api.clone(), runtime, space, root, &self.path).for_bot();
+        let mut seen = web_page::look(PageSource::page(page), text, at).await?;
         tokio::task::spawn_blocking(move || {
             seen.picture = compact(&seen.picture, at.width)?;
             Ok(seen)
@@ -692,7 +694,7 @@ impl ApiClient {
                         }
                     }
                     "look" if !web_page::RUNS => "unsupported".to_owned(),
-                    "look" => match job.look(&root).await {
+                    "look" => match job.look(self, space, &root).await {
                         Ok(seen) => {
                             use base64::Engine as _;
                             let picture =

@@ -16,7 +16,7 @@ use crate::models::canvas::{
 };
 use crate::models::spaces::file_name;
 use crate::theme::RushTheme;
-use crate::web_page::{self, LookAt, css};
+use crate::web_page::{self, LookAt, PageSource, css};
 
 /// A frame that takes longer than this to start holds up the others.
 const START_LIMIT: Duration = Duration::from_secs(8);
@@ -715,7 +715,7 @@ impl FilePage {
             // What runs is a page with the drawing in it.
             name.push_str(".html");
         }
-        let files = api.space_page_files(&self.space_id, &format!("{}/x", self.path));
+        let files = api.canvas_files(&self.space_id, &self.path);
         let at = LookAt {
             width: frame.size.width.round().max(1.0) as u32,
             height: frame.size.height.round().max(1.0) as u32,
@@ -725,7 +725,8 @@ impl FilePage {
         };
         Some(async move {
             let files = files.map_err(|error| error.message)?;
-            Ok(web_page::look(files, name, text, at).await?.picture)
+            let frame = PageSource::frame(files, name);
+            Ok(web_page::look(frame, text, at).await?.picture)
         })
     }
 
