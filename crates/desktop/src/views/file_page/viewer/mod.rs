@@ -1,6 +1,6 @@
 //! Viewers for the files RushDino shows but doesn't edit: pictures, sounds, video files and
 //! PDFs, each filling the page as a stage with one floating row of tools over it, and Office
-//! files, which macOS shows.
+//! files, whose pages run in a web view.
 
 mod footage;
 mod framing;
@@ -22,8 +22,8 @@ use super::{FileKind, FilePage};
 use crate::models::media;
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
-    RushTheme, action_icon, dock_number, loading_line, notice, secondary_button, stage_glow,
-    stage_light,
+    RushTheme, action_icon, dock_gap, dock_number, loading_line, notice, secondary_button,
+    stage_glow, stage_light,
 };
 
 /// The file on disk as it was last read: a poll reads it again only once this changes.
@@ -51,7 +51,7 @@ enum Read {
     Sound(media::sound::Sound),
     Footage(footage::Reel),
     Pages(media::pdf::Document),
-    Office(office::Office),
+    Office(media::office::Office),
 }
 
 #[derive(Default)]
@@ -141,7 +141,7 @@ fn read_newer(
         FileKind::Audio => media::sound::read(&file).map(Read::Sound),
         FileKind::Footage => footage::read(&file, now.bytes).map(Read::Footage),
         FileKind::Pdf => media::pdf::read(&file).map(Read::Pages),
-        FileKind::Office => office::read(&file, now.bytes).map(Read::Office),
+        FileKind::Office => media::office::read(&file, now.bytes).map(Read::Office),
         _ => Err("RushDino can't show this file.".into()),
     };
     Some((Some(now), read))
@@ -210,7 +210,7 @@ impl FilePage {
             Ok(read) => {
                 self.viewer.error = None;
                 let read = match (&mut self.viewer.shown, read) {
-                    // Quick Look goes on with the newer file, where the user is in it.
+                    // The same view goes on with the newer file, where the user is in it.
                     (Shown::Office(view), Read::Office(office)) => {
                         view.changed(office);
                         return cx.notify();
@@ -317,13 +317,15 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) {
         let taken = match (&self.viewer.shown, keys.modifiers.platform) {
-            (Shown::Nothing | Shown::Office(_), _) => false,
-            (Shown::Picture(_) | Shown::Pages(_), true) => match keys.key.as_str() {
-                "=" | "+" => self.zoom_view(Zoom::In, cx),
-                "-" => self.zoom_view(Zoom::Out, cx),
-                "0" => self.zoom_view(Zoom::Fit, cx),
-                _ => false,
-            },
+            (Shown::Nothing, _) => false,
+            (Shown::Picture(_) | Shown::Pages(_) | Shown::Office(_), true) => {
+                match keys.key.as_str() {
+                    "=" | "+" => self.zoom_view(Zoom::In, cx),
+                    "-" => self.zoom_view(Zoom::Out, cx),
+                    "0" => self.zoom_view(Zoom::Fit, cx),
+                    _ => false,
+                }
+            }
             (_, true) => false,
             (Shown::Picture(_), false) => match keys.key.as_str() {
                 "left" => self.show_neighbour(-1, window, cx),
@@ -331,6 +333,7 @@ impl FilePage {
                 _ => false,
             },
             (Shown::Pages(_), false) => self.page_view_key(keys, cx),
+            (Shown::Office(view), false) => view.key(keys),
             (Shown::Sound(_), false) => match keys.key.as_str() {
                 "space" => self.toggle_sound(cx),
                 "left" => self.skip_sound(-sound::SKIP, cx),
@@ -348,6 +351,7 @@ impl FilePage {
         match &mut self.viewer.shown {
             Shown::Picture(_) => self.zoom_picture(zoom, cx),
             Shown::Pages(_) => self.zoom_pages(zoom, cx),
+            Shown::Office(view) => view.zoom(zoom),
             _ => return false,
         }
         cx.notify();
@@ -394,6 +398,57 @@ enum Zoom {
     Out,
     /// All of it at once.
     Fit,
+}
+
+/// The stops of a zoom whose 1 is the page fitted to the window.
+const ZOOMS: [f32; 9] = [0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
+
+fn next_zoom(now: f32, zoom: Zoom) -> Option<f32> {
+    match zoom {
+        Zoom::In => ZOOMS.iter().copied().find(|stop| *stop > now + 0.01),
+        Zoom::Out => ZOOMS.iter().rev().copied().find(|stop| *stop < now - 0.01),
+        Zoom::Fit => Some(1.0),
+    }
+}
+
+/// Whether `zoom` is the smallest and the largest there is.
+fn zoom_limits(zoom: f32) -> (bool, bool) {
+    (zoom <= ZOOMS[0], zoom >= ZOOMS[ZOOMS.len() - 1])
+}
+
+/// The tools of a dock that go through pages: back, which one is read, on. None for one page.
+fn page_tools(
+    (at, count): (usize, usize),
+    (back, on): (&'static str, &'static str),
+    rush: &RushTheme,
+    cx: &mut Context<FilePage>,
+) -> Vec<AnyElement> {
+    if count < 2 {
+        return Vec::new();
+    }
+    let go = |to: usize| {
+        cx.listener(move |this: &mut FilePage, _: &gpui::ClickEvent, _, cx| {
+            match &this.viewer.shown {
+                Shown::Pages(view) => view.go_to(to),
+                Shown::Office(view) => view.go_to(to),
+                _ => {}
+            }
+            cx.notify();
+        })
+    };
+    let (before, after) = (go(at.saturating_sub(1)), go(at + 1));
+    vec![
+        action_icon("viewer-previous", KitIcon::ChevronUp, back)
+            .disabled(at == 0)
+            .on_click(before)
+            .into_any_element(),
+        dock_number(format!("{} / {count}", at + 1), 44.0, rush),
+        action_icon("viewer-next", KitIcon::ChevronDown, on)
+            .disabled(at + 1 >= count)
+            .on_click(after)
+            .into_any_element(),
+        dock_gap(rush).into_any_element(),
+    ]
 }
 
 /// The zoom tools of a dock: smaller, the scale now, larger, and all of it.

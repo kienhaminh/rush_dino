@@ -16,7 +16,7 @@ use crate::models::canvas::{
 };
 use crate::models::spaces::file_name;
 use crate::theme::RushTheme;
-use crate::web_page::{self, LookAt};
+use crate::web_page::{self, LookAt, css};
 
 /// A frame that takes longer than this to start holds up the others.
 const START_LIMIT: Duration = Duration::from_secs(8);
@@ -292,18 +292,6 @@ impl Live {
             &self.problems
         }
     }
-}
-
-pub(super) fn css(color: gpui::Hsla) -> String {
-    let color = gpui::Rgba::from(color);
-    let byte = |part: f32| (part * 255.0).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}{:02x}",
-        byte(color.r),
-        byte(color.g),
-        byte(color.b),
-        byte(color.a)
-    )
 }
 
 impl Live {

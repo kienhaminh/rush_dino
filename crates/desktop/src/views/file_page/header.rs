@@ -292,6 +292,7 @@ impl FilePage {
             FileKind::Song => self.song_notice(rush, cx),
             FileKind::Video => self.video_notice(rush, cx),
             FileKind::Doc | FileKind::Text => self.document_notice(rush, cx),
+            FileKind::Office => self.office_notice(rush, cx),
             _ => None,
         }
     }

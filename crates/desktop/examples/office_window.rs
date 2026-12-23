@@ -338,30 +338,46 @@ mod native {
             pause(cx, 500).await;
         }
 
+        async fn chat(&self, open: bool, cx: &mut AsyncApp) {
+            let state = self.state.clone();
+            cx.update(|cx| {
+                state.update(cx, |state, cx| {
+                    state.file_panel = open;
+                    cx.notify();
+                })
+            });
+            pause(cx, 1200).await;
+        }
+        async fn look_of(&self, look: theme::AppearancePreference, cx: &mut AsyncApp) {
+            let state = self.state.clone();
+            cx.update(|cx| {
+                state.update(cx, |state, cx| {
+                    state.set_appearance(look, None, cx);
+                    cx.notify();
+                })
+            });
+            pause(cx, 900).await;
+        }
+
         async fn everything(&mut self, cx: &mut AsyncApp) {
             // macOS keeps a window's first click for bringing it forward.
             self.click((640., 400.), cx).await;
             let empty = self.look();
 
             self.open("Kế hoạch.pptx", cx).await;
-            let (deck, steps) = self.still(35_000, cx).await;
+            let (deck, steps) = self.still(20_000, cx).await;
             println!("INFO  the presentation came in: {steps:?}");
             self.shot("deck");
             self.check("a presentation shows", changed(&empty, &deck) > 0.05);
 
-            self.wheel(-40, 20, cx).await;
-            let further = self.shot("deck-scrolled");
+            // Keys while the page has the focus, before any click in the file.
+            key(&self.window, "\u{f703}", 124, false);
+            key(&self.window, "\u{f703}", 124, false);
+            pause(cx, 700).await;
+            let third = self.shot("deck-two-keys-on");
             self.check(
-                "the wheel goes through its slides",
-                changed(&deck, &further) > 0.02,
-            );
-
-            // A click on a slide of the strip at the side, if there is one.
-            self.click((90., 300.), cx).await;
-            let picked = self.shot("deck-side-clicked");
-            println!(
-                "INFO  a click at the side changed {:.1}%",
-                changed(&further, &picked) * 100.
+                "arrow keys go through the slides",
+                changed(&deck, &third) > 0.05,
             );
 
             // The file changes on disk, as when it is saved in PowerPoint.
@@ -370,42 +386,57 @@ mod native {
                 include_bytes!("office/deck2.pptx"),
             )
             .unwrap();
-            let (_, steps) = self.still(15_000, cx).await;
-            println!("INFO  the newer file came in: {steps:?}");
-            self.shot("deck-saved-again");
+            pause(cx, 4000).await;
+            let again = self.shot("deck-saved-again");
+            self.check(
+                "a file saved again stays on its slide",
+                changed(&third, &again) < 0.004,
+            );
             self.wheel(60, 60, cx).await;
             let newer = self.shot("deck-saved-again-top");
-            println!(
-                "INFO  first slide before and after: {:.2}%",
-                changed(&deck, &newer) * 100.
+            self.check(
+                "and shows its new text",
+                (0.0005..0.2).contains(&changed(&deck, &newer)),
             );
+            self.wheel(-40, 60, cx).await;
+            self.shot("deck-chart");
 
-            // The team chat at the side takes its room, and a menu lies over the file.
-            let state = self.state.clone();
-            cx.update(|cx| {
-                state.update(cx, |state, cx| {
-                    state.file_panel = true;
-                    cx.notify();
-                })
-            });
-            pause(cx, 1200).await;
+            self.chat(true, cx).await;
             self.shot("deck-with-chat");
+            self.chat(false, cx).await;
+            let before = self.look();
             self.click((WIDE - 28., 26.), cx).await;
-            self.shot("deck-menu-over-it");
+            let menu = self.shot("deck-menu-over-it");
+            self.check(
+                "the menu lies over the file",
+                changed(&before, &menu) > 0.005,
+            );
             key(&self.window, "\u{1b}", 53, false);
             pause(cx, 300).await;
-            cx.update(|cx| {
-                state.update(cx, |state, cx| {
-                    state.file_panel = false;
-                    state.set_appearance(theme::AppearancePreference::Dark, None, cx);
-                    cx.notify();
-                })
-            });
-            pause(cx, 1500).await;
+            // The dock's plus: the last but one of its tools.
+            key(&self.window, "=", 24, true);
+            pause(cx, 500).await;
+            self.shot("deck-zoomed");
+            key(&self.window, "0", 29, true);
+            self.look_of(theme::AppearancePreference::Dark, cx).await;
             self.shot("deck-dark");
 
+            // Written by a script, with notes Quick Look stumbles over.
+            self.open("Chiến lược.pptx", cx).await;
+            let (_, steps) = self.still(20_000, cx).await;
+            println!("INFO  the presentation with notes came in: {steps:?}");
+            let notes = self.shot("deck-notes-dark");
+            self.check(
+                "a presentation with notes shows",
+                changed(&empty, &notes) > 0.05,
+            );
+            self.click((640., 300.), cx).await;
+            key(&self.window, "\u{f703}", 124, false);
+            pause(cx, 700).await;
+            self.shot("deck-notes-second");
+
             self.open("Biên bản.docx", cx).await;
-            let (letter, steps) = self.still(35_000, cx).await;
+            let (letter, steps) = self.still(20_000, cx).await;
             println!("INFO  the letter came in: {steps:?}");
             self.shot("letter-dark");
             self.wheel(-60, 20, cx).await;
@@ -414,25 +445,42 @@ mod native {
                 "the wheel goes through a letter",
                 changed(&letter, &further) > 0.02,
             );
+            self.look_of(theme::AppearancePreference::Light, cx).await;
+            for (file, name) in [
+                ("Hợp đồng.docx", "contract"),
+                ("Aptos.docx", "aptos"),
+                ("Ghi chú.rtf", "rich-text"),
+                ("Bản cũ.doc", "old-word"),
+            ] {
+                self.open(file, cx).await;
+                let (now, steps) = self.still(20_000, cx).await;
+                println!("INFO  {file} came in: {steps:?}");
+                self.shot(name);
+                self.check(&format!("{file} shows"), changed(&empty, &now) > 0.05);
+            }
 
-            cx.update(|cx| {
-                state.update(cx, |state, cx| {
-                    state.set_appearance(theme::AppearancePreference::Light, None, cx);
-                    cx.notify();
-                })
-            });
             self.open("Chi phí.xlsx", cx).await;
-            let (sheet, steps) = self.still(35_000, cx).await;
+            let (sheet, steps) = self.still(20_000, cx).await;
             println!("INFO  the spreadsheet came in: {steps:?}");
-            self.shot("sheet");
+            self.shot("sheet-with-notice");
             self.check("a spreadsheet shows", changed(&empty, &sheet) > 0.02);
+            self.open("Ngân sách.xlsx", cx).await;
+            let (budget, _) = self.still(20_000, cx).await;
+            self.shot("budget");
+            // Tabs of the dock: the second sheet, about the middle of the row.
+            self.click((590., HIGH - 36.), cx).await;
+            pause(cx, 900).await;
+            let wide = self.shot("budget-second-sheet");
+            self.check(
+                "a click on a tab shows its sheet",
+                changed(&budget, &wide) > 0.03,
+            );
 
             // Another program is told of nobody who opens a letter with a picture on the web.
             let heard = std::net::TcpListener::bind("127.0.0.1:48123").unwrap();
             heard.set_nonblocking(true).unwrap();
             self.open("Có ảnh trên mạng.docx", cx).await;
-            let (_, steps) = self.still(15_000, cx).await;
-            println!("INFO  the letter with a picture on the web came in: {steps:?}");
+            self.still(15_000, cx).await;
             self.shot("letter-with-web-picture");
             self.check("nothing on the web is told", heard.accept().is_err());
 
@@ -449,7 +497,6 @@ mod native {
             .unwrap();
             let (whole, steps) = self.still(20_000, cx).await;
             println!("INFO  once whole it came in: {steps:?}");
-            self.shot("whole-again");
             self.check(
                 "a file still being written shows once it is whole",
                 changed(&broken, &whole) > 0.05,
@@ -457,22 +504,31 @@ mod native {
 
             // Files that close give back what they took.
             self.shut(cx).await;
-            let before = memory("office_window");
-            println!(
-                "INFO  Quick Look took {} MB beside the app",
-                memory("uicklook")
-            );
+            let before = (memory("office_window"), memory("WebKit"));
             for _ in 0..8 {
                 self.open("Kế hoạch.pptx", cx).await;
                 pause(cx, 900).await;
                 self.shut(cx).await;
             }
             pause(cx, 1500).await;
-            let after = memory("office_window");
             println!(
-                "INFO  the app: {before} MB, after 8 more openings {after} MB; Quick Look {} MB",
-                memory("uicklook")
+                "INFO  the app and all WebKit helpers (MB): {before:?}, after 8 more openings {:?}",
+                (memory("office_window"), memory("WebKit"))
             );
+            let left = std::fs::read_dir(std::env::temp_dir())
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|entry| {
+                    std::fs::read_dir(entry.path()).is_ok_and(|mut inside| {
+                        inside.any(|entry| {
+                            entry.is_ok_and(|entry| {
+                                entry.path().extension().is_some_and(|e| e == "qlpreview")
+                            })
+                        })
+                    })
+                })
+                .count();
+            self.check("no pages are left in the temporary folder", left == 0);
 
             self.open("Biên bản.docx", cx).await;
             pause(cx, 1500).await;
@@ -499,6 +555,12 @@ mod native {
                 include_bytes!("office/deck.pptx").as_slice(),
             ),
             ("Biên bản.docx", include_bytes!("office/letter.docx")),
+            ("Chiến lược.pptx", include_bytes!("office/chien-luoc.pptx")),
+            ("Hợp đồng.docx", include_bytes!("office/hop-dong.docx")),
+            ("Aptos.docx", include_bytes!("office/aptos.docx")),
+            ("Ghi chú.rtf", include_bytes!("office/ghi-chu.rtf")),
+            ("Bản cũ.doc", include_bytes!("office/old.doc")),
+            ("Ngân sách.xlsx", include_bytes!("office/ngan-sach.xlsx")),
             ("Chi phí.xlsx", include_bytes!("office/costs.xlsx")),
             (
                 "Có ảnh trên mạng.docx",

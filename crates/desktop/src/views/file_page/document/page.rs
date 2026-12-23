@@ -362,7 +362,7 @@ impl FilePage {
 
     /// Opens the file a link of the page leads to; `path` starts at the page's folder.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn open_beside(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(in crate::views::file_page) fn open_beside(&mut self, path: &str, cx: &mut Context<Self>) {
         let full = match parent_path(&self.path) {
             "" => path.to_owned(),
             folder => format!("{folder}/{path}"),

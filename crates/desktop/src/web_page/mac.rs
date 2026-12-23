@@ -39,6 +39,9 @@ const AGENT: &str = include_str!("agent.js");
 const BOARD_PAGE: &str = include_str!("board.html");
 const BOARD: &str = include_str!("board.js");
 const FRAME: &str = include_str!("frame.js");
+
+/// What lays out and mends the page of an Office file.
+const OFFICE: &str = include_str!("office.js");
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 
@@ -51,6 +54,10 @@ form-action 'none'";
 /// The board's own page runs nothing and shows only frames and pictures the app serves.
 const BOARD_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src rushpage:; \
 frame-src rushpage:; base-uri 'none'; form-action 'none'";
+
+/// An Office file's page runs nothing. It shows the pictures made with it.
+const OFFICE_POLICY: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data:; font-src data:; base-uri 'none'; form-action 'none'";
 
 /// Every load but the page's own scheme and what is already in the page is refused.
 const PAGE_RULES: RuleList = RuleList {
@@ -96,7 +103,7 @@ struct Document {
 }
 
 pub struct Ivars {
-    files: PageFiles,
+    files: RefCell<PageFiles>,
     documents: RefCell<HashMap<String, Document>>,
     /// The address the page is at.
     address: String,
@@ -288,7 +295,7 @@ impl RushPageBridge {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let (files, asked) = (ivars.files.clone(), key(task));
+        let (files, asked) = (ivars.files.borrow().clone(), key(task));
         let bridge = MainThreadBound::new(self.retain(), mtm);
         std::thread::spawn(move || {
             let found = files.read(&path);
@@ -439,6 +446,25 @@ impl WebPage {
         board
     }
 
+    /// The page macOS made of an Office file (`models/media/office.rs`), with what mends it.
+    /// [`WebPage::show_made`] gives it its text.
+    pub fn office(
+        rules: &WKContentRuleList,
+        told: impl Fn(PageEvent) + 'static,
+        mtm: MainThreadMarker,
+    ) -> Self {
+        let name = crate::models::media::office::PAGE;
+        let document = Document {
+            name: name.to_owned(),
+            text: Rc::from([]),
+            kind: kind(name),
+            policy: OFFICE_POLICY,
+        };
+        let files = PageFiles::new(std::path::PathBuf::new(), name);
+        let scripts = [AGENT.to_owned(), OFFICE.to_owned()];
+        Self::with(files, document, &scripts, (960., 640.), rules, told, mtm)
+    }
+
     fn with(
         files: PageFiles,
         document: Document,
@@ -450,7 +476,7 @@ impl WebPage {
     ) -> Self {
         let host = uuid::Uuid::new_v4().to_string();
         let bridge = RushPageBridge::alloc(mtm).set_ivars(Ivars {
-            files,
+            files: RefCell::new(files),
             address: format!("{SCHEME}://{host}/{}", encoded(&document.name)),
             documents: RefCell::new(HashMap::from([(host.clone(), document)])),
             scrolled: Cell::new((0., 0.)),
@@ -545,6 +571,18 @@ impl WebPage {
         }
         ivars.problems.borrow_mut().clear();
         self.load();
+    }
+
+    /// Shows `text` with the files in `folder`: where the user had scrolled to, or at its top
+    /// when it is `another` page than the one before.
+    pub fn show_made(&self, folder: &std::path::Path, text: &str, another: bool) {
+        let ivars = self.bridge.ivars();
+        *ivars.files.borrow_mut() =
+            PageFiles::new(folder.to_owned(), crate::models::media::office::PAGE);
+        if another {
+            ivars.scrolled.set((0., 0.));
+        }
+        self.show(text);
     }
 
     /// What `prefers-color-scheme` says to the page.

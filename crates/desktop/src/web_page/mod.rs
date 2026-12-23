@@ -30,7 +30,7 @@ pub enum PageEvent {
     Link(String),
     /// The user followed a link to another file beside it.
     File(String),
-    /// What a canvas board tells the app, as JSON.
+    /// What the app's own script beside a canvas board or an Office file tells it, as JSON.
     Board(String),
     /// Its process stopped, so it shows nothing any more.
     Stopped,
@@ -77,6 +77,19 @@ pub fn encoded(path: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// A colour as a page names it.
+pub fn css(color: gpui::Hsla) -> String {
+    let color = gpui::Rgba::from(color);
+    let byte = |part: f32| (part * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        byte(color.r),
+        byte(color.g),
+        byte(color.b),
+        byte(color.a)
+    )
 }
 
 /// What a bot saw.

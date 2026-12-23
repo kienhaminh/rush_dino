@@ -7,21 +7,16 @@ use gpui::{
     MouseButton, ParentElement as _, RenderImage, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, Window, div, img, point, px,
 };
-use gpui_component::Disableable as _;
-use gpui_kit_assets::IconName as KitIcon;
 
-use super::{FilePage, Shown, Zoom, zoom_tools};
+use super::{FilePage, Shown, ZOOMS, Zoom, next_zoom, page_tools, zoom_limits, zoom_tools};
 use crate::models::media::pdf::Document;
 use crate::models::spaces::human_size;
-use crate::theme::{
-    DOCK_CLEARANCE, RADIUS_SM, RushTheme, action_icon, dock, dock_gap, dock_number, error_line,
-};
+use crate::theme::{DOCK_CLEARANCE, RADIUS_SM, RushTheme, dock, error_line};
 
 /// The widest a page is fitted, whatever the window: a comfortable line to read.
 const PAGE_WIDTH: f32 = 860.0;
 const EDGE: f32 = 32.0;
 const GAP: f32 = 20.0;
-const ZOOMS: [f32; 9] = [0.5, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0];
 /// Pages kept drawn before and after the ones in view.
 const NEAR: usize = 2;
 
@@ -75,7 +70,7 @@ impl PagesView {
         -f32::from(self.scroll.offset().y)
     }
 
-    fn go_to(&self, page: usize) {
+    pub(super) fn go_to(&self, page: usize) {
         if let Some(sheet) = self.sheets.get(page) {
             let x = self.scroll.offset().x;
             self.scroll.set_offset(point(x, px(GAP - sheet.top)));
@@ -126,16 +121,9 @@ impl FilePage {
         let Shown::Pages(view) = &mut self.viewer.shown else {
             return;
         };
-        let next = match zoom {
-            Zoom::In => ZOOMS.iter().copied().find(|stop| *stop > view.zoom + 0.01),
-            Zoom::Out => ZOOMS
-                .iter()
-                .rev()
-                .copied()
-                .find(|stop| *stop < view.zoom - 0.01),
-            Zoom::Fit => Some(1.0),
+        let Some(next) = next_zoom(view.zoom, zoom) else {
+            return;
         };
-        let Some(next) = next else { return };
         // The same line stays at the top.
         let offset = view.scroll.offset();
         let grown = next / view.zoom;
@@ -288,38 +276,9 @@ impl FilePage {
             });
         let at = current(&view.sheets, top, height);
         let count = view.sheets.len();
-        let mut tools = Vec::new();
-        if count > 1 {
-            let go = |to: usize| {
-                cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                    if let Shown::Pages(view) = &this.viewer.shown {
-                        view.go_to(to);
-                        cx.notify();
-                    }
-                })
-            };
-            let (back, on) = (go(at.saturating_sub(1)), go(at + 1));
-            tools.extend([
-                action_icon("viewer-previous", KitIcon::ChevronUp, "Previous page")
-                    .disabled(at == 0)
-                    .on_click(back)
-                    .into_any_element(),
-                dock_number(format!("{} / {count}", at + 1), 44.0, &rush),
-                action_icon("viewer-next", KitIcon::ChevronDown, "Next page")
-                    .disabled(at + 1 >= count)
-                    .on_click(on)
-                    .into_any_element(),
-                dock_gap(&rush).into_any_element(),
-            ]);
-        }
         let zoom = view.zoom;
-        tools.extend(zoom_tools(
-            zoom,
-            (zoom <= ZOOMS[0], zoom >= ZOOMS[ZOOMS.len() - 1]),
-            zoom == 1.0,
-            &rush,
-            cx,
-        ));
+        let mut tools = page_tools((at, count), ("Previous page", "Next page"), &rush, cx);
+        tools.extend(zoom_tools(zoom, zoom_limits(zoom), zoom == 1.0, &rush, cx));
         div()
             .absolute()
             .size_full()
