@@ -12,7 +12,9 @@ use std::{
 
 use gpui::{AnyElement, Context, Window};
 
-use super::{FilePage, Shown};
+use super::FilePage;
+#[cfg(target_os = "macos")]
+use super::Shown;
 use crate::models::spaces::human_size;
 use crate::theme::RushTheme;
 
@@ -77,9 +79,9 @@ impl OfficeView {
 
     pub(super) fn changed(&mut self, office: Office) {
         // Under another name it is another item to Quick Look.
-        #[cfg(target_os = "macos")]
         if office.file != self.office.file {
-            self.preview = None;
+            *self = Self::new(office);
+            return;
         }
         self.office = office;
         self.stale = true;
