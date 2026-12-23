@@ -157,6 +157,9 @@ impl FilePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.live.runs() {
+            return self.render_fields(rush, window, cx);
+        }
         let selection = self.inspector_selection();
         // A refreshed frame may temporarily be loading. Keep any draft intact until its
         // new source is available so that a poll cannot silently discard typing.

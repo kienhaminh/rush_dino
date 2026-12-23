@@ -1,13 +1,26 @@
-//! A canvas board with page and layer navigation, frame previews, and direct SVG selection.
-//! Edits are saved through the file's page; previews and bot cursors remain on the board.
+//! A canvas: its pages and layers in a list, its frames on a board, what is picked beside it.
+//! Where this computer can run pages the frames run on the board (`live.rs`), and everything is
+//! done on them. Elsewhere, and when they fail to, the app draws pictures of them and edits only
+//! simple shapes of SVG frames, which is what is in this file.
 
+mod arrange;
+mod board;
 mod cursors;
 mod editor;
+mod fields;
 mod inspector;
+mod live;
+#[cfg(all(test, feature = "visual-snapshot"))]
+mod live_tests;
+#[cfg(target_os = "macos")]
+mod running;
 mod vector_paint;
+mod versions;
 
 pub(super) use editor::CanvasEditorState;
+pub(super) use fields::Fields;
 pub(super) use inspector::Inspector;
+pub(super) use live::Live;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -23,8 +36,8 @@ use super::{FilePage, piece_id, spawn_api};
 use crate::client::ApiError;
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
-    CanvasFrame, FrameContent, FrameDrawing, FrameImage, FrameKind, Layer, LayerKind,
-    MAX_FRAME_BYTES, ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
+    CanvasFrame, FrameContent, FrameDrawing, FrameImage, FrameKind, LayerKind, MAX_FRAME_BYTES,
+    ZOOM_LEVELS, find_layer, frame_key, key_path, parse_frame,
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -179,8 +192,11 @@ impl FilePage {
             ..BoardState::default()
         };
         self.canvas_editor.reset_for_retarget();
+        self.live.try_again();
+        self.fields = Fields::new(self.kind, window, cx);
         self.inspector = Inspector::new(self.kind, window, cx);
     }
+
     pub(super) fn load_canvas(&mut self, cx: &mut Context<Self>) {
         if self.detached_reason.is_some() {
             return;
@@ -227,7 +243,7 @@ impl FilePage {
                             .flat_map(|page| &page.frames)
                         {
                             if revisions.get(old.path.as_str()) != Some(&frame_key(old)) {
-                                this.canvas_editor.invalidate_history(&old.path);
+                                this.canvas_editor.history.forget(&old.path);
                                 if this.canvas.selected_frame.as_ref() == Some(&old.path) {
                                     this.canvas.selected_layer = None;
                                     this.board.drag = None;
@@ -237,19 +253,21 @@ impl FilePage {
                                 }
                             }
                         }
+                        let placed = this.canvas.placed();
                         let added = this.canvas.apply_detail(detail);
+                        this.note_moved_frames(&placed);
                         this.canvas_editor
                             .versions
                             .retain(|key, _| this.canvas.frames.contains_key(key));
-                        if let Some((page, path)) = this.canvas_editor.pending_selection.take() {
+                        if let Some((page, mut paths)) = this.canvas_editor.pending_selection.take()
+                        {
                             this.canvas.select_page(Some(page));
-                            if this
-                                .canvas
-                                .page()
-                                .is_some_and(|p| p.frames.iter().any(|frame| frame.path == path))
-                            {
-                                this.canvas.select_frame(Some(path));
-                            }
+                            let shown = this.canvas.page().map(|page| &page.frames);
+                            paths.retain(|path| {
+                                shown.is_some_and(|shown| shown.iter().any(|f| &f.path == path))
+                            });
+                            this.canvas.select_frames(paths);
+                            this.live.let_go();
                         } else if first_open {
                             let first = this
                                 .canvas
@@ -260,6 +278,7 @@ impl FilePage {
                         }
                         this.note_new_frames(added);
                         this.load_frames(cx);
+                        this.load_frame_versions(cx);
                     }
                     // A reread that fails keeps the canvas shown.
                     Err(_) if this.canvas.detail.is_some() => {}
@@ -336,10 +355,11 @@ impl FilePage {
         self.draw_next(cx);
     }
 
-    /// Draws the shown page's next read frame that has no drawing yet, one at a time.
+    /// Draws the shown page's next read frame that has no drawing yet, one at a time. Frames that
+    /// run draw themselves.
     pub(super) fn draw_next(&mut self, cx: &mut Context<Self>) {
         let canvas = &mut self.canvas;
-        if canvas.drawing {
+        if canvas.drawing || self.live.runs() {
             return;
         }
         let next = canvas.placed().into_iter().find_map(|placed| {
@@ -445,19 +465,40 @@ impl FilePage {
 
     fn select_page(&mut self, folder: String, cx: &mut Context<Self>) {
         self.canvas.select_page(Some(folder));
+        self.live.let_go();
         self.load_frames(cx);
+        self.load_frame_versions(cx);
         self.sync_selection(cx);
         cx.notify();
     }
 
     fn select_frame(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         self.canvas.select_frame(path);
+        self.show_pick_on_board(cx);
         self.sync_selection(cx);
         cx.notify();
     }
 
+    fn show_pick_on_board(&mut self, cx: &mut Context<Self>) {
+        self.live.let_go();
+        self.tell_pick(true);
+        self.load_frame_versions(cx);
+    }
+
+    /// The keyboard goes to the board, wherever it is drawn.
+    fn focus_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        if let Some(web) = &self.live.web {
+            web.focus(window, cx);
+            self.live.tell("focus", &serde_json::json!({}));
+            return;
+        }
+        window.focus(&self.focus, cx);
+    }
+
     fn select_layer(&mut self, path: String, layer: String, cx: &mut Context<Self>) {
         self.canvas.select_layer(&path, &layer);
+        self.show_pick_on_board(cx);
         self.sync_selection(cx);
         cx.notify();
     }
@@ -615,12 +656,26 @@ impl FilePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let width = self.width;
+        let right_open = self.canvas_panel_open();
+        let layers_open = self.board.layers_open.unwrap_or(width >= 940.0)
+            && (!right_open || self.canvas_editor.panel.fits_with_layers(width));
+        let sidebar = layers_open.then(|| self.render_canvas_sidebar(rush, cx));
+        let board = div().flex_1().min_w_0().h_full();
+        let placed = self.canvas.placed();
+        if self.live.runs() {
+            let running = self.render_running_board(&placed, layers_open, rush, window, cx);
+            return h_flex()
+                .size_full()
+                .children(sidebar)
+                .child(board.child(running))
+                .into_any_element();
+        }
         let density = f64::from(window.scale_factor());
         if self.board.raster_density != density {
             self.board.raster_density = density;
             self.redraw_for_zoom(cx);
         }
-        let placed = self.canvas.placed();
         let zoom = self.canvas.zoom() as f32;
         let cursors = self.render_cursors(
             &placed,
@@ -630,10 +685,6 @@ impl FilePage {
             window,
             cx,
         );
-        let width = self.width;
-        let right_open = self.canvas_panel_open();
-        let layers_open = self.board.layers_open.unwrap_or(width >= 940.0)
-            && (!right_open || self.canvas_editor.panel.fits_with_layers(width));
         let entity = cx.entity().downgrade();
         let mouse_events = gpui::canvas(
             |_, _, _| (),
@@ -673,15 +724,8 @@ impl FilePage {
             .relative()
             .size_full()
             .child(mouse_events)
-            .when(layers_open, |this| {
-                this.child(self.render_canvas_sidebar(rush, cx))
-            })
-            .child(div().flex_1().min_w_0().h_full().child(self.render_board(
-                cursors,
-                layers_open,
-                rush,
-                cx,
-            )))
+            .children(sidebar)
+            .child(board.child(self.render_board(cursors, layers_open, rush, cx)))
             .into_any_element()
     }
 
@@ -720,8 +764,7 @@ impl FilePage {
         let mut layer_rows: Vec<AnyElement> = Vec::new();
         for (fx, placed) in canvas.placed().into_iter().enumerate() {
             let path = placed.frame.path.clone();
-            let frame_active = canvas.selected_frame.as_deref() == Some(path.as_str())
-                && canvas.selected_layer.is_none();
+            let frame_active = canvas.is_picked(&path) && canvas.selected_layer.is_none();
             layer_rows.push(
                 row(
                     piece_id("canvas-frame", fx),
@@ -733,17 +776,21 @@ impl FilePage {
                 )
                 .on_click(cx.listener({
                     let path = path.clone();
-                    move |this, _, _, cx| this.select_frame(Some(path.clone()), cx)
+                    move |this, _, window, cx| {
+                        this.focus_board(window, cx);
+                        this.select_frame(Some(path.clone()), cx);
+                    }
                 }))
                 .into_any_element(),
             );
-            if canvas.selected_frame.as_deref() != Some(path.as_str()) {
+            if canvas.selected_frame.as_deref() != Some(path.as_str())
+                || !canvas.more_frames.is_empty()
+            {
                 continue;
             }
             if let Some(parsed) = canvas.parsed(&placed.frame) {
-                let mut flat = Vec::new();
-                flatten(&parsed.layers, 1, &mut flat);
-                for (lx, (depth, layer)) in flat.into_iter().enumerate() {
+                let layers = board::listed(&parsed.layers, canvas.selected_layer.as_deref());
+                for (lx, (depth, layer)) in layers.into_iter().enumerate() {
                     let active = canvas.selected_layer.as_deref() == Some(layer.id.as_str());
                     let (path, id) = (path.clone(), layer.id.clone());
                     layer_rows.push(
@@ -760,7 +807,7 @@ impl FilePage {
                             rush,
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            window.focus(&this.focus, cx);
+                            this.focus_board(window, cx);
                             this.select_layer(path.clone(), id.clone(), cx);
                             this.show_canvas_properties(cx);
                         }))
@@ -786,6 +833,59 @@ impl FilePage {
             .into_any_element()
     }
 
+    /// What stands on a board without frames: that it opens, that it cannot, or how to begin.
+    fn render_no_frames(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let opened = self.canvas.detail.is_some();
+        let said = match (&self.canvas.error, opened) {
+            (Some(error), _) => crate::theme::error_line(error, &rush),
+            (None, false) => crate::theme::loading_line("Opening the canvas…", &rush),
+            (None, true) => v_flex()
+                .items_center()
+                .gap_3()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child("No frames yet")
+                .child(
+                    secondary_button("canvas-empty-create")
+                        .icon(KitIcon::Plus)
+                        .label("New frame")
+                        .disabled(self.canvas_is_creating())
+                        .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx))),
+                ),
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .child(said)
+            .into_any_element()
+    }
+
+    fn layers_toggle(&self, layers_open: bool, cx: &mut Context<Self>) -> AnyElement {
+        action_icon(
+            "canvas-layers-toggle",
+            KitIcon::PanelLeft,
+            if layers_open {
+                "Hide layers"
+            } else {
+                "Show layers"
+            },
+        )
+        .selected(layers_open)
+        .toggled(layers_open)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.board.layers_open = Some(!layers_open);
+            if !layers_open && !this.canvas_editor.panel.fits_with_layers(this.width) {
+                this.canvas_editor.open = Some(false);
+            }
+            cx.notify();
+        }))
+        .into_any_element()
+    }
+
     /// The page's frames on the board, with the bots' cursors over them.
     fn render_board(
         &self,
@@ -804,31 +904,9 @@ impl FilePage {
         });
         let mut cursors = Some(cursors);
         let body = if placed.is_empty() {
-            let opened = canvas.detail.is_some();
-            let said = match (&canvas.error, opened) {
-                (Some(error), _) => crate::theme::error_line(error, &rush),
-                (None, false) => crate::theme::loading_line("Opening the canvas…", &rush),
-                (None, true) => v_flex()
-                    .items_center()
-                    .gap_3()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text_muted)
-                    .child("No frames yet")
-                    .child(
-                        secondary_button("canvas-empty-create")
-                            .icon(KitIcon::Plus)
-                            .label("New frame")
-                            .disabled(self.canvas_is_creating())
-                            .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx))),
-                    ),
-            };
             div()
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p_6()
-                .child(said)
+                .child(self.render_no_frames(rush, cx))
                 .children(cursors.take().unwrap_or_default())
                 .into_any_element()
         } else {
@@ -1184,6 +1262,7 @@ impl FilePage {
             this.board.scroll.set_offset(Default::default());
             cx.notify();
         });
+        let layers = self.layers_toggle(layers_open, cx);
         let shape = |id: &'static str, icon, label: &'static str, kind: ShapeKind| {
             action_icon(id, icon, label)
                 .disabled(!can_edit)
@@ -1191,25 +1270,7 @@ impl FilePage {
                 .into_any_element()
         };
         let tools = [
-            action_icon(
-                "canvas-layers-toggle",
-                KitIcon::PanelLeft,
-                if layers_open {
-                    "Hide layers"
-                } else {
-                    "Show layers"
-                },
-            )
-            .selected(layers_open)
-            .toggled(layers_open)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.board.layers_open = Some(!layers_open);
-                if !layers_open && !this.canvas_editor.panel.fits_with_layers(this.width) {
-                    this.canvas_editor.open = Some(false);
-                }
-                cx.notify();
-            }))
-            .into_any_element(),
+            layers,
             dock_gap(&rush).into_any_element(),
             action_icon("canvas-add-frame", KitIcon::PanelsTopLeft, "New frame")
                 .disabled(self.canvas_is_creating())
@@ -1263,12 +1324,13 @@ impl FilePage {
             .into_any_element()
     }
 
-    /// Undo and redo, in the page's header.
+    /// The frame's history, undo and redo, in the page's header.
     pub(super) fn canvas_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if self.canvas.detail.is_none() {
             return Vec::new();
         }
-        vec![
+        let mut actions: Vec<_> = self.frame_history(cx).into_iter().collect();
+        actions.extend([
             action_icon("canvas-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(!self.canvas_can_undo(false))
                 .on_click(cx.listener(|this, _, _, cx| this.canvas_undo(false, cx)))
@@ -1277,7 +1339,8 @@ impl FilePage {
                 .disabled(!self.canvas_can_undo(true))
                 .on_click(cx.listener(|this, _, _, cx| this.canvas_undo(true, cx)))
                 .into_any_element(),
-        ]
+        ]);
+        actions
     }
 }
 
@@ -1396,14 +1459,6 @@ fn layer_icon(kind: LayerKind) -> KitIcon {
         LayerKind::Text => KitIcon::Type,
         LayerKind::Image => KitIcon::Image,
         LayerKind::Shape => KitIcon::Square,
-    }
-}
-
-/// The layer tree in list order with each layer's depth.
-fn flatten<'a>(layers: &'a [Layer], depth: usize, out: &mut Vec<(usize, &'a Layer)>) {
-    for layer in layers {
-        out.push((depth, layer));
-        flatten(&layer.children, depth + 1, out);
     }
 }
 

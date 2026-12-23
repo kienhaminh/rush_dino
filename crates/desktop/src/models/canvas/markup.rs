@@ -232,8 +232,8 @@ fn restyled(style: &str, changes: &[(String, Option<String>)]) -> String {
 /// Whether a value stays inside the declaration it is written to.
 fn is_one_value(value: &str) -> bool {
     let closed = value.matches('(').count() == value.matches(')').count()
-        && value.matches('"').count() % 2 == 0
-        && value.matches('\'').count() % 2 == 0;
+        && value.matches('"').count().is_multiple_of(2)
+        && value.matches('\'').count().is_multiple_of(2);
     closed
         && !value.trim().is_empty()
         && value.len() <= 2000
@@ -480,14 +480,15 @@ fn own_lines(source: &str, range: Range<usize>) -> Range<usize> {
     if alone { line..next } else { range }
 }
 
-/// Moves the element to stand right before another one, or right after it.
+/// Moves the element to stand right before another one, or right after it. Answers its new name
+/// too.
 pub fn reorder(
     source: &str,
     kind: FrameKind,
     node: usize,
     beside: usize,
     after: bool,
-) -> Result<String, String> {
+) -> Result<(String, usize), String> {
     let doc = read(source, kind);
     let moved = span(source, &doc, node)?;
     let other = span(source, &doc, beside)?;
@@ -514,7 +515,10 @@ pub fn reorder(
         out.insert_str(at, piece);
         out.replace_range(taken, "");
     }
-    Ok(out)
+    let (size, others) = (doc.elements[node].end - node, &doc.elements[beside]);
+    let before = if after { others.end } else { beside };
+    let name = if before > node { before - size } else { before };
+    Ok((out, name))
 }
 
 /// Adds a shape or text to an HTML frame, on top of what is there.
@@ -749,13 +753,13 @@ mod tests {
             format!("<ul>\n{}</ul>\n", items.concat())
         };
         let go = |node, beside, after| reorder(list, kind, node, beside, after).unwrap();
-        assert_eq!(go(3, 1, false), swapped(["c", "a", "b"]));
-        assert_eq!(go(1, 3, true), swapped(["b", "c", "a"]));
-        assert_eq!(go(1, 2, true), swapped(["b", "a", "c"]));
+        assert_eq!(go(3, 1, false), (swapped(["c", "a", "b"]), 1));
+        assert_eq!(go(1, 3, true), (swapped(["b", "c", "a"]), 3));
+        assert_eq!(go(1, 2, true), (swapped(["b", "a", "c"]), 2));
         assert!(reorder(list, kind, 0, 1, true).is_err());
         assert_eq!(
             reorder("<p><b>1</b><i>2</i></p>", kind, 1, 2, true).unwrap(),
-            "<p><i>2</i><b>1</b></p>"
+            ("<p><i>2</i><b>1</b></p>".into(), 2)
         );
     }
 

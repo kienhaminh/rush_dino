@@ -1,8 +1,8 @@
-//! Earlier versions of the pages in My Space: what a page held after each save, kept on this
-//! computer so the user can look at one and put it back. They belong to the folder, not to a
-//! server, and go when the page is deleted.
+//! Earlier versions of the pages and canvas frames in My Space: what one held after each save,
+//! kept on this computer so the user can look at one and put it back. They belong to the folder,
+//! not to a server, and go when the file is deleted.
 use super::{ApiClient, ApiError, local_disk, local_spaces};
-use crate::models::spaces::{PageVersion, SavedBy, is_page};
+use crate::models::spaces::{PageVersion, SavedBy, has_versions};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -158,7 +158,7 @@ pub(super) fn keeping<T>(
     by: SavedBy,
     save: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    if !is_page(path) {
+    if !has_versions(path) {
         return save();
     }
     let before = found(root, path);

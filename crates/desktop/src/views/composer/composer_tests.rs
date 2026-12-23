@@ -360,7 +360,7 @@ fn rapid_draft_edits_coalesce_and_flush_latest_state() {
 fn a_message_names_what_is_picked_in_the_file() {
     assert_eq!(selected_text("Louder", None), "Louder");
     assert_eq!(
-        selected_text("Louder", Some("Chorus, line 2")),
+        selected_text("Louder", Some(&"Chorus, line 2".to_owned().into())),
         "Louder\n\nSelected in the file: Chorus, line 2"
     );
 }

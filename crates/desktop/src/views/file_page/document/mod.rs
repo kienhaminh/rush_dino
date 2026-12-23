@@ -15,6 +15,8 @@ mod running;
 mod selection_bar;
 mod slash;
 
+pub(super) use page::{history_menu, version_label};
+
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,

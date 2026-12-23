@@ -65,7 +65,7 @@
       zoomBy(data, x, y);
     } else if (data.said === "link") {
       if (data.url) return say("link", { url: data.url });
-      const to = [...frames.values()].find((one) => one.path === data.file);
+      const to = [...frames.values()].find((one) => one.file === data.file);
       if (to) { choose([to.path]); show([to]); } else say("open", { path: data.file });
     }
   };
@@ -155,16 +155,17 @@
     const wanted = [];
     for (const f of frames.values()) {
       const seen = near.includes(f);
-      const still = far && !(element && element.path === f.path);
+      const undrawn = f.pictured === f.rev && !f.picture;
+      const still = far && !undrawn && !(element && element.path === f.path);
       f.runs = seen && !still;
-      if (seen && still && !f.note && f.pictured !== f.rev) wanted.push(f.path);
+      if (seen && still && !f.note && f.rev && f.pictured !== f.rev) wanted.push(f);
       for (const el of [f.el, f.next]) {
         if (el) el.style.display = f.runs || (seen && still && !f.picture) ? "" : "none";
       }
       if (f.picture) f.picture.style.display = seen && still ? "" : "none";
     }
-    const list = wanted.join("\n");
-    if (list && list !== asked) say("pictures", { paths: wanted });
+    const list = wanted.map((f) => `${f.path} ${f.rev}`).join("\n");
+    if (list && list !== asked) say("pictures", { paths: wanted.map((f) => f.path) });
     asked = list;
     load();
   };
@@ -655,9 +656,10 @@
         const moving = drag && drag.moving && drag.moving.includes(f);
         if (!moving) Object.assign(f, { x: next.x, y: next.y, w: next.w, h: next.h });
         f.name = next.name;
+        f.file = next.file;
         f.html = next.html;
         f.url = next.url;
-        if (f.rev !== next.rev) { f.rev = next.rev; f.stale = true; }
+        if (f.rev !== next.rev) { f.rev = next.rev; f.stale = next.rev > 0; }
         if (f.note !== next.note) {
           f.note = next.note;
           if (f.noted) f.noted.remove();
@@ -705,7 +707,8 @@
       if (!made) return;
       edited(frame, made);
       if (made.refused.length) say("refused", { fields: made.refused });
-      if (element && element.path === path) hold(frame, made.info);
+      // The field was left for another element, which stays picked.
+      if (element && element.path === path && element.info?.node === node) hold(frame, made.info);
     },
     use(on) {
       using = on;
@@ -719,9 +722,16 @@
       const boxes = await ask(frames.get(path), "boxes", { nodes });
       if (boxes) say("boxes", { path, boxes: nodes.map((node, i) => [node, boxes[i]]) });
     },
+    // Without an address the frame has no picture, and goes on running.
     picture({ path, rev, url }) {
       const f = frames.get(path);
       if (!f || f.rev !== rev) return;
+      if (!url) {
+        if (f.picture) f.picture.remove();
+        f.picture = null;
+        f.pictured = rev;
+        return cull();
+      }
       const img = new Image();
       img.src = url;
       img.decode().then(() => {
@@ -733,7 +743,7 @@
       }, () => {});
     },
     focus() { glass.focus({ preventScroll: true }); },
-    alive: () => "yes",
+    ping() { say("alive"); },
   };
   globalThis.board = board;
 

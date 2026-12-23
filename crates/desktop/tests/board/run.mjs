@@ -50,7 +50,7 @@ const open = async (frames = [
   await page.goto("http://board.test/");
   const sync = (more = {}) => page.evaluate((message) => board.sync(message), {
     frames: frames.map((f, i) => ({
-      path: f.path, name: f.path, x: f.x, y: f.y, w: f.w, h: f.h, html: f.html, note: f.note ?? null,
+      path: f.path, name: f.path, file: f.path, x: f.x, y: f.y, w: f.w, h: f.h, html: f.html, note: f.note ?? null,
       rev: f.rev ?? 1, url: `http://f${i}.test/${f.path}?r=${f.rev ?? 1}`,
     })), ...more,
   });

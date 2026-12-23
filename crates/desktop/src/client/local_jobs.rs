@@ -370,11 +370,11 @@ impl Job {
         let text = tokio::task::spawn_blocking(move || local_disk::read_for_bot(&dir, &path))
             .await
             .map_err(|e| e.to_string())??;
-        let at = LookAt {
-            width: ask.width.clamp(240, 1920),
-            height: ask.height.clamp(240, 1920),
-            top: ask.top,
-        };
+        let at = LookAt::window(
+            ask.width.clamp(240, 1920),
+            ask.height.clamp(240, 1920),
+            ask.top,
+        );
         let files = PageFiles::new(root.to_owned(), &self.path);
         let mut seen = web_page::look(files, file_name(&self.path).to_owned(), text, at).await?;
         tokio::task::spawn_blocking(move || {
@@ -493,9 +493,18 @@ async fn job_matches(
     job: &Job,
 ) -> Result<bool, ApiError> {
     let (api, space, root, job) = (api.clone(), space.to_owned(), root.to_owned(), job.clone());
-    tokio::task::spawn_blocking(move || job.matches(&api, &space, &root))
-        .await
-        .map_err(|e| ApiError::new(e.to_string(), None, None))
+    tokio::task::spawn_blocking(move || {
+        // A canvas keeps no list of its frames until someone moves one or a bot asks.
+        if job.kind == "read"
+            && local_spaces::is_canvas_child(&job.path)
+            && let Err(error) = local_disk::complete_index(&root, &job.path)
+        {
+            log::warn!("the canvas index could not be completed: {error}");
+        }
+        job.matches(&api, &space, &root)
+    })
+    .await
+    .map_err(|e| ApiError::new(e.to_string(), None, None))
 }
 
 impl ApiClient {

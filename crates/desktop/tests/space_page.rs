@@ -46,7 +46,7 @@ mod native {
             space.read(path),
         );
         let name = path.rsplit('/').next().unwrap().to_owned();
-        let at = LookAt { width, height, top };
+        let at = LookAt::window(width, height, top);
         let looking = runtime.spawn(web_page::look(files, name, text, at));
         while !looking.is_finished() {
             turn();

@@ -11,7 +11,8 @@ use crate::models::canvas::CanvasDetail;
 use crate::models::canvas::index::Place;
 use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
-    FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SpacePresence, SpaceTree,
+    FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SavedBy, SpacePresence,
+    SpaceTree,
 };
 
 #[derive(Deserialize)]
@@ -122,6 +123,22 @@ impl ApiClient {
         let path = crate::models::spaces::join_path(parent, name);
         self.disk(id, true, move |root| {
             local_disk::create_file(root, &path, kind).map(|entry| json!(entry))
+        })
+        .await
+    }
+
+    /// Makes a file that holds `content`. One that is there already stays as it is.
+    pub async fn space_create_text(
+        &self,
+        id: &str,
+        path: &str,
+        content: String,
+    ) -> Result<(), ApiError> {
+        let path = path.to_owned();
+        self.disk(id, true, move |root| {
+            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+                local_disk::create_bytes(root, &path, &content).map(drop)
+            })
         })
         .await
     }

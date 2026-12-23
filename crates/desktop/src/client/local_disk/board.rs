@@ -2,8 +2,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::{create_bytes, is_not_found_error, read, write};
+use super::{canvas, create_bytes, is_not_found_error, read, write};
 use crate::models::canvas::index::{self, CanvasIndex, Place};
+use crate::models::canvas::{FrameSize, MAX_FRAME_BYTES, parse_frame};
 
 /// How often a save starts over when someone else wrote the file meanwhile.
 const TRIES: usize = 4;
@@ -58,6 +59,49 @@ pub(in crate::client) fn place_frames(
     result
 }
 
+/// Writes into the index of the canvas `path` is the index of, if it is one, where the frames it
+/// leaves out are shown. A bot that reads it then knows every frame, and can move any.
+pub(in crate::client) fn complete_index(root: &Path, path: &str) -> Result<(), String> {
+    let Some(name) = path
+        .strip_suffix(index::FILE)
+        .and_then(|path| path.strip_suffix('/'))
+        .filter(|name| name.to_ascii_lowercase().ends_with(".canvas"))
+    else {
+        return Ok(());
+    };
+    let detail = canvas(root, name)?;
+    let known = canvas_index(root, name);
+    if known.problem.is_some() {
+        // Whoever reads it sees what is wrong with it.
+        return Ok(());
+    }
+    let mut changes = BTreeMap::new();
+    for page in &detail.pages {
+        let sizes = page
+            .frames
+            .iter()
+            .filter(|frame| frame.bytes <= MAX_FRAME_BYTES)
+            .filter_map(|frame| Some((frame, read(root, &frame.path).ok()?.file.content?)))
+            .map(|(frame, text)| (frame.path.clone(), parse_frame(&text, frame.kind).size))
+            .collect::<std::collections::HashMap<String, FrameSize>>();
+        for placed in index::layout_frames(name, &page.frames, &sizes, &known) {
+            let key = index::key(name, &placed.frame.path);
+            if !known.places.contains_key(key) {
+                let place = Place {
+                    x: placed.x,
+                    y: placed.y,
+                    size: None,
+                };
+                changes.insert(key.to_owned(), Some(place));
+            }
+        }
+    }
+    if changes.is_empty() {
+        return Ok(());
+    }
+    place_frames(root, name, &changes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +131,46 @@ mod tests {
         assert!(canvas_index(&root, "App.canvas").problem.is_some());
         assert!(place_frames(&root, "App.canvas", &changes("a.html", 9.0)).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{oops");
+    }
+
+    // Failure cases: a bot reads which frames there are and finds an empty file, or none; reading
+    // moves what the user put somewhere.
+    #[test]
+    fn an_index_read_by_a_bot_names_every_frame() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("App.canvas/Home")).unwrap();
+        std::fs::write(root.join("App.canvas/Home/a.html"), "<p>a").unwrap();
+        std::fs::write(root.join("App.canvas/Home/b.html"), "<p>b").unwrap();
+        let moved = BTreeMap::from([(
+            "Home/b.html".to_owned(),
+            Some(Place {
+                x: 7.0,
+                y: 8.0,
+                size: None,
+            }),
+        )]);
+        place_frames(&root, "App.canvas", &moved).unwrap();
+        complete_index(&root, "App.canvas/canvas.json").unwrap();
+        let places = canvas_index(&root, "App.canvas").places;
+        assert_eq!(places.len(), 2);
+        assert_eq!(
+            (places["Home/b.html"].x, places["Home/b.html"].y),
+            (7.0, 8.0)
+        );
+        assert!(
+            places["Home/a.html"].y > 900.0,
+            "below the one that was put"
+        );
+
+        let before = std::fs::read(root.join("App.canvas/canvas.json")).unwrap();
+        complete_index(&root, "App.canvas/canvas.json").unwrap();
+        assert_eq!(
+            std::fs::read(root.join("App.canvas/canvas.json")).unwrap(),
+            before
+        );
+        std::fs::write(root.join("canvas.json"), "{}").unwrap();
+        complete_index(&root, "canvas.json").unwrap();
+        assert_eq!(std::fs::read(root.join("canvas.json")).unwrap(), b"{}");
     }
 }

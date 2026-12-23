@@ -1,13 +1,15 @@
 //! The local canvas draft and its revision-checked Space writes.
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
 use super::super::buffer::{FileBuffer, SaveOutcome};
+use super::arrange::{History, Places, Step};
+use super::versions::FrameVersions;
 use super::{FilePage, Panel, spawn_api};
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
-    CanvasFrame, FrameContent, FrameImage, FrameKind, frame_key, parse_frame,
+    CanvasFrame, FrameContent, FrameImage, FrameKind, frame_key, layer_at, markup, parse_frame,
 };
-use crate::models::spaces::{NewFileKind, file_name};
+use crate::models::spaces::file_name;
 use crate::theme::{RushTheme, ghost_button};
 use crate::views::file_page::header::notice_line;
 use gpui::{AnyElement, Context, IntoElement as _};
@@ -21,10 +23,16 @@ pub(in super::super) struct CanvasEditorState {
     pub(super) epoch: u64,
     /// Keyed by the listing entry. Conditional writes use the token from the content read.
     pub(in super::super) versions: HashMap<String, String>,
-    pub(super) pending_selection: Option<(String, String)>,
+    /// The page and frames to pick once the canvas is read again.
+    pub(super) pending_selection: Option<(String, Vec<String>)>,
     pending: HashMap<String, Draft>,
-    history: History,
-    creating: bool,
+    pub(super) places: Places,
+    pub(super) history: History,
+    pub(super) versions_of_frame: FrameVersions,
+    /// Frames are being made or taken away.
+    pub(super) creating: bool,
+    /// A picture of a frame is being saved.
+    pub(super) exporting: bool,
     pub(super) error: Option<String>,
     #[cfg(feature = "visual-snapshot")]
     pub(in super::super) fixture: bool,
@@ -41,57 +49,19 @@ pub(super) struct Snapshot {
     pub(super) layer: Option<String>,
 }
 
-#[derive(Default)]
-struct History {
-    path: String,
-    before: VecDeque<Snapshot>,
-    after: Vec<Snapshot>,
-}
-
-impl History {
-    fn record(&mut self, path: &str, previous: Snapshot) {
-        if self.path != path {
-            *self = Self {
-                path: path.into(),
-                ..Self::default()
-            };
-        }
-        self.after.clear();
-        self.before.push_back(previous);
-        while self.before.len() > 32
-            || self.before.iter().map(|s| s.source.len()).sum::<usize>() > 8 * 1024 * 1024
-        {
-            self.before.pop_front();
-        }
-    }
-
-    fn step(&mut self, redo: bool, current: Snapshot) -> Option<Snapshot> {
-        if redo {
-            let next = self.after.pop()?;
-            self.before.push_back(current);
-            Some(next)
-        } else {
-            let prev = self.before.pop_back()?;
-            self.after.push(current);
-            Some(prev)
-        }
-    }
-}
-
 impl CanvasEditorState {
     pub(in super::super) fn dirty(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || !self.places.waiting.is_empty() || self.places.saving
     }
     pub(in super::super) fn is_saving(&self) -> bool {
-        self.pending.values().any(|p| p.buffer.saving)
+        self.pending.values().any(|p| p.buffer.saving) || self.places.saving
     }
     pub(in super::super) fn conflict(&self) -> bool {
         self.pending.values().any(|p| p.buffer.has_conflict())
     }
-    pub(super) fn invalidate_history(&mut self, path: &str) {
-        if self.history.path == path {
-            self.history = History::default();
-        }
+    /// The frame has edits that are not in its file yet.
+    pub(super) fn has_draft(&self, path: &str) -> bool {
+        self.pending.contains_key(path)
     }
     pub(super) fn reset_for_retarget(&mut self) {
         let panel = self.panel;
@@ -113,7 +83,7 @@ impl CanvasEditorState {
 }
 
 impl FilePage {
-    fn canvas_frame(&self, path: &str) -> Option<&CanvasFrame> {
+    pub(super) fn canvas_frame(&self, path: &str) -> Option<&CanvasFrame> {
         self.canvas
             .detail
             .as_ref()?
@@ -125,7 +95,7 @@ impl FilePage {
 
     pub(super) fn canvas_source(&self, path: &str) -> Result<&str, String> {
         let frame = self.canvas_frame(path).ok_or("Choose a frame first.")?;
-        if frame.kind != FrameKind::Svg {
+        if frame.kind != FrameKind::Svg && !self.live.runs() {
             return Err("This frame is edited through the team chat.".into());
         }
         match self.canvas.frames.get(&frame_key(frame)) {
@@ -150,65 +120,6 @@ impl FilePage {
             }
         }
         cx.notify();
-    }
-
-    pub(super) fn canvas_is_creating(&self) -> bool {
-        self.canvas_editor.creating
-    }
-
-    pub(super) fn create_canvas_frame(&mut self, cx: &mut Context<Self>) {
-        if self.detached_reason.is_some() || self.canvas_editor.creating {
-            return;
-        }
-        let Some(api) = self.api(cx) else { return };
-        let folder = self
-            .canvas
-            .page()
-            .map(|p| p.folder.clone())
-            .unwrap_or_default();
-        let parent = if folder.is_empty() {
-            self.path.clone()
-        } else {
-            format!("{}/{}", self.path, folder)
-        };
-        let names: std::collections::HashSet<_> = self
-            .canvas
-            .page()
-            .into_iter()
-            .flat_map(|p| &p.frames)
-            .map(|f| file_name(&f.path).to_lowercase())
-            .collect();
-        let name = (1..)
-            .map(|n| format!("Frame {n}.svg"))
-            .find(|name| !names.contains(&name.to_lowercase()))
-            .unwrap();
-        let path = format!("{parent}/{name}");
-        self.canvas_editor.creating = true;
-        let space = self.space_id.clone();
-        let path_epoch = self.path_epoch;
-        spawn_api(
-            &self.app_state,
-            cx,
-            async move {
-                api.space_new_file(&space, &parent, &name, NewFileKind::SvgFrame)
-                    .await
-            },
-            move |this, result, cx| {
-                if this.path_epoch != path_epoch {
-                    return;
-                }
-                this.canvas_editor.creating = false;
-                match result {
-                    Ok(_) => {
-                        this.canvas_editor.epoch += 1;
-                        this.canvas_editor.error = None;
-                        this.canvas_editor.pending_selection = Some((folder, path));
-                    }
-                    Err(err) => this.canvas_editor.error = Some(err.message),
-                }
-                this.load_canvas(cx);
-            },
-        );
     }
 
     pub(super) fn apply_canvas_property(
@@ -241,15 +152,14 @@ impl FilePage {
     }
 
     pub(super) fn add_canvas_shape(&mut self, kind: ShapeKind, cx: &mut Context<Self>) {
+        self.canvas_editor.history.part();
         let result = (|| {
             let path = self
                 .canvas
                 .selected_frame
                 .clone()
-                .ok_or("Choose an SVG frame first.")?;
-            let frame = self
-                .canvas_frame(&path)
-                .ok_or("Choose an SVG frame first.")?;
+                .ok_or("Choose a frame first.")?;
+            let frame = self.canvas_frame(&path).ok_or("Choose a frame first.")?;
             let parsed = self
                 .canvas
                 .parsed(frame)
@@ -257,17 +167,21 @@ impl FilePage {
             let offset = (parsed.layers.len() % 7) as f64 * 12.0;
             let x = (parsed.size.width * 0.25 + offset).min(parsed.size.width * 0.85);
             let y = (parsed.size.height * 0.25 + offset).min(parsed.size.height * 0.85);
-            let (source, id) = edit::add_shape(self.canvas_source(&path)?, kind, x, y)
-                .map_err(|e| e.to_string())?;
-            self.change_canvas(
-                &path,
-                Snapshot {
-                    source,
-                    layer: Some(id),
-                },
-                true,
-                cx,
-            )?;
+            let source = self.canvas_source(&path)?;
+            let (source, layer) = match frame.kind {
+                FrameKind::Svg => {
+                    let (source, id) =
+                        edit::add_shape(source, kind, x, y).map_err(|e| e.to_string())?;
+                    (source, Some(id))
+                }
+                FrameKind::Html => {
+                    let (source, node) = markup::add(source, kind, x.round(), y.round())?;
+                    let layers = parse_frame(&source, FrameKind::Html).layers;
+                    let layer = layer_at(&layers, &[node]).map(|layer| layer.id.clone());
+                    (source, layer)
+                }
+            };
+            self.change_canvas(&path, Snapshot { source, layer }, true, cx)?;
             self.show_canvas_properties(cx);
             Ok(())
         })();
@@ -339,9 +253,13 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let frame = self.canvas_frame(path).ok_or("Choose a frame first.")?;
-        let key = frame_key(frame);
+        let (key, kind) = (frame_key(frame), frame.kind);
         if !self.canvas_editor.versions.contains_key(&key) {
             return Err("Reload this frame before editing.".into());
+        }
+        let versions = &self.canvas_editor.versions_of_frame;
+        if versions.earlier_text(path).is_some() {
+            return Err("This is an earlier version. Restore it to change it.".into());
         }
         if next.source.len() as u64 > crate::models::canvas::MAX_FRAME_BYTES {
             return Err("This edit exceeds the 1 MiB editable frame size.".into());
@@ -351,13 +269,14 @@ impl FilePage {
             return Ok(());
         }
         if record {
-            let previous = Snapshot {
+            let step = Step::Text {
+                path: path.to_owned(),
                 source: prev.to_owned(),
                 layer: self.canvas.selected_layer.clone(),
             };
-            self.canvas_editor.history.record(path, previous);
+            self.canvas_editor.history.record(vec![step]);
         }
-        let parsed = parse_frame(&next.source, FrameKind::Svg);
+        let parsed = parse_frame(&next.source, kind);
         self.canvas.frames.insert(
             key.clone(),
             FrameContent::Ready {
@@ -368,7 +287,9 @@ impl FilePage {
         if let Some(FrameImage::Ready(old)) = self.canvas.images.remove(&key) {
             self.canvas.stale_images.insert(path.into(), old);
         }
-        self.canvas.selected_frame = Some(path.into());
+        if self.canvas.selected_frame.as_deref() != Some(path) {
+            self.canvas.select_frame(Some(path.into()));
+        }
         self.canvas.selected_layer = next.layer;
         self.canvas_editor.epoch += 1;
         self.canvas_editor.error = None;
@@ -385,33 +306,6 @@ impl FilePage {
         Ok(())
     }
 
-    pub(super) fn canvas_can_undo(&self, redo: bool) -> bool {
-        let history = &self.canvas_editor.history;
-        self.canvas.selected_frame.as_deref() == Some(&history.path)
-            && if redo {
-                !history.after.is_empty()
-            } else {
-                !history.before.is_empty()
-            }
-    }
-
-    pub(in super::super) fn canvas_undo(&mut self, redo: bool, cx: &mut Context<Self>) {
-        if !self.canvas_can_undo(redo) {
-            return;
-        }
-        let path = self.canvas_editor.history.path.clone();
-        let Ok(source) = self.canvas_source(&path).map(str::to_owned) else {
-            return;
-        };
-        let current = Snapshot {
-            source,
-            layer: self.canvas.selected_layer.clone(),
-        };
-        if let Some(next) = self.canvas_editor.history.step(redo, current) {
-            self.canvas_editor.error = self.change_canvas(&path, next, false, cx).err();
-        }
-    }
-
     pub(in super::super) fn save_canvas(&mut self, cx: &mut Context<Self>) {
         for path in self
             .canvas_editor
@@ -422,6 +316,7 @@ impl FilePage {
         {
             self.flush_canvas_frame(&path, cx);
         }
+        self.save_places(cx);
     }
 
     fn flush_canvas_frame(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -485,6 +380,7 @@ impl FilePage {
                                 }
                                 this.canvas_editor.epoch += 1;
                                 this.canvas_editor.pending.remove(&path);
+                                this.load_frame_versions(cx);
                                 this.leave_if_saved(cx);
                             }
                             SaveOutcome::RetrySave | SaveOutcome::ReloadPending => {
@@ -554,7 +450,12 @@ impl FilePage {
             });
         let message = failed
             .and_then(|(_, d)| d.buffer.save_error.as_ref().or(d.buffer.error.as_ref()))
-            .or(self.canvas_editor.error.as_ref())?;
+            .or(self.canvas_editor.error.as_ref());
+        let Some(message) = message else {
+            return self
+                .frame_version_notice(&rush, cx)
+                .or_else(|| self.board_notice(&rush, cx));
+        };
         let mut actions = Vec::new();
         if let Some((path, draft)) = failed {
             let (copy, reload, retry) = (path.clone(), path.clone(), path.clone());
@@ -635,18 +536,18 @@ impl FilePage {
                             content.len() as u64,
                         );
                         if let Some(frame) = this.canvas_frame(&path) {
-                            let key = frame_key(frame);
+                            let (key, kind) = (frame_key(frame), frame.kind);
                             this.canvas.frames.insert(
                                 key.clone(),
                                 FrameContent::Ready {
-                                    parsed: parse_frame(&content, FrameKind::Svg),
+                                    parsed: parse_frame(&content, kind),
                                     content,
                                 },
                             );
                             this.canvas.images.remove(&key);
                         }
                         this.canvas_editor.pending.remove(&path);
-                        this.canvas_editor.invalidate_history(&path);
+                        this.canvas_editor.history.forget(&path);
                         if this.canvas.selected_frame.as_deref() == Some(&path) {
                             this.canvas.selected_layer = None;
                         }
@@ -656,7 +557,7 @@ impl FilePage {
                     }
                     Err(err) if err.status_code == Some(404) => {
                         this.canvas_editor.pending.remove(&path);
-                        this.canvas_editor.invalidate_history(&path);
+                        this.canvas_editor.history.forget(&path);
                         this.canvas.select_frame(None);
                         this.canvas_editor.epoch += 1;
                         this.load_canvas(cx);
@@ -700,7 +601,9 @@ impl FilePage {
             return;
         };
         let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
-        let name = format!("{} (draft).svg", file_name(path).trim_end_matches(".svg"));
+        let file = file_name(path);
+        let (stem, kind) = file.rsplit_once('.').unwrap_or((file, "svg"));
+        let name = format!("{stem} (draft).{kind}");
         let target = path.to_owned();
         let path_epoch = self.path_epoch;
         let choice = cx.prompt_for_new_path(&dir, Some(&name));

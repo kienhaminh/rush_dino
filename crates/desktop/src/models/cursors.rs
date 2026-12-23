@@ -415,6 +415,16 @@ impl CursorBoard {
         self.remember();
     }
 
+    #[cfg(all(test, feature = "visual-snapshot"))]
+    pub fn changes_in(&self, path: &str) -> Vec<(ChangeVerb, Option<String>, Vec<String>)> {
+        self.changes
+            .iter()
+            .filter(|(at, ..)| at == path)
+            .flat_map(|(_, changes, _)| changes)
+            .map(|change| (change.verb, change.what.clone(), change.spots.clone()))
+            .collect()
+    }
+
     /// Keeps each bot's change for when it goes on to something else.
     fn remember(&mut self) {
         for cursor in &self.cursors {

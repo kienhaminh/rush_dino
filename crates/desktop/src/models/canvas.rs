@@ -836,6 +836,21 @@ pub fn find_layer<'a>(layers: &'a [Layer], id: &str) -> Option<&'a Layer> {
     None
 }
 
+/// The layer of an element, given as its place in the frame and those of what it is in, from
+/// the inside out: the first of them that is listed.
+pub fn layer_at<'a>(layers: &'a [Layer], chain: &[usize]) -> Option<&'a Layer> {
+    fn find(layers: &[Layer], node: usize) -> Option<&Layer> {
+        let at = layers.partition_point(|layer| layer.node <= node);
+        let layer = &layers[at.checked_sub(1)?];
+        if layer.node == node {
+            Some(layer)
+        } else {
+            find(&layer.children, node)
+        }
+    }
+    chain.iter().find_map(|&node| find(layers, node))
+}
+
 fn layer_with_element_id<'a>(layers: &'a [Layer], element_id: &str) -> Option<&'a Layer> {
     layers.iter().find_map(|layer| {
         if layer.element_id.as_deref() == Some(element_id) {
@@ -910,6 +925,8 @@ pub struct CanvasState {
     pub drawing: bool,
     pub selected_page: Option<String>,
     pub selected_frame: Option<String>,
+    /// Frames picked beside that one.
+    pub more_frames: Vec<String>,
     pub selected_layer: Option<String>,
     pub zoom: f64,
 }
@@ -1057,23 +1074,44 @@ impl CanvasState {
 
     pub fn select_page(&mut self, folder: Option<String>) {
         self.selected_page = folder;
-        self.selected_frame = None;
-        self.selected_layer = None;
+        self.select_frame(None);
     }
 
     pub fn select_frame(&mut self, path: Option<String>) {
         self.selected_frame = path;
         self.selected_layer = None;
+        self.more_frames.clear();
+    }
+
+    pub fn select_frames(&mut self, paths: Vec<String>) {
+        let mut paths = paths.into_iter();
+        self.select_frame(paths.next());
+        self.more_frames = paths.collect();
     }
 
     pub fn select_layer(&mut self, path: &str, layer: &str) {
-        self.selected_frame = Some(path.to_owned());
+        self.select_frame(Some(path.to_owned()));
         self.selected_layer = Some(layer.to_owned());
+    }
+
+    /// Every picked frame of the shown page.
+    pub fn picked_frames(&self) -> Vec<PlacedFrame> {
+        let mut placed = self.placed();
+        placed.retain(|placed| self.is_picked(&placed.frame.path));
+        placed
+    }
+
+    pub fn is_picked(&self, path: &str) -> bool {
+        self.selected_frame.as_deref() == Some(path)
+            || self.more_frames.iter().any(|more| more == path)
     }
 
     /// The selection the team chat attaches: the picked layer, else the picked frame, by name.
     pub fn selection_label(&self) -> Option<String> {
         let path = self.selected_frame.as_ref()?;
+        if !self.more_frames.is_empty() {
+            return Some(format!("{} frames", self.more_frames.len() + 1));
+        }
         let placed = self.placed().into_iter().find(|p| &p.frame.path == path)?;
         if let Some(layer) = self
             .selected_layer

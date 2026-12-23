@@ -14,6 +14,8 @@ pub enum Said {
     Ready,
     /// Every frame in view runs.
     Shown,
+    /// It answers, so no frame holds it up.
+    Alive,
     /// A frame starts to run, and has.
     Loading {
         path: String,
@@ -122,8 +124,9 @@ pub struct Order {
 }
 
 impl Edit {
-    /// The frame's text with these changes in it.
-    pub fn apply(&self, source: &str, kind: FrameKind) -> Result<String, String> {
+    /// The frame's text with these changes in it, and the new name of an element that changed
+    /// its place.
+    pub fn apply(&self, source: &str, kind: FrameKind) -> Result<(String, Option<usize>), String> {
         let mut text = source.to_owned();
         for change in &self.changes {
             if !change.style.is_empty() {
@@ -150,9 +153,10 @@ impl Edit {
             after,
         }) = self.order
         {
-            text = markup::reorder(&text, kind, node, beside, after)?;
+            let (text, node) = markup::reorder(&text, kind, node, beside, after)?;
+            return Ok((text, Some(node)));
         }
-        Ok(text)
+        Ok((text, None))
     }
 }
 
@@ -439,7 +443,7 @@ fn lengths(written: &str, most: usize) -> Option<String> {
     let parts: Vec<_> = parts
         .into_iter()
         .map(|part| match number(part) {
-            Some(n) if n == 0.0 => "0".to_owned(),
+            Some(0.0) => "0".to_owned(),
             Some(n) => format!("{n}px"),
             None => part.to_owned(),
         })
@@ -640,7 +644,7 @@ mod tests {
         let source = "<p>A</p><p style=\"top: 1px\">C</p>";
         assert_eq!(
             edit.apply(source, FrameKind::Html).unwrap(),
-            "<p>A<br>B</p><p style=\"color: red\">D</p>"
+            ("<p>A<br>B</p><p style=\"color: red\">D</p>".into(), None)
         );
         let moved = Edit {
             changes: Vec::new(),
@@ -653,7 +657,7 @@ mod tests {
         };
         assert_eq!(
             moved.apply(source, FrameKind::Html).unwrap(),
-            "<p style=\"top: 1px\">C</p><p>A</p>"
+            ("<p style=\"top: 1px\">C</p><p>A</p>".into(), Some(1))
         );
     }
 

@@ -34,6 +34,24 @@ A page runs offline: it can load the files beside it in the same folder and noth
 Pages run in the macOS app. On Windows and Linux a page opens as its source, with its history.
 </Note>
 
+## Canvases
+
+A canvas is a board of frames: screens, drawings, or variations of one idea side by side. Each frame is a web page or an SVG drawing, and it runs on the board, so buttons, scripts and animations work as they will in the end.
+
+- **Look around** with two fingers on the trackpad, and pinch to zoom. `⌘1` shows every frame, `⌘0` goes to full size.
+- **Move and size frames** by dragging them or their edges. They snap to each other. Hold `⌥` while you drag for a copy, and sweep over several frames to align them, space them evenly or move them together.
+- **Change what is in a frame** without its source. Click a frame, then an element in it: drag it, stretch it, or set its colors, spacing, layout and text beside the board. Double-click a text to write in it. Every change goes into the frame's own file.
+- **Try a frame** with the play button in the dock. The pointer then works in the frames, and `esc` brings you back to editing.
+- **Point and ask.** Pick an element, open the team chat and say what you want. The bots get the file and the lines it is in, and their cursors show where they work.
+- **Go back.** `⌘Z` undoes changes across frames, moved, copied and deleted ones too. The history button lists what the picked frame held after each save, with who saved it.
+- **Export** the picked frame as a PNG at twice its size.
+
+A canvas is a folder that ends in `.canvas`. Its frames are ordinary `.html` and `.svg` files, folders in it are the pages of the board, and `canvas.json` keeps where the frames lie.
+
+<Note>
+Frames run in the macOS app. On Windows and Linux they show as pictures, and simple shapes of SVG frames can be edited.
+</Note>
+
 ## Per-file team chat
 
 Every file in a Space has its own group chat. Click the chat button in the page header to show it beside the file. Say what you want done, and the bots whose role it touches take a part each, work on the file and report back in one message. [Groups](groups.md) describes how they split the work.

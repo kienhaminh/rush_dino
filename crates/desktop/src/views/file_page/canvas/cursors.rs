@@ -8,7 +8,9 @@ use gpui::{AnyElement, Context, Window};
 use super::super::cursors::Resting;
 use super::FilePage;
 use crate::models::canvas::cursors::{describe_change, frame_spot, target_name};
-use crate::models::canvas::{FrameContent, PlacedFrame, find_layer, key_path};
+use crate::models::canvas::{
+    FrameContent, FrameKind, LayerProps, PlacedFrame, find_layer, index, key_path,
+};
 use crate::models::cursors::{Change, ChangeVerb, find_area, parked_spot};
 use crate::theme::RushTheme;
 
@@ -28,6 +30,34 @@ impl FilePage {
             };
             self.cursors.note_changes(&path, vec![drawn], now);
         }
+    }
+
+    /// The canvas was read again: `before` is where its frames were. Those someone else moved are
+    /// where the bot that wrote the index works.
+    pub(super) fn note_moved_frames(&mut self, before: &[PlacedFrame]) {
+        let Some(detail) = &self.canvas.detail else {
+            return;
+        };
+        let index = format!("{}/{}", self.path, index::FILE);
+        let mut moved = Vec::new();
+        for frame in before {
+            let path = &frame.frame.path;
+            let Some(place) = detail.index.places.get(index::key(&self.path, path)) else {
+                continue;
+            };
+            let size = place.size.unwrap_or(frame.size);
+            if (place.x, place.y) != (frame.x, frame.y)
+                || frame.frame.kind == FrameKind::Html && size != frame.size
+            {
+                moved.push(Change {
+                    verb: ChangeVerb::Moving,
+                    what: Some(frame.frame.name.clone()),
+                    about: frame.frame.name.clone(),
+                    spots: vec![path.clone()],
+                });
+            }
+        }
+        self.cursors.note_changes(&index, moved, Instant::now());
     }
 
     /// The frame at `key` was read again after a change: find where it changed.
@@ -74,9 +104,15 @@ impl FilePage {
         let mut resting = Vec::new();
         for cursor in self.shown_cursors(cx) {
             let worked_on = cursor.at.as_ref().and_then(|step| step.path.as_deref());
+            // Who moves frames works on the index, and is at the frame they moved.
+            let moved = self
+                .cursors
+                .change_for(&cursor)
+                .and_then(|c| c.spots.first());
             let frame = placed
                 .iter()
                 .find(|p| Some(p.frame.path.as_str()) == worked_on)
+                .or_else(|| placed.iter().find(|p| Some(&p.frame.path) == moved))
                 .or_else(|| {
                     // A bot that touched no frame yet is at the one it said it works on.
                     let area = cursor.area.as_deref()?;
@@ -84,10 +120,21 @@ impl FilePage {
                     placed.get(ix)
                 });
             let change = self.cursors.change_for(&cursor);
-            let layer = frame.and_then(|f| {
+            let mut layer = frame.and_then(|f| {
                 let id = change?.spots.first()?;
                 find_layer(&self.canvas.parsed(&f.frame)?.layers, id).cloned()
             });
+            // A running frame knows where its elements lie, whatever its markup says of it.
+            if let (Some(f), Some(layer)) = (frame, &mut layer)
+                && let Some([x, y, w, h]) = self.live.bounds_of(&f.frame.path, layer.node)
+            {
+                layer.props = LayerProps {
+                    x: Some(x),
+                    y: Some(y),
+                    width: Some(w),
+                    height: Some(h),
+                };
+            }
             let spot = match frame {
                 Some(f) => {
                     let slot = on_frame.entry(f.frame.path.clone()).or_default();
@@ -105,7 +152,7 @@ impl FilePage {
                 }
                 None => {
                     parked += 1;
-                    parked_spot((margin, PARKED_TOP), parked - 1)
+                    parked_spot((super::MARGIN, PARKED_TOP), parked - 1)
                 }
             };
             let label = self.cursor_label(
@@ -115,7 +162,9 @@ impl FilePage {
                 now,
                 cx,
             );
-            let on = (board.clone(), (0.0, 0.0));
+            // The board under it moved, or shows something else.
+            let ground = frame.map_or((0.0, 0.0), |_| (margin, top));
+            let on = (board.clone(), ground);
             let carried = self
                 .cursors
                 .shown
