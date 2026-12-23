@@ -154,7 +154,14 @@ mod native {
         }
     }
 
+    fn seen(window: &NSWindow) -> bool {
+        window
+            .occlusionState()
+            .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+    }
+
     struct Run {
+        dim: f64,
         page: Entity<FilePage>,
         space: Arc<MySpace>,
         window: Retained<NSWindow>,
@@ -275,9 +282,18 @@ mod native {
             let began = Instant::now();
             loop {
                 if let Some(show) = self.others().into_iter().next() {
-                    show.setAlphaValue(0.02);
                     show.setIgnoresMouseEvents(true);
-                    pause(cx, 1200).await;
+                    // Above the user's windows, or macOS takes it for one nobody sees, and WebKit
+                    // stops drawing. All but clear if that is enough, else in full.
+                    show.setLevel(3);
+                    show.setAlphaValue(0.02);
+                    pause(cx, 900).await;
+                    let clear = seen(&show);
+                    println!("INFO  all but clear, the show counts as seen: {clear}");
+                    self.dim = if clear { 0.02 } else { 1. };
+                    show.setAlphaValue(self.dim);
+                    pause(cx, 900).await;
+                    println!("INFO  now it counts as seen: {}", seen(&show));
                     return Some(show);
                 }
                 if began.elapsed() > Duration::from_secs(4) {
@@ -289,13 +305,14 @@ mod native {
         }
         async fn shot_of(&mut self, show: &NSWindow, name: &str, cx: &mut AsyncApp) {
             show.setAlphaValue(1.);
-            pause(cx, 120).await;
+            pause(cx, 250).await;
+            println!("INFO  {name}: the show counts as seen: {}", seen(show));
             self.shots += 1;
             shot(
                 show,
                 &self.out.join(format!("{:02}-{name}.png", self.shots)),
             );
-            show.setAlphaValue(0.02);
+            show.setAlphaValue(self.dim);
         }
         async fn is_on(&mut self, what: &str, slide: &'static str, cx: &mut AsyncApp) {
             self.until(
@@ -474,6 +491,19 @@ mod native {
             self.is_on("a click on the slide turns to the next", NAMES[2], cx)
                 .await;
 
+            // Covered by another window it is not drawn, and catches up once it is seen again.
+            show.setAlphaValue(0.);
+            show.setLevel(-1);
+            pause(cx, 1500).await;
+            println!("INFO  covered, the show counts as seen: {}", seen(&show));
+            key(&show, "\u{f702}", 123, false);
+            self.is_on("a key turns it while it is covered", NAMES[1], cx)
+                .await;
+            show.setLevel(3);
+            self.shot_of(&show, "show-uncovered", cx).await;
+            pause(cx, 1000).await;
+            self.shot_of(&show, "show-uncovered-later", cx).await;
+
             // A slide that hangs is left out, and the show goes on.
             key(&show, "\u{f72b}", 119, false);
             self.is_on("the end key goes to the last", NAMES[4], cx)
@@ -519,11 +549,13 @@ mod native {
             cx.update(|cx| {
                 let state = cx.global::<Held>().0.clone();
                 state.update(cx, |state, cx| {
-                    state.set_appearance(theme::AppearancePreference::Dark, None, cx);
+                    state.set_appearance(theme::AppearancePreference::Light, None, cx);
                 });
             });
             pause(cx, 900).await;
-            self.shot("dark");
+            self.click((110., 205.), 1, cx).await;
+            pause(cx, 900).await;
+            self.shot("light");
         }
     }
 
@@ -582,8 +614,8 @@ body { margin: 0; width: 1920px; height: 1080px; padding: 120px 140px; backgroun
         let out = PathBuf::from(std::env::args().nth(1).expect("a folder for the pictures"));
         std::fs::create_dir_all(&out).unwrap();
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(120));
-            println!("FAIL  still running after 120 s");
+            std::thread::sleep(Duration::from_secs(170));
+            println!("FAIL  still running after 170 s");
             std::process::exit(2);
         });
         let space = Arc::new(MySpace::link());
@@ -655,6 +687,7 @@ body { margin: 0; width: 1920px; height: 1080px; padding: 120px 140px; backgroun
                 window.orderFrontRegardless();
                 act_as_key(&window);
                 let mut run = Run {
+                    dim: 1.,
                     page,
                     space,
                     window,
