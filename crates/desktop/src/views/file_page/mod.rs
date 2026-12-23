@@ -39,6 +39,16 @@ use crate::views::groups::feed::GroupFeed;
 /// How often an open file rereads what the server and the disk hold of it.
 const POLL: Duration = Duration::from_secs(2);
 
+/// Whatever a view of the platform does with its keys, these stay the app's.
+#[cfg(target_os = "macos")]
+fn keep_app_keys(view: &gpui::NativeView) {
+    use crate::app_menu::{CloseWindow, Hide, Minimize, Quit};
+    view.reserve_action::<CloseWindow>();
+    view.reserve_action::<Quit>();
+    view.reserve_action::<Hide>();
+    view.reserve_action::<Minimize>();
+}
+
 /// Fixture seam for `capture_ui`: fills a page opened without a server.
 #[cfg(feature = "visual-snapshot")]
 pub mod snapshot {

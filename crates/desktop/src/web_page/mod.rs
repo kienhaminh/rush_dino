@@ -14,7 +14,7 @@ use crate::client::PageFiles;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub use mac::{WebPage, with_rules};
+pub use mac::{WebPage, appearance, with_rules};
 
 /// Whether this computer can run pages.
 pub const RUNS: bool = cfg!(target_os = "macos");

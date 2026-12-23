@@ -16,6 +16,7 @@ Click a file to open it in the same window. The file takes the whole window: the
 - **Documents, canvases, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Web pages** (`.html`) open running. See [Pages](#pages).
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
+- **Word, Excel, PowerPoint, Pages, Numbers and Keynote files** show as they look, with their slides and sheets. This is for reading: the menu in the page header opens the file in its own app to change it. On Windows and Linux they open in their own app from there.
 
 If you leave a page with edits that aren't saved yet, RushDino asks what to do with them first.
 

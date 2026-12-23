@@ -1,8 +1,10 @@
 //! Viewers for the files RushDino shows but doesn't edit: pictures, sounds, video files and
-//! PDFs. Each fills the page as a stage, with one floating row of tools over it.
+//! PDFs, each filling the page as a stage with one floating row of tools over it, and Office
+//! files, which macOS shows.
 
 mod footage;
 mod framing;
+mod office;
 mod pages;
 mod picture;
 mod sound;
@@ -40,6 +42,7 @@ enum Shown {
     Sound(sound::SoundView),
     Footage(footage::FootageView),
     Pages(pages::PagesView),
+    Office(office::OfficeView),
 }
 
 /// What a background read brings back.
@@ -48,6 +51,7 @@ enum Read {
     Sound(media::sound::Sound),
     Footage(footage::Reel),
     Pages(media::pdf::Document),
+    Office(office::Office),
 }
 
 #[derive(Default)]
@@ -83,6 +87,7 @@ impl ViewerState {
             Shown::Sound(view) => view.facts(),
             Shown::Footage(view) => view.facts(),
             Shown::Pages(view) => view.facts(),
+            Shown::Office(view) => view.facts(),
         }
     }
 
@@ -102,7 +107,7 @@ impl ViewerState {
     /// Puts what is shown aside, for something newer.
     fn retire(&mut self) {
         match std::mem::take(&mut self.shown) {
-            Shown::Nothing => {}
+            Shown::Nothing | Shown::Office(_) => {}
             Shown::Picture(view) => self.spent.extend(view.images()),
             Shown::Sound(view) => self.spent.extend(view.images()),
             Shown::Footage(view) => self.spent.extend(view.images()),
@@ -136,6 +141,7 @@ fn read_newer(
         FileKind::Audio => media::sound::read(&file).map(Read::Sound),
         FileKind::Footage => footage::read(&file, now.bytes).map(Read::Footage),
         FileKind::Pdf => media::pdf::read(&file).map(Read::Pages),
+        FileKind::Office => office::read(&file, now.bytes).map(Read::Office),
         _ => Err("RushDino can't show this file.".into()),
     };
     Some((Some(now), read))
@@ -203,6 +209,14 @@ impl FilePage {
             }
             Ok(read) => {
                 self.viewer.error = None;
+                let read = match (&mut self.viewer.shown, read) {
+                    // Quick Look goes on with the newer file, where the user is in it.
+                    (Shown::Office(view), Read::Office(office)) => {
+                        view.changed(office);
+                        return cx.notify();
+                    }
+                    (_, read) => read,
+                };
                 let framing = match &self.viewer.shown {
                     Shown::Picture(view) => view.framing,
                     _ => Default::default(),
@@ -215,6 +229,7 @@ impl FilePage {
                     Read::Sound(sound) => Shown::Sound(sound::SoundView::new(sound)),
                     Read::Footage(reel) => Shown::Footage(footage::FootageView::new(reel)),
                     Read::Pages(document) => Shown::Pages(pages::PagesView::new(document)),
+                    Read::Office(office) => Shown::Office(office::OfficeView::new(office)),
                 };
                 self.viewer.free(cx);
                 if matches!(self.viewer.shown, Shown::Footage(_)) {
@@ -258,6 +273,7 @@ impl FilePage {
             Shown::Sound(view) => self.render_sound(view, (width, height), rush, cx),
             Shown::Footage(view) => self.render_footage(view, (width, height), rush, cx),
             Shown::Pages(_) => self.render_pages((width, height), rush, window, cx),
+            Shown::Office(_) => self.render_office(rush, window, cx),
         };
         div()
             .relative()
@@ -301,7 +317,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) {
         let taken = match (&self.viewer.shown, keys.modifiers.platform) {
-            (Shown::Nothing, _) => false,
+            (Shown::Nothing | Shown::Office(_), _) => false,
             (Shown::Picture(_) | Shown::Pages(_), true) => match keys.key.as_str() {
                 "=" | "+" => self.zoom_view(Zoom::In, cx),
                 "-" => self.zoom_view(Zoom::Out, cx),

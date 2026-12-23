@@ -72,6 +72,18 @@ pub fn with_rules(
     imp::with_rules(PAGE_RULES, mtm, callback);
 }
 
+/// The look a view of the platform takes from the app's theme.
+pub fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
+    let name = unsafe {
+        if dark {
+            objc2_app_kit::NSAppearanceNameDarkAqua
+        } else {
+            objc2_app_kit::NSAppearanceNameAqua
+        }
+    };
+    NSAppearance::appearanceNamed(name)
+}
+
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
 /// Text the app gives a web view to run, at a host of its own.
@@ -540,15 +552,7 @@ impl WebPage {
         if self.dark.replace(Some(dark)) == Some(dark) {
             return;
         }
-        let name = unsafe {
-            if dark {
-                objc2_app_kit::NSAppearanceNameDarkAqua
-            } else {
-                objc2_app_kit::NSAppearanceNameAqua
-            }
-        };
-        self.view
-            .setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+        self.view.setAppearance(appearance(dark).as_deref());
     }
 
     /// Stops what the page plays while nobody sees it, or lets it go on.

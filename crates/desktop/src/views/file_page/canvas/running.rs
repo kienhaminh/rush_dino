@@ -6,8 +6,8 @@ use gpui::{Context, Focusable as _, Hsla, NativeView, Window};
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKContentRuleList;
 
+use super::super::keep_app_keys;
 use super::FilePage;
-use crate::app_menu::{CloseWindow, Hide, Minimize, Quit};
 use crate::client::PageFiles;
 use crate::theme::ActiveRushTheme as _;
 use crate::web_page::{self, PageEvent, WebPage};
@@ -103,11 +103,7 @@ impl FilePage {
         // A design looks the same to everyone, whatever the app's theme.
         page.set_dark(false);
         let view = page.attach(window, cx).map_err(|e| e.to_string())?;
-        // Whatever a frame does with its keys, these stay the app's.
-        view.reserve_action::<CloseWindow>();
-        view.reserve_action::<Quit>();
-        view.reserve_action::<Hide>();
-        view.reserve_action::<Minimize>();
+        keep_app_keys(&view);
         let ground = cx.rush_theme().sunken;
         view.set_background(ground, cx);
         cx.spawn(async move |this, cx| {

@@ -134,6 +134,8 @@ objc2 = "0.6.3"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSURLResponse", "NSObject", "NSValue", "NSRunLoop", "NSDate"] }
 block2 = "0.6.2"
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKUIDelegate", "WKSecurityOrigin", "WKContentWorld", "WKUserScript", "WKURLSchemeHandler", "WKURLSchemeTask"] }
+# Quick Look shows Word, Excel, PowerPoint and iWork files in the file page.
+objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "QLPreviewItem", "QLPreviewView"] }
 # The main queue: a page's web view answers there while its files are read elsewhere.
 dispatch2 = "0.3.1"
 
