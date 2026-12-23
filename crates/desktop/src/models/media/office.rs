@@ -733,6 +733,146 @@ mod tests {
         assert!(!with_notes_named(&file, &mended).unwrap());
     }
 
+    // Failure case: a new macOS writes its pages another way, and nothing here is mended.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_writes_the_pages_this_mends() {
+        const TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+        const LINKS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+        const KINDS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        const VND: &str = "application/vnd.openxmlformats-officedocument";
+        let dir = tempfile::tempdir().unwrap();
+        let types = |parts: &[(&str, &str)]| {
+            let parts: String = parts
+                .iter()
+                .map(|(name, kind)| {
+                    format!("<Override PartName=\"/{name}\" ContentType=\"{VND}.{kind}+xml\"/>")
+                })
+                .collect();
+            format!(
+                "<Types xmlns=\"{TYPES}\"><Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+                 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+                 {parts}</Types>"
+            )
+        };
+        let links = |to: &[(&str, &str)]| {
+            let to: String = to
+                .iter()
+                .enumerate()
+                .map(|(at, (kind, file))| {
+                    format!(
+                        "<Relationship Id=\"r{at}\" Type=\"{KINDS}/{kind}\" Target=\"{file}\"/>"
+                    )
+                })
+                .collect();
+            format!("<Relationships xmlns=\"{LINKS}\">{to}</Relationships>")
+        };
+
+        let letter = dir.path().join("Thư (1) #2.docx");
+        let line = |look: &str, text: &str| {
+            format!("<w:p><w:pPr>{look}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>")
+        };
+        let item = "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>";
+        let document = format!(
+            "<w:document {W}><w:body>{}{}{}<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid>\
+             <w:tr><w:tc><w:tcPr><w:tcW w:w=\"2000\" w:type=\"dxa\"/></w:tcPr>{}</w:tc></w:tr></w:tbl></w:body></w:document>",
+            line("", "Kính gửi"),
+            line(item, "Việc một"),
+            line(item, "Việc hai"),
+            line("", "Ô"),
+        );
+        let bytes = zipped(
+            &letter,
+            &[
+                (
+                    "[Content_Types].xml",
+                    &types(&[
+                        ("word/document.xml", "wordprocessingml.document.main"),
+                        ("word/styles.xml", "wordprocessingml.styles"),
+                        ("word/numbering.xml", "wordprocessingml.numbering"),
+                    ]),
+                ),
+                (
+                    "_rels/.rels",
+                    &links(&[("officeDocument", "word/document.xml")]),
+                ),
+                (
+                    "word/_rels/document.xml.rels",
+                    &links(&[("styles", "styles.xml"), ("numbering", "numbering.xml")]),
+                ),
+                ("word/document.xml", &document),
+                ("word/styles.xml", &format!("<w:styles {W}/>")),
+                (
+                    "word/numbering.xml",
+                    &format!(
+                        "<w:numbering {W}><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\">\
+                         <w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/></w:lvl></w:abstractNum>\
+                         <w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"
+                    ),
+                ),
+            ],
+        );
+        let shown = read(&letter, bytes).unwrap();
+        let text = &shown.parts[0].text;
+        assert_eq!(shown.note.items.len(), 2);
+        assert_eq!(text.matches("<div class=").count(), 1 + 2, "{text}");
+        assert_eq!(text.matches("<table").count(), shown.note.tables.len());
+        assert!(text.contains("<td><div style=\"max-width:"), "{text}");
+
+        let book = dir.path().join("Chi phí.xlsx");
+        const SHEETS: &str = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
+        let sheet = |text: &str| {
+            format!(
+                "<worksheet {SHEETS}><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>{text}</t></is></c></row></sheetData></worksheet>"
+            )
+        };
+        let bytes = zipped(
+            &book,
+            &[
+                (
+                    "[Content_Types].xml",
+                    &types(&[
+                        ("xl/workbook.xml", "spreadsheetml.sheet.main"),
+                        ("xl/worksheets/sheet1.xml", "spreadsheetml.worksheet"),
+                        ("xl/worksheets/sheet2.xml", "spreadsheetml.worksheet"),
+                    ]),
+                ),
+                (
+                    "_rels/.rels",
+                    &links(&[("officeDocument", "xl/workbook.xml")]),
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    &links(&[
+                        ("worksheet", "worksheets/sheet1.xml"),
+                        ("worksheet", "worksheets/sheet2.xml"),
+                    ]),
+                ),
+                (
+                    "xl/workbook.xml",
+                    &format!(
+                        "<workbook {SHEETS} xmlns:r=\"{KINDS}\"><sheets><sheet name=\"Một\" sheetId=\"1\" r:id=\"r0\"/>\
+                         <sheet name=\"Hai &amp; ba\" sheetId=\"2\" r:id=\"r1\"/></sheets></workbook>"
+                    ),
+                ),
+                ("xl/worksheets/sheet1.xml", &sheet("đầu")),
+                ("xl/worksheets/sheet2.xml", &sheet("sau")),
+            ],
+        );
+        let shown = read(&book, bytes).unwrap();
+        let names: Vec<_> = shown.parts.iter().map(|part| part.name.as_str()).collect();
+        assert_eq!(names, ["Một", "Hai & ba"]);
+        for (part, text) in shown.parts.iter().zip(["đầu", "sau"]) {
+            assert!(part.text.contains(text), "{}", part.text);
+            assert!(!part.text.contains("<link"), "{}", part.text);
+        }
+
+        let note = dir.path().join("Ghi chú.rtf");
+        std::fs::write(&note, "{\\rtf1 Xin ch\\u224 ?o}").unwrap();
+        let shown = read(&note, 22).unwrap();
+        assert!(shown.parts[0].text.contains("Xin chào"));
+    }
+
     // Failure case: a presentation is read while it is half copied, and is said to be broken.
     #[test]
     fn a_file_still_being_written_waits() {
