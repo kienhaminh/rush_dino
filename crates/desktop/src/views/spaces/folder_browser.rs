@@ -29,21 +29,19 @@ impl SpacesView {
 
     /// The trail to the open folder, which is the page's title.
     pub(super) fn location(&self, folder: &str, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
-        let title = crate::theme::toolbar_title(div())
-            .min_w_0()
-            .px(px(TRAIL_PAD_X))
-            .truncate()
-            .text_color(rush.text)
-            .child(if folder.is_empty() {
-                MY_SPACE.to_owned()
-            } else {
-                file_name(folder).to_owned()
-            })
-            .into_any_element();
-        let entity = cx.entity().downgrade();
         if folder.is_empty() {
+            let title = crate::theme::toolbar_title(div())
+                .min_w_0()
+                .px(px(TRAIL_PAD_X))
+                .truncate()
+                .text_color(rush.text)
+                .child(MY_SPACE);
             return h_flex().flex_1().min_w_0().child(title).into_any_element();
         }
+        let title = open_step(file_name(folder).to_owned(), &rush)
+            .px(px(TRAIL_PAD_X))
+            .into_any_element();
+        let entity = cx.entity().downgrade();
         trail(
             parent_path(folder),
             title,

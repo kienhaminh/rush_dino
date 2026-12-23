@@ -6,7 +6,7 @@ mod load;
 mod panel;
 mod trail;
 
-pub(crate) use trail::{TRAIL_PAD_X, trail};
+pub(crate) use trail::{TRAIL_PAD_X, open_step, trail};
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,

@@ -10,7 +10,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::{MY_SPACE, ROOT};
 use crate::models::spaces::{file_name, parent_path};
-use crate::theme::{RushTheme, action_icon, ghost_button};
+use crate::theme::{RushTheme, action_icon, ghost_button, section_heading};
 
 /// Side padding of a trail link, so its hover fill has room. The page's header gives it back
 /// to keep the trail's first letter on the page title's line.
@@ -30,6 +30,16 @@ pub(super) fn folders_to(path: &str) -> Vec<(String, String)> {
     }
     route.reverse();
     route
+}
+
+/// The last step of a trail, what is open: as large as the steps before it, and told from them
+/// by its weight and colour.
+pub(crate) fn open_step(name: String, rush: &RushTheme) -> gpui::Div {
+    section_heading(div())
+        .min_w_0()
+        .truncate()
+        .text_color(rush.text)
+        .child(name)
 }
 
 /// The trail to `title`, which sits in `folder`: My Space and the folders on the way lead

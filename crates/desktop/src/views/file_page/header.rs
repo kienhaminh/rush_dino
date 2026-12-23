@@ -17,10 +17,10 @@ use super::{FileKind, FilePage, Leave};
 use crate::models::spaces::{ago, file_name, parent_path};
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::theme::TypeScale as _;
-use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding, toolbar_title};
+use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
-use crate::views::spaces::{TRAIL_PAD_X, trail};
+use crate::views::spaces::{TRAIL_PAD_X, open_step, trail};
 
 /// Bots shown at work in the file before the rest go uncounted.
 const FACES: usize = 4;
@@ -82,13 +82,7 @@ impl FilePage {
                     .flex_shrink_0()
                     .text_color(rush.icon),
             )
-            .child(
-                toolbar_title(div())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rush.text)
-                    .child(file_name(&self.path).to_owned()),
-            )
+            .child(open_step(file_name(&self.path).to_owned(), &rush))
             .into_any_element();
         let page = cx.entity().downgrade();
         let place = trail(
