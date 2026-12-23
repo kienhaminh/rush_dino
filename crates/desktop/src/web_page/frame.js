@@ -514,6 +514,7 @@
       stopWriting(keep);
       return true;
     },
+    here: () => true,
     parent({ node }) {
       const el = byNode(node);
       const up = el && el.parentElement && el.parentElement.closest(`[${NODE}]`);

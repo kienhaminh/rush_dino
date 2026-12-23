@@ -45,7 +45,8 @@ const SLIDE = (name) => `<!doctype html><style>body{margin:0;font:40px sans-seri
 <a data-rd="5" href="Two.html" style="position:absolute;left:700px;top:890px;width:100px;height:60px">Two</a></body>`;
 const SLIDES = ["One", "Two"].map((name) => ({ path: `${name}.html`, x: 0, y: 0, w: 1920, h: 1080, html: true, body: SLIDE(name) }));
 
-const browser = await chromium.launch();
+// Each frame in a process of its own, as WebKit may do too.
+const browser = await chromium.launch({ args: ["--site-per-process"] });
 const open = async (frames = [
   { path: "Home.html", x: 0, y: 0, w: 500, h: 400, html: true, body: HOME },
   { path: "Second.html", x: 620, y: 0, w: 500, h: 400, html: true, body: HOME.replace("Hello", "Second") },
@@ -514,7 +515,7 @@ const tests = {
     assert.deepEqual((await boxes()).sort(), [["One", true], ["Two", false]]);
     b.hold(null);
     await b.heard("loaded", (one) => one.path === "Two.html");
-    await b.page.waitForTimeout(80);
+    await b.page.waitForFunction(() => document.querySelectorAll(".frame").length === 1);
     assert.deepEqual(await boxes(), [["Two", false]]);
     await b.page.setViewportSize({ width: 900, height: 900 });
     await b.heard("view", (v) => Math.abs(v.z - (900 - 64) / 1920) < 0.001);
@@ -556,7 +557,7 @@ const tests = {
     const b = await open(SLIDES, true, {}, "show");
     const { x, y, z } = await b.view();
     assert.deepEqual([x, z], [0, 1200 / 1920]);
-    assert.ok(Math.abs(y - (900 - 675) / 2) < 0.01);
+    assert.equal(y, Math.round((900 - 675) / 2));
     const said = async (name) => assert.equal((await b.heard("command")).name, name);
     for (const [key, name] of [["ArrowRight", "next"], ["Space", "next"], ["Shift+Space", "previous"], ["PageUp", "previous"], ["End", "last"], ["Escape", "end"]]) {
       await b.page.keyboard.press(key);
@@ -582,6 +583,27 @@ const tests = {
     await b.click("One.html", 720, 910);
     assert.equal((await b.heard("open")).path, "Two.html");
     assert.equal(b.said.some((one) => one.said === "command" || one.said === "view"), false);
+    await b.close();
+  },
+  async "a slide of the show that hangs is not called alive, though the board is"() {
+    const b = await open(SLIDES, true, {}, "show");
+    const ping = () => b.page.evaluate(() => { board.ping(); });
+    await ping();
+    await b.heard("alive");
+    await b.inside("One.html").evaluate(() => {
+      setTimeout(() => { for (const end = Date.now() + 1500; Date.now() < end;); });
+    });
+    await b.page.waitForTimeout(100);
+    await ping();
+    await b.page.waitForTimeout(400);
+    assert.deepEqual(b.said.map((one) => one.said), []);
+    b.show("Two.html");
+    await b.sync();
+    await b.heard("loaded");
+    await b.page.waitForTimeout(150);
+    b.said.length = 0;
+    await ping();
+    await b.heard("alive");
     await b.close();
   },
   async "a slide lies on whole pixels, so nothing shows along its edges"() {

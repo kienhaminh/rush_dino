@@ -892,7 +892,12 @@
       img.src = url;
     },
     focus() { glass.focus({ preventScroll: true }); },
-    ping() { say("alive"); },
+    // In the show the slide has to answer too: WebKit may run it in a process of its own.
+    async ping() {
+      const [slide] = presenting ? frames.values() : [];
+      if (slide && !slide.note && loading !== slide && !(await ask(slide, "here"))) return;
+      say("alive");
+    },
   };
   globalThis.board = board;
 
