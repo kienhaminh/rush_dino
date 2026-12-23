@@ -6,14 +6,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, MainThreadBound};
+use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use futures::channel::oneshot;
 use gpui::{App, NativeView, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{
     AllocAnyThread as _, DefinedClass, MainThreadMarker, MainThreadOnly, Message as _,
-    define_class, msg_send,
+    define_class, msg_send, sel,
 };
 use objc2_app_kit::{NSAppearance, NSAppearanceCustomization as _, NSImage};
 use objc2_foundation::{
@@ -54,6 +54,8 @@ const OFFICE: &str = include_str!("office.js");
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 /// And this long for what the page asked the app for.
 const LOOK_ANSWERS: Duration = Duration::from_secs(6);
+/// A page that is closed has this long to say that it can hear it.
+const CLOSING_LIMIT: Duration = Duration::from_secs(2);
 
 /// What a page may do, said to the page itself: its own scripts and files, no more.
 const POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; \
@@ -883,7 +885,37 @@ impl Drop for WebPage {
             controller.removeAllUserScripts();
         }
         self.bridge.ivars().open.borrow_mut().clear();
+        close(self.view.clone());
     }
+}
+
+thread_local! {
+    /// Views of closed pages that have not answered yet.
+    static CLOSING: RefCell<HashMap<uuid::Uuid, Retained<WKWebView>>> = RefCell::default();
+}
+
+/// Lets go of a page's view. A page one of whose scripts never ends does not hear that it was
+/// closed, and would keep a processor busy for as long as the app runs, so its process is ended.
+fn close(view: Retained<WKWebView>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let id = uuid::Uuid::new_v4();
+    let take = move || CLOSING.with_borrow_mut(|closing| closing.remove(&id));
+    call(&view, "return ''", mtm, move |_| {
+        // Once WebKit's callback has returned.
+        DispatchQueue::main().exec_async(move || drop(take()));
+    });
+    CLOSING.with_borrow_mut(|closing| closing.insert(id, view));
+    let late = move || {
+        let Some(view) = take() else { return };
+        // WebKit has no public way to end a page's process.
+        if view.respondsToSelector(sel!(_killWebContentProcess)) {
+            let _: () = unsafe { msg_send![&view, _killWebContentProcess] };
+        }
+    };
+    let limit = DispatchTime::try_from(CLOSING_LIMIT).unwrap_or(DispatchTime::NOW);
+    let _ = DispatchQueue::main().after(limit, late);
 }
 
 /// A page out of sight, kept until its picture is taken.

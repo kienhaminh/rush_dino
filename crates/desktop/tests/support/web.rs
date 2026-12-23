@@ -1,6 +1,8 @@
 //! What the tests of pages in WebKit share.
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::net::TcpListener;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -9,6 +11,26 @@ use objc2_foundation::{NSDate, NSRunLoop};
 /// WebKit answers on the main thread's run loop.
 pub fn turn() {
     NSRunLoop::mainRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.01));
+}
+
+/// The processes that run web pages on this Mac, each with its processor share in percent.
+#[allow(dead_code)]
+pub fn page_processes() -> HashMap<u32, f32> {
+    let ps = Command::new("/bin/ps")
+        .args(["-Axo", "pid=,pcpu=,comm="])
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&ps.stdout);
+    let pages = listed
+        .lines()
+        .filter(|line| line.contains("WebKit.WebContent"));
+    pages
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            Some((pid, words.next()?.replace(',', ".").parse().ok()?))
+        })
+        .collect()
 }
 
 /// A server that must hear nothing.
