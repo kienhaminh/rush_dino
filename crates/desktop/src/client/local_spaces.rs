@@ -1114,9 +1114,10 @@ mod tests {
         Json(json!({"ok":true}))
     }
     // Failure cases: an Office file listed in My Space comes back as a file no page shows, so a
-    // click only reveals it in Finder; a file that merely ends in .canvas turns into a board.
+    // click only reveals it in Finder; a deck opens as a canvas; a file that merely ends in
+    // .canvas turns into a board.
     #[tokio::test]
-    async fn office_files_keep_their_kind_in_the_folder_list() {
+    async fn office_files_and_decks_keep_their_kind_in_the_folder_list() {
         use crate::models::spaces::FileKind;
         let api = ApiClient::new("http://127.0.0.1:1", &"48".repeat(32)).unwrap();
         let space = api.personal_space().await.unwrap();
@@ -1130,11 +1131,16 @@ mod tests {
         ] {
             fs::write(root.join(name), "x").unwrap();
         }
+        for name in ["Talk.slides", "App.canvas"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
         let tree = api.space_tree(&space.id).await.unwrap();
         let kind = |name: &str| tree.entries.iter().find(|e| e.path == name).unwrap().kind;
         for name in ["Plan.pptx", "letter.DOCX", "costs.xlsx"] {
             assert_eq!(kind(name), FileKind::Office, "{name}");
         }
+        assert_eq!(kind("Talk.slides"), FileKind::Slides);
+        assert_eq!(kind("App.canvas"), FileKind::Canvas);
         assert_eq!(kind("archive.zip"), FileKind::Other);
         assert_eq!(kind("fake.canvas"), FileKind::Other);
     }
