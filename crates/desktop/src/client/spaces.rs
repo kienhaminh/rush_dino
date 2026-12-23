@@ -1,11 +1,14 @@
 //! Local My Space files and their server-backed chats and references.
 
+use std::collections::BTreeMap;
+
 use super::{local_disk, local_versions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
+use crate::models::canvas::index::Place;
 use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
     FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SpacePresence, SpaceTree,
@@ -178,8 +181,26 @@ impl ApiClient {
 
     pub async fn space_canvas(&self, id: &str, path: &str) -> Result<CanvasDetail, ApiError> {
         let path = path.to_owned();
-        self.disk(id, false, move |root| local_disk::canvas(root, &path))
-            .await
+        self.disk(id, false, move |root| {
+            let mut detail = local_disk::canvas(root, &path)?;
+            detail.index = local_disk::canvas_index(root, &path);
+            Ok(detail)
+        })
+        .await
+    }
+
+    /// Puts frames of a canvas in new places, by their names in its index.
+    pub async fn space_place_frames(
+        &self,
+        id: &str,
+        canvas: &str,
+        changes: BTreeMap<String, Option<Place>>,
+    ) -> Result<(), ApiError> {
+        let canvas = canvas.to_owned();
+        self.disk(id, true, move |root| {
+            local_disk::place_frames(root, &canvas, &changes)
+        })
+        .await
     }
     /// Ends a run.
     pub async fn abort_run(&self, run_id: &str) -> Result<Value, ApiError> {

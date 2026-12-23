@@ -743,6 +743,7 @@ pub(in crate::client) fn canvas(root: &Path, path: &str) -> Result<CanvasDetail,
     Ok(CanvasDetail {
         path: path.into(),
         pages,
+        index: Default::default(),
     })
 }
 

@@ -7,6 +7,9 @@ use std::sync::Mutex;
 use crate::models::spaces::{FileKind, NewFileKind, TreeEntry};
 use chrono::{DateTime, SecondsFormat, Utc};
 
+mod board;
+pub(super) use board::{canvas_index, place_frames};
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

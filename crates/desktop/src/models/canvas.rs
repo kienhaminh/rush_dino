@@ -6,6 +6,8 @@
 
 pub mod cursors;
 pub mod edit;
+pub mod index;
+pub mod markup;
 pub mod vector;
 
 use std::collections::HashMap;
@@ -17,7 +19,7 @@ pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize {
     width: 1440.0,
     height: 900.0,
 };
-/// Canvas units between two frames stacked on a page.
+/// Canvas units between two frames that have no place of their own.
 pub const FRAME_GAP: f64 = 120.0;
 /// The zoom levels the zoom chip steps through.
 pub const ZOOM_LEVELS: [f64; 10] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
@@ -25,9 +27,9 @@ pub const DEFAULT_ZOOM: f64 = 0.4;
 /// Frames over this size are listed but never drawn.
 pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 /// Layers below this depth are not listed.
-pub const MAX_DEPTH: usize = 6;
+pub const MAX_DEPTH: usize = 24;
 /// At most this many layers are listed per frame.
-pub const MAX_LAYERS: usize = 400;
+pub const MAX_LAYERS: usize = 4000;
 /// The tokenizer keeps at most this many elements, whatever the markup holds.
 const MAX_ELEMENTS: usize = 20_000;
 
@@ -68,13 +70,12 @@ pub struct CanvasPage {
     pub frames: Vec<CanvasFrame>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CanvasDetail {
-    #[serde(default)]
     pub path: String,
-    #[serde(default)]
     pub pages: Vec<CanvasPage>,
+    /// Where the frames lie on the board.
+    pub index: index::CanvasIndex,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +106,8 @@ pub struct LayerProps {
 pub struct Layer {
     /// Child indexes from the frame root, joined by dots: "0.2.1".
     pub id: String,
+    /// The element's place among all of the frame's, which names it to the running board.
+    pub node: usize,
     pub name: String,
     pub tag: String,
     /// The literal markup ID, when present, independent of the layer display name.
@@ -477,6 +480,14 @@ fn tokenize(src: &str, xml: bool) -> Doc {
             }
             continue;
         }
+        while !xml
+            && let Some(&open) = stack.last()
+            && !doc.elements[open].in_svg
+            && ends_before(&doc.elements[open].tag, &tag)
+        {
+            stack.pop();
+            close(&mut doc, open, lt);
+        }
         let parent = stack.last().copied();
         let in_svg = tag == "svg" || xml || parent.is_some_and(|p| doc.elements[p].in_svg);
         let ix = doc.elements.len();
@@ -511,6 +522,44 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         close(&mut doc, e, src.len());
     }
     doc
+}
+
+/// Whether HTML ends the open `open` element when `next` starts.
+fn ends_before(open: &str, next: &str) -> bool {
+    match open {
+        "li" => next == "li",
+        "dt" | "dd" => matches!(next, "dt" | "dd"),
+        "td" | "th" => matches!(next, "td" | "th" | "tr" | "tbody" | "tfoot"),
+        "tr" => matches!(next, "tr" | "tbody" | "tfoot"),
+        "option" => matches!(next, "option" | "optgroup"),
+        "p" => matches!(
+            next,
+            "p" | "div"
+                | "ul"
+                | "ol"
+                | "dl"
+                | "table"
+                | "section"
+                | "article"
+                | "header"
+                | "footer"
+                | "main"
+                | "nav"
+                | "aside"
+                | "form"
+                | "figure"
+                | "blockquote"
+                | "pre"
+                | "hr"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+        ),
+        _ => false,
+    }
 }
 
 // ---- Frame model -----------------------------------------------------------------------------
@@ -724,6 +773,7 @@ fn walk(
             Vec::new()
         };
         layers.push(Layer {
+            node: ix,
             name: layer_name(doc, ix),
             element_id: doc
                 .attr(ix, "id")
@@ -801,31 +851,6 @@ pub struct PlacedFrame {
     pub x: f64,
     pub y: f64,
     pub size: FrameSize,
-}
-
-/// Frames of one page stacked top to bottom, in canvas units.
-pub fn layout_frames(
-    frames: &[CanvasFrame],
-    sizes: &HashMap<String, FrameSize>,
-) -> Vec<PlacedFrame> {
-    let mut y = 0.0;
-    frames
-        .iter()
-        .map(|frame| {
-            let size = sizes
-                .get(&frame.path)
-                .copied()
-                .unwrap_or(DEFAULT_FRAME_SIZE);
-            let placed = PlacedFrame {
-                frame: frame.clone(),
-                x: 0.0,
-                y,
-                size,
-            };
-            y += size.height + FRAME_GAP;
-            placed
-        })
-        .collect()
 }
 
 // ---- Page state ------------------------------------------------------------------------------
@@ -1018,7 +1043,7 @@ impl CanvasState {
 
     /// The page's frames placed on the canvas.
     pub fn placed(&self) -> Vec<PlacedFrame> {
-        let Some(page) = self.page() else {
+        let (Some(detail), Some(page)) = (&self.detail, self.page()) else {
             return Vec::new();
         };
         let sizes = page
@@ -1026,7 +1051,7 @@ impl CanvasState {
             .iter()
             .filter_map(|f| Some((f.path.clone(), self.parsed(f)?.size)))
             .collect();
-        layout_frames(&page.frames, &sizes)
+        index::layout_frames(&detail.path, &page.frames, &sizes, &detail.index)
     }
 
     pub fn select_page(&mut self, folder: Option<String>) {

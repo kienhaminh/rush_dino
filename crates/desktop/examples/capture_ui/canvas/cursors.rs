@@ -79,6 +79,7 @@ pub(super) fn capture(
                     frames: Vec::new(),
                 },
             ],
+            ..CanvasDetail::default()
         }),
         ..CanvasState::default()
     };
