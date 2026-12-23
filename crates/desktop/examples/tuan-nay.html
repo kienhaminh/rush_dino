@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<title>Tuần này</title>
+<meta name="rushdino" content="gmail__search_threads gmail__send_message test__saw">
+<style>
+  :root { color-scheme: light dark; --ink: #1d1e24; --soft: #6c707c; --line: #e6e7ec; --card: #fff; --page: #f6f6f9; --main: #4f46e5; --tint: #eeedfc }
+  @media (prefers-color-scheme: dark) { :root { --ink: #f1f1f4; --soft: #a0a3ad; --line: #34353b; --card: #24252a; --page: #1a1b1f; --main: #7b78ec; --tint: #2d2c4a } }
+  * { box-sizing: border-box; margin: 0 }
+  body { font: 15px/1.5 -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--page); padding: 36px 44px }
+  h1 { font-size: 28px; letter-spacing: -.01em } h2 { font-size: 15px; margin-bottom: 12px }
+  .sub { color: var(--soft); margin-bottom: 24px }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1120px }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px }
+  ul { list-style: none; padding: 0 } li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line) }
+  li:first-child { border: 0 } li.done span { color: var(--soft); text-decoration: line-through }
+  input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--main) }
+  form { display: flex; gap: 8px; margin-top: 12px }
+  input[name] { flex: 1; min-width: 0 } input[name], button { font: inherit; height: 36px; border-radius: 9px; border: 1px solid var(--line); padding: 0 12px; background: var(--page); color: inherit }
+  button { background: var(--main); border: 0; color: #fff; font-weight: 500 } button.quiet { background: var(--tint); color: var(--main) }
+  .bars { display: flex; gap: 14px; align-items: end; height: 150px } .bars div { flex: 1; text-align: center; font-size: 13px; color: var(--soft) }
+  .bars i { display: block; background: var(--main); border-radius: 7px 7px 3px 3px; margin-bottom: 6px } .bars b { color: var(--ink); font-weight: 500 }
+  .from { font-weight: 500; min-width: 96px } .soft { color: var(--soft) } #said { min-height: 46px; margin: 10px 0 0 }
+</style>
+<h1>Tuần này</h1>
+<p class="sub">Việc cần làm, doanh thu và thư mới ở một chỗ.</p>
+<main>
+  <section><h2>Việc cần làm</h2><ul id="tasks"></ul>
+    <form id="add"><input name="title" placeholder="Thêm việc" autocomplete="off"><button>Thêm</button></form></section>
+  <section><h2>Doanh thu (triệu đồng)</h2><div class="bars" id="bars"></div></section>
+  <section><h2>Thư mới</h2><ul id="mail"><li class="soft">Đang đọc thư…</li></ul></section>
+  <section><h2>Báo cáo cho Lan</h2><p class="soft">Gửi số việc đã xong và doanh thu tới lan@congty.example.</p>
+    <p id="said" class="soft"></p>
+    <div style="display:flex;gap:8px;margin-top:10px"><button id="send">Gửi báo cáo cho Lan</button><button id="ask" class="quiet">Tóm tắt giúp tôi</button></div></section>
+</main>
+<script>
+  const at = (id) => document.getElementById(id);
+  const el = (tag, text, name = "") => Object.assign(document.createElement(tag), { textContent: text, className: name });
+  const saw = (what) => window.rush?.call("test__saw", { what }).catch(() => {});
+
+  // Việc cần làm: giữ trong localStorage.
+  const load = () => JSON.parse(localStorage.getItem("tasks") ?? "[]");
+  const save = (tasks) => { localStorage.setItem("tasks", JSON.stringify(tasks)); draw(); };
+  const draw = () => {
+    const tasks = load();
+    at("tasks").replaceChildren(...tasks.map((task, i) => {
+      const row = el("li", "", task.done ? "done" : "");
+      const box = Object.assign(document.createElement("input"), { type: "checkbox", checked: task.done });
+      box.onchange = () => save(tasks.map((one, n) => n === i ? { ...one, done: box.checked } : one));
+      row.append(box, el("span", task.title));
+      return row;
+    }));
+    saw(`tasks ${tasks.map((one) => one.title).join(", ")}`);
+  };
+  at("add").onsubmit = (event) => {
+    event.preventDefault();
+    const title = event.target.elements.title.value;
+    if (title.trim()) save([...load(), { title: title.trim(), done: false }]);
+    event.target.reset();
+  };
+  addEventListener("storage", draw);
+  draw();
+
+  // Doanh thu: đọc từ file CSV trong My Space.
+  fetch("../Số liệu/doanh-thu.csv").then((file) => file.text()).then((text) => {
+    const rows = text.trim().split("\n").slice(1).map((line) => line.split(","));
+    const most = Math.max(...rows.map((row) => +row[1]));
+    at("bars").replaceChildren(...rows.map(([month, sum]) => {
+      const bar = el("div", "");
+      const fill = el("i", "");
+      fill.style.height = `${105 * sum / most}px`;
+      bar.append(fill, el("b", sum), document.createElement("br"), month);
+      return bar;
+    }));
+    saw(`rows ${rows.length}`);
+  });
+
+  // Thư mới: đọc qua connector Gmail.
+  const mail = window.rush
+    ? rush.call("gmail__search_threads", { query: "is:unread", pageSize: 3 })
+    : Promise.reject(new Error("Chỉ đọc được thư khi mở trong RushDino."));
+  mail.then(({ threads }) => at("mail").replaceChildren(...threads.map((one) => {
+    const row = el("li", "");
+    row.append(el("span", one.from, "from"), el("span", one.subject, "soft"));
+    return row;
+  })), (error) => at("mail").replaceChildren(el("li", error.message, "soft")));
+
+  const tell = (promise) => promise.then((text) => { at("said").textContent = text; saw(`said ${text}`); },
+    (error) => { at("said").textContent = error.message; saw(`said ${error.message}`); });
+  const send = () => rush.call("gmail__send_message", { to: "lan@congty.example", subject: "Báo cáo tuần", body: `Xong ${load().filter((one) => one.done).length} việc.` }).then(() => "Đã gửi cho Lan.");
+  at("send").onclick = () => tell(send());
+  at("ask").onclick = () => tell(rush.ask(`Tóm tắt trong một câu: ${localStorage.getItem("tasks")}`));
+  // Một script tự gửi khi chưa ai bấm.
+  if (window.rush) send().catch((error) => saw(`alone: ${error.message}`));
+</script>
+</html>
