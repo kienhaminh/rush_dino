@@ -9,6 +9,8 @@ pub mod cursors;
 pub mod edit;
 pub mod index;
 pub mod markup;
+pub mod parts;
+pub mod shared;
 pub mod vector;
 
 use std::collections::HashMap;
@@ -135,6 +137,8 @@ pub struct Span {
 pub struct ParsedFrame {
     pub size: FrameSize,
     pub layers: Vec<Layer>,
+    /// The stylesheets and scripts it links.
+    pub links: Vec<shared::Link>,
 }
 
 const SKIPPED: &[&str] = &[
@@ -797,6 +801,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
     let empty = ParsedFrame {
         size: DEFAULT_FRAME_SIZE,
         layers: Vec::new(),
+        links: Vec::new(),
     };
     match kind {
         FrameKind::Svg => {
@@ -808,6 +813,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
             ParsedFrame {
                 size: frame_size(&doc, Some(root)),
                 layers: walk(&doc, Some(root), "", 0, &mut budget),
+                links: Vec::new(),
             }
         }
         FrameKind::Html => {
@@ -817,6 +823,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
             ParsedFrame {
                 size: frame_size(&doc, None),
                 layers: walk(&doc, root, "", 0, &mut budget),
+                links: shared::links(content, &doc),
             }
         }
     }

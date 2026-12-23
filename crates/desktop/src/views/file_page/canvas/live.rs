@@ -9,12 +9,11 @@ use serde_json::json;
 
 use super::editor::Snapshot;
 use super::{FilePage, Panel, spawn_api};
-use crate::models::canvas::board::{Change, Command, Edit, Field, Info, Said, View};
+use crate::models::canvas::board::{Command, Edit, Field, Info, Said, View};
 use crate::models::canvas::{
     CanvasFrame, DEFAULT_ZOOM, FrameContent, FrameKind, MAX_FRAME_BYTES, find_layer, frame_key,
-    index, layer_at, markup,
+    index, layer_at, markup, parts,
 };
-use crate::models::spaces::file_name;
 use crate::theme::RushTheme;
 use crate::web_page::{self, LookAt, PageSource, css};
 
@@ -36,9 +35,13 @@ struct Run {
     host: String,
     /// Goes up when the frame must load again. The board's edits name the one they were made in.
     rev: u64,
+    /// Goes up when it looks different, also when only a stylesheet of it changed.
+    look: u64,
     text: String,
     /// What the load before this one ended with.
     before: String,
+    /// It loads again even if its text stays as it is.
+    again: bool,
 }
 
 /// Pictures the board asked for, to show frames from far.
@@ -158,41 +161,40 @@ impl Live {
     }
 
     /// Gives a frame's page its text, at the address the answer names.
-    fn serve(&mut self, path: &str, name: &str, kind: FrameKind, text: &str) {
+    fn serve(&mut self, path: &str, kind: FrameKind, text: &str) {
         let run = self.runs.entry(path.to_owned()).or_insert_with(|| Run {
             host: uuid::Uuid::new_v4().to_string(),
             rev: 0,
+            look: 0,
             text: String::new(),
             before: String::new(),
+            again: false,
         });
-        if run.rev > 0 && run.text == text {
+        if run.rev > 0 && run.text == text && !run.again {
             return;
         }
+        run.again = false;
         run.rev += 1;
+        run.look += 1;
         run.before = std::mem::replace(&mut run.text, text.to_owned());
         let host = run.host.clone();
-        self.put(&host, name, markup::running(text, kind).as_bytes());
+        self.put(&host, path, markup::running(text, kind).as_bytes());
     }
 
     /// The frame holds `text` already, as its page changed itself. It gets it when it loads again.
-    fn keep(&mut self, path: &str, name: &str, kind: FrameKind, text: &str) {
+    fn keep(&mut self, path: &str, kind: FrameKind, text: &str) {
         let Some(run) = self.runs.get_mut(path) else {
             return;
         };
         text.clone_into(&mut run.text);
         let host = run.host.clone();
-        self.put(&host, name, markup::running(text, kind).as_bytes());
+        self.put(&host, path, markup::running(text, kind).as_bytes());
     }
 
     /// Whether text written in the load before this one still has its place in the frame. Its
     /// words are compared when it is written.
     fn still_there(&self, edit: &Edit, kind: FrameKind) -> bool {
-        let words_only = |change: &Change| {
-            let compared = change.text.as_ref().is_some_and(|text| text.was.is_some());
-            compared && change.style.is_empty() && change.attrs.is_empty()
-        };
-        edit.order.is_none()
-            && edit.changes.iter().all(words_only)
+        edit.is_only_words()
             && self.runs.get(&edit.path).is_some_and(|run| {
                 edit.rev + 1 == run.rev
                     && markup::count(&run.before, kind) == markup::count(&run.text, kind)
@@ -200,10 +202,42 @@ impl Live {
     }
 
     /// Makes the frame load again even if its text stays as it is.
-    fn reload(&mut self, path: &str) {
+    pub(super) fn reload(&mut self, path: &str) {
         if let Some(run) = self.runs.get_mut(path) {
-            run.text.clear();
+            run.again = true;
         }
+    }
+
+    /// A stylesheet of these frames changed, so pictures of them are of no use.
+    pub(super) fn restyled(&mut self, paths: &[String]) {
+        for (path, run) in &mut self.runs {
+            run.look += u64::from(paths.contains(path));
+        }
+    }
+
+    /// The frames that asked for this file since they loaded.
+    pub(super) fn frames_that_loaded(&self, file: &str) -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        if let Some(web) = &self.web {
+            let runs = self.runs.iter();
+            return runs
+                .filter(|(_, run)| web.page.asked_for(&run.host, file))
+                .map(|(path, _)| path.clone())
+                .collect();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = file;
+        Vec::new()
+    }
+
+    /// Gives every frame that asks for `file` this text; `None` is what the file itself holds.
+    pub(super) fn put_file(&mut self, file: &str, text: Option<&str>) {
+        #[cfg(target_os = "macos")]
+        if let Some(web) = &self.web {
+            web.page.serve_file(file, text.map(str::as_bytes));
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (file, text);
     }
 
     fn put(&self, host: &str, name: &str, content: &[u8]) {
@@ -314,7 +348,7 @@ impl Live {
 
 impl FilePage {
     /// Brings the board up to what the canvas holds. Called whenever the page draws.
-    pub(super) fn tell_board(&mut self, rush: &RushTheme) {
+    pub(super) fn tell_board(&mut self, rush: &RushTheme, cx: &mut Context<Self>) {
         if !self.live.ready {
             return;
         }
@@ -335,26 +369,27 @@ impl FilePage {
             return;
         };
         let placed = self.canvas.placed();
+        self.read_shared(&placed, cx);
         let mut frames = Vec::new();
         for placed in &placed {
             let frame = &placed.frame;
             let held = self.canvas.frames.get(&frame_key(frame));
             let note = self.live.note(frame, held);
-            let name = index::key(&self.path, &frame.path);
             // A frame that is being read again goes on as it was.
-            if let (Some(FrameContent::Ready { content, .. }), None) = (held, note) {
+            if let (Some(FrameContent::Ready { content, .. }), None) = (held, note)
+                && !self.waits_for_shared(frame)
+            {
                 let earlier = self
                     .canvas_editor
                     .versions_of_frame
                     .earlier_text(&frame.path);
                 let text = earlier.unwrap_or(content);
-                self.live.serve(&frame.path, name, frame.kind, text);
+                self.live.serve(&frame.path, frame.kind, text);
             }
             let run = self.live.runs.get(&frame.path);
             frames.push(json!({
                 "path": frame.path,
                 "name": frame.name,
-                "file": name,
                 "x": placed.x,
                 "y": placed.y,
                 "w": placed.size.width,
@@ -362,8 +397,10 @@ impl FilePage {
                 "html": frame.kind == FrameKind::Html,
                 "note": note,
                 "rev": run.map_or(0, |run| run.rev),
+                "look": run.map_or(0, |run| run.look),
                 "url": run.map(|run| {
-                    format!("rushpage://{}/{}?r={}", run.host, web_page::encoded(name), run.rev)
+                    let name = web_page::encoded(&frame.path);
+                    format!("rushpage://{}/{name}?r={}", run.host, run.rev)
                 }),
             }));
         }
@@ -411,6 +448,7 @@ impl FilePage {
             Said::Ready => {
                 self.live.ready = true;
                 self.live.pick = true;
+                self.serve_scripts();
             }
             Said::Shown => {}
             Said::Alive => return,
@@ -522,6 +560,9 @@ impl FilePage {
     ) -> Result<(), String> {
         let kind = self.canvas_frame(&edit.path).map(|frame| frame.kind);
         let kind = kind.ok_or("This frame is no longer in the canvas.")?;
+        if edit.nodes().any(|node| node >= parts::APART) {
+            return self.apply_part_edit(edit, late, cx);
+        }
         let source = self.canvas_source(&edit.path)?;
         if self.live.text_of(&edit.path) != Some(source)
             || (late && !self.live.still_there(edit, kind))
@@ -550,8 +591,7 @@ impl FilePage {
             self.live.pick = true;
         }
         if same && !late {
-            let name = index::key(&self.path, &edit.path);
-            self.live.keep(&edit.path, name, kind, &next);
+            self.live.keep(&edit.path, kind, &next);
         }
         Ok(())
     }
@@ -563,9 +603,9 @@ impl FilePage {
         cx.notify();
     }
 
-    /// A frame's link leads to a file beside it.
-    fn open_from_frame(&mut self, name: &str, cx: &mut Context<Self>) {
-        let full = format!("{}/{name}", self.path);
+    /// A frame's link leads to another file of the Space: a frame of another page here, or one
+    /// that opens on its own.
+    fn open_from_frame(&mut self, full: &str, cx: &mut Context<Self>) {
         let page = self.canvas.detail.iter().flat_map(|detail| &detail.pages);
         let page = page
             .filter(|page| page.frames.iter().any(|frame| frame.path == full))
@@ -573,18 +613,20 @@ impl FilePage {
             .next();
         if let Some(folder) = page {
             self.select_page(folder, cx);
-            self.select_frame(Some(full), cx);
+            self.select_frame(Some(full.to_owned()), cx);
             return;
         }
         let there = self
             .api(cx)
-            .and_then(|api| api.local_space_path(&self.space_id, &full).ok())
+            .and_then(|api| api.local_space_path(&self.space_id, full).ok())
             .is_some_and(|file| file.is_file());
-        self.canvas_editor.error = Some(if there {
-            format!("{} is in this canvas but is not a frame.", file_name(name))
+        if there {
+            let space = self.space_id.clone();
+            self.app_state
+                .update(cx, |state, cx| state.open_file(&space, full, cx));
         } else {
-            format!("A link leads to ./{name}, which is not there.")
-        });
+            self.canvas_editor.error = Some(format!("A link leads to {full}, which is not there."));
+        }
     }
 
     // ---- When frames hold each other up ----
@@ -664,7 +706,7 @@ impl FilePage {
                 return;
             };
             let path = wanted.remove(at);
-            let Some((host, rev)) = self.live.runs.get(&path).map(|r| (r.host.clone(), r.rev))
+            let Some((host, look)) = self.live.runs.get(&path).map(|r| (r.host.clone(), r.look))
             else {
                 continue;
             };
@@ -674,11 +716,12 @@ impl FilePage {
             self.live.pictures.drawing.insert(path.clone());
             spawn_api(&self.app_state, cx, drawn, move |this, picture, cx| {
                 // The board may have started over meanwhile, with other hosts.
-                if this.live.runs.get(&path).is_none_or(|run| run.host != host) {
+                let Some(run) = this.live.runs.get(&path).filter(|run| run.host == host) else {
                     return;
-                }
+                };
+                let now = run.look;
                 this.live.pictures.drawing.remove(&path);
-                if this.live.rev_of(&path) == rev {
+                if now == look {
                     // It was asked for again while it was being drawn.
                     this.live.pictures.wanted.retain(|wanted| *wanted != path);
                 }
@@ -686,10 +729,12 @@ impl FilePage {
                 let url = picture.ok().map(|png| {
                     let at = format!("picture-{host}");
                     this.live.put(&at, "picture.png", &png);
-                    format!("rushpage://{at}/picture.png?r={rev}")
+                    format!("rushpage://{at}/picture.png?r={look}")
                 });
-                this.live
-                    .tell("picture", &json!({ "path": path, "rev": rev, "url": url }));
+                this.live.tell(
+                    "picture",
+                    &json!({ "path": path, "look": look, "url": url }),
+                );
                 this.draw_next_pictures(cx);
             });
         }
@@ -710,12 +755,12 @@ impl FilePage {
             .into_iter()
             .find(|p| p.frame.path == path)?;
         let text = markup::running(self.live.text_of(path)?, frame.frame.kind);
-        let mut name = index::key(&self.path, path).to_owned();
+        let mut name = path.to_owned();
         if frame.frame.kind == FrameKind::Svg {
             // What runs is a page with the drawing in it.
             name.push_str(".html");
         }
-        let files = api.canvas_files(&self.space_id, &self.path);
+        let files = api.canvas_files(&self.space_id);
         let at = LookAt {
             width: frame.size.width.round().max(1.0) as u32,
             height: frame.size.height.round().max(1.0) as u32,

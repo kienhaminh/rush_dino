@@ -615,6 +615,34 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
+// Failure case: the crate's color field, 4px shorter, shows beside the other fields of a form.
+#[gpui::test]
+fn a_color_select_is_as_tall_as_the_fields_beside_it(cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use gpui_component::color_picker::ColorPickerState;
+    struct Form(gpui::Entity<ColorPickerState>);
+    impl gpui::Render for Form {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let rush = RushTheme::light();
+            let select = super::color_select(&self.0, Vec::new(), "Fill", &rush, window, cx);
+            select.debug_selector(|| "color".to_owned())
+        }
+    }
+    cx.update(gpui_component::init);
+    let (form, cx) =
+        cx.add_window_view(|window, cx| Form(cx.new(|cx| ColorPickerState::new(window, cx))));
+    cx.run_until_parked();
+    let bounds = cx.debug_bounds("color").unwrap();
+    assert_eq!(bounds.size.height, CONTROL_HEIGHT);
+    // What lies over the face opens the palette.
+    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    form.read_with(cx, |form, cx| assert!(form.0.read(cx).is_open()));
+}
+
 #[test]
 fn a_row_body_starts_where_the_row_name_does() {
     // A leading logo is ICON_TILE wide and list rows keep a 12px gap after it.

@@ -9,7 +9,9 @@ use serde_json::json;
 
 use super::{FilePage, Panel};
 use crate::models::canvas::edit::ShapeKind;
-use crate::models::canvas::{FrameContent, Layer, PlacedFrame, find_layer, frame_key, markup};
+use crate::models::canvas::{
+    FrameContent, Layer, PlacedFrame, find_layer, frame_key, markup, parts,
+};
 use crate::theme::{RushTheme, action_icon, dock, dock_gap, dock_number, ghost_button};
 use crate::views::composer::Picked;
 use crate::views::file_page::header::notice_line;
@@ -52,6 +54,15 @@ pub(super) fn listed<'a>(layers: &'a [Layer], picked: Option<&str>) -> Vec<(usiz
     out
 }
 
+/// `, line 4` or `, lines 4 to 9`.
+fn lines_text((from, to): (usize, usize)) -> String {
+    if from == to {
+        format!(", line {from}")
+    } else {
+        format!(", lines {from} to {to}")
+    }
+}
+
 impl FilePage {
     pub(super) fn render_running_board(
         &mut self,
@@ -66,7 +77,7 @@ impl FilePage {
         let board = self.board_view(window, cx);
         #[cfg(not(target_os = "macos"))]
         let board: Option<gpui::Div> = None;
-        self.tell_board(&rush);
+        self.tell_board(&rush, cx);
         let cursors = match self.live.view {
             Some(view) => {
                 let origin = (view.x as f32, view.y as f32);
@@ -118,17 +129,19 @@ impl FilePage {
             let layer = self.canvas.selected_layer.as_deref();
             let layer = layer.and_then(|id| find_layer(&self.canvas.parsed(frame)?.layers, id));
             let element = self.live.element().map(|(_, info)| (info.node, &info.tag));
-            if let Some((node, tag)) = element.or(layer.map(|layer| (layer.node, &layer.tag)))
+            let shared = &self.canvas_editor.shared;
+            let part = element.and_then(|(node, tag)| Some((shared.script_of(node)?, tag)));
+            if let Some(((script, node), tag)) = part {
+                let lines = shared.text(script).and_then(|js| parts::lines(js, node));
+                let lines = lines.map(lines_text).unwrap_or_default();
+                place = format!("<{tag}> of {place}, which {script}{lines} draws");
+            } else if let Some((node, tag)) =
+                element.or(layer.map(|layer| (layer.node, &layer.tag)))
                 && let Some(FrameContent::Ready { content, .. }) =
                     self.canvas.frames.get(&frame_key(frame))
                 && let Some((from, to)) = markup::lines(content, frame.kind, node)
             {
-                let lines = if from == to {
-                    format!("line {from}")
-                } else {
-                    format!("lines {from} to {to}")
-                };
-                place = format!("<{tag}> in {place}, {lines}");
+                place = format!("<{tag}> in {place}{}", lines_text((from, to)));
             }
         }
         Some(Picked {

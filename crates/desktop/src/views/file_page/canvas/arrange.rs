@@ -9,7 +9,9 @@ use super::editor::Snapshot;
 use super::{FilePage, spawn_api};
 use crate::models::canvas::board::{self, Arrange, Put};
 use crate::models::canvas::index::{self, Place};
-use crate::models::canvas::{FRAME_GAP, FrameContent, FrameKind, PlacedFrame, frame_key, markup};
+use crate::models::canvas::{
+    FRAME_GAP, FrameContent, FrameKind, PlacedFrame, frame_key, markup, parts, shared,
+};
 use crate::models::spaces::{file_name, parent_path};
 
 const MAX_STEPS: usize = 100;
@@ -38,6 +40,12 @@ pub(super) enum Step {
         source: String,
         layer: Option<String>,
     },
+    /// The text a file held that frames share. `part` is what changed in it.
+    Shared {
+        path: String,
+        part: String,
+        source: String,
+    },
     /// Where frames were, by their names in the index.
     Places(BTreeMap<String, Option<Place>>),
     /// A frame was made: take it away.
@@ -49,16 +57,19 @@ pub(super) enum Step {
 impl Step {
     fn is_about(&self, frame: &str) -> bool {
         match self {
-            Self::Text { path, .. } | Self::Made { path } | Self::Gone { path, .. } => {
-                path == frame
-            }
+            Self::Text { path, .. }
+            | Self::Shared { path, .. }
+            | Self::Made { path }
+            | Self::Gone { path, .. } => path == frame,
             Self::Places(_) => false,
         }
     }
 
     fn bytes(&self) -> usize {
         match self {
-            Self::Text { source, .. } | Self::Gone { source, .. } => source.len(),
+            Self::Text { source, .. } | Self::Shared { source, .. } | Self::Gone { source, .. } => {
+                source.len()
+            }
             _ => 0,
         }
     }
@@ -87,6 +98,17 @@ fn goes_on(before: &[Step], now: &[Step]) -> bool {
             ],
             [Step::Text { path, layer, .. }],
         ) => before == path && was == layer,
+        (
+            [
+                Step::Shared {
+                    path: before,
+                    part: was,
+                    ..
+                },
+                ..,
+            ],
+            [Step::Shared { path, part, .. }],
+        ) => before == path && was == part,
         _ => false,
     }
 }
@@ -316,16 +338,34 @@ impl FilePage {
         };
         // The app draws only drawings itself.
         let (kind, text) = if self.live.runs() {
-            ("html", NEW_PAGE)
+            ("html", self.new_page())
         } else {
-            ("svg", NEW_DRAWING)
+            ("svg", NEW_DRAWING.to_owned())
         };
         let taken = self.frame_names();
         let path = (1..)
             .map(|n| format!("{parent}/Frame {n}.{kind}"))
             .find(|path| !taken.contains(&path.to_lowercase()))
             .expect("the names never run out");
-        self.make_frames(vec![(path, text.to_owned(), None)], cx);
+        self.make_frames(vec![(path, text, None)], cx);
+    }
+
+    /// An empty page with what the frames beside it share.
+    fn new_page(&self) -> String {
+        let frames = self.canvas.page().map(|page| page.frames.as_slice());
+        let links: Vec<_> = frames
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|frame| {
+                let parsed = self.canvas.parsed(frame)?;
+                Some((frame.path.as_str(), parsed.links.as_slice()))
+            })
+            .collect();
+        let tags: String = shared::common_links(&links)
+            .iter()
+            .map(|tag| format!("{tag}\n"))
+            .collect();
+        NEW_PAGE.replace("</head>", &format!("{tags}</head>"))
     }
 
     /// Makes copies of frames where the user dropped them.
@@ -561,6 +601,21 @@ impl FilePage {
             return;
         };
         self.canvas_editor.history.part();
+        if let Some((script, node)) = self.canvas_editor.shared.script_of(node) {
+            let script = script.to_owned();
+            let change =
+                |js: &str| parts::edit(js, node, |text, node| edit(text, FrameKind::Html, node));
+            match self.change_shared(&script, "", change, cx) {
+                Ok(step) => {
+                    self.canvas_editor
+                        .history
+                        .record(step.into_iter().collect());
+                    self.live.let_go();
+                }
+                Err(error) => self.canvas_editor.error = Some(error),
+            }
+            return cx.notify();
+        }
         let result = self
             .canvas_source(&path)
             .and_then(|source| edit(source, kind, node))
@@ -643,6 +698,12 @@ impl FilePage {
                             source: current,
                             layer: before,
                         }),
+                        Err(error) => self.canvas_editor.error = Some(error),
+                    }
+                }
+                Step::Shared { path, part, source } => {
+                    match self.change_shared(&path, &part, |_| Ok(source), cx) {
+                        Ok(step) => back.extend(step),
                         Err(error) => self.canvas_editor.error = Some(error),
                     }
                 }

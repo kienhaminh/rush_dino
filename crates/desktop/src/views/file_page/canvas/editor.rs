@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use super::super::buffer::{FileBuffer, SaveOutcome};
 use super::arrange::{History, Places, Step};
+use super::shared::Shared;
 use super::versions::FrameVersions;
 use super::{FilePage, Panel, spawn_api};
 use crate::models::canvas::edit::{self, Property, ShapeKind};
@@ -27,6 +28,7 @@ pub(in super::super) struct CanvasEditorState {
     pub(super) pending_selection: Option<(String, Vec<String>)>,
     pending: HashMap<String, Draft>,
     pub(super) places: Places,
+    pub(super) shared: Shared,
     pub(super) history: History,
     pub(super) versions_of_frame: FrameVersions,
     /// Frames are being made or taken away.
@@ -51,10 +53,15 @@ pub(super) struct Snapshot {
 
 impl CanvasEditorState {
     pub(in super::super) fn dirty(&self) -> bool {
-        !self.pending.is_empty() || !self.places.waiting.is_empty() || self.places.saving
+        !self.pending.is_empty()
+            || !self.places.waiting.is_empty()
+            || self.places.saving
+            || self.shared.is_saving()
     }
     pub(in super::super) fn is_saving(&self) -> bool {
-        self.pending.values().any(|p| p.buffer.saving) || self.places.saving
+        self.pending.values().any(|p| p.buffer.saving)
+            || self.places.saving
+            || self.shared.is_saving()
     }
     pub(in super::super) fn conflict(&self) -> bool {
         self.pending.values().any(|p| p.buffer.has_conflict())

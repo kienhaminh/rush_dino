@@ -5,6 +5,7 @@ use std::ops::Range;
 use serde::Deserialize;
 
 use super::edit::ShapeKind;
+use super::shared::is_class_name;
 use super::{Doc, Element, FrameKind, SKIPPED, Span, decode_entities, tokenize};
 
 /// The attribute that names an element to the board, while its frame runs.
@@ -34,13 +35,20 @@ fn span(source: &str, doc: &Doc, node: usize) -> Result<Span, String> {
 /// in a page of its own, so both kinds run the same way.
 pub fn running(source: &str, kind: FrameKind) -> String {
     let doc = read(source, kind);
-    let mut out = String::with_capacity(source.len() + doc.elements.len() * 16);
+    let mut out = String::new();
     if kind == FrameKind::Svg {
         out.push_str(
             "<!doctype html><meta charset=\"utf-8\"><style>html,body{margin:0;overflow:hidden}\
              body>svg{display:block}</style>",
         );
     }
+    out.push_str(&named(source, &doc, 0));
+    out
+}
+
+/// The markup with each element named by its place, counted from `first`.
+pub(super) fn named(source: &str, doc: &Doc, first: usize) -> String {
+    let mut out = String::with_capacity(source.len() + doc.elements.len() * 16);
     let mut from = 0;
     for (node, element) in doc.elements.iter().enumerate() {
         if element.tag == "html" || SKIPPED.contains(&element.tag.as_str()) {
@@ -48,7 +56,7 @@ pub fn running(source: &str, kind: FrameKind) -> String {
         }
         let name_end = element.span.start + 1 + element.tag.len();
         out.push_str(&source[from..name_end]);
-        out.push_str(&format!(" {NODE_ATTR}=\"{node}\""));
+        out.push_str(&format!(" {NODE_ATTR}=\"{}\"", first + node));
         from = name_end;
     }
     out.push_str(&source[from..]);
@@ -238,7 +246,7 @@ fn restyled(style: &str, changes: &[(String, Option<String>)]) -> String {
 }
 
 /// Whether a value stays inside the declaration it is written to.
-fn is_one_value(value: &str) -> bool {
+pub(super) fn is_one_value(value: &str) -> bool {
     let closed = value.matches('(').count() == value.matches(')').count()
         && value.matches('"').count().is_multiple_of(2)
         && value.matches('\'').count().is_multiple_of(2);
@@ -250,7 +258,7 @@ fn is_one_value(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-fn is_property(name: &str) -> bool {
+pub(super) fn is_property(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
@@ -279,6 +287,69 @@ pub fn set_style(
         "style",
         (!style.is_empty()).then_some(style.as_str()),
     ))
+}
+
+/// The markup without what the element itself says of these properties, which its class then says.
+/// `None` when it says nothing of them.
+pub fn without_style(
+    source: &str,
+    kind: FrameKind,
+    node: usize,
+    properties: &[String],
+) -> Option<String> {
+    let doc = read(source, kind);
+    let style = doc.elements.get(node).and(doc.attr(node, "style"))?;
+    let says = |property: &String| {
+        declarations(style).into_iter().any(|declaration| {
+            let rest = property_of(declaration);
+            let rest = rest.strip_prefix(property.as_str());
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+    };
+    let said: Vec<_> = properties
+        .iter()
+        .filter(|property| says(property))
+        .map(|property| (property.clone(), None))
+        .collect();
+    (!said.is_empty()).then(|| set_style(source, kind, node, &said).ok())?
+}
+
+/// Another class for an element in the place of some it has.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct ClassEdit {
+    #[serde(default)]
+    pub add: Option<String>,
+    #[serde(default)]
+    pub drop: Vec<String>,
+}
+
+pub fn set_classes(
+    source: &str,
+    kind: FrameKind,
+    node: usize,
+    edit: &ClassEdit,
+) -> Result<String, String> {
+    if !edit.add.as_deref().is_none_or(is_class_name) {
+        return Err("This is no name for a style.".into());
+    }
+    let doc = read(source, kind);
+    let span = span(source, &doc, node)?;
+    let had = doc.attr(node, "class").unwrap_or_default();
+    let add = edit.add.as_deref();
+    let mut kept: Vec<_> = had
+        .split_whitespace()
+        .filter(|name| Some(*name) == add || !edit.drop.iter().any(|drop| drop == name))
+        .collect();
+    if let Some(add) = add.filter(|add| !kept.contains(add)) {
+        // Where the old one was, or first: that is where people look for it.
+        let place = had
+            .split_whitespace()
+            .position(|name| edit.drop.iter().any(|d| d == name));
+        kept.insert(place.unwrap_or(0).min(kept.len()), add);
+    }
+    let classes = kept.join(" ");
+    let value = (!classes.is_empty()).then_some(classes.as_str());
+    Ok(with_attribute(source, span, "class", value))
 }
 
 /// The attributes the board writes: where a drawing's shape is, and what it is filled with.

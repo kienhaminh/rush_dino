@@ -51,8 +51,8 @@ impl FilePage {
         if std::mem::replace(&mut self.live.starting, true) {
             return;
         }
-        // Frames load what is in the canvas, wherever in it they lie.
-        let files = api.canvas_files(&self.space_id, &self.path);
+        // Frames load any file of the Space, as pages do.
+        let files = api.canvas_files(&self.space_id);
         let (ready, rules) = oneshot::channel();
         web_page::with_rules(mtm, move |result| {
             let _ = ready.send(result);
@@ -129,7 +129,9 @@ impl FilePage {
                 }
             }
             PageEvent::Problem(problem) => {
-                self.live.problem(problem);
+                // A frame is called by its name in the canvas.
+                let own = problem.strip_prefix(&format!("{}/", self.path));
+                self.live.problem(own.unwrap_or(&problem).to_owned());
                 cx.notify();
             }
             PageEvent::Stopped => self.board_stopped(cx),

@@ -17,6 +17,24 @@ const HOME = `<!doctype html><style>body{margin:0;font:16px sans-serif}li{height
 <a data-rd="10" href="Second.html" style="position:absolute;left:350px;top:10px">Go</a>
 <script>window.seen=[];addEventListener("message",e=>seen.push(e.data));
 try{parent.postMessage({rush:"guess"},"*",[new MessageChannel().port2])}catch{}</script></body>`;
+// Two frames that share a stylesheet and a script, whose elements the app has named.
+const LOOK = `@import "base.css";
+.button{background:var(--accent);color:white;border-radius:8px;padding:10px}
+.title{font-size:28px;font-weight:700}.note{font-size:12px}`;
+const PARTS = `customElements.define("app-nav",class extends HTMLElement{connectedCallback(){
+this.innerHTML=\`<nav data-rd="1000000" style="display:flex;gap:10px;height:40px"><a data-rd="1000001" href="A.html">Home</a><a data-rd="1000002" href="B.html">Plan</a></nav>\`}})`;
+const DESIGNED = (name) => `<!doctype html><link rel="stylesheet" href="../design/look.css"><script src="../design/parts.js"></script>
+<style>body{margin:0;color:var(--ink)}#own{color:green}</style>
+<body data-rd="0"><app-nav data-rd="1"></app-nav><h1 data-rd="2" class="title" style="margin:0;height:50px;font-weight:400">${name}</h1>
+<button data-rd="3" class="button big" style="position:absolute;left:20px;top:200px;width:200px;height:50px">Go</button>
+<p data-rd="4" id="own" style="margin:0;height:40px">Own</p><app-nav data-rd="5"></app-nav></body>`;
+const DESIGN = {
+  frames: ["A", "B"].map((name, i) => ({ path: `Home/${name}.html`, x: i * 620, y: 0, w: 500, h: 400, html: true, body: DESIGNED(name) })),
+  files: () => ({
+    "design/look.css": LOOK, "design/parts.js": PARTS,
+    "design/base.css": ":root{--accent:rgb(79,70,229);--ink:rgb(17,24,39)}",
+  }),
+};
 const DRAWING = `<!doctype html><style>html,body{margin:0;overflow:hidden}body>svg{display:block}</style><svg data-rd="0" xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 800 600"><rect data-rd="1" x="100" y="100" width="200" height="100" fill="red"/><g data-rd="2" transform="translate(400 300)"><path data-rd="3" d="M0 0h100v100h-100z"/></g><text data-rd="4" x="40" y="500" font-size="40">Label</text></svg>`;
 
 const browser = await chromium.launch();
@@ -24,7 +42,7 @@ const open = async (frames = [
   { path: "Home.html", x: 0, y: 0, w: 500, h: 400, html: true, body: HOME },
   { path: "Second.html", x: 620, y: 0, w: 500, h: 400, html: true, body: HOME.replace("Hello", "Second") },
   { path: "Icon.svg", x: 0, y: 520, w: 400, h: 300, html: false, body: DRAWING },
-], drawn = true) => {
+], drawn = true, files = {}) => {
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const said = [];
   const failed = [];
@@ -44,15 +62,16 @@ const open = async (frames = [
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.host === "board.test") return route.fulfill({ contentType: "text/html", body: source("board.html") });
-    const frame = bodies.get(url.host);
-    return frame && decodeURIComponent(url.pathname.slice(1)) === frame.path
-      ? route.fulfill({ contentType: "text/html", body: frame.body }) : route.fulfill({ status: 404, body: "" });
+    const frame = bodies.get(url.host), path = decodeURIComponent(url.pathname.slice(1));
+    if (frame && path === frame.path) return route.fulfill({ contentType: "text/html", body: frame.body });
+    return files[path] === undefined ? route.fulfill({ status: 404, body: "" })
+      : route.fulfill({ contentType: path.endsWith(".css") ? "text/css" : "text/javascript", body: files[path] });
   });
   await page.goto("http://board.test/");
   const sync = (more = {}) => page.evaluate((message) => board.sync(message), {
     frames: frames.map((f, i) => ({
-      path: f.path, name: f.path, file: f.path, x: f.x, y: f.y, w: f.w, h: f.h, html: f.html, note: f.note ?? null,
-      rev: f.rev ?? 1, url: `http://f${i}.test/${f.path}?r=${f.rev ?? 1}`,
+      path: f.path, name: f.path, x: f.x, y: f.y, w: f.w, h: f.h, html: f.html, note: f.note ?? null,
+      rev: f.rev ?? 1, look: f.look ?? f.rev ?? 1, url: `http://f${i}.test/${f.path}?r=${f.rev ?? 1}`,
     })), ...more,
   });
   const heard = async (kind, test = () => true) => {
@@ -397,13 +416,96 @@ const tests = {
     const running = () => b.page.evaluate(() => [...document.querySelectorAll("iframe")].filter((f) => f.style.display !== "none").length);
     assert.equal(await running(), 0);
     const dot = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-    await b.page.evaluate((url) => { for (let i = 0; i < 16; i++) board.picture({ path: `S${i}.html`, rev: 1, url }); }, dot);
+    await b.page.evaluate((url) => { for (let i = 0; i < 16; i++) board.picture({ path: `S${i}.html`, look: 1, url }); }, dot);
     await b.page.waitForFunction(() => document.querySelectorAll("img").length === 16);
     await b.page.evaluate(() => board.zoom({ to: 1 }));
     await b.heard("loaded");
     await b.page.waitForTimeout(200);
     const live = await running();
     assert.ok(live >= 1 && live <= 6, String(live));
+    await b.close();
+  },
+  async "a shared stylesheet that changed shows in the running frames, without a flash"() {
+    const files = DESIGN.files();
+    const b = await open(DESIGN.frames, true, files);
+    await b.click("Home/A.html", 480, 390);
+    await b.click("Home/A.html", 100, 220);
+    const { info } = await b.heard("select", (one) => one.info?.node === 3);
+    assert.equal(info.style["background-color"], "rgb(79, 70, 229)");
+    assert.deepEqual([info.names, info.classes], [{ "background-color": "accent" }, ["button", "big"]]);
+    const watch = (name) => b.inside(name).evaluate(() => {
+      window.started = "once";
+      window.sizes = new Set();
+      const look = () => {
+        window.sizes.add(getComputedStyle(document.querySelector("button")).borderTopLeftRadius);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await watch("A.html");
+    await watch("B.html");
+    files["design/look.css"] = LOOK.replace("var(--accent)", "rgb(255, 0, 0)").replace("8px", "20px");
+    await b.page.evaluate(() => board.restyle({ paths: ["Home/A.html", "Home/B.html"], file: "design/look.css", n: 1 }));
+    const now = await b.heard("select", (one) => one.info?.node === 3);
+    assert.equal(now.info.style["background-color"], "rgb(255, 0, 0)");
+    assert.deepEqual(now.info.names, {});
+    await b.page.waitForTimeout(60);
+    for (const name of ["A.html", "B.html"]) {
+      assert.deepEqual(await b.inside(name).evaluate(() => [window.started, [...window.sizes],
+        document.querySelectorAll("link").length]), ["once", ["8px", "20px"], 1]);
+    }
+    await b.close();
+  },
+  async "a color's name is that of the declaration that wins"() {
+    const b = await open(DESIGN.frames, true, DESIGN.files());
+    const names = async (node) => {
+      await b.page.evaluate((node) => board.select({ frames: ["Home/A.html"], node }), node);
+      return (await b.heard("select", (one) => one.info?.node === node)).info.names;
+    };
+    assert.deepEqual(await names(2), { color: "ink" });
+    assert.deepEqual(await names(4), {});
+    await b.page.evaluate(() => board.set({ path: "Home/A.html", node: 4, fields: { color: "var(--accent)" } }));
+    assert.deepEqual((await b.heard("edit")).changes[0].style, { color: "var(--accent)" });
+    const { info } = await b.heard("select", (one) => one.info?.node === 4);
+    assert.deepEqual([info.names, info.style.color], [{ color: "accent" }, "rgb(79, 70, 229)"]);
+    await b.close();
+  },
+  async "text takes another of the design's styles, and lets go of its own"() {
+    const b = await open(DESIGN.frames, true, DESIGN.files());
+    await b.page.evaluate(() => board.select({ frames: ["Home/A.html"], node: 2 }));
+    await b.heard("select", (one) => one.info?.node === 2);
+    const wear = (style, clear) => b.page.evaluate(([style, clear]) =>
+      board.set({ path: "Home/A.html", node: 2, wear: { style, among: ["title", "note"], clear } }), [style, clear]);
+    await wear("note", ["font-size", "font-weight"]);
+    const [change] = (await b.heard("edit")).changes;
+    assert.deepEqual(change, { node: 2, style: { "font-weight": null }, attrs: {}, classes: { add: "note", drop: ["title"] } });
+    const { info } = await b.heard("select", (one) => one.info?.node === 2);
+    assert.deepEqual([info.style["font-size"], info.classes], ["12px", ["note"]]);
+    await wear(null, []);
+    assert.deepEqual((await b.heard("edit")).changes[0].classes, { add: null, drop: ["note"] });
+    assert.equal(await b.inside("A.html").evaluate(() => document.querySelector("h1").hasAttribute("class")), false);
+    await b.close();
+  },
+  async "an element of a component is picked where it was clicked, and found again there"() {
+    const files = DESIGN.files();
+    const b = await open(DESIGN.frames, true, files);
+    await b.click("Home/A.html", 480, 390);
+    await b.click("Home/A.html", 55, 140);
+    const { info } = await b.heard("select", (one) => one.info);
+    assert.deepEqual([info.node, info.nth, info.part, info.text], [1000002, 1, "app-nav", "Plan"]);
+    assert.ok(info.box[1] >= 130, "the second nav's");
+    await b.page.evaluate(() => board.set({ path: "Home/A.html", node: 1000002, fields: { text: "Plans" } }));
+    assert.equal((await b.heard("edit")).changes[0].node, 1000002);
+    assert.deepEqual(await b.inside("A.html").evaluate(() => [...document.querySelectorAll("nav")].map((nav) => nav.textContent)),
+      ["HomePlan", "HomePlans"]);
+    files["design/parts.js"] = PARTS.replace("Plan", "Plans");
+    b.frames.forEach((frame) => { frame.rev = 2; });
+    await b.sync();
+    const again = await b.heard("select", (one) => one.info?.text === "Plans" && one.info.nth === 1);
+    assert.ok(again.info.box[1] >= 130, "the second nav's");
+    await b.page.waitForTimeout(400);
+    assert.equal(await b.inside("B.html").evaluate(() => document.querySelector("nav").textContent), "HomePlans");
+    b.frames.forEach((frame) => { delete frame.rev; });
     await b.close();
   },
 };

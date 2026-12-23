@@ -13,6 +13,16 @@ use crate::state::AppState;
 use crate::theme::ActiveRushTheme as _;
 
 const LOGIN: &str = "<main>\n  <h1>Hello</h1>\n  <p>Sign in</p>\n</main>\n";
+/// What the frames of a designed canvas share, and those frames.
+const LOOK: &str = ":root {\n  --accent: #4f46e5; /* one blue */\n  --gap: 12px;\n}\n\n\
+.button { background: var(--accent); border-radius: 8px }\n.title { font: 700 28px/1.2 sans-serif }\n";
+const PARTS: &str = "customElements.define(\"app-nav\", class extends HTMLElement {\n\
+  connectedCallback() { this.innerHTML = `<nav><a>Home</a></nav>`; }\n});\n";
+const HOME: &str = "<!doctype html>\n<html>\n<head>\n\
+<link rel=\"stylesheet\" href=\"../design/look.css\">\n\
+<script src=\"../design/parts.js\" defer></script>\n</head>\n<body>\n\
+<app-nav></app-nav>\n<button class=\"button\" style=\"color: red; border-radius: 2px\">Go</button>\n\
+</body>\n</html>\n";
 const CARD: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\">\
 <rect width=\"50\" height=\"40\"/></svg>\n";
 
@@ -26,6 +36,41 @@ struct Canvas {
 impl Canvas {
     /// Opens a canvas of two frames, whose board is told everything but shows nothing.
     fn open<'a>(cx: &'a mut TestAppContext, name: &str) -> (Self, &'a mut VisualTestContext) {
+        Self::open_with(
+            cx,
+            name,
+            &[("Home/Login.html", LOGIN), ("Home/Card.svg", CARD)],
+        )
+    }
+
+    /// Opens a canvas of two frames that share a stylesheet and a script, beside one with
+    /// neither.
+    fn designed<'a>(cx: &'a mut TestAppContext, name: &str) -> (Self, &'a mut VisualTestContext) {
+        let files = [
+            ("Home/A.html", HOME),
+            ("Home/B.html", HOME),
+            ("Home/Card.svg", CARD),
+            ("design/look.css", LOOK),
+            ("design/parts.js", PARTS),
+        ];
+        let (canvas, cx) = Self::open_with(cx, name, &files);
+        canvas.wait(cx, "what they share", |page| {
+            page.shown_sheets().len() == 1
+                && page
+                    .canvas_editor
+                    .shared
+                    .text(&canvas.path("design/parts.js"))
+                    == Some(PARTS)
+        });
+        canvas.told(cx);
+        (canvas, cx)
+    }
+
+    fn open_with<'a>(
+        cx: &'a mut TestAppContext,
+        name: &str,
+        files: &[(&str, &str)],
+    ) -> (Self, &'a mut VisualTestContext) {
         // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -33,9 +78,15 @@ impl Canvas {
         let space = runtime.block_on(async { api.personal_space().await.unwrap().id });
         let folder = api.local_space_path(&space, "").unwrap().join(&name);
         let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(folder.join("Home")).unwrap();
-        std::fs::write(folder.join("Home/Login.html"), LOGIN).unwrap();
-        std::fs::write(folder.join("Home/Card.svg"), CARD).unwrap();
+        for (file, text) in files {
+            let file = folder.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let frames = files
+            .iter()
+            .filter(|(file, _)| file.starts_with("Home/"))
+            .count();
         cx.executor().allow_parking();
         let state = cx.update(|cx| {
             gpui_component::init(cx);
@@ -60,7 +111,7 @@ impl Canvas {
         };
         canvas.wait(cx, "the frames", |page| {
             let placed = page.canvas.placed();
-            placed.len() == 2 && placed.iter().all(|placed| page.is_frame_read(placed))
+            placed.len() == frames && placed.iter().all(|placed| page.is_frame_read(placed))
         });
         canvas.page.read_with(cx, |page, _| {
             assert_eq!(page.canvas.selected_frame, None, "nobody picked one");
@@ -162,11 +213,14 @@ fn an_edit_goes_to_the_file_and_undo_goes_back_to_the_board(cx: &mut TestAppCont
         .as_array()
         .unwrap()
         .iter()
-        .map(|frame| (frame["file"].as_str().unwrap(), frame["rev"].as_u64()))
+        .map(|frame| (frame["path"].as_str().unwrap(), frame["rev"].as_u64()))
         .collect();
     assert_eq!(
         names,
-        [("Home/Card.svg", Some(1)), ("Home/Login.html", Some(1))]
+        [
+            ("Edits.canvas/Home/Card.svg", Some(1)),
+            ("Edits.canvas/Home/Login.html", Some(1))
+        ]
     );
 
     canvas.pick_heading(cx);
@@ -569,4 +623,202 @@ fn an_element_a_bot_is_at_is_measured_again_once_the_frame_has_loaded(cx: &mut T
     canvas.told(cx);
     assert_eq!(bounds(cx), None);
     assert_eq!(asked(cx), 1);
+}
+
+impl Canvas {
+    /// Fills a field of what the frames share, and waits until it is saved.
+    fn commit_shared(&self, cx: &mut VisualTestContext, name: &str, written: &str) {
+        self.page.update(cx, |page, cx| {
+            page.commit_shared_named(name, written, cx);
+        });
+        self.saved(cx);
+    }
+
+    fn undo(&self, cx: &mut VisualTestContext) {
+        self.says(cx, json!({ "said": "command", "name": "undo" }));
+        self.saved(cx);
+    }
+
+    fn errors(&self, cx: &mut VisualTestContext) -> [Option<String>; 2] {
+        self.page.read_with(cx, |page, _| {
+            [page.canvas_editor.error.clone(), page.fields.error.clone()]
+        })
+    }
+
+    /// Picks an element of frame A.
+    fn pick_in_a(&self, cx: &mut VisualTestContext, node: usize, tag: &str, style: Value) {
+        let path = self.path("Home/A.html");
+        self.says(
+            cx,
+            json!({ "said": "select", "frames": [path], "path": path, "info": {
+                "node": node, "chain": [node], "tag": tag, "box": [8, 20, 300, 40],
+                "text": "Go", "way": "flow", "sizable": true, "style": style,
+                "classes": ["button"], "names": { "background-color": "accent" },
+            }}),
+        );
+    }
+}
+
+// Failure cases: a change to a shared color reaches the file but not the frames, or loads them
+// again; it touches more of the stylesheet than the value; undo leaves the file changed.
+#[gpui::test]
+fn a_shared_value_changes_once_for_every_frame(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::designed(cx, "Tokens");
+    let restyled = |cx: &mut VisualTestContext| {
+        let told = canvas.told(cx);
+        let last = |name: &str| told.iter().rev().find(|(what, _)| what == name);
+        let frames = &last("sync").expect("their pictures are old").1["frames"];
+        for (frame, looks) in [(0, true), (1, true), (2, false)] {
+            assert_eq!(frames[frame]["rev"], 1, "no frame loads again");
+            assert_eq!(frames[frame]["look"].as_u64() > Some(1), looks);
+        }
+        last("restyle").expect("the frames are told").1.clone()
+    };
+    let both = [canvas.path("Home/A.html"), canvas.path("Home/B.html")];
+    let sheet = canvas.path("design/look.css");
+    canvas.commit_shared(cx, "--accent", "#ff0000");
+    let red = LOOK.replace("#4f46e5", "#ff0000");
+    assert_eq!(canvas.file("design/look.css"), red);
+    assert_eq!(
+        restyled(cx),
+        json!({ "paths": both, "file": sheet, "n": 1 })
+    );
+    canvas.commit_shared(cx, ".title font-size", "32px");
+    assert!(canvas.file("design/look.css").contains("32px"));
+    canvas.undo(cx);
+    assert_eq!(canvas.file("design/look.css"), red);
+    canvas.undo(cx);
+    assert_eq!(canvas.file("design/look.css"), LOOK);
+    assert_eq!(restyled(cx)["n"], 4);
+    assert_eq!(canvas.errors(cx), [None, None]);
+}
+
+// Failure case: a bot changed the stylesheet, and the user's change writes over it.
+#[gpui::test]
+fn a_shared_file_a_bot_changed_is_not_written_over(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::designed(cx, "Bots");
+    let file = canvas.folder.join("design/look.css");
+    let write = |text: &str| {
+        // Files tell their versions apart by the time they were written.
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&file, text).unwrap();
+    };
+    let green = LOOK.replace("#4f46e5", "#00ff00");
+    write(&green);
+    canvas.commit_shared(cx, "--accent", "#ff0000");
+    assert_eq!(canvas.file("design/look.css"), green);
+    let error = "look.css changed meanwhile, so your change was left out.";
+    assert_eq!(canvas.errors(cx)[0].as_deref(), Some(error));
+    let sheet = canvas.path("design/look.css");
+    canvas.wait(cx, "the bot's color", |page| {
+        page.canvas_editor.shared.text(&sheet) == Some(green.as_str())
+    });
+
+    // Told of the change, the frames show it, and the user goes on from there.
+    canvas.told(cx);
+    let blue = LOOK.replace("#4f46e5", "#0000ff");
+    write(&blue);
+    canvas
+        .page
+        .update(cx, |page, cx| page.canvas_file_changed(&sheet, cx));
+    canvas.wait(cx, "the bot's color", |page| {
+        page.canvas_editor.shared.text(&sheet) == Some(blue.as_str())
+    });
+    let told = canvas.told(cx);
+    assert!(told.iter().any(|(what, _)| what == "restyle"));
+    canvas.commit_shared(cx, "--gap", "16px");
+    assert_eq!(canvas.file("design/look.css"), blue.replace("12px", "16px"));
+}
+
+// Failure cases: the class changes but the picked element keeps its own value over it; undo takes
+// two steps, or puts back only one of the files.
+#[gpui::test]
+fn a_change_for_all_that_wear_a_class_goes_to_its_stylesheet(cx: &mut TestAppContext) {
+    use crate::models::canvas::board::Field;
+    let (canvas, cx) = Canvas::designed(cx, "Classes");
+    let style = json!({ "display": "block", "border-top-left-radius": "2px",
+        "background-color": "rgb(79, 70, 229)" });
+    let commit = |cx: &mut VisualTestContext, reach: Option<&str>, written: &str| {
+        canvas.pick_in_a(cx, 6, "button", style.clone());
+        canvas.told(cx);
+        canvas.page.update_in(cx, |page, window, cx| {
+            let rush = *cx.rush_theme();
+            page.render_fields(rush, window, cx);
+            page.reach_for(reach);
+            page.commit_field(Field::Radius, written.into(), cx);
+        });
+    };
+    commit(cx, Some("button"), "12");
+    canvas.saved(cx);
+    assert_eq!(canvas.errors(cx), [None, None]);
+    assert_eq!(
+        canvas.file("design/look.css"),
+        LOOK.replace("radius: 8px", "radius: 12px")
+    );
+    assert_eq!(
+        canvas.file("Home/A.html"),
+        HOME.replace("color: red; border-radius: 2px", "color: red")
+    );
+    assert_eq!(canvas.file("Home/B.html"), HOME);
+    let told = canvas.told(cx);
+    assert!(told.iter().all(|(what, _)| what != "set"));
+    canvas.undo(cx);
+    assert_eq!(canvas.file("design/look.css"), LOOK);
+    assert_eq!(canvas.file("Home/A.html"), HOME);
+
+    // For itself alone, it goes to the element as before.
+    commit(cx, None, "4");
+    let told = canvas.told(cx);
+    assert!(told.iter().any(|(what, _)| what == "set"));
+}
+
+// Failure cases: an element a component draws is looked for in the frame's own file; the other
+// frames go on with the old component.
+#[gpui::test]
+fn an_element_of_a_component_changes_in_its_script(cx: &mut TestAppContext) {
+    use crate::models::canvas::parts::APART;
+    let (canvas, cx) = Canvas::designed(cx, "Parts");
+    canvas.pick_in_a(cx, APART + 1, "a", json!({ "display": "inline" }));
+    let picked = canvas.page.read_with(cx, |page, _| page.selection());
+    assert_eq!(
+        picked.unwrap().place.as_deref(),
+        Some("<a> of Parts.canvas/Home/A.html, which Parts.canvas/design/parts.js, line 2 draws")
+    );
+    let path = canvas.path("Home/A.html");
+    let edit = |rev: u64, was: &str, now: &str| {
+        json!({ "said": "edit", "path": path, "rev": rev, "changes": [
+            { "node": APART + 1, "text": { "run": null, "was": was, "now": now } },
+        ]})
+    };
+    canvas.says(cx, edit(1, "Home", "Start"));
+    canvas.saved(cx);
+    assert_eq!(canvas.errors(cx), [None, None]);
+    assert_eq!(
+        canvas.file("design/parts.js"),
+        PARTS.replace("Home", "Start")
+    );
+    assert_eq!(canvas.file("Home/A.html"), HOME);
+    let frames = canvas.frames(cx);
+    let revs: Vec<_> = frames.iter().map(|frame| frame["rev"].as_u64()).collect();
+    assert_eq!(revs, [Some(2), Some(2), Some(1)]);
+    canvas.undo(cx);
+    assert_eq!(canvas.file("design/parts.js"), PARTS);
+    assert_eq!(canvas.frames(cx)[1]["rev"], 3);
+}
+
+// Failure case: a new frame knows nothing of the design of those beside it.
+#[gpui::test]
+fn a_new_frame_shares_the_design_of_those_beside_it(cx: &mut TestAppContext) {
+    let (canvas, cx) = Canvas::designed(cx, "Newer");
+    canvas
+        .page
+        .update(cx, |page, cx| page.create_canvas_frame(cx));
+    canvas.saved(cx);
+    let made = canvas.file("Home/Frame 1.html");
+    for tag in [
+        "<link rel=\"stylesheet\" href=\"../design/look.css\">",
+        "<script src=\"../design/parts.js\" defer></script>",
+    ] {
+        assert_eq!(made.matches(tag).count(), 1, "{made}");
+    }
 }

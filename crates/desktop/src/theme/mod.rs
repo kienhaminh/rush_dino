@@ -2,13 +2,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, Global, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    WindowAppearance, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, BoxShadow, Div, ElementId, Entity, Focusable as _, Global, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
+    px, rgb,
 };
 use gpui_base::motion::Interpolate as _;
 use gpui_component::{
     Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    ThemeStyled as _,
+    color_picker::{ColorPickerState, ColorSelect},
     h_flex,
     input::{AnyInputState, Input, InputState, Textarea, TextareaState},
     select::{Select, SelectDelegate, SelectItem},
@@ -1163,20 +1166,98 @@ pub fn select_button(
     label: impl Into<SharedString>,
     rush: &RushTheme,
 ) -> ThemeButton {
-    field_control(ThemeButton::select(id)).child(
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_1p5()
-            .items_center()
-            .justify_between()
-            .child(div().min_w_0().truncate().child(label.into()))
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(crate::theme::ICON_SM)
-                    .text_color(rush.icon),
-            ),
-    )
+    select_button_led(id, None, label, rush)
+}
+
+/// A [`select_button`] with something small before its choice, such as a [`swatch`].
+pub fn select_button_led(
+    id: impl Into<ElementId>,
+    lead: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> ThemeButton {
+    field_control(ThemeButton::select(id)).child(select_choice(lead, label, rush))
+}
+
+fn select_choice(
+    lead: Option<AnyElement>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1p5()
+        .items_center()
+        // A button sets its own text size, a step above that of the fields beside it.
+        .text_size(FIELD_TEXT)
+        .children(lead)
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .size(crate::theme::ICON_SM)
+                .text_color(rush.icon),
+        )
+}
+
+/// Any color, chosen from a palette or by its hex value, faced like a [`select_button`] with a
+/// [`swatch`]. `featured` come first in the palette. The crate's own field is shorter than the
+/// controls beside it, so it lies over this face unseen, and takes the pointer and the keyboard.
+pub fn color_select(
+    state: &Entity<ColorPickerState>,
+    featured: Vec<Hsla>,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let color = state.read(cx).value();
+    let marked =
+        window.last_input_was_keyboard() && state.read(cx).focus_handle(cx).is_focused(window);
+    let field = ColorSelect::new(state)
+        .small()
+        .featured_colors(featured)
+        .accessibility_label(label)
+        .opacity(0.);
+    div()
+        .relative()
+        .w_full()
+        .child(
+            h_flex()
+                .h(CONTROL_HEIGHT)
+                .px(FIELD_INSET)
+                .rounded(RADIUS_SM)
+                .border_1()
+                .border_color(rush.hair2)
+                .bg(rush.field_face())
+                .text_size(FIELD_TEXT)
+                .text_color(rush.text)
+                .when(marked, |this| this.focus_ring_style(window, cx))
+                .child(select_choice(
+                    color.map(|color| swatch(color, rush).into_any_element()),
+                    color.map_or("None".into(), |color| color.to_hex()),
+                    rush,
+                )),
+        )
+        .child(
+            h_flex()
+                .absolute()
+                .inset_0()
+                .items_end()
+                .child(field.w_full()),
+        )
+}
+
+/// A color of the user's work, as large as an icon beside its name. The edge keeps one that is
+/// close to the surface in sight.
+pub fn swatch(color: Hsla, rush: &RushTheme) -> Div {
+    div()
+        .size(ICON_MD)
+        .flex_shrink_0()
+        .rounded(RADIUS_SM)
+        .border_1()
+        .border_color(rush.hair2)
+        .bg(color)
 }
 
 /// A button that opens a menu to choose from (a filter, a period): its current choice on the

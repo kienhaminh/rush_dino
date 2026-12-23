@@ -59,6 +59,18 @@ A canvas is a board of frames: screens, drawings, or variations of one idea side
 - **Go back.** `⌘Z` undoes changes across frames, moved, copied and deleted ones too. The history button lists what the picked frame held after each save, with who saved it.
 - **Export** the picked frame as a PNG at twice its size.
 
+### One design for every frame
+
+Frames can share their colors, text styles and repeated parts, such as a menu bar. Change one of them once and every frame shows it, without loading again.
+
+- **See what is shared.** Click an empty spot of the board and open the properties. **Shared styles** lists the colors, text styles, fonts and sizes the frames have in common. When they share nothing yet, **Ask the team to set it up** asks your bots to do it.
+- **Use a shared color.** The color of an element shows its name, such as *accent*, when it is a shared one. Choose another from the list, or the icon beside a color to swap it for a shared one.
+- **Change one or all.** Pick a button and set **Change** to **Every .button**. What you change next goes to every button that looks like it. **This one** keeps the change to the button you picked.
+- **Change a text style** with **Style**: the text then looks like the others with that style.
+- **Edit a repeated part** in any frame, by clicking in it or writing in it. The change shows wherever the part is used.
+
+What frames share is in ordinary files too: a `.css` file for colors, sizes and styles, and a `.js` file for repeated parts. They can be anywhere in My Space, so pages can use the same ones. A frame you add takes over what the frames beside it share.
+
 A canvas is a folder that ends in `.canvas`. Its frames are ordinary `.html` and `.svg` files, folders in it are the pages of the board, and `canvas.json` keeps where the frames lie.
 
 <Note>
