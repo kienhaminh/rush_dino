@@ -21,8 +21,7 @@ async fn a_mission_recalls_the_project_the_server_recorded_for_it() {
     assert_eq!(unpinned.keys(), ["general"]);
 }
 
-#[tokio::test]
-async fn a_space_file_mission_falls_back_to_space_files_for_recall() {
+async fn pool_with_space_file() -> SqlitePool {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp-doc', 'Docs', '/tmp/docs')")
         .execute(&pool)
@@ -35,6 +34,12 @@ async fn a_space_file_mission_falls_back_to_space_files_for_recall() {
     .execute(&pool)
     .await
     .unwrap();
+    pool
+}
+
+#[tokio::test]
+async fn a_space_file_mission_falls_back_to_space_files_for_recall() {
+    let pool = pool_with_space_file().await;
 
     let on_file = RecallScopes::for_turn(&pool, "scout", Some("space-file-sf1")).await;
     assert_eq!(on_file.keys(), ["general", "project:sp-doc", "bot:scout"]);
@@ -42,18 +47,7 @@ async fn a_space_file_mission_falls_back_to_space_files_for_recall() {
 
 #[tokio::test]
 async fn space_for_conversation_resolves_inbox_subagent_and_routine_chats() {
-    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
-    sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp-doc', 'Docs', '/tmp/docs')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) \
-         VALUES ('sf1', 'sp-doc', 'spec.md', 'conv-sf1', 'space-file-sf1')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
+    let pool = pool_with_space_file().await;
     sqlx::query(
         "INSERT INTO conversations (id, kind, source, owner_id, title, parent_id, created_at, updated_at) \
          VALUES ('subagent:r1', 'agent', 'subagent:fresh', 'local', 'Sub', 'inbox-scout@conv-sf1', 'now', 'now')",
