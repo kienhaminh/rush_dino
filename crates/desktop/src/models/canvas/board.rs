@@ -91,6 +91,27 @@ pub enum Command {
     Delete,
     Duplicate,
     StopUsing,
+    /// Turn to another slide of the deck.
+    Next,
+    Previous,
+    First,
+    Last,
+    /// End the show.
+    End,
+}
+
+impl Command {
+    /// The slide a turn from `now` leads to among so many, when that is another.
+    pub fn turn(self, now: usize, count: usize) -> Option<usize> {
+        let to = match self {
+            Self::Next => now + 1,
+            Self::Previous => now.checked_sub(1)?,
+            Self::First => 0,
+            Self::Last => count.checked_sub(1)?,
+            _ => return None,
+        };
+        (to != now && to < count).then_some(to)
+    }
 }
 
 /// Changes to one frame's elements, already made in the running frame.

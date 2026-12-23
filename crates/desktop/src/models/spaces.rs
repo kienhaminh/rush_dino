@@ -35,6 +35,10 @@ impl FolderSpace {
 pub enum FileKind {
     Folder,
     Canvas,
+    /// A canvas whose frames are shown one after the other. Its name tells it from the others: to
+    /// the server it is one of them.
+    #[serde(rename(serialize = "canvas"), skip_deserializing)]
+    Slides,
     Song,
     Video,
     Doc,
@@ -66,6 +70,7 @@ impl FileKind {
         };
         match ext {
             "canvas" => Self::Canvas,
+            "slides" => Self::Slides,
             "song" => Self::Song,
             "rdvideo" => Self::Video,
             "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
@@ -87,10 +92,26 @@ impl FileKind {
         }
     }
 
+    /// The kind of the entry at `path`, when all that is known of it is a kind as servers name
+    /// them, which have fewer.
+    pub fn of(self, path: &str) -> Self {
+        match (self, Self::from_name(path)) {
+            (Self::Other, Self::Office) => Self::Office,
+            (Self::Canvas, Self::Slides) => Self::Slides,
+            _ => self,
+        }
+    }
+
+    /// A folder whose pages and drawings run side by side, or one after the other.
+    pub fn holds_frames(self) -> bool {
+        matches!(self, Self::Canvas | Self::Slides)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Folder => "Folder",
             Self::Canvas => "Canvas",
+            Self::Slides => "Slides",
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
@@ -120,7 +141,7 @@ impl FileKind {
         match self {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
-            Self::Doc | Self::Text | Self::Pdf | Self::Office => FileFilter::Docs,
+            Self::Doc | Self::Text | Self::Pdf | Self::Office | Self::Slides => FileFilter::Docs,
             Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
@@ -136,6 +157,7 @@ pub enum NewFileKind {
     SvgFrame,
     File,
     Canvas,
+    Slides,
     Song,
     Video,
     Doc,
@@ -147,6 +169,7 @@ impl NewFileKind {
             Self::SvgFrame => "Frame",
             Self::File => "File",
             Self::Canvas => "Canvas",
+            Self::Slides => "Slides",
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
@@ -159,6 +182,7 @@ impl NewFileKind {
             Self::SvgFrame => "Frame.svg",
             Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
+            Self::Slides => "Untitled.slides",
             Self::Song => "Untitled.song",
             Self::Video => "Untitled.rdvideo",
             Self::Doc => "Untitled.md",
@@ -253,7 +277,28 @@ impl PendingCheck {
     }
 }
 
-/// One path in a Space's tree. A `*.canvas` bundle folder is one entry of kind canvas.
+/// The folder that is one canvas or one deck of slides, by its name.
+fn is_board_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, _)| !stem.is_empty())
+        && FileKind::from_name(name).holds_frames()
+}
+
+/// If `path` names a canvas or a deck, or something in one (`Deck.slides/hero.svg`), the path of
+/// that folder.
+pub fn board_root(path: &str) -> Option<&str> {
+    let mut end = 0;
+    for segment in path.split('/') {
+        let next = end + segment.len();
+        if is_board_name(segment) {
+            return Some(&path[..next]);
+        }
+        end = next + 1;
+    }
+    None
+}
+
+/// One path in a Space's tree. A `*.canvas` or `*.slides` folder is one entry of that kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
@@ -647,7 +692,7 @@ pub fn entry_detail(entry: &TreeEntry) -> String {
         };
     }
     match entry.size {
-        Some(size) if !matches!(entry.kind, FileKind::Canvas) => {
+        Some(size) if !entry.kind.holds_frames() => {
             format!("{}, {}", entry.kind.label(), human_size(size))
         }
         _ => entry.kind.label().to_owned(),

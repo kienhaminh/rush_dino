@@ -37,12 +37,22 @@ const DESIGN = {
 };
 const DRAWING = `<!doctype html><style>html,body{margin:0;overflow:hidden}body>svg{display:block}</style><svg data-rd="0" xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 800 600"><rect data-rd="1" x="100" y="100" width="200" height="100" fill="red"/><g data-rd="2" transform="translate(400 300)"><path data-rd="3" d="M0 0h100v100h-100z"/></g><text data-rd="4" x="40" y="500" font-size="40">Label</text></svg>`;
 
+const SLIDE = (name) => `<!doctype html><style>body{margin:0;font:40px sans-serif;height:1080px;position:relative}</style>
+<body data-rd="0"><h1 data-rd="1" style="position:absolute;left:100px;top:100px;margin:0;width:800px;height:120px">${name}</h1>
+<div data-rd="2" style="position:absolute;left:1000px;top:600px;width:400px;height:200px;background:#cde"></div>
+<button data-rd="3" onclick="this.textContent++" style="position:absolute;left:200px;top:900px;width:100px;height:60px">0</button>
+<input data-rd="4" style="position:absolute;left:400px;top:900px;width:200px;height:60px">
+<a data-rd="5" href="Two.html" style="position:absolute;left:700px;top:890px;width:100px;height:60px">Two</a></body>`;
+const SLIDES = ["One", "Two"].map((name) => ({ path: `${name}.html`, x: 0, y: 0, w: 1920, h: 1080, html: true, body: SLIDE(name) }));
+
 const browser = await chromium.launch();
 const open = async (frames = [
   { path: "Home.html", x: 0, y: 0, w: 500, h: 400, html: true, body: HOME },
   { path: "Second.html", x: 620, y: 0, w: 500, h: 400, html: true, body: HOME.replace("Hello", "Second") },
   { path: "Icon.svg", x: 0, y: 520, w: 400, h: 300, html: false, body: DRAWING },
-], drawn = true, files = {}) => {
+], drawn = true, files = {}, as) => {
+  // A deck shows one of its frames, and `held` is one that does not answer yet.
+  let on = frames[0].path, held = null, free = null;
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const said = [];
   const failed = [];
@@ -59,10 +69,11 @@ const open = async (frames = [
   await page.addInitScript({ content: source("board.js") });
   await page.addInitScript({ content: source("frame.js") });
   const bodies = new Map(frames.map((frame, i) => [`f${i}.test`, frame]));
-  await page.route("**/*", (route) => {
+  await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.host === "board.test") return route.fulfill({ contentType: "text/html", body: source("board.html") });
     const frame = bodies.get(url.host), path = decodeURIComponent(url.pathname.slice(1));
+    if (frame && path === held) await new Promise((then) => { free = then; });
     if (frame && path === frame.path) return route.fulfill({ contentType: "text/html", body: frame.body });
     return files[path] === undefined ? route.fulfill({ status: 404, body: "" })
       : route.fulfill({ contentType: path.endsWith(".css") ? "text/css" : "text/javascript", body: files[path] });
@@ -72,7 +83,7 @@ const open = async (frames = [
     frames: frames.map((f, i) => ({
       path: f.path, name: f.path, x: f.x, y: f.y, w: f.w, h: f.h, html: f.html, note: f.note ?? null,
       rev: f.rev ?? 1, look: f.look ?? f.rev ?? 1, url: `http://f${i}.test/${f.path}?r=${f.rev ?? 1}`,
-    })), ...more,
+    })).filter((f) => !as || f.path === on), as, ...more,
   });
   const heard = async (kind, test = () => true) => {
     for (let i = 0; i < 100; i++) {
@@ -108,7 +119,9 @@ const open = async (frames = [
   await heard("shown");
   await page.waitForTimeout(40);
   said.length = 0;
-  return { page, frames, bodies, said, sync, heard, view, spot, click, drag, inside, close };
+  const show = (path) => { on = path; };
+  const hold = (path) => { held = path; if (!path && free) free(); };
+  return { show, hold, page, frames, bodies, said, sync, heard, view, spot, click, drag, inside, close };
 };
 
 const tests = {
@@ -484,6 +497,91 @@ const tests = {
     await wear(null, []);
     assert.deepEqual((await b.heard("edit")).changes[0].classes, { add: null, drop: ["note"] });
     assert.equal(await b.inside("A.html").evaluate(() => document.querySelector("h1").hasAttribute("class")), false);
+    await b.close();
+  },
+  async "a deck shows one slide, which stays until the next has loaded"() {
+    const b = await open(SLIDES, true, {}, "stage");
+    const { z, x } = await b.view();
+    assert.ok(Math.abs(z - (1200 - 64) / 1920) < 0.001, "as large as the stage lets it be");
+    assert.ok(Math.abs(x - 32) < 0.01);
+    assert.equal(await b.page.evaluate(() => document.querySelectorAll(".label, .ring").length), 0);
+    b.show("Two.html");
+    b.hold("Two.html");
+    await b.sync();
+    await b.page.waitForTimeout(80);
+    const boxes = () => b.page.evaluate(() => [...document.querySelectorAll(".frame")]
+      .map((box) => [box.querySelector("iframe").src.match(/(\w+)\.html/)[1], Number(box.style.zIndex) > 100]));
+    assert.deepEqual((await boxes()).sort(), [["One", true], ["Two", false]]);
+    b.hold(null);
+    await b.heard("loaded", (one) => one.path === "Two.html");
+    await b.page.waitForTimeout(80);
+    assert.deepEqual(await boxes(), [["Two", false]]);
+    await b.page.setViewportSize({ width: 900, height: 900 });
+    await b.heard("view", (v) => Math.abs(v.z - (900 - 64) / 1920) < 0.001);
+    // Zoomed in, the slide moves within the stage and the next one is seen as near.
+    await b.page.evaluate(() => board.zoom({ to: 2 }));
+    await b.page.mouse.move(300, 300);
+    await b.page.mouse.wheel(-9000, 0);
+    assert.equal((await b.heard("view", (v) => v.x === 32)).z, 2);
+    b.show("One.html");
+    await b.sync();
+    await b.heard("loaded");
+    assert.equal((await b.view()).z, 2);
+    await b.close();
+  },
+  async "on a slide one click picks an element, and a drag takes it along"() {
+    const b = await open(SLIDES, true, {}, "stage");
+    await b.click("One.html", 200, 160);
+    const { info, frames } = await b.heard("select", (one) => one.info);
+    assert.deepEqual([info.tag, frames], ["h1", ["One.html"]]);
+    await b.drag(await b.spot("One.html", 1050, 650), await b.spot("One.html", 1150, 650));
+    const moved = await b.heard("edit");
+    assert.equal(moved.changes[0].node, 2);
+    const left = parseFloat(moved.changes[0].style.left);
+    assert.ok(Math.abs(left - 1100) < 3, String(left));
+    // Beside everything the slide itself stays picked.
+    await b.page.mouse.click(600, 880);
+    assert.deepEqual(await b.heard("select", (one) => !one.info), { said: "select", frames: ["One.html"], path: null, info: null });
+    await b.page.keyboard.press("Backspace");
+    await b.page.keyboard.press("ArrowDown");
+    assert.equal((await b.heard("command")).name, "next");
+    await b.page.keyboard.press("ArrowLeft");
+    assert.equal((await b.heard("command")).name, "previous");
+    await b.page.keyboard.press("Meta+a");
+    await b.page.keyboard.press("Escape");
+    assert.equal(b.said.some((one) => one.said === "select"), false);
+    await b.close();
+  },
+  async "in the show keys and clicks turn the slides, but for what a slide uses itself"() {
+    const b = await open(SLIDES, true, {}, "show");
+    const { x, y, z } = await b.view();
+    assert.deepEqual([x, z], [0, 1200 / 1920]);
+    assert.ok(Math.abs(y - (900 - 675) / 2) < 0.01);
+    const said = async (name) => assert.equal((await b.heard("command")).name, name);
+    for (const [key, name] of [["ArrowRight", "next"], ["Space", "next"], ["Shift+Space", "previous"], ["PageUp", "previous"], ["End", "last"], ["Escape", "end"]]) {
+      await b.page.keyboard.press(key);
+      await said(name);
+    }
+    await b.page.mouse.click(600, 20);
+    await said("next");
+    await b.click("One.html", 1800, 1000);
+    await said("next");
+    // Now the slide has the keys.
+    await b.page.keyboard.press("ArrowLeft");
+    await said("previous");
+    await b.click("One.html", 250, 910);
+    await b.page.keyboard.press("Space");
+    await b.click("One.html", 450, 910);
+    await b.page.keyboard.type("a b");
+    await b.page.waitForTimeout(80);
+    assert.deepEqual(b.said.filter((one) => one.said === "command"), []);
+    assert.equal(await b.inside("One.html").evaluate(() => document.querySelector("button").textContent), "2");
+    await b.page.keyboard.press("Escape");
+    await said("end");
+    await b.page.mouse.wheel(0, 500);
+    await b.click("One.html", 720, 910);
+    assert.equal((await b.heard("open")).path, "Two.html");
+    assert.equal(b.said.some((one) => one.said === "command" || one.said === "view"), false);
     await b.close();
   },
   async "an element of a component is picked where it was clicked, and found again there"() {

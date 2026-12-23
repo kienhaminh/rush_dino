@@ -26,9 +26,9 @@ const HOME: &str = "<!doctype html>\n<html>\n<head>\n\
 const CARD: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\">\
 <rect width=\"50\" height=\"40\"/></svg>\n";
 
-struct Canvas {
-    page: Entity<FilePage>,
-    folder: PathBuf,
+pub(super) struct Canvas {
+    pub(super) page: Entity<FilePage>,
+    pub(super) folder: PathBuf,
     name: String,
     _runtime: tokio::runtime::Runtime,
 }
@@ -71,10 +71,28 @@ impl Canvas {
         name: &str,
         files: &[(&str, &str)],
     ) -> (Self, &'a mut VisualTestContext) {
+        let frames = files
+            .iter()
+            .filter(|(file, _)| file.starts_with("Home/"))
+            .count();
+        let (canvas, cx) = Self::open_file(cx, &format!("{name}.canvas"), files, frames);
+        canvas.page.read_with(cx, |page, _| {
+            assert_eq!(page.canvas.selected_frame, None, "nobody picked one");
+        });
+        (canvas, cx)
+    }
+
+    /// Opens a canvas or a deck with this many frames among its files.
+    pub(super) fn open_file<'a>(
+        cx: &'a mut TestAppContext,
+        name: &str,
+        files: &[(&str, &str)],
+        frames: usize,
+    ) -> (Self, &'a mut VisualTestContext) {
         // Nothing listens there: My Space needs no server.
         let api = ApiClient::new("http://127.0.0.1:1", &"55".repeat(32)).unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let name = format!("{name}.canvas");
+        let name = name.to_owned();
         let space = runtime.block_on(async { api.personal_space().await.unwrap().id });
         let folder = api.local_space_path(&space, "").unwrap().join(&name);
         let _ = std::fs::remove_dir_all(&folder);
@@ -83,10 +101,6 @@ impl Canvas {
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, text).unwrap();
         }
-        let frames = files
-            .iter()
-            .filter(|(file, _)| file.starts_with("Home/"))
-            .count();
         cx.executor().allow_parking();
         let state = cx.update(|cx| {
             gpui_component::init(cx);
@@ -99,7 +113,8 @@ impl Canvas {
         });
         let path = name.clone();
         let (page, cx) = cx.add_window_view(|window, cx| {
-            let mut page = FilePage::new(state, space, path, FileKind::Canvas, window, cx);
+            let kind = FileKind::from_name(&path);
+            let mut page = FilePage::new(state, space, path, kind, window, cx);
             page.live.stand_in = Some(Vec::new());
             page
         });
@@ -113,15 +128,17 @@ impl Canvas {
             let placed = page.canvas.placed();
             placed.len() == frames && placed.iter().all(|placed| page.is_frame_read(placed))
         });
-        canvas.page.read_with(cx, |page, _| {
-            assert_eq!(page.canvas.selected_frame, None, "nobody picked one");
-        });
         canvas.says(cx, json!({ "said": "ready" }));
         (canvas, cx)
     }
 
     /// Runs the page until `ready`: its reads and saves happen on the app's own threads.
-    fn wait(&self, cx: &mut VisualTestContext, what: &str, ready: impl Fn(&FilePage) -> bool) {
+    pub(super) fn wait(
+        &self,
+        cx: &mut VisualTestContext,
+        what: &str,
+        ready: impl Fn(&FilePage) -> bool,
+    ) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             cx.run_until_parked();
@@ -134,25 +151,25 @@ impl Canvas {
     }
 
     /// Reads the folder again. A read that is still under way would take the place of this one.
-    fn reread(&self, cx: &mut VisualTestContext) {
+    pub(super) fn reread(&self, cx: &mut VisualTestContext) {
         self.wait(cx, "the earlier read", |page| !page.canvas_editor.reading);
         self.page.update(cx, |page, cx| page.load_canvas(cx));
     }
 
-    fn saved(&self, cx: &mut VisualTestContext) {
+    pub(super) fn saved(&self, cx: &mut VisualTestContext) {
         self.wait(cx, "the save", |page| {
             !page.canvas_editor.dirty() && !page.canvas_editor.creating
         });
     }
 
-    fn says(&self, cx: &mut VisualTestContext, said: Value) {
+    pub(super) fn says(&self, cx: &mut VisualTestContext, said: Value) {
         let said = serde_json::from_value(said).unwrap();
         self.page.update(cx, |page, cx| page.board_said(said, cx));
         cx.run_until_parked();
     }
 
     /// What the board was told since it was last asked, as (what, with).
-    fn told(&self, cx: &mut VisualTestContext) -> Vec<(String, Value)> {
+    pub(super) fn told(&self, cx: &mut VisualTestContext) -> Vec<(String, Value)> {
         cx.run_until_parked();
         let told = self.page.update(cx, |page, _| {
             page.live.stand_in.replace(Vec::new()).unwrap()
@@ -177,11 +194,11 @@ impl Canvas {
             .clone()
     }
 
-    fn path(&self, frame: &str) -> String {
+    pub(super) fn path(&self, frame: &str) -> String {
         format!("{}/{frame}", self.name)
     }
 
-    fn file(&self, frame: &str) -> String {
+    pub(super) fn file(&self, frame: &str) -> String {
         std::fs::read_to_string(self.folder.join(frame)).unwrap()
     }
 
@@ -244,11 +261,9 @@ fn an_edit_goes_to_the_file_and_undo_goes_back_to_the_board(cx: &mut TestAppCont
         canvas.file("Home/Login.html"),
         LOGIN.replace("<h1>", "<h1 style=\"color: red\">")
     );
-    let told = canvas.told(cx);
-    assert!(
-        told.iter().all(|(what, _)| what != "sync"),
-        "the frame that made the edit goes on: {told:?}"
-    );
+    let login = canvas.frames(cx).remove(1);
+    assert_eq!(login["rev"], 1, "the frame that made the edit goes on");
+    assert_eq!(login["look"], 2, "but a picture of it is out of date");
 
     canvas.says(cx, json!({ "said": "command", "name": "undo" }));
     canvas.saved(cx);
@@ -634,7 +649,7 @@ impl Canvas {
         self.saved(cx);
     }
 
-    fn undo(&self, cx: &mut VisualTestContext) {
+    pub(super) fn undo(&self, cx: &mut VisualTestContext) {
         self.says(cx, json!({ "said": "command", "name": "undo" }));
         self.saved(cx);
     }

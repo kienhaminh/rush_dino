@@ -8,7 +8,7 @@ use crate::models::spaces::{FileKind, NewFileKind, TreeEntry};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 mod board;
-pub(super) use board::{canvas_index, complete_index, place_frames};
+pub(super) use board::{change_slides, complete_index, open, place_frames};
 
 #[cfg(unix)]
 mod unix;
@@ -83,19 +83,16 @@ pub(super) fn revision(m: &fs::Metadata) -> String {
 }
 
 pub(super) fn kind(path: &str, m: &fs::Metadata) -> FileKind {
-    if m.is_dir() {
-        if path.to_ascii_lowercase().ends_with(".canvas") {
-            FileKind::Canvas
-        } else {
-            FileKind::Folder
-        }
-    } else {
-        let k = FileKind::from_name(path);
-        if k == FileKind::Canvas {
-            FileKind::Other
-        } else {
-            k
-        }
+    kind_of(path, m.is_dir())
+}
+
+/// What a name says of the folder or file that has it.
+pub(super) fn kind_of(path: &str, folder: bool) -> FileKind {
+    let named = FileKind::from_name(path);
+    match (folder, named.holds_frames()) {
+        (true, false) => FileKind::Folder,
+        (false, true) => FileKind::Other,
+        _ => named,
     }
 }
 
@@ -263,6 +260,12 @@ pub(super) fn create_file(root: &Path, path: &str, k: NewFileKind) -> Result<Tre
         NewFileKind::Canvas => {
             if !leaf.to_ascii_lowercase().ends_with(".canvas") {
                 return Err("Canvas must end in .canvas".into());
+            }
+            create_folder(root, path)
+        }
+        NewFileKind::Slides => {
+            if !leaf.to_ascii_lowercase().ends_with(".slides") {
+                return Err("Slides must end in .slides".into());
             }
             create_folder(root, path)
         }

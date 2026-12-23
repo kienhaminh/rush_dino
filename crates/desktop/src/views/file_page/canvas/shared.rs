@@ -217,7 +217,10 @@ impl FilePage {
             Some(file) if file.held == Held::Reading || file.saving => {}
             Some(_) => self.read_shared_file(path.to_owned(), cx),
             None => {
-                let frames = self.live.frames_that_loaded(path);
+                let mut frames = self.live.frames_that_loaded(path);
+                if self.is_deck() {
+                    frames.extend(self.slides_that_name(path));
+                }
                 for frame in &frames {
                     self.live.reload(frame);
                 }
@@ -226,6 +229,18 @@ impl FilePage {
                 }
             }
         }
+    }
+
+    /// The slides whose text has the name of this file: those that never were on the stage have
+    /// asked for nothing yet, but have a picture.
+    fn slides_that_name(&self, path: &str) -> Vec<String> {
+        let name = file_name(path);
+        let names = [name.to_owned(), crate::web_page::encoded(name)];
+        let slides = self.canvas.slides().iter().filter(|slide| {
+            let text = self.live.text_of(&slide.path);
+            text.is_some_and(|text| names.iter().any(|name| text.contains(name)))
+        });
+        slides.map(|slide| slide.path.clone()).collect()
     }
 
     /// Gives a board that starts the scripts it has not been given.

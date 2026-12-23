@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::client::{ApiClient, ApiError};
 use crate::models::canvas::CanvasDetail;
+use crate::models::canvas::deck::Slide;
 use crate::models::canvas::index::Place;
 use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
@@ -199,12 +200,8 @@ impl ApiClient {
 
     pub async fn space_canvas(&self, id: &str, path: &str) -> Result<CanvasDetail, ApiError> {
         let path = path.to_owned();
-        self.disk(id, false, move |root| {
-            let mut detail = local_disk::canvas(root, &path)?;
-            detail.index = local_disk::canvas_index(root, &path);
-            Ok(detail)
-        })
-        .await
+        self.disk(id, false, move |root| local_disk::open(root, &path))
+            .await
     }
 
     /// Puts frames of a canvas in new places, by their names in its index.
@@ -217,6 +214,20 @@ impl ApiClient {
         let canvas = canvas.to_owned();
         self.disk(id, true, move |root| {
             local_disk::place_frames(root, &canvas, &changes)
+        })
+        .await
+    }
+
+    /// Writes into the list of a deck's slides what changed in it.
+    pub async fn space_change_slides(
+        &self,
+        id: &str,
+        deck: &str,
+        (from, to): (Vec<Slide>, Vec<Slide>),
+    ) -> Result<(), ApiError> {
+        let deck = deck.to_owned();
+        self.disk(id, true, move |root| {
+            local_disk::change_slides(root, &deck, &from, &to)
         })
         .await
     }

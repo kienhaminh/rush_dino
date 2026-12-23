@@ -715,7 +715,7 @@ fn frames(d: &File, prefix: &str, page: &str) -> Result<Vec<CanvasFrame>, String
 pub(in crate::client) fn canvas(root: &Path, path: &str) -> Result<CanvasDetail, String> {
     let d = existing(root, path)?;
     let m = d.metadata().map_err(err)?;
-    if !m.is_dir() || kind(path, &m) != FileKind::Canvas {
+    if !m.is_dir() || !kind(path, &m).holds_frames() {
         return Err("Not a canvas".into());
     }
     let mut pages = Vec::new();
@@ -744,6 +744,7 @@ pub(in crate::client) fn canvas(root: &Path, path: &str) -> Result<CanvasDetail,
         path: path.into(),
         pages,
         index: Default::default(),
+        deck: None,
     })
 }
 

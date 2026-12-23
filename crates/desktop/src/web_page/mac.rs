@@ -20,6 +20,7 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNumber, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
+use objc2_pdf_kit::PDFDocument;
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
@@ -817,10 +818,7 @@ impl WebPage {
         let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
             let result = match unsafe { image.as_ref() } {
                 Some(image) => imp::png(image),
-                None => Err(unsafe { error.as_ref() }.map_or_else(
-                    || "The page could not be drawn".to_owned(),
-                    |e| e.localizedDescription().to_string(),
-                )),
+                None => Err(undrawn(error)),
             };
             if let Some(then) = then.take() {
                 then(result);
@@ -831,6 +829,48 @@ impl WebPage {
                 .takeSnapshotWithConfiguration_completionHandler(Some(&config), &done)
         };
     }
+}
+
+impl WebPage {
+    /// The view's area as a page of a PDF, with its text as text.
+    fn print(&self, then: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        let then = Cell::new(Some(then));
+        let done = RcBlock::new(move |pdf: *mut NSData, error: *mut NSError| {
+            let result = match unsafe { pdf.as_ref() } {
+                Some(pdf) => Ok(pdf.to_vec()),
+                None => Err(undrawn(error)),
+            };
+            if let Some(then) = then.take() {
+                then(result);
+            }
+        });
+        unsafe {
+            self.view
+                .createPDFWithConfiguration_completionHandler(None, &done)
+        };
+    }
+}
+
+/// Why WebKit drew nothing.
+fn undrawn(error: *mut NSError) -> String {
+    unsafe { error.as_ref() }.map_or_else(
+        || "The page could not be drawn".to_owned(),
+        |e| e.localizedDescription().to_string(),
+    )
+}
+
+pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    let bound = unsafe { PDFDocument::new() };
+    for page in pages {
+        let page = NSData::with_bytes(page);
+        let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
+            .and_then(|document| unsafe { document.pageAtIndex(0) })
+            .ok_or("A page of the PDF could not be read")?;
+        unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
+    }
+    unsafe { bound.dataRepresentation() }
+        .map(|pdf| pdf.to_vec())
+        .ok_or_else(|| "The PDF could not be written".to_owned())
 }
 
 impl Drop for WebPage {
@@ -977,19 +1017,22 @@ fn picture(id: uuid::Uuid, page_height: u32) {
             return;
         };
         let problems = looking.problems.clone();
-        looking
-            .page
-            .snapshot(looking.at.across(), mtm, move |picture| {
-                let problems = problems.borrow().clone();
-                finish(
-                    id,
-                    picture.map(|picture| Seen {
-                        picture,
-                        page_height,
-                        problems,
-                    }),
-                );
-            });
+        let drawn = move |picture: Result<Vec<u8>, String>| {
+            let problems = problems.borrow().clone();
+            finish(
+                id,
+                picture.map(|picture| Seen {
+                    picture,
+                    page_height,
+                    problems,
+                }),
+            );
+        };
+        if looking.at.pdf {
+            looking.page.print(drawn);
+        } else {
+            looking.page.snapshot(looking.at.across(), mtm, drawn);
+        }
     });
 }
 

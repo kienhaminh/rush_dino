@@ -196,7 +196,7 @@ fn a_new_read_keeps_a_changed_frames_old_text_and_lists_new_frames() {
             name: "Frames".into(),
             frames,
         }],
-        index: Default::default(),
+        ..CanvasDetail::default()
     };
     let mut state = CanvasState::default();
     let first = detail(vec![

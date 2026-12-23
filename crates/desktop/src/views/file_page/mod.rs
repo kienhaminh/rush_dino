@@ -235,6 +235,21 @@ pub mod snapshot {
         view.update(cx, |view, _| view.run_on_board(script));
     }
 
+    /// Draws a deck as a PDF, or answers nothing while some of it is not read yet.
+    pub fn draw_deck(
+        view: &Entity<FilePage>,
+        cx: &mut App,
+    ) -> Option<futures::channel::oneshot::Receiver<Result<Vec<u8>, String>>> {
+        view.update(cx, |view, cx| {
+            let drawn = view.draw_deck(cx)?;
+            let (send, pdf) = futures::channel::oneshot::channel();
+            super::spawn_api(&view.app_state, cx, drawn, move |_, drawn, _| {
+                let _ = send.send(drawn);
+            });
+            Some(pdf)
+        })
+    }
+
     /// Fills a field beside the board, as leaving it does.
     pub fn commit_field(view: &Entity<FilePage>, label: &str, written: &str, cx: &mut App) {
         view.update(cx, |view, cx| view.commit_named(label, written, cx));
@@ -279,21 +294,6 @@ pub mod snapshot {
     }
 }
 
-/// If `path` names a `*.canvas` bundle or a child inside one (`Deck.canvas/Home/hero.svg`),
-/// returns the bundle root path.
-pub(crate) fn canvas_root(path: &str) -> Option<&str> {
-    let mut end = 0;
-    for segment in path.split('/') {
-        let next = end + segment.len();
-        let lower = segment.to_ascii_lowercase();
-        if lower.ends_with(".canvas") && lower != ".canvas" {
-            return Some(&path[..next]);
-        }
-        end = next + 1;
-    }
-    None
-}
-
 pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
     let _ = page.update(cx, |this, cx| {
         if this.detached_reason.is_none() {
@@ -305,7 +305,7 @@ pub(crate) fn reload_open_page(page: gpui::WeakEntity<FilePage>, cx: &mut App) {
 /// Tells the open page that another file of its Space changed.
 pub(crate) fn other_file_changed(page: gpui::WeakEntity<FilePage>, path: &str, cx: &mut App) {
     let _ = page.update(cx, |this, cx| {
-        let canvas = this.kind == FileKind::Canvas;
+        let canvas = this.kind.holds_frames();
         if canvas {
             this.canvas_file_changed(path, cx);
         }
@@ -551,7 +551,7 @@ impl FilePage {
 
     fn load_contents(&mut self, cx: &mut Context<Self>) {
         match self.kind {
-            FileKind::Canvas => self.load_canvas(cx),
+            FileKind::Canvas | FileKind::Slides => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
             FileKind::Video => self.load_video(cx),
             FileKind::Doc | FileKind::Text => self.load_document(cx),
@@ -604,7 +604,7 @@ impl FilePage {
             }
             state.load_space_tree(&space_id, cx);
         });
-        if self.kind == FileKind::Canvas {
+        if self.kind.holds_frames() {
             if self.canvas_editor.dirty() || self.is_editing_canvas_field(cx) {
                 self.detach(
                     format!(
@@ -661,7 +661,7 @@ impl FilePage {
         match self.kind {
             FileKind::Song => self.save_song(cx),
             FileKind::Video => self.save_video(cx),
-            FileKind::Canvas => self.save_canvas(cx),
+            FileKind::Canvas | FileKind::Slides => self.save_canvas(cx),
             FileKind::Doc | FileKind::Text => self.save_document(cx),
             _ => {}
         }
@@ -687,7 +687,7 @@ impl FilePage {
     /// Nothing is picked any more, whatever the editor goes on showing.
     fn drop_selection(&mut self, cx: &mut Context<Self>) {
         match self.kind {
-            FileKind::Canvas => self.drop_canvas_selection(),
+            FileKind::Canvas | FileKind::Slides => self.drop_canvas_selection(),
             FileKind::Song => self.song.unpick(),
             FileKind::Video => self.video.picked = false,
             _ => {}
@@ -699,7 +699,7 @@ impl FilePage {
     /// What the user has picked in the editor, sent along so the team knows what "this" is.
     fn selection(&self) -> Option<Picked> {
         match self.kind {
-            FileKind::Canvas => self.canvas_selection(),
+            FileKind::Canvas | FileKind::Slides => self.canvas_selection(),
             FileKind::Song => self.song.selection_label().map(Picked::from),
             FileKind::Video => self.video.selection_label().map(Picked::from),
             _ => None,
@@ -714,7 +714,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match self.kind {
-            FileKind::Canvas => self.render_canvas(rush, window, cx),
+            FileKind::Canvas | FileKind::Slides => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
             FileKind::Doc | FileKind::Text => self.render_document(rush, width, window, cx),
@@ -811,7 +811,7 @@ impl FilePage {
             self.video_key(keys, cx);
         } else if self.kind == FileKind::Song && focused {
             self.song_key(keys, cx);
-        } else if self.kind == FileKind::Canvas && focused {
+        } else if self.kind.holds_frames() && focused {
             self.canvas_key(keys, cx);
         } else if focused {
             self.viewer_key(keys, window, cx);

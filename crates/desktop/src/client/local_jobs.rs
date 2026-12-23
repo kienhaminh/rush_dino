@@ -3,7 +3,7 @@ use super::{
     PageHost, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
 };
 use crate::client::{ApiClient, ApiError};
-use crate::models::spaces::{FileKind, SavedBy};
+use crate::models::spaces::{SavedBy, board_root};
 use crate::web_page::{self, LookAt, PageSource, Seen};
 use rushdino_local_client::tools::edit::{EditSpec, apply_edits};
 use serde::Deserialize;
@@ -89,15 +89,6 @@ fn check() -> String {
     "check".into()
 }
 
-fn canvas_root(path: &str) -> Option<String> {
-    let parts: Vec<&str> = path.split('/').collect();
-    let index = parts.iter().position(|part| {
-        let lower = part.to_ascii_lowercase();
-        lower.len() > ".canvas".len() && lower.ends_with(".canvas")
-    })?;
-    Some(parts[..=index].join("/"))
-}
-
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
@@ -153,20 +144,7 @@ fn completed_entry(api: &ApiClient, space: &str, root: &Path, path: &str) -> Opt
     }
     let (raw_id, size, modified_at, is_file) = local_disk::inspect_created(root, path).ok()?;
     let id = api.stable_id(space, &raw_id).unwrap_or(raw_id);
-    let kind = if !is_file {
-        if path.to_ascii_lowercase().ends_with(".canvas") {
-            FileKind::Canvas
-        } else {
-            FileKind::Folder
-        }
-    } else {
-        let k = FileKind::from_name(path);
-        if k == FileKind::Canvas {
-            FileKind::Other
-        } else {
-            k
-        }
-    };
+    let kind = local_disk::kind_of(path, !is_file);
     Some(json!({
         "id": id,
         "path": path,
@@ -219,6 +197,7 @@ impl Job {
             "song" => (Some(NewFileKind::Song), Some(".song")),
             "video" => (Some(NewFileKind::Video), Some(".rdvideo")),
             "canvas" => (Some(NewFileKind::Canvas), Some(".canvas")),
+            "slides" => (Some(NewFileKind::Slides), Some(".slides")),
             "svg_frame" => (Some(NewFileKind::SvgFrame), Some(".svg")),
             "folder" => (None, None),
             _ => return Err("Invalid create template".into()),
@@ -229,7 +208,8 @@ impl Job {
         {
             return Err("Invalid create extension".into());
         }
-        let expects_file = matches!(kind, Some(k) if k != NewFileKind::Canvas);
+        let expects_file =
+            kind.is_some_and(|k| !matches!(k, NewFileKind::Canvas | NewFileKind::Slides));
         let intent = json!({"phase":"intent","template":self.local_id,"path":self.path});
         let signature = |output| json!({"template":self.local_id,"path":self.path,"output":output});
         if let Ok(output) = local_disk::inspect_created(root, &self.path) {
@@ -491,13 +471,13 @@ impl Job {
     }
     fn matches(&self, api: &ApiClient, space: &str, root: &Path) -> bool {
         if self.local_id == "canvas-child" {
-            let Some(canvas) = canvas_root(&self.path) else {
+            let Some(canvas) = board_root(&self.path) else {
                 return false;
             };
             if canvas == self.path {
                 return false;
             }
-            return local_disk::inspect_created(root, &canvas)
+            return local_disk::inspect_created(root, canvas)
                 .is_ok_and(|(_, _, _, is_file)| !is_file)
                 && local_disk::inspect(root, &self.path).is_ok();
         }

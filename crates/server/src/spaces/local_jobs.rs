@@ -663,7 +663,7 @@ pub(crate) async fn enqueue_create(
             if content.len() > MAX_TEXT_BYTES
                 || revision.as_ref().is_some_and(|r| r.len() > 256)
                 || leaf_lower.ends_with(".rdvideo")
-                || leaf_lower.ends_with(".canvas")
+                || super::kinds::is_canvas_name(&leaf_lower)
             {
                 return Err(AppError::Validation("Invalid local text save".into()));
             }
@@ -730,15 +730,16 @@ pub(crate) async fn enqueue_create(
         "song" => Some(".song"),
         "video" => Some(".rdvideo"),
         "canvas" => Some(".canvas"),
+        "slides" => Some(".slides"),
         "svg_frame" => Some(".svg"),
         "folder" => None,
         _ => return Err(AppError::Validation("invalid create template".into())),
     };
     if matches!(template, "file" | "folder")
-        && (leaf_lower.ends_with(".rdvideo") || leaf_lower.ends_with(".canvas"))
+        && (leaf_lower.ends_with(".rdvideo") || super::kinds::is_canvas_name(&leaf_lower))
     {
         return Err(AppError::Validation(
-            "use the video or canvas kind for .rdvideo and .canvas entries".into(),
+            "use the video, canvas or slides kind for .rdvideo, .canvas and .slides entries".into(),
         ));
     }
     let invalid = || AppError::Validation("invalid local create destination".into());

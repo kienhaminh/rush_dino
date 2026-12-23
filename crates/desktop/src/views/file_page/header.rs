@@ -47,7 +47,7 @@ fn room(kind: FileKind) -> f32 {
 
 impl FilePage {
     pub(super) fn panel(&mut self, cx: &App) -> SidePanel {
-        if self.kind == FileKind::Canvas {
+        if self.kind.holds_frames() {
             self.canvas_editor.narrow = self.width < super::canvas::INSPECTOR_FROM;
             return SidePanel {
                 open: self.canvas_panel_open(),
@@ -142,6 +142,9 @@ impl FilePage {
         if self.unsaved(cx) {
             return Some("Edited".to_owned());
         }
+        if self.kind == FileKind::Slides && self.canvas_editor.is_exporting() {
+            return Some("Exporting…".to_owned());
+        }
         let saved = self.document.saved_at()?;
         (self.width >= TRAIL_COMPACT).then(|| format!("Saved {}", ago(saved, chrono::Utc::now())))
     }
@@ -186,11 +189,11 @@ impl FilePage {
         let mut actions = match self.kind {
             FileKind::Video => self.video_actions(cx),
             FileKind::Song => self.song_actions(cx),
-            FileKind::Canvas => self.canvas_actions(cx),
+            FileKind::Canvas | FileKind::Slides => self.canvas_actions(cx),
             FileKind::Doc | FileKind::Text => self.document_actions(cx),
             _ => Vec::new(),
         };
-        if self.kind == FileKind::Canvas {
+        if self.kind.holds_frames() {
             actions.extend(
                 [
                     (
@@ -262,7 +265,7 @@ impl FilePage {
                 FileKind::Doc | FileKind::Text => self.document.is_loaded(),
                 FileKind::Song => self.song.has_song(),
                 FileKind::Video => self.video.has_project(),
-                FileKind::Canvas => self.has_exportable_canvas_frame(),
+                FileKind::Canvas | FileKind::Slides => self.has_exportable_canvas_frame(),
                 _ => false,
             };
             if can_export {
@@ -273,7 +276,9 @@ impl FilePage {
                             FileKind::Doc | FileKind::Text => this.export_document_copy(cx),
                             FileKind::Song => this.export_song(true, cx),
                             FileKind::Video => this.export_video_draft(cx),
-                            FileKind::Canvas => this.export_first_canvas_draft(cx),
+                            FileKind::Canvas | FileKind::Slides => {
+                                this.export_first_canvas_draft(cx)
+                            }
                             _ => {}
                         }))
                         .into_any_element(),
@@ -282,7 +287,7 @@ impl FilePage {
             return Some(notice_line(reason.clone(), true, actions, &rush));
         }
         match self.kind {
-            FileKind::Canvas => self.canvas_notice(rush, cx),
+            FileKind::Canvas | FileKind::Slides => self.canvas_notice(rush, cx),
             FileKind::Song => self.song_notice(rush, cx),
             FileKind::Video => self.video_notice(rush, cx),
             FileKind::Doc | FileKind::Text => self.document_notice(rush, cx),
@@ -294,6 +299,7 @@ impl FilePage {
     fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.entity().downgrade();
         let shortcuts = self.kind == FileKind::Doc && self.document.is_loaded();
+        let slides = self.exports_slides();
         action_icon("file-more", KitIcon::Ellipsis, "More")
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 let on = |act: fn(&mut FilePage, &mut Context<FilePage>)| {
@@ -320,6 +326,19 @@ impl FilePage {
                         ));
                     }
                 })))
+                .when(slides, |menu| {
+                    let page = page.clone();
+                    menu.separator()
+                        .item(
+                            PopupMenuItem::new("Export as PDF…")
+                                .on_click(on(|this, cx| this.export_deck(cx))),
+                        )
+                        .item(PopupMenuItem::new("Export slide as PNG…").on_click(
+                            move |_, window, cx| {
+                                let _ = page.update(cx, |this, cx| this.export_frame(window, cx));
+                            },
+                        ))
+                })
                 .when(shortcuts, |menu| {
                     menu.separator().item(
                         PopupMenuItem::new("Keyboard shortcuts  ⌘/")

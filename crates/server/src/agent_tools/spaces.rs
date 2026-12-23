@@ -31,7 +31,8 @@ pub enum SpaceAction {
     ListSpaces,
     /// Resolve the current Space or ensure the personal Space for a delivery with no specified destination. Use its id as space_id.
     DefaultSpace,
-    /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas).
+    /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas, a
+    /// `*.slides` folder one deck).
     ListFiles,
     /// Queue a text read on the desktop.
     ReadFile,
@@ -43,7 +44,7 @@ pub enum SpaceAction {
     ViewPage,
     /// Make a folder.
     CreateFolder,
-    /// Make an empty named file or initialize a canvas, svg_frame, song or doc from its template.
+    /// Make an empty named file or initialize a canvas, slides, svg_frame, song or doc from its template.
     CreateFile,
 }
 
@@ -127,7 +128,7 @@ pub struct SpaceArgs {
     pub parent: Option<String>,
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
-    /// file (exact filename), canvas, svg_frame (inside a canvas or page), song, video or doc (create_file)
+    /// file (exact filename), canvas, slides, svg_frame (inside a canvas or page), song, video or doc (create_file)
     pub kind: Option<NewFileKind>,
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
@@ -456,6 +457,7 @@ impl SpaceTool {
                 let template = match kind {
                     None => "folder",
                     Some(NewFileKind::Canvas) => "canvas",
+                    Some(NewFileKind::Slides) => "slides",
                     Some(NewFileKind::Video) => "video",
                     Some(NewFileKind::Song) => "song",
                     Some(NewFileKind::SvgFrame) => "svg_frame",

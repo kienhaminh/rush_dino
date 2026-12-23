@@ -409,7 +409,7 @@ impl FilePage {
     /// The cursors over a page that marks its places. It is laid out after the page, so a cursor
     /// never trails what it rests on.
     pub(super) fn cursor_layer(&self, rush: RushTheme, cx: &Context<Self>) -> Option<AnyElement> {
-        if self.kind == FileKind::Canvas || self.cursors.cursors.is_empty() {
+        if self.kind.holds_frames() || self.cursors.cursors.is_empty() {
             return None;
         }
         let page = cx.entity();

@@ -11,7 +11,7 @@ use crate::models::canvas::cursors::{describe_change, frame_spot, target_name};
 use crate::models::canvas::{
     FrameContent, FrameKind, LayerProps, PlacedFrame, find_layer, index, key_path,
 };
-use crate::models::cursors::{Change, ChangeVerb, find_area, parked_spot};
+use crate::models::cursors::{Change, ChangeVerb, FileCursor, find_area, parked_spot};
 use crate::theme::RushTheme;
 
 /// Where bots that work on no frame wait: this far under the top of the board.
@@ -74,6 +74,30 @@ impl FilePage {
         }
     }
 
+    /// The frame a bot works on, of these.
+    pub(super) fn frame_of_cursor<'a>(
+        &self,
+        cursor: &FileCursor,
+        placed: &'a [PlacedFrame],
+    ) -> Option<&'a PlacedFrame> {
+        let worked_on = cursor.at.as_ref().and_then(|step| step.path.as_deref());
+        // Who moves frames works on the index, and is at the frame they moved.
+        let moved = self
+            .cursors
+            .change_for(cursor)
+            .and_then(|c| c.spots.first());
+        placed
+            .iter()
+            .find(|p| Some(p.frame.path.as_str()) == worked_on)
+            .or_else(|| placed.iter().find(|p| Some(&p.frame.path) == moved))
+            .or_else(|| {
+                // A bot that touched no frame yet is at the one it said it works on.
+                let area = cursor.area.as_deref()?;
+                let ix = find_area(area, placed.iter().map(|p| p.frame.name.as_str()))?;
+                placed.get(ix)
+            })
+    }
+
     /// The cursors over the board: `placed` are the shown page's frames, drawn from `margin`
     /// (left) and `top` at `zoom`.
     pub(super) fn render_cursors(
@@ -103,22 +127,15 @@ impl FilePage {
         let mut on_frame: HashMap<String, usize> = HashMap::new();
         let mut resting = Vec::new();
         for cursor in self.shown_cursors(cx) {
-            let worked_on = cursor.at.as_ref().and_then(|step| step.path.as_deref());
-            // Who moves frames works on the index, and is at the frame they moved.
-            let moved = self
-                .cursors
-                .change_for(&cursor)
-                .and_then(|c| c.spots.first());
-            let frame = placed
-                .iter()
-                .find(|p| Some(p.frame.path.as_str()) == worked_on)
-                .or_else(|| placed.iter().find(|p| Some(&p.frame.path) == moved))
-                .or_else(|| {
-                    // A bot that touched no frame yet is at the one it said it works on.
-                    let area = cursor.area.as_deref()?;
-                    let ix = find_area(area, placed.iter().map(|p| p.frame.name.as_str()))?;
-                    placed.get(ix)
-                });
+            let frame = self.frame_of_cursor(&cursor, placed);
+            if frame.is_none()
+                && self
+                    .frame_of_cursor(&cursor, &self.canvas.placed())
+                    .is_some()
+            {
+                // It is at another slide, and the list shows it there.
+                continue;
+            }
             let change = self.cursors.change_for(&cursor);
             let mut layer = frame.and_then(|f| {
                 let id = change?.spots.first()?;

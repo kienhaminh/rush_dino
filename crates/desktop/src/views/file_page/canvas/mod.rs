@@ -6,12 +6,18 @@
 mod arrange;
 mod board;
 mod cursors;
+mod deck;
+#[cfg(all(test, feature = "visual-snapshot"))]
+mod deck_tests;
 mod editor;
+mod export;
 mod fields;
 mod inspector;
 mod live;
 #[cfg(all(test, feature = "visual-snapshot"))]
 mod live_tests;
+#[cfg(target_os = "macos")]
+mod present;
 #[cfg(target_os = "macos")]
 mod running;
 mod shared;
@@ -204,6 +210,7 @@ impl FilePage {
             return;
         }
         let Some(api) = self.api(cx) else { return };
+        self.save_slides_again(cx);
         if self.canvas_editor.reading || self.canvas_editor.dirty() || self.editing_canvas_field(cx)
         {
             return;
@@ -256,7 +263,11 @@ impl FilePage {
                             }
                         }
                         let placed = this.canvas.placed();
+                        let slide = this.canvas.slide.clone();
                         let added = this.canvas.apply_detail(detail);
+                        if this.canvas.slide != slide {
+                            this.live.let_go();
+                        }
                         this.note_moved_frames(&placed);
                         this.canvas_editor
                             .versions
@@ -664,15 +675,30 @@ impl FilePage {
         let right_open = self.canvas_panel_open();
         let layers_open = self.board.layers_open.unwrap_or(width >= 940.0)
             && (!right_open || self.canvas_editor.panel.fits_with_layers(width));
-        let sidebar = layers_open.then(|| self.render_canvas_sidebar(rush, cx));
-        let board = div().flex_1().min_w_0().h_full();
-        let placed = self.canvas.placed();
+        let empty = self.is_deck() && self.canvas.slides().is_empty();
+        let sidebar = (layers_open && !empty).then(|| {
+            if self.is_deck() {
+                self.render_slide_list(rush, window, cx)
+            } else {
+                self.render_canvas_sidebar(rush, cx)
+            }
+        });
+        let notes = self.render_notes(rush, window, cx);
+        let beside = |board: AnyElement| {
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(div().w_full().flex_1().min_h_0().child(board))
+                .children(notes)
+        };
+        let placed = self.canvas.on_board();
         if self.live.runs() {
             let running = self.render_running_board(&placed, layers_open, rush, window, cx);
             return h_flex()
                 .size_full()
                 .children(sidebar)
-                .child(board.child(running))
+                .child(beside(running))
                 .into_any_element();
         }
         let density = f64::from(window.scale_factor());
@@ -729,7 +755,7 @@ impl FilePage {
             .size_full()
             .child(mouse_events)
             .children(sidebar)
-            .child(board.child(self.render_board(cursors, layers_open, rush, cx)))
+            .child(beside(self.render_board(cursors, layers_open, rush, cx)))
             .into_any_element()
     }
 
@@ -842,17 +868,28 @@ impl FilePage {
         let opened = self.canvas.detail.is_some();
         let said = match (&self.canvas.error, opened) {
             (Some(error), _) => crate::theme::error_line(error, &rush),
+            (None, false) if self.is_deck() => {
+                crate::theme::loading_line("Opening the slides…", &rush)
+            }
             (None, false) => crate::theme::loading_line("Opening the canvas…", &rush),
             (None, true) => v_flex()
                 .items_center()
                 .gap_3()
                 .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child("No frames yet")
+                .child(if self.is_deck() {
+                    "No slides yet"
+                } else {
+                    "No frames yet"
+                })
                 .child(
                     secondary_button("canvas-empty-create")
                         .icon(KitIcon::Plus)
-                        .label("New frame")
+                        .label(if self.is_deck() {
+                            "New slide"
+                        } else {
+                            "New frame"
+                        })
                         .disabled(self.canvas_is_creating())
                         .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx))),
                 ),
@@ -868,26 +905,33 @@ impl FilePage {
             .into_any_element()
     }
 
+    fn new_frame_button(&self) -> crate::theme::ThemeButton {
+        let (icon, label) = if self.is_deck() {
+            (KitIcon::Presentation, "New slide")
+        } else {
+            (KitIcon::PanelsTopLeft, "New frame")
+        };
+        action_icon("canvas-add-frame", icon, label)
+    }
+
     fn layers_toggle(&self, layers_open: bool, cx: &mut Context<Self>) -> AnyElement {
-        action_icon(
-            "canvas-layers-toggle",
-            KitIcon::PanelLeft,
-            if layers_open {
-                "Hide layers"
-            } else {
-                "Show layers"
-            },
-        )
-        .selected(layers_open)
-        .toggled(layers_open)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.board.layers_open = Some(!layers_open);
-            if !layers_open && !this.canvas_editor.panel.fits_with_layers(this.width) {
-                this.canvas_editor.open = Some(false);
-            }
-            cx.notify();
-        }))
-        .into_any_element()
+        let label = match (self.is_deck(), layers_open) {
+            (true, true) => "Hide slides",
+            (true, false) => "Show slides",
+            (false, true) => "Hide layers",
+            (false, false) => "Show layers",
+        };
+        action_icon("canvas-layers-toggle", KitIcon::PanelLeft, label)
+            .selected(layers_open)
+            .toggled(layers_open)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.board.layers_open = Some(!layers_open);
+                if !layers_open && !this.canvas_editor.panel.fits_with_layers(this.width) {
+                    this.canvas_editor.open = Some(false);
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// The page's frames on the board, with the bots' cursors over them.
@@ -900,7 +944,7 @@ impl FilePage {
     ) -> AnyElement {
         let canvas = &self.canvas;
         let zoom = canvas.zoom() as f32;
-        let placed = canvas.placed();
+        let placed = canvas.on_board();
         let selected = canvas.selected_frame.clone();
         let layer_box = selected.as_ref().and_then(|path| {
             let frame = placed.iter().find(|p| &p.frame.path == path)?;
@@ -1276,7 +1320,7 @@ impl FilePage {
         let tools = [
             layers,
             dock_gap(&rush).into_any_element(),
-            action_icon("canvas-add-frame", KitIcon::PanelsTopLeft, "New frame")
+            self.new_frame_button()
                 .disabled(self.canvas_is_creating())
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx)))
                 .into_any_element(),
@@ -1344,6 +1388,8 @@ impl FilePage {
                 .on_click(cx.listener(|this, _, _, cx| this.canvas_undo(true, cx)))
                 .into_any_element(),
         ]);
+        #[cfg(target_os = "macos")]
+        actions.extend(self.show_button(cx));
         actions
     }
 }

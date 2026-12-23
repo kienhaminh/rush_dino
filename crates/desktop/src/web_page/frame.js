@@ -548,6 +548,18 @@
     }
     if (event.key === "Escape") say("escape");
   }, true);
+  // In a show the slide is turned by keys and clicks it has no use for itself.
+  const USES = "a, button, input, textarea, select, option, label, summary, video, audio, iframe, " +
+    "[contenteditable], [tabindex], [onclick], [role=button]";
+  const isUsed = (event) => event.defaultPrevented || !event.isTrusted;
+  addEventListener("keydown", (event) => {
+    const on = event.target instanceof Element && event.target.closest(USES);
+    if (writing || isUsed(event) || (on && event.key !== "Escape")) return;
+    say("key", { key: event.key, shift: event.shiftKey, meta: event.metaKey || event.ctrlKey || event.altKey });
+  });
+  addEventListener("click", (event) => {
+    if (!isUsed(event) && event.target instanceof Element && !event.target.closest(USES)) say("click");
+  });
   // Zooming is the board's, also over a frame someone uses.
   addEventListener("wheel", (event) => {
     if (!event.ctrlKey && !event.metaKey) return;

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use super::super::buffer::{FileBuffer, SaveOutcome};
 use super::arrange::{History, Places, Step};
+use super::deck::SlideList;
 use super::shared::Shared;
 use super::versions::FrameVersions;
 use super::{FilePage, Panel, spawn_api};
@@ -28,6 +29,7 @@ pub(in super::super) struct CanvasEditorState {
     pub(super) pending_selection: Option<(String, Vec<String>)>,
     pending: HashMap<String, Draft>,
     pub(super) places: Places,
+    pub(super) slides: SlideList,
     pub(super) shared: Shared,
     pub(super) history: History,
     pub(super) versions_of_frame: FrameVersions,
@@ -56,11 +58,16 @@ impl CanvasEditorState {
         !self.pending.is_empty()
             || !self.places.waiting.is_empty()
             || self.places.saving
+            || self.slides.is_changed()
             || self.shared.is_saving()
+    }
+    pub(in super::super) fn is_exporting(&self) -> bool {
+        self.exporting
     }
     pub(in super::super) fn is_saving(&self) -> bool {
         self.pending.values().any(|p| p.buffer.saving)
             || self.places.saving
+            || self.slides.saving
             || self.shared.is_saving()
     }
     pub(in super::super) fn conflict(&self) -> bool {
@@ -324,6 +331,7 @@ impl FilePage {
             self.flush_canvas_frame(&path, cx);
         }
         self.save_places(cx);
+        self.save_slides(cx);
     }
 
     fn flush_canvas_frame(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -458,7 +466,7 @@ impl FilePage {
         let message = failed
             .and_then(|(_, d)| d.buffer.save_error.as_ref().or(d.buffer.error.as_ref()))
             .or(self.canvas_editor.error.as_ref());
-        let Some(message) = message else {
+        let Some(message) = message.map(|message| self.said(message)) else {
             return self
                 .frame_version_notice(&rush, cx)
                 .or_else(|| self.board_notice(&rush, cx));
@@ -494,7 +502,7 @@ impl FilePage {
                 );
             }
         }
-        Some(notice_line(message.clone(), true, actions, &rush))
+        Some(notice_line(message, true, actions, &rush))
     }
 
     fn reload_canvas_draft(&mut self, path: &str, cx: &mut Context<Self>) {
