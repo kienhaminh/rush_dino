@@ -30,9 +30,11 @@ use crate::theme::TypeScale as _;
 use crate::theme::{TYPE_BODY, secondary_button};
 use crate::web_page::{PageEvent, encoded};
 
-/// How often the slide is asked whether it is there, and how often it may leave that open.
+/// How often the slide is asked whether it is there, and how often it may leave that open. Out of
+/// sight it may take its time.
 const HEARTBEAT: Duration = Duration::from_secs(2);
 const SILENCES: u32 = 4;
+const SILENCES_UNSEEN: u32 = 15;
 
 /// A slide as it was when the show began.
 pub(super) struct Shown {
@@ -366,12 +368,17 @@ impl Show {
         }
     }
 
-    /// Asks the slide whether it is there. Out of sight it may take its time.
+    /// Asks the slide whether it is there.
     fn beat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready || !window.is_visible() {
+        if !self.ready {
             return;
         }
-        if self.silent >= SILENCES {
+        let most = if window.is_visible() {
+            SILENCES
+        } else {
+            SILENCES_UNSEEN
+        };
+        if self.silent >= most {
             return self.stopped(window, cx);
         }
         self.silent += 1;
