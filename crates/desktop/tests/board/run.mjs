@@ -24,7 +24,7 @@ const open = async (frames = [
   { path: "Home.html", x: 0, y: 0, w: 500, h: 400, html: true, body: HOME },
   { path: "Second.html", x: 620, y: 0, w: 500, h: 400, html: true, body: HOME.replace("Hello", "Second") },
   { path: "Icon.svg", x: 0, y: 520, w: 400, h: 300, html: false, body: DRAWING },
-]) => {
+], drawn = true) => {
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const said = [];
   const failed = [];
@@ -37,6 +37,7 @@ const open = async (frames = [
   await page.addInitScript(() => {
     window.webkit = { messageHandlers: { rushPage: { postMessage: (text) => top === window && window.tellApp(text) } } };
   });
+  if (!drawn) await page.addInitScript(() => { window.requestAnimationFrame = () => 0; });
   await page.addInitScript({ content: source("board.js") });
   await page.addInitScript({ content: source("frame.js") });
   const bodies = new Map(frames.map((frame, i) => [`f${i}.test`, frame]));
@@ -98,6 +99,14 @@ const tests = {
     assert.deepEqual(await b.inside("Home.html").evaluate(() => window.seen), []);
     await b.click("Home.html", 400, 380);
     assert.deepEqual((await b.heard("select")).frames, ["Home.html"]);
+    await b.close();
+  },
+  async "a window behind another, which draws nothing, still runs its frames"() {
+    const b = await open(undefined, false);
+    await b.page.evaluate(() => board.zoom({ to: 0.5 }));
+    assert.equal((await b.heard("view", (v) => v.z === 0.5)).z, 0.5);
+    await b.page.waitForFunction(() =>
+      [...document.querySelectorAll("iframe")].filter((f) => f.style.visibility === "").length === 3);
     await b.close();
   },
   async "wheel pans, pinch zooms about the pointer"() {

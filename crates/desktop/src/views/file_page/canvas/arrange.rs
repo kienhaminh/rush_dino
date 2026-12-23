@@ -474,10 +474,14 @@ impl FilePage {
         for path in paths {
             // A frame that could not be read could not be put back either.
             let Ok(source) = self.canvas_source(path).map(str::to_owned) else {
-                self.canvas_editor.error = Some(format!(
-                    "{} cannot be read, so it stays. Delete it in Finder.",
-                    file_name(path)
-                ));
+                let held = self
+                    .canvas_frame(path)
+                    .and_then(|frame| self.canvas.frames.get(&frame_key(frame)));
+                let name = file_name(path);
+                self.canvas_editor.error = Some(match held {
+                    Some(FrameContent::Loading) => format!("Wait until {name} is read."),
+                    _ => format!("{name} cannot be read, so it stays. Delete it in Finder."),
+                });
                 continue;
             };
             if self.canvas_editor.has_draft(path) {

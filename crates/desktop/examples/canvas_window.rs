@@ -19,8 +19,8 @@ mod native {
         NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags,
         NSEventType, NSScreen, NSView, NSWindow,
     };
-    use objc2_web_kit::WKWebView;
     use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+    use objc2_web_kit::WKWebView;
     use rushdino_desktop::{
         app_menu,
         assets::RushAssets,
@@ -28,7 +28,10 @@ mod native {
         models::spaces::FileKind,
         state::AppState,
         theme,
-        views::file_page::{FilePage, snapshot::{self, Board}},
+        views::file_page::{
+            FilePage,
+            snapshot::{self, Board},
+        },
     };
 
     use crate::my_space::MySpace;
@@ -70,7 +73,9 @@ mod native {
     }
 
     thread_local! { static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-    fn held() -> NSEventModifierFlags { NSEventModifierFlags(HELD.get()) }
+    fn held() -> NSEventModifierFlags {
+        NSEventModifierFlags(HELD.get())
+    }
 
     #[repr(C)]
     struct Cg([u8; 0]);
@@ -80,9 +85,17 @@ mod native {
     }
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
-        fn CGEventCreateScrollWheelEvent2(source: *const u8, unit: u32, count: u32, a: i32, b: i32, c: i32) -> *mut Cg;
+        fn CGEventCreateScrollWheelEvent2(
+            source: *const u8,
+            unit: u32,
+            count: u32,
+            a: i32,
+            b: i32,
+            c: i32,
+        ) -> *mut Cg;
         fn CGEventCreate(source: *const u8) -> *mut Cg;
         fn CGEventSetType(event: *mut Cg, kind: u32);
+        fn CGEventSetFlags(event: *mut Cg, flags: u64);
         fn CGEventSetLocation(event: *mut Cg, at: NSPoint);
         fn CGEventSetIntegerValueField(event: *mut Cg, field: u32, value: i64);
         fn CGEventSetDoubleValueField(event: *mut Cg, field: u32, value: f64);
@@ -90,14 +103,28 @@ mod native {
     /// Sends a made-up trackpad event. It has no window, so its place on screen is its place there.
     fn send(window: &NSWindow, event: *mut Cg, x: f64, y: f64) {
         let mtm = MainThreadMarker::new().unwrap();
-        let screen = NSScreen::screens(mtm).firstObject().unwrap().frame().size.height;
+        let screen = NSScreen::screens(mtm)
+            .firstObject()
+            .unwrap()
+            .frame()
+            .size
+            .height;
         let height = window.contentView().unwrap().frame().size.height;
+        unsafe { CGEventSetFlags(event, 0) };
         unsafe { CGEventSetLocation(event, NSPoint::new(x, screen - (height - y))) };
-        let event: Option<Retained<NSEvent>> = unsafe { msg_send![objc2::class!(NSEvent), eventWithCGEvent: event] };
-        if let Some(event) = event { window.sendEvent(&event); }
+        let event: Option<Retained<NSEvent>> =
+            unsafe { msg_send![objc2::class!(NSEvent), eventWithCGEvent: event] };
+        if let Some(event) = event {
+            window.sendEvent(&event);
+        }
     }
     fn wheel(window: &NSWindow, x: f64, y: f64, dx: i32, dy: i32) {
-        send(window, unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 2, dy, dx, 0) }, x, y);
+        send(
+            window,
+            unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 2, dy, dx, 0) },
+            x,
+            y,
+        );
     }
     /// A pinch, from the undocumented fields AppKit reads. 1 begins, 2 moves, 4 ends.
     fn pinch(window: &NSWindow, x: f64, y: f64, by: f64, phase: i64) {
@@ -112,7 +139,11 @@ mod native {
     }
     fn web_view(view: &NSView) -> Option<Retained<NSView>> {
         view.subviews().iter().find_map(|sub| {
-            if sub.downcast_ref::<WKWebView>().is_some() { Some(sub) } else { web_view(&sub) }
+            if sub.downcast_ref::<WKWebView>().is_some() {
+                Some(sub)
+            } else {
+                web_view(&sub)
+            }
         })
     }
 
@@ -160,7 +191,9 @@ mod native {
     impl gpui::Global for Closed {}
 
     async fn pause(cx: &mut AsyncApp, ms: u64) {
-        cx.background_executor().timer(Duration::from_millis(ms)).await;
+        cx.background_executor()
+            .timer(Duration::from_millis(ms))
+            .await;
     }
 
     const LOGIN: (f64, f64) = (0., 0.);
@@ -178,7 +211,8 @@ mod native {
         }
         fn now(&self, cx: &mut AsyncApp) -> Board {
             let page = self.page.clone();
-            cx.update(|cx| snapshot::board(&page, cx)).unwrap_or_else(|why| panic!("frames do not run: {why}"))
+            cx.update(|cx| snapshot::board(&page, cx))
+                .unwrap_or_else(|why| panic!("frames do not run: {why}"))
         }
         /// Where a point of the login frame is in the window.
         fn spot(&self, at: (f64, f64), x: f64, y: f64, cx: &mut AsyncApp) -> (f64, f64) {
@@ -187,7 +221,10 @@ mod native {
             let web = web_view(&content).expect("the web view");
             let area = web.convertRect_toView(web.bounds(), None);
             let top = content.frame().size.height - area.origin.y - area.size.height;
-            (area.origin.x + vx + (at.0 + x) * z, top + vy + (at.1 + y) * z)
+            (
+                area.origin.x + vx + (at.0 + x) * z,
+                top + vy + (at.1 + y) * z,
+            )
         }
         /// A tool of the dock, by how far it is from the middle.
         fn dock(&self, from_middle: f64, _cx: &mut AsyncApp) -> (f64, f64) {
@@ -195,7 +232,10 @@ mod native {
             let web = web_view(&content).expect("the web view");
             let area = web.convertRect_toView(web.bounds(), None);
             let bottom = content.frame().size.height - area.origin.y;
-            (area.origin.x + area.size.width / 2. + from_middle, bottom - 36.)
+            (
+                area.origin.x + area.size.width / 2. + from_middle,
+                bottom - 36.,
+            )
         }
         async fn click(&self, (x, y): (f64, f64), clicks: isize, cx: &mut AsyncApp) {
             mouse(&self.window, NSEventType::MouseMoved, x, y, 0);
@@ -212,7 +252,13 @@ mod native {
             mouse(&self.window, NSEventType::LeftMouseDown, from.0, from.1, 1);
             for step in 1..=8 {
                 let part = f64::from(step) / 8.;
-                mouse(&self.window, NSEventType::LeftMouseDragged, from.0 + (to.0 - from.0) * part, from.1 + (to.1 - from.1) * part, 1);
+                mouse(
+                    &self.window,
+                    NSEventType::LeftMouseDragged,
+                    from.0 + (to.0 - from.0) * part,
+                    from.1 + (to.1 - from.1) * part,
+                    1,
+                );
                 pause(cx, 20).await;
             }
             pause(cx, 60).await;
@@ -221,7 +267,12 @@ mod native {
             mouse(&self.window, NSEventType::LeftMouseUp, at.0, at.1, 1);
             pause(cx, 350).await;
         }
-        async fn until(&mut self, what: &str, done: impl Fn(&Board, &MySpace) -> bool, cx: &mut AsyncApp) {
+        async fn until(
+            &mut self,
+            what: &str,
+            done: impl Fn(&Board, &MySpace) -> bool,
+            cx: &mut AsyncApp,
+        ) {
             let began = Instant::now();
             loop {
                 let now = self.now(cx);
@@ -230,24 +281,53 @@ mod native {
                     return self.check(&format!("{what} ({ms} ms)"), true);
                 }
                 if began.elapsed() > Duration::from_secs(8) {
-                    println!("INFO  view {:?} picked {:?} {:?} error {:?} problems {:?}", now.view, now.frames, now.place, now.error, now.problems);
-                    println!("INFO  file: {}", self.space.read(LOGIN_FILE).lines().filter(|l| l.contains("<h1") || l.contains("id=\"card\"")).collect::<Vec<_>>().join(" | "));
+                    println!(
+                        "INFO  view {:?} picked {:?} {:?} error {:?} problems {:?}",
+                        now.view, now.frames, now.place, now.error, now.problems
+                    );
+                    println!(
+                        "INFO  file: {}",
+                        self.space
+                            .read(LOGIN_FILE)
+                            .lines()
+                            .filter(|l| l.contains("<h1") || l.contains("id=\"card\""))
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    );
                     return self.check(what, false);
                 }
                 pause(cx, 30).await;
             }
         }
         fn type_text(&self, text: &str) {
-            for c in text.chars() { key(&self.window, &c.to_string(), 0, false); }
+            for c in text.chars() {
+                key(&self.window, &c.to_string(), 0, false);
+            }
         }
 
         async fn everything(&mut self, cx: &mut AsyncApp) {
-            let has = |text: &'static str| move |now: &Board, _: &MySpace| now.problems.iter().any(|p| p.contains(text));
-            let file = |text: &'static str| move |_: &Board, space: &MySpace| space.read(LOGIN_FILE).contains(text);
-            self.until("the login frame runs in its own screen", has("ran 390x844"), cx).await;
-            self.until("the dashboard runs in its own screen", has("ran 1440x900"), cx).await;
+            let has = |text: &'static str| {
+                move |now: &Board, _: &MySpace| now.problems.iter().any(|p| p.contains(text))
+            };
+            let file = |text: &'static str| {
+                move |_: &Board, space: &MySpace| space.read(LOGIN_FILE).contains(text)
+            };
+            self.until(
+                "the login frame runs in its own screen",
+                has("ran 390x844"),
+                cx,
+            )
+            .await;
+            self.until(
+                "the dashboard runs in its own screen",
+                has("ran 1440x900"),
+                cx,
+            )
+            .await;
             pause(cx, 900).await;
             self.shot("board");
+            let nothing = self.now(cx).frames.is_empty();
+            self.check("a canvas opens with nothing picked", nothing);
 
             // Two fingers pan, a pinch zooms at the pointer.
             let before = self.now(cx).view;
@@ -255,9 +335,15 @@ mod native {
             pause(cx, 300).await;
             let after = self.now(cx).view;
             println!("INFO  wheel: {before:?} -> {after:?}");
-            self.check("the wheel pans the board", (after[1] - before[1]).abs() > 5. && after[2] == before[2]);
+            self.check(
+                "the wheel pans the board",
+                (after[1] - before[1]).abs() > 5. && after[2] == before[2],
+            );
             pinch(&self.window, 700., 400., 0., 1);
-            for _ in 0..5 { pinch(&self.window, 700., 400., 0.12, 2); pause(cx, 20).await; }
+            for _ in 0..5 {
+                pinch(&self.window, 700., 400., 0.12, 2);
+                pause(cx, 20).await;
+            }
             pinch(&self.window, 700., 400., 0., 4);
             pause(cx, 300).await;
             let zoomed = self.now(cx).view;
@@ -269,30 +355,73 @@ mod native {
             // A click picks the frame, the next one the element under it.
             let title = self.spot(LOGIN, 100., 140., cx);
             self.click(title, 1, cx).await;
-            self.until("a click picks the frame", |now, _| now.frames == [LOGIN_FILE] && now.place.as_deref().is_some_and(|p| !p.starts_with('<')), cx).await;
+            self.until(
+                "a click picks the frame",
+                |now, _| {
+                    now.frames == [LOGIN_FILE]
+                        && now.place.as_deref().is_some_and(|p| !p.starts_with('<'))
+                },
+                cx,
+            )
+            .await;
             pause(cx, 500).await;
             self.shot("frame");
             let title = self.spot(LOGIN, 100., 140., cx);
             self.click(title, 1, cx).await;
-            self.until("the next one picks the heading", |now, _| now.place.as_deref().is_some_and(|p| p.starts_with("<h1>")), cx).await;
+            self.until(
+                "the next one picks the heading",
+                |now, _| now.place.as_deref().is_some_and(|p| p.starts_with("<h1>")),
+                cx,
+            )
+            .await;
             println!("INFO  the bots are told: {:?}", self.now(cx).place);
             pause(cx, 500).await;
             self.shot("element");
 
             // Colors from the side, drags on the board, text in place: all of it into the file.
             cx.update(|cx| snapshot::commit_field(&self.page, "Color", "#5b5bd6", cx));
-            self.until("a color goes into the file", file("color: #5b5bd6"), cx).await;
+            self.until("a color goes into the file", file("color: #5b5bd6"), cx)
+                .await;
             let card = self.spot(LOGIN, 195., 330., cx);
             self.click(card, 1, cx).await;
-            self.until("the card is picked", |now, _| now.place.as_deref().is_some_and(|p| p.starts_with("<div>")), cx).await;
-            let (from, to) = (self.spot(LOGIN, 195., 330., cx), self.spot(LOGIN, 195., 430., cx));
+            self.until(
+                "the card is picked",
+                |now, _| now.place.as_deref().is_some_and(|p| p.starts_with("<div>")),
+                cx,
+            )
+            .await;
+            let (from, to) = (
+                self.spot(LOGIN, 195., 330., cx),
+                self.spot(LOGIN, 195., 430., cx),
+            );
             self.drag(from, to, cx).await;
             self.shot("dragging");
             self.drop_at(to, cx).await;
-            self.until("a dragged element's place goes into the file", |_, space| space.read(LOGIN_FILE).lines().any(|l| l.contains("id=\"card\"") && l.contains("top: 3")), cx).await;
-            println!("INFO  {:?}", self.space.read(LOGIN_FILE).lines().find(|l| l.contains("id=\"card\"")));
+            self.until(
+                "a dragged element's place goes into the file",
+                |_, space| {
+                    space
+                        .read(LOGIN_FILE)
+                        .lines()
+                        .any(|l| l.contains("id=\"card\"") && l.contains("top: 3"))
+                },
+                cx,
+            )
+            .await;
+            println!(
+                "INFO  {:?}",
+                self.space
+                    .read(LOGIN_FILE)
+                    .lines()
+                    .find(|l| l.contains("id=\"card\""))
+            );
             key(&self.window, "z", 6, true);
-            self.until("⌘Z in the board puts it back", |_, space| !space.read(LOGIN_FILE).contains("top: 3"), cx).await;
+            self.until(
+                "⌘Z in the board puts it back",
+                |_, space| !space.read(LOGIN_FILE).contains("top: 3"),
+                cx,
+            )
+            .await;
             let title = self.spot(LOGIN, 100., 140., cx);
             self.click(title, 2, cx).await;
             pause(cx, 300).await;
@@ -301,7 +430,12 @@ mod native {
             pause(cx, 200).await;
             self.shot("writing");
             key(&self.window, "\u{1b}", 53, false);
-            self.until("text written in place goes into the file", file("Chao Kien</h1>"), cx).await;
+            self.until(
+                "text written in place goes into the file",
+                file("Chao Kien</h1>"),
+                cx,
+            )
+            .await;
             self.shot("written");
 
             // Frames move by their name, snap, and come back.
@@ -313,8 +447,24 @@ mod native {
             self.drag(from, to, cx).await;
             self.shot("moving-a-frame");
             self.drop_at(to, cx).await;
-            self.until("a moved frame's place goes into canvas.json", |_, space| !space.read("App.canvas/canvas.json").contains("\"x\": 1500,\n      \"y\": 0,"), cx).await;
-            println!("INFO  canvas.json: {}", self.space.read("App.canvas/canvas.json").split_whitespace().collect::<Vec<_>>().join(" "));
+            self.until(
+                "a moved frame's place goes into canvas.json",
+                |_, space| {
+                    !space
+                        .read("App.canvas/canvas.json")
+                        .contains("\"x\": 1500,\n      \"y\": 0,")
+                },
+                cx,
+            )
+            .await;
+            println!(
+                "INFO  canvas.json: {}",
+                self.space
+                    .read("App.canvas/canvas.json")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
             key(&self.window, "z", 6, true);
             pause(cx, 500).await;
 
@@ -323,24 +473,34 @@ mod native {
             pause(cx, 300).await;
             let button = self.spot(LOGIN, 195., 640., cx);
             self.click(button, 1, cx).await;
-            self.check("a click while editing does not press the frame's button", !has("pressed")(&self.now(cx), &self.space));
+            self.check(
+                "a click while editing does not press the frame's button",
+                !has("pressed")(&self.now(cx), &self.space),
+            );
             let play = self.dock(41., cx);
             self.click(play, 1, cx).await;
             let button = self.spot(LOGIN, 195., 640., cx);
             self.click(button, 1, cx).await;
-            self.until("trying it presses the button", has("pressed 1"), cx).await;
+            self.until("trying it presses the button", has("pressed 1"), cx)
+                .await;
             self.shot("trying");
             key(&self.window, "\u{1b}", 53, false);
             pause(cx, 300).await;
             let button = self.spot(LOGIN, 195., 640., cx);
             self.click(button, 1, cx).await;
-            self.check("esc brings the editor back", !has("pressed 2")(&self.now(cx), &self.space));
+            self.check(
+                "esc brings the editor back",
+                !has("pressed 2")(&self.now(cx), &self.space),
+            );
 
             // Bots at work.
             let page = self.page.clone();
             cx.update(|cx| snapshot::cursors(&page, bots(), cx));
             pause(cx, 700).await;
-            let text = self.space.read(LOGIN_FILE).replace(">Đăng nhập</button>", ">Vào ứng dụng</button>");
+            let text = self
+                .space
+                .read(LOGIN_FILE)
+                .replace(">Đăng nhập</button>", ">Vào ứng dụng</button>");
             std::fs::write(self.space.root.join(LOGIN_FILE), text).unwrap();
             pause(cx, 3200).await;
             self.shot("bots");
@@ -353,11 +513,21 @@ mod native {
             let title = self.spot(LOGIN, 200., 750., cx);
             self.click(title, 1, cx).await;
             key(&self.window, "d", 2, true);
-            self.until("⌘D copies the frame", |_, space| space.root.join("App.canvas/Home/Đăng nhập 2.html").exists(), cx).await;
+            self.until(
+                "⌘D copies the frame",
+                |_, space| space.root.join("App.canvas/Home/Đăng nhập 2.html").exists(),
+                cx,
+            )
+            .await;
             pause(cx, 1200).await;
             self.shot("copied");
             key(&self.window, "\u{7f}", 51, false);
-            self.until("⌫ takes it away", |_, space| !space.root.join("App.canvas/Home/Đăng nhập 2.html").exists(), cx).await;
+            self.until(
+                "⌫ takes it away",
+                |_, space| !space.root.join("App.canvas/Home/Đăng nhập 2.html").exists(),
+                cx,
+            )
+            .await;
             println!("INFO  problems now: {:?}", self.now(cx).problems);
             key(&self.window, "w", 13, true);
             pause(cx, 300).await;
@@ -367,18 +537,45 @@ mod native {
     }
 
     fn bots() -> rushdino_desktop::models::cursors::CursorBoard {
-        use rushdino_desktop::models::cursors::{CursorAction, CursorBoard, CursorStep, FileCursor};
+        use rushdino_desktop::models::cursors::{
+            CursorAction, CursorBoard, CursorStep, FileCursor,
+        };
         let step = |seq, action, path: Option<&str>| CursorStep {
-            seq, action, tool: "space".into(), path: path.map(str::to_owned), to: None, running: true, failed: false,
+            seq,
+            action,
+            tool: "space".into(),
+            path: path.map(str::to_owned),
+            to: None,
+            running: true,
+            failed: false,
         };
         let cursor = |bot: &str, step: CursorStep, area: Option<&str>| FileCursor {
-            bot_id: bot.into(), active: true, doing: Some(step.clone()), at: Some(step), area: area.map(str::to_owned),
+            bot_id: bot.into(),
+            active: true,
+            doing: Some(step.clone()),
+            at: Some(step),
+            area: area.map(str::to_owned),
         };
         let mut board = CursorBoard::default();
-        board.apply(vec![
-            cursor("builder", step(4, CursorAction::Edit, Some(LOGIN_FILE)), Some("Đăng nhập")),
-            cursor("architect", step(5, CursorAction::View, Some("App.canvas/Home/Tổng quan.html")), None),
-        ], Instant::now());
+        board.apply(
+            vec![
+                cursor(
+                    "builder",
+                    step(4, CursorAction::Edit, Some(LOGIN_FILE)),
+                    Some("Đăng nhập"),
+                ),
+                cursor(
+                    "architect",
+                    step(
+                        5,
+                        CursorAction::View,
+                        Some("App.canvas/Home/Tổng quan.html"),
+                    ),
+                    None,
+                ),
+            ],
+            Instant::now(),
+        );
         board
     }
 
@@ -436,7 +633,9 @@ main { padding: 56px } h1 { font-size: 40px; margin: 0 0 32px }
         std::fs::write(canvas.join("Đăng nhập.html"), login()).unwrap();
         std::fs::write(canvas.join("Tổng quan.html"), overview()).unwrap();
         std::fs::write(canvas.join("Logo.svg"), r##"<svg xmlns="http://www.w3.org/2000/svg" width="360" height="360" viewBox="0 0 120 120"><rect width="120" height="120" rx="28" fill="#5b5bd6"/><circle cx="60" cy="60" r="28" fill="#fff"/></svg>"##).unwrap();
-        std::fs::write(space.root.join("App.canvas/canvas.json"), r#"{
+        std::fs::write(
+            space.root.join("App.canvas/canvas.json"),
+            r#"{
   "frames": {
     "Home/Đăng nhập.html": { "x": 0, "y": 0, "w": 390, "h": 844 },
     "Home/Logo.svg": { "x": 760, "y": 0 },
@@ -448,7 +647,9 @@ main { padding: 56px } h1 { font-size: 40px; margin: 0 0 32px }
     }
   }
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let app = gpui_platform::application().with_assets(RushAssets);
         app.run(move |cx: &mut App| {
             fonts::register_fonts(cx).unwrap();
@@ -494,6 +695,9 @@ main { padding: 56px } h1 { font-size: 40px; margin: 0 0 32px }
                     .into_iter()
                     .find(|window| window.isVisible())
                     .expect("the window is open");
+                // Above the user's own windows, and out of the way of their pointer.
+                window.setLevel(3);
+                window.setIgnoresMouseEvents(true);
                 window.orderFrontRegardless();
                 let mut run = Run {
                     page,

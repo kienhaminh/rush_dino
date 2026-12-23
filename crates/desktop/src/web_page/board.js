@@ -32,6 +32,13 @@
       x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y,
     };
   };
+  // With the next picture, or soon where none are drawn: behind other windows, or off the screen.
+  const soon = (then) => {
+    let done = false;
+    const once = () => { if (!done) { done = true; then(); } };
+    requestAnimationFrame(once);
+    setTimeout(once, 120);
+  };
   const toWorld = (x, y) => [(x - view.x) / view.z, (y - view.y) / view.z];
 
   // ---- Talking to a frame ----
@@ -110,7 +117,7 @@
     say("loaded", { path: frame.path });
     const { next, el } = frame;
     // The old frame stays until the new one has drawn, so a reload never flashes.
-    requestAnimationFrame(() => {
+    soon(() => {
       next.style.visibility = "";
       if (el) el.remove();
       if (frame.next === next) frame.next = null;
@@ -138,7 +145,7 @@
     draw();
     if (telling) return;
     telling = true;
-    requestAnimationFrame(() => {
+    soon(() => {
       telling = false;
       say("view", { x: view.x, y: view.y, z: view.z });
       cull();

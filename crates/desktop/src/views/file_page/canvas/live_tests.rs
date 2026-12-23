@@ -62,6 +62,9 @@ impl Canvas {
             let placed = page.canvas.placed();
             placed.len() == 2 && placed.iter().all(|placed| page.is_frame_read(placed))
         });
+        canvas.page.read_with(cx, |page, _| {
+            assert_eq!(page.canvas.selected_frame, None, "nobody picked one");
+        });
         canvas.says(cx, json!({ "said": "ready" }));
         (canvas, cx)
     }
@@ -267,7 +270,10 @@ fn frames_are_copied_deleted_and_brought_back(cx: &mut TestAppContext) {
             { "path": path, "x": 900, "y": 10, "w": 200, "h": 100 },
         ]}),
     );
-    canvas.wait(cx, "the copy", |page| page.canvas.placed().len() == 3);
+    canvas.wait(cx, "the copy", |page| {
+        let placed = page.canvas.placed();
+        placed.len() == 3 && placed.iter().all(|placed| page.is_frame_read(placed))
+    });
     assert_eq!(canvas.file("Home/Card 2.svg"), CARD);
     let copy = canvas.path("Home/Card 2.svg");
     canvas.page.read_with(cx, |page, _| {
