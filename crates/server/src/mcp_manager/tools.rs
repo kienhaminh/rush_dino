@@ -43,26 +43,28 @@ pub(super) fn mcp_tools(
     tools
         .iter()
         .map(|tool| {
-            let full_name = format!("{server_name}__{}", tool.name);
-            debug!(tool = %full_name, "mcp: registering tool");
-            Arc::new(McpTool {
-                full_name,
-                server_name: server_name.to_owned(),
-                tool_name: tool.name.clone(),
-                description: tool.description.clone(),
-                read_only: tool.read_only,
-                parameters: tool.parameters.clone(),
-                headers: tool.headers.clone(),
-                http: env.http.clone(),
-                state: Arc::clone(&env.state),
-                operator: env.operator.clone(),
-            }) as Arc<dyn Tool>
+            let tool = McpTool::new(server_name, tool, env);
+            debug!(tool = %tool.full_name, "mcp: registering tool");
+            Arc::new(tool) as Arc<dyn Tool>
         })
         .collect()
 }
 
+/// The connector tool registered as `full_name`, for a page of My Space to call: `None` when no
+/// connected server has it.
+pub(super) fn tool_named(full_name: &str, env: &ToolEnv) -> Option<McpTool> {
+    let state = env.state.read().unwrap_or_else(|e| e.into_inner());
+    state.iter().find_map(|(server, entry)| {
+        let name = full_name
+            .strip_prefix(server.as_str())?
+            .strip_prefix("__")?;
+        let tool = entry.tools.iter().find(|tool| tool.name == name)?;
+        Some(McpTool::new(server, tool, env))
+    })
+}
+
 /// An MCP-discovered tool wrapped to implement the agent `Tool` trait.
-struct McpTool {
+pub(crate) struct McpTool {
     /// Registered name in the ToolRegistry: `{server_name}__{tool_name}`.
     full_name: String,
     /// Server key inside `McpManager::state`.
@@ -239,6 +241,54 @@ fn private_desktop_question(ctx: &ToolContext, spec: InputRequestSpec) -> Result
 }
 
 impl McpTool {
+    fn new(server_name: &str, tool: &McpDiscoveredTool, env: &ToolEnv) -> Self {
+        Self {
+            full_name: format!("{server_name}__{}", tool.name),
+            server_name: server_name.to_owned(),
+            tool_name: tool.name.clone(),
+            description: tool.description.clone(),
+            read_only: tool.read_only,
+            parameters: tool.parameters.clone(),
+            headers: tool.headers.clone(),
+            http: env.http.clone(),
+            state: Arc::clone(&env.state),
+            operator: env.operator.clone(),
+        }
+    }
+
+    /// The tool only reads, as its server says.
+    pub(crate) fn reads_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// What a reviewer is told of a call with `args`, or why it may not be reviewed.
+    pub(crate) fn action(&self, args: &Value) -> Result<Value> {
+        if has_secret_field(args) {
+            return Err(AppError::Agent(
+                "Connector action contains sensitive or unreviewable details.".to_owned(),
+            ));
+        }
+        let (_, target) = self.snapshot()?;
+        Ok(serde_json::json!({
+            "tool": self.full_name,
+            "about": self.description,
+            "target": target,
+            "arguments": args,
+        }))
+    }
+
+    /// One call for a page of My Space, which has no chat to put a server's question to.
+    pub(crate) async fn call_for_page(&self, args: &Value) -> Result<String> {
+        let (generation, _) = self.snapshot()?;
+        match self.call(args, None, &generation).await? {
+            CallOutcome::Done(text) => Ok(text),
+            CallOutcome::NeedsInput(_) => Err(AppError::Agent(format!(
+                "{} asks for an answer before {} runs, and a page cannot give one; ask a bot in a chat to do it",
+                self.server_name, self.tool_name
+            ))),
+        }
+    }
+
     fn snapshot(&self) -> Result<(Arc<()>, String)> {
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         let entry = state

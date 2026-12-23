@@ -416,22 +416,26 @@ impl super::AgentEngine {
             .await
     }
 
-    /// The trigger store, checking conditions with each target bot's own model.
-    fn judged_event_triggers(&self) -> crate::EventTriggerStore {
-        let spans = crate::tracing::SpanOpener::new(
+    /// Opens the traces of model calls made outside any turn.
+    pub(super) fn background_spans(&self) -> crate::tracing::SpanOpener {
+        crate::tracing::SpanOpener::new(
             self.tracer.clone(),
             crate::background_model::trace_identity(
                 &self.provider,
                 &self.provider_name,
                 self.provider.model(),
             ),
-        );
+        )
+    }
+
+    /// The trigger store, checking conditions with each target bot's own model.
+    fn judged_event_triggers(&self) -> crate::EventTriggerStore {
         crate::EventTriggerStore::new(self.pool.clone()).with_judge(std::sync::Arc::new(
             crate::runtime::trigger_condition::ModelConditionJudge {
                 background: self.background.clone(),
                 agent_manager: self.agent_manager.clone(),
                 usage_metrics: self.usage_metrics.clone(),
-                spans,
+                spans: self.background_spans(),
             },
         ))
     }
