@@ -12,7 +12,8 @@ use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
 use sha2::{Digest, Sha256};
 
 use super::{
-    IO, MAX_BYTES, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, parts, revision, visible,
+    IO, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, most_bytes, parts, revision,
+    start_of, too_large, visible,
 };
 
 fn name(s: &str) -> Result<CString, String> {
@@ -298,18 +299,13 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
     if !m.is_file() {
         return Err("Not a regular file".into());
     }
+    let most = most_bytes(path);
     let mut bytes = Vec::new();
     (&mut file)
-        .take(MAX_BYTES + 1)
+        .take(most + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    let truncated = bytes.len() as u64 > MAX_BYTES;
-    bytes.truncate(MAX_BYTES as usize);
-    let content = if bytes.contains(&0) {
-        None
-    } else {
-        String::from_utf8(bytes).ok()
-    };
+    let (content, truncated) = start_of(bytes, most);
     Ok(FileContent {
         kind: kind(path, &m),
         file: FileBody {
@@ -364,11 +360,11 @@ pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String,
     }
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
-        .take(MAX_BYTES + 1)
+        .take(most_bytes(path) + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err("File exceeds 1 MiB".into());
+    if bytes.len() as u64 > most_bytes(path) {
+        return Err(too_large(path));
     }
     if !same_revision(&before, &file.metadata().map_err(err)?)
         || !same_revision(&before, &existing(root, path)?.metadata().map_err(err)?)
@@ -526,7 +522,7 @@ pub(in crate::client) fn write(
     content: &str,
     modified_at: Option<&str>,
 ) -> Result<TreeEntry, String> {
-    if content.len() as u64 > MAX_BYTES {
+    if content.len() as u64 > most_bytes(path) {
         return Err("File is too large".into());
     }
     let _lock = IO.lock().map_err(err)?;
@@ -580,7 +576,7 @@ pub(in crate::client) fn write_force(
     path: &str,
     content: &str,
 ) -> Result<TreeEntry, String> {
-    if content.len() as u64 > MAX_BYTES {
+    if content.len() as u64 > most_bytes(path) {
         return Err("File is too large".into());
     }
     let _lock = IO.lock().map_err(err)?;

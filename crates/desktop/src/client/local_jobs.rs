@@ -3,7 +3,10 @@ use super::{
     PageHost, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
 };
 use crate::client::{ApiClient, ApiError};
-use crate::models::spaces::{SavedBy, board_root};
+use crate::models::{
+    sheet::given,
+    spaces::{FileKind, SavedBy, board_root},
+};
 use crate::web_page::{self, LookAt, PageSource, Seen};
 use rushdino_local_client::tools::edit::{EditSpec, apply_edits};
 use serde::Deserialize;
@@ -25,6 +28,9 @@ const RENDER_RENEW_INTERVAL: Duration = Duration::from_secs(20);
 const RENDER_LEASE_MAX_STALE: Duration = Duration::from_secs(95);
 /// The most text one read sends; the server takes no more.
 const MAX_READ_BYTES: usize = 32 * 1024;
+/// What the formulas in the lines of a table give comes beside them. The server takes a little
+/// more.
+const MAX_VALUES_BYTES: usize = 16 * 1024;
 /// A picture larger than this goes as JPEG, to fit the server's limit in base64.
 const MAX_PICTURE_BYTES: usize = 1024 * 1024;
 
@@ -260,13 +266,13 @@ impl Job {
             if self.path.to_ascii_lowercase().ends_with(".rdvideo") {
                 return Err("Video projects change only through their editor".into());
             }
+            let most = local_disk::most_bytes(&self.path);
             return match (&self.write, &self.edit) {
-                (Some(write), None) if write.content.len() as u64 <= local_disk::MAX_BYTES => {
+                (Some(write), None) if write.content.len() as u64 <= most => {
                     self.write_once(api, space, root, receipt, write)
                 }
                 (None, Some(edit)) => self.edit_once(api, space, root, receipt, |text| {
-                    apply_edits(text, &edit.edits, local_disk::MAX_BYTES as usize)
-                        .map(|(after, _)| after)
+                    apply_edits(text, &edit.edits, most as usize).map(|(after, _)| after)
                 }),
                 _ => Err("The text to save did not arrive".into()),
             };
@@ -350,7 +356,7 @@ impl Job {
     ) -> Result<String, String> {
         let file = local_disk::read(root, &self.path)?.file;
         if file.truncated {
-            return Err("The file is over 1 MiB".into());
+            return Err("The file is too large".into());
         }
         let text = file.content.ok_or("Not a UTF-8 text file")?;
         let saved = std::fs::read(receipt)
@@ -653,14 +659,23 @@ impl ApiClient {
                             }
                             let part =
                                 text_part::part(&text, ask.offset, ask.limit, MAX_READ_BYTES)?;
-                            Ok::<_, String>((part, after.2))
+                            let values = match FileKind::from_name(&path) {
+                                FileKind::Table => {
+                                    given::given(&text, part.from, part.to, MAX_VALUES_BYTES)
+                                }
+                                _ => None,
+                            };
+                            Ok::<_, String>((part, values, after.2))
                         })
                         .await
                         .map_err(|e| e.to_string())
                         .flatten()
                         {
-                            Ok((part, rev)) => {
+                            Ok((part, values, rev)) => {
                                 read_rev = Some(rev);
+                                if let Some(values) = values {
+                                    more.insert("values".into(), json!(values));
+                                }
                                 more.insert(
                                     "lines".into(),
                                     json!({"from":part.from,"to":part.to,"total":part.total}),

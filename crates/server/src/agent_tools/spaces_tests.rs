@@ -710,7 +710,7 @@ async fn a_long_read_tells_the_bot_where_to_go_on() {
             &tool,
             &space,
             "text:<p>",
-            json!({"lines":{"from":offset + 1,"to":to,"total":800}}),
+            json!({"lines":{"from":offset + 1,"to":to,"total":800},"values":"E2 = 12\n"}),
         )
         .await;
         let status = tool
@@ -724,5 +724,8 @@ async fn a_long_read_tells_the_bot_where_to_go_on() {
             .await
             .unwrap();
         assert_eq!(status["lines"]["next_offset"], next);
+        // What formulas give is the file's own word, like the rest of it.
+        let values = status["values"].as_str().unwrap();
+        assert!(values.contains("E2 = 12") && values.len() > "E2 = 12\n".len());
     }
 }

@@ -29,9 +29,44 @@ pub(super) use windows::{
 };
 
 pub(super) const MAX_BYTES: u64 = 1024 * 1024;
+/// A table of records is longer than a text someone wrote.
+const MAX_TABLE_BYTES: u64 = 8 * MAX_BYTES;
 pub(super) const MAX_SCAN_ENTRIES: usize = 100_000;
 pub(super) const NOT_FOUND_PREFIX: &str = "File not found: ";
 pub(super) static IO: Mutex<()> = Mutex::new(());
+
+/// The most the text file at `path` may hold to be read whole and written.
+pub(super) fn most_bytes(path: &str) -> u64 {
+    match FileKind::from_name(path) {
+        FileKind::Table => MAX_TABLE_BYTES,
+        _ => MAX_BYTES,
+    }
+}
+
+fn too_large(path: &str) -> String {
+    format!("File exceeds {} MiB", most_bytes(path) / MAX_BYTES)
+}
+
+/// The text in the first `most` of `bytes`, if they are a text, and whether there are more.
+fn start_of(mut bytes: Vec<u8>, most: u64) -> (Option<String>, bool) {
+    let truncated = bytes.len() as u64 > most;
+    bytes.truncate(most as usize);
+    if bytes.contains(&0) {
+        return (None, truncated);
+    }
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        // The cut went through a letter.
+        Err(e) if truncated && e.utf8_error().error_len().is_none() => {
+            let whole = e.utf8_error().valid_up_to();
+            let mut bytes = e.into_bytes();
+            bytes.truncate(whole);
+            String::from_utf8(bytes).ok()
+        }
+        Err(_) => None,
+    };
+    (text, truncated)
+}
 
 pub(super) fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -274,7 +309,7 @@ pub(super) fn create_file(root: &Path, path: &str, k: NewFileKind) -> Result<Tre
             path,
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" viewBox=\"0 0 960 640\">\n</svg>\n",
         ),
-        NewFileKind::File => create_bytes(root, path, ""),
+        NewFileKind::File | NewFileKind::Table => create_bytes(root, path, ""),
         NewFileKind::Doc => create_bytes(root, path, &format!("# {title}\n")),
         NewFileKind::Song => create_bytes(
             root,
@@ -358,6 +393,16 @@ mod tests {
         );
         fs::write(t.path().join("ok.txt"), vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());
+        // A table may be longer, but not without end.
+        fs::write(t.path().join("ok.csv"), vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
+        assert!(read_for_bot(t.path(), "ok.csv").is_ok());
+        let most = MAX_TABLE_BYTES as usize;
+        fs::write(t.path().join("ok.csv"), "ế".repeat(most / 3 + 1)).unwrap();
+        assert!(read_for_bot(t.path(), "ok.csv").is_err());
+        // Its start is shown, up to the last whole letter.
+        let start = read(t.path(), "ok.csv").unwrap().file;
+        assert!(start.truncated);
+        assert_eq!(start.content.unwrap(), "ế".repeat(most / 3));
         fs::write(t.path().join("ok.txt"), [0xff]).unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());
         fs::write(t.path().join("ok.txt"), "API_KEY=abc123").unwrap();

@@ -44,6 +44,9 @@ pub enum FileKind {
     Doc,
     #[serde(alias = "code")]
     Text,
+    /// Rows and columns in a text file. To the server it is one like any other.
+    #[serde(rename(serialize = "text"), skip_deserializing)]
+    Table,
     Image,
     Pdf,
     /// Word, Excel, PowerPoint and what is like them. The server knows it as any other file, and
@@ -79,7 +82,8 @@ impl FileKind {
             | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "sql" | "css" | "scss"
             | "html" | "htm" | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "sh" | "bash"
             | "zsh" | "lua" | "php" | "cs" | "dart" | "vue" | "svelte" | "tex" | "bib" | "diff"
-            | "patch" | "txt" | "csv" | "tsv" | "log" | "rst" | "org" => Self::Text,
+            | "patch" | "txt" | "log" | "rst" | "org" => Self::Text,
+            "csv" | "tsv" => Self::Table,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "tiff" => {
                 Self::Image
             }
@@ -98,6 +102,7 @@ impl FileKind {
         match (self, Self::from_name(path)) {
             (Self::Other, Self::Office) => Self::Office,
             (Self::Canvas, Self::Slides) => Self::Slides,
+            (Self::Text, Self::Table) => Self::Table,
             _ => self,
         }
     }
@@ -116,6 +121,7 @@ impl FileKind {
             Self::Video => "Video",
             Self::Doc => "Doc",
             Self::Text => "Text",
+            Self::Table => "Table",
             Self::Image => "Image",
             Self::Pdf => "PDF",
             Self::Office => "Office",
@@ -141,7 +147,9 @@ impl FileKind {
         match self {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
-            Self::Doc | Self::Text | Self::Pdf | Self::Office | Self::Slides => FileFilter::Docs,
+            Self::Doc | Self::Text | Self::Table | Self::Pdf | Self::Office | Self::Slides => {
+                FileFilter::Docs
+            }
             Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
@@ -161,6 +169,7 @@ pub enum NewFileKind {
     Song,
     Video,
     Doc,
+    Table,
 }
 
 impl NewFileKind {
@@ -173,6 +182,7 @@ impl NewFileKind {
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
+            Self::Table => "Table",
         }
     }
 
@@ -186,6 +196,7 @@ impl NewFileKind {
             Self::Song => "Untitled.song",
             Self::Video => "Untitled.rdvideo",
             Self::Doc => "Untitled.md",
+            Self::Table => "Untitled.csv",
         }
     }
 
@@ -469,10 +480,12 @@ pub fn is_page(path: &str) -> bool {
     })
 }
 
-/// Whether what the file held after each save is kept: pages, and the frames of a canvas.
+/// Whether what the file held after each save is kept: pages, tables, and the frames of a canvas.
 pub fn has_versions(path: &str) -> bool {
     let frame = path.to_ascii_lowercase();
-    is_page(path) || (frame.ends_with(".svg") && frame.contains(".canvas/"))
+    is_page(path)
+        || FileKind::from_name(path) == FileKind::Table
+        || (frame.ends_with(".svg") && frame.contains(".canvas/"))
 }
 
 /// The last segment of a `/`-separated path.

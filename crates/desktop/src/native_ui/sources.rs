@@ -7,6 +7,8 @@ use gpui::App;
 use rushdino_widgets::data::{self, DataTable};
 use rushdino_widgets::links::{SpaceFile, data_file};
 
+use crate::models::{sheet::given, spaces::FileKind};
+
 #[derive(Clone)]
 pub enum SourceState {
     Loading,
@@ -43,10 +45,18 @@ fn state_of(file: &SpaceFile, text: Result<String, String>) -> SourceState {
     let name = file.name();
     match text {
         Err(reason) => SourceState::Failed(format!("Couldn't read {name}: {reason}.")),
-        Ok(text) => match data::read(&file.path, &text) {
+        Ok(text) => match data::read(&file.path, &numbers(file, text)) {
             Ok(table) => SourceState::Ready(Rc::new(table)),
             Err(reason) => SourceState::Failed(format!("{name} {reason}.")),
         },
+    }
+}
+
+/// A table with formulas is drawn from what they give.
+fn numbers(file: &SpaceFile, text: String) -> String {
+    match FileKind::from_name(&file.path) {
+        FileKind::Table => given::calculated(&text).unwrap_or(text),
+        _ => text,
     }
 }
 
@@ -91,6 +101,11 @@ mod tests {
             panic!("rows expected");
         };
         assert_eq!(table.columns, ["month", "revenue"]);
+        let formulas = "month,revenue\nJul,12\nAug,=B2*2\n";
+        let SourceState::Ready(table) = state_of(&file, Ok(formulas.into())) else {
+            panic!("rows expected");
+        };
+        assert_eq!(table.rows[1][1].to_string(), "24");
         let SourceState::Failed(unread) =
             state_of(&file, Err("the server is not connected".into()))
         else {
