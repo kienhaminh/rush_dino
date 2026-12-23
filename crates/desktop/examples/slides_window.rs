@@ -154,6 +154,16 @@ mod native {
         }
     }
 
+    /// Clicks the button of the last slide, whose script then never ends.
+    fn hang(show: &NSWindow) {
+        let area = show.frame().size;
+        let z = (area.width / 1920.).min(area.height / 1080.);
+        let x = (area.width - 1920. * z) / 2. + 290. * z;
+        let y = (area.height - 1080. * z) / 2. + 940. * z;
+        mouse(show, NSEventType::LeftMouseDown, x, y, 1);
+        mouse(show, NSEventType::LeftMouseUp, x, y, 1);
+    }
+
     fn seen(window: &NSWindow) -> bool {
         window
             .occlusionState()
@@ -492,14 +502,13 @@ mod native {
                 .await;
 
             // Covered by another window it is not drawn, and catches up once it is seen again.
-            show.setAlphaValue(0.);
-            show.setLevel(-1);
+            show.orderOut(None);
             pause(cx, 1500).await;
             println!("INFO  covered, the show counts as seen: {}", seen(&show));
             key(&show, "\u{f702}", 123, false);
             self.is_on("a key turns it while it is covered", NAMES[1], cx)
                 .await;
-            show.setLevel(3);
+            show.orderFrontRegardless();
             self.shot_of(&show, "show-uncovered", cx).await;
             pause(cx, 1000).await;
             self.shot_of(&show, "show-uncovered-later", cx).await;
@@ -509,7 +518,7 @@ mod native {
             self.is_on("the end key goes to the last", NAMES[4], cx)
                 .await;
             pause(cx, 700).await;
-            key(&show, "h", 4, false);
+            hang(&show);
             pause(cx, 13_500).await;
             self.shot_of(&show, "show-hung", cx).await;
             key(&show, "\u{f702}", 123, false);
@@ -532,7 +541,7 @@ mod native {
             let Some(show) = self.present(cx).await else {
                 return;
             };
-            key(&show, "h", 4, false);
+            hang(&show);
             pause(cx, 300).await;
             key(&show, "\u{1b}", 53, false);
             pause(cx, 900).await;
@@ -605,7 +614,7 @@ body { margin: 0; width: 1920px; height: 1080px; padding: 120px 140px; backgroun
                 "<body>\n<h1 class=\"title\">Phụ lục</h1>\n<p class=\"body\">Chỉ mở khi có ai hỏi</p>\n</body>",
             ),
             page_of(
-                "<body>\n<h1 class=\"title\">Việc tiếp theo</h1>\n<p class=\"body\">Chốt nội dung, mời người dùng thử, rồi mở cho tất cả.</p>\n<script>addEventListener('keydown', (e) => { if (e.key === 'h') while (true); })</script>\n</body>",
+                "<body>\n<h1 class=\"title\">Việc tiếp theo</h1>\n<p class=\"body\">Chốt nội dung, mời người dùng thử, rồi mở cho tất cả.</p>\n<button style=\"position: absolute; left: 140px; top: 900px; width: 300px; height: 80px\" onclick=\"setTimeout(() => { while (true); })\">Treo</button>\n</body>",
             ),
         ]
     }
