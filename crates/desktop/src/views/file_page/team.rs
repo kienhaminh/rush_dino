@@ -271,7 +271,7 @@ mod tests {
         let composer: Entity<Composer> =
             page.read_with(cx, |page, cx| page.team.read(cx).composer().clone());
         let selected = |cx: &gpui::VisualTestContext| {
-            composer.read_with(cx, |c, _| c.selection().map(str::to_owned))
+            composer.read_with(cx, |c, _| c.selection().map(|picked| picked.label.clone()))
         };
         page.update(cx, |page, cx| {
             let song = serde_json::json!({"format": "rushdino.song", "version": 1, "title": "Rain",

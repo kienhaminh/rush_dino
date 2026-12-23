@@ -413,6 +413,12 @@ pub fn is_page(path: &str) -> bool {
     })
 }
 
+/// Whether what the file held after each save is kept: pages, and the frames of a canvas.
+pub fn has_versions(path: &str) -> bool {
+    let frame = path.to_ascii_lowercase();
+    is_page(path) || (frame.ends_with(".svg") && frame.contains(".canvas/"))
+}
+
 /// The last segment of a `/`-separated path.
 pub fn file_name(path: &str) -> &str {
     path.trim_end_matches('/')

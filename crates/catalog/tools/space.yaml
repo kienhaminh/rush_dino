@@ -12,8 +12,12 @@ description: >-
   replace (for canvas children, the enqueue response leaves modified_at empty), or omit it to create
   exclusively. A .html file is a page that runs on the operator's screen, offline: keep its scripts,
   styles and data in it or in files beside it, never on a CDN. It can fetch a Markdown file beside it
-  to show its text, and a relative link to another file opens that file in the app. After changing a page, look at it with
-  view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
+  to show its text, and a relative link to another file opens that file in the app. A canvas (*.canvas)
+  is a folder shown as a board: every .html and .svg file in it is a frame that runs there, and a
+  subfolder is another page of the board. Read <canvas>/canvas.json for its frames: it maps each to x
+  and y on the board, and an .html frame also to w and h, the screen it runs in (1440 by 900 unless
+  given; an .svg frame has its own size). Edit it to arrange them, 120 apart so that none overlap.
+  After changing a page or a frame, look at it with view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
   [name](rushdino://space/<space_id>/<url-encoded path>).
 parameters:
   additionalProperties: false

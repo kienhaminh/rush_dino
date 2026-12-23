@@ -30,16 +30,53 @@ pub enum PageEvent {
     Link(String),
     /// The user followed a link to another file beside it.
     File(String),
+    /// What a canvas board tells the app, as JSON.
+    Board(String),
     /// Its process stopped, so it shows nothing any more.
     Stopped,
 }
 
-/// The window a bot looks at a page in, in CSS pixels, scrolled down by `top`.
+/// The window a page is looked at in, in CSS pixels, scrolled down by `top`.
 #[derive(Debug, Clone, Copy)]
 pub struct LookAt {
     pub width: u32,
     pub height: u32,
     pub top: u32,
+    /// How large the picture is beside the window.
+    pub scale: f64,
+    /// What the page gets to draw itself after it has loaded.
+    pub settle: std::time::Duration,
+}
+
+impl LookAt {
+    /// As a bot sees a page: at its own size, once it has settled.
+    pub fn window(width: u32, height: u32, top: u32) -> Self {
+        Self {
+            width,
+            height,
+            top,
+            scale: 1.0,
+            settle: std::time::Duration::from_millis(500),
+        }
+    }
+
+    /// The width of the picture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn across(&self) -> f64 {
+        (f64::from(self.width) * self.scale).max(1.0)
+    }
+}
+
+/// A file's path as an address names it.
+pub fn encoded(path: &str) -> String {
+    path.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// What a bot saw.
@@ -51,7 +88,7 @@ pub struct Seen {
     pub problems: Vec<String>,
 }
 
-/// Problems told of one page; the rest say nothing new.
+/// Problems told of one page or frame until its text changes; the rest say nothing new.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MAX_PROBLEMS: usize = 20;
 

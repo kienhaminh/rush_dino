@@ -164,6 +164,7 @@ impl FilePage {
             }
             PageEvent::Link(url) => crate::views::links::open_message_link(&url, cx),
             PageEvent::File(path) => self.open_beside(&path, cx),
+            PageEvent::Board(_) => {}
         }
     }
 }

@@ -100,6 +100,7 @@ pub(super) fn capture(
                     name: "Home".into(),
                     frames: vec![frame],
                 }],
+                ..CanvasDetail::default()
             }),
             ..CanvasState::default()
         };

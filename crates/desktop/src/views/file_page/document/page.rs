@@ -107,7 +107,7 @@ fn who(by: &SavedBy, page: &FilePage, cx: &App) -> String {
 }
 
 /// "Mira, 5m ago"
-fn version_label(version: &PageVersion, page: &FilePage, cx: &App) -> String {
+pub(in super::super) fn version_label(version: &PageVersion, page: &FilePage, cx: &App) -> String {
     let who = who(&version.by, page, cx);
     let when = ago(&version.saved_at, chrono::Utc::now());
     match when.as_str() {
@@ -116,6 +116,50 @@ fn version_label(version: &PageVersion, page: &FilePage, cx: &App) -> String {
         "yesterday" => format!("{who}, yesterday"),
         _ => format!("{who}, {when} ago"),
     }
+}
+
+/// The versions a menu lists, newest first, and the earlier one on screen.
+type Versions = fn(&FilePage) -> (&[PageVersion], Option<&PageVersion>);
+
+/// The header's History button. `pick` hears the id of the version to put on screen.
+pub(in super::super) fn history_menu(
+    earlier: bool,
+    versions: Versions,
+    pick: fn(&mut FilePage, &str, &mut Context<FilePage>),
+    cx: &mut Context<FilePage>,
+) -> AnyElement {
+    let page = cx.entity().downgrade();
+    action_icon("file-history", KitIcon::RotateCcwClock, "History")
+        .selected(earlier)
+        .dropdown_menu(move |menu: PopupMenu, _, cx| {
+            let rows = page
+                .read_with(cx, |this, cx| {
+                    let (versions, earlier) = versions(this);
+                    let shown = earlier.or(versions.first()).map(|v| &v.id);
+                    versions
+                        .iter()
+                        .map(|version| {
+                            let label = version_label(version, this, cx);
+                            (version.id.clone(), label, shown == Some(&version.id))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            rows.into_iter().fold(
+                menu.scrollable(true).max_h(px(360.0)),
+                |menu, (id, label, shown)| {
+                    let page = page.clone();
+                    menu.item(
+                        PopupMenuItem::new(label)
+                            .checked(shown)
+                            .on_click(move |_, _, cx| {
+                                let _ = page.update(cx, |this, cx| pick(this, &id, cx));
+                            }),
+                    )
+                },
+            )
+        })
+        .into_any_element()
 }
 
 impl FilePage {
@@ -211,41 +255,16 @@ impl FilePage {
         }
         let state = &self.document.page;
         if state.versions.len() > 1 {
-            let page = cx.entity().downgrade();
-            actions.push(
-                action_icon("file-history", KitIcon::RotateCcwClock, "History")
-                    .selected(state.earlier.is_some())
-                    .dropdown_menu(move |menu: PopupMenu, _, cx| {
-                        let rows = page
-                            .read_with(cx, |this, cx| {
-                                let state = &this.document.page;
-                                let earlier = state.earlier.as_ref().map(|e| &e.version);
-                                let shown = earlier.or(state.versions.first()).map(|v| &v.id);
-                                state
-                                    .versions
-                                    .iter()
-                                    .map(|version| {
-                                        let label = version_label(version, this, cx);
-                                        (version.id.clone(), label, shown == Some(&version.id))
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .unwrap_or_default();
-                        rows.into_iter().fold(
-                            menu.scrollable(true).max_h(px(360.0)),
-                            |menu, (id, label, shown)| {
-                                let page = page.clone();
-                                menu.item(PopupMenuItem::new(label).checked(shown).on_click(
-                                    move |_, _, cx| {
-                                        let _ = page
-                                            .update(cx, |this, cx| this.look_at_version(&id, cx));
-                                    },
-                                ))
-                            },
-                        )
-                    })
-                    .into_any_element(),
-            );
+            actions.push(history_menu(
+                state.earlier.is_some(),
+                |this| {
+                    let state = &this.document.page;
+                    let earlier = state.earlier.as_ref().map(|e| &e.version);
+                    (&state.versions, earlier)
+                },
+                Self::look_at_version,
+                cx,
+            ));
         }
         if RUNS && state.failed.is_none() {
             let source = state.source;

@@ -1677,3 +1677,11 @@ struct Note in src/models/song.rs
 struct Section in src/models/song.rs
 struct Song in src/models/song.rs
 struct Track in src/models/song.rs
+# What the canvas board in the web view says to the app.
+struct Change in src/models/canvas/board.rs
+struct Edit in src/models/canvas/board.rs
+struct Info in src/models/canvas/board.rs
+struct Order in src/models/canvas/board.rs
+struct Put in src/models/canvas/board.rs
+struct TextEdit in src/models/canvas/markup.rs
+struct View in src/models/canvas/board.rs

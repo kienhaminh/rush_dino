@@ -21,19 +21,24 @@ use objc2_foundation::{
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler, WKSnapshotConfiguration,
-    WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript,
-    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
+    WKSnapshotConfiguration, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
-use super::{LookAt, MAX_PROBLEMS, PageEvent, Seen};
+use super::{LookAt, MAX_PROBLEMS, PageEvent, Seen, encoded};
 use crate::client::PageFiles;
 use crate::frame_render::imp::{self, RuleList};
 
 /// The app's own scheme. Each page has its own host, so each is its own origin.
 const SCHEME: &str = "rushpage";
 const AGENT: &str = include_str!("agent.js");
+/// The canvas board's page, its script, and what works for it inside each frame. None of the
+/// frames can see `%KEY%`, which tells the board's own messages from theirs.
+const BOARD_PAGE: &str = include_str!("board.html");
+const BOARD: &str = include_str!("board.js");
+const FRAME: &str = include_str!("frame.js");
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 
@@ -42,6 +47,10 @@ const POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'uns
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
 media-src data: blob:; connect-src 'self' data: blob:; worker-src blob:; base-uri 'none'; \
 form-action 'none'";
+
+/// The board's own page runs nothing and shows only frames and pictures the app serves.
+const BOARD_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src rushpage:; \
+frame-src rushpage:; base-uri 'none'; form-action 'none'";
 
 /// Every load but the page's own scheme and what is already in the page is refused.
 const PAGE_RULES: RuleList = RuleList {
@@ -65,17 +74,24 @@ pub fn with_rules(
 
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
 
+/// Text the app gives a web view to run, at a host of its own.
+struct Document {
+    /// Its name in the folder, which other files beside it are found from.
+    name: String,
+    text: Rc<[u8]>,
+    kind: &'static str,
+    policy: &'static str,
+}
+
 pub struct Ivars {
     files: PageFiles,
-    /// The page's name in its folder, and its text as last given.
-    name: String,
-    text: RefCell<Rc<str>>,
-    kind: &'static str,
+    documents: RefCell<HashMap<String, Document>>,
     /// The address the page is at.
     address: String,
     /// Where the user has scrolled to, for the next load to go back to.
     scrolled: Cell<(f64, f64)>,
-    problems: Cell<usize>,
+    /// How many problems each frame has told of since it got its text.
+    problems: RefCell<HashMap<String, usize>>,
     /// Requests still being answered. WebKit takes no answer to one it has given up.
     open: RefCell<HashMap<usize, Retained<Task>>>,
     told: Box<dyn Fn(PageEvent)>,
@@ -113,10 +129,25 @@ define_class!(
             let ivars = self.ivars();
             match kind {
                 "problem" => {
-                    let count = ivars.problems.get();
-                    if count < MAX_PROBLEMS {
-                        ivars.problems.set(count + 1);
-                        (ivars.told)(PageEvent::Problem(said.to_owned()));
+                    let frame = unsafe { message.frameInfo() };
+                    let (host, said) = match self.frame_of(&frame) {
+                        Some((host, name)) => (host, format!("{name}: {said}")),
+                        None => (String::new(), said.to_owned()),
+                    };
+                    let count = {
+                        let mut problems = ivars.problems.borrow_mut();
+                        let count = problems.entry(host).or_default();
+                        *count += 1;
+                        *count
+                    };
+                    if count <= MAX_PROBLEMS {
+                        (ivars.told)(PageEvent::Problem(said));
+                    }
+                }
+                // Only the board's page says this; a frame's script world has no such word.
+                "board" => {
+                    if unsafe { message.frameInfo().isMainFrame() } {
+                        (ivars.told)(PageEvent::Board(said.to_owned()));
                     }
                 }
                 "scroll" => {
@@ -148,12 +179,15 @@ define_class!(
                 .unwrap_or_default();
             let main = unsafe { action.targetFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
             // The page stays where it is: it may load again, jump within itself, and hold frames it
-            // wrote.
+            // wrote. A board's frames stay at the documents they were given.
             let allowed = if main {
                 url.strip_prefix(&ivars.address)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?']))
             } else {
                 url.starts_with("about:")
+                    || unsafe { action.request() }
+                        .URL()
+                        .is_some_and(|url| self.document_at(&url))
             };
             decision.call((if allowed {
                 WKNavigationActionPolicy::Allow
@@ -191,21 +225,54 @@ fn key(task: &Task) -> usize {
 }
 
 impl RushPageBridge {
+    /// The host and path an address names.
+    fn parts(url: &NSURL) -> (String, String) {
+        let host = url.host().map(|host| host.to_string()).unwrap_or_default();
+        let path = url.path().map(|path| path.to_string()).unwrap_or_default();
+        (host, path.trim_start_matches('/').to_owned())
+    }
+
+    fn document_at(&self, url: &NSURL) -> bool {
+        let (host, path) = Self::parts(url);
+        let documents = self.ivars().documents.borrow();
+        documents.get(&host).is_some_and(|doc| doc.name == path)
+    }
+
+    /// The board's frame a message came from: its host and its name. The one page of a view has
+    /// no need of them.
+    fn frame_of(&self, frame: &WKFrameInfo) -> Option<(String, String)> {
+        if unsafe { frame.isMainFrame() } {
+            return None;
+        }
+        let (host, _) = Self::parts(&*unsafe { frame.request() }.URL()?);
+        let documents = self.ivars().documents.borrow();
+        let name = documents.get(&host)?.name.clone();
+        Some((host, name))
+    }
+
     /// Answers with the page's own text, or reads a file beside it away from the main thread.
     fn serve(&self, task: &Task) {
         let ivars = self.ivars();
-        let path = unsafe { task.request() }
-            .URL()
-            .and_then(|url| url.path())
-            .map(|path| path.to_string())
-            .unwrap_or_default();
-        let path = path.trim_start_matches('/').to_owned();
-        ivars.open.borrow_mut().insert(key(task), task.retain());
-        if path == ivars.name {
-            let text = ivars.text.borrow().clone();
-            self.answer(key(task), Some((text.as_bytes(), ivars.kind)));
+        let Some(url) = unsafe { task.request() }.URL() else {
             return;
-        }
+        };
+        let (host, path) = Self::parts(&url);
+        ivars.open.borrow_mut().insert(key(task), task.retain());
+        let document = ivars.documents.borrow().get(&host).map(|doc| {
+            let own = (doc.name == path).then(|| (doc.text.clone(), doc.kind));
+            (own, doc.policy)
+        });
+        let policy = match document {
+            Some((Some((text, kind)), policy)) => {
+                self.answer(key(task), Some((&text, kind)), policy);
+                return;
+            }
+            Some((None, policy)) => policy,
+            None => {
+                self.answer(key(task), None, POLICY);
+                return;
+            }
+        };
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -215,14 +282,16 @@ impl RushPageBridge {
             let found = files.read(&path);
             DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                bridge
-                    .into_inner(mtm)
-                    .answer(asked, found.as_ref().map(|(b, k)| (b.as_slice(), *k)));
+                bridge.into_inner(mtm).answer(
+                    asked,
+                    found.as_ref().map(|(b, k)| (b.as_slice(), *k)),
+                    policy,
+                );
             });
         });
     }
 
-    fn answer(&self, asked: usize, found: Option<(&[u8], &str)>) {
+    fn answer(&self, asked: usize, found: Option<(&[u8], &str)>, policy: &str) {
         let Some(task) = self.ivars().open.borrow_mut().remove(&asked) else {
             return;
         };
@@ -241,7 +310,7 @@ impl RushPageBridge {
             ],
             &[
                 NSString::from_str(kind),
-                NSString::from_str(POLICY),
+                NSString::from_str(policy),
                 NSString::from_str("no-store"),
             ],
         );
@@ -258,6 +327,15 @@ impl RushPageBridge {
             task.didReceiveData(&NSData::with_bytes(body));
             task.didFinish();
         }
+    }
+}
+
+/// What the page's own text is served as.
+fn kind(name: &str) -> &'static str {
+    if name.to_ascii_lowercase().ends_with(".svg") {
+        "image/svg+xml; charset=utf-8"
+    } else {
+        "text/html; charset=utf-8"
     }
 }
 
@@ -297,6 +375,8 @@ pub struct WebPage {
     view: Retained<WKWebView>,
     /// The view's delegate, which it holds weakly.
     bridge: Retained<RushPageBridge>,
+    /// Where its own text is served.
+    host: String,
     dark: Cell<Option<bool>>,
     quiet: Cell<bool>,
 }
@@ -307,34 +387,62 @@ impl WebPage {
     pub fn new(
         files: PageFiles,
         name: &str,
+        size: (f64, f64),
+        rules: &WKContentRuleList,
+        told: impl Fn(PageEvent) + 'static,
+        mtm: MainThreadMarker,
+    ) -> Self {
+        let document = Document {
+            name: name.to_owned(),
+            text: Rc::from([]),
+            kind: kind(name),
+            policy: POLICY,
+        };
+        Self::with(files, document, &[AGENT.to_owned()], size, rules, told, mtm)
+    }
+
+    /// A canvas board, which runs the frames [`WebPage::serve`] gives it. `files` are those
+    /// beside the frames.
+    pub fn board(
+        files: PageFiles,
+        rules: &WKContentRuleList,
+        told: impl Fn(PageEvent) + 'static,
+        mtm: MainThreadMarker,
+    ) -> Self {
+        let document = Document {
+            name: String::new(),
+            text: BOARD_PAGE.as_bytes().into(),
+            kind: "text/html; charset=utf-8",
+            policy: BOARD_POLICY,
+        };
+        let secret = uuid::Uuid::new_v4().to_string();
+        let scripts = [
+            AGENT.to_owned(),
+            BOARD.replace("%KEY%", &secret),
+            FRAME.replace("%KEY%", &secret),
+        ];
+        let size = (960., 640.);
+        let board = Self::with(files, document, &scripts, size, rules, told, mtm);
+        board.load();
+        board
+    }
+
+    fn with(
+        files: PageFiles,
+        document: Document,
+        scripts: &[String],
         (width, height): (f64, f64),
         rules: &WKContentRuleList,
         told: impl Fn(PageEvent) + 'static,
         mtm: MainThreadMarker,
     ) -> Self {
-        let id = uuid::Uuid::new_v4();
-        let path: String = name
-            .bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
-                    char::from(b).to_string()
-                }
-                _ => format!("%{b:02X}"),
-            })
-            .collect();
-        let svg = name.to_ascii_lowercase().ends_with(".svg");
+        let host = uuid::Uuid::new_v4().to_string();
         let bridge = RushPageBridge::alloc(mtm).set_ivars(Ivars {
             files,
-            name: name.to_owned(),
-            text: RefCell::new("".into()),
-            kind: if svg {
-                "image/svg+xml; charset=utf-8"
-            } else {
-                "text/html; charset=utf-8"
-            },
-            address: format!("{SCHEME}://{id}/{path}"),
+            address: format!("{SCHEME}://{host}/{}", encoded(&document.name)),
+            documents: RefCell::new(HashMap::from([(host.clone(), document)])),
             scrolled: Cell::new((0., 0.)),
-            problems: Cell::new(0),
+            problems: RefCell::default(),
             open: RefCell::default(),
             told: Box::new(told),
         });
@@ -353,15 +461,17 @@ impl WebPage {
             );
             let controller = config.userContentController();
             controller.addContentRuleList(rules);
-            controller.addUserScript(
-                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                    WKUserScript::alloc(mtm),
-                    &NSString::from_str(AGENT),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                    &world(mtm),
-                ),
-            );
+            for script in scripts {
+                controller.addUserScript(
+                    &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                        WKUserScript::alloc(mtm),
+                        &NSString::from_str(script),
+                        WKUserScriptInjectionTime::AtDocumentStart,
+                        false,
+                        &world(mtm),
+                    ),
+                );
+            }
             controller.addScriptMessageHandler_contentWorld_name(
                 ProtocolObject::from_ref(&*bridge),
                 &world(mtm),
@@ -375,20 +485,54 @@ impl WebPage {
         Self {
             view,
             bridge,
+            host,
             dark: Cell::new(None),
             quiet: Cell::new(false),
+        }
+    }
+
+    /// Puts a frame of a board, or a picture for it, at a host of its own.
+    pub fn serve(&self, host: &str, name: &str, content: &[u8]) {
+        let ivars = self.bridge.ivars();
+        ivars.problems.borrow_mut().remove(host);
+        ivars.documents.borrow_mut().insert(
+            host.to_owned(),
+            Document {
+                name: name.to_owned(),
+                text: content.into(),
+                // A drawing is served inside a page.
+                kind: if name.to_ascii_lowercase().ends_with(".png") {
+                    "image/png"
+                } else {
+                    "text/html; charset=utf-8"
+                },
+                policy: POLICY,
+            },
+        );
+    }
+
+    /// Runs a script in the app's own world of the page.
+    pub fn run(&self, script: &str) {
+        if let Some(mtm) = MainThreadMarker::new() {
+            call(&self.view, script, mtm, |_| ());
+        }
+    }
+
+    fn load(&self) {
+        let address = NSString::from_str(&self.bridge.ivars().address);
+        if let Some(url) = NSURL::URLWithString(&address) {
+            unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
         }
     }
 
     /// Runs `text` as the page, where the user had scrolled to if it was already running.
     pub fn show(&self, text: &str) {
         let ivars = self.bridge.ivars();
-        *ivars.text.borrow_mut() = text.into();
-        ivars.problems.set(0);
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(&ivars.address)) else {
-            return;
-        };
-        unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+        if let Some(document) = ivars.documents.borrow_mut().get_mut(&self.host) {
+            document.text = text.as_bytes().into();
+        }
+        ivars.problems.borrow_mut().clear();
+        self.load();
     }
 
     /// What `prefers-color-scheme` says to the page.
@@ -530,7 +674,7 @@ fn begin_look(
             PageEvent::Loaded => settle(id),
             PageEvent::Problem(problem) => heard.borrow_mut().push(problem),
             PageEvent::Stopped => finish(id, Err("The page's process stopped".to_owned())),
-            PageEvent::Link(_) | PageEvent::File(_) => {}
+            PageEvent::Link(_) | PageEvent::File(_) | PageEvent::Board(_) => {}
         },
         mtm,
     );
@@ -576,11 +720,12 @@ fn settle(id: uuid::Uuid) {
         let body = format!(
             "const pause = (ms) => new Promise((done) => setTimeout(done, ms));\
              if (document.fonts) await Promise.race([document.fonts.ready, pause(1500)]);\
-             await pause(500);\
+             await pause({});\
              scrollTo(0, {});\
              await pause(200);\
              const root = document.scrollingElement || document.documentElement;\
              return String(root.scrollHeight);",
+            looking.at.settle.as_millis(),
             looking.at.top
         );
         // A page that loads itself again stops the script; the next load settles anew.
@@ -601,7 +746,7 @@ fn picture(id: uuid::Uuid, page_height: u32) {
         let problems = looking.problems.clone();
         looking
             .page
-            .snapshot(f64::from(looking.at.width), mtm, move |picture| {
+            .snapshot(looking.at.across(), mtm, move |picture| {
                 let problems = problems.borrow().clone();
                 finish(
                     id,

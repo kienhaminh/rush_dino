@@ -30,7 +30,7 @@ use crate::{
         message_clock_time, operator_avatar, should_group_consecutive,
     },
     views::composer::{
-        Composer, ComposerEvent, ComposerMessage, attached_source_text, selected_text,
+        Composer, ComposerEvent, ComposerMessage, Picked, attached_source_text, selected_text,
     },
 };
 
@@ -277,7 +277,7 @@ impl GroupFeed {
     }
 
     /// What the user has picked in the file; it goes with the next message.
-    pub(crate) fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn set_selection(&mut self, selection: Option<Picked>, cx: &mut Context<Self>) {
         self.composer
             .update(cx, |composer, cx| composer.set_selection(selection, cx));
     }

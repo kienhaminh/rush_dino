@@ -131,7 +131,7 @@ fn only_moved(old: &str, new: &str, layer: &Layer, shift: isize) -> bool {
 
 /// What a path inside the canvas is called on its cursor: the canvas, a page or a frame.
 pub fn target_name(path: &str, canvas: &str, pages: &[CanvasPage]) -> String {
-    if path == canvas {
+    if path == canvas || path.strip_prefix(canvas) == Some("/canvas.json") {
         return "the canvas".to_owned();
     }
     for page in pages {

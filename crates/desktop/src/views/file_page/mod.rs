@@ -33,6 +33,7 @@ use crate::models::cursors::CursorBoard;
 use crate::models::spaces::{FileDetail, FileKind, file_name};
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, RushTheme};
+use crate::views::composer::Picked;
 use crate::views::groups::feed::GroupFeed;
 
 /// How often an open file rereads what the server and the disk hold of it.
@@ -135,6 +136,7 @@ pub mod snapshot {
     ) {
         view.board.raster_density = f64::from(window.scale_factor());
         view.canvas_editor.fixture = true;
+        view.live.draw_only();
         if let Some(detail) = &canvas.detail {
             for entry in detail.pages.iter().flat_map(|p| &p.frames) {
                 let version = entry
@@ -193,6 +195,34 @@ pub mod snapshot {
         cx: &App,
     ) -> Result<(Option<String>, Vec<String>), String> {
         view.read(cx).document.running_page()
+    }
+
+    /// What a canvas's board does now, or why its frames do not run.
+    pub struct Board {
+        /// How many times a frame has started, and whether one is starting.
+        pub started: u64,
+        pub starting: bool,
+        /// Where the board's own origin is on it, and the zoom.
+        pub view: [f64; 3],
+        /// The picked frames, and the element with the lines it is on.
+        pub frames: Vec<String>,
+        pub place: Option<String>,
+        pub problems: Vec<String>,
+        pub error: Option<String>,
+    }
+
+    pub fn board(view: &Entity<FilePage>, cx: &App) -> Result<Board, String> {
+        view.read(cx).board_now()
+    }
+
+    /// Runs a script in the board's page, in the app's own world.
+    pub fn on_board(view: &Entity<FilePage>, script: &str, cx: &mut App) {
+        view.update(cx, |view, _| view.run_on_board(script));
+    }
+
+    /// Fills a field beside the board, as leaving it does.
+    pub fn commit_field(view: &Entity<FilePage>, label: &str, written: &str, cx: &mut App) {
+        view.update(cx, |view, cx| view.commit_named(label, written, cx));
     }
 
     pub fn song_state(view: &Entity<FilePage>, cx: &App) -> (String, Option<Song>) {
@@ -326,6 +356,8 @@ pub struct FilePage {
     canvas: CanvasState,
     board: canvas::BoardState,
     canvas_editor: canvas::CanvasEditorState,
+    live: canvas::Live,
+    fields: canvas::Fields,
     inspector: canvas::Inspector,
     /// Incremented whenever the page retargets to a new path; every async callback checks this.
     path_epoch: u64,
@@ -397,6 +429,8 @@ impl FilePage {
             canvas: CanvasState::default(),
             board: canvas::BoardState::default(),
             canvas_editor: canvas::CanvasEditorState::default(),
+            live: canvas::Live::default(),
+            fields: canvas::Fields::new(kind, window, cx),
             inspector: canvas::Inspector::new(kind, window, cx),
             path_epoch: 0,
             detached_reason: None,
@@ -477,6 +511,7 @@ impl FilePage {
             );
         }
         self.load_contents(cx);
+        self.check_board(cx);
     }
 
     fn load_contents(&mut self, cx: &mut Context<Self>) {
@@ -583,6 +618,7 @@ impl FilePage {
         self.video.pause();
         self.viewer.pause();
         self.document.hidden();
+        self.hide_board(true, cx);
         cx.notify();
     }
 
@@ -608,7 +644,7 @@ impl FilePage {
 
     /// The team chat knows what the user has picked in the editor.
     fn sync_selection(&mut self, cx: &mut Context<Self>) {
-        let selection = self.selection_label();
+        let selection = self.selection();
         self.team
             .update(cx, |team, cx| team.set_selection(selection, cx));
     }
@@ -616,7 +652,7 @@ impl FilePage {
     /// Nothing is picked any more, whatever the editor goes on showing.
     fn drop_selection(&mut self, cx: &mut Context<Self>) {
         match self.kind {
-            FileKind::Canvas => self.canvas.select_frame(None),
+            FileKind::Canvas => self.drop_canvas_selection(),
             FileKind::Song => self.song.unpick(),
             FileKind::Video => self.video.picked = false,
             _ => {}
@@ -626,11 +662,11 @@ impl FilePage {
     }
 
     /// What the user has picked in the editor, sent along so the team knows what "this" is.
-    fn selection_label(&self) -> Option<String> {
+    fn selection(&self) -> Option<Picked> {
         match self.kind {
-            FileKind::Canvas => self.canvas.selection_label(),
-            FileKind::Song => self.song.selection_label(),
-            FileKind::Video => self.video.selection_label(),
+            FileKind::Canvas => self.canvas_selection(),
+            FileKind::Song => self.song.selection_label().map(Picked::from),
+            FileKind::Video => self.video.selection_label().map(Picked::from),
             _ => None,
         }
     }
@@ -740,13 +776,8 @@ impl FilePage {
             self.video_key(keys, cx);
         } else if self.kind == FileKind::Song && focused {
             self.song_key(keys, cx);
-        } else if self.kind == FileKind::Canvas
-            && focused
-            && keys.modifiers.platform
-            && keys.key == "z"
-        {
-            self.canvas_undo(keys.modifiers.shift, cx);
-            cx.stop_propagation();
+        } else if self.kind == FileKind::Canvas && focused {
+            self.canvas_key(keys, cx);
         } else if focused {
             self.viewer_key(keys, window, cx);
         }

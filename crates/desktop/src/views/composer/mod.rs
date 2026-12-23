@@ -343,10 +343,29 @@ pub fn attached_text(text: &str, paths: &[String]) -> String {
     format!("{text}\n\nAttached:\n{}", list.join("\n"))
 }
 
+/// What the user has picked in the open file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picked {
+    /// Its name, as the chat box shows it.
+    pub label: String,
+    /// Where the bots find it, when its name alone does not say.
+    pub place: Option<String>,
+}
+
+impl From<String> for Picked {
+    fn from(label: String) -> Self {
+        Self { label, place: None }
+    }
+}
+
 /// `text` with what the user has picked in the file, so "this" in it has a meaning.
-pub fn selected_text(text: &str, selection: Option<&str>) -> String {
+pub fn selected_text(text: &str, selection: Option<&Picked>) -> String {
     match selection {
-        Some(selection) => format!("{text}\n\nSelected in the file: {selection}"),
+        Some(Picked {
+            label,
+            place: Some(place),
+        }) => format!("{text}\n\nSelected in the file: {label} ({place})"),
+        Some(Picked { label, .. }) => format!("{text}\n\nSelected in the file: {label}"),
         None => text.to_owned(),
     }
 }
@@ -503,7 +522,7 @@ pub struct Composer {
     pub(crate) has_text: bool,
     attachments: Vec<Attachment>,
     /// What the user picked on the file's page ("Chorus, line 2"); it goes with the message.
-    selection: Option<String>,
+    selection: Option<Picked>,
     /// The team works on the turn: an empty box offers Stop.
     working: bool,
     /// The line above the box while the team works ("Designer is editing App.canvas").
@@ -963,11 +982,11 @@ impl Composer {
         }
     }
 
-    pub fn selection(&self) -> Option<&str> {
-        self.selection.as_deref()
+    pub fn selection(&self) -> Option<&Picked> {
+        self.selection.as_ref()
     }
 
-    pub fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
+    pub fn set_selection(&mut self, selection: Option<Picked>, cx: &mut Context<Self>) {
         if self.selection != selection {
             self.selection = selection;
             cx.notify();
@@ -2264,7 +2283,7 @@ impl Render for Composer {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .child(format!("Selected: {selection}")),
+                                    .child(format!("Selected: {}", selection.label)),
                             )
                             .child(
                                 crate::theme::corner_icon(
