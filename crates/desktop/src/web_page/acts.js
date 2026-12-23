@@ -15,7 +15,8 @@
   };
   // What it reads as, then what its fields hold.
   const text = (el) => {
-    const fields = [...el.querySelectorAll(FIELDS)].map((one) => `${named(one)}: ${value(one)}`);
+    const fields = [...el.querySelectorAll(FIELDS)].map((one) => [named(one), value(one)])
+      .filter(([name, now]) => name && now).map((one) => one.join(": "));
     return [(el.innerText || "").trim(), ...fields].filter(Boolean).join("\n");
   };
 

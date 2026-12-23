@@ -149,11 +149,10 @@ async fn a_page_reads_acts_on_a_click_and_asks() {
         .post("/api/pages/ask", json!({ "question": " How many? " }))
         .await;
     assert_eq!(answer["answer"], "asked: How many?");
-    let requests = h.llm.requests.lock().unwrap();
+    let requests = h.llm.requests.lock().unwrap().clone();
     assert_eq!(requests.len(), before + 1);
     let tools = &requests.last().unwrap()["tools"];
     assert!(tools.as_array().is_none_or(Vec::is_empty), "{tools}");
-    drop(requests);
     let (status, _) = h
         .api
         .call(

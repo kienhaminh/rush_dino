@@ -144,10 +144,14 @@ impl PageHost {
         self.0.runtime.spawn(work);
     }
 
-    /// The page runs this text from now on. An `earlier` version of it is only looked at.
-    pub fn runs(&self, text: &str, earlier: bool) {
+    /// What runs next is an `earlier` version of the page, which is only looked at.
+    pub fn earlier(&self, earlier: bool) {
         let looked_at = earlier || self.0.for_bot.load(Ordering::Relaxed);
         self.0.looked_at.store(looked_at, Ordering::Relaxed);
+    }
+
+    /// The page runs this text from now on, and may call the tools it names.
+    pub fn runs(&self, text: &str) {
         let mut state = self.state();
         state.tools = markup::meta(text, META)
             .unwrap_or_default()
@@ -340,7 +344,7 @@ mod tests {
         let runtime = tokio::runtime::Handle::current();
         let path = format!("{key}/plan.html");
         let host = api.space_page_host(SPACE, &path, runtime).unwrap();
-        host.runs(text, false);
+        host.runs(text);
         (api, root, host)
     }
 
@@ -452,8 +456,7 @@ mod tests {
         let runtime = tokio::runtime::Handle::current();
         let looked = api.space_page_host(SPACE, "6d/plan.html", runtime).unwrap();
         let looked = looked.for_bot();
-        looked.runs("<p>", false);
-        host.runs("<p>before", true);
+        host.earlier(true);
         for page in [&host, &looked] {
             assert_eq!(page.data().0, r#"{"a":"1"}"#);
             page.answer(&save(json!({ "a": "2" }))).await.unwrap();
@@ -527,11 +530,14 @@ mod tests {
             *at -= ACT_LASTS;
         }
         assert!(host.answer(&ask("mail__send")).await.is_err());
-        host.runs(text, true);
+        host.earlier(true);
         host.acted(r#"{"control":"Send","around":"To Lan"}"#);
         assert!(host.answer(&ask("mail__send")).await.is_err());
 
-        host.runs(text, false);
+        host.earlier(false);
+        assert!(host.answer(&ask("mail__send")).await.is_ok());
+        host.runs("<p>");
+        assert!(host.answer(&ask("mail__list")).await.is_err());
         let question = r#"{"do":"ask","question":"Hi"}"#;
         for _ in 0..QUESTIONS {
             assert_eq!(host.answer(question).await, Ok("Hi".into()));

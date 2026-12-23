@@ -53,7 +53,7 @@ impl FilePage {
         running.page.set_dark(dark);
         running.page.quiet(false);
         if running.shown.as_ref() != Some(&text) {
-            running.host.runs(&text, state.earlier.is_some());
+            running.host.earlier(state.earlier.is_some());
             running.page.show(&text);
             running.shown = Some(text);
         }

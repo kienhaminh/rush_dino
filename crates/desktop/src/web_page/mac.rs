@@ -725,6 +725,9 @@ impl WebPage {
     /// Runs `text` as the page, where the user had scrolled to if it was already running.
     pub fn show(&self, text: &str) {
         let ivars = self.bridge.ivars();
+        if let Some(host) = &ivars.host {
+            host.runs(text);
+        }
         if let Some(document) = ivars.documents.borrow_mut().get_mut(&self.place) {
             document.text = text.as_bytes().into();
         }
