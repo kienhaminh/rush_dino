@@ -17,9 +17,13 @@ mod native {
     use objc2::rc::{Allocated, Retained};
     use objc2::runtime::{AnyClass, AnyObject, Bool, Sel};
     use objc2::sel;
-    use objc2::{AllocAnyThread as _, Encoding, MainThreadMarker, RefEncode, msg_send};
+    use objc2::{
+        AllocAnyThread as _, Encoding, MainThreadMarker, MainThreadOnly as _, RefEncode, msg_send,
+    };
     use objc2_app_kit::{
-        NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSWindow, NSWindowButton,
+        NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSEvent,
+        NSEventModifierFlags, NSEventType, NSScreen, NSToolbar, NSWindow, NSWindowButton,
+        NSWindowStyleMask, NSWindowToolbarStyle,
     };
     use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
     use rushdino_desktop::{
@@ -149,6 +153,104 @@ mod native {
         state
     }
 
+    thread_local! { static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    fn held() -> NSEventModifierFlags {
+        NSEventModifierFlags(HELD.get())
+    }
+
+    #[repr(C)]
+    struct Cg([u8; 0]);
+    // SAFETY: how Objective-C names a CGEventRef.
+    unsafe impl RefEncode for Cg {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("__CGEvent", &[]));
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventCreateScrollWheelEvent2(
+            source: *const u8,
+            unit: u32,
+            count: u32,
+            a: i32,
+            b: i32,
+            c: i32,
+        ) -> *mut Cg;
+        fn CGEventCreate(source: *const u8) -> *mut Cg;
+        fn CGEventSetType(event: *mut Cg, kind: u32);
+        fn CGEventSetFlags(event: *mut Cg, flags: u64);
+        fn CGEventSetLocation(event: *mut Cg, at: NSPoint);
+        fn CGEventSetIntegerValueField(event: *mut Cg, field: u32, value: i64);
+        fn CGEventSetDoubleValueField(event: *mut Cg, field: u32, value: f64);
+    }
+    /// Sends a made-up trackpad event. It has no window, so its place on screen is its place there.
+    fn send(window: &NSWindow, event: *mut Cg, x: f64, y: f64) {
+        let mtm = MainThreadMarker::new().unwrap();
+        let screen = NSScreen::screens(mtm)
+            .firstObject()
+            .unwrap()
+            .frame()
+            .size
+            .height;
+        let height = window.contentView().unwrap().frame().size.height;
+        unsafe { CGEventSetFlags(event, 0) };
+        unsafe { CGEventSetLocation(event, NSPoint::new(x, screen - (height - y))) };
+        let event: Option<Retained<NSEvent>> =
+            unsafe { msg_send![objc2::class!(NSEvent), eventWithCGEvent: event] };
+        if let Some(event) = event {
+            window.sendEvent(&event);
+        }
+    }
+    fn wheel(window: &NSWindow, x: f64, y: f64, dx: i32, dy: i32) {
+        send(
+            window,
+            unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 2, dy, dx, 0) },
+            x,
+            y,
+        );
+    }
+    /// The window takes clicks and keys as the key window does, while the user works elsewhere.
+    fn mouse(window: &NSWindow, kind: NSEventType, x: f64, y: f64, clicks: isize) {
+        let height = window.contentView().unwrap().frame().size.height;
+        let pressure = f32::from(u8::from(kind == NSEventType::LeftMouseDown));
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, NSPoint::new(x, height - y), held(), 0., window.windowNumber(), None, 0, clicks, pressure,
+        );
+        if let Some(event) = event {
+            window.sendEvent(&event);
+        }
+    }
+
+    /// Where the three buttons stand: left of the first, top and right of the last, in points.
+    fn stand(window: &NSWindow) -> [f64; 3] {
+        let at = |kind| {
+            window.standardWindowButton(kind).map(|button| {
+                let there = button.convertRect_toView(button.bounds(), None);
+                let top = window.frame().size.height - there.origin.y - there.size.height;
+                (there.origin.x, top, there.origin.x + there.size.width)
+            })
+        };
+        let first = at(NSWindowButton::CloseButton).unwrap_or_default();
+        let last = at(NSWindowButton::ZoomButton).unwrap_or_default();
+        [first.0, first.1, last.2]
+    }
+
+    /// Watches the buttons for `ms` after something happened: every place they stood in.
+    async fn watch(name: &str, window: &NSWindow, ms: u128, cx: &mut AsyncApp) {
+        let began = std::time::Instant::now();
+        let mut places: Vec<(u128, [f64; 3])> = Vec::new();
+        while began.elapsed().as_millis() < ms {
+            let now = stand(window);
+            if places.last().is_none_or(|(_, last)| *last != now) {
+                places.push((began.elapsed().as_millis(), now));
+            }
+            pause(cx, 4).await;
+        }
+        let steady = places.len() == 1 && places[0].1 == [17., 16., 77.];
+        println!(
+            "WATCH {name}: {} {places:?}",
+            if steady { "steady" } else { "MOVED" }
+        );
+    }
+
     /// The dots as drawn, in points: left, top, right, bottom of each; and the first ink after
     /// them in the header row.
     fn measure(name: &str, file: &Path, wide: f64) {
@@ -192,28 +294,6 @@ mod native {
         println!("INK   {name}: first mark after the buttons {ink:?}");
     }
 
-    fn frames(name: &str, window: &NSWindow) {
-        for kind in [
-            NSWindowButton::CloseButton,
-            NSWindowButton::MiniaturizeButton,
-            NSWindowButton::ZoomButton,
-        ] {
-            let Some(button) = window.standardWindowButton(kind) else {
-                println!("FRAME {name}: no button");
-                continue;
-            };
-            let there = button.convertRect_toView(button.bounds(), None);
-            let high = window.frame().size.height;
-            println!(
-                "FRAME {name}: x {} to {}, y {} to {}",
-                there.origin.x,
-                there.origin.x + there.size.width,
-                high - there.origin.y - there.size.height,
-                high - there.origin.y,
-            );
-        }
-    }
-
     async fn pause(cx: &mut AsyncApp, ms: u64) {
         cx.background_executor()
             .timer(Duration::from_millis(ms))
@@ -246,7 +326,7 @@ mod native {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                     point(px(60.), px(60.)),
-                    size(px(1240.), px(820.)),
+                    size(px(1280.), px(800.)),
                 ))),
                 window_min_size: Some(size(px(960.0), px(600.0))),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -284,50 +364,161 @@ mod native {
                 window.orderFrontRegardless();
                 act_as_key(&window);
                 pause(cx, 500).await;
+                // How large macOS draws the buttons in windows of its own making.
+                for (name, style) in [
+                    ("title bar only", None),
+                    ("toolbar, unified", Some(NSWindowToolbarStyle::Unified)),
+                    (
+                        "toolbar, compact",
+                        Some(NSWindowToolbarStyle::UnifiedCompact),
+                    ),
+                    (
+                        "toolbar, below the title",
+                        Some(NSWindowToolbarStyle::Expanded),
+                    ),
+                ] {
+                    let plain = unsafe {
+                        NSWindow::initWithContentRect_styleMask_backing_defer(
+                            NSWindow::alloc(mtm),
+                            NSRect::new(NSPoint::new(80., 80.), NSSize::new(700., 400.)),
+                            NSWindowStyleMask::Titled
+                                | NSWindowStyleMask::Closable
+                                | NSWindowStyleMask::Miniaturizable
+                                | NSWindowStyleMask::Resizable
+                                | NSWindowStyleMask::FullSizeContentView,
+                            NSBackingStoreType::Buffered,
+                            false,
+                        )
+                    };
+                    unsafe { plain.setReleasedWhenClosed(false) };
+                    plain.setTitle(&NSString::from_str("Measure"));
+                    if let Some(style) = style {
+                        let toolbar = NSToolbar::initWithIdentifier(
+                            NSToolbar::alloc(mtm),
+                            &NSString::from_str("measure"),
+                        );
+                        plain.setToolbar(Some(&toolbar));
+                        plain.setToolbarStyle(style);
+                    }
+                    plain.setLevel(3);
+                    plain.setIgnoresMouseEvents(true);
+                    plain.orderFrontRegardless();
+                    pause(cx, 500).await;
+                    let button = plain
+                        .standardWindowButton(NSWindowButton::CloseButton)
+                        .unwrap();
+                    let size = button.frame().size;
+                    let layout = plain.contentLayoutRect();
+                    println!(
+                        "SYSTEM {name}: button {} x {}, stands {:?}, bar {} high",
+                        size.width,
+                        size.height,
+                        stand(&plain),
+                        plain.frame().size.height - layout.origin.y - layout.size.height,
+                    );
+                    shot(
+                        &plain,
+                        &out.join(format!("system-{}.png", name.replace([',', ' '], "-"))),
+                    );
+                    plain.close();
+                }
+                // The built-in Retina screen, when there is one.
+                watch("shown", &window, 300, cx).await;
+                let retina = NSScreen::screens(mtm)
+                    .to_vec()
+                    .into_iter()
+                    .find(|screen| screen.backingScaleFactor() > 1.);
+                if let Some(screen) = retina {
+                    let there = screen.visibleFrame();
+                    window.setFrameOrigin(NSPoint::new(
+                        there.origin.x + 40.,
+                        there.origin.y + there.size.height - window.frame().size.height - 20.,
+                    ));
+                    watch("moved to the Retina screen", &window, 700, cx).await;
+                }
+                println!("INFO  the window is at {}x", window.backingScaleFactor());
+                // macOS keeps a window's first click for bringing it forward.
+                mouse(&window, NSEventType::LeftMouseDown, 700., 300., 1);
+                mouse(&window, NSEventType::LeftMouseUp, 700., 300., 1);
+                for kind in [
+                    NSWindowButton::CloseButton,
+                    NSWindowButton::MiniaturizeButton,
+                    NSWindowButton::ZoomButton,
+                ] {
+                    if let Some(button) = window.standardWindowButton(kind) {
+                        let _: () = unsafe { msg_send![&*button, setNeedsDisplay: true] };
+                    }
+                }
+                watch("a click", &window, 400, cx).await;
                 let look = |name: &str| {
                     let file = out.join(format!("{name}.png"));
                     shot(&window, &file);
                     measure(name, &file, window.frame().size.width);
-                    frames(name, &window);
                 };
                 look("1-home");
-                handle
-                    .update(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(app_menu::ToggleSidebar), cx)
-                    })
-                    .unwrap();
-                pause(cx, 1200).await;
-                look("2-home-no-sidebar");
-                handle
-                    .update(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(app_menu::ToggleSidebar), cx)
-                    })
-                    .unwrap();
-                pause(cx, 1200).await;
-                cx.update(|cx| {
-                    app_state.update(cx, |state, cx| {
-                        state.open_file(MySpace::ID, "Kế hoạch.md", cx)
-                    })
-                });
-                pause(cx, 1800).await;
-                look("3-file");
+                for (at, file, name, turns) in [
+                    (2, "Kế hoạch.pptx", "deck", 40),
+                    (3, "Danh sách.docx", "lists", 0),
+                    (4, "Ngân sách.xlsx", "budget", 0),
+                ] {
+                    cx.update(|cx| {
+                        app_state.update(cx, |state, cx| state.open_file(MySpace::ID, file, cx))
+                    });
+                    watch(&format!("opening {name}"), &window, 3500, cx).await;
+                    for _ in 0..turns {
+                        wheel(&window, 700., 450., 0, -40);
+                        pause(cx, 16).await;
+                    }
+                    pause(cx, 300).await;
+                    look(&format!("{at}-{name}"));
+                }
+                for title in ["RushDino — One", "RushDino — Two", "RushDino"] {
+                    handle
+                        .update(cx, |_, window, _| window.set_window_title(title))
+                        .unwrap();
+                    watch(
+                        &format!("the app sets the title {title:?}"),
+                        &window,
+                        500,
+                        cx,
+                    )
+                    .await;
+                }
                 let mut frame = window.frame();
                 frame.size.width -= 140.;
-                frame.size.height -= 60.;
                 window.setFrame_display(frame, true);
-                pause(cx, 900).await;
-                look("4-file-resized");
-                window.setTitle(&NSString::from_str("Another title"));
-                pause(cx, 500).await;
-                look("5-file-new-title");
+                watch("a narrower window", &window, 400, cx).await;
+                frame.size.width += 140.;
+                window.setFrame_display(frame, true);
+                watch("a wider window", &window, 400, cx).await;
                 cx.update(|cx| {
                     app_state.update(cx, |state, cx| {
                         state.set_appearance(theme::AppearancePreference::Dark, None, cx);
                         cx.notify();
                     })
                 });
-                pause(cx, 1200).await;
-                look("6-file-dark");
+                watch("dark", &window, 800, cx).await;
+                cx.update(|cx| {
+                    app_state.update(cx, |state, cx| {
+                        state.open_file(MySpace::ID, "Chiến lược.pptx", cx)
+                    })
+                });
+                watch("opening another while dark", &window, 3500, cx).await;
+                look("5-strategy-dark");
+                for name in [
+                    "NSWindowDidResignKeyNotification",
+                    "NSWindowDidBecomeKeyNotification",
+                ] {
+                    let name = NSString::from_str(name);
+                    let object: &AnyObject = window.as_ref();
+                    unsafe {
+                        let center: Retained<AnyObject> =
+                            msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
+                        let _: () =
+                            msg_send![&*center, postNotificationName: &*name, object: object];
+                    }
+                    watch(&format!("{name}"), &window, 400, cx).await;
+                }
                 println!("DONE");
                 std::process::exit(0);
             })
