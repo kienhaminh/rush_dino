@@ -309,11 +309,14 @@ mod native {
             std::process::exit(2);
         });
         let space = Arc::new(MySpace::link());
-        std::fs::write(
-            space.root.join("Kế hoạch.md"),
-            "# Kế hoạch\n\nMột đoạn văn.\n",
-        )
-        .unwrap();
+        for (name, content) in [
+            ("Kế hoạch.pptx", include_bytes!("office/deck.pptx") as &[u8]),
+            ("Chiến lược.pptx", include_bytes!("office/chien-luoc.pptx")),
+            ("Danh sách.docx", include_bytes!("office/danh-sach.docx")),
+            ("Ngân sách.xlsx", include_bytes!("office/ngan-sach.xlsx")),
+        ] {
+            std::fs::write(space.root.join(name), content).unwrap();
+        }
         let app = gpui_platform::application().with_assets(RushAssets);
         app.run(move |cx: &mut App| {
             fonts::register_fonts(cx).unwrap();

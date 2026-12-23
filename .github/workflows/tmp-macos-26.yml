@@ -1,0 +1,39 @@
+name: Temporary macOS 26 build check
+
+on:
+  push:
+    branches: ["claude/project-thread-h6dftm"]
+    paths: [".github/workflows/tmp-macos-26.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-apple-darwin
+      - name: What the image has
+        run: |
+          sw_vers; xcodebuild -version; xcrun --show-sdk-version; xcrun metal --version || echo "no Metal compiler"
+      - name: Build desktop
+        run: |
+          (cd crates/desktop && cargo build --locked --release --target aarch64-apple-darwin)
+      - name: Package desktop
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/desktop/Cargo.toml | head -1)"
+          ./scripts/package-desktop.sh --target aarch64-apple-darwin \
+            --binary crates/desktop/target/aarch64-apple-darwin/release/RushDino \
+            --version "$version" --dmg --output-dir dist
+      - name: Which SDK it says it was built with
+        run: |
+          vtool -show-build crates/desktop/target/aarch64-apple-darwin/release/RushDino
+          codesign --verify --strict crates/desktop/target/aarch64-apple-darwin/release/RushDino
+          hdiutil verify dist/rushdino-desktop-macos-aarch64.dmg >/dev/null && ls -la dist
