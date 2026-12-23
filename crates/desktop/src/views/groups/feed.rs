@@ -270,6 +270,12 @@ impl GroupFeed {
         &self.composer
     }
 
+    /// Writes a message in the chat box for the user to send.
+    pub fn suggest(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.suggest(text, window, cx));
+    }
+
     /// What the user has picked in the file; it goes with the next message.
     pub(crate) fn set_selection(&mut self, selection: Option<String>, cx: &mut Context<Self>) {
         self.composer

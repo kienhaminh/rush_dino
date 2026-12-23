@@ -211,7 +211,7 @@ pub(super) async fn attach_file(ctx: &ToolContext, path: PathBuf) -> Result<Valu
     .await
 }
 
-async fn attach(
+pub(super) async fn attach(
     ctx: &ToolContext,
     read: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
 ) -> Result<Value> {

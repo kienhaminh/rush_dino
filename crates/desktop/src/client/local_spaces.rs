@@ -1,7 +1,7 @@
 //! An owner grant is local to this credential, server and Space. Only the explicitly
 //! constructed catalog request (never the binding itself) crosses the network.
-use super::{ApiClient, ApiError, local_disk};
-use crate::models::spaces::{FileKind, FolderSpace, SpaceTree, SyncStatus, TreeEntry};
+use super::{ApiClient, ApiError, local_disk, local_versions};
+use crate::models::spaces::{FileKind, FolderSpace, SavedBy, SpaceTree, SyncStatus, TreeEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -93,6 +93,15 @@ pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<(), ApiError> {
     Ok(())
 }
 
+pub(super) fn save_text(path: &Path, text: &str) -> Result<(), ApiError> {
+    use std::io::Write as _;
+    let mut tmp = temporary_in(path)?;
+    tmp.write_all(text.as_bytes()).map_err(error)?;
+    tmp.as_file().sync_all().map_err(error)?;
+    tmp.persist(path).map_err(error)?;
+    Ok(())
+}
+
 fn create_private_dir(path: &Path, recursive: bool) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(recursive);
@@ -104,12 +113,16 @@ fn create_private_dir(path: &Path, recursive: bool) -> std::io::Result<()> {
     builder.create(path)
 }
 
-fn temporary(path: &Path, data: &impl Serialize) -> Result<tempfile::NamedTempFile, ApiError> {
+fn temporary_in(path: &Path) -> Result<tempfile::NamedTempFile, ApiError> {
     let dir = path
         .parent()
         .ok_or_else(|| error("Missing storage directory"))?;
     create_private_dir(dir, true).map_err(error)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
+    tempfile::NamedTempFile::new_in(dir).map_err(error)
+}
+
+fn temporary(path: &Path, data: &impl Serialize) -> Result<tempfile::NamedTempFile, ApiError> {
+    let mut tmp = temporary_in(path)?;
     serde_json::to_writer(tmp.as_file_mut(), data).map_err(error)?;
     tmp.as_file().sync_all().map_err(error)?;
     Ok(tmp)
@@ -1018,7 +1031,9 @@ impl ApiClient {
         let space = id.to_owned();
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            api.save_with_aliases(&space, root, &path, &content, revision.as_deref())
+            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+                api.save_with_aliases(&space, root, &path, &content, revision.as_deref())
+            })
         })
         .await
     }
@@ -1032,22 +1047,24 @@ impl ApiClient {
         let space = id.to_owned();
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            let b = api.binding(&space).map_err(|e| e.message)?;
-            if root != b.root {
-                return Err("The linked folder changed".into());
-            }
-            if is_canvas_child(&path) {
+            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+                let b = api.binding(&space).map_err(|e| e.message)?;
+                if root != b.root {
+                    return Err("The linked folder changed".into());
+                }
+                if is_canvas_child(&path) {
+                    let entry = local_disk::write_force(root, &path, &content)?;
+                    return Ok(json!(entry));
+                }
+                let old = local_disk::identity(root, &path)?;
+                let mut aliases = b.aliases().map_err(|e| e.message)?;
                 let entry = local_disk::write_force(root, &path, &content)?;
-                return Ok(json!(entry));
-            }
-            let old = local_disk::identity(root, &path)?;
-            let mut aliases = b.aliases().map_err(|e| e.message)?;
-            let entry = local_disk::write_force(root, &path, &content)?;
-            let new = local_disk::identity(root, &path)?;
-            let stable = aliases.remove(&old).unwrap_or(old);
-            aliases.insert(new, stable);
-            save(&b.aliases_path(), &aliases).map_err(|e| e.message)?;
-            Ok(json!(entry))
+                let new = local_disk::identity(root, &path)?;
+                let stable = aliases.remove(&old).unwrap_or(old);
+                aliases.insert(new, stable);
+                save(&b.aliases_path(), &aliases).map_err(|e| e.message)?;
+                Ok(json!(entry))
+            })
         })
         .await
     }
@@ -1058,8 +1075,12 @@ impl ApiClient {
         to: &str,
     ) -> Result<TreeEntry, ApiError> {
         let (path, to) = (path.to_owned(), to.to_owned());
-        self.disk(id, true, move |root| local_disk::rename(root, &path, &to))
-            .await
+        self.disk(id, true, move |root| {
+            let entry = local_disk::rename(root, &path, &to)?;
+            local_versions::renamed(root, &path, &entry.path);
+            Ok(entry)
+        })
+        .await
     }
     pub async fn import_local_space(
         &self,

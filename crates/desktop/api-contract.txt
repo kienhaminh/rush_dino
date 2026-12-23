@@ -1619,6 +1619,18 @@ field GroupTurn.state
 field SpaceFile.group_id
 route /api/groups/{}/stop
 
+[level 9]
+# Bots read a long file in parts, edit it by passage and see a page as it runs.
+field Job.actor
+field Job.edit
+field Job.request
+field JobRequest.height
+field JobRequest.limit
+field JobRequest.offset
+field JobRequest.top
+field JobRequest.width
+field TextEdits.edits
+
 [renamed]
 # None yet.
 
@@ -1629,8 +1641,11 @@ struct ComposerDraft in src/client/composer_drafts.rs
 struct ComposerToken in src/client/composer_drafts.rs
 struct DevSessionState in src/dev_state.rs
 struct DraftRecord in src/client/source_drafts.rs
+struct KeptVersion in src/client/local_versions.rs
 struct LocalConfig in src/client/backend.rs
 struct LocalCredentials in src/client/backend.rs
+struct PageVersion in src/models/spaces.rs
+struct PageVersions in src/client/local_versions.rs
 struct PreparedDraft in src/client/source_drafts.rs
 struct SavedServers in src/client/profiles.rs
 struct SavedWindowBounds in src/dev_state.rs

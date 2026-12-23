@@ -18,6 +18,7 @@ pub mod theme;
 pub mod updates;
 pub mod vibrancy;
 pub mod views;
+pub mod web_page;
 
 #[cfg(test)]
 mod design_rules_tests;

@@ -451,6 +451,7 @@ impl FilePage {
             FileKind::Song => "the song",
             FileKind::Video => "the video",
             FileKind::Doc => "the page",
+            _ if crate::models::spaces::is_page(&self.path) => "the page",
             _ => "the file",
         };
         let mut parked = 0;
