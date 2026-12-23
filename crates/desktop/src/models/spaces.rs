@@ -737,8 +737,6 @@ pub struct SpacesData {
     pub loaded: bool,
     pub list_error: Option<String>,
     pub trees: std::collections::HashMap<String, Load<SpaceTree, TreeError>>,
-    /// Monotonic counter bumped whenever a Space's tree read succeeds.
-    pub tree_seqs: std::collections::HashMap<String, u64>,
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
@@ -758,11 +756,6 @@ pub struct SpaceSearchResults<'a> {
 }
 
 impl SpacesData {
-    /// Returns the number of successful tree loads recorded for `space_id`.
-    pub fn tree_seq(&self, space_id: &str) -> u64 {
-        self.tree_seqs.get(space_id).copied().unwrap_or(0)
-    }
-
     /// Search only the currently cached trees, without initiating any reads.
     pub fn search(&self, query: &str, limit: usize) -> SpaceSearchResults<'_> {
         let mut result = SpaceSearchResults {

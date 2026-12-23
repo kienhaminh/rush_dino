@@ -252,7 +252,6 @@ impl AppState {
                         let ids: Vec<String> =
                             state.spaces.list.iter().map(|s| s.id.clone()).collect();
                         state.spaces.trees.retain(|id, _| ids.contains(id));
-                        state.spaces.tree_seqs.retain(|id, _| ids.contains(id));
                         for id in ids {
                             state.load_space_tree(&id, cx);
                         }
@@ -295,12 +294,7 @@ impl AppState {
                     return;
                 }
                 if let Some(load) = state.spaces.trees.get_mut(&id) {
-                    let ok = result.is_ok();
                     finish_tree_read(load, result);
-                    if ok {
-                        let entry = state.spaces.tree_seqs.entry(id).or_insert(0);
-                        *entry = entry.wrapping_add(1);
-                    }
                 }
             },
         );
