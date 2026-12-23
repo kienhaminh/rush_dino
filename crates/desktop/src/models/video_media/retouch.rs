@@ -188,6 +188,10 @@ impl<'a> Shot<'a> {
         // Taken before, so a source that changes meanwhile is looked at again.
         let seen = self.seen()?;
         let frames = follow(&self.look(0, self.clip.frames, temp, cancel)?);
+        // One frame is quick to look at again, and would push out a clip that is not.
+        if self.clip.frames == 1 {
+            return Ok(frames);
+        }
         let mut all = found();
         if all.len() >= REMEMBERED {
             all.remove(0);

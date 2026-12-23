@@ -12,5 +12,14 @@ pub use types::{
     TranscriptSegment,
 };
 
+/// Where the sound taken out of the video at `video` is saved: beside it, under the same name.
+pub fn sound_path(video: &str) -> String {
+    let leaf = video.rfind('/').map_or(0, |at| at + 1);
+    let stem = video[leaf..]
+        .rfind('.')
+        .map_or(video, |at| &video[..leaf + at]);
+    format!("{stem}.m4a")
+}
+
 #[cfg(test)]
 mod tests;

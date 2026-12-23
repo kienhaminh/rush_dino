@@ -1,6 +1,7 @@
 //! FFmpeg-backed composition shared by video previews and exports.
 //!
 //! Source paths are staged by the caller. No project text is passed to a shell.
+pub(crate) mod excerpt;
 pub(crate) mod retouch;
 pub mod strip;
 
@@ -55,7 +56,7 @@ fn metadata_as(path: &Path, formats: &str) -> Result<Value, String> {
             "-format_whitelist",
             formats,
             "-show_entries",
-            "format=duration:stream=codec_type,width,height,duration,nb_frames,sample_aspect_ratio,color_space,color_transfer,color_primaries:stream_side_data=rotation",
+            "format=duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,color_space,color_transfer,color_primaries:stream_side_data=rotation",
             "-of",
             "json",
         ])
@@ -151,6 +152,15 @@ pub(crate) fn preview_size(aspect: &Aspect) -> (u32, u32) {
         Aspect::Portrait => (360, 640),
         Aspect::Landscape => (640, 360),
         Aspect::Square => (640, 640),
+    }
+}
+
+/// The size of an export.
+pub(crate) fn export_size(aspect: &Aspect) -> (u32, u32) {
+    match aspect {
+        Aspect::Portrait => (1080, 1920),
+        Aspect::Landscape => (1920, 1080),
+        Aspect::Square => (1080, 1080),
     }
 }
 
@@ -252,11 +262,10 @@ pub fn render(
     let work = fs::canonicalize(temp.path()).map_err(|e| e.to_string())?;
     let rendered = work.join("output.mp4");
     let log = fs::File::create(temp.path().join("ffmpeg.log")).map_err(|e| e.to_string())?;
-    let (width, height) = match (&project.aspect, preview) {
-        (aspect, true) => preview_size(aspect),
-        (Aspect::Portrait, false) => (1080, 1920),
-        (Aspect::Landscape, false) => (1920, 1080),
-        (Aspect::Square, false) => (1080, 1080),
+    let (width, height) = if preview {
+        preview_size(&project.aspect)
+    } else {
+        export_size(&project.aspect)
     };
     let mut command = tool("ffmpeg");
     command.current_dir(temp.path());

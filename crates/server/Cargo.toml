@@ -80,11 +80,11 @@ rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
 rushdino-dreaming = { path = "../dreaming" }
 rushdino-security = { path = "../security" }
+rushdino-video = { path = "../video" }
 tempfile = "3"
 rushdino-workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
-rushdino-video = { path = "../video" }
 rushdino-local-client = { path = "../local-client" }
 rushdino-common = { path = "../common", features = ["test-support"] }
 rushdino-agent = { path = "../agent", features = ["test-support"] }

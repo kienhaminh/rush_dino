@@ -38,3 +38,5 @@ render_preview	Show how my local HTML page looks on desktop.
 render_ui	Display an interactive budget calculator widget with charts directly in chat.
 app_guide	Tell me where the sandbox settings screen is and what it does.
 app_guide	How do I use the Channels page in the desktop app?
+video	Tell me what is on screen halfway through the movie file.
+video	Make the face in my clip look less tired with light retouch.

@@ -16,6 +16,7 @@ mod local_jobs;
 mod local_render;
 mod local_spaces;
 mod local_versions;
+mod local_video;
 pub mod loopback_redirect;
 pub mod openrouter_oauth;
 mod page_files;

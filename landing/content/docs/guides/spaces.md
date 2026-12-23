@@ -57,6 +57,19 @@ While you drag a slider, the frame on screen shows the result. When you let go, 
 
 Every face in a clip gets the same settings. If RushDino finds no face in a clip, it says so and leaves the clip unchanged. Faces are found on your Mac and the video is never uploaded for it. Retouch needs the macOS app: other systems open the project but can't render a retouched clip.
 
+## Ask a bot to watch a video
+
+Bots can work with the videos in My Space while the RushDino app is open on the linked computer:
+
+- **Watch**: "What happens in `talk.mp4`?" The bot looks at up to 12 frames at a time, from the whole video or around the moment you name. In a video project it sees what the export would show.
+- **Listen**: "Write down what I say in `talk.mp4`." The bot reads the speech, three minutes at a time.
+- **Save the sound**: "Take the audio out of `talk.mp4`." The bot saves `talk.m4a` beside the video, and never replaces a file with that name.
+- **Retouch**: "Soften the skin a little in `cut.rdvideo`." The bot looks at the faces, sets the retouch sliders on one clip or on all of them, and looks again. The sliders show what it set, so you can fine-tune it or click **Reset**.
+
+The video itself stays on your computer. The frames a bot looks at go to the provider of the model it runs on, and the sound it listens to goes to the provider that transcribes audio: your OpenAI sign-in or Gemini key. Saving the sound sends nothing.
+
+Bots pick up this tool when a task needs it, so say which file you mean. It needs [ffmpeg](https://ffmpeg.org) on the linked computer, a model that can see pictures to watch, and a bot that can look up tools: bots that run on a command-line agent can't use it.
+
 ## Document reviews
 
 - Teammates can request **document reviews** directly on drafts so you can inspect feedback and approve or request changes side by side with the content.

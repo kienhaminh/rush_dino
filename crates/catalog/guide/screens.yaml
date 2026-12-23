@@ -45,7 +45,7 @@
   docs:
     - guides/spaces.md
     - guides/music.md
-  tools: [space]
+  tools: [space, video]
 - id: groups
   name: Groups
   where: Sidebar › Groups, under the bots. The + beside Groups starts a new group.

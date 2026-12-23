@@ -171,6 +171,28 @@ impl Retouch {
         self
     }
 
+    /// With other amounts for the tools named the way the project file names them. The others
+    /// keep theirs.
+    pub fn changed(
+        self,
+        amounts: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Self, String> {
+        let mut all = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        all.as_object_mut()
+            .ok_or("invalid retouch")?
+            .extend(amounts);
+        let next: Self = serde_json::from_value(all).map_err(|e| e.to_string())?;
+        match RetouchTool::all().find(|tool| !tool.range().contains(&next.get(*tool))) {
+            Some(tool) => Err(format!(
+                "{} takes {} to {}",
+                tool.name(),
+                tool.range().start(),
+                tool.range().end()
+            )),
+            None => Ok(next),
+        }
+    }
+
     /// Nothing is changed: the clip plays as it was filmed.
     pub fn is_off(&self) -> bool {
         *self == Self::default()
