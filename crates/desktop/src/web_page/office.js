@@ -28,16 +28,19 @@
     const marked = /^\s*["']?times["']?\s*(,|$)/i.test(family) ? '"Times New Roman", ' : "";
     return `${marked}${family}, ${standIn(family)}`;
   };
+  const GONE = `.rush-gone { display: inline-flex; align-items: center; justify-content: center;
+    box-sizing: border-box; overflow: hidden; border: 1px solid #ddd !important; background: #f7f7f7;
+    color: #6b6b6b; font: 9px "Helvetica Neue", Arial, sans-serif; }`;
   const LOOKS = {
     letter: `
       .rush-paper { margin: 0 auto ${EDGE}px !important; background: #fff; box-shadow: ${LINE}; }
       .rush-typed { box-sizing: border-box; width: 612px; min-height: 792px; padding: 72px; }
       .rush-paper:not(.rush-typed) td { padding: 0 5px; }
       table.rush-lined td { border: thin solid #7f7f7f; }
-      img:not([src]) { background: #f5f5f5; }`,
+      ${GONE}`,
     deck: `
       .rush-paper { margin: 0 auto 20px !important; box-shadow: ${LINE} !important; }
-      img:not([src]) { background: #f5f5f5; }`,
+      ${GONE}`,
     workbook: `
       .rush-paper { position: relative; width: max-content; background: #fff; box-shadow: ${LINE}; }
       img:not([src]) { display: none; }`,
@@ -118,9 +121,15 @@
   let papers = [];
   let own = { width: 1, height: 1 };
   let zoom = 1;
-  /// Where the middle of the window is in the file, from 0 to 1.
+  /// Where the middle of the window is in the file, from 0 to 1, down and across.
   let middle = 0;
-  const seen = () => { middle = (scrollY + innerHeight / 2) / Math.max(1, root().scrollHeight); };
+  let across = 0;
+  const seen = () => {
+    const { scrollWidth, scrollHeight, clientWidth } = root();
+    middle = (scrollY + innerHeight / 2) / Math.max(1, scrollHeight);
+    // A sheet read from its first column stays there.
+    across = kind === "workbook" && scrollX <= 0 ? 0 : (scrollX + clientWidth / 2) / Math.max(1, scrollWidth);
+  };
 
   const scale = () => {
     // Without the scroll bar, which some have always in view.
@@ -131,7 +140,7 @@
   };
   /// Fits the pages to the window, times the user's zoom, with the same place in the middle.
   const lay = () => {
-    const at = middle;
+    const [down, along] = [middle, across];
     const fit = () => {
       const now = Math.max(.1, scale() * zoom);
       for (const paper of papers) paper.style.zoom = now;
@@ -140,28 +149,32 @@
     fit();
     // The pages may have brought the scroll bar, or sent it away.
     if (root().clientWidth !== room) fit();
-    if (scrollY > 0) scrollTo(scrollX, at * root().scrollHeight - innerHeight / 2);
+    scrollTo(along * root().scrollWidth - root().clientWidth / 2,
+      scrollY > 0 ? down * root().scrollHeight - innerHeight / 2 : 0);
     seen();
   };
 
   let page = 0;
   const watch = () => {
     if (kind !== "deck") return;
-    const across = new IntersectionObserver((changes) => {
+    const read = new IntersectionObserver((changes) => {
       for (const change of changes) {
         if (!change.isIntersecting) continue;
         page = papers.indexOf(change.target);
         say({ said: "at", page, pages: papers.length });
       }
     }, { rootMargin: "-50% 0px -50% 0px" });
-    papers.forEach((paper) => across.observe(paper));
+    papers.forEach((paper) => read.observe(paper));
     say({ said: "at", page, pages: papers.length });
   };
 
   globalThis.office = {
     go(to) {
-      const paper = papers[Math.min(papers.length - 1, Math.max(0, to))];
-      if (paper) paper.scrollIntoView();
+      const next = Math.min(papers.length - 1, Math.max(0, to));
+      if (!papers[next]) return;
+      papers[next].scrollIntoView();
+      // At once: the next key may come before the slide is seen.
+      page = next;
     },
     zoom(to) { zoom = to; lay(); },
     ground(color) { root().style.background = color; },
@@ -222,6 +235,19 @@
       for (const cell of body.querySelectorAll("td > div")) {
         const most = parseFloat(cell.style.maxWidth);
         if (most > 10) cell.style.width = cell.style.maxWidth = `${most - 10}px`;
+      }
+    }
+    if (kind !== "workbook") {
+      // A picture on the web, or one of a kind the converter doesn't know.
+      for (const picture of body.querySelectorAll("img:not([src])")) {
+        const gone = document.createElement("span");
+        gone.style.cssText = picture.style.cssText;
+        const { width, height } = picture.getBoundingClientRect();
+        gone.style.width = `${width}px`;
+        gone.style.height = `${height}px`;
+        gone.className = `${picture.className} rush-gone`;
+        if (width > 90 && height > 20) gone.textContent = "Picture not shown";
+        picture.replaceWith(gone);
       }
     }
     if (papers[0]) own = { width: papers[0].offsetWidth || 1, height: papers[0].offsetHeight || 1 };

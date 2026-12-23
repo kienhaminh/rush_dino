@@ -229,7 +229,14 @@ impl FilePage {
                     Read::Sound(sound) => Shown::Sound(sound::SoundView::new(sound)),
                     Read::Footage(reel) => Shown::Footage(footage::FootageView::new(reel)),
                     Read::Pages(document) => Shown::Pages(pages::PagesView::new(document)),
-                    Read::Office(office) => Shown::Office(office::OfficeView::new(office)),
+                    Read::Office(office) => {
+                        // Quitting drops no page, and this one's copy of the file is on disk.
+                        let quit = cx.on_app_quit(|this, _| {
+                            this.viewer.shown = Shown::Nothing;
+                            async {}
+                        });
+                        Shown::Office(office::OfficeView::new(office, quit))
+                    }
                 };
                 self.viewer.free(cx);
                 if matches!(self.viewer.shown, Shown::Footage(_)) {

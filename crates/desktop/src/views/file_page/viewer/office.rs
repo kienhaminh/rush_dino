@@ -27,6 +27,7 @@ pub(super) struct OfficeView {
     notice_hidden: bool,
     #[cfg(target_os = "macos")]
     running: running::State,
+    _quit: gpui::Subscription,
 }
 
 /// What `web_page/office.js` tells.
@@ -39,7 +40,7 @@ enum Said {
 }
 
 impl OfficeView {
-    pub(super) fn new(office: Office) -> Self {
+    pub(super) fn new(office: Office, quit: gpui::Subscription) -> Self {
         Self {
             office,
             part: 0,
@@ -48,6 +49,7 @@ impl OfficeView {
             notice_hidden: false,
             #[cfg(target_os = "macos")]
             running: Default::default(),
+            _quit: quit,
         }
     }
 

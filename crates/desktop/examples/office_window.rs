@@ -248,6 +248,7 @@ mod native {
         out: PathBuf,
         failed: usize,
         shots: usize,
+        began: std::time::SystemTime,
     }
     struct Closed;
     impl gpui::Global for Closed {}
@@ -537,6 +538,13 @@ mod native {
                 .unwrap()
                 .filter_map(Result::ok)
                 .filter(|entry| {
+                    // Those of this run: one before it may have been stopped with a file open.
+                    entry
+                        .metadata()
+                        .and_then(|folder| folder.modified())
+                        .is_ok_and(|made| made > self.began)
+                })
+                .filter(|entry| {
                     std::fs::read_dir(entry.path()).is_ok_and(|mut inside| {
                         inside.any(|entry| {
                             entry.is_ok_and(|entry| {
@@ -655,10 +663,13 @@ mod native {
                     out,
                     failed: 0,
                     shots: 0,
+                    began: std::time::SystemTime::now(),
                 };
                 run.everything(cx).await;
                 println!("DONE  {} failed", run.failed);
-                std::process::exit(i32::from(run.failed > 0));
+                // As ⌘Q does, with a file open.
+                std::mem::forget(run);
+                cx.update(|cx| cx.quit());
             })
             .detach();
         });

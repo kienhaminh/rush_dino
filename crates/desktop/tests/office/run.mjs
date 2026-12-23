@@ -91,6 +91,9 @@ const tests = {
     near((await box(".slide", 3)).y, 32);
     await run("office.move('right')");
     assert.equal(at().page, 4);
+    await run("office.go(0)");
+    await run("office.move('right'); office.move('right')");
+    assert.equal(at().page, 2, "two quick keys are two slides");
     await run("office.go(99)");
     assert.equal(at().page, 4);
     await run("office.move('home')");
@@ -113,6 +116,7 @@ const tests = {
     assert.equal(at().page, 6);
     const large = await box(".slide", 6);
     near(large.width, 2 * (width - 64), 3);
+    near(large.x + large.width / 2, width / 2, 3);
     await run("scrollTo(-9999, scrollY)");
     near((await box(".slide", 6)).x, 32, 2);
     await run("office.zoom(1)");
@@ -215,11 +219,29 @@ const tests = {
   },
   // Failure case: a wide sheet is squeezed to the window, or its far columns can't be reached.
   async "a sheet keeps its size and scrolls sideways"() {
-    const { page, box, style, end } = await open(SHEET, { kind: "workbook" });
+    const { page, box, run, room, style, end } = await open(SHEET, { kind: "workbook" });
     near((await box("table")).width, 2120 * 4 / 3, 3);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) >= 2120 * 4 / 3 + 64);
     assert.equal(await style("img", "display"), "none");
     assert.match(await style("td", "fontFamily"), /^Calibri, "Rush Narrow"/);
+    // It grows from its first column, or around the one that is read.
+    await run("office.zoom(1.5)");
+    near((await box("table")).x, 32);
+    await run("scrollTo(1500, 0)");
+    const { width } = await room();
+    const middle = async () => { const { x, width: all } = await box("table"); return (width / 2 - x) / all; };
+    const before = await middle();
+    await run("office.zoom(1)");
+    near(await middle(), before, .02);
+    await end();
+  },
+  async "a picture that is not there leaves its room and says so"() {
+    const picture = `<p><img style="width:200px;height:90px" class="s5"><img style="width:20px;height:20px"></p>`;
+    const { page, box, end } = await open(letter(picture), { kind: "letter" });
+    near((await box(".rush-gone")).width, 200 * 4 / 3);
+    near((await box(".rush-gone")).height, 90 * 4 / 3);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".rush-gone")].map((one) => one.textContent)),
+      ["Picture not shown", ""]);
     await end();
   },
 };

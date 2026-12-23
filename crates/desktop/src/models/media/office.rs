@@ -212,7 +212,9 @@ fn gather(file: &Path, bytes: u64, made_in: tempfile::TempDir) -> Result<Office,
         .map_err(unread)?;
     let text_of = |name: &str| {
         std::fs::read(folder.join(name))
-            .map(|text| with_styles(&String::from_utf8_lossy(&text), &folder))
+            // A page break of Word's comes as a letter that shows as a box.
+            .map(|text| String::from_utf8_lossy(&text).replace('\u{c}', ""))
+            .map(|text| with_styles(&text, &folder))
     };
     let text = text_of(PAGE).map_err(unread)?;
     let kind = match extension(file).as_str() {
@@ -240,6 +242,11 @@ fn gather(file: &Path, bytes: u64, made_in: tempfile::TempDir) -> Result<Office,
         (Kind::Letter, Some(mut archive)) => (letter_note(&mut archive), Vec::new()),
         (Kind::Workbook, Some(mut archive)) => (Note::default(), workbook_lacks(&mut archive)),
         _ => Default::default(),
+    };
+    let lacks = match extension(file).as_str() {
+        "xls" if std::fs::read(file).is_ok_and(|book| has_old_chart(&book)) => vec![CHARTS],
+        "rtf" | "odt" => plain_lacks(file),
+        _ => lacks,
     };
     Ok(Office {
         kind,
@@ -459,7 +466,41 @@ fn workbook_lacks(archive: &mut ZipArchive<File>) -> Vec<&'static str> {
         );
     }
     if names.iter().any(|name| name.starts_with("xl/charts/chart")) {
-        lacks.push("Charts don't show here.");
+        lacks.push(CHARTS);
+    }
+    lacks
+}
+
+const CHARTS: &str = "Charts don't show here.";
+
+/// Whether an older workbook has a chart: the record that begins one, of 16 bytes and version 6.
+fn has_old_chart(book: &[u8]) -> bool {
+    const BEGINS: [u8; 8] = [0x09, 0x08, 0x10, 0, 0, 0x06, 0x20, 0];
+    book.windows(BEGINS.len()).any(|bytes| bytes == BEGINS)
+}
+
+/// What `textutil` leaves out of a file, or draws otherwise.
+fn plain_lacks(file: &Path) -> Vec<&'static str> {
+    let archive = File::open(file)
+        .ok()
+        .and_then(|file| ZipArchive::new(file).ok());
+    let (pictures, tables) = if let Some(mut archive) = archive {
+        let pictures = archive
+            .file_names()
+            .any(|name| name.starts_with("Pictures/"));
+        let text = part_of(&mut archive, "content.xml").unwrap_or_default();
+        (pictures, text.contains("<table:table "))
+    } else {
+        let text = std::fs::read(file).unwrap_or_default();
+        let has = |word: &[u8]| text.windows(word.len()).any(|bytes| bytes == word);
+        (has(b"\\pict"), has(b"\\trowd"))
+    };
+    let mut lacks = Vec::new();
+    if pictures {
+        lacks.push("Pictures don't show here.");
+    }
+    if tables {
+        lacks.push("Tables may be laid out differently.");
     }
     lacks
 }
@@ -596,7 +637,7 @@ mod tests {
             ],
             &[(
                 PAGE,
-                "<html><body><div class=\"s1\">Kính gửi</div></body></html>",
+                "<html><body><div class=\"s1\">Kính gửi\u{c}</div></body></html>",
             )],
         );
         assert_eq!(letter.kind, Kind::Letter);
@@ -691,6 +732,37 @@ mod tests {
             1,
             "a page without tabs is the one sheet"
         );
+    }
+
+    // Failure case: a picture or a chart is missing and nobody is told.
+    #[test]
+    fn older_formats_say_what_they_lack() {
+        let dir = tempfile::tempdir().unwrap();
+        let rtf = dir.path().join("a.rtf");
+        let lacks = |text: &str| {
+            std::fs::write(&rtf, text).unwrap();
+            plain_lacks(&rtf).len()
+        };
+        assert_eq!(lacks("{\\rtf1 Xin}"), 0);
+        assert_eq!(lacks("{\\rtf1 {\\pict\\pngblip 00}}"), 1);
+        assert_eq!(
+            lacks("{\\rtf1 {\\pict 00}\\trowd\\cellx900 a\\cell\\row}"),
+            2
+        );
+        let odt = dir.path().join("a.odt");
+        zipped(
+            &odt,
+            &[
+                ("content.xml", "<table:table table:name=\"a\"/>"),
+                ("Pictures/1.png", ""),
+            ],
+        );
+        assert_eq!(plain_lacks(&odt).len(), 2);
+
+        let sheet = [9, 8, 16, 0, 0, 6, 16, 0];
+        let chart = [9, 8, 16, 0, 0, 6, 32, 0];
+        assert!(!has_old_chart(&sheet));
+        assert!(has_old_chart(&[&sheet[..], &chart[..]].concat()));
     }
 
     // Failure case: a presentation written by a script, with notes, does not open.
