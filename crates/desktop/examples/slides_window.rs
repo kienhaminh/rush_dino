@@ -185,29 +185,22 @@ mod native {
         said
     }
 
-    /// The web page processes of this Mac, each with its processor share in percent.
-    fn pages() -> std::collections::BTreeMap<u32, f32> {
-        let out = std::process::Command::new("/bin/ps")
-            .args(["-Axo", "pid=,pcpu=,comm="])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter(|line| line.contains("WebKit.WebContent"))
-            .filter_map(|line| {
-                let mut words = line.split_whitespace();
-                let pid = words.next()?.parse().ok()?;
-                Some((pid, words.next()?.replace(',', ".").parse().ok()?))
-            })
-            .collect()
+    /// The process that runs what the show's web view shows.
+    fn process_of(show: &NSWindow) -> i32 {
+        let web = web_view(&show.contentView().unwrap()).expect("the web view");
+        unsafe { msg_send![&*web, _webProcessIdentifier] }
     }
 
-    /// The busiest of those that were not there `before`.
-    fn busiest(before: &std::collections::BTreeMap<u32, f32>) -> Option<(u32, f32)> {
-        let new = pages()
-            .into_iter()
-            .filter(|(pid, _)| !before.contains_key(pid));
-        new.max_by(|a, b| a.1.total_cmp(&b.1))
+    /// Its processor share in percent, or nothing once it is gone.
+    fn share(pid: i32) -> Option<f32> {
+        let out = std::process::Command::new("/bin/ps")
+            .args(["-o", "pcpu=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let share = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .replace(',', ".");
+        share.parse().ok()
     }
 
     fn seen(window: &NSWindow) -> bool {
@@ -341,7 +334,12 @@ mod native {
                     show.setIgnoresMouseEvents(true);
                     // Above the user's windows, or macOS takes it for one nobody sees, and WebKit
                     // stops drawing. All but clear if that is enough, else in full.
-                    show.setLevel(3);
+                    // On every Space, whichever the user has on that display now.
+                    show.setCollectionBehavior(
+                        objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces
+                            | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary,
+                    );
+                    show.setLevel(25);
                     show.setAlphaValue(0.02);
                     pause(cx, 900).await;
                     let clear = seen(&show);
@@ -379,6 +377,37 @@ mod native {
             .await;
         }
 
+        /// Clicks the button until the slide hangs: macOS may keep the first click for itself.
+        async fn hang_it(&mut self, show: &NSWindow, cx: &mut AsyncApp) -> i32 {
+            show.makeKeyWindow();
+            pause(cx, 300).await;
+            let pid = process_of(show);
+            let mut hung = false;
+            for _ in 0..4 {
+                hang(show);
+                pause(cx, 400).await;
+                let answer = note_of(show);
+                pause(cx, 500).await;
+                hung = answer.borrow().is_none();
+                if hung {
+                    break;
+                }
+            }
+            println!("INFO  process {pid}, share {:?}", share(pid));
+            self.check("the slide hangs", hung);
+            pid
+        }
+
+        async fn gone(&mut self, what: &str, pid: i32, cx: &mut AsyncApp) {
+            let began = Instant::now();
+            while share(pid).is_some() && began.elapsed() < Duration::from_secs(15) {
+                pause(cx, 250).await;
+            }
+            let ms = began.elapsed().as_millis();
+            println!("INFO  process {pid}, share {:?}", share(pid));
+            self.check(&format!("{what} ({ms} ms)"), share(pid).is_none());
+        }
+
         /// Only what happens to a slide that hangs.
         async fn hanging(&mut self, cx: &mut AsyncApp) {
             self.until(
@@ -389,15 +418,32 @@ mod native {
             .await;
             pause(cx, 1500).await;
             self.click((500., 23.), 1, cx).await;
-            self.click((110., 505.), 1, cx).await;
-            self.is_on("the last slide", NAMES[4], cx).await;
-            let before = pages();
+
+            // One that does not hang.
             let Some(show) = self.present(cx).await else {
                 return;
             };
-            show.makeKeyWindow();
-            pause(cx, 300).await;
-            hang(&show);
+            let pid = process_of(&show);
+            let web = web_view(&show.contentView().unwrap()).unwrap();
+            let web = objc2::rc::Weak::from_retained(&web);
+            key(&show, "\u{1b}", 53, false);
+            pause(cx, 1500).await;
+            self.check("esc ends the show", self.others().is_empty());
+            drop(show);
+            pause(cx, 1500).await;
+            println!(
+                "INFO  after a show that went well its view is gone: {}, its process's share: {:?}",
+                web.load().is_none(),
+                share(pid)
+            );
+
+            // One that does, until it is replaced.
+            self.click((110., 505.), 1, cx).await;
+            self.is_on("the last slide", NAMES[4], cx).await;
+            let Some(show) = self.present(cx).await else {
+                return;
+            };
+            let pid = self.hang_it(&show, cx).await;
             let began = Instant::now();
             let mut noted = false;
             while began.elapsed() < Duration::from_secs(45) && !noted {
@@ -406,12 +452,11 @@ mod native {
                 pause(cx, 200).await;
                 let note = note.borrow().clone();
                 println!(
-                    "INFO  {:.0} s: seen {}, on the active Space {}, visible {}, its busiest page {:?}, the board says {note:?}",
+                    "INFO  {:.0} s: seen {}, on the active Space {}, share {:?}, the board says {note:?}",
                     began.elapsed().as_secs_f32(),
                     seen(&show),
                     show.isOnActiveSpace(),
-                    show.isVisible(),
-                    busiest(&before),
+                    share(pid),
                 );
                 noted = note.is_some_and(|note| note.contains("never ends"));
             }
@@ -422,7 +467,7 @@ mod native {
                 ),
                 noted,
             );
-            pause(cx, 300).await;
+            self.gone("the process that hung is gone", pid, cx).await;
             self.shot_of(&show, "show-hung", cx).await;
             key(&show, "\u{f702}", 123, false);
             self.is_on("the show goes on", NAMES[2], cx).await;
@@ -433,18 +478,13 @@ mod native {
             self.check("esc ends the show", self.others().is_empty());
             drop(show);
 
+            // One that does, until the speaker ends the show.
             self.click((110., 505.), 1, cx).await;
             self.is_on("the last slide again", NAMES[4], cx).await;
-            let before = pages();
             let Some(show) = self.present(cx).await else {
                 return;
             };
-            show.makeKeyWindow();
-            pause(cx, 300).await;
-            hang(&show);
-            pause(cx, 1500).await;
-            let hung = busiest(&before);
-            println!("INFO  its busiest page while it hangs: {hung:?}");
+            let pid = self.hang_it(&show, cx).await;
             key(&show, "\u{1b}", 53, false);
             pause(cx, 900).await;
             self.check(
@@ -452,18 +492,7 @@ mod native {
                 self.others().is_empty(),
             );
             drop(show);
-            let began = Instant::now();
-            let there = || hung.is_some_and(|(pid, _)| pages().contains_key(&pid));
-            while there() && began.elapsed() < Duration::from_secs(20) {
-                pause(cx, 1000).await;
-            }
-            self.check(
-                &format!(
-                    "its page is gone after the show ({:.0} s)",
-                    began.elapsed().as_secs_f32()
-                ),
-                !there(),
-            );
+            self.gone("its process is gone too", pid, cx).await;
         }
 
         async fn everything(&mut self, cx: &mut AsyncApp) {
