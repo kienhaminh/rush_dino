@@ -1,11 +1,12 @@
-//! What a running page may load: the files beside it in My Space, and in the folders below.
+//! What a running page may load: the files of My Space it is made of or reads. A frame of a canvas
+//! has only those beside it.
 use super::{ApiClient, ApiError, local_disk};
 use std::path::PathBuf;
 
 /// Larger files do not load; the page is told so.
 const MAX_ASSET_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The files a page may ask for, by their path from the page's own folder.
+/// The files a page may ask for, by their path from `folder`.
 #[derive(Debug, Clone)]
 pub struct PageFiles {
     root: PathBuf,
@@ -13,13 +14,10 @@ pub struct PageFiles {
 }
 
 impl PageFiles {
-    pub fn new(root: PathBuf, page: &str) -> Self {
-        Self {
-            root,
-            folder: page
-                .rsplit_once('/')
-                .map_or_else(String::new, |(folder, _)| folder.to_owned()),
-        }
+    /// The files in `folder` of `root` and below it; an empty `folder` is all of `root`.
+    pub fn new(root: PathBuf, folder: &str) -> Self {
+        let folder = folder.to_owned();
+        Self { root, folder }
     }
 
     /// The file's bytes and type. Only what a page is made of, never a file with credentials in
@@ -71,8 +69,8 @@ fn content_type(path: &str) -> Option<&'static str> {
 }
 
 impl ApiClient {
-    /// What the page at `path` may load.
-    pub fn space_page_files(&self, id: &str, path: &str) -> Result<PageFiles, ApiError> {
+    /// What a frame of the canvas at `path` may load.
+    pub fn canvas_files(&self, id: &str, path: &str) -> Result<PageFiles, ApiError> {
         Ok(PageFiles::new(self.local_space_root(id)?, path))
     }
 }
@@ -82,7 +80,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_loads_what_is_beside_it_and_nothing_private_or_above() {
+    fn a_page_loads_its_space_a_frame_what_is_beside_it_and_none_what_is_private() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         std::fs::create_dir_all(root.join("site/img")).unwrap();
@@ -97,7 +95,7 @@ mod tests {
         ] {
             std::fs::write(root.join(path), text).unwrap();
         }
-        let files = PageFiles::new(root.clone(), "site/plan.html");
+        let files = PageFiles::new(root.clone(), "site");
         let (script, kind) = files.read("app.js").unwrap();
         assert_eq!(
             (script.as_slice(), kind),
@@ -114,10 +112,11 @@ mod tests {
         ] {
             assert!(files.read(refused).is_none(), "{refused}");
         }
-        assert!(
-            PageFiles::new(root, "index.html")
-                .read("above.css")
-                .is_some()
-        );
+        let whole = PageFiles::new(root, "");
+        assert!(whole.read("above.css").is_some());
+        assert!(whole.read("site/notes.md").is_some());
+        for refused in ["site/keys.json", "../above.css", "site"] {
+            assert!(whole.read(refused).is_none(), "{refused}");
+        }
     }
 }

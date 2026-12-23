@@ -1,6 +1,6 @@
 //! An owner grant is local to this credential, server and Space. Only the explicitly
 //! constructed catalog request (never the binding itself) crosses the network.
-use super::{ApiClient, ApiError, local_disk, local_versions};
+use super::{ApiClient, ApiError, local_disk, local_versions, page_data};
 use crate::models::spaces::{FileKind, FolderSpace, SavedBy, SpaceTree, SyncStatus, TreeEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1087,6 +1087,7 @@ impl ApiClient {
         self.disk(id, true, move |root| {
             let entry = local_disk::rename(root, &path, &to)?;
             local_versions::renamed(root, &path, &entry.path);
+            page_data::renamed(root, &path, &entry.path);
             Ok(entry)
         })
         .await

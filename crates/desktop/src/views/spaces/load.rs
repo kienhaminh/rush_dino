@@ -183,14 +183,18 @@ impl AppState {
                 let canonical = crate::models::spaces::canonical_space_id(&space_id);
                 let target_path =
                     crate::views::file_page::canvas_root(&path).unwrap_or(path.as_str());
-                if self
-                    .file_page
-                    .as_ref()
-                    .is_some_and(|p| p.space_id == canonical && p.path == target_path)
-                    && let Some(page) = self.open_file_page.clone()
-                {
+                let (Some(open), Some(page)) = (&self.file_page, self.open_file_page.clone())
+                else {
+                    return;
+                };
+                if open.space_id != canonical {
+                    return;
+                }
+                if open.path == target_path {
+                    cx.defer(move |cx| crate::views::file_page::reload_open_page(page, cx));
+                } else {
                     cx.defer(move |cx| {
-                        crate::views::file_page::reload_open_page(page, cx);
+                        crate::views::file_page::other_file_changed(page, &path, cx);
                     });
                 }
             }

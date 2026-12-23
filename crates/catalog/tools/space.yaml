@@ -10,9 +10,17 @@ description: >-
   write_file replaces all of it, so never use it on a file you have not read to the end. For
   write_file supply expected_modified_at from the completed local_job_status modified_at field to
   replace (for canvas children, the enqueue response leaves modified_at empty), or omit it to create
-  exclusively. A .html file is a page that runs on the operator's screen, offline: keep its scripts,
-  styles and data in it or in files beside it, never on a CDN. It can fetch a Markdown file beside it
-  to show its text, and a relative link to another file opens that file in the app. A canvas (*.canvas)
+  exclusively. A .html file is a page that runs on the operator's screen, offline: keep its scripts
+  and styles in it or in files of My Space, never on a CDN. By relative address it can fetch any
+  CSV, JSON or Markdown file there (../Data/sales.csv), and a link to a file opens it in the app. What
+  a page puts in localStorage stays in <page name>.data.json beside it, which you can read and edit, so
+  keep the user's data there as JSON values. window.rush, missing in other browsers, gives a page two
+  more things, and each rejects with a sentence to show. await rush.ask(question, {json: true}) has the
+  model answer from the question alone. await rush.call("gmail__search_threads", input) runs a
+  connector tool by the name you call it, if the page has <meta name="rushdino"
+  content="gmail__search_threads"> with every tool it uses, separated by spaces. A tool that changes
+  something runs only after a click on a control that says what it does, with to whom beside it.
+  A canvas (*.canvas)
   is a folder shown as a board: every .html and .svg file in it is a frame that runs there, and a
   subfolder is another page of the board. Read <canvas>/canvas.json for its frames: it maps each to x
   and y on the board, and an .html frame also to w and h, the screen it runs in (1440 by 900 unless

@@ -1,15 +1,19 @@
 //! A page of My Space as it runs: in a web view inside the app's window, or out of sight when a
 //! bot looks at it.
 //!
-//! The page runs its own scripts but reaches nothing outside itself: the only things it can load
-//! are the files beside it ([`PageFiles`]), over a scheme of the app's own that gives every page a
-//! separate origin. A content rule list blocks every other load, a policy header says the same to
-//! the page, nothing it stores outlives it, and it cannot leave its own address. The app's script
-//! runs in a world of its own, so the page can neither see nor imitate what it reports.
+//! The page runs its own scripts but reaches no network: the only things it can load are files of
+//! My Space ([`PageFiles`]), over a scheme of the app's own that gives every page a separate
+//! origin. A content rule list blocks every other load, a policy header says the same to the page,
+//! and it cannot leave its own address. The app's script runs in a world of its own, so the page
+//! can neither see nor imitate what it reports.
+//!
+//! What a page keeps, and what it asks of the user's connectors and the bot, goes through the app
+//! ([`PageHost`]): `page.js` gives it a `localStorage` kept in a file beside it, and `rush`. A
+//! frame of a canvas has neither.
 //!
 //! Only macOS runs pages. Elsewhere a page opens as its source.
 
-use crate::client::PageFiles;
+use crate::client::{PageFiles, PageHost};
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -19,16 +23,46 @@ pub use mac::{WebPage, appearance, with_rules};
 /// Whether this computer can run pages.
 pub const RUNS: bool = cfg!(target_os = "macos");
 
+/// What runs as a page.
+pub struct PageSource {
+    files: PageFiles,
+    /// Its path among the files, which others are found from.
+    name: String,
+    host: Option<PageHost>,
+}
+
+impl PageSource {
+    /// A page of My Space.
+    pub fn page(host: PageHost) -> Self {
+        Self {
+            files: host.files(),
+            name: host.page().to_owned(),
+            host: Some(host),
+        }
+    }
+
+    /// A frame of a canvas, which keeps nothing and asks for nothing.
+    pub fn frame(files: PageFiles, name: String) -> Self {
+        Self {
+            files,
+            name,
+            host: None,
+        }
+    }
+}
+
 /// What a page says while it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageEvent {
+    /// It starts, or starts again.
+    Started,
     /// It has loaded, or loaded again.
     Loaded,
     /// A script failed, or something it asked for was not there or not allowed.
     Problem(String),
     /// The user followed a link out of it.
     Link(String),
-    /// The user followed a link to another file beside it.
+    /// The user followed a link to another of the files it can load, by its path among them.
     File(String),
     /// What the app's own script beside a canvas board or an Office file tells it, as JSON.
     Board(String),
@@ -105,19 +139,14 @@ pub struct Seen {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MAX_PROBLEMS: usize = 20;
 
-/// Runs the page called `name` out of sight and takes its picture. Call from the app's Tokio
+/// Runs a page out of sight with this `text` and takes its picture. Call from the app's Tokio
 /// runtime.
-pub async fn look(
-    files: PageFiles,
-    name: String,
-    text: String,
-    at: LookAt,
-) -> Result<Seen, String> {
+pub async fn look(source: PageSource, text: String, at: LookAt) -> Result<Seen, String> {
     #[cfg(target_os = "macos")]
-    return mac::look(files, name, text, at).await;
+    return mac::look(source, text, at).await;
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (files, name, text, at);
+        let _ = (source.files, source.name, source.host, text, at);
         Err("Pages run only in the macOS app".to_owned())
     }
 }

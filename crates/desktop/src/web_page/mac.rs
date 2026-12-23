@@ -1,9 +1,9 @@
 //! The WebKit half: a page's web view, what serves its files, and what listens to it.
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -23,17 +23,24 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
-    WKSnapshotConfiguration, WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController,
-    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKScriptMessageHandlerWithReply, WKSnapshotConfiguration, WKURLSchemeHandler, WKURLSchemeTask,
+    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
-use super::{LookAt, MAX_PROBLEMS, PageEvent, Seen, encoded};
-use crate::client::PageFiles;
+use super::{LookAt, MAX_PROBLEMS, PageEvent, PageSource, Seen, encoded};
+use crate::client::{PageFiles, PageHost};
 use crate::frame_render::imp::{self, RuleList};
 
 /// The app's own scheme. Each page has its own host, so each is its own origin.
 const SCHEME: &str = "rushpage";
 const AGENT: &str = include_str!("agent.js");
+/// What a page of My Space gets, in its own world, and what tells the app of the user's clicks in
+/// it.
+const PAGE: &str = include_str!("page.js");
+const ACTS: &str = include_str!("acts.js");
+/// Where `page.js` finds what the page keeps. No file has such a name.
+const DATA: &str = ".data";
 /// The canvas board's page, its script, and what works for it inside each frame. None of the
 /// frames can see `%KEY%`, which tells the board's own messages from theirs.
 const BOARD_PAGE: &str = include_str!("board.html");
@@ -44,8 +51,10 @@ const FRAME: &str = include_str!("frame.js");
 const OFFICE: &str = include_str!("office.js");
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
+/// And this long for what the page asked the app for.
+const LOOK_ANSWERS: Duration = Duration::from_secs(6);
 
-/// What a page may do, said to the page itself: its own scripts and what is beside it, no more.
+/// What a page may do, said to the page itself: its own scripts and files, no more.
 const POLICY: &str = "default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
 media-src data: blob:; connect-src 'self' data: blob:; worker-src blob:; base-uri 'none'; \
@@ -92,6 +101,8 @@ pub fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
 }
 
 type Task = ProtocolObject<dyn WKURLSchemeTask>;
+/// Settles the promise a page holds: with a value, or with what went wrong.
+type Reply = dyn Fn(*mut AnyObject, *mut NSString);
 
 /// Text the app gives a web view to run, at a host of its own.
 struct Document {
@@ -104,6 +115,10 @@ struct Document {
 
 pub struct Ivars {
     files: RefCell<PageFiles>,
+    /// What the app does for a page of My Space.
+    host: Option<PageHost>,
+    /// The files the page asked for since it started, also those that were not there.
+    asked_for: RefCell<HashSet<String>>,
     documents: RefCell<HashMap<String, Document>>,
     /// The address the page is at.
     address: String,
@@ -175,6 +190,11 @@ define_class!(
                         ivars.scrolled.set((x, y));
                     }
                 }
+                "act" => {
+                    if let Some(host) = &ivars.host {
+                        host.acted(said);
+                    }
+                }
                 "link" => (ivars.told)(PageEvent::Link(said.to_owned())),
                 "file" => (ivars.told)(PageEvent::File(said.to_owned())),
                 _ => {}
@@ -182,7 +202,34 @@ define_class!(
         }
     }
 
+    unsafe impl WKScriptMessageHandlerWithReply for RushPageBridge {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
+        fn asked(
+            &self,
+            _controller: &WKUserContentController,
+            message: &WKScriptMessage,
+            reply: &block2::DynBlock<Reply>,
+        ) {
+            // A frame the page wrote gets no answer: WebKit fails its promise.
+            let main = unsafe { message.frameInfo().isMainFrame() };
+            let body = unsafe { message.body() };
+            if let (true, Some(body)) = (main, body.downcast_ref::<NSString>()) {
+                self.ask(body.to_string(), reply.copy());
+            }
+        }
+    }
+
     unsafe impl WKNavigationDelegate for RushPageBridge {
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn started(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>) {
+            let ivars = self.ivars();
+            ivars.asked_for.borrow_mut().clear();
+            if ivars.host.is_some() {
+                ivars.problems.borrow_mut().clear();
+            }
+            (ivars.told)(PageEvent::Started);
+        }
+
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide(
             &self,
@@ -239,6 +286,17 @@ define_class!(
     }
 );
 
+/// A page's request the app is working on.
+struct Asked {
+    bridge: Retained<RushPageBridge>,
+    reply: RcBlock<Reply>,
+}
+
+thread_local! {
+    /// Kept on the main thread, where the answers are given.
+    static ASKED: RefCell<HashMap<uuid::Uuid, Asked>> = RefCell::default();
+}
+
 fn key(task: &Task) -> usize {
     std::ptr::from_ref(task).cast::<()>() as usize
 }
@@ -269,7 +327,44 @@ impl RushPageBridge {
         Some((host, name))
     }
 
-    /// Answers with the page's own text, or reads a file beside it away from the main thread.
+    /// Has the app do what the page asks, and settles its promise.
+    fn ask(&self, request: String, reply: RcBlock<Reply>) {
+        let Some(host) = self.ivars().host.clone() else {
+            return;
+        };
+        let id = uuid::Uuid::new_v4();
+        let bridge = self.retain();
+        ASKED.with_borrow_mut(|asked| asked.insert(id, Asked { bridge, reply }));
+        let page = host.clone();
+        host.spawn(async move {
+            let answer = page.answer(&request).await;
+            DispatchQueue::main().exec_async(move || {
+                let Some(asked) = ASKED.with_borrow_mut(|asked| asked.remove(&id)) else {
+                    return;
+                };
+                match answer {
+                    Ok(value) => {
+                        let value = NSString::from_str(&value);
+                        let value = Retained::as_ptr(&value).cast_mut().cast::<AnyObject>();
+                        asked.reply.call((value, std::ptr::null_mut()));
+                    }
+                    Err(problem) => {
+                        let error = NSString::from_str(&problem);
+                        let error = Retained::as_ptr(&error).cast_mut();
+                        asked.reply.call((std::ptr::null_mut(), error));
+                    }
+                }
+            });
+        });
+    }
+
+    /// Whether the page still waits for an answer of the app.
+    fn waits(&self) -> bool {
+        ASKED.with_borrow(|asked| asked.values().any(|one| std::ptr::eq(&*one.bridge, self)))
+    }
+
+    /// Answers with the page's own text, or reads a file or what the page keeps away from the main
+    /// thread.
     fn serve(&self, task: &Task) {
         let ivars = self.ivars();
         let Some(url) = unsafe { task.request() }.URL() else {
@@ -296,16 +391,27 @@ impl RushPageBridge {
             return;
         };
         let (files, asked) = (ivars.files.borrow().clone(), key(task));
+        let host = ivars.host.clone().filter(|_| path == DATA);
+        if host.is_none() {
+            ivars.asked_for.borrow_mut().insert(path.clone());
+        }
         let bridge = MainThreadBound::new(self.retain(), mtm);
         std::thread::spawn(move || {
-            let found = files.read(&path);
+            let (found, problem) = match host {
+                Some(host) => {
+                    let (data, problem) = host.data();
+                    (Some((data.into_bytes(), "application/json")), problem)
+                }
+                None => (files.read(&path), None),
+            };
             DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                bridge.into_inner(mtm).answer(
-                    asked,
-                    found.as_ref().map(|(b, k)| (b.as_slice(), *k)),
-                    policy,
-                );
+                let bridge = bridge.into_inner(mtm);
+                if let Some(problem) = problem {
+                    (bridge.ivars().told)(PageEvent::Problem(problem));
+                }
+                let found = found.as_ref().map(|(b, k)| (b.as_slice(), *k));
+                bridge.answer(asked, found, policy);
             });
         });
     }
@@ -394,30 +500,65 @@ pub struct WebPage {
     view: Retained<WKWebView>,
     /// The view's delegate, which it holds weakly.
     bridge: Retained<RushPageBridge>,
-    /// Where its own text is served.
-    host: String,
+    /// The host its own text is served at.
+    place: String,
     dark: Cell<Option<bool>>,
     quiet: Cell<bool>,
 }
 
 impl WebPage {
-    /// An empty view for the page called `name`; [`WebPage::show`] gives it its text. `told`
-    /// hears what the page says, on the main thread.
+    /// An empty view for a page; [`WebPage::show`] gives it its text. `told` hears what the page
+    /// says, on the main thread.
     pub fn new(
-        files: PageFiles,
-        name: &str,
+        source: PageSource,
         size: (f64, f64),
         rules: &WKContentRuleList,
         told: impl Fn(PageEvent) + 'static,
         mtm: MainThreadMarker,
     ) -> Self {
+        let PageSource { files, name, host } = source;
         let document = Document {
-            name: name.to_owned(),
             text: Rc::from([]),
-            kind: kind(name),
+            kind: kind(&name),
+            name,
             policy: POLICY,
         };
-        Self::with(files, document, &[AGENT.to_owned()], size, rules, told, mtm)
+        let own = host.is_some();
+        let scripts = [AGENT.to_owned()];
+        let page = Self::with(files, document, host, &scripts, size, rules, told, mtm);
+        if own {
+            let pages = unsafe { WKContentWorld::pageWorld(mtm) };
+            page.add(PAGE, &pages, true, mtm);
+            page.add(ACTS, &world(mtm), true, mtm);
+            unsafe {
+                page.controller()
+                    .addScriptMessageHandlerWithReply_contentWorld_name(
+                        ProtocolObject::from_ref(&*page.bridge),
+                        &pages,
+                        ns_string!("rush"),
+                    );
+            }
+        }
+        page
+    }
+
+    fn controller(&self) -> Retained<WKUserContentController> {
+        unsafe { self.view.configuration().userContentController() }
+    }
+
+    /// Runs `script` in `world` before anything of the page, each time it loads.
+    fn add(&self, script: &str, world: &WKContentWorld, only_main: bool, mtm: MainThreadMarker) {
+        unsafe {
+            self.controller().addUserScript(
+                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(script),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    only_main,
+                    world,
+                ),
+            );
+        }
     }
 
     /// A canvas board, which runs the frames [`WebPage::serve`] gives it. `files` are those
@@ -441,7 +582,7 @@ impl WebPage {
             FRAME.replace("%KEY%", &secret),
         ];
         let size = (960., 640.);
-        let board = Self::with(files, document, &scripts, size, rules, told, mtm);
+        let board = Self::with(files, document, None, &scripts, size, rules, told, mtm);
         board.load();
         board
     }
@@ -460,25 +601,30 @@ impl WebPage {
             kind: kind(name),
             policy: OFFICE_POLICY,
         };
-        let files = PageFiles::new(std::path::PathBuf::new(), name);
+        let files = PageFiles::new(std::path::PathBuf::new(), "");
         let scripts = [AGENT.to_owned(), OFFICE.to_owned()];
-        Self::with(files, document, &scripts, (960., 640.), rules, told, mtm)
+        let size = (960., 640.);
+        Self::with(files, document, None, &scripts, size, rules, told, mtm)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn with(
         files: PageFiles,
         document: Document,
+        host: Option<PageHost>,
         scripts: &[String],
         (width, height): (f64, f64),
         rules: &WKContentRuleList,
         told: impl Fn(PageEvent) + 'static,
         mtm: MainThreadMarker,
     ) -> Self {
-        let host = uuid::Uuid::new_v4().to_string();
+        let place = uuid::Uuid::new_v4().to_string();
         let bridge = RushPageBridge::alloc(mtm).set_ivars(Ivars {
             files: RefCell::new(files),
-            address: format!("{SCHEME}://{host}/{}", encoded(&document.name)),
-            documents: RefCell::new(HashMap::from([(host.clone(), document)])),
+            host,
+            asked_for: RefCell::default(),
+            address: format!("{SCHEME}://{place}/{}", encoded(&document.name)),
+            documents: RefCell::new(HashMap::from([(place.clone(), document)])),
             scrolled: Cell::new((0., 0.)),
             problems: RefCell::default(),
             open: RefCell::default(),
@@ -499,17 +645,6 @@ impl WebPage {
             );
             let controller = config.userContentController();
             controller.addContentRuleList(rules);
-            for script in scripts {
-                controller.addUserScript(
-                    &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
-                        WKUserScript::alloc(mtm),
-                        &NSString::from_str(script),
-                        WKUserScriptInjectionTime::AtDocumentStart,
-                        false,
-                        &world(mtm),
-                    ),
-                );
-            }
             controller.addScriptMessageHandler_contentWorld_name(
                 ProtocolObject::from_ref(&*bridge),
                 &world(mtm),
@@ -520,13 +655,17 @@ impl WebPage {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*bridge)));
             view
         };
-        Self {
+        let page = Self {
             view,
             bridge,
-            host,
+            place,
             dark: Cell::new(None),
             quiet: Cell::new(false),
+        };
+        for script in scripts {
+            page.add(script, &world(mtm), false, mtm);
         }
+        page
     }
 
     /// Puts a frame of a board, or a picture for it, at a host of its own.
@@ -556,6 +695,26 @@ impl WebPage {
         }
     }
 
+    /// Tells `page.js` something, as an event of the document.
+    fn tell(&self, kind: &str, detail: &str) {
+        let [kind, detail] = [kind, detail].map(|text| serde_json::json!(text));
+        self.run(&format!(
+            "document.dispatchEvent(new CustomEvent({kind}, {{ detail: {detail} }}))"
+        ));
+    }
+
+    /// Someone else changed what the page keeps.
+    pub fn data_changed(&self, changes: &str) {
+        self.tell("rush-data", changes);
+    }
+
+    /// Loads the page again when it asked for `file`, which has changed.
+    pub fn file_changed(&self, file: &str) {
+        if self.bridge.ivars().asked_for.borrow().contains(file) {
+            self.tell("rush-again", "");
+        }
+    }
+
     fn load(&self) {
         let address = NSString::from_str(&self.bridge.ivars().address);
         if let Some(url) = NSURL::URLWithString(&address) {
@@ -566,7 +725,7 @@ impl WebPage {
     /// Runs `text` as the page, where the user had scrolled to if it was already running.
     pub fn show(&self, text: &str) {
         let ivars = self.bridge.ivars();
-        if let Some(document) = ivars.documents.borrow_mut().get_mut(&self.host) {
+        if let Some(document) = ivars.documents.borrow_mut().get_mut(&self.place) {
             document.text = text.as_bytes().into();
         }
         ivars.problems.borrow_mut().clear();
@@ -577,8 +736,7 @@ impl WebPage {
     /// when it is `another` page than the one before.
     pub fn show_made(&self, folder: &std::path::Path, text: &str, another: bool) {
         let ivars = self.bridge.ivars();
-        *ivars.files.borrow_mut() =
-            PageFiles::new(folder.to_owned(), crate::models::media::office::PAGE);
+        *ivars.files.borrow_mut() = PageFiles::new(folder.to_owned(), "");
         if another {
             ivars.scrolled.set((0., 0.));
         }
@@ -643,7 +801,7 @@ impl Drop for WebPage {
         unsafe {
             self.view.setNavigationDelegate(None);
             self.view.stopLoading();
-            let controller = self.view.configuration().userContentController();
+            let controller = self.controller();
             controller.removeAllScriptMessageHandlers();
             controller.removeAllUserScripts();
         }
@@ -655,6 +813,7 @@ impl Drop for WebPage {
 struct Looking {
     page: WebPage,
     at: LookAt,
+    started: Instant,
     problems: Rc<RefCell<Vec<String>>>,
     reply: oneshot::Sender<Result<Seen, String>>,
 }
@@ -663,18 +822,13 @@ thread_local! {
     static LOOKS: RefCell<HashMap<uuid::Uuid, Looking>> = RefCell::new(HashMap::new());
 }
 
-pub(super) async fn look(
-    files: PageFiles,
-    name: String,
-    text: String,
-    at: LookAt,
-) -> Result<Seen, String> {
+pub(super) async fn look(source: PageSource, text: String, at: LookAt) -> Result<Seen, String> {
     let (reply, seen) = oneshot::channel();
     let id = uuid::Uuid::new_v4();
     DispatchQueue::main().exec_async(move || {
         let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
         with_rules(mtm, move |rules| match rules {
-            Ok(rules) => begin_look(id, files, &name, &text, at, &rules, reply, mtm),
+            Ok(rules) => begin_look(id, source, &text, at, &rules, reply, mtm),
             Err(error) => {
                 let _ = reply.send(Err(error));
             }
@@ -694,11 +848,9 @@ pub(super) async fn look(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn begin_look(
     id: uuid::Uuid,
-    files: PageFiles,
-    name: &str,
+    source: PageSource,
     text: &str,
     at: LookAt,
     rules: &WKContentRuleList,
@@ -708,35 +860,25 @@ fn begin_look(
     let problems = Rc::new(RefCell::new(Vec::new()));
     let heard = problems.clone();
     let page = WebPage::new(
-        files,
-        name,
+        source,
         (f64::from(at.width), f64::from(at.height)),
         rules,
         move |event| match event {
             PageEvent::Loaded => settle(id),
             PageEvent::Problem(problem) => heard.borrow_mut().push(problem),
             PageEvent::Stopped => finish(id, Err("The page's process stopped".to_owned())),
-            PageEvent::Link(_) | PageEvent::File(_) | PageEvent::Board(_) => {}
+            PageEvent::Started | PageEvent::Link(_) | PageEvent::File(_) | PageEvent::Board(_) => {}
         },
         mtm,
     );
     // A page out of sight is never told to draw a frame, so its animations would not start.
-    unsafe {
-        page.view
-            .configuration()
-            .userContentController()
-            .addUserScript(
-                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
-                    WKUserScript::alloc(mtm),
-                    ns_string!(
-                        "window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 16);\
-                         window.cancelAnimationFrame = clearTimeout;"
-                    ),
-                    WKUserScriptInjectionTime::AtDocumentStart,
-                    false,
-                ),
-            );
-    }
+    page.add(
+        "window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 16);\
+         window.cancelAnimationFrame = clearTimeout;",
+        &*unsafe { WKContentWorld::pageWorld(mtm) },
+        false,
+        mtm,
+    );
     page.set_dark(false);
     page.show(text);
     LOOKS.with(|looks| {
@@ -745,6 +887,7 @@ fn begin_look(
             Looking {
                 page,
                 at,
+                started: Instant::now(),
                 problems,
                 reply,
             },
@@ -772,7 +915,18 @@ fn settle(id: uuid::Uuid) {
         );
         // A page that loads itself again stops the script; the next load settles anew.
         call(&looking.page.view, &body, mtm, move |height| {
-            if let Some(height) = height.and_then(|h| h.parse::<f64>().ok()) {
+            let Some(height) = height.and_then(|h| h.parse::<f64>().ok()) else {
+                return;
+            };
+            // What it waits for may change all of it.
+            let waits = LOOKS.with_borrow(|looks| {
+                looks.get(&id).is_some_and(|looking| {
+                    looking.page.bridge.waits() && looking.started.elapsed() < LOOK_ANSWERS
+                })
+            });
+            if waits {
+                settle(id);
+            } else {
                 picture(id, height as u32);
             }
         });

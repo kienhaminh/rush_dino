@@ -1,5 +1,6 @@
-//! A page of My Space in WebKit: it runs beside its files and nothing else, says what fails in it,
-//! loads again where the user was when a bot saves it, and shows a bot what it looks like.
+//! A page of My Space in WebKit: it runs with the files of the Space and nothing else, says what
+//! fails in it, loads again where the user was when a bot saves it, and shows a bot what it looks
+//! like. What it keeps lands in a file beside it, and the app answers what it asks for.
 //!
 //! Run on macOS with `cargo test --features visual-snapshot --test space_page -- --nocapture`.
 //! With `RUSHDINO_PAGE_SHOTS=<folder>` it also leaves there the pictures a bot gets.
@@ -22,8 +23,8 @@ mod native {
         models::spaces::FileKind,
         state::AppState,
         theme,
-        views::file_page::snapshot::{page, running_page},
-        web_page::{self, LookAt, Seen},
+        views::file_page::snapshot::{file_changed, page, running_page},
+        web_page::{self, LookAt, PageSource, Seen},
     };
 
     use crate::my_space::MySpace;
@@ -36,13 +37,13 @@ mod native {
         top: u32,
     ) -> Result<Seen, String> {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (files, text) = (
-            space.api.space_page_files(MySpace::ID, path).unwrap(),
-            space.read(path),
-        );
-        let name = path.rsplit('/').next().unwrap().to_owned();
+        let page = space
+            .api
+            .space_page_host(MySpace::ID, path, runtime.handle().clone())
+            .unwrap()
+            .for_bot();
         let at = LookAt::window(width, height, top);
-        let looking = runtime.spawn(web_page::look(files, name, text, at));
+        let looking = runtime.spawn(web_page::look(PageSource::page(page), space.read(path), at));
         while !looking.is_finished() {
             turn();
         }
@@ -57,8 +58,42 @@ mod native {
         image::load_from_memory(&seen.picture).unwrap().to_rgba8()
     }
 
+    /// A server with one connector tool, which takes its time.
+    fn server() -> String {
+        use axum::{Json, Router, routing::post};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let call = post(async || {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                Json(serde_json::json!({ "result": "[{\"from\":\"Lan\"}]" }))
+            });
+            let app = Router::new().route("/api/pages/call", call);
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                axum::serve(listener, app).await.unwrap();
+            });
+        });
+        url
+    }
+
+    /// It says what it has by failing with it.
+    const KEEPS: &str = r#"<!doctype html><meta charset="utf-8">
+<meta name="rushdino" content="mail__list">
+<script>
+const say = (text) => setTimeout(() => { throw new Error(text) });
+say(`kept ${localStorage.name} ${JSON.stringify(localStorage.getItem("tasks"))}`);
+if (!localStorage.seen) localStorage.setItem("seen", JSON.stringify({ at: "Hà Nội" }));
+fetch("../Data/sales.csv").then((file) => file.text()).then((text) => say(`csv ${text}`));
+rush.call("mail__list").then((mail) => say(`mail from ${mail[0].from}`), (e) => say(`no mail: ${e.message}`));
+rush.call("mail__send").catch((e) => say(`refused: ${e.message}`));
+rush.ask("Hi").catch((e) => say(`asked: ${e.message}`));
+</script>
+<iframe srcdoc="<script>webkit.messageHandlers.rush.postMessage('{}').catch((e) => { throw new Error('frame: ' + e.message) })</script>"></iframe>"#;
+
     pub fn run() {
-        let space = MySpace::link();
+        let space = MySpace::with_server(&server());
         let write = |path: &str, text: &str| {
             let file = space.root.join(path);
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -100,6 +135,28 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         assert!(told("read # Ghi chú"), "{:?}", seen.problems);
         let further = look(&space, "site/plan.html", (390, 844), 1200).unwrap();
         shot("phone.png", &further);
+
+        // What a page keeps and reads, and what the app answers it; a look changes nothing.
+        write("Tools/keeps.html", KEEPS);
+        write("Data/sales.csv", "a,1");
+        write(
+            "Tools/keeps.data.json",
+            r#"{"name": "Lan", "tasks": [1, 2]}"#,
+        );
+        let seen = look(&space, "Tools/keeps.html", (400, 300), 0).unwrap();
+        println!("keeps: {:#?}", seen.problems);
+        for said in [
+            "kept Lan \"[1,2]\"",
+            "csv a,1",
+            "mail from Lan",
+            "refused: This page does not say that it uses mail__send",
+            "asked: A page asks nothing while it is only looked at",
+        ] {
+            let told = seen.problems.iter().any(|problem| problem.contains(said));
+            assert!(told, "{said}: {:?}", seen.problems);
+        }
+        assert!(!seen.problems.iter().any(|p| p.contains("mail: ")));
+        assert!(!space.read("Tools/keeps.data.json").contains("seen"));
 
         // It may load itself again.
         write(
@@ -192,6 +249,54 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         wait_for("the page", &scrolling("one"), "at 640");
         write("site/plan.html", &scrolling("two"));
         wait_for("the bot's save", &scrolling("two"), "at 640");
+
+        // In the window its data lands in the file, and what others change there or in a file it
+        // loaded reaches it.
+        let mut opened = None;
+        let window: gpui::AnyWindowHandle = cx
+            .open_offscreen_window(size(px(1280.0), px(800.0)), |w, app| {
+                let place = (MySpace::ID, "Tools/keeps.html");
+                let page = page(&state, place, FileKind::Text, w, app);
+                opened = Some(page.clone());
+                app.new(|cx| gpui_component::Root::new(page, w, cx))
+            })
+            .unwrap()
+            .into();
+        let opened = opened.unwrap();
+        let mut wait_for = |changed: &str, what: &str, ready: &dyn Fn(&[String]) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            if !changed.is_empty() {
+                cx.update(|cx| file_changed(&opened, changed, cx));
+            }
+            loop {
+                turn();
+                cx.advance_clock(Duration::from_millis(100));
+                cx.run_until_parked();
+                cx.update_window(window, |_, w, app| w.simulate_next_frame(app))
+                    .unwrap();
+                let (_, problems) = cx.update(|cx| running_page(&opened, cx)).unwrap();
+                if ready(&problems) {
+                    println!("{what}: {problems:?}");
+                    return;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for {what}: {problems:?}"
+                );
+            }
+        };
+        let says = |text: &'static str| {
+            move |problems: &[String]| problems.iter().any(|said| said.contains(text))
+        };
+        let data = "Tools/keeps.data.json";
+        wait_for("", "the page", &says("kept Lan"));
+        wait_for("", "its data in the file", &|_| {
+            space.read(data).contains("\"at\": \"Hà Nội\"")
+        });
+        write("Data/sales.csv", "a,2");
+        wait_for("Data/sales.csv", "the new file", &says("csv a,2"));
+        write(data, r#"{"name": "Mai", "seen": 1, "tasks": []}"#);
+        wait_for(data, "the bot's change", &says("kept Mai \"[]\""));
         println!("space_page: ok");
     }
 }

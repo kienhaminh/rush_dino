@@ -1641,6 +1641,13 @@ field JobRequest.to
 field RetouchAsk.clip
 field RetouchAsk.levels
 
+[level 11]
+# Pages of My Space call connectors and ask the bot.
+field PageAct.around
+field PageAct.control
+route /api/pages/ask
+route /api/pages/call
+
 [renamed]
 # None yet.
 

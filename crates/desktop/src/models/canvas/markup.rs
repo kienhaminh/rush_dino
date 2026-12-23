@@ -55,6 +55,14 @@ pub fn running(source: &str, kind: FrameKind) -> String {
     out
 }
 
+/// What the `<meta>` called `name` says in a page.
+pub fn meta(source: &str, name: &str) -> Option<String> {
+    let doc = read(source, FrameKind::Html);
+    (0..doc.elements.len())
+        .filter(|ix| doc.elements[*ix].tag == "meta" && doc.attr(*ix, "name") == Some(name))
+        .find_map(|ix| doc.attr(ix, "content").map(str::to_owned))
+}
+
 struct Attribute {
     name: String,
     /// The whole attribute, from its name to the end of its value.

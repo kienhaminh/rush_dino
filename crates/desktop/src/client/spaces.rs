@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{local_disk, local_versions};
+use super::{local_disk, local_versions, page_data};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -148,6 +148,7 @@ impl ApiClient {
         self.disk(id, true, move |root| {
             local_disk::trash(root, &path)?;
             local_versions::deleted(root, &path);
+            page_data::deleted(root, &path);
             Ok(json!({"ok":true}))
         })
         .await

@@ -8,16 +8,16 @@ use gpui::{
 use objc2::MainThreadMarker;
 use objc2_web_kit::WKContentRuleList;
 
-use super::super::{FilePage, keep_app_keys};
-use crate::client::PageFiles;
-use crate::models::spaces::file_name;
+use super::super::{FilePage, keep_app_keys, spawn_api};
+use crate::client::PageHost;
 use crate::theme::ActiveRushTheme as _;
-use crate::web_page::{self, PageEvent, WebPage};
+use crate::web_page::{self, PageEvent, PageSource, WebPage};
 
 pub(super) struct Running {
     /// The page as an element of the window. It lets go of the view before the page ends.
     view: NativeView,
     page: WebPage,
+    host: PageHost,
     /// The text it runs.
     shown: Option<String>,
 }
@@ -53,8 +53,7 @@ impl FilePage {
         running.page.set_dark(dark);
         running.page.quiet(false);
         if running.shown.as_ref() != Some(&text) {
-            state.problems.clear();
-            state.problems_hidden = false;
+            running.host.runs(&text, state.earlier.is_some());
             running.page.show(&text);
             running.shown = Some(text);
         }
@@ -73,7 +72,8 @@ impl FilePage {
         if std::mem::replace(&mut self.document.page.starting, true) {
             return;
         }
-        let files = api.space_page_files(&self.space_id, &self.path);
+        let runtime = self.app_state.read(cx).runtime().handle().clone();
+        let host = api.space_page_host(&self.space_id, &self.path, runtime);
         let (ready, rules) = oneshot::channel();
         web_page::with_rules(mtm, move |result| {
             let _ = ready.send(result);
@@ -86,10 +86,10 @@ impl FilePage {
                     return;
                 }
                 this.document.page.starting = false;
-                let started = files
+                let started = host
                     .map_err(|e| e.message)
-                    .and_then(|files| Ok((files, rules?)))
-                    .and_then(|(files, rules)| this.run_page(files, &rules, mtm, window, cx));
+                    .and_then(|host| Ok((host, rules?)))
+                    .and_then(|(host, rules)| Self::run_page(host, &rules, mtm, window, cx));
                 match started {
                     Ok(running) => this.document.page.running = Some(running),
                     Err(error) => {
@@ -104,8 +104,7 @@ impl FilePage {
     }
 
     fn run_page(
-        &self,
-        files: PageFiles,
+        host: PageHost,
         rules: &WKContentRuleList,
         mtm: MainThreadMarker,
         window: &mut Window,
@@ -113,8 +112,7 @@ impl FilePage {
     ) -> Result<Running, String> {
         let (tell, mut told) = mpsc::unbounded();
         let page = WebPage::new(
-            files,
-            file_name(&self.path),
+            PageSource::page(host.clone()),
             (960., 640.),
             rules,
             move |event| {
@@ -140,6 +138,7 @@ impl FilePage {
         Ok(Running {
             view,
             page,
+            host,
             shown: None,
         })
     }
@@ -148,6 +147,11 @@ impl FilePage {
         let state = &mut self.document.page;
         match event {
             PageEvent::Loaded => {}
+            PageEvent::Started => {
+                state.problems.clear();
+                state.problems_hidden = false;
+                cx.notify();
+            }
             PageEvent::Problem(problem) => {
                 state.told(problem);
                 cx.notify();
@@ -158,8 +162,35 @@ impl FilePage {
                 cx.notify();
             }
             PageEvent::Link(url) => crate::views::links::open_message_link(&url, cx),
-            PageEvent::File(path) => self.open_beside(&path, cx),
+            PageEvent::File(path) => self.open_linked(&path, &path, cx),
             PageEvent::Board(_) => {}
         }
+    }
+
+    /// The file at `path` changed, which the page may have loaded or keep its data in.
+    pub(in super::super) fn page_file_changed(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(running) = &self.document.page.running else {
+            return;
+        };
+        if path != running.host.data_file() {
+            running.page.file_changed(path);
+            return;
+        }
+        let host = running.host.clone();
+        let path_epoch = self.path_epoch;
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move { host.changed().await },
+            move |this, changes, _| {
+                let state = &mut this.document.page;
+                match (changes, &state.running) {
+                    _ if this.path_epoch != path_epoch => {}
+                    (Ok(Some(changes)), Some(running)) => running.page.data_changed(&changes),
+                    (Err(problem), _) => state.told(problem),
+                    _ => {}
+                }
+            },
+        );
     }
 }

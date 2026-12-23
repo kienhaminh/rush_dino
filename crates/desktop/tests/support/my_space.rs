@@ -19,9 +19,15 @@ impl MySpace {
     pub const ID: &str = FolderSpace::PERSONAL_ID;
 
     /// Links My Space in the temporary home [`in_own_home`] made.
+    #[allow(dead_code)] // One of the tests has a server.
     pub fn link() -> Self {
         // Nothing listens there: opening and saving a file needs no server.
-        let api = Arc::new(ApiClient::new("http://127.0.0.1:1", &"00".repeat(32)).unwrap());
+        Self::with_server("http://127.0.0.1:1")
+    }
+
+    /// The same with the server at `url`.
+    pub fn with_server(url: &str) -> Self {
+        let api = Arc::new(ApiClient::new(url, &"00".repeat(32)).unwrap());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(api.personal_space()).unwrap();
         let root = api.local_space_path(Self::ID, "").unwrap();
