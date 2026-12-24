@@ -123,7 +123,8 @@ const MAX_PICTURE_BYTES: usize = 1536 * 1024;
 /// Frames of a video one look shows.
 pub(crate) const MAX_FRAMES: usize = 12;
 /// Changes to a file whose body waits in memory for the device.
-const CHANGES: [&str; 3] = ["write", "edit", "retouch"];
+const CHANGES: [&str; 4] = ["write", "edit", "retouch", "cells"];
+/// Script errors of a page, or what else came of a change to a workbook.
 const MAX_PROBLEMS: usize = 20;
 const MAX_PROBLEM_CHARS: usize = 400;
 const MAX_REASON_CHARS: usize = 400;
@@ -283,6 +284,17 @@ fn change_of(local_id: &str) -> Option<&'static str> {
     CHANGES.into_iter().find(|change| *change == name)
 }
 
+/// Under which key what came of the change `id` waits in memory for the bot.
+fn notes_key(id: &str) -> String {
+    format!("read:{id}:notes")
+}
+
+/// Where a move or a copy goes, from the job's `request`.
+fn into_of(request: &str) -> Option<String> {
+    let request: Value = serde_json::from_str(request).ok()?;
+    request["into"].as_str().map(str::to_owned)
+}
+
 fn canvas_child_root(path: &str) -> Option<String> {
     super::kinds::canvas_root(path).filter(|root| root != path)
 }
@@ -355,7 +367,28 @@ pub(crate) enum Creation<'a> {
         clip: Option<u32>,
         levels: serde_json::Map<String, Value>,
     },
+    /// What to put into cells of a workbook, each by its name.
+    Cells(Vec<CellEdit>),
+    /// The file, folder, canvas or deck gets this path.
+    Move(&'a str),
+    /// Another one like it at this path. With another ending it is made into that kind of file.
+    Copy(&'a str),
+    /// It goes to the Trash.
+    Trash,
 }
+
+impl Creation<'_> {
+    /// Where a move or a copy goes.
+    fn goes_to(&self) -> Option<&str> {
+        match self {
+            Self::Move(to) | Self::Copy(to) => Some(to),
+            _ => None,
+        }
+    }
+}
+
+/// What is done to an entry as a whole, by a job's `local_id`.
+const ARRANGES: [&str; 3] = ["move", "copy", "trash"];
 
 /// One passage to replace, found by its exact text.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema)]
@@ -370,15 +403,51 @@ pub struct TextEdit {
     pub replace_all: bool,
 }
 
+/// What one cell of a workbook gets.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CellEdit {
+    /// Cell as Sheet!B2, or B2 in a file of one sheet. A new name makes a sheet. B2:B9 fills a
+    /// formula along. Whole rows 5:6 or columns C:C take insert or delete, which is done first:
+    /// read the totals after it
+    pub cell: String,
+    /// What to type into it: a number in plain digits, 12%, a date 2026-12-24, a text, a formula
+    /// =SUM(B2:B9), or nothing to empty it
+    #[serde(deserialize_with = "typed")]
+    #[schemars(with = "String")]
+    pub value: String,
+}
+
+/// A number or a yes in JSON is what someone types for it.
+fn typed<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<String, D::Error> {
+    Ok(match Value::deserialize(from)? {
+        Value::String(text) => text,
+        Value::Null => String::new(),
+        Value::Bool(yes) => yes.to_string().to_uppercase(),
+        other => other.to_string(),
+    })
+}
+
 /// What a bot asks of a file's content.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Content {
-    /// Lines from `offset` (0 is the first), as many as fit in one read.
-    Read { offset: u64, limit: Option<u64> },
+    /// Lines from `offset` (0 is the first), as many as fit in one read, and not before the `page`,
+    /// slide or sheet (1 is the first) of a document.
+    Read {
+        offset: u64,
+        limit: Option<u64>,
+        page: Option<u32>,
+    },
     /// A video project to MP4.
     Render,
-    /// A picture of a page as it runs in a window of this size, scrolled down by `top`.
-    Look { width: u32, height: u32, top: u32 },
+    /// A picture of a page as it runs in a window of this size, scrolled down by `top`; of a PDF,
+    /// the page of this number.
+    Look {
+        width: u32,
+        height: u32,
+        top: u32,
+        page: Option<u32>,
+    },
     /// Frames of a video or a video project: at these seconds or, without any, `frames` of
     /// them spread between `from` and `to`.
     Frames {
@@ -398,6 +467,7 @@ impl Content {
     const READ: Self = Self::Read {
         offset: 0,
         limit: None,
+        page: None,
     };
 
     fn kind(&self) -> &'static str {
@@ -416,13 +486,21 @@ impl Content {
             Self::Read {
                 offset: 0,
                 limit: None,
+                page: None,
             }
             | Self::Render
             | Self::Extract => String::new(),
-            Self::Read { offset, limit } => json!({"offset":offset,"limit":limit}).to_string(),
-            Self::Look { width, height, top } => {
-                json!({"width":width,"height":height,"top":top}).to_string()
-            }
+            Self::Read {
+                offset,
+                limit,
+                page,
+            } => json!({"offset":offset,"limit":limit,"page":page}).to_string(),
+            Self::Look {
+                width,
+                height,
+                top,
+                page,
+            } => json!({"width":width,"height":height,"top":top,"page":page}).to_string(),
             Self::Frames {
                 at,
                 frames,
@@ -552,6 +630,12 @@ pub struct Request {
     /// The device can look at videos, take their sound and retouch their projects.
     #[serde(default)]
     supports_video: bool,
+    /// The device can move, copy and delete files, and change the cells of a workbook.
+    #[serde(default)]
+    supports_files: bool,
+    /// What came of a change that nobody asked for, a sentence each.
+    #[serde(default)]
+    notes: Vec<String>,
 }
 
 async fn grant(pool: &SqlitePool, space: &str, token: &str) -> Result<String> {
@@ -610,12 +694,12 @@ pub(crate) async fn enqueue_content(
             ));
         }
         Content::Look { .. }
-            if ![".html", ".htm", ".svg"]
+            if ![".html", ".htm", ".svg", ".pdf"]
                 .iter()
                 .any(|ext| lower.ends_with(ext)) =>
         {
             return Err(AppError::Validation(
-                "view_page looks at .html and .svg files".into(),
+                "view_page looks at .html, .svg and .pdf files".into(),
             ));
         }
         Content::Sound { .. } | Content::Extract if lower.ends_with(".rdvideo") => {
@@ -633,6 +717,9 @@ pub(crate) async fn enqueue_content(
         Content::Read { limit: Some(0), .. } => {
             return Err(AppError::Validation("limit must be at least 1".into()));
         }
+        Content::Read { page: Some(0), .. } | Content::Look { page: Some(0), .. } => {
+            return Err(AppError::Validation("page counts from 1".into()));
+        }
         _ => {}
     }
     enqueue_inner(
@@ -648,6 +735,161 @@ pub(crate) async fn enqueue_content(
     .await
 }
 
+/// Whether `path` is one a bot can name: clean, and neither hidden nor private.
+fn is_plain_path(path: &str) -> Result<bool> {
+    Ok(path.len() <= 4096
+        && super::files::clean_path(path)? == path
+        && !super::hybrid::is_sensitive_path(path)
+        && !path.split('/').any(|part| {
+            part.is_empty()
+                || part.starts_with('.')
+                || part.contains(['\\', ':'])
+                || part.chars().any(char::is_control)
+        }))
+}
+
+/// A PDF or an Office file is not text: says which changes it takes, and what to do instead of
+/// the others.
+fn check_document(leaf: &str, creation: &Creation<'_>) -> Result<()> {
+    use rushdino_documents::DocumentKind::{Docx, Pptx, Xlsx};
+    let kind = rushdino_documents::DocumentKind::from_name(leaf);
+    let why = match creation {
+        Creation::Cells(_) if kind != Some(Xlsx) => {
+            "cells are those of an .xlsx file: change any other file with edits"
+        }
+        _ if !super::kinds::is_document_name(leaf) => return Ok(()),
+        Creation::Text { .. } if leaf.ends_with(".docx") || leaf.ends_with(".xlsx") => {
+            return Ok(())
+        }
+        Creation::Text { .. } | Creation::Template("file") => {
+            "text makes only .docx files, from Markdown, and .xlsx files, from CSV. For a PDF or PowerPoint file, copy_file a .md, .html or .slides file to a name with that ending"
+        }
+        Creation::Edits(_) if matches!(kind, Some(Docx | Pptx)) => return Ok(()),
+        Creation::Edits(_) if kind == Some(Xlsx) => {
+            "a workbook is changed by its cells: give edit_file cells, each with a cell such as Sheet1!B2 and its value, instead of edits"
+        }
+        Creation::Edits(_) => {
+            "a PDF or an Office file from before 2007 cannot be changed. Write its text into a new file, or ask for it as .docx, .xlsx or .pptx"
+        }
+        _ => return Ok(()),
+    };
+    Err(AppError::Validation(why.into()))
+}
+
+/// What copy_file makes of a file, by the endings of both.
+const MAKES: [(&[&str], &[&str]); 6] = [
+    (&["md", "markdown", "mdx"], &["docx", "pdf"]),
+    (&["csv", "tsv"], &["xlsx"]),
+    (&["html", "htm"], &["pdf", "png"]),
+    (&["svg"], &["png"]),
+    (&["slides"], &["pptx", "pdf"]),
+    (&["canvas"], &["pdf"]),
+];
+
+fn ending(path: &str) -> String {
+    let leaf = path.rsplit('/').next().unwrap_or(path);
+    leaf.rsplit_once('.')
+        .map_or_else(String::new, |(_, ending)| ending.to_ascii_lowercase())
+}
+
+/// Whether a file can go to `into`, or a copy of it, by the names.
+fn check_arrange(path: &str, into: &str, is_move: bool) -> Result<()> {
+    let refuse = |why: &str| Err(AppError::Validation(why.into()));
+    if !is_plain_path(into)? {
+        return refuse("to must be a path in My Space, such as Reports/june.md");
+    }
+    if into == path || into.starts_with(&format!("{path}/")) {
+        return refuse("to must be another place, and not inside what is moved or copied");
+    }
+    if super::kinds::is_canvas_name(into) && canvas_child_root(into).is_some() {
+        return refuse("a canvas or a deck cannot be inside another one");
+    }
+    let (from, to) = (ending(path), ending(into));
+    let is_text = |path: &str| {
+        use super::kinds::FileKind;
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        matches!(
+            super::kinds::kind_of(leaf),
+            FileKind::Text | FileKind::Doc | FileKind::Other
+        ) && !super::kinds::is_document_name(leaf)
+    };
+    if from == to || is_text(path) && is_text(into) {
+        return Ok(());
+    }
+    let is_made = |(sources, copies): &&(&[&str], &[&str])| {
+        sources.contains(&from.as_str()) && copies.contains(&to.as_str())
+    };
+    if MAKES.iter().any(|makes| is_made(&makes)) {
+        return match is_move {
+            true => refuse("a move keeps what a file is: copy_file makes another kind of it"),
+            false => Ok(()),
+        };
+    }
+    Err(AppError::Validation(format!(
+        "a .{from} file does not become a .{to} file this way: keep its ending. copy_file makes .docx and .pdf from .md, .xlsx from .csv, .pdf and .png from .html, .png from .svg, .pdf from .canvas, and .pptx and .pdf from .slides"
+    )))
+}
+
+/// Whether the catalog has what is moved, copied or deleted, and room for it at `into`. Inside a
+/// canvas only the device knows.
+async fn check_arranged(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    space: &str,
+    path: &str,
+    into: Option<&str>,
+) -> Result<()> {
+    if canvas_child_root(path).is_none() {
+        let known: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM space_local_entries WHERE space_id=? AND path=? AND active=1)",
+        )
+        .bind(space)
+        .bind(path)
+        .fetch_one(&mut **tx)
+        .await?;
+        if known == 0 {
+            return Err(AppError::NotFound("linked local file or folder".into()));
+        }
+    }
+    let Some(into) = into else {
+        return Ok(());
+    };
+    let canvas = canvas_child_root(into);
+    let folder = canvas
+        .as_deref()
+        .or_else(|| into.rsplit_once('/').map(|(folder, _)| folder));
+    if let Some(folder) = folder {
+        let known: i64 = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM space_local_entries \
+             WHERE space_id=? AND path=? AND active=1 AND kind IN ('folder','canvas'))",
+        )
+        .bind(space)
+        .bind(folder)
+        .fetch_one(&mut **tx)
+        .await?;
+        if known == 0 {
+            return Err(AppError::NotFound(format!(
+                "folder {folder}: make it first with create_folder"
+            )));
+        }
+    }
+    // Another spelling of the same name is a rename, not another file.
+    let occupied: i64 = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM space_local_entries \
+         WHERE space_id=? AND active=1 AND lower(path)=lower(?) AND path!=?)",
+    )
+    .bind(space)
+    .bind(into)
+    .bind(path)
+    .fetch_one(&mut **tx)
+    .await?;
+    if occupied != 0 && canvas.is_none() {
+        return Err(AppError::Conflict(
+            "local destination already exists".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Request creation in the linked device's existing directory.
 pub(crate) async fn enqueue_create(
     pool: &SqlitePool,
@@ -661,6 +903,8 @@ pub(crate) async fn enqueue_create(
     let mut body = None;
     let signature;
     let leaf_lower = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    check_document(&leaf_lower, &creation)?;
+    let into = creation.goes_to().map(str::to_owned);
     let template = match creation {
         Creation::Template(t) => t,
         Creation::Text { content, revision } => {
@@ -724,9 +968,33 @@ pub(crate) async fn enqueue_create(
             body = Some(value);
             &signature
         }
+        Creation::Cells(cells) => {
+            if cells.is_empty()
+                || cells
+                    .iter()
+                    .map(|c| c.cell.len() + c.value.len())
+                    .sum::<usize>()
+                    > MAX_TEXT_BYTES
+            {
+                return Err(AppError::Validation(
+                    "cells takes at least one cell and at most 1 MiB".into(),
+                ));
+            }
+            let value = json!({ "cells": cells });
+            signature = format!(
+                "cells:{}",
+                rushdino_common::digest::sha256_hex(value.to_string())
+            );
+            body = Some(value);
+            &signature
+        }
+        Creation::Move(_) => "move",
+        Creation::Copy(_) => "copy",
+        Creation::Trash => "trash",
     };
+    let is_arrange = ARRANGES.contains(&template);
     // Changes the file as it is on the device, which must therefore exist.
-    let is_edit = matches!(change_of(template), Some("edit" | "retouch"));
+    let is_edit = matches!(change_of(template), Some("edit" | "retouch" | "cells"));
     let extension = match template {
         "doc" => Some(".md"),
         "file" => None,
@@ -737,6 +1005,7 @@ pub(crate) async fn enqueue_create(
         "slides" => Some(".slides"),
         "svg_frame" => Some(".svg"),
         "folder" => None,
+        _ if is_arrange => None,
         _ => return Err(AppError::Validation("invalid create template".into())),
     };
     if matches!(template, "file" | "folder")
@@ -747,15 +1016,7 @@ pub(crate) async fn enqueue_create(
         ));
     }
     let invalid = || AppError::Validation("invalid local create destination".into());
-    if path.len() > 4096
-        || super::files::clean_path(path)? != path
-        || super::hybrid::is_sensitive_path(path)
-        || path.split('/').any(|part| {
-            part.is_empty()
-                || part.starts_with('.')
-                || part.contains(['\\', ':'])
-                || part.chars().any(char::is_control)
-        })
+    if !is_plain_path(path)?
         || extension.is_some_and(|ext| !leaf_lower.ends_with(ext))
         || operation.trim().is_empty()
         || operation.len() > 200
@@ -766,12 +1027,18 @@ pub(crate) async fn enqueue_create(
     }
     let canvas_root = canvas_child_root(path);
     if canvas_root.is_some()
-        && !(matches!(template, "svg_frame" | "folder" | "file") || body.is_some())
+        && !(matches!(template, "svg_frame" | "folder" | "file") || body.is_some() || is_arrange)
     {
         return Err(AppError::Validation(
             "only svg_frame, folder, file, and text saves are allowed inside a canvas".into(),
         ));
     }
+    if let Some(into) = &into {
+        check_arrange(path, into, template == "move")?;
+    }
+    let request = into
+        .as_ref()
+        .map_or_else(String::new, |into| json!({ "into": into }).to_string());
     let is_write = body.is_some();
     let parent = path.rsplit_once('/').map_or("", |(p, _)| p);
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -811,7 +1078,7 @@ pub(crate) async fn enqueue_create(
     let parent_local_id: Option<String> = row.try_get("parent_local_id")?;
     // An existing request may be retried after the device has already created the file.
     let existing = sqlx::query(
-        "SELECT id, state, local_id, path, grant_hash, kind, actor, conversation, \
+        "SELECT id, state, local_id, path, grant_hash, kind, request, actor, conversation, \
                 COALESCE(lease_until <= datetime('now'), 0) AS lease_expired \
          FROM space_local_jobs WHERE space_id=? AND operation_id=?",
     )
@@ -827,6 +1094,7 @@ pub(crate) async fn enqueue_create(
             && row.try_get::<String, _>("path")? == path
             && row.try_get::<String, _>("grant_hash")? == grant_hash
             && row.try_get::<String, _>("kind")? == "create"
+            && row.try_get::<String, _>("request")? == request
             && row.try_get::<String, _>("actor")? == actor
             && row.try_get::<String, _>("conversation")? == conversation;
         if !matches {
@@ -843,7 +1111,9 @@ pub(crate) async fn enqueue_create(
         }
         None
     } else {
-        if canvas_root.is_none() {
+        if is_arrange {
+            check_arranged(&mut tx, space, path, into.as_deref()).await?;
+        } else if canvas_root.is_none() {
             if is_edit {
                 let known: i64 = sqlx::query_scalar(
                     "SELECT EXISTS(SELECT 1 FROM space_local_entries \
@@ -890,8 +1160,8 @@ pub(crate) async fn enqueue_create(
         let expires = if is_write { "+10 minutes" } else { "+1 day" };
         let inserted = sqlx::query(
             "INSERT INTO space_local_jobs \
-             (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,actor,conversation,parent_local_id,expires_at) \
-             SELECT ?,?,?,?,?,0,'',?,'create',?,?,?,datetime('now', ?) \
+             (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id,expires_at) \
+             SELECT ?,?,?,?,?,0,'',?,'create',?,?,?,?,datetime('now', ?) \
              WHERE EXISTS (SELECT 1 FROM space_local_grants WHERE space_id=? AND token_hash=?) \
              ON CONFLICT(space_id,operation_id) DO NOTHING",
         )
@@ -901,6 +1171,7 @@ pub(crate) async fn enqueue_create(
         .bind(template)
         .bind(path)
         .bind(&grant_hash)
+        .bind(&request)
         .bind(actor)
         .bind(conversation)
         .bind(&parent_local_id)
@@ -1284,14 +1555,15 @@ async fn status_inner(
         notify_change();
     }
     let row = sqlx::query(
-        "SELECT id,path,size,modified_at,state,result,kind FROM space_local_jobs WHERE space_id=? AND operation_id=?",
+        "SELECT id,local_id,path,size,modified_at,state,result,kind,request FROM space_local_jobs WHERE space_id=? AND operation_id=?",
     )
     .bind(space)
     .bind(operation)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound("local job".into()))?;
-    let kind: String = row.try_get("kind")?;
+    let id: String = row.try_get("id")?;
+    let mut kind: String = row.try_get("kind")?;
     let mut result = row.try_get::<Option<String>, _>("result")?;
     let mut payload = None;
     let mut reason = None;
@@ -1314,8 +1586,15 @@ async fn status_inner(
         reason = Some(because.to_owned());
         result = Some("failed".into());
     }
+    if kind == "create" {
+        payload = read_payload(&notes_key(&id));
+        let done: String = row.try_get("local_id")?;
+        if ARRANGES.contains(&done.as_str()) {
+            kind = done;
+        }
+    }
     let mut job = json!({
-        "id": row.try_get::<String, _>("id")?,
+        "id": id,
         "path": row.try_get::<String, _>("path")?,
         "size": row.try_get::<i64, _>("size")?,
         "modifiedAt": row.try_get::<String, _>("modified_at")?,
@@ -1325,6 +1604,9 @@ async fn status_inner(
     });
     if let Some(reason) = reason {
         job["reason"] = json!(reason);
+    }
+    if let Some(into) = into_of(&row.try_get::<String, _>("request")?) {
+        job["to"] = json!(into);
     }
     // A picture or sound is taken by `brought_file`: it has no place in the model's text.
     for (part, value) in payload.iter().filter_map(Value::as_object).flatten() {
@@ -1556,7 +1838,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let pending_writes: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM space_local_jobs \
                  WHERE space_id=? AND grant_hash=? AND kind='create' \
-                   AND (local_id LIKE 'write:%' OR local_id LIKE 'edit:%' OR local_id LIKE 'retouch:%') \
+                   AND (local_id LIKE 'write:%' OR local_id LIKE 'edit:%' OR local_id LIKE 'retouch:%' OR local_id LIKE 'cells:%') \
                    AND (state='waiting_for_device' OR (state='running' AND lease_until <= datetime('now'))) \
                    AND expires_at > datetime('now')",
             )
@@ -1585,7 +1867,8 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                  WHERE id=(SELECT j.id FROM space_local_jobs j \
                      WHERE j.space_id=? AND j.grant_hash=? AND {VALID_ENTRY_J} \
                        AND j.attempts < ? \
-                       AND (j.kind='check' OR (j.kind='create' AND ? AND ? AND (? OR j.local_id NOT LIKE 'retouch:%')) OR (j.kind IN ('read','render') AND ?) OR (j.kind='look' AND ? AND ?) \
+                       AND (j.kind='check' OR (j.kind='create' AND ? AND ? AND (? OR j.local_id NOT LIKE 'retouch:%') \
+                                AND (? OR (j.local_id NOT IN ('move','copy','trash') AND j.local_id NOT LIKE 'cells:%'))) OR (j.kind IN ('read','render') AND ?) OR (j.kind='look' AND ? AND ?) \
                             OR (j.kind IN ('frames','sound','extract') AND ? AND ?)) \
                        AND j.expires_at > datetime('now') \
                        AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=j.space_id AND g.token_hash=j.grant_hash) \
@@ -1602,6 +1885,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .bind(req.supports_create)
                 .bind(req.bot_access)
                 .bind(req.supports_video)
+                .bind(req.supports_files)
                 .bind(req.bot_access)
                 .bind(req.supports_look)
                 .bind(req.bot_access)
@@ -1702,7 +1986,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .ok_or_else(|| AppError::Validation("result required".into()))?;
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
             let row = sqlx::query(
-                "SELECT kind,path,local_id FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=?",
+                "SELECT kind,path,local_id,request FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=?",
             )
             .bind(&id)
             .bind(space)
@@ -1713,6 +1997,8 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let kind: String = row.try_get("kind")?;
             let path: String = row.try_get("path")?;
             let local_id: String = row.try_get("local_id")?;
+            let into = into_of(&row.try_get::<String, _>("request")?);
+            let made = into.as_deref().unwrap_or(&path);
             let valid = (kind != "create"
                 && matches!(raw_result.as_str(), "changed" | "unavailable"))
                 || match kind.as_str() {
@@ -1752,7 +2038,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                         raw_result == "failed" || raw_result == rushdino_video::sound_path(&path)
                     }
                     "render" => raw_result == "failed" || raw_result == format!("Render-{id}.mp4"),
-                    "create" => raw_result == "failed" || raw_result == path,
+                    "create" => raw_result == "failed" || raw_result == made,
                     _ => false,
                 };
             if !valid {
@@ -1816,6 +2102,11 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 "sound" if raw_result == "heard" => req.sound.map(|part| json!(part)),
                 _ => None,
             };
+            if kind == "create" && raw_result == made && !req.notes.is_empty() {
+                let notes = req.notes.iter().take(MAX_PROBLEMS);
+                let notes: Vec<String> = notes.map(|n| one_line(n, MAX_PROBLEM_CHARS)).collect();
+                remember_read(&notes_key(&id), json!({ "notes": notes }));
+            }
             let stored_read_key;
             let result = if let Some(brought) = brought {
                 let key = format!(
@@ -1924,6 +2215,10 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
 }
 
 #[cfg(test)]
+#[path = "local_jobs_file_tests.rs"]
+mod file_tests;
+
+#[cfg(test)]
 #[path = "local_jobs_page_tests.rs"]
 mod page_tests;
 
@@ -1954,6 +2249,8 @@ mod tests {
             supports_create: false,
             supports_look: false,
             supports_video: false,
+            supports_files: false,
+            notes: Vec::new(),
         }
     }
 

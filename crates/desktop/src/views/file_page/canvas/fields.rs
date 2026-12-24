@@ -470,8 +470,8 @@ impl FilePage {
                         .icon(IconName::Image)
                         .label("Export as PNG")
                         .disabled(self.export.is_running())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.export(Format::Picture, window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export(Format::Picture, cx);
                         })),
                 ),
             );

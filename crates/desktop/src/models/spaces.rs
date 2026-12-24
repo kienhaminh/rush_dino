@@ -2,6 +2,7 @@
 //! kinds. Its screen lists the folder tree and who is present;
 //! each file opens as a page with a team chat.
 
+use rushdino_documents::DocumentKind;
 use serde::{Deserialize, Serialize};
 
 /// My Space uses a stable ID. Only the desktop knows its absolute path.
@@ -480,10 +481,17 @@ pub fn is_page(path: &str) -> bool {
     })
 }
 
-/// Whether what the file held after each save is kept: pages, tables, and the frames of a canvas.
+/// Whether the file at `path` is a Word, Excel or PowerPoint file that can be changed here.
+pub fn is_office(path: &str) -> bool {
+    DocumentKind::from_name(path).is_some_and(|kind| kind != DocumentKind::Pdf)
+}
+
+/// Whether what the file held after each save is kept: pages, tables, Office files, and the frames
+/// of a canvas.
 pub fn has_versions(path: &str) -> bool {
     let frame = path.to_ascii_lowercase();
     is_page(path)
+        || is_office(path)
         || FileKind::from_name(path) == FileKind::Table
         || (frame.ends_with(".svg") && frame.contains(".canvas/"))
 }

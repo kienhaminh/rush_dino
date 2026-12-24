@@ -49,13 +49,31 @@ impl Fit {
             top: (deck.height - slide.height * scale) / 2.0 * unit,
         }
     }
-
-    /// The room beside it and above it, in thousandths of a percent of the deck's slide.
-    fn room(&self, deck: FrameSize, unit: f64) -> (i64, i64) {
-        let part = |room: f64, side: f64| (room / (side * unit) * 100_000.0).round() as i64;
-        (part(self.left, deck.width), part(self.top, deck.height))
-    }
 }
+
+/// The picture behind the words `id`, where the slide lies. It is a picture and not the background
+/// of the slide, for which Quick Look now and then shows that of a slide before. It stays where it
+/// is, and is said to be there for its look alone.
+fn write_picture(id: usize, fit: Fit, size: FrameSize) -> String {
+    let units = |pixels: f64| (pixels * fit.unit).round() as i64;
+    format!(
+        "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"Background\"><a:extLst><a:ext \
+         uri=\"{{C183D7F6-B498-43B3-948B-1728B52AA6E4}}\"><adec:decorative \
+         xmlns:adec=\"http://schemas.microsoft.com/office/drawing/2017/decorative\" val=\"1\"/>\
+         </a:ext></a:extLst></p:cNvPr><p:cNvPicPr><a:picLocks noRot=\"1\" noChangeAspect=\"1\" \
+         noMove=\"1\" noResize=\"1\" noCrop=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill>\
+         <a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>\
+         <a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom \
+         prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
+        fit.left.round() as i64,
+        fit.top.round() as i64,
+        units(size.width),
+        units(size.height),
+    )
+}
+
+/// How much wider the box of a line is than the line, which must not wrap.
+const SPARE: f64 = 0.25;
 
 /// A text on a slide, in the pixels of the slide.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -308,8 +326,7 @@ fn write_slide(
         Relation::new("rId2", "image", format!("../media/slide{number}.{kind}")),
     ];
     let fit = Fit::new(slide.size, size, unit);
-    let (beside, above) = fit.room(size, unit);
-    let mut shapes = String::new();
+    let mut shapes = write_picture(slide.words.len() + 2, fit, slide.size);
     for (at, words) in slide.words.iter().enumerate() {
         let behind = words.behind(&behind, slide.size);
         words.write(at + 2, fit, slide.size, behind, &mut relations, &mut shapes);
@@ -320,10 +337,7 @@ fn write_slide(
         &root(
             "sld",
             &format!(
-                "<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed=\"rId2\"/><a:stretch>\
-                 <a:fillRect l=\"{beside}\" t=\"{above}\" r=\"{beside}\" b=\"{above}\"/>\
-                 </a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>{}</p:cSld><p:clrMapOvr>\
-                 <a:masterClrMapping/></p:clrMapOvr>",
+                "<p:cSld>{}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>",
                 tree(&shapes)
             ),
         ),
@@ -420,19 +434,29 @@ impl Words {
             ),
             false => ("<p:cNvSpPr txBox=\"1\"/>", "<p:nvPr/>"),
         };
+        // Without the font of the slide a line gets longer. PowerPoint lets it, others need room.
+        // Its box keeps its size, or LibreOffice draws it in around its middle.
+        let (spare, wrap, fit_box) = match self.wraps {
+            true => (0.0, "square", "spAutoFit"),
+            false => (self.w * SPARE, "none", "noAutofit"),
+        };
+        let x = match self.align.as_str() {
+            "center" => self.x - spare / 2.0,
+            "right" => self.x - spare,
+            _ => self.x,
+        };
         let _ = write!(
             out,
             "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/>{shape}{place}</p:nvSpPr><p:spPr>\
              <a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom \
              prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr \
-             wrap=\"{}\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:spAutoFit/>\
+             wrap=\"{wrap}\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:{fit_box}/>\
              </a:bodyPr><a:lstStyle/>",
             escaped(&name),
-            (self.x * unit + fit.left).round() as i64,
+            (x * unit + fit.left).round() as i64,
             (self.y * unit + fit.top).round() as i64,
-            units(self.w.clamp(1.0, size.width * 2.0)),
+            units((self.w + spare).clamp(1.0, size.width * 2.0)),
             units(self.h.clamp(1.0, size.height * 2.0)),
-            if self.wraps { "square" } else { "none" },
         );
         let align = match self.align.as_str() {
             "center" => "ctr",
@@ -637,13 +661,17 @@ mod tests {
         has(
             &part_of(&file, "ppt/slides/slide1.xml"),
             &[
+                // Quick Look mixes up the backgrounds of slides, not their pictures.
+                "<p:grpSpPr/><p:pic><p:nvPicPr><p:cNvPr id=\"4\" name=\"Background\">",
                 "<a:blip r:embed=\"rId2\"/>",
+                "<a:off x=\"0\" y=\"0\"/><a:ext cx=\"12192000\" cy=\"6858000\"/>",
                 "<p:ph type=\"title\"/>",
-                "<a:off x=\"1219200\" y=\"609600\"/><a:ext cx=\"6096000\" cy=\"762000\"/>",
+                "<a:off x=\"457200\" y=\"609600\"/><a:ext cx=\"7620000\" cy=\"762000\"/>",
                 "algn=\"ctr\"",
                 "sz=\"3600\" b=\"1\" i=\"0\" spc=\"-100\"",
                 "<a:t>Kế hoạch &amp; việc</a:t>",
-                "wrap=\"square\"",
+                "wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:noAutofit/>",
+                "wrap=\"square\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:spAutoFit/>",
                 "<a:buChar char=\"•\"/>",
                 "<a:buAutoNum type=\"arabicPeriod\" startAt=\"4\"/>",
                 "<a:spcPts val=\"600\"/>",
@@ -689,8 +717,8 @@ mod tests {
         has(
             &xml,
             &[
-                "<a:fillRect l=\"21875\" t=\"0\" r=\"21875\" b=\"0\"/>",
-                "<a:off x=\"2667000\" y=\"1270000\"/><a:ext cx=\"2540000\" cy=\"635000\"/>",
+                "<a:off x=\"2667000\" y=\"0\"/><a:ext cx=\"6858000\" cy=\"6858000\"/>",
+                "<a:off x=\"2667000\" y=\"1270000\"/><a:ext cx=\"3175000\" cy=\"635000\"/>",
                 "sz=\"4000\"",
             ],
         );

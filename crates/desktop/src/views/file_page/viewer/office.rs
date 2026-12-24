@@ -169,12 +169,15 @@ impl FilePage {
             .into_any_element()
     }
 
-    /// What the pages show other than the file has it.
+    /// That it is an earlier version, or what the pages show other than the file has it.
     pub(in super::super) fn office_notice(
         &self,
         rush: RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if let Some(notice) = self.office_version_notice(&rush, cx) {
+            return Some(notice);
+        }
         let Shown::Office(view) = &self.viewer.shown else {
             return None;
         };

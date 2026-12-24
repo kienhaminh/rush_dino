@@ -16,7 +16,7 @@ Click a file to open it in the same window. The file takes the whole window: the
 - **Documents, tables, canvases, slides, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Web pages** (`.html`) open running. See [Pages](#pages).
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
-- **Word, Excel and PowerPoint files** open for reading in the macOS app, as do `.rtf` and `.odt`. Page through the slides, switch between a workbook's sheets, and zoom, from the tools at the bottom. A file saved again in its own app shows its new content where you were. To change it, choose **Open in default app** from the menu in the page header. A line under the header says what can't be shown, such as a workbook's charts. On Windows and Linux a click shows the file in its folder.
+- **Word, Excel and PowerPoint files** open for reading in the macOS app, as do `.rtf` and `.odt`. Page through the slides, switch between a workbook's sheets, and zoom, from the tools at the bottom. A file saved again in its own app shows its new content where you were. To change it, ask a bot, or choose **Open in default app** from the menu in the page header. A line under the header says what can't be shown, such as a workbook's charts. On Windows and Linux a click shows the file in its folder.
 
 If you leave a page with edits that aren't saved yet, RushDino asks what to do with them first.
 
@@ -156,6 +156,35 @@ Slim face, chin length, mouth size and smile also go below 0, for the opposite e
 While you drag a slider, the frame on screen shows the result. When you let go, RushDino renders the preview again. **Apply to all clips** copies the clip's retouch to every other clip, and **Reset** plays it as filmed. Exports have the same retouch as the preview.
 
 Every face in a clip gets the same settings. If RushDino finds no face in a clip, it says so and leaves the clip unchanged. Faces are found on your Mac and the video is never uploaded for it. Retouch needs the macOS app: other systems open the project but can't render a retouched clip.
+
+## Ask a bot about a PDF or an Office file
+
+Drop a contract, a report or a price list into My Space and ask about it: "What does `contract.pdf` say about late payment?", "Compare the totals in `budget.xlsx` with last year's". Bots read these files while the RushDino app is open on the linked computer:
+
+- **PDFs** page by page, with columns and tables in the order you read them. A bot can also look at a page, so scans, charts and signed forms work with a model that can see pictures.
+- **Word** documents with their headings, lists, tables, footnotes and comments. Tracked changes read as if you had accepted them.
+- **Excel** workbooks sheet by sheet, hidden ones too, with the results and the formulas behind them.
+- **PowerPoint** decks slide by slide, with the speaker notes and the numbers behind charts.
+
+Long files are read in parts, and you can point to a page: "Start at page 40 of `manual.pdf`". Files with a password can't be read. Older files (`.doc`, `.xls`, `.ppt`) and `.rtf` and `.odt` are read in the macOS app.
+
+The text and pages a bot reads go to the provider of the model it runs on, like everything else in a chat.
+
+## Have a bot work on your files
+
+Ask in any chat while the RushDino app is open on the linked computer:
+
+- **Change an Office file**: "Put the new price in `offer.docx`", "Add June to `budget.xlsx`", "Fix the typos in `pitch.pptx`". Fonts, colors and layout stay as they are, and formulas are worked out again with the new numbers.
+- **Make one**: "Write the contract as a Word file", "Give me the price list as Excel". Any document, table, page, canvas or deck in My Space can also become one of the types under [Export a file](#export-a-file), beside the original.
+- **Tidy up**: "Move last year's reports into `2025`", "Name the photos after the day they were taken". Bots rename, move, copy and delete files and folders. They never write over another file by moving or copying one.
+
+**You can go back.** RushDino keeps what an Office file held before each change, for as long as the versions fit in 256 MB, and always the last one. Open the file, click the history button and pick a version to look at it or restore it. A file that is deleted, by you or by a bot, goes to the hidden folder `.rushdino-local-trash` in My Space.
+
+What bots can't do yet:
+
+- Change a PDF, or a file with a password or a signature. Older files (`.doc`, `.xls`, `.ppt`) can be read, not changed.
+- Add slides to a PowerPoint file or take them out, or change its pictures and charts. Ask for a deck in My Space when you want new slides.
+- Update links in other files to a file that moved.
 
 ## Ask a bot to watch a video
 

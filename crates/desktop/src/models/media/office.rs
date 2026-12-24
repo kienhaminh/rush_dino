@@ -9,10 +9,11 @@ use std::{
 };
 
 use roxmltree::{Document, Node};
+use rushdino_documents::word::{line_of, lists};
 use serde::Serialize;
 use zip::ZipArchive;
 
-mod lists;
+mod words;
 
 /// Where a zip's closing record is looked for: it is 22 bytes, then a comment of up to 64 KiB.
 const ZIP_END: u64 = 22 + 65_535;
@@ -110,6 +111,21 @@ impl Office {
             "<meta name=\"rushdino\" content=\"{note}\">\
              <style>html{{visibility:hidden;background:{ground}}}</style>{text}"
         )
+    }
+}
+
+impl Office {
+    /// What the pages say, for a bot that reads the file.
+    pub fn text(&self) -> String {
+        let count = self.parts.len();
+        let parts = self.parts.iter().enumerate().map(|(at, part)| {
+            let words = words::of(&part.text);
+            match part.name.as_str() {
+                "" => words,
+                name => format!("--- Sheet \"{name}\" ({} of {count}) ---\n{words}", at + 1),
+            }
+        });
+        parts.collect::<Vec<_>>().join("\n\n")
     }
 }
 
@@ -402,25 +418,10 @@ fn letter_note(archive: &mut ZipArchive<File>) -> Note {
     note.tables = tables(&document, &styles);
     let numbering = part_of(archive, "word/numbering.xml").unwrap_or_default();
     if let Ok(numbering) = Document::parse(&numbering) {
-        note.items = lists::items(&document, &styles, &numbering);
+        let items = lists::items(&document, &styles, &numbering).into_iter();
+        note.items = items.map(|(_, item)| item).collect();
     }
     note
-}
-
-/// The style of this id, then those it is based on: it takes from them what it does not say.
-fn line_of<'a, 'i>(
-    styles: &'a Document<'i>,
-    id: Option<&str>,
-) -> impl Iterator<Item = Node<'a, 'i>> {
-    let named = |id: &str| {
-        styles.root_element().children().find(|style| {
-            style.tag_name().name() == "style" && value(*style, "styleId") == Some(id)
-        })
-    };
-    std::iter::successors(id.and_then(named), move |style| {
-        named(value(child(*style, "basedOn")?, "val")?)
-    })
-    .take(16)
 }
 
 /// The room under a paragraph as a style says it, in points; Word counts in twentieths.

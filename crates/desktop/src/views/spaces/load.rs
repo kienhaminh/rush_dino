@@ -179,6 +179,13 @@ impl AppState {
                     self.load_space_tree(&space_id, cx);
                 }
             }
+            SpaceEvent::EntryMoved { space_id, from, to } => {
+                let space_id = crate::models::spaces::canonical_space_id(&space_id);
+                match to {
+                    Some(to) => self.open_file_moved(space_id, &from, &to, cx),
+                    None => self.open_file_deleted(space_id, &from, cx),
+                }
+            }
             SpaceEvent::FileMutated { space_id, path } => {
                 let canonical = crate::models::spaces::canonical_space_id(&space_id);
                 let target_path = crate::models::spaces::board_root(&path).unwrap_or(path.as_str());
@@ -512,24 +519,44 @@ impl AppState {
             id,
             cx,
             async move { api.rename_local_entry(&target, &path, &to).await },
-            move |state, _, cx| {
-                let old_path = state
-                    .file_page
-                    .as_ref()
-                    .filter(|p| p.space_id == space_id && path_matches(&p.path, &from))
-                    .map(|p| p.path.clone());
-                if let (Some(old_path), Some(page)) = (old_path, state.open_file_page.clone())
-                    && let Some(new_path) = renamed_path(&old_path, &from, &dest)
-                {
-                    if let Some(place) = state.file_page.as_mut() {
-                        place.path = new_path.clone();
-                    }
-                    cx.defer(move |cx| {
-                        crate::views::file_page::rename_open_page(page, new_path, cx);
-                    });
-                }
-            },
+            move |state, _, cx| state.open_file_moved(&space_id, &from, &dest, cx),
         );
+    }
+
+    /// The open file goes on at its new place, when it is what moved or lies in it.
+    fn open_file_moved(&mut self, space_id: &str, from: &str, to: &str, cx: &mut Context<Self>) {
+        let Some(place) = self.file_page.as_mut() else {
+            return;
+        };
+        if place.space_id != space_id || !path_matches(&place.path, from) {
+            return;
+        }
+        if let (Some(new_path), Some(page)) = (
+            renamed_path(&place.path, from, to),
+            self.open_file_page.clone(),
+        ) {
+            place.path = new_path.clone();
+            cx.defer(move |cx| {
+                crate::views::file_page::rename_open_page(page, new_path, cx);
+            });
+        }
+    }
+
+    /// The open file says that it is gone, when it is what was deleted or lay in it.
+    fn open_file_deleted(&mut self, space_id: &str, deleted: &str, cx: &mut Context<Self>) {
+        let matches = self
+            .file_page
+            .as_ref()
+            .is_some_and(|p| p.space_id == space_id && path_matches(&p.path, deleted));
+        if matches && let Some(page) = self.open_file_page.clone() {
+            cx.defer(move |cx| {
+                crate::views::file_page::detach_or_close_open_page(
+                    page,
+                    "This file was moved to trash. Save a copy or go back.",
+                    cx,
+                );
+            });
+        }
     }
 
     pub fn space_delete_entry(&mut self, space_id: &str, path: String, cx: &mut Context<Self>) {
@@ -543,21 +570,7 @@ impl AppState {
             space_id,
             cx,
             async move { api.space_delete_entry(&id, &path).await },
-            move |state, _, cx| {
-                let matches = state
-                    .file_page
-                    .as_ref()
-                    .is_some_and(|p| p.space_id == owner && path_matches(&p.path, &deleted));
-                if matches && let Some(page) = state.open_file_page.clone() {
-                    cx.defer(move |cx| {
-                        crate::views::file_page::detach_or_close_open_page(
-                            page,
-                            "This file was moved to trash. Save a copy or go back.",
-                            cx,
-                        );
-                    });
-                }
-            },
+            move |state, _, cx| state.open_file_deleted(&owner, &deleted, cx),
         );
     }
 }

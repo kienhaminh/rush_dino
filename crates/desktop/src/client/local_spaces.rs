@@ -43,6 +43,23 @@ pub(super) fn is_canvas_child(path: &str) -> bool {
     board_root(path).is_some_and(|root| root != path)
 }
 
+/// Renames or moves an entry with what is kept about it.
+pub(super) fn rename_entry(root: &Path, from: &str, to: &str) -> Result<TreeEntry, String> {
+    let entry = local_disk::rename(root, from, to)?;
+    local_versions::renamed(root, from, to);
+    page_data::renamed(root, from, to);
+    local_disk::renamed(root, from, to);
+    Ok(entry)
+}
+
+/// Moves an entry to the Trash of My Space.
+pub(super) fn trash_entry(root: &Path, path: &str) -> Result<(), String> {
+    local_disk::trash(root, path)?;
+    local_versions::deleted(root, path);
+    page_data::deleted(root, path);
+    Ok(())
+}
+
 fn sync_status_for_error(err: &ApiError) -> SyncStatus {
     if err.status_code == Some(409)
         || err.message.contains("Reconnect")
@@ -90,10 +107,10 @@ pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub(super) fn save_text(path: &Path, text: &str) -> Result<(), ApiError> {
+pub(super) fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
     use std::io::Write as _;
     let mut tmp = temporary_in(path)?;
-    tmp.write_all(text.as_bytes()).map_err(error)?;
+    tmp.write_all(bytes).map_err(error)?;
     tmp.as_file().sync_all().map_err(error)?;
     tmp.persist(path).map_err(error)?;
     Ok(())
@@ -1001,7 +1018,7 @@ impl ApiClient {
         id: &str,
         root: &Path,
         path: &str,
-        content: &str,
+        content: impl AsRef<[u8]>,
         revision: Option<&str>,
     ) -> Result<Value, String> {
         let b = self.binding(id).map_err(|e| e.message)?;
@@ -1032,7 +1049,7 @@ impl ApiClient {
         let space = id.to_owned();
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+            local_versions::keeping(root, &path, content.as_bytes(), SavedBy::You, || {
                 api.save_with_aliases(&space, root, &path, &content, revision.as_deref())
             })
         })
@@ -1048,7 +1065,7 @@ impl ApiClient {
         let space = id.to_owned();
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+            local_versions::keeping(root, &path, content.as_bytes(), SavedBy::You, || {
                 let b = api.binding(&space).map_err(|e| e.message)?;
                 if root != b.root {
                     return Err("The linked folder changed".into());
@@ -1076,13 +1093,8 @@ impl ApiClient {
         to: &str,
     ) -> Result<TreeEntry, ApiError> {
         let (path, to) = (path.to_owned(), to.to_owned());
-        self.disk(id, true, move |root| {
-            let entry = local_disk::rename(root, &path, &to)?;
-            local_versions::renamed(root, &path, &entry.path);
-            page_data::renamed(root, &path, &entry.path);
-            Ok(entry)
-        })
-        .await
+        self.disk(id, true, move |root| rename_entry(root, &path, &to))
+            .await
     }
     pub async fn import_local_space(
         &self,

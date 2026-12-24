@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 use super::super::{FileKind, FilePage};
-use super::{Format, without};
+use super::Format;
 use crate::client::ApiClient;
 use crate::state::AppState;
 
@@ -87,8 +87,7 @@ impl Opened {
         format: Format,
         name: Option<&str>,
     ) -> Option<Vec<u8>> {
-        self.page
-            .update_in(cx, |page, window, cx| page.export(format, window, cx));
+        self.page.update(cx, |page, cx| page.export(format, cx));
         self.page
             .read_with(cx, |page, _| assert!(page.export.is_running()));
         let file = name.map(|name| self.out.path().join(name));
@@ -213,14 +212,4 @@ fn an_export_that_does_not_happen_leaves_the_menu_as_it_was(cx: &mut TestAppCont
 fn plain_text_has_no_other_type(cx: &mut TestAppContext) {
     let (opened, cx) = Opened::open(cx, "export-text", &[("a.txt", "a")]);
     assert!(opened.formats(cx).is_empty());
-}
-
-#[test]
-fn many_missing_files_are_counted() {
-    let names = |count: usize| (1..=count).map(|n| format!("{n}.png")).collect::<Vec<_>>();
-    assert_eq!(without(&[]), None);
-    assert_eq!(
-        without(&names(5)).unwrap(),
-        "Exported without 1.png, 2.png, 3.png and 2 more, which could not be read."
-    );
 }

@@ -3,6 +3,7 @@ space	List the files in my named design project and open the selected canvas fra
 space	Save this draft as a text document in the named project.
 space	List the files in my design project and open the selected frame.
 space	Save the draft as a document in my project.
+space	Read the PDF contract in my project folder and tell me when it ends.
 request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
 request_user_input	Pause and let me pick which of the two branches to merge before going on.
 request_user_input	Ask me to choose one of three deployment regions and continue after my answer.

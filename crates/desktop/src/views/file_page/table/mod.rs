@@ -24,7 +24,7 @@ use gpui_component::input::TextareaState;
 use super::FilePage;
 use crate::models::cursors::{Change, ChangeVerb};
 use crate::models::sheet::{
-    Area, Block, Place, Results, Sheet, Summary, Value, formula, number::Habits,
+    Area, Block, Place, READ_AT_MOST, Results, Sheet, Summary, Value, formula, number::Habits,
 };
 use crate::theme::DOCK_CLEARANCE;
 use crate::views::composer::Picked;
@@ -36,9 +36,8 @@ const UNDO: usize = 200;
 /// they are worked out behind it.
 const READ_AT_ONCE: usize = 300_000;
 const SLOW: Duration = Duration::from_millis(30);
-/// How many they may read before the file is on screen, and before they are given up.
+/// How many they may read before the file is on screen.
 const READ_AHEAD: usize = 10_000_000;
-pub(super) const READ_AT_MOST: usize = 1_000_000_000;
 /// The width of a column with nothing in it.
 const EMPTY_WIDTH: f32 = 96.0;
 const LEAST_WIDTH: f32 = 48.0;

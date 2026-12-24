@@ -1,26 +1,28 @@
-//! The marks and indents of a letter's lists. Quick Look reads a list's marks only at times, and
-//! sets every level at one indent.
+//! The marks and indents of a letter's lists, which Word counts and a file only describes.
 
 use std::collections::HashMap;
 
-use roxmltree::{Document, Node};
+use roxmltree::{Document, Node, NodeId};
 use serde::Serialize;
 
-use super::{child, line_of, value};
+use super::line_of;
+use crate::package::{child, value};
 
 /// Word has nine levels.
 const LEVELS: usize = 9;
 
 /// One paragraph of a list, in points.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub(super) struct Item {
-    mark: String,
-    left: f32,
+pub struct Item {
+    pub mark: String,
+    pub left: f32,
     /// How far the first line, which starts with the mark, is from the others.
-    first: f32,
+    pub first: f32,
     /// Whether the next paragraph follows without the room between paragraphs.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    close: bool,
+    pub close: bool,
+    #[serde(skip)]
+    pub level: usize,
 }
 
 /// One level of a list, as the file defines it.
@@ -39,11 +41,12 @@ struct Level {
 struct List {
     counted_by: String,
     levels: Vec<Level>,
-    restarts: bool,
+    /// The levels that start again where this list first comes up.
+    restarts: Vec<usize>,
 }
 
 /// Every paragraph of a list, in the document's order.
-pub(super) fn items(document: &Document, styles: &Document, numbering: &Document) -> Vec<Item> {
+pub fn items(document: &Document, styles: &Document, numbering: &Document) -> Vec<(NodeId, Item)> {
     let lists = lists(numbering);
     let mut counts: HashMap<&str, [Option<u32>; LEVELS]> = HashMap::new();
     let mut begun: Vec<&str> = Vec::new();
@@ -83,8 +86,8 @@ pub(super) fn items(document: &Document, styles: &Document, numbering: &Document
         let count = counts.entry(&list.counted_by).or_default();
         if !begun.contains(&id.as_str()) {
             begun.push(id);
-            if list.restarts {
-                *count = Default::default();
+            for level in &list.restarts {
+                count[*level] = None;
             }
         }
         count[level] = Some(count[level].map_or(look.start, |now| now + 1));
@@ -108,12 +111,14 @@ pub(super) fn items(document: &Document, styles: &Document, numbering: &Document
         let next_style = next
             .filter(|next| next.tag_name().name() == "p")
             .map(|next| child(next, "pPr").and_then(|look| value(child(look, "pStyle")?, "val")));
-        found.push(Item {
+        let item = Item {
             mark: mark(&list.levels, level, count),
             left: said.0.or(first_choice.0).or(then.0).unwrap_or(0.0),
             first: said.1.or(first_choice.1).or(then.1).unwrap_or(0.0),
             close: close && next_style == Some(style),
-        });
+            level,
+        };
+        found.push((paragraph.id(), item));
     }
     found
 }
@@ -174,7 +179,7 @@ fn lists(numbering: &Document) -> HashMap<String, List> {
             let id = value(list, "numId")?.to_owned();
             let counted_by = of(list, "abstractNumId")?;
             let mut levels = defined.get(&counted_by)?.clone();
-            let mut restarts = false;
+            let mut restarts = Vec::new();
             for other in list
                 .children()
                 .filter(|node| node.tag_name().name() == "lvlOverride")
@@ -186,7 +191,7 @@ fn lists(numbering: &Document) -> HashMap<String, List> {
                 let start = of(other, "startOverride").and_then(|start| start.parse().ok());
                 if let Some(start) = start {
                     levels[at].start = start;
-                    restarts = true;
+                    restarts.push(at);
                 }
             }
             let list = List {
@@ -276,7 +281,7 @@ fn roman(mut number: u32) -> String {
 }
 
 /// Word takes its bullets from the symbol fonts, whose letters mean nothing in another font.
-fn bullet(letter: char) -> char {
+pub(crate) fn bullet(letter: char) -> char {
     match letter {
         '\u{f0a7}' | '\u{f06e}' => '▪',
         '\u{f0d8}' => '➢',
@@ -315,7 +320,9 @@ mod tests {
              <w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>\
              <w:num w:numId=\"3\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\">\
              <w:startOverride w:val=\"5\"/></w:lvlOverride></w:num>\
-             <w:num w:numId=\"4\"><w:abstractNumId w:val=\"2\"/></w:num></w:numbering>",
+             <w:num w:numId=\"4\"><w:abstractNumId w:val=\"2\"/></w:num>\
+             <w:num w:numId=\"5\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"2\">\
+             <w:startOverride w:val=\"1\"/></w:lvlOverride></w:num></w:numbering>",
             list(
                 0,
                 &[
@@ -352,6 +359,9 @@ mod tests {
             &Document::parse(&styles).unwrap(),
             &Document::parse(&numbering).unwrap(),
         )
+        .into_iter()
+        .map(|(_, item)| item)
+        .collect()
     }
 
     fn at(list: usize, level: usize) -> String {
@@ -393,6 +403,16 @@ mod tests {
         // The paragraph after the fourth is of another style: the room between them stays.
         let close: Vec<_> = found.iter().map(|item| item.close).collect();
         assert_eq!(close[..5], [true, true, true, false, true]);
+    }
+
+    // Failure case: the item after a list inside another counts from one again.
+    #[test]
+    fn a_list_that_starts_again_deeper_leaves_the_one_around_it() {
+        let looks = [at(1, 0), at(1, 0), at(5, 2), at(5, 2), at(1, 0)];
+        let looks: Vec<_> = looks.iter().map(String::as_str).collect();
+        let found = found(&looks);
+        let marks: Vec<_> = found.iter().map(|item| item.mark.as_str()).collect();
+        assert_eq!(marks, ["1.", "2.", "i)", "ii)", "3."]);
     }
 
     // Failure case: the articles of a contract, numbered by their style, lose their numbers or

@@ -54,6 +54,25 @@ pub(super) fn part(
     })
 }
 
+/// The text with every line longer than `most` bytes going on in the next, at a space if there is
+/// one near.
+pub(super) fn wrapped(text: &str, most: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut rest = line;
+        while rest.trim_end_matches('\n').len() > most {
+            let end = rest.floor_char_boundary(most);
+            let space = rest[..end].rfind([' ', '\t']).filter(|at| at * 2 > most);
+            let (now, then) = rest.split_at(space.map_or(end, |at| at + 1));
+            out.push_str(now);
+            out.push('\n');
+            rest = then;
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,6 +94,15 @@ mod tests {
         assert_eq!(joined, text);
         let some = part("a\nb\nc", 1, Some(1), 1000).unwrap();
         assert_eq!((some.text.as_str(), some.from, some.to), ("b\n", 2, 2));
+    }
+
+    #[test]
+    fn a_long_line_goes_on_in_the_next_and_loses_nothing() {
+        let text = format!("short\n{}\n{}\nend", "chữ và ".repeat(300), "đ".repeat(500));
+        let wrapped = wrapped(&text, 100);
+        assert!(wrapped.lines().all(|line| line.len() <= 100));
+        assert_eq!(wrapped.replace('\n', ""), text.replace('\n', ""));
+        assert!(wrapped.lines().nth(1).unwrap().ends_with("và "));
     }
 
     #[test]

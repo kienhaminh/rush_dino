@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{local_disk, local_versions, page_data};
+use super::{local_disk, local_spaces, local_versions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -137,7 +137,7 @@ impl ApiClient {
     ) -> Result<(), ApiError> {
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_versions::keeping(root, &path, &content, SavedBy::You, || {
+            local_versions::keeping(root, &path, content.as_bytes(), SavedBy::You, || {
                 local_disk::create_bytes(root, &path, &content).map(drop)
             })
         })
@@ -147,9 +147,7 @@ impl ApiClient {
     pub async fn space_delete_entry(&self, id: &str, path: &str) -> Result<Value, ApiError> {
         let path = path.to_owned();
         self.disk(id, true, move |root| {
-            local_disk::trash(root, &path)?;
-            local_versions::deleted(root, &path);
-            page_data::deleted(root, &path);
+            local_spaces::trash_entry(root, &path)?;
             Ok(json!({"ok":true}))
         })
         .await

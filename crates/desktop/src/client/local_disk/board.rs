@@ -7,7 +7,7 @@ use super::{canvas, create_bytes, is_not_found_error, read, write};
 use crate::models::canvas::deck::{self, Deck, Slide};
 use crate::models::canvas::index::{self, CanvasIndex, Place};
 use crate::models::canvas::{CanvasDetail, FrameSize, MAX_FRAME_BYTES, parse_frame};
-use crate::models::spaces::{FileKind, file_name, parent_path};
+use crate::models::spaces::{FileKind, board_root, file_name, parent_path};
 
 /// How often a save starts over when someone else wrote the file meanwhile.
 const TRIES: usize = 4;
@@ -106,6 +106,38 @@ pub(in crate::client) fn change_slides(
 ) -> Result<(), String> {
     let path = format!("{deck}/{}", deck::FILE);
     change(root, &path, |source| deck::write(source, from, to))
+}
+
+/// A frame that gets another name in its canvas keeps its place, and a slide its turn.
+pub(in crate::client) fn renamed(root: &Path, from: &str, to: &str) {
+    let board = board_root(from).filter(|board| *board != from && board_root(to) == Some(board));
+    let Some(board) = board else { return };
+    let (old, new) = (index::key(board, from), index::key(board, to));
+    let saved = if FileKind::from_name(board) == FileKind::Slides {
+        let known = slides(root, board).slides;
+        let mut after = known.clone();
+        let Some(slide) = after.iter_mut().find(|slide| slide.file == old) else {
+            return;
+        };
+        slide.file = new.to_owned();
+        change_slides(root, board, &known, &after)
+    } else {
+        let mut changes = BTreeMap::new();
+        for (key, place) in canvas_index(root, board).places {
+            let rest = key.strip_prefix(old);
+            if let Some(rest) = rest.filter(|rest| rest.is_empty() || rest.starts_with('/')) {
+                changes.insert(format!("{new}{rest}"), Some(place));
+                changes.insert(key, None);
+            }
+        }
+        if changes.is_empty() {
+            return;
+        }
+        place_frames(root, board, &changes)
+    };
+    if let Err(error) = saved {
+        log::warn!("a frame loses its place under its new name: {error}");
+    }
 }
 
 /// Writes into the index of the canvas `path` is the index of, if it is one, where the frames it

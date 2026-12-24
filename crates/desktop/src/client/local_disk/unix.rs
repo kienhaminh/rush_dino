@@ -12,8 +12,8 @@ use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
 use sha2::{Digest, Sha256};
 
 use super::{
-    IO, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, most_bytes, parts, revision,
-    start_of, too_large, visible,
+    IO, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, most_bytes, most_saved, parts,
+    revision, start_of, too_large, visible,
 };
 
 fn name(s: &str) -> Result<CString, String> {
@@ -319,6 +319,15 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
     })
 }
 
+/// Opens the file at `path` for reading, as [`read_for_bot`] does.
+pub(in crate::client) fn file(root: &Path, path: &str) -> Result<File, String> {
+    let file = existing(root, path)?;
+    if !file.metadata().map_err(err)?.is_file() {
+        return Err("Not a regular file".into());
+    }
+    Ok(file)
+}
+
 /// Read bounded text for a bot without exposing private paths, links, or binary data.
 pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String, String> {
     let extension = Path::new(path)
@@ -364,7 +373,7 @@ pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String,
         .read_to_end(&mut bytes)
         .map_err(err)?;
     if bytes.len() as u64 > most_bytes(path) {
-        return Err(too_large(path));
+        return Err(too_large(most_bytes(path)));
     }
     if !same_revision(&before, &file.metadata().map_err(err)?)
         || !same_revision(&before, &existing(root, path)?.metadata().map_err(err)?)
@@ -502,11 +511,11 @@ pub(in crate::client) fn publish_render(
 pub(in crate::client) fn create_bytes(
     root: &Path,
     path: &str,
-    text: &str,
+    bytes: impl AsRef<[u8]>,
 ) -> Result<TreeEntry, String> {
     let (d, leaf) = parent(root, path)?;
     let mut f = open_at(&d, leaf, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
-    if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
+    if let Err(e) = f.write_all(bytes.as_ref()).and_then(|_| f.sync_all()) {
         let c = name(leaf)?;
         unsafe {
             libc::unlinkat(d.as_raw_fd(), c.as_ptr(), 0);
@@ -519,10 +528,11 @@ pub(in crate::client) fn create_bytes(
 pub(in crate::client) fn write(
     root: &Path,
     path: &str,
-    content: &str,
+    content: impl AsRef<[u8]>,
     modified_at: Option<&str>,
 ) -> Result<TreeEntry, String> {
-    if content.len() as u64 > most_bytes(path) {
+    let content = content.as_ref();
+    if content.len() as u64 > most_saved(path) {
         return Err("File is too large".into());
     }
     let _lock = IO.lock().map_err(err)?;
@@ -539,7 +549,7 @@ pub(in crate::client) fn write(
         if unsafe { libc::fchmod(f.as_raw_fd(), (before.mode() & 0o777) as libc::mode_t) } != 0 {
             return Err(err(std::io::Error::last_os_error()));
         }
-        f.write_all(content.as_bytes()).map_err(err)?;
+        f.write_all(content).map_err(err)?;
         f.sync_all().map_err(err)?;
         // A save in the same clock tick as the change it replaces would keep that revision,
         // so a later save from the old revision would pass the check; move it one tick on.
@@ -574,9 +584,10 @@ pub(in crate::client) fn write(
 pub(in crate::client) fn write_force(
     root: &Path,
     path: &str,
-    content: &str,
+    content: impl AsRef<[u8]>,
 ) -> Result<TreeEntry, String> {
-    if content.len() as u64 > most_bytes(path) {
+    let content = content.as_ref();
+    if content.len() as u64 > most_saved(path) {
         return Err("File is too large".into());
     }
     let _lock = IO.lock().map_err(err)?;
@@ -613,7 +624,7 @@ pub(in crate::client) fn write_force(
         if unsafe { libc::fchmod(f.as_raw_fd(), (before.mode() & 0o777) as libc::mode_t) } != 0 {
             return Err(err(std::io::Error::last_os_error()));
         }
-        f.write_all(content.as_bytes()).map_err(err)?;
+        f.write_all(content).map_err(err)?;
         f.sync_all().map_err(err)?;
         if revision(&f.metadata().map_err(err)?) == expected {
             past(&f, &before, &expected)?;
@@ -815,6 +826,29 @@ fn copy_into(source: &File, target: &File, leaf: &str, depth: usize) -> Result<(
     Ok(())
 }
 
+/// Publishes a complete copy in one rename. Never exposes a short one in the tree.
+fn copy_whole(source: &File, target: &File, leaf: &str) -> Result<(), String> {
+    let stage = format!(".rushdino-import-{}", uuid::Uuid::new_v4());
+    let staged = copy_into(source, target, &stage, 0)
+        .and_then(|()| rename_exclusive(target, &stage, target, leaf));
+    // An interrupted directory copy stays hidden for manual recovery.
+    if staged.is_err() && source.metadata().map_err(err)?.is_file() {
+        let name = name(&stage)?;
+        unsafe {
+            libc::unlinkat(target.as_raw_fd(), name.as_ptr(), 0);
+        }
+    }
+    staged
+}
+
+/// Puts another file or folder like the one at `path` at `to`, where nothing is yet. What is
+/// private in a folder is not copied.
+pub(in crate::client) fn copy(root: &Path, path: &str, to: &str) -> Result<(), String> {
+    let source = existing(root, path)?;
+    let (target, leaf) = parent(root, to)?;
+    copy_whole(&source, &target, leaf)
+}
+
 /// Copy explicit local sources into a folder, choosing a new name for collisions.
 pub(in crate::client) fn import(
     root: &Path,
@@ -876,20 +910,7 @@ pub(in crate::client) fn import(
                 format!("{stem} {suffix}.{ext}")
             };
         }
-        // Publish a complete item in one rename. Never expose a short copy in the tree.
-        let stage = format!(".rushdino-import-{}", uuid::Uuid::new_v4());
-        let staged = copy_into(&f, &target, &stage, 0)
-            .and_then(|()| rename_exclusive(&target, &stage, &target, &chosen));
-        if let Err(error) = staged {
-            // An interrupted directory copy stays hidden for manual recovery.
-            if meta.is_file() {
-                let name = name(&stage)?;
-                unsafe {
-                    libc::unlinkat(target.as_raw_fd(), name.as_ptr(), 0);
-                }
-            }
-            return Err(error);
-        }
+        copy_whole(&f, &target, &chosen)?;
         imported.push(if folder.is_empty() {
             chosen
         } else {

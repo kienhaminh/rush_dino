@@ -1,7 +1,8 @@
 //! What changed between two reads of a text, for the cursor of the bot that changed it.
 
-use super::{blocks, markdown, outline};
+use super::{blocks, outline};
 use crate::models::cursors::{Change, ChangeVerb};
+use crate::models::markdown;
 
 /// A block of a doc, as the page marks it.
 pub(super) fn block(ix: usize) -> String {

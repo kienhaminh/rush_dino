@@ -1,6 +1,6 @@
 //! Viewers for the files RushDino shows but doesn't edit: pictures, sounds, video files and
 //! PDFs, each filling the page as a stage with one floating row of tools over it, and Office
-//! files, whose pages run in a web view.
+//! files, whose pages run in a web view and whose earlier versions can be looked at.
 
 mod footage;
 mod framing;
@@ -8,6 +8,7 @@ mod office;
 mod pages;
 mod picture;
 mod sound;
+mod versions;
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::SystemTime};
 
@@ -60,6 +61,7 @@ pub(super) struct ViewerState {
     version: Option<Version>,
     reading: bool,
     error: Option<String>,
+    versions: versions::Versions,
     /// Where the stage was last drawn, to tell what is under the pointer.
     stage: Rc<Cell<Bounds<Pixels>>>,
     /// Pictures no longer shown, still held by the graphics memory.
@@ -70,6 +72,11 @@ pub(super) struct ViewerState {
 }
 
 impl ViewerState {
+    /// The file has another path: what was read under the old one is asked for again.
+    pub(super) fn reset_for_retarget(&mut self) {
+        self.versions = Default::default();
+    }
+
     /// Stops what plays; the place in the file stays.
     pub(super) fn pause(&mut self) {
         match &mut self.shown {
@@ -186,6 +193,9 @@ impl FilePage {
         if let Some(file) = &self.viewer.fixture {
             return Some(Ok(file.clone()));
         }
+        if let Some(earlier) = self.viewer.versions.earlier_file() {
+            return Some(Ok(earlier.clone()));
+        }
         Some(
             self.api(cx)?
                 .local_space_path(&self.space_id, &self.path)
@@ -200,6 +210,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) {
         self.viewer.version = version;
+        self.load_office_versions(cx);
         match read {
             Err(error) => {
                 // Half-written by a bot, perhaps: what was there stays until it reads again.

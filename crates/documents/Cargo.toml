@@ -1,0 +1,23 @@
+[package]
+name = "rushdino-documents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The text of PDF and Office files, shared by the agent (chat attachments, files on the server)
+# and the desktop (files in My Space). Pure Rust, and free of server dependencies so the desktop
+# workspace can use it.
+[dependencies]
+# Reads a page's letters with their places. The desktop draws PDF pages with the same reader.
+hayro-interpret = "0.10.0"
+# zip leaves the choice of who inflates to us.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.43"
+roxmltree = "0.21"
+serde.workspace = true
+similar = { version = "2", default-features = false }
+unicode-normalization = "0.1"
+zip = { version = "2.6.1", default-features = false, features = ["flate2", "deflate-flate2"] }
+
+[features]
+test-support = []

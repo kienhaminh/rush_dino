@@ -191,6 +191,7 @@ impl FilePage {
             FileKind::Song => self.song_actions(cx),
             FileKind::Canvas | FileKind::Slides => self.canvas_actions(cx),
             FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(cx),
+            FileKind::Office => self.office_actions(cx),
             _ => Vec::new(),
         };
         actions.extend(self.export_menu(cx));

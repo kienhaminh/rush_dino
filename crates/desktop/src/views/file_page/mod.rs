@@ -244,11 +244,10 @@ pub mod snapshot {
     pub fn export(
         view: &Entity<FilePage>,
         label: &str,
-        window: &gpui::Window,
         cx: &mut App,
     ) -> Result<futures::channel::oneshot::Receiver<Exported>, String> {
         view.update(cx, |view, cx| {
-            let written = view.write_as(label, window, cx)?;
+            let written = view.write_as(label, cx)?;
             let (send, file) = futures::channel::oneshot::channel();
             super::spawn_api(&view.app_state, cx, written, move |_, written, _| {
                 let _ = send.send(written.map(|file| (file.bytes, file.note)));
@@ -638,7 +637,7 @@ impl FilePage {
                 }
                 FileKind::Song => self.song.reset_for_retarget(),
                 FileKind::Video => self.video.reset_for_retarget(),
-                _ => {}
+                _ => self.viewer.reset_for_retarget(),
             }
         }
         self.detached_reason = None;

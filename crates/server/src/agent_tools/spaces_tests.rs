@@ -26,11 +26,14 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         path: None,
         content: None,
         edits: None,
+        cells: None,
+        to: None,
         offset: None,
         limit: None,
         width: None,
         height: None,
         top: None,
+        page: None,
         expected_modified_at: None,
         parent: None,
         name: None,
@@ -557,6 +560,7 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
         crate::spaces::local_jobs::Content::Read {
             offset: 0,
             limit: None,
+            page: None,
         },
         "main",
         "c1",
@@ -598,7 +602,7 @@ async fn answer(tool: &SpaceTool, space: &str, result: &str, more: Value) {
     let pool = tool.store.pool();
     let handle = |body: Value| crate::spaces::local_jobs::handle_for_test(pool, space, body);
     let job = handle(json!({
-        "action":"claim","token":"device-token","botAccess":true,"supportsCreate":true,"supportsLook":true
+        "action":"claim","token":"device-token","botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsFiles":true
     }))
     .await
     .unwrap()["job"]
@@ -676,6 +680,146 @@ async fn a_bot_sees_the_page_it_asked_for_and_what_failed_in_it() {
         )
         .await
         .is_err());
+}
+
+// Failure cases: a PDF's page is cut in half, a bot saves text over a contract, or makes an empty
+// "report.docx" that nothing opens.
+#[tokio::test]
+async fn a_pdf_is_seen_by_page_and_documents_are_never_written() {
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
+        .bind(&space)
+        .bind(rushdino_common::digest::sha256_hex("device-token"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'p','Contract.PDF','pdf',90000,'rev')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let ctx = ToolContext {
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let ask = |action, page| SpaceArgs {
+        path: Some("Contract.PDF".into()),
+        page: Some(page),
+        wait_ms: Some(0),
+        ..args(action, &space)
+    };
+    tool.call(&ctx, ask(SpaceAction::ViewPage, 3))
+        .await
+        .unwrap();
+    tool.call(&ctx, ask(SpaceAction::ReadFile, 3))
+        .await
+        .unwrap();
+    let requests: Vec<String> =
+        sqlx::query_scalar("SELECT request FROM space_local_jobs ORDER BY kind")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+    let requests: Vec<Value> = requests
+        .iter()
+        .map(|request| serde_json::from_str(request).unwrap())
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            json!({"width":1280,"height":1920,"top":0,"page":3}),
+            json!({"offset":0,"limit":null,"page":3}),
+        ]
+    );
+    assert!(tool
+        .call(&ctx, ask(SpaceAction::ReadFile, 0))
+        .await
+        .is_err());
+
+    let write = SpaceArgs {
+        path: Some("Contract.PDF".into()),
+        content: Some("new terms".into()),
+        expected_modified_at: Some("rev".into()),
+        ..args(SpaceAction::WriteFile, &space)
+    };
+    let edit = SpaceArgs {
+        path: Some("Contract.PDF".into()),
+        edits: Some(vec![TextEdit {
+            old_text: "a".into(),
+            new_text: "b".into(),
+            replace_all: false,
+        }]),
+        ..args(SpaceAction::EditFile, &space)
+    };
+    let make = SpaceArgs {
+        name: Some("report.docx".into()),
+        kind: Some(NewFileKind::File),
+        ..args(SpaceAction::CreateFile, &space)
+    };
+    let cells = SpaceArgs {
+        path: Some("Contract.PDF".into()),
+        cells: Some(Vec::new()),
+        ..args(SpaceAction::EditFile, &space)
+    };
+    for (change, why) in [
+        (write, "copy_file"),
+        (edit, "cannot be changed"),
+        (make, "Markdown"),
+        (cells, ".xlsx"),
+    ] {
+        let refused = tool.call(&ctx, change).await.unwrap_err().to_string();
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
+// Failure cases: a bot links to a file that is no longer there, or cannot name its new place.
+#[tokio::test]
+async fn a_moved_file_is_linked_where_it_is_and_a_deleted_one_not_at_all() {
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
+        .bind(&space)
+        .bind(rushdino_common::digest::sha256_hex("device-token"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'p','plan.md','doc',90,'rev')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let ctx = ToolContext {
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let missing = SpaceArgs {
+        path: Some("plan.md".into()),
+        ..args(SpaceAction::MoveFile, &space)
+    };
+    assert!(tool.call(&ctx, missing).await.is_err());
+    for (action, to, link) in [
+        (SpaceAction::MoveFile, Some("week.md"), Some("week.md")),
+        (SpaceAction::DeleteFile, None, None),
+    ] {
+        let asked = SpaceArgs {
+            path: Some("plan.md".into()),
+            to: to.map(Into::into),
+            ..args(action, &space)
+        };
+        let job = tool.call(&ctx, asked).await.unwrap();
+        assert!(job["link"].as_str().unwrap().ends_with("/plan.md"));
+        answer(&tool, &space, to.unwrap_or("plan.md"), json!({})).await;
+        let status = SpaceArgs {
+            operation_id: job["operation_id"].as_str().map(Into::into),
+            ..args(SpaceAction::LocalJobStatus, &space)
+        };
+        let done = tool.call(&ctx, status).await.unwrap();
+        assert_eq!(done["state"], "completed");
+        let shown = done["link"]
+            .as_str()
+            .map(|link| link.rsplit('/').next().unwrap());
+        assert_eq!(shown, link);
+    }
 }
 
 #[tokio::test]

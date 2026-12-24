@@ -43,6 +43,7 @@ async fn a_long_file_is_read_in_parts_that_say_where_they_stop() {
     let part = Content::Read {
         offset: 400,
         limit: Some(50),
+        page: None,
     };
     enqueue_content(&pool, "s", "plan.html", "part", part.clone(), "bot", "chat")
         .await
@@ -63,7 +64,7 @@ async fn a_long_file_is_read_in_parts_that_say_where_they_stop() {
     .await
     .is_err());
     let job = claim(&pool, false).await;
-    assert_eq!(job["request"], json!({"offset":400,"limit":50}));
+    assert_eq!(job["request"], json!({"offset":400,"limit":50,"page":null}));
     assert_eq!(job["actor"], "bot");
     complete(&pool, &job, "text:<p>part</p>", |done| {
         done.lines = Some(ReadLines {
@@ -148,6 +149,7 @@ async fn a_look_goes_only_to_a_device_that_can_and_keeps_its_picture_out_of_the_
         width: 390,
         height: 844,
         top: 0,
+        page: None,
     };
     assert!(
         enqueue_content(&pool, "s", "notes.md", "no", look.clone(), "bot", "chat")
@@ -159,7 +161,10 @@ async fn a_look_goes_only_to_a_device_that_can_and_keeps_its_picture_out_of_the_
         .unwrap();
     assert!(claim(&pool, false).await.is_null());
     let job = claim(&pool, true).await;
-    assert_eq!(job["request"], json!({"width":390,"height":844,"top":0}));
+    assert_eq!(
+        job["request"],
+        json!({"width":390,"height":844,"top":0,"page":null})
+    );
     assert!(complete(&pool, &job, "seen", |_| ()).await.is_err());
     let picture = base64::engine::general_purpose::STANDARD.encode(b"pixels");
     complete(&pool, &job, "seen", |done| {

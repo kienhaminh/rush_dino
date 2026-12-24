@@ -1,36 +1,39 @@
 //! Owner-selected local Space storage. All disk operations enforce containment, reject links,
 //! and dispatch to platform-specific implementations (`unix` / `windows`).
 use std::fs;
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::Mutex;
 
-use crate::models::spaces::{FileKind, NewFileKind, TreeEntry};
+use crate::models::spaces::{FileKind, NewFileKind, TreeEntry, is_office};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 mod board;
-pub(super) use board::{change_slides, complete_index, open, place_frames};
+pub(super) use board::{change_slides, complete_index, open, place_frames, renamed};
 
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 pub(super) use unix::{
-    canvas, create_bytes, create_folder, dir_identity, identity, import, inspect, inspect_created,
-    publish_render, read, read_for_bot, rename, resolve, scan, stage_render_source, trash, write,
-    write_force,
+    canvas, copy, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
+    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
+    stage_render_source, trash, write, write_force,
 };
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(super) use windows::{
-    canvas, create_bytes, create_folder, dir_identity, identity, import, inspect, inspect_created,
-    publish_render, read, read_for_bot, rename, resolve, scan, stage_render_source, trash, write,
-    write_force,
+    canvas, copy, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
+    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
+    stage_render_source, trash, write, write_force,
 };
 
 pub(super) const MAX_BYTES: u64 = 1024 * 1024;
 /// A table of records is longer than a text someone wrote.
 const MAX_TABLE_BYTES: u64 = 8 * MAX_BYTES;
+/// An Office file has its pictures in it.
+const MAX_OFFICE_BYTES: u64 = 64 * MAX_BYTES;
 pub(super) const MAX_SCAN_ENTRIES: usize = 100_000;
 pub(super) const NOT_FOUND_PREFIX: &str = "File not found: ";
 pub(super) static IO: Mutex<()> = Mutex::new(());
@@ -43,8 +46,32 @@ pub(super) fn most_bytes(path: &str) -> u64 {
     }
 }
 
-fn too_large(path: &str) -> String {
-    format!("File exceeds {} MiB", most_bytes(path) / MAX_BYTES)
+/// The most the file at `path` may hold to be changed.
+fn most_saved(path: &str) -> u64 {
+    match is_office(path) {
+        true => MAX_OFFICE_BYTES,
+        false => most_bytes(path),
+    }
+}
+
+fn too_large(most: u64) -> String {
+    format!("File exceeds {} MiB", most / MAX_BYTES)
+}
+
+/// All of the file at `path`, whatever it holds, and its revision.
+pub(super) fn whole(root: &Path, path: &str) -> Result<(Vec<u8>, String), String> {
+    let before = inspect(root, path)?;
+    let most = most_saved(path);
+    if before.1 > most {
+        return Err(too_large(most));
+    }
+    let mut bytes = Vec::new();
+    let mut source = file(root, path)?.take(most + 1);
+    source.read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64 != before.1 || inspect(root, path)? != before {
+        return Err("File changed during read".into());
+    }
+    Ok((bytes, before.2))
 }
 
 /// The text in the first `most` of `bytes`, if they are a text, and whether there are more.
@@ -310,11 +337,11 @@ pub(super) fn create_file(root: &Path, path: &str, k: NewFileKind) -> Result<Tre
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"960\" height=\"640\" viewBox=\"0 0 960 640\">\n</svg>\n",
         ),
         NewFileKind::File | NewFileKind::Table => create_bytes(root, path, ""),
-        NewFileKind::Doc => create_bytes(root, path, &format!("# {title}\n")),
+        NewFileKind::Doc => create_bytes(root, path, format!("# {title}\n")),
         NewFileKind::Song => create_bytes(
             root,
             path,
-            &format!(
+            format!(
                 "{}\n",
                 serde_json::to_string_pretty(&serde_json::json!({
                     "format": "rushdino.song",

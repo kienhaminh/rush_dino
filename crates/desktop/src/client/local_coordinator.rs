@@ -31,6 +31,12 @@ pub enum SpaceEvent {
         space_id: String,
         path: String,
     },
+    /// An entry went elsewhere, or to the Trash.
+    EntryMoved {
+        space_id: String,
+        from: String,
+        to: Option<String>,
+    },
     SyncStatusChanged {
         space_id: String,
         status: SyncStatus,
@@ -101,6 +107,14 @@ impl LocalSpaceCoordinator {
         let _ = self.tx.send(SpaceEvent::FileMutated {
             space_id: space_id.into(),
             path: path.into(),
+        });
+    }
+
+    pub fn emit_entry_moved(&self, space_id: &str, from: &str, to: Option<&str>) {
+        let _ = self.tx.send(SpaceEvent::EntryMoved {
+            space_id: space_id.to_owned(),
+            from: from.to_owned(),
+            to: to.map(str::to_owned),
         });
     }
 

@@ -11,6 +11,7 @@ pub mod feed;
 pub mod keychain;
 pub mod local_coordinator;
 mod local_disk;
+mod local_document;
 pub mod local_gateway;
 mod local_jobs;
 mod local_render;

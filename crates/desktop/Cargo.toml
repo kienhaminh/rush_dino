@@ -16,6 +16,8 @@ path = "src/main.rs"
 rushdino-local-client = { path = "../local-client" }
 # The chat widget schema and expressions, shared with the agent that checks them.
 rushdino-widgets = { path = "../widgets" }
+# The text of PDF and Office files, which bots read in My Space.
+rushdino-documents = { path = "../documents" }
 rushdino-video = { path = "../video" }
 usvg = "=0.46.0"
 # The color parser usvg uses.
@@ -146,6 +148,7 @@ objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std"
 dispatch2 = "0.3.1"
 
 [dev-dependencies]
+rushdino-documents = { path = "../documents", features = ["test-support"] }
 # A TLS server for the pinned-certificate tests (already in the tree through tokio-tungstenite).
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rushdino-retouch = { path = "retouch", features = ["sample-face"] }

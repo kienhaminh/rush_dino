@@ -1,21 +1,17 @@
 //! What a document, a table or a page is exported as. All of it is what is on the screen, with
 //! edits that are not saved, or the earlier version that is looked at.
-use std::cell::RefCell;
 use std::path::PathBuf;
 
 use futures::FutureExt as _;
 use gpui::{App, Context, SharedString};
 
-use super::markdown;
 use crate::client::PageHost;
-use crate::models::export::{docx, page, paper, xlsx};
-use crate::models::media::picture::svg_as_png;
-use crate::models::sheet::given;
+use crate::exports::{self, Exported, Written, off_thread, without};
+use crate::models::export::page;
 use crate::models::spaces::{FileKind, file_name, file_stem, is_page};
 use crate::views::file_page::FilePage;
-use crate::views::file_page::export::{Export, Exported, Format, Written, off_thread, without};
-use crate::views::file_page::table::READ_AT_MOST;
-use crate::web_page::{self, LookAt, PAPER_WIDTH, PageSource, RUNS, Take};
+use crate::views::file_page::export::{Export, Format};
+use crate::web_page::RUNS;
 
 /// The largest file read whole when the page holds only its start.
 const LARGEST: u64 = 64 * 1024 * 1024;
@@ -39,14 +35,6 @@ impl Whole {
         }
         std::fs::read_to_string(file).map_err(|error| error.to_string())
     }
-}
-
-/// The title a document shows above its text, and the text.
-fn titled(source: &str) -> (Option<String>, &str) {
-    let (_, text) = markdown::parts(source);
-    let title = markdown::frontmatter_meta(source).title;
-    let title = title.filter(|_| !markdown::body_starts_with_h1(text));
-    (title, text)
 }
 
 impl FilePage {
@@ -100,7 +88,7 @@ impl FilePage {
         let (name, written) = match (format, self.kind) {
             (Format::Excel, _) => {
                 let title = stem.clone();
-                let written = off_thread(move || workbook(whole, &title)).boxed();
+                let written = off_thread(move || exports::workbook(&whole.read()?, &title)).boxed();
                 (format!("{stem}.xlsx"), written)
             }
             (Format::Results, _) => {
@@ -139,27 +127,7 @@ impl FilePage {
         let files = api.canvas_files(&self.space_id).map_err(|e| e.message)?;
         let (path, svg) = (self.path.clone(), cx.svg_renderer());
         Ok(off_thread(move || {
-            let source = whole.read()?;
-            let (title, text) = titled(&source);
-            let missing = RefCell::new(Vec::new());
-            let read = |address: &str| {
-                let file = markdown::linked_file(&path, address)?;
-                let (bytes, kind) = files.read(&file)?;
-                if !kind.starts_with("image/svg") {
-                    return Some((bytes, None));
-                }
-                let (png, size) = svg_as_png(&bytes, &svg).ok()?;
-                Some((png, Some(size)))
-            };
-            let bytes = docx::document(title.as_deref(), text, &|address| {
-                let picture = read(address);
-                if picture.is_none() {
-                    missing.borrow_mut().push(address.to_owned());
-                }
-                picture
-            })?;
-            let note = without(&missing.into_inner());
-            Ok(Exported { bytes, note })
+            exports::word(&files, &path, &whole.read()?, &svg)
         }))
     }
 
@@ -171,25 +139,9 @@ impl FilePage {
     ) -> Result<impl Future<Output = Written> + use<>, String> {
         let api = self.api(cx).ok_or("RushDino is not connected.")?;
         let files = api.canvas_files(&self.space_id).map_err(|e| e.message)?;
-        // Beside the document, where the pictures it names are found from.
-        let source = PageSource::frame(files, format!("{}.html", self.path));
-        let at = LookAt {
-            take: Take::Paper,
-            ..LookAt::window(PAPER_WIDTH, 700, 0)
-        };
-        Ok(async move {
-            let page = off_thread(move || {
-                let source = whole.read()?;
-                let (title, text) = titled(&source);
-                Ok(paper::html(title.as_deref(), text))
-            });
-            let seen = web_page::look(source, page.await?, at).await?;
-            let missing = seen.told.and_then(|told| serde_json::from_str(&told).ok());
-            Ok(Exported {
-                bytes: seen.picture,
-                note: without(&missing.unwrap_or_else(Vec::new)),
-            })
-        })
+        Ok(exports::paper(files, self.path.clone(), move || {
+            whole.read()
+        }))
     }
 
     fn host(&self, cx: &App) -> Result<PageHost, String> {
@@ -215,17 +167,13 @@ impl FilePage {
         };
         #[cfg(not(target_os = "macos"))]
         let running: Option<futures::future::Ready<Result<Vec<u8>, String>>> = None;
-        let at = LookAt {
-            take: Take::Sheet,
-            ..LookAt::window(self.width.round().max(1.0) as u32, 800, 0)
-        };
+        let width = self.width.round().max(1.0) as u32;
         Ok(async move {
             if let Some(running) = running {
                 return running.await.map(Exported::from);
             }
             let text = off_thread(move || whole.read()).await?;
-            let seen = web_page::look(PageSource::page(host), text, at).await?;
-            Ok(seen.picture.into())
+            exports::sheet(host, text, width).await
         })
     }
 
@@ -253,19 +201,7 @@ impl FilePage {
     }
 }
 
-fn worked_out(
-    whole: Whole,
-) -> Result<(crate::models::sheet::Sheet, crate::models::sheet::Results), String> {
-    given::worked_out(&whole.read()?, READ_AT_MOST)
-        .ok_or_else(|| "its formulas take too long to work out".to_owned())
-}
-
-fn workbook(whole: Whole, name: &str) -> Written {
-    let (sheet, results) = worked_out(whole)?;
-    xlsx::workbook(&sheet, &results, name).map(Exported::from)
-}
-
 fn results(whole: Whole) -> Written {
-    let (sheet, results) = worked_out(whole)?;
+    let (sheet, results) = exports::worked_out(&whole.read()?)?;
     Ok(sheet.write_calculated(&results).into_bytes().into())
 }

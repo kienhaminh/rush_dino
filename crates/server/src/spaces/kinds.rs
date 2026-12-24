@@ -79,6 +79,33 @@ pub fn is_canvas_name(name: &str) -> bool {
         .any(|ext| lower.len() > ext.len() && lower.ends_with(ext))
 }
 
+/// Files that hold text in a format of their own: bots read them, and never write text over them.
+pub fn is_document_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let extension = lower
+        .rsplit_once('.')
+        .map_or("", |(_, extension)| extension);
+    matches!(
+        extension,
+        "pdf"
+            | "doc"
+            | "docx"
+            | "docm"
+            | "dotx"
+            | "rtf"
+            | "odt"
+            | "xls"
+            | "xlsx"
+            | "xlsm"
+            | "xltx"
+            | "ppt"
+            | "pptx"
+            | "pptm"
+            | "ppsx"
+            | "potx"
+    )
+}
+
 /// The bundle `path` (relative, `/`-separated) is or sits in, as a relative path.
 pub fn canvas_root(path: &str) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
