@@ -99,23 +99,23 @@ const isPlain = (style) => style.visibility === "visible" && style.writingMode =
 const hidden = globalThis.Highlight && CSS.highlights ? new Highlight() : null;
 const HIDE = "color:transparent;-webkit-text-fill-color:transparent;text-shadow:none";
 const sheets = new Set();
-// WebKit highlights no text that stands in a box of its own making: among the items of a flex
-// box, or beside blocks.
+// WebKit highlights no text that has no element of its own: among the items of a flex box, beside
+// blocks, or right in a component.
 const loose = (element) => {
-  if (!element || /flex|grid|table(?!-c)|contents/.test(getComputedStyle(element).display)) return true;
+  if (/flex|grid|table(?!-c)|contents/.test(getComputedStyle(element).display)) return true;
   return [...element.children].some((child) => {
     const { display, position, float } = getComputedStyle(child);
     return !/^(inline|none|contents)/.test(display) && !/absolute|fixed/.test(position) && float === "none";
   });
 };
 const hide = (node) => {
-  const element = node.parentElement;
+  const element = parentOf(node);
   if (element instanceof SVGElement) {
     element.style.setProperty("transition", "none", "important");
     element.style.setProperty("fill", "transparent", "important");
     return;
   }
-  if (hidden && !loose(element)) {
+  if (hidden && node.parentElement && !loose(element)) {
     const root = node.getRootNode();
     if (!sheets.has(root)) {
       sheets.add(root);
@@ -138,7 +138,7 @@ const hide = (node) => {
     if (style.textDecorationLine !== "none") {
       one.style.setProperty("text-decoration-color", "transparent", "important");
     }
-    if (!style.display.startsWith("inline")) break;
+    if (!/^(inline|contents)/.test(style.display)) break;
   }
 };
 
@@ -171,7 +171,7 @@ const lookOf = (element, scale, seen) => {
     if (style.textDecorationLine.includes("underline")) look.underline = true;
     if (style.textDecorationLine.includes("line-through")) look.strike = true;
     if (one.localName === "a" && /^(https?|mailto):/i.test(one.getAttribute("href") || "")) look.link = one.href;
-    if (!style.display.startsWith("inline")) break;
+    if (!/^(inline|contents)/.test(style.display)) break;
   }
   return { look, here, style };
 };
@@ -200,7 +200,7 @@ const runsOf = (pieces, scale, seen) => {
       open = false;
       continue;
     }
-    const { look, here, style } = lookOf(piece.node.parentElement, scale, seen);
+    const { look, here, style } = lookOf(parentOf(piece.node), scale, seen);
     let text = piece.node.data;
     if (!style.whiteSpace.startsWith("pre") && style.whiteSpace !== "break-spaces") {
       text = text.replace(/[ \t\r\n\f]+/g, " ");
@@ -265,7 +265,7 @@ const slackOf = (pieces, lines, size) => {
   for (const { node, br } of pieces) {
     if (br) broken = true;
     if (!node) continue;
-    const keeps = getComputedStyle(node.parentElement).whiteSpace.startsWith("pre");
+    const keeps = getComputedStyle(parentOf(node)).whiteSpace.startsWith("pre");
     for (const word of node.data.matchAll(/\S+|\n/g)) {
       if (word[0] === "\n") {
         broken ||= keeps;
@@ -315,7 +315,7 @@ const markOf = (item) => {
 const take = (element, pieces, broken, first) => {
   const nodes = pieces.filter((piece) => piece.node && piece.node.data.trim());
   const seen = nodes.length ? seenOf(element) : 0;
-  if (seen < 0.02 || !nodes.every(({ node }) => isPlain(getComputedStyle(node.parentElement)))) return;
+  if (seen < 0.02 || !nodes.every(({ node }) => isPlain(getComputedStyle(parentOf(node))))) return;
   const range = document.createRange();
   const rects = nodes.flatMap(({ node }) => {
     range.setStart(node, node.data.search(/\S/));

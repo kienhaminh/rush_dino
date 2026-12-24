@@ -63,6 +63,20 @@ const tests = {
     await end();
   },
 
+  // Failure cases: words beside elements, in a component or handed to one have no element of their
+  // own, so the export fails, takes another's look, or shows them twice.
+  async "words that stand loose are text"() {
+    const { words, text, drawn, end } = await slide(`<div style="display:flex;gap:9px;color:#ff0000">Trong hàng <b>đậm</b></div>
+<div>Cạnh khối<p>khối</p></div><x-box style="color:#00ff00"></x-box><x-card>Đưa vào</x-card>
+<script>for (const [name, html] of [["x-box", "Bên trong"], ["x-card", "<style>div{color:#0000ff}</style><div><slot></slot></div>"]])
+customElements.define(name, class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = html } });</script>`);
+    assert.deepEqual(text, ["Trong hàng", "đậm", "Cạnh khối", "khối", "Bên trong", "Đưa vào"]);
+    const colors = words.map((box) => box.paragraphs[0].runs[0].color);
+    assert.deepEqual(colors, ["ff0000", "ff0000", "000000", "000000", "00ff00", "0000ff"]);
+    assert.equal(await drawn(0, 0, 800, 450), false);
+    await end();
+  },
+
   // Failure case: words PowerPoint would lay out in another way are in neither, or in both.
   async "what cannot be text stays in the picture"() {
     const { text, drawn, end } = await slide(`<p style="position:absolute;left:40px;top:40px;transform:rotate(20deg)">Nghiêng</p>
