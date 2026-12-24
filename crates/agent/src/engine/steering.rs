@@ -1,4 +1,5 @@
-//! Same-run operator input, and in a group what teammates say to the bot. The inbox and closing barrier share SQLite's writer lock.
+//! Same-run operator input, and in a group what teammates say to the bot. The inbox and closing
+//! barrier share SQLite's writer lock.
 use std::{collections::HashSet, sync::Arc};
 
 use rushdino_common::{
@@ -103,10 +104,9 @@ fn group_turn(context: &ToolExecutionContext) -> Option<&str> {
         .filter(|id| crate::groups::wakes::group_of_conversation(id).is_some())
 }
 
-/// The messages sent to this run not in `seen`; the operator's are recorded as the turn's
-/// operator input.
-/// `close` also stops admission when none is pending (see [`boundary`]). Returns nothing for
-/// a turn that is not [`steerable`].
+/// The messages sent to this run that are not in `seen`; the operator's are recorded as the
+/// turn's operator input. `close` also stops admission when none is pending (see
+/// [`boundary`]). Returns nothing for a turn that is not [`steerable`].
 pub(crate) async fn take(
     context: &ToolExecutionContext,
     seen: &HashSet<&str>,

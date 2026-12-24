@@ -1,9 +1,9 @@
 name: edit
 description: >-
-  Read the file with `read` before replacing text; what `bash` printed does not count. Edits apply in order, all or nothing. Each old_text must
-  match exactly once unless replace_all is set. Add surrounding lines to disambiguate. Work inside the
-  workspace. Server edits preserve line endings and return a unified diff. Re-read changed files and
-  verify the result.
+  Read the file with `read` before replacing text; what `bash` printed does not count. Edits apply in
+  order, all or nothing. Each old_text must match exactly once unless replace_all is set. Add
+  surrounding lines to disambiguate. Work inside the workspace. Server edits preserve line endings and
+  return a unified diff. Re-read changed files and verify the result.
 parameters:
   additionalProperties: false
   properties:

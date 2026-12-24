@@ -22,7 +22,7 @@ To update a group, click its name above the conversation and choose **Edit group
 1. **The right bots wake up.** A quick read of your message picks the bots whose role it concerns, at most four. The others stay silent. A question or a small change goes to one bot. When **TypeSafe (Jev)** is connected in **Settings → Providers**, Jev scores every bot against your message in one call. Otherwise the lead's fast model reads it.
 2. **Each takes a part.** The bots speak one at a time, best fit first, so each reads what the others took. A part has one owner.
 3. **They start at once.** Parts that do not depend on each other run side by side. A part that needs another one first starts by itself when that one is done.
-4. **They help each other.** A bot that needs something, or sees a mistake in a teammate's part, names that teammate with `@`. It can write while it works, for example to agree on a format the others build on. Only the owner changes a part.
+4. **They help each other.** A bot that needs something, or sees a mistake in a teammate's part, names that teammate with `@`. It can write while it works, for example to agree on a format the others build on, and it hears what you and its teammates write in the meantime. Only the owner changes a part.
 5. **The lead sums up.** When every part is done, the lead checks the whole result and posts one message. If something is wrong, it sends the part back to its owner and looks again once it is fixed. If one bot did all the work, it reports itself.
 
 The list above the chat box shows who holds which part and how far it is.
