@@ -1315,15 +1315,21 @@ async fn enqueue_inner(
         )
     } else {
         let row = sqlx::query(
-            "SELECT e.local_id, e.path, e.size, e.modified_at, g.token_hash \
+            "SELECT e.local_id, e.path, e.size, e.modified_at, g.token_hash, \
+               e.kind IN ('folder','canvas') AS is_folder \
              FROM space_local_entries e JOIN space_local_grants g ON g.space_id=e.space_id \
-             WHERE e.space_id=? AND e.path=? AND e.active=1 AND e.kind NOT IN ('folder','canvas')",
+             WHERE e.space_id=? AND e.path=? AND e.active=1",
         )
         .bind(space)
         .bind(path)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("linked local file or device grant".into()))?;
+        if row.try_get::<bool, _>("is_folder")? {
+            return Err(AppError::Validation(format!(
+                "{path} is a folder; name a file in it, as list_files shows them"
+            )));
+        }
         let size: Option<i64> = row.try_get("size")?;
         let modified: Option<String> = row.try_get("modified_at")?;
         let size = size.ok_or_else(|| {
