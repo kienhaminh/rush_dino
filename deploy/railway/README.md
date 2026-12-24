@@ -6,7 +6,7 @@ This deploys a single-operator **RushDino** server on Railway with **SQLite on a
 
 Choose one source:
 
-- **Image (recommended, deploys in seconds):** a Docker Image service with `haminhkien98/dinobot:latest` (`linux/amd64`) and **Image Auto Updates** on: each release then deploys by itself (section 7). A numbered tag such as `haminhkien98/dinobot:0.1.7` pins one release instead.
+- **Image (recommended, deploys in seconds):** a Docker Image service with `haminhkien98/dinobot:latest` (`linux/amd64`) and **Image Auto Updates** on: each release then deploys by itself (section 6). A numbered tag such as `haminhkien98/dinobot:0.1.7` pins one release instead.
 - **Repository:** a service connected to this repository; `deploy/railway/railway.toml` builds `deploy/railway/Dockerfile` (about five minutes per deploy).
 
 Then in the service settings:
@@ -20,6 +20,8 @@ Then in the service settings:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
+| `RUSHDINO_INSTALL_CLIS` | Optional, Linux amd64 | Set to `1` to install checksum-pinned Codex, Claude Code, Antigravity (`agy`) and OpenCode at startup. A fresh container downloads the tools to ephemeral storage. Sign-ins stay in `/data/home`. |
+| `RUSHDINO_DAILY_BACKUP` | Optional | Set to `1` to keep the latest three verified daily SQLite copies in `/data/rushdino/backups/daily`. The worker checks hourly by UTC date. Losing the volume also loses these copies. Litestream takes precedence when configured. |
 | `RUSHDINO_SETUP_CODE` | Not used on Railway | Ignored on Railway; supported for one-time setup on other container hosts |
 | `RUSHDINO_REMOTE__PUBLIC_URL` | Optional | The address desktops use when it is not the Railway domain (a custom domain) |
 | `RUSHDINO_REMOTE__MODE` | Optional | `edge` on Railway by default; `off` closes the remote port |
@@ -86,6 +88,12 @@ On a VPS publish `28843:28843`, set `RUSHDINO_REMOTE__PUBLIC_URL` to `https://<t
 
 ## 6. Updates
 
+[Dockerfile](Dockerfile) builds from source by default. CI and the dev publisher
+select `--target prebuilt` to package verified binaries with the same runtime.
+For a private amd64 build, `--build-arg RUSHDINO_BUNDLE_CLIS=1` includes the four
+CLIs at build time. To follow public releases on Railway, use the image source
+and enable the runtime options above on a release that supports them.
+
 Releases (`vX.Y.Z` tags, [`release-cli.yml`](../../.github/workflows/release-cli.yml)) push `haminhkien98/dinobot:X.Y.Z` and move `haminhkien98/dinobot:latest`. A service on `latest` with Image Auto Updates on deploys each release by itself. On SIGTERM the old server stops taking new turns and waits up to 100 seconds for running ones before it stops, so set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `120`. To roll back, select the previous numbered tag in **Settings → Source**.
 
 RushDino Desktop checks the server's API level when it connects. A server older than the app shows no data in it until it updates, with the image tag to deploy; with auto updates on there is nothing to do but wait for the deploy.
@@ -103,4 +111,4 @@ To try a dev build on a test server, publish it from the repository root:
 ./scripts/publish-server.sh
 ```
 
-The script builds the committed source from `origin/dev` for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container and checks that it reopened the same SQLite file. It then pushes `haminhkien98/dinobot:dev-<commit>` and compares the registry manifest with the tested image. It never moves `latest` or a numbered tag and never deploys: select that tag on the test service yourself. To run only the local checks, use `./scripts/publish-server.sh --no-push`. The script needs Git, Python 3, curl and Docker Buildx with push access to `haminhkien98/dinobot`.
+With no arguments the script builds the committed source from `origin/dev` for `linux/amd64`. It boots the image with a disposable volume, checks `/healthz`, restarts the container and checks that it reopened the same SQLite file. It then pushes `haminhkien98/dinobot:dev-<commit>` and compares the registry manifest with the tested image. This default mode leaves `latest`, numbered tags and deployments unchanged. Select the dev tag on the test service yourself. To run only the local checks, use `./scripts/publish-server.sh --no-push`. The script needs Git, Python 3, curl and Docker Buildx with push access to `haminhkien98/dinobot`.

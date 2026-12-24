@@ -1,14 +1,17 @@
-"""Verify that publishing a dev server image smoke tests it, pushes only its dev tag and deploys nothing."""
+"""Test dev image publishing and SQLite backups in the shared server image."""
 
+import gzip
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 
 PUBLISH = Path(__file__).resolve().parents[1] / "publish-server.sh"
+RAILWAY_DIR = PUBLISH.parents[1] / "deploy/railway"
 DOCKER = r'''#!/usr/bin/env bash
 set -eu
 echo "docker $*" >> "$TEST_DIR/calls"
@@ -145,11 +148,78 @@ class PublishServer(unittest.TestCase):
 
     def test_a_version_or_unknown_argument_fails_before_work(self):
         # Numbered tags belong to releases; this script never takes one.
-        for args in (("0.1.5",), ("latest",), ("--no-push", "0.1.5")):
+        for args in (("0.1.5",), ("latest",), ("--no-push", "0.1.5"), ("--personal",)):
             with self.subTest(args=args):
                 result, calls, _, _, _ = self.run_release(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(calls, "")
+
+
+class ServerBackupTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.env = dict(
+            os.environ, HOME=str(self.home), RUSHDINO_HOME=str(self.home),
+            PATH=f"{self.home}:{os.environ['PATH']}",
+        )
+        self.daily = self.home / "backups/daily"
+        self.db = self.home / "data.db"
+        if not shutil.which("flock"):  # macOS, single-process fixtures
+            self.stub("flock", "exit 0")
+
+    def stub(self, name, body):
+        path = self.home / name
+        path.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        path.chmod(0o755)
+
+    def backup(self, success=True):
+        result = subprocess.run(
+            ["bash", RAILWAY_DIR / "entrypoint.sh", "--backup"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+
+    def seed(self):
+        self.daily.mkdir(parents=True)
+        for day in (1, 2, 3):
+            (self.daily / f"data-2001-01-0{day}.db.gz").write_bytes(b"old")
+        (self.daily / "manual.db.gz").touch()
+
+    def test_includes_wal_and_prunes_only_after_success(self):
+        self.seed()
+        db = sqlite3.connect(self.db)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE example (value TEXT)")
+        db.execute("INSERT INTO example VALUES ('committed')")
+        db.commit()
+        self.backup()
+        copies = sorted(self.daily.glob("data-*.db.gz"))
+        self.assertEqual(len(copies), 3)
+        self.assertEqual(copies[0].name, "data-2001-01-02.db.gz")
+        self.assertTrue((self.daily / "manual.db.gz").exists())
+        self.assertEqual(copies[-1].stat().st_mode & 0o077, 0)
+        db.execute("DELETE FROM example")
+        db.commit()
+        self.backup()  # do not overwrite today's recovery point
+        restore = self.home / "restored.db"
+        restore.write_bytes(gzip.decompress(copies[-1].read_bytes()))
+        restored = sqlite3.connect(restore)
+        self.addCleanup(restored.close)
+        self.assertEqual(
+            restored.execute("SELECT * FROM example").fetchall(), [("committed",)]
+        )
+
+    def test_failed_backup_preserves_history(self):
+        self.seed()
+        self.db.write_bytes(b"invalid database")
+        self.backup(success=False)
+        self.assertEqual(len(list(self.daily.glob("data-*.db.gz"))), 3)
+        self.assertFalse(list(self.daily.glob(".snapshot.*")))
 
 
 if __name__ == "__main__":

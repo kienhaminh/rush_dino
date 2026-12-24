@@ -5,10 +5,8 @@ export RUSHDINO_HOME="${RUSHDINO_HOME:-/data/rushdino}"
 RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
 export RUSHDINO_SERVER_NAME="${RUSHDINO_SERVER_NAME:-rushdino}"
 
-# The server and every bot command run as this unprivileged user. Root is used only on first
-# boot when a mounted volume (e.g. Railway) is still owned by root, before dropping all
-# privileges with --no-new-privs. When already running as non-root (e.g. K8s runAsNonRoot),
-# chown and setpriv are skipped.
+# The server, bots and backups run as this unprivileged user. Container setup
+# handles root-owned volumes and optional CLI installation.
 SERVER_USER="rushdino"
 AS_SERVER_USER=()
 mkdir -p "${RUSHDINO_HOME}" "${HOME}"
@@ -20,6 +18,46 @@ if [ "$(id -u)" -eq 0 ] && id "${SERVER_USER}" >/dev/null 2>&1; then
       chown -R "${SERVER_USER}:${SERVER_USER}" "${dir}"
     fi
   done
+fi
+
+# Each backup gets its own shell so a failed check stops that attempt before pruning.
+if [[ ${1:-} == --watch-backups ]]; then
+  while true; do
+    "$0" --backup || echo "SQLite backup failed, retrying in one hour" >&2
+    sleep 3600
+  done
+fi
+
+if [[ ${1:-} == --backup ]]; then
+  if (( ${#AS_SERVER_USER[@]} )); then
+    exec "${AS_SERVER_USER[@]}" "$0" --backup
+  fi
+  umask 077
+  export LC_ALL=C
+  cd "$RUSHDINO_HOME"
+  [[ -s data.db ]] || exit 0
+  mkdir -p backups/daily
+  cd backups/daily
+  exec 9>.lock
+  flock -n 9 || exit 0
+  target="data-$(date -u +%F).db.gz"
+  [[ ! -s "$target" ]] || exit 0
+
+  # The SQLite backup API includes committed WAL pages while the server runs.
+  # Publish atomically and prune only dated copies after a successful check.
+  work=$(mktemp -d .snapshot.XXXXXXXX)
+  trap 'rm -rf -- "$work"' EXIT
+  sqlite3 -bail -readonly ../../data.db '.timeout 30000' ".backup '$work/data.db'"
+  [[ $(sqlite3 -bail -readonly "$work/data.db" 'PRAGMA quick_check;') == ok ]]
+  gzip -1 -c "$work/data.db" > "$work/data.db.gz"
+  gzip -t "$work/data.db.gz"
+  mv "$work/data.db.gz" "$target"
+  copies=(data-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].db.gz)
+  if (( ${#copies[@]} > 3 )); then
+    rm -- "${copies[@]:0:${#copies[@]}-3}"
+  fi
+  echo "SQLite backup verified: $target"
+  exit 0
 fi
 
 # The remote port, unless RUSHDINO_REMOTE__MODE says otherwise (`off` turns it off): on
@@ -81,6 +119,14 @@ remote_hint() {
   fi
 }
 
+# Keep the API available while a fresh container downloads optional tools.
+if [[ ${RUSHDINO_INSTALL_CLIS:-0} == 1 || -f /opt/codex/.clis-ready ]]; then
+  export DISABLE_AUTOUPDATER=1 AGY_CLI_DISABLE_AUTO_UPDATE=true OPENCODE_DISABLE_AUTOUPDATE=true
+  if [[ ! -f /opt/codex/.clis-ready ]]; then
+    ( /usr/local/bin/install-clis || echo "CLI install failed, continuing with the server" >&2 ) &
+  fi
+fi
+
 # Idempotent home & api_secret bootstrap (never prints credentials).
 "${AS_SERVER_USER[@]}" /usr/local/bin/rushdino init >/dev/null
 remote_hint
@@ -95,6 +141,10 @@ if [ -n "${LITESTREAM_REPLICA_URL:-}" ]; then
     -exec "/usr/local/bin/rushdino start --foreground" \
     "${RUSHDINO_HOME}/data.db" \
     "${LITESTREAM_REPLICA_URL}"
+fi
+
+if [[ ${RUSHDINO_DAILY_BACKUP:-0} == 1 ]] && command -v sqlite3 >/dev/null; then
+  "${AS_SERVER_USER[@]}" "$0" --watch-backups &
 fi
 
 exec "${AS_SERVER_USER[@]}" /usr/local/bin/rushdino start --foreground

@@ -56,7 +56,7 @@ if [[ "${RUSHDINO_DOCKER_BUILD:-0}" != 1 ]] &&
   docker buildx build --platform linux/amd64 --load \
     --provenance=false --iidfile "$scratch/image-id" \
     --label "org.opencontainers.image.revision=$revision" \
-    -f deploy/railway/Dockerfile.prebuilt "$scratch/docker-ctx"
+    --target prebuilt -f deploy/railway/Dockerfile "$scratch/docker-ctx"
 else
   git archive "$revision" | docker buildx build --platform linux/amd64 --load \
     --provenance=false --iidfile "$scratch/image-id" \

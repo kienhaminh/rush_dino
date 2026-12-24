@@ -31,7 +31,13 @@ git archive 1c08a032536a88cbc298c908707115e1ee32b046 \
   crates/common/migrations_legacy_2026_11 'crates/common/src/db*.rs' \
   crates/common/src/bot_files.rs | tar -x --strip-components=2 -C "$work/src/crates/common/examples/bridge"
 cp deploy/railway/0.1.12/release_bridge.rs "$work/src/crates/common/examples/"
-cp deploy/railway/0.1.12/Dockerfile "$work/image/"
+cat > "$work/image/Dockerfile" <<'DOCKERFILE'
+FROM haminhkien98/dinobot:0.1.11
+LABEL org.opencontainers.image.version="0.1.12" org.opencontainers.image.revision="" org.opencontainers.image.description="RushDino Server 0.1.12, first-release SQLite baseline, upgrade from 0.1.11"
+COPY --chmod=0755 rushdino /usr/local/bin/rushdino
+COPY --chmod=0755 release-bridge /usr/local/bin/release-bridge
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+DOCKERFILE
 cd "$work/src"
 python3 - <<'PY'
 from pathlib import Path
