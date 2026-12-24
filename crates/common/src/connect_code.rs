@@ -18,7 +18,7 @@ pub struct ConnectCode {
     pub token: String,
     /// The SHA-256 of the server certificate's public key (base64url): the desktop connects to
     /// `url` only when the certificate it is served matches it, before it sends anything. Missing
-    /// for a certificate a public CA signed (Railway, a domain of the operator's) or a tailnet.
+    /// for a certificate a public CA signed (such as a Railway or custom domain).
     #[serde(rename = "f", default, skip_serializing_if = "Option::is_none")]
     pub cert_sha256: Option<String>,
 }
@@ -56,14 +56,14 @@ mod tests {
     #[test]
     fn codes_round_trip_and_bare_tokens_parse() {
         let code = ConnectCode {
-            url: Some("https://rushdino.tail1234.ts.net".to_owned()),
+            url: Some("https://rushdino.example.com".to_owned()),
             token: "abcdefghijklmnopqrstuvwxyz".to_owned(),
             cert_sha256: None,
         };
         let encoded = code.encode();
         assert_eq!(
             encoded,
-            "rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby50YWlsMTIzNC50cy5uZXQiLCJ0IjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoifQ"
+            "rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby5leGFtcGxlLmNvbSIsInQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5eiJ9"
         );
         assert_eq!(ConnectCode::parse(&format!("  {encoded}\n")), Some(code));
         assert_eq!(

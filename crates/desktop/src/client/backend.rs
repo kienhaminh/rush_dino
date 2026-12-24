@@ -438,13 +438,7 @@ impl BackendProcess {
                         format!("Server at {health_url} returned an unreadable health payload.");
                 }
                 Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
-                    bail!(
-                        "{}",
-                        pairing::format_connection_error(
-                            base_url,
-                            "HTTP 403 tailscale funnel blocked"
-                        )
-                    );
+                    bail!("{}", pairing::ACCESS_DENIED);
                 }
                 Ok(resp) => {
                     last_err = format!(

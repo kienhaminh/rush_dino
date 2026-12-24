@@ -231,7 +231,7 @@ impl Gallery {
             .child(row("Select", r).child(div().w(px(220.)).child(
                 t::select_button("server", region, r).dropdown_menu(move |menu, _, _| {
                     let mut menu = menu.min_w(px(220.));
-                    for name in ["This computer", "Remote server", "Tailscale"] {
+                    for name in ["This computer", "Remote server"] {
                         let owner = owner.clone();
                         menu =
                             menu.item(PopupMenuItem::new(name).checked(name == region).on_click(

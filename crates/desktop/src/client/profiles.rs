@@ -189,7 +189,7 @@ pub fn save_saved_servers_to(path: &Path, servers: &SavedServers) -> anyhow::Res
 ///
 /// Bare remote hostnames default to `https://`; `http://` is permitted only for loopback hosts
 /// (`localhost`, `127.0.0.1`, `[::1]`) so local dev/testing works without TLS. A remote server
-/// serves HTTPS itself (its remote port), behind its host's proxy, or through Tailscale Serve.
+/// serves HTTPS itself on its remote port or through its host's proxy.
 pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {

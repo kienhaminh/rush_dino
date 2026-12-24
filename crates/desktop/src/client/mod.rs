@@ -5,7 +5,6 @@ pub mod computer;
 pub mod connect_code;
 pub mod credential;
 pub mod dictation;
-pub mod discovery;
 pub mod evals;
 pub mod feed;
 pub mod keychain;
