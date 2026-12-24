@@ -735,6 +735,7 @@ async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once()
             id.clone(),
             Some("blocked"),
             Some(format!("@{} need source", f.main_id)),
+            None,
             vec![],
         )
         .await
@@ -795,6 +796,7 @@ async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once()
             id,
             Some("review"),
             Some("@operator approve publication?".into()),
+            None,
             vec![],
         )
         .await

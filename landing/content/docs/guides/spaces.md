@@ -143,6 +143,7 @@ Every file in a Space has its own group chat. Click the chat button in the page 
 - Each bot at work has a named cursor on the page. It rests on the place the bot took on, such as *Drums* or a heading, and moves to what the bot just changed.
 - All your bots are in the chat. Click the faces at the top of it to take a bot out of this file, or to bring it back.
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.
+- Bots can run code to check their work, such as adding a table up again. The code runs on the server, in a folder that is cleared later. It can't change your files.
 
 ## Retouch faces in a video
 

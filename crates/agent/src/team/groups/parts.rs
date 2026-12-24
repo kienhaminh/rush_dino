@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     agent_message_store::AgentMessageStore,
-    bot_tasks::{BotTaskStore, UpdateBotTaskInput},
+    bot_tasks::{BotTaskStore, Report, UpdateBotTaskInput},
     inbox_dispatcher::OPERATOR_CANCELLED,
 };
 
@@ -35,6 +35,8 @@ pub(super) struct Part {
     pub after: Vec<String>,
     /// What its owner reported when it was done, with the links it gave.
     pub result: Option<String>,
+    /// What its owner says it checked in the result.
+    pub checked: Option<String>,
 }
 
 pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec<Part>> {
@@ -46,7 +48,7 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
     .fetch_all(&mut *conn)
     .await?;
     let rows = sqlx::query(
-        "SELECT t.id,t.title,t.status,t.assigned_agent,b.slug,e.summary, \
+        "SELECT t.id,t.title,t.status,t.assigned_agent,b.slug,e.summary,e.checked, \
            (SELECT group_concat(value,' ') FROM json_each(e.urls_json)) AS links FROM group_parts p \
          JOIN bot_tasks t ON t.id=p.task_id LEFT JOIN bots b ON b.id=t.assigned_agent \
          LEFT JOIN task_evidence e ON e.task_id=t.id WHERE p.round_id=? ORDER BY p.position",
@@ -64,8 +66,10 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
                 row.get("links"),
             ];
             let result: Vec<String> = result.into_iter().flatten().collect();
+            let checked: Option<String> = row.get("checked");
             Part {
                 result: (!result.is_empty()).then(|| result.join(" ")),
+                checked: checked.map(|text| hearing::clip(&text, MAX_RESULT_CHARS)),
                 title: row.get("title"),
                 status: row.get("status"),
                 owner: row.get("assigned_agent"),
@@ -490,7 +494,11 @@ pub(super) async fn settle(
             set_status(conn, &task, "needs_you").await?;
         } else if !asked_team {
             let summary = result.map(|text| hearing::clip(text, MAX_REASON_CHARS));
-            BotTaskStore::complete_in(conn, &task, bot, summary.as_deref(), &[]).await?;
+            let report = Report {
+                summary: summary.as_deref(),
+                ..Default::default()
+            };
+            BotTaskStore::complete_in(conn, &task, bot, report).await?;
         }
     }
     Ok(())

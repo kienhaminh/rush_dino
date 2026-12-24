@@ -336,10 +336,12 @@ async fn parts_block(conn: &mut SqliteConnection, round: &str, bot: &str) -> Res
                 _ => "nobody".to_owned(),
             };
             let status = match part.status.as_str() {
-                "completed" => match &part.result {
-                    Some(result) => format!("done: {result}"),
-                    None => "done".to_owned(),
-                },
+                "completed" => {
+                    let result = part.result.as_ref();
+                    let result = result.map_or_else(String::new, |result| format!(": {result}"));
+                    let checked = part.checked.as_deref().unwrap_or("its owner does not say");
+                    format!("done{result} (checked: {checked})")
+                }
                 "needs_you" => "waits for the operator".to_owned(),
                 "in_progress" => "under way".to_owned(),
                 _ if part.after.is_empty() => "about to start".to_owned(),

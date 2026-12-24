@@ -43,7 +43,8 @@ parameters:
           description: Take a task and start it (one holder per task).
           type: string
         - const: complete
-          description: Report a completed task with a summary and evidence, or explain remaining work.
+          description: Report a completed task with a summary, what you checked and evidence, or explain
+            remaining work.
           type: string
         - const: confirm
           description: Direct manager only. Confirm a verified completed result.
@@ -89,6 +90,13 @@ parameters:
         - 'null'
     assigned_agent:
       description: Assigned bot id (`create`, `update`)
+      type:
+        - string
+        - 'null'
+    checked:
+      description: >-
+        What you tested in the result itself, what came out, and what you could not check (`complete`
+        with status completed).
       type:
         - string
         - 'null'

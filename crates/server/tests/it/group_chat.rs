@@ -633,6 +633,12 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .is_err());
     let tasks = BotTaskStore::new(h.state.pool());
     assert!(tasks.notes(id).await.unwrap().is_empty());
+    // Nothing was said of what was checked: it comes back once, then the word is enough.
+    let back = tool.execute_with_context(&ctx(&worker), args.clone()).await;
+    assert!(back.unwrap_err().to_string().contains("`checked`"));
+    assert!(tasks.notes(id).await.unwrap().is_empty());
+    let mut args = args;
+    args["checked"] = json!("Added the column up again: 420, as in the source");
     tool.execute_with_context(&ctx(&worker), args.clone())
         .await
         .unwrap();
@@ -640,7 +646,11 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .execute_with_context(&ctx(&worker), args)
         .await
         .is_err());
-    assert_eq!(tasks.notes(id).await.unwrap().len(), 1);
+    let notes = tasks.notes(id).await.unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0]
+        .body
+        .ends_with("Checked: Added the column up again: 420, as in the source"));
     assert_eq!(
         tasks.get(id).await.unwrap().unwrap().status.as_str(),
         "completed"

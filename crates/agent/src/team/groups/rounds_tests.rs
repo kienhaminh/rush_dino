@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 
 use super::*;
 use crate::{
-    bot_tasks::{BotTaskStore, CreateBotTaskInput},
+    bot_tasks::{BotTaskStore, CreateBotTaskInput, Report},
     groups::{CreateGroup, GroupMessage, Groups, PostMessage},
 };
 
@@ -286,7 +286,12 @@ impl Team {
     /// What `group_chat complete_task` does in a turn of `slug`.
     async fn complete(&self, slug: &str, task: &str) {
         let mut conn = self.pool.acquire().await.unwrap();
-        BotTaskStore::complete_in(&mut conn, task, &self.bots[slug], Some("done"), &[])
+        let report = Report {
+            summary: Some("done"),
+            checked: Some("played it twice"),
+            ..Default::default()
+        };
+        BotTaskStore::complete_in(&mut conn, task, &self.bots[slug], report)
             .await
             .unwrap();
     }

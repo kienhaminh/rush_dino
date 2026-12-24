@@ -456,7 +456,9 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     let done = run(
         &tool,
         "dev",
-        json!({"action": "complete", "id": id, "note": "shipped","evidence":["https://example.org/report"]}),
+        json!({"action": "complete", "id": id, "note": "shipped",
+            "checked": "Opened the report: totals match the source",
+            "evidence":["https://example.org/report"]}),
     )
     .await
     .unwrap();
@@ -464,7 +466,77 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     assert_eq!(done["next_on_board"]["title"], "B");
     let card = run(&tool, "pm", get).await.unwrap();
     assert_eq!(card["summary"], "shipped");
+    assert_eq!(
+        card["checked"],
+        "Opened the report: totals match the source"
+    );
+    assert_eq!(
+        card["notes"][0]["body"],
+        "shipped\n\nChecked: Opened the report: totals match the source"
+    );
     assert_eq!(card["evidence"], json!(["https://example.org/report"]));
+}
+
+// Failure cases: a card closes without a word on what was checked and nobody hears of it, a bot
+// that cannot check is sent back for ever, `update` goes around the question, a refused stranger
+// uses it up, a reopened card is not asked again, or an old check stands for the new result.
+#[tokio::test]
+async fn a_result_nobody_checked_is_sent_back_once() {
+    let (_dir, _store, tool) = team_with_pm().await;
+    let create = json!({"action": "create", "title": "Report", "assigned_agent": "dev"});
+    for close in [
+        json!({"action": "complete", "note": "Written"}),
+        json!({"action": "complete", "note": "Written", "checked": "  "}),
+        json!({"action": "update", "status": "completed"}),
+    ] {
+        let card = run(&tool, "pm", create.clone()).await.unwrap();
+        let id = &card["id"];
+        let get = json!({"action": "get", "id": id});
+        let mut close = close;
+        close["id"] = id.clone();
+        assert!(run(&tool, "qa", close.clone()).await.is_err());
+        for _ in 0..2 {
+            let back = run(&tool, "dev", close.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(back.contains("verify-work"), "{back}");
+            let open = run(&tool, "dev", get.clone()).await.unwrap();
+            assert_ne!(open["status"], "completed");
+            assert_eq!(open["notes"], json!([]));
+
+            run(&tool, "dev", close.clone()).await.unwrap();
+            let closed = run(&tool, "pm", get.clone()).await.unwrap();
+            assert_eq!(closed["status"], "completed");
+            assert!(closed.get("checked").is_none_or(Value::is_null), "{closed}");
+            // The manager reopens it: the next result is asked about again.
+            let reopen = json!({"action": "update", "id": id, "status": "in_progress"});
+            run(&tool, "pm", reopen).await.unwrap();
+            let sql = "DELETE FROM bot_task_notes";
+            sqlx::query(sql).execute(tool.pool.as_ref()).await.unwrap();
+        }
+    }
+
+    let card = run(&tool, "pm", create).await.unwrap();
+    let id = &card["id"];
+    let checked = json!({"action": "complete", "id": id, "checked": "Tests pass"});
+    run(&tool, "dev", checked).await.unwrap();
+    let get = json!({"action": "get", "id": id});
+    let closed = run(&tool, "pm", get.clone()).await.unwrap();
+    assert_eq!(closed["checked"], "Tests pass");
+    run(
+        &tool,
+        "pm",
+        json!({"action": "update", "id": id, "status": "in_progress"}),
+    )
+    .await
+    .unwrap();
+    let unsaid = json!({"action": "complete", "id": id, "note": "Second version"});
+    assert!(run(&tool, "dev", unsaid.clone()).await.is_err());
+    run(&tool, "dev", unsaid).await.unwrap();
+    let closed = run(&tool, "pm", get).await.unwrap();
+    assert_eq!(closed["summary"], "Second version");
+    assert_eq!(closed["checked"], Value::Null);
 }
 
 #[tokio::test]
@@ -531,7 +603,7 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
     run(
         &tool,
         "pm",
-        json!({"action":"complete","id":b["id"],"note":"finished"}),
+        json!({"action":"complete","id":b["id"],"note":"finished","checked":"Read it"}),
     )
     .await
     .unwrap();
@@ -733,7 +805,7 @@ async fn only_the_manager_can_confirm_the_current_completion() {
     .await
     .unwrap();
     let id = &card["id"];
-    let done = json!({"action":"complete","id":id,"note":"Shipped"});
+    let done = json!({"action":"complete","id":id,"note":"Shipped","checked":"Ran it"});
     run(&tool, "dev", done.clone()).await.unwrap();
     let inbox = store.inbox(&pm, false).await.unwrap();
     assert_eq!(inbox.len(), 1);
@@ -808,7 +880,7 @@ async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
     run(
         &tool,
         "dev",
-        json!({"action":"complete","id":id,"note":"Shipped"}),
+        json!({"action":"complete","id":id,"note":"Shipped","checked":"Ran it"}),
     )
     .await
     .unwrap();

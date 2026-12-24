@@ -40,4 +40,4 @@ Task {id} assigned to {owner} is overdue waiting for input. Inspect team_tasks g
 
 # Completion review
 
-Review board task {id} with team_tasks get. Compare the result summary and linked evidence with the requested deliverables. If satisfied, call team_tasks confirm with id and the review_token from get. Confirmation allows eventual cleanup under the server retention policy. If evidence is missing, leave it unconfirmed and request corrections. Never delete the card to acknowledge a result.
+Review board task {id} with team_tasks get. `checked` is what its owner says it tested. Open or run the result yourself and compare it with the requested deliverables, looking hardest at what `checked` leaves out. If satisfied, call team_tasks confirm with id and the review_token from get. Confirmation allows eventual cleanup under the server retention policy. If something fails or evidence is missing, leave it unconfirmed and request corrections. Never delete the card to acknowledge a result.

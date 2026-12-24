@@ -159,6 +159,15 @@ pub struct UpdateBotTaskInput {
     pub areas: Option<Vec<String>>,
 }
 
+/// What a bot hands in when it closes a card.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Report<'a> {
+    pub summary: Option<&'a str>,
+    /// What it checked in the result, and what came out.
+    pub checked: Option<&'a str>,
+    pub evidence: &'a [String],
+}
+
 #[derive(Clone)]
 pub struct BotTaskStore {
     pool: Arc<SqlitePool>,
@@ -359,11 +368,10 @@ impl BotTaskStore {
         &self,
         id: &str,
         author: &str,
-        summary: Option<&str>,
-        evidence: &[String],
+        report: Report<'_>,
     ) -> Result<BotTask> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let updated = Self::complete_in(&mut tx, id, author, summary, evidence).await?;
+        let updated = Self::complete_in(&mut tx, id, author, report).await?;
         tx.commit().await?;
         Ok(updated)
     }
@@ -372,15 +380,19 @@ impl BotTaskStore {
         tx: &mut sqlx::SqliteConnection,
         id: &str,
         author: &str,
-        summary: Option<&str>,
-        evidence: &[String],
+        report: Report<'_>,
     ) -> Result<BotTask> {
-        let summary = summary.map(str::trim).filter(|s| !s.is_empty());
-        if summary.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
-            return Err(AppError::Validation(format!(
-                "note must be at most {MAX_NOTE_CHARS} characters"
-            )));
-        }
+        let said = |text: Option<&str>, field: &str| {
+            let text = text.map(str::trim).filter(|s| !s.is_empty());
+            if text.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
+                return Err(AppError::Validation(format!(
+                    "{field} must be at most {MAX_NOTE_CHARS} characters"
+                )));
+            }
+            Ok(text.map(str::to_owned))
+        };
+        let summary = said(report.summary, "note")?;
+        let checked = said(report.checked, "checked")?;
         let updated = Self::update_in(
             tx,
             id,
@@ -390,8 +402,12 @@ impl BotTaskStore {
             },
         )
         .await?;
-        crate::task_evidence::record_in(tx, id, summary, evidence).await?;
-        if let Some(body) = summary {
+        crate::task_evidence::record_in(tx, id, summary.as_deref(), report.evidence).await?;
+        crate::task_evidence::record_checked_in(tx, id, checked.as_deref()).await?;
+        let checked = checked.map(|text| format!("Checked: {text}"));
+        let note: Vec<String> = summary.into_iter().chain(checked).collect();
+        if !note.is_empty() {
+            let body = note.join("\n\n");
             let note_id = Uuid::new_v4().to_string();
             sqlx::query(
                 "INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES(?,?,?,?,?)",
@@ -399,7 +415,7 @@ impl BotTaskStore {
             .bind(&note_id)
             .bind(id)
             .bind(author)
-            .bind(body)
+            .bind(&body)
             .bind(&updated.updated_at)
             .execute(&mut *tx)
             .await?;
@@ -410,7 +426,7 @@ impl BotTaskStore {
                     id: note_id,
                     task_id: id.to_owned(),
                     author: author.to_owned(),
-                    body: body.to_owned(),
+                    body,
                     kind: if author == "system" {
                         "system_event"
                     } else {
@@ -514,7 +530,8 @@ impl BotTaskStore {
             "UPDATE bot_tasks \
              SET title = ?2, description = ?3, status = ?4, priority = ?5, assigned_agent = ?6, \
                  position = ?7, expected_proof = ?8, labels_json = ?9, updated_at = ?10, \
-                 completed_at = ?11, areas_json = ?12 \
+                 completed_at = ?11, areas_json = ?12, \
+                 check_asked_at = CASE WHEN ?4 = 'completed' THEN NULL ELSE check_asked_at END \
              WHERE id = ?1",
         )
         .bind(id)

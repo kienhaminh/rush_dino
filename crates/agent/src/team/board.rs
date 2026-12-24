@@ -71,7 +71,7 @@ pub fn task_brief_for_card(task: &BotTask, is_group_card: bool) -> String {
              tagging `@<bot>` to work through it with teammates first; only tag `@operator` when teammates \
              cannot resolve it or user input is required. \
              When you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
-             with a one-line result note and evidence links when available.",
+             with a one-line result note, what you tested in `checked`, and evidence links when available.",
         );
     }
     prompt
