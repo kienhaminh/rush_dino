@@ -201,6 +201,13 @@ impl Team {
         .unwrap()
     }
 
+    async fn turns(&self) -> i64 {
+        sqlx::query_scalar("SELECT turns FROM group_rounds")
+            .fetch_one(self.pool.as_ref())
+            .await
+            .unwrap()
+    }
+
     async fn state(&self) -> String {
         sqlx::query_scalar("SELECT state FROM group_rounds ORDER BY created_at DESC LIMIT 1")
             .fetch_one(self.pool.as_ref())
@@ -463,6 +470,78 @@ async fn a_bot_can_speak_while_it_works() {
 
     // A bot whose work the operator stopped starts nothing new.
     assert!(team.say("drums", "@lyrics one more thing").await.is_err());
+}
+
+impl Team {
+    /// Gives a turn that has begun a run, as the model working on it has.
+    async fn runs(&self, slug: &str, turn: &str) {
+        sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('run','assistant','running','s',NULL,'t','i','p','m','now','now')")
+            .execute(self.pool.as_ref()).await.unwrap();
+        sqlx::query("INSERT INTO peer_inbox_runs(message_id,run_id) VALUES(?,'run')")
+            .bind(turn)
+            .execute(self.pool.as_ref())
+            .await
+            .unwrap();
+        let conversation = wakes::conversation_id(&self.group, &self.bots[slug]);
+        crate::conversation::ConversationManager::new(self.pool.clone())
+            .create_agent_conversation_with_id(&conversation, "Group turn")
+            .await
+            .unwrap();
+    }
+
+    /// What the run has taken in after another look at the chat.
+    async fn hears(&self, slug: &str, ending: bool) -> Vec<String> {
+        let conversation = wakes::conversation_id(&self.group, &self.bots[slug]);
+        wakes::absorb(&self.pool, &conversation, "run", ending)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id ORDER BY s.sequence",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_bot_at_work_hears_what_its_teammates_say_to_it() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    for (slug, part) in [("drums", "Chorus drums"), ("mixer", "Mix")] {
+        let turn = team.begin(slug).await;
+        team.take(slug, part, &[]).await.unwrap();
+        team.end(&turn, &format!("I take the {part}.")).await;
+    }
+    let mixer = team.begin("mixer").await;
+    team.runs("mixer", &mixer).await;
+    let drums = team.begin("drums").await;
+    let turns = team.turns().await;
+    team.say("drums", "@mixer it is 92 BPM now.").await.unwrap();
+    team.say("drums", "@mixer how loud is the kick?")
+        .await
+        .unwrap();
+    assert_eq!(team.queue().await, ["mixer reply"]);
+
+    // The end of a turn leaves teammates to a turn of their own; its next step takes them in.
+    assert!(team.hears("mixer", true).await.is_empty());
+    let heard = team.hears("mixer", false).await;
+    assert_eq!(heard.len(), 1);
+    assert!(wakes::is_from_teammates(&heard[0]), "{heard:?}");
+    assert!(
+        heard[0]
+            .ends_with("@drums: @mixer it is 92 BPM now.\n\n@drums: @mixer how loud is the kick?"),
+        "{heard:?}"
+    );
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.turns().await, turns, "no turn was taken for it");
+
+    // Whoever asked and still works gets the answer.
+    team.end(&mixer, "Mixed at 92 BPM, kick at -6 dB.").await;
+    assert_eq!(team.queue().await, ["drums reply"]);
+    team.end(&drums, "Kick doubled.").await;
+    assert!(!wakes::is_from_teammates("Keep it slow"));
 }
 
 #[tokio::test]
@@ -797,24 +876,12 @@ async fn an_owner_going_on_later_and_a_new_message_reach_only_whom_they_concern(
     assert_eq!(team.queue().await, ["drums note", "lyrics take"]);
 
     // The running turn takes it in at its next step.
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('run','assistant','running','s',NULL,'t','i','p','m','now','now')")
-        .execute(team.pool.as_ref()).await.unwrap();
-    let conversation = wakes::conversation_id(&team.group, &team.bots["drums"]);
-    crate::conversation::ConversationManager::new(team.pool.clone())
-        .create_agent_conversation_with_id(&conversation, "Group turn")
-        .await
-        .unwrap();
-    wakes::absorb(&team.pool, &conversation, "run")
-        .await
-        .unwrap();
+    team.runs("drums", &running).await;
+    assert_eq!(
+        team.hears("drums", false).await,
+        ["Keep it slow, and write a verse"]
+    );
     assert_eq!(team.queue().await, ["lyrics take"]);
-    let heard: String = sqlx::query_scalar(
-        "SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id='run'",
-    )
-    .fetch_one(team.pool.as_ref())
-    .await
-    .unwrap();
-    assert_eq!(heard, "Keep it slow, and write a verse");
     team.end(&running, "Slow beat done.").await;
     assert_eq!(team.parts().await, ["Beat: drums completed"]);
 }

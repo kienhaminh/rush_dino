@@ -1,4 +1,4 @@
-//! Same-run operator input. The inbox and closing barrier share SQLite's writer lock.
+//! Same-run operator input, and in a group what teammates say to the bot. The inbox and closing barrier share SQLite's writer lock.
 use std::{collections::HashSet, sync::Arc};
 
 use rushdino_common::{
@@ -103,7 +103,8 @@ fn group_turn(context: &ToolExecutionContext) -> Option<&str> {
         .filter(|id| crate::groups::wakes::group_of_conversation(id).is_some())
 }
 
-/// The operator messages of this run not in `seen`, recorded as the turn's operator input.
+/// The messages sent to this run not in `seen`; the operator's are recorded as the turn's
+/// operator input.
 /// `close` also stops admission when none is pending (see [`boundary`]). Returns nothing for
 /// a turn that is not [`steerable`].
 pub(crate) async fn take(
@@ -115,12 +116,16 @@ pub(crate) async fn take(
         return Ok(Vec::new());
     };
     if let Some(conversation) = group_turn(context) {
-        crate::groups::wakes::absorb(pool, conversation, run).await?;
+        crate::groups::wakes::absorb(pool, conversation, run, close).await?;
     }
     let pending = boundary(pool, run, seen, close).await?;
     if let Some(conversation) = group_turn(context) {
-        // Only the operator's posts are taken in, as they wrote them.
-        add_operator_messages(context, conversation, &pending)?;
+        let operator: Vec<Message> = pending
+            .iter()
+            .filter(|message| !crate::groups::wakes::is_from_teammates(&message.content))
+            .cloned()
+            .collect();
+        add_operator_messages(context, conversation, &operator)?;
     } else if context.turn == crate::caller::Turn::Main {
         if let Some(conversation_id) = &context.conversation_id {
             record_operator_messages(context, conversation_id, &pending)?;
