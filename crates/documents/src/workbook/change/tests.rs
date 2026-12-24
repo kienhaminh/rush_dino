@@ -1,6 +1,6 @@
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 
-use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+use zip::ZipArchive;
 
 use super::*;
 use crate::workbook::results::Given;
@@ -24,15 +24,6 @@ fn costs() -> Vec<(&'static str, String)> {
         ("xl/worksheets/sheet2.xml", "<worksheet xmlns=\"main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>Chi!C6*2</f><v>180</v></c><c r=\"B1\"><f>Chi!C3</f><v>30</v></c></row></sheetData></worksheet>"),
     ];
     parts.map(|(name, text)| (name, text.to_owned())).into()
-}
-
-fn packed(parts: &[(&str, String)]) -> Vec<u8> {
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, text) in parts {
-        out.start_file(*name, SimpleFileOptions::default()).unwrap();
-        out.write_all(text.as_bytes()).unwrap();
-    }
-    out.finish().unwrap().into_inner()
 }
 
 /// Works out `=A`, sums of an area, and products, which is all these tests need.
@@ -123,7 +114,12 @@ fn change(parts: &[(&str, String)], changes: &[(&str, &str)]) -> Result<File, St
         .iter()
         .map(|(at, says)| (own(at), own(says)))
         .collect();
-    set_cells(&packed(parts), &changes, &count).map(|changed| File(changed.file, changed.notes))
+    let parts: Vec<_> = parts
+        .iter()
+        .map(|(name, xml)| (*name, xml.as_str()))
+        .collect();
+    set_cells(&crate::office(&parts), &changes, &count)
+        .map(|changed| File(changed.file, changed.notes))
 }
 
 fn why(parts: &[(&str, String)], at: &str, says: &str) -> String {

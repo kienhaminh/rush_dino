@@ -2750,7 +2750,6 @@ dependencies = [
  "tracing",
  "uuid",
  "walkdir",
- "zip",
 ]
 
 [[package]]
