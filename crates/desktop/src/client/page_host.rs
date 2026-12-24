@@ -171,7 +171,7 @@ impl PageHost {
 
     /// What the data file holds, with what the page changed since. Changes that reach the file
     /// while it is read are in one or the other.
-    fn read(&self) -> Result<Items, String> {
+    pub fn kept(&self) -> Result<Items, String> {
         let before = self.state().unsaved.clone();
         let for_bot = self.0.for_bot.load(Ordering::Relaxed);
         let mut items = page_data::read(&self.0.root, &self.0.page, for_bot)?;
@@ -187,7 +187,7 @@ impl PageHost {
 
     /// The page's data as it starts, as JSON, and what is wrong with its file.
     pub fn data(&self) -> (String, Option<String>) {
-        let (items, problem) = match self.read() {
+        let (items, problem) = match self.kept() {
             Ok(items) => (items, None),
             Err(problem) => (Items::new(), Some(problem)),
         };
@@ -200,7 +200,7 @@ impl PageHost {
     pub async fn changed(&self) -> Result<Option<String>, String> {
         let _turn = self.0.writing.lock().await;
         let host = self.clone();
-        let now = tokio::task::spawn_blocking(move || host.read())
+        let now = tokio::task::spawn_blocking(move || host.kept())
             .await
             .map_err(|e| e.to_string())??;
         let mut state = self.state();

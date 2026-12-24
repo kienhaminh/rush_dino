@@ -37,7 +37,6 @@ pub(super) fn edited(original: &str, edited: &str) -> String {
     output
 }
 
-/// Relative links are resolved within the Space, with / relative to the bundle root.
 pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
     if href.starts_with("rushdino://")
         || href.starts_with("https://")
@@ -45,6 +44,12 @@ pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
     {
         return Some(href.into());
     }
+    linked_file(document, href).map(|path| space_file_link(space, &path))
+}
+
+/// The file of the Space a document names. Relative links are resolved within the Space, with /
+/// relative to the bundle root.
+pub(in super::super) fn linked_file(document: &str, href: &str) -> Option<String> {
     let path = percent_decode(href.split(['?', '#']).next()?)?;
     if path.is_empty()
         || path.starts_with("//")
@@ -73,7 +78,7 @@ pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
         }
     }
     let result = parts.join("/");
-    space_relative_path(&result).then(|| space_file_link(space, &result))
+    space_relative_path(&result).then_some(result)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

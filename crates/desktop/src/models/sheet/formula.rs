@@ -131,7 +131,8 @@ impl Cells {
         }
     }
 
-    fn write(&self) -> String {
+    /// As a formula names them.
+    pub fn write(&self) -> String {
         let col = |r: &Reference| {
             let fixed = if r.fixed_col { "$" } else { "" };
             format!("{fixed}{}", column_name(r.place.col))

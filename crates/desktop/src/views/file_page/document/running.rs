@@ -34,6 +34,33 @@ impl Running {
 }
 
 impl FilePage {
+    /// The page that runs `text` on the screen as a PDF, in the state the user brought it to.
+    pub(super) fn running_sheet(
+        &self,
+        text: &str,
+    ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + use<>> {
+        let state = &self.document.page;
+        let running = state.running.as_ref().filter(|_| state.shows_running())?;
+        if running.shown.as_deref() != Some(text) {
+            return None;
+        }
+        let (send, sheet) = oneshot::channel();
+        running.page.sheet(MainThreadMarker::new()?, move |pdf| {
+            let _ = send.send(pdf);
+        });
+        Some(async move {
+            sheet
+                .await
+                .unwrap_or_else(|_| Err("the page was closed".to_owned()))
+        })
+    }
+
+    /// The files the page asked for while it ran here.
+    pub(super) fn asked_for(&self) -> Vec<String> {
+        let running = self.document.page.running.as_ref();
+        running.map_or_else(Vec::new, |running| running.page.files())
+    }
+
     pub(super) fn render_running(
         &mut self,
         window: &mut Window,

@@ -36,7 +36,6 @@ pub(in super::super) struct CanvasEditorState {
     /// Frames are being made or taken away.
     pub(super) creating: bool,
     /// A picture of a frame is being saved.
-    pub(super) exporting: bool,
     pub(super) error: Option<String>,
     #[cfg(feature = "visual-snapshot")]
     pub(in super::super) fixture: bool,
@@ -60,9 +59,6 @@ impl CanvasEditorState {
             || self.places.saving
             || self.slides.is_changed()
             || self.shared.is_saving()
-    }
-    pub(in super::super) fn is_exporting(&self) -> bool {
-        self.exporting
     }
     pub(in super::super) fn is_saving(&self) -> bool {
         self.pending.values().any(|p| p.buffer.saving)

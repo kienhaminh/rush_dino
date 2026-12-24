@@ -13,9 +13,11 @@ mod web;
 
 #[cfg(target_os = "macos")]
 mod native {
+    use std::io::Read as _;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use futures::channel::oneshot::Receiver;
     use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
     use objc2::AllocAnyThread as _;
     use objc2_foundation::NSData;
@@ -28,7 +30,9 @@ mod native {
         theme,
         views::file_page::{
             FilePage,
-            snapshot::{Board, board, commit_field, commit_shared, draw_deck, on_board, page},
+            snapshot::{
+                Board, Exported, board, commit_field, commit_shared, export, on_board, page,
+            },
         },
     };
 
@@ -73,12 +77,16 @@ setInterval(() => {
     const PARTS: &str = "customElements.define(\"app-nav\", class extends HTMLElement {\n  \
         connectedCallback() { this.innerHTML = `<nav><a>Home</a></nav>`; }\n});\n";
 
-    /// A slide that says it runs, on a ground of its own. Its title comes in slowly.
+    /// A slide that says it runs, on a ground of its own. Its title comes in slowly, and some of
+    /// its text stands beside elements, in none of its own.
     fn slide(title: &str, ground: &str) -> String {
         format!(
             "<!doctype html><style>body {{ background: {ground} }} \
              h1 {{ opacity: 0; transition: opacity .6s }} .on h1 {{ opacity: 1 }}</style>\
-             <h1>{title}</h1><script>addEventListener('load', () => setTimeout(() => {{ \
+             <h1>{title}</h1><div style='display: flex'>Loose</div><div>Beside<p>block</p></div>\
+             <x-box></x-box><script>customElements.define('x-box', class extends HTMLElement {{ \
+             connectedCallback() {{ this.attachShadow({{ mode: 'open' }}).innerHTML = 'Inside' }} }}); \
+             addEventListener('load', () => setTimeout(() => {{ \
              document.body.className = 'on'; \
              throw new Error(`{title} ran ${{innerWidth}} ${{innerHeight}}`) }}))</script>"
         )
@@ -91,6 +99,28 @@ setInterval(() => {
     }
 
     impl Run {
+        /// Starts to export the file as the type the menu calls `label`.
+        fn export(&mut self, label: &str) -> Receiver<Exported> {
+            let page = self.page.clone();
+            self.cx
+                .update_window(self.window, |_, w, app| export(&page, label, w, app))
+                .unwrap()
+                .unwrap()
+        }
+
+        fn exported(&mut self, file: &mut Receiver<Exported>) -> Vec<u8> {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if let Some(file) = file.try_recv().unwrap() {
+                    let (bytes, note) = file.unwrap();
+                    assert_eq!(note, None);
+                    return bytes;
+                }
+                assert!(Instant::now() < deadline, "the export never came");
+                self.until("the export", |_| true);
+            }
+        }
+
         fn until(&mut self, what: &str, done: impl Fn(&Board) -> bool) -> Board {
             let deadline = Instant::now() + Duration::from_secs(60);
             loop {
@@ -290,7 +320,8 @@ setInterval(() => {
             told(board, "Start ran 1920 1080")
         });
         assert!(!told(&first, "End ran") && !told(&first, "Later ran"));
-        let mut pdf = run.cx.update(|cx| draw_deck(&run.page, cx)).unwrap();
+        let mut pdf = run.export("PDF (.pdf)");
+        let mut show = run.export("PowerPoint (.pptx)");
         for _ in 0..2 {
             run.on_board(
                 r#"webkit.messageHandlers.rushPage.postMessage(
@@ -301,14 +332,7 @@ setInterval(() => {
 
         // The slide that is skipped is no page of the PDF. Words stay words, those that come in
         // slowly too.
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let pdf = loop {
-            if let Some(pdf) = pdf.try_recv().unwrap() {
-                break pdf.unwrap();
-            }
-            assert!(Instant::now() < deadline, "the PDF never came");
-            run.until("the PDF", |_| true);
-        };
+        let pdf = run.exported(&mut pdf);
         let pages = unsafe {
             let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &NSData::with_bytes(&pdf));
             let pdf = pdf.unwrap();
@@ -317,7 +341,38 @@ setInterval(() => {
                 .collect::<Vec<_>>()
         };
         let pages: Vec<_> = pages.iter().map(|page| page.trim()).collect();
-        assert_eq!(pages, ["Start", "End"]);
+        assert_eq!(pages.len(), 2);
+        assert!(pages[0].starts_with("Start") && pages[1].starts_with("End"));
+
+        // In PowerPoint the words are over a picture that has none of them.
+        let show = run.exported(&mut show);
+        let mut show = zip::ZipArchive::new(std::io::Cursor::new(show)).unwrap();
+        for (number, text) in [(1, "Start"), (2, "End")] {
+            let mut xml = String::new();
+            let name = format!("ppt/slides/slide{number}.xml");
+            show.by_name(&name)
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            for text in [text, "Loose", "Beside", "Inside"] {
+                assert!(xml.contains(&format!("<a:t>{text}</a:t>")), "{text}: {xml}");
+            }
+            let mut picture = Vec::new();
+            let name = format!("ppt/media/slide{number}.png");
+            show.by_name(&name)
+                .unwrap()
+                .read_to_end(&mut picture)
+                .unwrap();
+            let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
+            assert_eq!(picture.dimensions(), (3840, 2160));
+            let ground = picture.get_pixel(3839, 2159);
+            let near = |pixel: &image::Rgb<u8>| {
+                let mut parts = pixel.0.iter().zip(ground.0);
+                parts.all(|(part, ground)| part.abs_diff(ground) < 8)
+            };
+            assert!(picture.pixels().all(near), "{text} is still in the picture");
+        }
+        assert!(show.by_name("ppt/slides/slide3.xml").is_err());
     }
 }
 

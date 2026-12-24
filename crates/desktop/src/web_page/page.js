@@ -16,10 +16,15 @@
   const read = () => {
     if (items) return items;
     items = new Map();
-    const asked = new XMLHttpRequest();
-    asked.open("GET", new URL("/.data", location.href), false);
-    asked.send();
-    for (const [key, text] of Object.entries(JSON.parse(asked.responseText))) {
+    // A page that was exported has it in itself (`alone.js`).
+    let kept = app.kept;
+    if (kept === undefined) {
+      const asked = new XMLHttpRequest();
+      asked.open("GET", new URL("/.data", location.href), false);
+      asked.send();
+      kept = asked.responseText;
+    }
+    for (const [key, text] of Object.entries(JSON.parse(kept))) {
       items.set(key, text);
       used += size(key, text);
     }
