@@ -26,6 +26,8 @@ pub enum TeamTaskAction {
     Create,
     Update,
     Delete,
+    /// Start the task's bot on it. Its result comes back as a message that wakes you, so end your
+    /// turn rather than wait for it or keep checking.
     Dispatch,
     /// List Main and teammates, including descriptions, claim tags and assigned skill names.
     ListAgents,
@@ -357,7 +359,7 @@ impl TeamTasksTool {
                         .collect();
                     return Ok(json!({ "items": items }));
                 }
-                let raw_id = require_non_empty(args.id, "id")?;
+                let raw_id = require_non_empty(args.id.or(args.agent_id), "id")?;
                 let id = normalize_agent_name(&raw_id);
                 let agent = self
                     .agent_manager

@@ -79,11 +79,18 @@ pub(crate) async fn arm(
             peer
         }
     };
-    let existing:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_waits WHERE task_id=? AND state IN ('waiting','overdue'))").bind(id).fetch_one(&mut *tx).await?;
-    if existing {
-        return Err(invalid(
-            "a wait is already active; use get or cancel_wait first",
-        ));
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT reason FROM task_waits WHERE task_id=? AND state IN ('waiting','overdue')",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(reason) = existing {
+        return Err(AppError::Validation(format!(
+            "this card already waits ({reason}), and a card waits for one thing at a time: \
+             end your turn, and wait for the next thing when this one wakes you, or use \
+             cancel_wait first"
+        )));
     }
     let now = Utc::now().to_rfc3339();
     sqlx::query("UPDATE bot_tasks SET status=CASE WHEN ?='operator' THEN 'needs_you' ELSE status END,updated_at=? WHERE id=?")

@@ -13,6 +13,7 @@ use rushdino_common::{
 use super::{accepts_new_work, AdmissionOrigin, RunStart};
 use crate::{
     caller::{self, Caller, Turn},
+    channel_turn::NO_REPLY,
     engine::{
         bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
         AssistantRunOverrides,
@@ -869,21 +870,20 @@ impl AgentEngine {
 /// Closing synthesis guidance for Main's team wake, avoiding premature final synthesis while
 /// sibling teammates still have active work on the same mission.
 fn team_wake_synthesis_instruction(targets: &str, has_active_siblings: bool) -> String {
-    if has_active_siblings {
-        format!(
-            "Verify any required proof against concrete evidence and continue coordinating if needed. \
-             Other teammates are still working on this mission, so avoid synthesizing a premature final \
-             answer yet (give only a brief progress check-in or wait cleanly unless an urgent blocker \
-             requires operator input). Do not forward raw logs unless asked, and do not re-message {targets} \
-             just to acknowledge."
-        )
+    let now = if has_active_siblings {
+        "Verify any required proof against concrete evidence and continue coordinating if needed. \
+         Other teammates are still working on this mission, so avoid synthesizing a premature final \
+         answer yet: the operator hears from you now only about an urgent blocker that needs them."
     } else {
-        format!(
-            "Verify any required proof against concrete evidence and synthesize one concise response \
-             for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-             unless asked, and do not re-message {targets} just to acknowledge."
-        )
-    }
+        "Verify any required proof against concrete evidence and synthesize one concise response \
+         for the operator (or continue coordinating if more work remains)."
+    };
+    format!(
+        "{now} Do not forward raw logs unless asked, and do not re-message {targets} just to \
+         acknowledge. Your answer is posted to the operator as a new message: if it would tell them \
+         nothing they need beyond what you already told them, answer exactly {NO_REPLY}, which posts \
+         nothing."
+    )
 }
 
 /// The line that tells Main a teammate's message carries content written outside the workspace.
@@ -914,5 +914,8 @@ mod team_wake_tests {
         assert!(without_siblings.contains("synthesize one concise response for the operator"));
         assert!(!without_siblings.contains("avoid synthesizing a premature final answer yet"));
         assert!(without_siblings.contains("do not re-message `alice` just to acknowledge"));
+        for text in [with_siblings, without_siblings] {
+            assert!(text.contains("answer exactly [NO_REPLY]"), "{text}");
+        }
     }
 }

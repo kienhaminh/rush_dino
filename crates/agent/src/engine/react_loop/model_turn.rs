@@ -207,9 +207,24 @@ impl ModelTurns<'_> {
         } else {
             rich_content.fallback_text.clone()
         };
+        // Main heard from its team and has nothing new for the operator: the chat gets no message.
+        let is_silent = !in_group
+            && self.exec_ctx.is_main()
+            && self.exec_ctx.turn == crate::caller::Turn::Agent
+            && self.exec_ctx.loop_id.is_none()
+            && !crate::channel_turn::serves_telegram(self.exec_ctx)
+            && response
+                .content
+                .trim()
+                .eq_ignore_ascii_case(crate::channel_turn::NO_REPLY);
+        if is_silent {
+            response.content.clear();
+            rich_content = RichContent::plain_text("");
+        }
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();
         messages.push(Message {
+            is_ephemeral: is_silent.then_some(true),
             rich_content: response.rich_content.clone(),
             thinking: response.thinking.clone(),
             anthropic_content: response.anthropic_content.clone(),

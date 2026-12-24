@@ -58,7 +58,7 @@ You can ask Dino to hand work off between bots:
 
 In a bot's chat, the messages bots send each other between two replies show as one line in the header of the reply they led to, such as **Architect and Builder · 3 messages**. Select the line to see each message with its time and first line, and select a message to open the other bot's chat. Messages that no reply has followed yet show as one line of their own.
 
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Open **Board** in the sidebar to check progress while bots work.
+For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. When Main splits a card over several bots, each result comes back to Main, and you hear from it once the last one is in or when a decision is yours. Open **Board** in the sidebar to check progress while bots work.
 
 ### Track work on the Board
 
@@ -71,7 +71,7 @@ The Board and List show four task statuses.
 
 Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a creation period in UTC. Totals include archived cards and counts of deleted completions. The main columns contain live, unarchived cards. Use **Archived** to find older results. Search by title, task ID, label or description. In List, select a column to sort or group by status, assignee or priority.
 
-Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
+Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. A bot that a comment names with `@` can read that card and answer on it, also when the card belongs to another bot. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
 
 ### Review and merge a pull request
 

@@ -1324,7 +1324,11 @@ async fn enqueue_inner(
         .bind(path)
         .fetch_optional(&mut *tx)
         .await?
-        .ok_or_else(|| AppError::NotFound("linked local file or device grant".into()))?;
+        .ok_or_else(|| {
+            AppError::NotFound(format!(
+                "{path}. It is not in this Space, as list_files shows it, or no computer is linked"
+            ))
+        })?;
         if row.try_get::<bool, _>("is_folder")? {
             return Err(AppError::Validation(format!(
                 "{path} is a folder; name a file in it, as list_files shows them"
