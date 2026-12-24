@@ -13,6 +13,7 @@ platforms = [
 workspace-members = [
     "rushdino-video",
     "rushdino-client-rpc",
+    "rushdino-documents",
     "rushdino-local-client",
     "rushdino-widgets",
 ]

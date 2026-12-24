@@ -157,6 +157,21 @@ While you drag a slider, the frame on screen shows the result. When you let go, 
 
 Every face in a clip gets the same settings. If RushDino finds no face in a clip, it says so and leaves the clip unchanged. Faces are found on your Mac and the video is never uploaded for it. Retouch needs the macOS app: other systems open the project but can't render a retouched clip.
 
+## Ask a bot about a PDF or an Office file
+
+Drop a contract, a report or a price list into My Space and ask about it: "What does `contract.pdf` say about late payment?", "Compare the totals in `budget.xlsx` with last year's". Bots read these files while the RushDino app is open on the linked computer:
+
+- **PDFs** page by page, with columns and tables in the order you read them. A bot can also look at a page, so scans, charts and signed forms work with a model that can see pictures.
+- **Word** documents with their headings, lists, tables, footnotes and comments. Tracked changes read as if you had accepted them.
+- **Excel** workbooks sheet by sheet, hidden ones too, with the results and the formulas behind them.
+- **PowerPoint** decks slide by slide, with the speaker notes and the numbers behind charts.
+
+Long files are read in parts, and you can point to a page: "Start at page 40 of `manual.pdf`". Files with a password can't be read. Older files (`.doc`, `.xls`, `.ppt`) and `.rtf` and `.odt` are read in the macOS app.
+
+Bots never change these files. When you want a new version, they write it as a document, a table or slides in My Space, which you can [export](#export-a-file) as Word, Excel, PowerPoint or PDF.
+
+The text and pages a bot reads go to the provider of the model it runs on, like everything else in a chat.
+
 ## Ask a bot to watch a video
 
 Bots can work with the videos in My Space while the RushDino app is open on the linked computer:

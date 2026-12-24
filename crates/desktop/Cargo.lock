@@ -6072,6 +6072,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6648,6 +6657,7 @@ dependencies = [
  "reqwest",
  "roxmltree 0.21.2",
  "rushdino-dino",
+ "rushdino-documents",
  "rushdino-local-client",
  "rushdino-retouch",
  "rushdino-video",
@@ -6678,6 +6688,19 @@ dependencies = [
  "resvg 0.46.0",
  "tiny-skia",
  "usvg 0.46.0",
+]
+
+[[package]]
+name = "rushdino-documents"
+version = "0.1.8"
+dependencies = [
+ "flate2",
+ "hayro-interpret",
+ "quick-xml 0.43.0",
+ "roxmltree 0.21.2",
+ "serde",
+ "unicode-normalization",
+ "zip",
 ]
 
 [[package]]
@@ -8316,6 +8339,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8738,7 +8770,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "338e30461b3a2b67d70eb30a6d89f8e0c93a833e07d2ae89085cd070c4a00ac0"
 dependencies = [
  "proc-macro2",
- "quick-xml",
+ "quick-xml 0.41.0",
  "quote",
 ]
 
@@ -9690,7 +9722,7 @@ checksum = "a6c2ad15e0e922856ee89afe862b8992334bbe7953adad56cd1199358cb30566"
 dependencies = [
  "bitflags 2.13.2",
  "libc",
- "quick-xml",
+ "quick-xml 0.41.0",
  "x11",
 ]
 

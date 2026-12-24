@@ -34,13 +34,13 @@ pub enum SpaceAction {
     /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas, a
     /// `*.slides` folder one deck).
     ListFiles,
-    /// Queue a text read on the desktop.
+    /// Queue a read on the desktop of a text, PDF or Office file.
     ReadFile,
     /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
     WriteFile,
     /// Queue replacements of exact passages in a text file.
     EditFile,
-    /// See a page (.html, .svg) as it runs on the desktop, with its script errors.
+    /// See a page (.html, .svg) as it runs on the desktop, with its script errors, or one of a PDF.
     ViewPage,
     /// Make a folder.
     CreateFolder,
@@ -54,6 +54,7 @@ const DEFAULT_STATUS_WAIT_MS: u64 = 3_000;
 const DEFAULT_VIEW_WAIT_MS: u64 = 10_000;
 const VIEW_WIDTH: u32 = 1280;
 const VIEW_HEIGHT: u32 = 900;
+const PAPER_HEIGHT: u32 = 1920;
 
 impl SpaceAction {
     pub fn is_read_only(&self) -> bool {
@@ -121,6 +122,10 @@ pub struct SpaceArgs {
     pub height: Option<u32>,
     /// How far down the page to look, in CSS pixels (view_page; default 0)
     pub top: Option<u32>,
+    /// Page of a PDF to look at (view_page; default 1), or the page, slide or sheet of a PDF or
+    /// Office file to read from (read_file), from 1
+    #[schemars(range(min = 1))]
+    pub page: Option<u32>,
     /// `modified_at` from your last completed `local_job_status` response for this path; required
     /// to replace an existing file (write_file)
     pub expected_modified_at: Option<String>,
@@ -320,6 +325,7 @@ impl SpaceTool {
                             Content::Read {
                                 offset: args.offset.unwrap_or(0),
                                 limit: args.limit,
+                                page: args.page,
                             }
                         };
                         let path = require_non_empty(args.path, "path")?;
@@ -512,16 +518,19 @@ impl SpaceTool {
         if chat.trim().is_empty() {
             return Err(AppError::Validation("Local content requires a chat".into()));
         }
+        let path = require_non_empty(args.path, "path")?;
+        // A PDF's page is on paper: seen whole, unless asked otherwise.
+        let is_paper = path.to_ascii_lowercase().ends_with(".pdf");
+        let tall = if is_paper { PAPER_HEIGHT } else { VIEW_HEIGHT };
         let (width, height) = (
             args.width.unwrap_or(VIEW_WIDTH),
-            args.height.unwrap_or(VIEW_HEIGHT),
+            args.height.unwrap_or(tall),
         );
         if ![width, height].iter().all(|v| (240..=1920).contains(v)) {
             return Err(AppError::Validation(
                 "Window sides must be 240-1920 pixels".into(),
             ));
         }
-        let path = require_non_empty(args.path, "path")?;
         let operation = args
             .operation_id
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -529,6 +538,7 @@ impl SpaceTool {
             width,
             height,
             top: args.top.unwrap_or(0),
+            page: args.page,
         };
         let pool = self.store.pool();
         local_jobs::enqueue_content(pool, space, &path, &operation, look, bot, chat).await?;
@@ -562,7 +572,7 @@ impl SpaceTool {
             }
             (Some("waiting_for_device" | "running"), _) => {
                 job["reason"] = json!(
-                    "The desktop has not answered yet. Call view_page again with this operation_id and the same path, width, height and top."
+                    "The desktop has not answered yet. Call view_page again with this operation_id and the same path, width, height, top and page."
                 );
             }
             _ => {}

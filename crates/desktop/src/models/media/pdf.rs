@@ -36,6 +36,12 @@ pub fn read(path: &Path) -> Result<Document, String> {
         return Err("This PDF is too large to show here.".into());
     }
     let data = std::fs::read(path).map_err(|e| format!("Could not read the PDF: {e}"))?;
+    of(data)
+}
+
+/// Reads the PDF in `data`.
+pub fn of(data: Vec<u8>) -> Result<Document, String> {
+    let bytes = data.len() as u64;
     guarded(|| {
         let pdf = Pdf::new(data).map_err(|error| match error {
             LoadPdfError::Decryption(_) => "This PDF is locked with a password.".to_owned(),
@@ -57,6 +63,11 @@ pub fn read(path: &Path) -> Result<Document, String> {
 impl Document {
     /// Draws page `index` `width` pixels wide, on white paper.
     pub fn draw(&self, index: usize, width: f32) -> Result<Arc<RenderImage>, String> {
+        self.picture(index, width).map(super::picture::drawable)
+    }
+
+    /// Page `index` as [`draw`](Self::draw) shows it, as a picture to send.
+    pub fn picture(&self, index: usize, width: f32) -> Result<RgbaImage, String> {
         let (own_width, own_height) = *self.pages.get(index).ok_or("No such page.")?;
         let scale = (width / own_width)
             .min(MAX_SIDE / own_width)
@@ -76,7 +87,6 @@ impl Document {
             );
             let (width, height) = (u32::from(paper.width()), u32::from(paper.height()));
             RgbaImage::from_raw(width, height, paper.data_as_u8_slice().to_vec())
-                .map(super::picture::drawable)
                 .ok_or_else(|| "Could not draw this page.".to_owned())
         })
     }

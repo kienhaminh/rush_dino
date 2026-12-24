@@ -1,6 +1,7 @@
 //! Device jobs are bounded by both the server lease and the desktop folder grant.
 use super::{
-    PageHost, local_disk, local_render, local_spaces, local_versions, local_video, text_part,
+    PageHost, local_disk, local_document, local_render, local_spaces, local_versions, local_video,
+    text_part,
 };
 use crate::client::{ApiClient, ApiError};
 use crate::models::{
@@ -54,13 +55,15 @@ struct Job {
     #[serde(default)]
     actor: String,
 }
-/// What a job asks of its file besides the path: which lines, the window to look at it in, or
-/// which moments of a video.
+/// What a job asks of its file besides the path: which lines or page, the window to look at it
+/// in, or which moments of a video.
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub(super) struct JobRequest {
     offset: usize,
     limit: Option<usize>,
+    /// The page of a PDF to look at, or the page, slide or sheet to read from, from 1.
+    page: Option<u32>,
     width: u32,
     height: u32,
     top: u32,
@@ -262,6 +265,9 @@ impl Job {
                 local_video::retouched(text, ask)
             });
         }
+        if self.local_id != "folder" && local_document::is_document(&self.path) {
+            return Err("Text is not written over a PDF or an Office file".into());
+        }
         if self.local_id.starts_with("write:") || self.local_id.starts_with("edit:") {
             if self.path.to_ascii_lowercase().ends_with(".rdvideo") {
                 return Err("Video projects change only through their editor".into());
@@ -377,18 +383,58 @@ impl Job {
         })?;
         Ok(self.path.clone())
     }
-    /// Runs the page and takes its picture, small enough to send.
+    /// The lines asked for, what the formulas in them give, and the revision they are of.
+    fn read(&self, root: &Path) -> Result<(text_part::Part, Option<String>, String), String> {
+        let ask = self.request.clone().unwrap_or_default();
+        let before = local_disk::inspect(root, &self.path)?;
+        let text = if local_document::is_document(&self.path) {
+            local_document::text(root, &self.path)?
+        } else {
+            local_disk::read_for_bot(root, &self.path)?.into()
+        };
+        let after = local_disk::inspect(root, &self.path)?;
+        if before != after {
+            return Err("File changed during read".into());
+        }
+        let page = ask
+            .page
+            .map(|page| local_document::line_of_page(&text, page));
+        // Lines count from the start of the file, so a bot that names the page again while it reads
+        // on does not go back to the start of the page.
+        let offset = ask.offset.max(page.transpose()?.unwrap_or(0));
+        let part = text_part::part(&text, offset, ask.limit, MAX_READ_BYTES)?;
+        let values = match FileKind::from_name(&self.path) {
+            FileKind::Table => given::given(&text, part.from, part.to, MAX_VALUES_BYTES),
+            _ => None,
+        };
+        Ok((part, values, after.2))
+    }
+    fn is_pdf(&self) -> bool {
+        FileKind::from_name(&self.path) == FileKind::Pdf
+    }
+    /// Runs the page, or draws that of a PDF, and takes its picture, small enough to send.
     async fn look(&self, api: &ApiClient, space: &str, root: &Path) -> Result<Seen, String> {
         let ask = self.request.clone().unwrap_or_default();
         let (dir, path) = (root.to_owned(), self.path.clone());
-        let text = tokio::task::spawn_blocking(move || local_disk::read_for_bot(&dir, &path))
-            .await
-            .map_err(|e| e.to_string())??;
         let at = LookAt::window(
             ask.width.clamp(240, 1920),
             ask.height.clamp(240, 1920),
             ask.top,
         );
+        if self.is_pdf() {
+            return tokio::task::spawn_blocking(move || {
+                let window = (at.width, at.height, at.top);
+                let number = ask.page.unwrap_or(1).max(1);
+                let mut seen = local_document::look(&dir, &path, number, window)?;
+                seen.picture = compact(&seen.picture, at.width)?;
+                Ok(seen)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        let text = tokio::task::spawn_blocking(move || local_disk::read_for_bot(&dir, &path))
+            .await
+            .map_err(|e| e.to_string())??;
         let runtime = tokio::runtime::Handle::current();
         let root = root.to_owned();
         let page = PageHost::new(api.clone(), runtime, space, root, &self.path).for_bot();
@@ -648,28 +694,11 @@ impl ApiClient {
                 match job.kind.as_str() {
                     "check" => "available".to_string(),
                     "read" => {
-                        let (dir, path) = (root.clone(), job.path.clone());
-                        let ask = job.request.clone().unwrap_or_default();
-                        match tokio::task::spawn_blocking(move || {
-                            let before = local_disk::inspect(&dir, &path)?;
-                            let text = local_disk::read_for_bot(&dir, &path)?;
-                            let after = local_disk::inspect(&dir, &path)?;
-                            if before != after {
-                                return Err("File changed during read".into());
-                            }
-                            let part =
-                                text_part::part(&text, ask.offset, ask.limit, MAX_READ_BYTES)?;
-                            let values = match FileKind::from_name(&path) {
-                                FileKind::Table => {
-                                    given::given(&text, part.from, part.to, MAX_VALUES_BYTES)
-                                }
-                                _ => None,
-                            };
-                            Ok::<_, String>((part, values, after.2))
-                        })
-                        .await
-                        .map_err(|e| e.to_string())
-                        .flatten()
+                        let (dir, task) = (root.clone(), job.clone());
+                        match tokio::task::spawn_blocking(move || task.read(&dir))
+                            .await
+                            .map_err(|e| e.to_string())
+                            .flatten()
                         {
                             Ok((part, values, rev)) => {
                                 read_rev = Some(rev);
@@ -688,7 +717,7 @@ impl ApiClient {
                             }
                         }
                     }
-                    "look" if !web_page::RUNS => "unsupported".to_owned(),
+                    "look" if !web_page::RUNS && !job.is_pdf() => "unsupported".to_owned(),
                     "look" => match job.look(self, space, &root).await {
                         Ok(seen) => {
                             use base64::Engine as _;
@@ -1109,6 +1138,58 @@ mod tests {
         assert!(run(&job("retouch", json!({"clip":4,"levels":{"smooth":40.0}}))).is_err());
         let edits = json!({"edits":[{"old_text":"Cut","new_text":"Other"}]});
         assert!(run(&job("edit", edits)).is_err());
+    }
+
+    // Failure cases: a long contract is read from its start whichever page was asked for, or a
+    // bot that has read it saves text over it.
+    #[test]
+    fn a_document_is_read_from_a_page_and_never_written() {
+        let api = ApiClient::new("http://127.0.0.1:1", &"58".repeat(32)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let slide = |text: &str| {
+            format!(
+                "<p:sld xmlns:p=\"p\" xmlns:a=\"a\"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+            )
+        };
+        let deck = rushdino_documents::office(&[
+            ("ppt/slides/slide1.xml", &slide("One")),
+            ("ppt/slides/slide2.xml", &slide("Two")),
+        ]);
+        std::fs::write(root.join("deck.pptx"), &deck).unwrap();
+        // As the server sends it.
+        let job = |more: Value| {
+            let mut job = json!({
+                "kind":"read","id":uuid::Uuid::new_v4(),"path":"deck.pptx","localId":"write:sha",
+                "size":0,"modifiedAt":"","leaseId":"lease","actor":"mira"
+            });
+            job.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<Job>(job).unwrap()
+        };
+        let (whole, _, _) = job(json!({})).read(&root).unwrap();
+        assert_eq!(
+            whole.text,
+            "--- Slide 1 of 2 ---\nOne\n\n--- Slide 2 of 2 ---\nTwo"
+        );
+        for (offset, text, from) in [(0, "--- Slide 2 of 2 ---\nTwo", 4), (4, "Two", 5)] {
+            let ask = json!({"offset":offset,"limit":null,"page":2});
+            let (part, _, _) = job(json!({ "request": ask })).read(&root).unwrap();
+            assert_eq!((part.text.as_str(), part.from, part.total), (text, from, 5));
+        }
+        let past = job(json!({"request":{"page":3}})).read(&root).unwrap_err();
+        assert!(past.contains("2 pages"));
+
+        let write = json!({"content":"new","revision":"rev"});
+        let edit = json!({"edits":[{"old_text":"One","new_text":"1"}]});
+        for change in [json!({ "write": write }), json!({ "edit": edit })] {
+            let job = job(change);
+            let receipt = job.receipt_path(&api, "s");
+            let why = job.change_once(&api, "s", &root, &receipt).unwrap_err();
+            assert!(why.contains("not written over"), "{why}");
+        }
+        assert_eq!(std::fs::read(root.join("deck.pptx")).unwrap(), deck);
     }
 
     #[test]

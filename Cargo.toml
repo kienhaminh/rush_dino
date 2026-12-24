@@ -6,6 +6,7 @@ members = [
   "crates/widgets",
   "crates/catalog",
   "crates/video",
+  "crates/documents",
   "crates/providers",
   "crates/context",
   "crates/agent",

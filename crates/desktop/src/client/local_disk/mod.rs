@@ -14,18 +14,18 @@ pub(super) use board::{change_slides, complete_index, open, place_frames};
 mod unix;
 #[cfg(unix)]
 pub(super) use unix::{
-    canvas, create_bytes, create_folder, dir_identity, identity, import, inspect, inspect_created,
-    publish_render, read, read_for_bot, rename, resolve, scan, stage_render_source, trash, write,
-    write_force,
+    canvas, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
+    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
+    stage_render_source, trash, write, write_force,
 };
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(super) use windows::{
-    canvas, create_bytes, create_folder, dir_identity, identity, import, inspect, inspect_created,
-    publish_render, read, read_for_bot, rename, resolve, scan, stage_render_source, trash, write,
-    write_force,
+    canvas, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
+    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
+    stage_render_source, trash, write, write_force,
 };
 
 pub(super) const MAX_BYTES: u64 = 1024 * 1024;

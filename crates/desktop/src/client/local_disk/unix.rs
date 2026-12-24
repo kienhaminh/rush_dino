@@ -319,6 +319,15 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
     })
 }
 
+/// Opens the file at `path` for reading, as [`read_for_bot`] does.
+pub(in crate::client) fn file(root: &Path, path: &str) -> Result<File, String> {
+    let file = existing(root, path)?;
+    if !file.metadata().map_err(err)?.is_file() {
+        return Err("Not a regular file".into());
+    }
+    Ok(file)
+}
+
 /// Read bounded text for a bot without exposing private paths, links, or binary data.
 pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String, String> {
     let extension = Path::new(path)

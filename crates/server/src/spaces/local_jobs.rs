@@ -373,12 +373,23 @@ pub struct TextEdit {
 /// What a bot asks of a file's content.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Content {
-    /// Lines from `offset` (0 is the first), as many as fit in one read.
-    Read { offset: u64, limit: Option<u64> },
+    /// Lines from `offset` (0 is the first), as many as fit in one read, and not before the `page`,
+    /// slide or sheet (1 is the first) of a document.
+    Read {
+        offset: u64,
+        limit: Option<u64>,
+        page: Option<u32>,
+    },
     /// A video project to MP4.
     Render,
-    /// A picture of a page as it runs in a window of this size, scrolled down by `top`.
-    Look { width: u32, height: u32, top: u32 },
+    /// A picture of a page as it runs in a window of this size, scrolled down by `top`; of a PDF,
+    /// the page of this number.
+    Look {
+        width: u32,
+        height: u32,
+        top: u32,
+        page: Option<u32>,
+    },
     /// Frames of a video or a video project: at these seconds or, without any, `frames` of
     /// them spread between `from` and `to`.
     Frames {
@@ -398,6 +409,7 @@ impl Content {
     const READ: Self = Self::Read {
         offset: 0,
         limit: None,
+        page: None,
     };
 
     fn kind(&self) -> &'static str {
@@ -416,13 +428,21 @@ impl Content {
             Self::Read {
                 offset: 0,
                 limit: None,
+                page: None,
             }
             | Self::Render
             | Self::Extract => String::new(),
-            Self::Read { offset, limit } => json!({"offset":offset,"limit":limit}).to_string(),
-            Self::Look { width, height, top } => {
-                json!({"width":width,"height":height,"top":top}).to_string()
-            }
+            Self::Read {
+                offset,
+                limit,
+                page,
+            } => json!({"offset":offset,"limit":limit,"page":page}).to_string(),
+            Self::Look {
+                width,
+                height,
+                top,
+                page,
+            } => json!({"width":width,"height":height,"top":top,"page":page}).to_string(),
             Self::Frames {
                 at,
                 frames,
@@ -610,12 +630,12 @@ pub(crate) async fn enqueue_content(
             ));
         }
         Content::Look { .. }
-            if ![".html", ".htm", ".svg"]
+            if ![".html", ".htm", ".svg", ".pdf"]
                 .iter()
                 .any(|ext| lower.ends_with(ext)) =>
         {
             return Err(AppError::Validation(
-                "view_page looks at .html and .svg files".into(),
+                "view_page looks at .html, .svg and .pdf files".into(),
             ));
         }
         Content::Sound { .. } | Content::Extract if lower.ends_with(".rdvideo") => {
@@ -632,6 +652,9 @@ pub(crate) async fn enqueue_content(
         }
         Content::Read { limit: Some(0), .. } => {
             return Err(AppError::Validation("limit must be at least 1".into()));
+        }
+        Content::Read { page: Some(0), .. } | Content::Look { page: Some(0), .. } => {
+            return Err(AppError::Validation("page counts from 1".into()));
         }
         _ => {}
     }
@@ -661,6 +684,13 @@ pub(crate) async fn enqueue_create(
     let mut body = None;
     let signature;
     let leaf_lower = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    if !matches!(creation, Creation::Template("folder"))
+        && super::kinds::is_document_name(&leaf_lower)
+    {
+        return Err(AppError::Validation(
+            "a PDF or Office file cannot be written as text and stays as it is: write a new .md, .csv, .html or .slides file, which the operator can export as Word, Excel, PDF or PowerPoint".into(),
+        ));
+    }
     let template = match creation {
         Creation::Template(t) => t,
         Creation::Text { content, revision } => {
