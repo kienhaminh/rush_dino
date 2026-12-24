@@ -5,14 +5,6 @@ export RUSHDINO_HOME="${RUSHDINO_HOME:-/data/rushdino}"
 RUSHDINO_PORT="${RUSHDINO_PORT:-28847}"
 export RUSHDINO_SERVER_NAME="${RUSHDINO_SERVER_NAME:-rushdino}"
 
-case "${TAILSCALE_ENABLED:-false}" in
-  ""|false|0) ;;
-  *)
-    echo "TAILSCALE_ENABLED is no longer supported in the RushDino container image; unset it and connect over HTTPS via the remote port." >&2
-    exit 1
-    ;;
-esac
-
 # The server and every bot command run as this unprivileged user. Root is used only on first
 # boot when a mounted volume (e.g. Railway) is still owned by root, before dropping all
 # privileges with --no-new-privs. When already running as non-root (e.g. K8s runAsNonRoot),
@@ -49,7 +41,7 @@ REMOTE_PORT="${RUSHDINO_REMOTE__PORT:-28843}"
 
 connect_hint() {
   if [ -n "${RAILWAY_SERVICE_ID+x}" ]; then
-    echo "Connect RushDino Desktop: run railway ssh -- rushdino connect-code, then paste it in Add server."
+    echo "Run railway ssh -- rushdino connect-code, then choose Remote server in RushDino Desktop and paste the code."
     if [ "${RUSHDINO_REMOTE__MODE}" != "off" ]; then
       echo "If needed, add --url https://<your-generated-domain>.up.railway.app to the command."
     fi

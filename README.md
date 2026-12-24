@@ -94,7 +94,7 @@ On a Linux host with systemd, the following command installs the service, opens 
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server
 ```
 
-For private access over Tailscale, append `--tailscale` to the install command. To specify the address Desktop should reach, append `--url https://your-host.example:28843`.
+Allow TCP `28843` from your computer in the cloud firewall. If the server is behind NAT, append `--url https://your-host.example:28843` with the address Desktop can reach. The connect code includes the server's certificate pin.
 
 ### Docker Compose or Railway
 
@@ -103,7 +103,7 @@ For private access over Tailscale, append `--tailscale` to the install command. 
 
 ### Connect Desktop
 
-In Desktop, choose **Add server**, paste the one-time code, and select **Connect**. Treat the code as a secret. For another computer, generate a fresh code with `rushdino connect-code` on the server. Then [connect a model](#3-connect-a-model-and-try-a-task).
+In Desktop, choose **Remote server**, paste the one-time code, and select **Connect**. Treat the code as a secret. For another computer, generate a fresh code with `rushdino connect-code` on the server. Then [connect a model](#3-connect-a-model-and-try-a-task).
 
 ## Development
 

@@ -76,7 +76,7 @@ const MORE: { icon: IconName | "github"; title: string; body: string }[] = [
   {
     icon: "laptop",
     title: "Reach it from anywhere",
-    body: "Connect the desktop app from any computer over HTTPS, with Tailscale if you like, or message your bots on Telegram when you're out.",
+    body: "Connect the desktop app to your server over HTTPS, or message your bots on Telegram when you're out.",
   },
   {
     icon: "github",
