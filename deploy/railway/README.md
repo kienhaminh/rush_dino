@@ -55,7 +55,7 @@ Without a linked CLI context, select the project, service and environment explic
 railway ssh --project <project> --service <service> --environment <environment> -- rushdino connect-code --url https://<your-generated-domain>.up.railway.app
 ```
 
-In **RushDino Desktop**, choose **Add server**, paste the code and connect. The code works once within 15 minutes; making a newer code retires an unused older one. A connected desktop can also make a code in Settings › Server › Add a computer.
+In **RushDino Desktop**, choose **Remote server**, paste the code and connect. The code works once within 15 minutes. Making a new code retires an unused older one. A connected desktop can also make a code in Settings › Server › Add a computer.
 
 The remote port does not take pairing without a code: a desktop that tries is told to use one. Each desktop gets its own key; `railway ssh -- rushdino devices list` shows them and `rushdino devices revoke <id>` stops one at once. An address that fails to sign in 20 times in 5 minutes waits 15 minutes; Settings › Server lists such addresses in Developer mode while they wait.
 
@@ -63,7 +63,7 @@ To check the setup from inside the service: `railway ssh -- rushdino doctor --re
 
 ## 4. Shell guard & container hardening
 
-The server container drops all Linux capabilities and sets `--no-new-privs` when transitioning to the unprivileged `rushdino` user (UID `10001`), and skips privilege switching altogether when launched directly as non-root (e.g. Kubernetes `runAsNonRoot: true`). Tailscale is no longer bundled in the container image; security relies on Railway's HTTPS edge, Ed25519 per-device signatures, one-time connect codes, and IP lockouts on failed signatures.
+The server container drops all Linux capabilities and sets `--no-new-privs` when transitioning to the unprivileged `rushdino` user (UID `10001`), and skips privilege switching altogether when launched directly as non-root (e.g. Kubernetes `runAsNonRoot: true`). Railway terminates HTTPS at its edge. Each desktop registers with a one-time connect code and signs requests with its own Ed25519 key. Repeated signature failures temporarily block the source IP.
 
 Bot shells run under Linux Landlock, which keeps the runtime home's credentials, database, update state, remote certificate and browser state out of reach and its configuration read-only. The deploy log says `bot shells run under the Landlock guard`, or warns when the host blocks Landlock; then bot shells run without the OS guard (the file tools still refuse those paths). `rushdino doctor --remote` shows the same.
 

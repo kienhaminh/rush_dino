@@ -2,7 +2,6 @@ mod api_client;
 mod commands;
 mod journal;
 mod service;
-mod tailscale;
 mod updater;
 
 use clap::{Parser, Subcommand};

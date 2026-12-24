@@ -7,10 +7,26 @@ use super::calc::{Value, Work};
 use super::formula::{Cells, Expr, Fault};
 use super::number::{self, DateLook, Kind, Look, Number, date_of, day_number};
 use super::place::{Area, Place};
-use super::spread::Spread;
+use super::spread::{Grid, Spread};
+
+mod dates;
+mod lists;
+mod money;
+mod numbers;
+mod texts;
 
 type Answer = Result<Value, Fault>;
-type Run = fn(&Work, &[Expr]) -> Answer;
+type One = fn(&Work, &[Expr]) -> Answer;
+type Many = fn(&Work, &[Expr]) -> Result<Spread, Fault>;
+
+/// What a function does.
+#[derive(Clone, Copy)]
+pub(super) enum Run {
+    /// It gives one value. For several where it takes one, it is asked again for each.
+    One(One),
+    /// It gives as many as it finds, and makes of its arguments what it wants.
+    Many(Many),
+}
 
 /// A function by its name.
 #[derive(Clone, Copy)]
@@ -34,10 +50,14 @@ impl PartialEq for Function {
 impl Function {
     /// The function called `name`, in capitals.
     pub fn named(name: &str) -> Option<Self> {
-        let at = FUNCTIONS
-            .binary_search_by_key(&name, |(name, _)| name)
-            .ok()?;
-        let (name, run) = FUNCTIONS[at];
+        fn found<T: Copy>(list: &[(&'static str, T)], name: &str) -> Option<(&'static str, T)> {
+            let at = list.binary_search_by_key(&name, |(name, _)| name).ok()?;
+            Some(list[at])
+        }
+        let one = ONES.iter().find_map(|list| found(list, name));
+        let one = one.map(|(name, run)| (name, Run::One(run)));
+        let many = || found(lists::MANY, name).map(|(name, run)| (name, Run::Many(run)));
+        let (name, run) = one.or_else(many)?;
         Some(Self { name, run })
     }
 
@@ -45,29 +65,108 @@ impl Function {
         self.name
     }
 
+    pub(super) fn how(self) -> Run {
+        self.run
+    }
+
+    /// The one value it gives.
     pub fn run(self, work: &Work, arguments: &[Expr]) -> Answer {
-        (self.run)(work, arguments)
+        match self.run {
+            Run::One(run) => run(work, arguments),
+            Run::Many(run) => run(work, arguments).map(Spread::only),
+        }
+    }
+
+    /// It may give more than one value for one each.
+    pub fn fills(self, arguments: &[Expr]) -> bool {
+        let area = |ix: usize| match arguments.get(ix) {
+            Some(Expr::Cells(cells)) => Some(cells.area(super::place::MOST_ROWS)),
+            _ => None,
+        };
+        let is_wide = |area: &Area| area.height() > 1 && area.width() > 1;
+        match (self.run, self.name) {
+            (Run::One(_), _) => false,
+            // Without a row or a column it gives all of them.
+            (_, "INDEX") => {
+                let all = |ix: usize| match arguments.get(ix) {
+                    Some(Expr::Number(at)) => *at == 0.0,
+                    Some(Expr::Nothing) => true,
+                    Some(_) => false,
+                    None => ix == 1 || area(0).is_none_or(|area| is_wide(&area)),
+                };
+                all(1) || all(2)
+            }
+            (_, "XLOOKUP") => area(2).is_none_or(|area| is_wide(&area)),
+            (_, "ROW") => area(0).is_some_and(|area| area.height() > 1),
+            (_, "COLUMN") => area(0).is_some_and(|area| area.width() > 1),
+            _ => true,
+        }
     }
 
     /// Its argument at `ix` may be many cells. The others are one value each.
     pub fn takes_cells(self, ix: usize) -> bool {
         match self.name {
-            "AND" | "AVERAGE" | "CONCAT" | "CONCATENATE" | "COUNT" | "COUNTA" | "COUNTBLANK"
-            | "MAX" | "MEDIAN" | "MIN" | "OR" | "PRODUCT" | "STDEV" | "SUM" | "SUMPRODUCT"
-            | "TEXTJOIN" => true,
-            "COUNTIF" | "INDEX" | "LARGE" | "SMALL" => ix == 0,
-            "HLOOKUP" | "MATCH" | "RANK" | "VLOOKUP" => ix == 1,
+            "AND" | "AVERAGE" | "CONCAT" | "CONCATENATE" | "CORREL" | "COUNT" | "COUNTA"
+            | "COUNTBLANK" | "GCD" | "GEOMEAN" | "INTERCEPT" | "LCM" | "MAX" | "MEDIAN" | "MIN"
+            | "MODE" | "MODE.SNGL" | "OR" | "PRODUCT" | "SLOPE" | "STDEV" | "STDEV.P"
+            | "STDEV.S" | "STDEVP" | "SUM" | "SUMPRODUCT" | "SUMSQ" | "TEXTJOIN" | "VAR"
+            | "VAR.P" | "VAR.S" | "VARP" | "XOR" => true,
+            "COLUMNS" | "COUNTIF" | "INDEX" | "IRR" | "LARGE" | "PERCENTILE" | "PERCENTILE.INC"
+            | "QUARTILE" | "QUARTILE.INC" | "ROWS" | "SMALL" => ix == 0,
+            "HLOOKUP" | "MATCH" | "RANK" | "RANK.AVG" | "RANK.EQ" | "VLOOKUP" | "XMATCH" => ix == 1,
+            "NETWORKDAYS" | "WORKDAY" => ix == 2,
+            "TEXTAFTER" | "TEXTBEFORE" => ix == 1,
             "XLOOKUP" => ix == 1 || ix == 2,
+            "FORECAST" | "FORECAST.LINEAR" | "LOOKUP" | "NPV" | "SUBTOTAL" => ix > 0,
             "AVERAGEIF" | "SUMIF" => ix != 1,
             "COUNTIFS" => ix.is_multiple_of(2),
             "AVERAGEIFS" | "MAXIFS" | "MINIFS" | "SUMIFS" => ix == 0 || !ix.is_multiple_of(2),
+            _ => matches!(self.run, Run::Many(_)),
+        }
+    }
+
+    /// Its argument at `ix` is one value that Excel does not take from several cells, only from what
+    /// a part of a formula gives.
+    pub fn wants_values(self, ix: usize) -> bool {
+        let is_one = matches!(
+            self.name,
+            "EDATE"
+                | "EOMONTH"
+                | "ISEVEN"
+                | "ISODD"
+                | "MROUND"
+                | "NETWORKDAYS"
+                | "QUOTIENT"
+                | "WEEKNUM"
+                | "WORKDAY"
+                | "YEARFRAC"
+        );
+        is_one && !self.takes_cells(ix)
+    }
+
+    /// It adds up, counts or looks at cells of the table only, not at what a part of a formula
+    /// gives: Excel does not take that there.
+    pub fn wants_table(self, ix: usize) -> bool {
+        match self.name {
+            "COUNTBLANK" | "RANK" | "RANK.AVG" | "RANK.EQ" | "SUBTOTAL" | "COUNTIF"
+            | "COUNTIFS" | "SUMIF" | "SUMIFS" | "AVERAGEIF" | "AVERAGEIFS" | "MAXIFS"
+            | "MINIFS" => self.takes_cells(ix),
             _ => false,
         }
     }
 }
 
-/// Every function, by name.
-const FUNCTIONS: &[(&str, Run)] = &[
+/// The functions that give one value, by name.
+const ONES: [&[(&str, One)]; 5] = [
+    FUNCTIONS,
+    dates::DATES,
+    money::MONEY,
+    numbers::NUMBERS,
+    texts::TEXTS,
+];
+
+/// Those of most formulas.
+const FUNCTIONS: &[(&str, One)] = &[
     ("ABS", |w, a| {
         let n = number(w, a, 0)?;
         Ok(Value::like(n.value.abs(), n.look))
@@ -93,10 +192,20 @@ const FUNCTIONS: &[(&str, Run)] = &[
     }),
     ("COUNTA", |w, a| {
         let mut count = 0;
-        each(w, a, &mut |value, _| {
-            count += usize::from(*value != Value::Nothing);
-            Ok(())
-        })?;
+        for (ix, argument) in a.iter().enumerate() {
+            if !matches!(argument, Expr::Cells(_))
+                && argument.is_many()
+                && let Grid::Given(spread) = w.grid(a, ix)?
+                && !spread.in_table
+            {
+                count += spread.values.len();
+                continue;
+            }
+            each(w, &a[ix..=ix], &mut |value, _| {
+                count += usize::from(*value != Value::Nothing);
+                Ok(())
+            })?;
+        }
         Ok(whole(count))
     }),
     ("COUNTBLANK", |w, a| {
@@ -192,20 +301,6 @@ const FUNCTIONS: &[(&str, Run)] = &[
         }
         Err(Fault::Missing)
     }),
-    ("INDEX", |w, a| {
-        let area = area(w, a, 0)?;
-        let mut row = count(w, a, 1)?;
-        let mut col = if a.len() > 2 { count(w, a, 2)? } else { 1 };
-        if a.len() == 2 && area.height() == 1 {
-            // In one row the only number says how far along it.
-            (row, col) = (1, row);
-        }
-        if row == 0 || col == 0 || row > area.height() || col > area.width() {
-            return Err(Fault::Reference);
-        }
-        let place = Place::new(area.from.row + row - 1, area.from.col + col - 1);
-        Ok(w.cell(place).clone())
-    }),
     ("INT", |w, a| {
         let n = number(w, a, 0)?;
         Ok(Value::like(n.value.floor(), n.look))
@@ -256,13 +351,13 @@ const FUNCTIONS: &[(&str, Run)] = &[
     }),
     ("MATCH", |w, a| {
         let wanted = one(w, a, 0)?;
-        let places: Vec<_> = area(w, a, 1)?.places().collect();
         let near = if a.len() > 2 {
             number(w, a, 2)?.value
         } else {
             1.0
         };
-        position(w, &wanted, &places, near).map(|at| whole(at + 1))
+        let among = looked_through(w, a, 1)?;
+        position(&wanted, among.values(w), near).map(|at| whole(at + 1))
     }),
     ("MAX", |w, a| Ok(edge(&numbers(w, a)?, f64::max))),
     ("MAXIFS", |w, a| Ok(edge(&chosen(w, a)?, f64::max))),
@@ -310,28 +405,6 @@ const FUNCTIONS: &[(&str, Run)] = &[
         truths(w, a).map(|all| Value::Bool(all.iter().any(|b| *b)))
     }),
     ("PI", |_, _| Ok(Value::number(std::f64::consts::PI))),
-    ("PMT", |w, a| {
-        let part = |ix| {
-            if a.len() > ix {
-                number(w, a, ix).map(|n| n.value)
-            } else {
-                Ok(0.0)
-            }
-        };
-        let (rate, times, now) = (part(0)?, part(1)?, number(w, a, 2)?);
-        let (then, early) = (part(3)?, part(4)? != 0.0);
-        if times == 0.0 {
-            return Err(Fault::Number);
-        }
-        let grown = (1.0 + rate).powf(times);
-        let each = if rate == 0.0 {
-            (now.value + then) / times
-        } else {
-            let due = if early { 1.0 + rate } else { 1.0 };
-            rate * (now.value * grown + then) / ((grown - 1.0) * due)
-        };
-        Ok(Value::like(-each, now.look))
-    }),
     ("POWER", |w, a| {
         Ok(Value::number(
             number(w, a, 0)?.value.powf(number(w, a, 1)?.value),
@@ -358,22 +431,6 @@ const FUNCTIONS: &[(&str, Run)] = &[
         }
         Ok(Value::text(out))
     }),
-    ("RANK", |w, a| {
-        let wanted = number(w, a, 0)?.value;
-        let all = numbers(w, &a[1..a.len().min(2)])?;
-        let upwards = a.len() > 2 && number(w, a, 2)?.value != 0.0;
-        if !all.iter().any(|n| n.value == wanted) {
-            return Err(Fault::Missing);
-        }
-        let ahead = all.iter().filter(|n| {
-            if upwards {
-                n.value < wanted
-            } else {
-                n.value > wanted
-            }
-        });
-        Ok(whole(ahead.count() + 1))
-    }),
     ("RIGHT", |w, a| {
         let count = if a.len() > 1 { count(w, a, 1)? } else { 1 };
         let text = text(w, a, 0)?;
@@ -393,18 +450,6 @@ const FUNCTIONS: &[(&str, Run)] = &[
     ("SMALL", |w, a| ranked(w, a, false)),
     ("SQRT", |w, a| {
         Ok(Value::number(number(w, a, 0)?.value.sqrt()))
-    }),
-    ("STDEV", |w, a| {
-        let all = numbers(w, a)?;
-        if all.len() < 2 {
-            return Err(Fault::Divide);
-        }
-        let mean = all.iter().map(|n| n.value).sum::<f64>() / all.len() as f64;
-        let spread: f64 = all.iter().map(|n| (n.value - mean).powi(2)).sum();
-        Ok(Value::like(
-            (spread / (all.len() - 1) as f64).sqrt(),
-            look_of(&all),
-        ))
     }),
     ("SUBSTITUTE", |w, a| {
         let (text, old, new) = (text(w, a, 0)?, text(w, a, 1)?, text(w, a, 2)?);
@@ -426,8 +471,7 @@ const FUNCTIONS: &[(&str, Run)] = &[
     ("SUMPRODUCT", |w, a| {
         let mut products: Option<((usize, usize), Vec<Number>)> = None;
         for argument in a {
-            let spread = w.spread(argument);
-            let spread = spread.unwrap_or_else(|| Spread::one(w.value(argument)));
+            let spread = w.many(argument);
             let numbers = spread.values.into_iter().map(|value| match value {
                 Value::Fault(fault) => Err(fault),
                 Value::Number(n) => Ok(n),
@@ -526,19 +570,6 @@ const FUNCTIONS: &[(&str, Run)] = &[
         };
         Ok(Value::number(((day - first).rem_euclid(7) + 1).into()))
     }),
-    ("XLOOKUP", |w, a| {
-        let wanted = one(w, a, 0)?;
-        let places: Vec<_> = area(w, a, 1)?.places().collect();
-        let results: Vec<_> = area(w, a, 2)?.places().collect();
-        match position(w, &wanted, &places, 0.0) {
-            Ok(at) => results
-                .get(at)
-                .map(|place| w.cell(*place).clone())
-                .ok_or(Fault::Value),
-            Err(Fault::Missing) if a.len() > 3 => Ok(w.value(&a[3])),
-            Err(fault) => Err(fault),
-        }
-    }),
     ("YEAR", |w, a| {
         Ok(Value::number(day(w, a, 0)?.year().into()))
     }),
@@ -560,6 +591,14 @@ fn one(work: &Work, arguments: &[Expr], ix: usize) -> Answer {
 
 fn number(work: &Work, arguments: &[Expr], ix: usize) -> Result<Number, Fault> {
     work.value(argument(arguments, ix)?).as_number()
+}
+
+/// The number at `ix`, or the usual one when it is left out.
+fn optional(work: &Work, arguments: &[Expr], ix: usize, usual: f64) -> Result<f64, Fault> {
+    match arguments.get(ix) {
+        None | Some(Expr::Nothing) => Ok(usual),
+        Some(_) => number(work, arguments, ix).map(|n| n.value),
+    }
 }
 
 /// How many, or which one.
@@ -587,6 +626,15 @@ fn area(work: &Work, arguments: &[Expr], ix: usize) -> Result<Area, Fault> {
     }
 }
 
+/// The cells or values of the argument at `ix` to look something up in, up to the end of the
+/// table.
+fn looked_through(work: &Work, arguments: &[Expr], ix: usize) -> Result<Grid, Fault> {
+    match arguments.get(ix) {
+        Some(Expr::Cells(_)) => area(work, arguments, ix).map(Grid::Cells),
+        _ => work.grid(arguments, ix),
+    }
+}
+
 /// Every value of `arguments`, cell by cell, and whether it is in one.
 fn each(
     work: &Work,
@@ -601,14 +649,12 @@ fn each(
                     seen(work.cell(place), true)?;
                 }
             }
-            other => match work.spread(other) {
-                Some(spread) => {
-                    for value in &spread.values {
-                        seen(value, true)?;
-                    }
+            other if other.is_many() => {
+                for value in &work.many(other).values {
+                    seen(value, true)?;
                 }
-                None => seen(&work.value(other), false)?,
-            },
+            }
+            other => seen(&work.value(other), false)?,
         }
     }
     Ok(())
@@ -718,11 +764,10 @@ fn rounded(work: &Work, arguments: &[Expr], round: fn(f64) -> f64) -> Answer {
 /// To the next multiple of a step.
 fn stepped(work: &Work, arguments: &[Expr], round: fn(f64) -> f64) -> Answer {
     let n = number(work, arguments, 0)?;
-    let step = if arguments.len() > 1 {
-        number(work, arguments, 1)?.value.abs()
-    } else {
-        1.0
-    };
+    let step = optional(work, arguments, 1, 1.0)?;
+    if n.value > 0.0 && step < 0.0 {
+        return Err(Fault::Number);
+    }
     if step == 0.0 {
         return Ok(Value::like(0.0, n.look));
     }
@@ -787,14 +832,17 @@ fn found(work: &Work, arguments: &[Expr], any_case: bool) -> Answer {
 
 // ---- Looking something up ----
 
-/// Where `wanted` is among `places`: the very value for `near` 0, or else the last one not past
+/// Where `wanted` is among `values`: the very value for `near` 0, or else the last one not past
 /// it in cells that go up (1) or down (-1).
-fn position(work: &Work, wanted: &Value, places: &[Place], near: f64) -> Result<usize, Fault> {
+fn position<'a>(
+    wanted: &Value,
+    mut values: impl Iterator<Item = &'a Value>,
+    near: f64,
+) -> Result<usize, Fault> {
     if near == 0.0 {
         let test = Test::equal(wanted);
-        return places
-            .iter()
-            .position(|place| test.holds(work.cell(*place)))
+        return values
+            .position(|value| test.holds(value))
             .ok_or(Fault::Missing);
     }
     let passes = |value: &Value| {
@@ -805,11 +853,9 @@ fn position(work: &Work, wanted: &Value, places: &[Place], near: f64) -> Result<
             order.is_lt()
         }
     };
-    let same_kind = |value: &Value| std::mem::discriminant(value) == std::mem::discriminant(wanted);
     let mut last = None;
-    for (ix, place) in places.iter().enumerate() {
-        let value = work.cell(*place);
-        if !same_kind(value) {
+    for (ix, value) in values.enumerate() {
+        if !same_kind(value, wanted) {
             continue;
         }
         if passes(value) {
@@ -820,10 +866,14 @@ fn position(work: &Work, wanted: &Value, places: &[Place], near: f64) -> Result<
     last.ok_or(Fault::Missing)
 }
 
+fn same_kind(a: &Value, b: &Value) -> bool {
+    std::mem::discriminant(a) == std::mem::discriminant(b)
+}
+
 /// VLOOKUP, or HLOOKUP when `across`.
 fn looked_up(work: &Work, arguments: &[Expr], across: bool) -> Answer {
     let wanted = one(work, arguments, 0)?;
-    let area = area(work, arguments, 1)?;
+    let grid = looked_through(work, arguments, 1)?;
     let which = count(work, arguments, 2)?
         .checked_sub(1)
         .ok_or(Fault::Value)?;
@@ -831,25 +881,19 @@ fn looked_up(work: &Work, arguments: &[Expr], across: bool) -> Answer {
         None => true,
         Some(expr) => work.value(expr).as_bool()?,
     };
-    let keys: Vec<_> = if across {
-        area.cols()
-            .map(|col| Place::new(area.from.row, col))
-            .collect()
-    } else {
-        area.rows()
-            .map(|row| Place::new(row, area.from.col))
-            .collect()
-    };
-    if which >= if across { area.height() } else { area.width() } {
+    let (height, width) = grid.size();
+    let near = f64::from(u8::from(near));
+    if which >= if across { height } else { width } {
         return Err(Fault::Reference);
     }
-    let at = keys[position(work, &wanted, &keys, f64::from(u8::from(near)))?];
-    let place = if across {
-        Place::new(at.row + which, at.col)
+    let found = if across {
+        let at = position(&wanted, (0..width).map(|col| grid.at(work, 0, col)), near)?;
+        grid.at(work, which, at)
     } else {
-        Place::new(at.row, at.col + which)
+        let at = position(&wanted, (0..height).map(|row| grid.at(work, row, 0)), near)?;
+        grid.at(work, at, which)
     };
-    Ok(work.cell(place).clone())
+    Ok(found.clone())
 }
 
 /// Which outcomes of a comparison pass.
@@ -907,10 +951,7 @@ impl Test {
                 &text.to_lowercase(),
             ),
             (Value::Nothing, cell) if self.exact => cell.show().is_empty(),
-            (wanted, cell) => {
-                std::mem::discriminant(wanted) == std::mem::discriminant(cell)
-                    && (self.holds)(cell.compared(wanted))
-            }
+            (wanted, cell) => same_kind(wanted, cell) && (self.holds)(cell.compared(wanted)),
         };
         holds != self.not
     }
@@ -1109,7 +1150,11 @@ mod tests {
 
     #[test]
     fn functions_are_found_by_name() {
-        assert!(FUNCTIONS.is_sorted_by_key(|(name, _)| *name));
+        assert!(
+            ONES.iter()
+                .all(|list| list.is_sorted_by_key(|(name, _)| *name))
+        );
+        assert!(lists::MANY.is_sorted_by_key(|(name, _)| *name));
         assert!(Function::named("SUM").is_some() && Function::named("NOSUCH").is_none());
     }
 

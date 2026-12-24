@@ -112,17 +112,52 @@ impl Held {
         self.sheet.value(place, &self.results, habits)
     }
 
-    /// What stands in the cell at `place`.
+    /// What stands in the cell at `place`, also when a formula elsewhere fills it.
     fn shown(&self, place: Place) -> Cow<'_, str> {
         let cell = self.sheet.cell(place);
-        if !formula::is_formula(cell) {
+        if !cell.is_empty() && !formula::is_formula(cell) {
             return cell.into();
         }
         match self.results.get(place) {
             Some(value) => value.show().into(),
+            None if cell.is_empty() => cell.into(),
             // It is not in yet.
             None => "…".into(),
         }
+    }
+
+    /// Nothing stands in the cell at `place`.
+    fn is_empty(&self, place: Place) -> bool {
+        let is_filled = || {
+            self.results
+                .get(place)
+                .is_some_and(|value| *value != Value::Nothing)
+        };
+        self.sheet.cell(place).is_empty() && !is_filled()
+    }
+
+    /// How many rows and columns there are, with those formulas fill past the last one.
+    fn size(&self) -> (usize, usize) {
+        self.results.size(&self.sheet)
+    }
+
+    /// The whole table, if it has a cell.
+    fn area(&self) -> Option<Area> {
+        let (rows, cols) = self.size();
+        let last = Place::new(rows.checked_sub(1)?, cols.checked_sub(1)?);
+        Some(Area::between(Place::default(), last))
+    }
+
+    /// The part of `area` that is in the table.
+    fn within(&self, area: Area) -> Option<Area> {
+        let last = self.area()?.to;
+        let to = Place::new(area.to.row.min(last.row), area.to.col.min(last.col));
+        (area.from.row <= to.row && area.from.col <= to.col).then_some(Area { to, ..area })
+    }
+
+    /// The column stays as it is when the rows are sorted, so they cannot be sorted by it.
+    fn is_still(&self, col: usize, names: bool) -> bool {
+        self.sheet.still(&self.results, names).contains(&col)
     }
 }
 
@@ -328,16 +363,16 @@ impl TableState {
     }
 
     fn lines(&self) -> Lines {
-        let sheet = &self.held().sheet;
+        let (rows, _) = self.held().size();
         let spare = if self.earlier.is_some() {
             0
         } else {
             let fill = (f32::from(self.room.height) / ROW) as usize;
-            (sheet.len() + SPARE_ROWS).max(fill)
+            (rows + SPARE_ROWS).max(fill)
         };
         Lines {
             header: self.has_names(),
-            count: sheet.len().max(spare),
+            count: rows.max(spare),
             only: self.only.as_ref().map(|only| only.rows.clone()),
         }
     }
@@ -348,7 +383,7 @@ impl TableState {
     }
 
     fn layout(&self) -> Layout {
-        let width = self.held().sheet.width();
+        let (_, width) = self.held().size();
         let room = f32::from(self.room.width);
         let mut starts = vec![0.0];
         let mut end = 0.0;
@@ -399,7 +434,7 @@ impl TableState {
     fn rows_with(&self, col: usize, shown: String) -> Option<Only> {
         let held = self.held();
         let from = usize::from(self.has_names());
-        let rows: Vec<_> = (from..held.sheet.len())
+        let rows: Vec<_> = (from..held.size().0)
             .filter(|row| held.shown(Place::new(*row, col)) == shown)
             .collect();
         (!rows.is_empty()).then(|| Only {
@@ -711,10 +746,10 @@ impl FilePage {
     pub(super) fn table_selection(&self) -> Option<Picked> {
         let table = self.table().filter(|table| table.picked)?;
         let area = table.selection.area();
-        let empty = area.is_one() && table.held().sheet.cell(area.from).is_empty();
+        let empty = area.is_one() && table.held().is_empty(area.from);
         let area = match table.selection.whole {
             Whole::No => area,
-            _ => table.held().sheet.within(area)?,
+            _ => table.held().within(area)?,
         };
         (!empty).then(|| Picked {
             label: area.name(),

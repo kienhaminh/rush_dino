@@ -157,6 +157,24 @@ async fn cells_of_a_workbook_change_with_what_their_formulas_give() {
     assert_eq!(folder.says("Giá.xlsx"), text);
 }
 
+// Failure case: a formula that fills several cells gets one value, as if it were one cell, or the
+// cells beside it keep what they were before the change.
+#[tokio::test]
+async fn cells_that_a_formula_fills_are_left_to_excel() {
+    let folder = Folder::new("67").await;
+    let content = "n,sorted,sum\n3,=SORT(A2:A4),=SUM(A2:A4)\n1,,\n2,,\n";
+    let write = json!({"write":{"content":content,"revision":null}});
+    let write = folder.job("Sorted.xlsx", "write:sha", write);
+    folder.run_twice(&write).await;
+    let rows = |rows: &str| folder.says("Sorted.xlsx").contains(rows);
+    assert!(rows("2\t3\t1\t6\n3\t1\t2\n4\t2\t3\n"));
+    let cells = json!({"cells":{"cells":[{"cell":"A3","value":"9"}]}});
+    let cells = folder.job("Sorted.xlsx", "cells:sha", cells);
+    let done = folder.run_twice(&cells).await;
+    assert!(rows("2\t3\t=SORT(A2:A4)\t14\n3\t9\n4\t2\n"));
+    assert!(done.notes[0].ends_with("until Excel opens the file: B2"));
+}
+
 // Failure cases: a retry moves the wrong file, a move writes over another file, and a page that
 // was renamed has forgotten its versions and its data.
 #[tokio::test]

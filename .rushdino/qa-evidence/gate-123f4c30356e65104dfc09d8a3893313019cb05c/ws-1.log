@@ -556,9 +556,9 @@ test service::macos_plist::tests::launch_agent_preserves_custom_home_and_xml_cha
 test service::systemd_unit::tests::only_yes_means_lingering ... ok
 test service::systemd_unit::tests::unit_carries_an_explicit_home ... ok
 test service::systemd_unit::tests::unit_without_an_explicit_home_sets_no_environment ... ok
-test tailscale::tests::dns_name_drops_the_root_dot_and_case ... ok
-test tailscale::tests::missing_magic_dns_is_an_error ... ok
-test tailscale::tests::serve_proxies_tailnet_https_to_the_loopback_listener ... ok
+test [redacted]::tests::dns_name_drops_the_root_dot_and_case ... ok
+test [redacted]::tests::missing_[redacted]_is_an_error ... ok
+test [redacted]::tests::serve_proxies_[redacted]_https_to_the_loopback_listener ... ok
 test updater::tests::auto_install_only_owns_standard_raw_binary_locations ... ok
 test updater::tests::active_version_comparison_uses_numeric_release_order ... ok
 test updater::tests::activated_install_cannot_restore_old_database ... ok
@@ -3130,7 +3130,7 @@ test typesafe_connection::typesafe_connection_tests_saved_key_and_invalidates_ch
 test traces::chat_turn_records_parent_child_tree_with_tokens_and_cost ... ok
 test traces::credential_values_never_appear_in_excerpts ... ok
 2026-11-10T04:49:55.609896Z  WARN rushdino_server: environment proxy cannot bind; environments are reachable on their direct ports error=Address already in use (os error 48) port=28849
-test web_host::web_listener_admits_only_same_origin_tailnet_and_loopback_requests ... ok
+test web_host::web_listener_admits_only_same_origin_[redacted]_and_loopback_requests ... ok
 test traces::saturated_span_buffer_never_fails_the_turn ... ok
 test trial_cli_fixtures::trial_cli_calls_get_fixtures_fail_closed_and_are_recorded ... ok
 test turn_acknowledgements::main_waits_for_its_final_answer_and_does_not_offer_the_message_tool ... ok

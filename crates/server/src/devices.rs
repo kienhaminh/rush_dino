@@ -34,7 +34,7 @@ pub const API_LEVEL: u32 = 13;
 
 /// The name desktops show for this server.
 pub fn server_display_name() -> String {
-    ["RUSHDINO_SERVER_NAME", "TS_HOSTNAME", "HOSTNAME"]
+    ["RUSHDINO_SERVER_NAME", "HOSTNAME"]
         .into_iter()
         .find_map(|key| {
             std::env::var(key)

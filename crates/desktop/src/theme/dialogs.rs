@@ -157,7 +157,7 @@ pub fn command_field(
 }
 
 /// A form field's label alone (13/18 medium, `text`), for a field that keeps an action on the
-/// label's line (e.g. "Find on tailnet"); [`form_field`] otherwise.
+/// label's line. Use [`form_field`] for a label with no action.
 pub fn form_label(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
     section_heading(div())
         .text_color(rush.text)

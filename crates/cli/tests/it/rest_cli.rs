@@ -61,7 +61,7 @@ async fn reset_refuses_non_interactively_without_yes_and_deletes_with_yes() {
 }
 
 #[tokio::test]
-async fn init_remote_without_tailnet_opens_the_remote_port() {
+async fn init_remote_configures_the_https_listener_and_public_address() {
     let home = tempfile::tempdir().expect("home");
     let out = cli(
         home.path(),
@@ -119,17 +119,18 @@ async fn middleware_and_auth_errors_return_structured_api_error_envelope() {
     assert_eq!(unauth_env.code.as_deref(), Some("unauthenticated"));
     assert!(!unauth_env.retryable);
 
-    // 403 tailscale-funnel-request -> ApiErrorEnvelope
-    let funnel = client
-        .get(format!("{base}/healthz"))
-        .header("tailscale-funnel-request", "1")
+    // A proxy on loopback cannot start a local pairing on behalf of another computer.
+    let proxied = client
+        .post(format!("{base}/api/pair/start"))
+        .header("x-forwarded-for", "198.51.100.7")
+        .json(&json!({}))
         .send()
         .await
-        .expect("funnel request");
-    assert_eq!(funnel.status(), StatusCode::FORBIDDEN);
-    let funnel_env: ApiErrorEnvelope = funnel.json().await.expect("403 ApiErrorEnvelope JSON");
-    assert_eq!(funnel_env.code.as_deref(), Some("forbidden"));
-    assert!(!funnel_env.retryable);
+        .expect("proxied pairing request");
+    assert_eq!(proxied.status(), StatusCode::FORBIDDEN);
+    let refused: ApiErrorEnvelope = proxied.json().await.expect("403 ApiErrorEnvelope JSON");
+    assert_eq!(refused.code.as_deref(), Some("pairing_needs_code"));
+    assert!(!refused.retryable);
 
     // 413 oversized authenticated body -> ApiErrorEnvelope (not CommandResult)
     let huge = vec![b'a'; 2 * 1024 * 1024 + 64];

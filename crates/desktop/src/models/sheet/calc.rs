@@ -2,14 +2,18 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use chrono::NaiveDateTime;
 
+use super::fills::Fills;
 use super::formula::{self, Cells, Expr, Fault, Operator, is_formula};
 use super::number::{self, Habits, Kind, Look, Number, round};
-use super::place::{Area, Block, Place};
+use super::place::{Area, Block, MOST_COLUMNS, MOST_ROWS, Place};
+use super::spread::{Spread, negated, percent};
 use super::{Sheet, functions};
 
 /// What a cell holds or a formula gives.
@@ -140,26 +144,52 @@ impl From<Result<Self, Fault>> for Value {
     }
 }
 
-/// What the formulas of a table give, by their cells.
+/// What the formulas of a table give, by the cells it stands in.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Results(pub(super) HashMap<Place, Value>);
+pub struct Results {
+    values: HashMap<Place, Value>,
+    fills: Fills,
+}
 
 impl Results {
     pub fn get(&self, place: Place) -> Option<&Value> {
-        self.0.get(&place)
+        self.values.get(&place)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.values.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (Place, &Value)> {
-        self.0.iter().map(|(place, value)| (*place, value))
+        self.values.iter().map(|(place, value)| (*place, value))
+    }
+
+    /// The cells that hold what one formula gives, when `place` is among them and there are
+    /// several. The first is the formula's own.
+    pub fn filled(&self, place: Place) -> Option<Area> {
+        self.fills.around(place)
+    }
+
+    /// All areas formulas fill, from the top.
+    pub fn fills(&self) -> impl Iterator<Item = Area> {
+        self.fills.iter()
+    }
+
+    /// How many rows and columns `sheet` has with those formulas fill.
+    pub fn size(&self, sheet: &Sheet) -> (usize, usize) {
+        self.fills.reach((sheet.len(), sheet.width()))
+    }
+
+    /// Forgets the formulas `keep` does not hold for.
+    pub(super) fn retain(&mut self, keep: impl Fn(&Value) -> bool) {
+        self.values.retain(|_, value| keep(value));
     }
 }
 
 /// How many cells reading a formula counts as.
 const READING: usize = 30;
+/// And working one out once more, as others turned out to fill cells it reads.
+const REPEATING: usize = 300;
 
 /// A table being worked out.
 pub struct Work<'a> {
@@ -172,13 +202,27 @@ pub struct Work<'a> {
     formulas: HashMap<Place, Result<Expr, Fault>>,
     /// The rows with a formula, by column and in order.
     rows: Vec<Vec<usize>>,
+    /// The formula being worked out.
+    pub(super) own: Place,
+    /// How many rows and columns there are with those formulas fill.
+    size: (usize, usize),
     done: HashMap<Place, Value>,
+    /// The cells formulas fill, and those they filled the last time round: whoever reads one of
+    /// those waits for its formula.
+    fills: Fills,
+    expected: Fills,
+    /// Formulas that fill other cells each time round, as they read what they fill.
+    circles: HashSet<Place>,
+    /// The rows, by column, of formulas nothing is known about here, and so neither about what
+    /// reads them.
+    unknown: BTreeMap<usize, BTreeSet<usize>>,
     /// Areas without a formula left to work out.
     settled: HashSet<Area>,
     /// What functions of one area gave, as `=B2/SUM(B:B)` asks for the same sum in every row.
     known: RefCell<HashMap<(&'static str, Area), Value>>,
-    /// Cells looked at so far, to stop when it takes too long.
+    /// Cells looked at so far, and how many are too many.
     read: Cell<usize>,
+    limit: usize,
 }
 
 impl Sheet {
@@ -192,10 +236,17 @@ impl Sheet {
             columns: vec![OnceCell::new(); self.width()],
             formulas: HashMap::new(),
             rows: vec![Vec::new(); self.width()],
+            own: Place::default(),
+            size: (self.len(), self.width()),
             done: HashMap::new(),
+            fills: Fills::default(),
+            expected: Fills::default(),
+            circles: HashSet::new(),
+            unknown: BTreeMap::new(),
             settled: HashSet::new(),
             known: RefCell::default(),
             read: Cell::new(0),
+            limit,
         };
         for (row, cells) in self.rows().enumerate() {
             for (col, cell) in cells.iter().enumerate() {
@@ -206,16 +257,20 @@ impl Sheet {
                     work.read.set(work.read.get() + READING);
                 }
             }
-            if work.read.get() > limit {
+            if work.is_late() {
                 return None;
             }
         }
         let mut places: Vec<_> = work.formulas.keys().copied().collect();
         places.sort_unstable();
+        work.lay_out(&places)?;
         for place in places {
-            work.settle(place, limit)?;
+            work.settle(place)?;
         }
-        Some(Results(work.done))
+        Some(Results {
+            values: work.done,
+            fills: work.fills,
+        })
     }
 
     /// How the column at `col` writes its numbers and dates.
@@ -237,7 +292,8 @@ impl Sheet {
     pub fn summary(&self, block: &Block, results: &Results) -> Summary {
         let mut count = 0;
         let mut numbers = Vec::new();
-        for col in block.cols.clone().take_while(|col| *col < self.width()) {
+        let (_, width) = results.size(self);
+        for col in block.cols.clone().take_while(|col| *col < width) {
             let habits = self.habits(col);
             for row in &block.rows {
                 match self.value(Place::new(*row, col), results, habits) {
@@ -275,8 +331,45 @@ impl Sheet {
 }
 
 impl Work<'_> {
+    /// Finds out which cells the formulas among `places` fill. That changes what others read, and
+    /// so perhaps how much those fill: it goes round until it stays the same.
+    fn lay_out(&mut self, places: &[Place]) -> Option<()> {
+        let is_many = |place: &&Place| matches!(&self.formulas[place], Ok(expr) if expr.is_many());
+        let many: Vec<_> = places.iter().filter(is_many).copied().collect();
+        // What was filled in each round, by hash: many rounds of it would take much memory.
+        let hashes = RandomState::new();
+        let mut before = HashSet::new();
+        let mut rounds = 0;
+        loop {
+            for place in &many {
+                self.settle(*place)?;
+            }
+            if self.fills == self.expected {
+                return Some(());
+            }
+            // Each round is right about one more in a row of them. When there are more rounds, or
+            // one is as before, some fill what they read.
+            rounds += 1;
+            if !before.insert(hashes.hash_one(&self.fills)) || rounds > many.len() + 1 {
+                let (now, last) = (&self.fills, &self.expected);
+                let differ = many.iter().filter(|at| now.from(**at) != last.from(**at));
+                self.circles.extend(differ);
+            }
+            // Two rounds are what a table with such formulas takes.
+            if rounds > 1 && self.has_read(many.len() * REPEATING) {
+                return None;
+            }
+            self.expected = std::mem::take(&mut self.fills);
+            self.size = self.expected.reach((self.sheet.len(), self.sheet.width()));
+            self.done.clear();
+            self.unknown.clear();
+            self.settled.clear();
+            self.known.get_mut().clear();
+        }
+    }
+
     /// Works out the formula at `place`, and first those it reads.
-    fn settle(&mut self, place: Place, limit: usize) -> Option<()> {
+    fn settle(&mut self, place: Place) -> Option<()> {
         let mut waiting = vec![place];
         let mut on_the_way = HashSet::new();
         while let Some(&place) = waiting.last() {
@@ -284,41 +377,107 @@ impl Work<'_> {
                 waiting.pop();
                 continue;
             }
-            if self.read.get() > limit {
+            if self.is_late() {
                 return None;
             }
-            let value = match &self.formulas[&place] {
-                Err(fault) => Value::Fault(*fault),
+            self.own = place;
+            let spread = match &self.formulas[&place] {
+                Err(fault) => Spread::one(Value::Fault(*fault)),
                 Ok(expr) => {
                     let mut needed = Vec::new();
                     let mut settled = Vec::new();
+                    let mut is_known = !expr.is_unknown();
                     expr.cells(&mut |cells| {
-                        let area = cells.area(self.sheet.len());
+                        let area = cells.area(self.size.0);
                         let before = needed.len();
                         self.unsettled(area, &mut needed);
                         if needed.len() == before && !area.is_one() {
                             settled.push(area);
                         }
+                        is_known &= !self.reads_unknown(area);
                     });
                     self.settled.extend(settled);
-                    if needed.is_empty() {
-                        self.value(expr)
-                    } else if on_the_way.insert(place) {
-                        waiting.extend(needed);
-                        continue;
-                    } else {
+                    if !needed.is_empty() {
+                        if on_the_way.insert(place) {
+                            waiting.extend(needed);
+                            continue;
+                        }
                         // Back here, and what it needs still waits for it.
-                        Value::Fault(Fault::Circle)
+                        Spread::one(Value::Fault(Fault::Circle))
+                    } else if !is_known {
+                        Spread::one(Value::Fault(Fault::Name))
+                    } else if self.circles.contains(&place) {
+                        Spread::one(Value::Fault(Fault::Circle))
+                    } else {
+                        self.many(expr)
                     }
                 }
             };
+            let value = self.lay(place, spread);
+            if value == Value::Fault(Fault::Name) {
+                self.unknown.entry(place.col).or_default().insert(place.row);
+            }
             self.done.insert(place, value);
             waiting.pop();
         }
-        Some(())
+        (!self.is_late()).then_some(())
     }
 
-    /// The formulas in `area` that are not worked out yet.
+    /// Whether some cell in `area` holds what is not known here.
+    fn reads_unknown(&self, area: Area) -> bool {
+        let mut columns = self.unknown.range(area.cols());
+        columns.any(|(_, rows)| rows.range(area.rows()).next().is_some())
+    }
+
+    /// Counts what took as long as looking at so many cells. Whether that is too long already, so
+    /// that what comes of it is not used.
+    pub(super) fn has_read(&self, cells: usize) -> bool {
+        self.read.set(self.read.get() + cells);
+        self.is_late()
+    }
+
+    fn is_late(&self) -> bool {
+        self.read.get() > self.limit
+    }
+
+    /// Whether the cell at `place` adds up a part of the cells around it.
+    pub(super) fn is_subtotal(&self, place: Place) -> bool {
+        fn is_one(expr: &Expr) -> bool {
+            let mut found =
+                matches!(expr, Expr::Call(function, _) if function.name() == "SUBTOTAL");
+            expr.inner(&mut |inner| found = found || is_one(inner));
+            found
+        }
+        matches!(self.formulas.get(&place), Some(Ok(expr)) if is_one(expr))
+    }
+
+    /// Lets what a formula gives fill the cells from its own on. Returns what its own holds.
+    fn lay(&mut self, place: Place, spread: Spread) -> Value {
+        let first = |spread: Spread| spread.values.into_iter().next().unwrap_or(Value::Nothing);
+        let (height, width) = spread.used();
+        if (height, width) == (1, 1) {
+            return first(spread);
+        }
+        let last = Place::new(place.row + height - 1, place.col + width - 1);
+        let area = Area::between(place, last);
+        let is_free = |at: Place| {
+            at == place || self.sheet.cell(at).is_empty() && !self.done.contains_key(&at)
+        };
+        if last.row >= MOST_ROWS || last.col >= MOST_COLUMNS || !area.places().all(is_free) {
+            return Value::Fault(Fault::Spill);
+        }
+        if self.has_read(height * width) {
+            return Value::Nothing;
+        }
+        for at in area.places().filter(|at| *at != place) {
+            let value = spread.at(at.row - place.row, at.col - place.col);
+            self.done.insert(at, value.clone());
+        }
+        self.fills.insert(area);
+        first(spread)
+    }
+
+    /// The formulas in `area`, or that fill a part of it, which are not worked out yet.
     fn unsettled(&self, area: Area, needed: &mut Vec<Place>) {
         if self.settled.contains(&area) {
             return;
@@ -332,6 +491,12 @@ impl Work<'_> {
             let places = rows[from..to].iter().map(|row| Place::new(*row, col));
             needed.extend(places.filter(|place| !self.done.contains_key(place)));
             self.read.set(self.read.get() + (to - from));
+        }
+        for filled in self.expected.meeting(area) {
+            self.read.set(self.read.get() + 1);
+            if !area.holds(filled.from) && !self.done.contains_key(&filled.from) {
+                needed.push(filled.from);
+            }
         }
     }
 
@@ -360,11 +525,23 @@ impl Work<'_> {
             .unwrap_or(&Value::Nothing)
     }
 
+    /// The cells meant, however many rows there are.
+    pub(super) fn meant(&self, cells: &Cells) -> Area {
+        match cells {
+            Cells::Filled(cell) => {
+                let filled = self.fills.from(cell.place);
+                filled.unwrap_or(Area::between(cell.place, cell.place))
+            }
+            _ => cells.area(self.size.0),
+        }
+    }
+
     /// The part of `cells` that is in the table.
     pub(super) fn area(&self, cells: &Cells) -> Option<Area> {
-        let mut area = cells.area(self.sheet.len());
-        area.to.row = area.to.row.min(self.sheet.len().checked_sub(1)?);
-        area.to.col = area.to.col.min(self.sheet.width().checked_sub(1)?);
+        let mut area = self.meant(cells);
+        let (rows, cols) = self.size;
+        area.to.row = area.to.row.min(rows.checked_sub(1)?);
+        area.to.col = area.to.col.min(cols.checked_sub(1)?);
         (area.from.row <= area.to.row && area.from.col <= area.to.col).then_some(area)
     }
 
@@ -375,31 +552,19 @@ impl Work<'_> {
             Expr::Text(text) => Value::text(text.as_str()),
             Expr::Bool(value) => Value::Bool(*value),
             Expr::Fault(fault) => Value::Fault(*fault),
+            Expr::Value(value) => value.clone(),
             Expr::Nothing => Value::Nothing,
-            Expr::Cells(cells) => match cells {
-                Cells::One(cell) => self.cell(cell.place).clone(),
-                // Many cells where one value belongs.
-                _ => match self.area(cells) {
-                    Some(area) if area.is_one() => self.cell(area.from).clone(),
-                    _ => Value::Fault(Fault::Value),
-                },
+            Expr::Cells(Cells::One(cell)) => self.cell(cell.place).clone(),
+            // Many where one value belongs.
+            Expr::Cells(cells) => match self.meant(cells) {
+                area if area.is_one() => self.cell(area.from).clone(),
+                _ => Value::Fault(Fault::Value),
             },
-            Expr::Negate(inner) => self
-                .value(inner)
-                .as_number()
-                .map(|number| Value::like(-number.value, number.look))
-                .into(),
-            Expr::Percent(inner) => self
-                .value(inner)
-                .as_number()
-                .map(|number| {
-                    let look = Look {
-                        kind: Kind::Percent,
-                        ..Look::default()
-                    };
-                    Value::like(number.value / 100.0, look)
-                })
-                .into(),
+            Expr::Many(_) | Expr::Let(..) | Expr::Apply(..) => self.many(expr).only(),
+            Expr::Unknown(..) | Expr::Name(_) => Value::Fault(Fault::Name),
+            Expr::Lambda(..) => Value::Fault(Fault::Value),
+            Expr::Negate(inner) => negated(&self.value(inner)),
+            Expr::Percent(inner) => percent(&self.value(inner)),
             Expr::Operate(operator, a, b) => {
                 operate(*operator, &self.value(a), &self.value(b)).into()
             }
@@ -407,8 +572,9 @@ impl Work<'_> {
                 let [Expr::Cells(cells)] = arguments.as_slice() else {
                     return function.run(self, arguments).into();
                 };
-                let area = cells.area(self.sheet.len());
-                if area.is_one() {
+                let area = self.meant(cells);
+                // Whole columns have more rows than those in use.
+                if area.is_one() || function.name() == "ROWS" {
                     return function.run(self, arguments).into();
                 }
                 let key = (function.name(), area);
@@ -423,7 +589,7 @@ impl Work<'_> {
     }
 }
 
-fn operate(operator: Operator, a: &Value, b: &Value) -> Result<Value, Fault> {
+pub(super) fn operate(operator: Operator, a: &Value, b: &Value) -> Result<Value, Fault> {
     let compared = |holds: fn(Ordering) -> bool| {
         for side in [a, b] {
             if let Value::Fault(fault) = side {
@@ -562,9 +728,8 @@ mod tests {
             ("=MAX(IF(B2:B5=\"Drink\",C2:C5))", "$3.50"),
             ("=SUM(D2:D3*C2:D2)", "$105.00"),
             ("=SUM((H:H=\"x\")*1)", "0"),
-            ("=SUMPRODUCT((B2:B5=\"Food\")*C2:C4)", "#VALUE!"),
+            ("=SUMPRODUCT((B2:B5=\"Food\")*C2:C4)", "#N/A"),
             ("=SUMPRODUCT(C2:C5,D2:D4)", "#VALUE!"),
-            ("=B2:B5=\"Food\"", "#VALUE!"),
         ]);
     }
 
@@ -618,6 +783,89 @@ mod tests {
         ]);
     }
 
+    // Failure cases: a function that Excel has says something else here, so a sheet changes its
+    // numbers on the way out.
+    #[test]
+    fn more_functions_count_as_they_do_in_excel() {
+        check(&[
+            ("=TRUNC(-2.57,1)&MROUND(7,3)&EVEN(3)&ODD(-2)", "-2.564-3"),
+            (
+                "=GCD(12,18)&\" \"&LCM(4,6)&\" \"&COMBIN(5,2)&\" \"&FACT(5)",
+                "6 12 10 120",
+            ),
+            (
+                "=CEILING(-2.5,-2)&FLOOR(-2.5,2)&CEILING.MATH(-2.5)&FLOOR.MATH(-2.5)",
+                "-4-4-2-3",
+            ),
+            ("=ROUND(STDEV(D2:D5),4)", "4.1633"),
+            ("=ROUND(VAR.P(D2:D5),4)", "11.5556"),
+            ("=QUARTILE(D2:D5,1)&\" \"&PERCENTILE(D2:D5,0.9)", "3 8.8"),
+            ("=RANK.AVG(4,D2:D5)&RANK(4,D2:D5,1)", "22"),
+            ("=SLOPE({2,4,6},{1,2,3})&INTERCEPT({3,5,7},{1,2,3})", "21"),
+            ("=FORECAST(4,{3,5,7},{1,2,3})", "9"),
+            ("=MODE(1,2,2,3)&SUMSQ(3,4)", "225"),
+            ("=SUBTOTAL(9,D2:D5)&SUBTOTAL(101,D2:D3)", "167"),
+            ("=ROUND(FV(5%/12,12,-100),2)", "1227.89"),
+            ("=ROUND(PV(8%/12,240,500),2)", "-59777.15"),
+            ("=ROUND(NPER(1%,-100,1000),4)", "10.5886"),
+            ("=ROUND(RATE(48,-200,8000),6)", "0.77%"),
+            ("=ROUND(IRR({-100,30,40,50}),4)", "8.9%"),
+            ("=ROUND(NPV(10%,-100,30,40,50),2)", "-1.91"),
+            (
+                "=ROUND(IPMT(10%/12,1,36,8000),2)&ROUND(PPMT(10%/12,1,36,8000),2)",
+                "-66.67-191.47",
+            ),
+            (
+                "=NETWORKDAYS(\"2026-12-01\",\"2026-12-31\",\"2026-12-25\")",
+                "22",
+            ),
+            ("=WORKDAY(\"2026-12-23\",3,\"2026-12-25\")", "2026-12-29"),
+            (
+                "=WORKDAY(\"2026-12-26\",-1)&\" \"&WORKDAY(\"2026-12-28\",-2,\"2026-12-25\")",
+                "2026-12-25 2026-12-23",
+            ),
+            (
+                "=NETWORKDAYS(\"2026-12-27\",\"2026-12-19\",\"2026-12-25\")",
+                "-4",
+            ),
+            (
+                "=WEEKNUM(E2)&ISOWEEKNUM(E2)&\" \"&YEARFRAC(E2,\"2026-07-15\")",
+                "33 0.5",
+            ),
+            (
+                "=YEARFRAC(\"2026-02-28\",\"2026-08-31\")*360&\" \"&DAYS360(\"2026-02-28\",\"2026-08-31\")",
+                "181 180",
+            ),
+            (
+                "=DAYS360(\"2026-01-29\",\"2026-03-31\")&\" \"&DAYS360(\"2026-01-29\",\"2026-03-31\",TRUE)",
+                "62 61",
+            ),
+            (
+                "=REPT(\"ab\",2)&CODE(\"A\")&CHAR(66)&REPLACE(\"abcd\",2,2,\"-\")",
+                "abab65Ba-d",
+            ),
+            (
+                "=TEXTBEFORE(\"a-b-c\",\"-\",2)&TEXTAFTER(\"a-b-c\",\"-\",-1)",
+                "a-bc",
+            ),
+            ("=TEXTAFTER(\"abc\",\"-\",1,0,0,\"none\")", "none"),
+            (
+                "=EXACT(\"a\",\"A\")&ISNA(NA())&ISERR(NA())&XOR(TRUE,TRUE)",
+                "FALSETRUEFALSEFALSE",
+            ),
+            (
+                "=CHOOSE(2,A2,A3)&LOOKUP(5,D2:D3,A2:A3)&XMATCH(\"r*\",A2:A5,2)",
+                "RiceTea2",
+            ),
+            (
+                "=XLOOKUP(5,D2:D4,A2:A4,\"\",-1)&XLOOKUP(5,D2:D4,A2:A4,\"\",1)",
+                "TeaRice",
+            ),
+            ("=ROWS(A2:B5)&COLUMNS(A2:B5)&ROWS(A:A)", "421048576"),
+            ("=HYPERLINK(\"https://a.b\",A2)&N(D2)&T(D2)", "Tea4"),
+        ]);
+    }
+
     fn results(text: &str) -> Vec<String> {
         let sheet = Sheet::read(text);
         let results = sheet.calculate(now(), LIMIT).unwrap();
@@ -666,7 +914,7 @@ mod tests {
 
         // Money and a count, together no money.
         let sheet = Sheet::read("$1.50,4\n");
-        let whole = sheet.area().unwrap().into();
+        let whole = Area::between(Place::new(0, 0), Place::new(0, 1)).into();
         let (sum, _) = sheet.summary(&whole, &Results::default()).numbers.unwrap();
         assert_eq!(sum.show(), "5.5");
     }

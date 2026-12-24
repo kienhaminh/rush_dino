@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use super::{
-    formula::{tokens, Area, Token},
+    formula::{tokens, unmarked, Area, Token, NAMED},
     tables::Table,
 };
 
@@ -117,6 +117,10 @@ impl Book {
                         }
                     }
                 }
+                // The names `LET` and `LAMBDA` give.
+                Token::Name(name) if name.starts_with(NAMED) => {
+                    Some(name.trim_start_matches(NAMED).to_owned())
+                }
                 Token::Name(name) => {
                     let is_bool = ["true", "false"].contains(&name.to_lowercase().as_str());
                     let whole = self
@@ -167,13 +171,11 @@ impl Book {
                     }
                 }
                 Token::Function(name) => {
-                    let plain = name
-                        .trim_start_matches("_xlfn.")
-                        .trim_start_matches("_xlws.");
+                    let plain = unmarked(name);
                     read.is_unknown |= FINDING.contains(&plain.to_uppercase().as_str());
                     Some(format!("{plain}("))
                 }
-                Token::Array | Token::Sign("#" | "@" | ":") => None,
+                Token::Sign("#" | "@" | ":") => None,
                 _ => Some(formula[at.clone()].to_owned()),
             };
             is_whole &= new.is_some();

@@ -540,15 +540,15 @@ test commands::tasks::tests::criteria_are_one_to_five_single_lines ... ok
 test commands::tasks::tests::bounds_count_characters_not_bytes ... ok
 test service::systemd_unit::tests::unit_carries_an_explicit_home ... ok
 test service::systemd_unit::tests::unit_without_an_explicit_home_sets_no_environment ... ok
-test tailscale::tests::serve_proxies_tailnet_https_to_the_loopback_listener ... ok
+test [redacted]::tests::serve_proxies_[redacted]_https_to_the_loopback_listener ... ok
 test api_client::tests::an_issued_endpoint_needs_both_host_and_port ... ok
 test commands::tasks::tests::the_refusal_states_the_rule ... ok
 test service::macos_plist::tests::launch_agent_preserves_custom_home_and_xml_characters ... ok
 test updater::tests::auto_install_only_owns_standard_raw_binary_locations ... ok
-test tailscale::tests::dns_name_drops_the_root_dot_and_case ... ok
+test [redacted]::tests::dns_name_drops_the_root_dot_and_case ... ok
 test updater::tests::active_version_comparison_uses_numeric_release_order ... ok
 test updater::tests::activated_install_cannot_restore_old_database ... ok
-test tailscale::tests::missing_magic_dns_is_an_error ... ok
+test [redacted]::tests::missing_[redacted]_is_an_error ... ok
 test updater::tests::manager_lock_is_exclusive_per_home_and_released_on_drop ... ok
 test updater::tests::post_install_failure_is_preserved_and_blocks_automatic_retry ... ok
 test updater::tests::settings_round_trip_and_default_is_off_for_manual_use ... ok
@@ -3179,7 +3179,7 @@ test traces::credential_values_never_appear_in_excerpts ... ok
 2026-11-10T15:17:15.261687Z  WARN rushdino_common::asset_sync: asset_sync: agent error: GET https://raw.githubusercontent.com/kienhaminh/rush_dino/refs/heads/main/crates/common/src/skills/skill-creator/scripts/run_loop.py: HTTP 404 Not Found
 2026-11-10T15:17:15.261690Z  WARN rushdino_common::asset_sync: asset_sync: agent error: GET https://raw.githubusercontent.com/kienhaminh/rush_dino/refs/heads/main/crates/common/src/skills/skill-creator/scripts/utils.py: HTTP 404 Not Found
 2026-11-10T15:17:15.261694Z  WARN rushdino_common::asset_sync: asset_sync: agent error: GET https://raw.githubusercontent.com/kienhaminh/rush_dino/refs/heads/main/crates/common/src/skills/rushdino-cli/SKILL.md: HTTP 404 Not Found
-test web_host::web_listener_admits_only_same_origin_tailnet_and_loopback_requests ... ok
+test web_host::web_listener_admits_only_same_origin_[redacted]_and_loopback_requests ... ok
 test trial_cli_fixtures::trial_cli_calls_get_fixtures_fail_closed_and_are_recorded ... ok
 test web_host::web_listener_refuses_a_public_bind_address ... ok
 test turn_acknowledgements::main_waits_for_its_final_answer_and_does_not_offer_the_message_tool ... ok

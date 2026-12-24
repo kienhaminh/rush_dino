@@ -89,15 +89,6 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
     };
 
     let guidance = match kind {
-        BannerKind::Error(_) | BannerKind::FeedReconnecting(_) | BannerKind::Stopped
-            if state
-                .active_server
-                .as_ref()
-                .and_then(|s| s.api_url.as_deref())
-                .is_some_and(crate::client::discovery::is_tailnet_url) =>
-        {
-            Some("Check Tailscale on both devices and make sure RushDino is running.")
-        }
         BannerKind::Error(_) | BannerKind::FeedReconnecting(_) => {
             Some("Check your connection and make sure the server is running.")
         }

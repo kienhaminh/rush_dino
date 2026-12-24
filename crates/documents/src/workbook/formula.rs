@@ -4,12 +4,13 @@
 use std::ops::Range;
 
 use super::formulas::{letters, place};
+use super::functions::{arguments_of, fills, mark};
 
 pub(super) const MOST_ROWS: u32 = 1_048_576;
 pub(super) const MOST_COLUMNS: u32 = 16_384;
 /// Excel's own limits.
 const MOST_LETTERS: usize = 8192;
-const MOST_ARGUMENTS: usize = 255;
+pub(super) const MOST_ARGUMENTS: usize = 255;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Token<'a> {
@@ -355,70 +356,15 @@ pub(super) fn moved(formula: &str, rows: i64, columns: i64) -> Option<String> {
     Some(out)
 }
 
-/// Functions younger than the file format, which has a mark for them.
-const LATER: &str = " ACOT ACOTH AGGREGATE ARABIC BASE BINOM.DIST BINOM.INV BITAND BITOR BITXOR \
-    BYCOL BYROW CEILING.MATH CHOOSECOLS CHOOSEROWS CONCAT CONFIDENCE.NORM CONFIDENCE.T COT COTH \
-    COVARIANCE.P COVARIANCE.S CSC CSCH DAYS DECIMAL DROP EXPAND EXPON.DIST FILTERXML FLOOR.MATH \
-    FORECAST.LINEAR FORMULATEXT HSTACK IFNA IFS ISFORMULA ISOWEEKNUM LAMBDA LET MAKEARRAY MAP \
-    MAXIFS MINIFS MODE.MULT MODE.SNGL MUNIT NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV \
-    NUMBERVALUE PDURATION PERCENTILE.EXC PERCENTILE.INC PERCENTRANK.EXC PERCENTRANK.INC \
-    POISSON.DIST QUARTILE.EXC QUARTILE.INC RANDARRAY RANK.AVG RANK.EQ REDUCE RRI SCAN SEC SECH \
-    SEQUENCE SHEET SHEETS SORTBY STDEV.P STDEV.S SWITCH T.DIST T.INV T.TEST TAKE TEXTAFTER \
-    TEXTBEFORE TEXTJOIN TEXTSPLIT TOCOL TOROW UNICHAR UNICODE UNIQUE VAR.P VAR.S VSTACK \
-    WEBSERVICE WRAPCOLS WRAPROWS XLOOKUP XMATCH XOR ";
-/// These have a second mark.
-const LATEST: &str = " FILTER SORT ";
-/// Functions that fill as many cells as they find. Only Excel itself can lay those out.
-const FILLING: &str = " BYCOL BYROW CHOOSECOLS CHOOSEROWS DROP EXPAND FILTER HSTACK MAKEARRAY MAP \
-    MUNIT RANDARRAY SCAN SEQUENCE SORT SORTBY TAKE TEXTSPLIT TOCOL TOROW TRANSPOSE UNIQUE VSTACK \
-    WRAPCOLS WRAPROWS ";
+/// The mark of what `LET` and `LAMBDA` name.
+pub(super) const NAMED: &str = "_xlpm.";
 
-fn is_among(list: &str, name: &str) -> bool {
-    list.contains(&format!(" {name} "))
-}
-
-/// The mark a function has in the file.
-pub fn mark(name: &str) -> &'static str {
-    match name {
-        name if is_among(LATEST, name) => "_xlfn._xlws.",
-        name if is_among(LATER, name) => "_xlfn.",
-        _ => "",
-    }
-}
-
-/// The fewest and the most arguments a function takes, for those most used. Excel does not open
-/// a file with a formula that has others.
-pub fn arguments_of(name: &str) -> (usize, usize) {
-    const MANY: usize = MOST_ARGUMENTS;
-    match name {
-        "NA" | "NOW" | "PI" | "RAND" | "TODAY" => (0, 0),
-        "TRUE" | "FALSE" => (0, 0),
-        "COLUMN" | "ROW" => (0, 1),
-        "ABS" | "COLUMNS" | "COUNTBLANK" | "DAY" | "EXP" | "HOUR" | "INT" | "ISBLANK" | "ISERR"
-        | "ISERROR" | "ISNA" | "ISNUMBER" | "ISTEXT" | "LEN" | "LN" | "LOG10" | "LOWER"
-        | "MINUTE" | "MONTH" | "NOT" | "PROPER" | "ROWS" | "SECOND" | "SIGN" | "SQRT"
-        | "TO_DATE" | "TO_PERCENT" | "TRANSPOSE" | "TRIM" | "UPPER" | "VALUE" | "YEAR" => (1, 1),
-        "CEILING" | "FLOOR" | "LEFT" | "LOG" | "RIGHT" | "ROUND" | "ROUNDDOWN" | "ROUNDUP" => {
-            (1, 2)
-        }
-        "INDIRECT" | "TRUNC" | "WEEKDAY" | "WEEKNUM" => (1, 2),
-        "COUNTIF" | "DAYS" | "EDATE" | "EOMONTH" | "IFERROR" | "IFNA" | "LARGE" | "MOD"
-        | "POWER" | "RANDBETWEEN" | "REPT" | "SMALL" | "TEXT" => (2, 2),
-        "AVERAGEIF" | "FIND" | "HYPERLINK" | "MATCH" | "NETWORKDAYS" | "RANK" | "SEARCH"
-        | "SUMIF" | "WORKDAY" => (if name == "HYPERLINK" { 1 } else { 2 }, 3),
-        // Without its third, a condition that is not met gives FALSE.
-        "IF" => (2, 3),
-        "INDEX" => (2, 4),
-        "DATE" | "DATEDIF" | "MID" | "TIME" => (3, 3),
-        "HLOOKUP" | "SUBSTITUTE" | "VLOOKUP" => (3, 4),
-        "FV" | "NPER" | "OFFSET" | "PMT" | "PV" => (3, 5),
-        "XLOOKUP" => (3, 6),
-        "COUNTIFS" | "IFS" => (2, MANY),
-        "AVERAGEIFS" | "MAXIFS" | "MINIFS" | "SUMIFS" | "SWITCH" | "TEXTJOIN" => (3, MANY),
-        "AND" | "AVERAGE" | "CONCAT" | "CONCATENATE" | "COUNT" | "COUNTA" | "MAX" | "MEDIAN"
-        | "MIN" | "OR" | "PRODUCT" | "SUM" | "SUMPRODUCT" => (1, MANY),
-        _ => (0, MANY),
-    }
+/// A name without the marks it has in a file.
+pub(super) fn unmarked(name: &str) -> &str {
+    let marks = ["_xlfn.", "_xlws.", NAMED];
+    marks
+        .iter()
+        .fold(name, |name, mark| name.trim_start_matches(mark))
 }
 
 /// A formula as a file holds it.
@@ -440,6 +386,8 @@ pub(super) fn checked(formula: &str) -> Result<Checked, String> {
     let tokens = tokens(formula).ok_or_else(unread)?;
     let mut out = String::new();
     let mut is_array = false;
+    // What `LET` and `LAMBDA` call something by. The file has a mark for those too.
+    let mut names: Vec<String> = Vec::new();
     // The open brackets: the function each belongs to, and its arguments so far.
     let mut open: Vec<(Option<String>, usize)> = Vec::new();
     // Whether a value is what may come next.
@@ -451,20 +399,26 @@ pub(super) fn checked(formula: &str) -> Result<Checked, String> {
             matches!(open.last(), Some((Some(_), _))) && matches!(last, Some("(" | ","))
         };
         match token {
-            Token::Sign("+" | "-" | "@") if wants => {}
+            // One cell of an area is what a formula takes unless the file says otherwise.
+            Token::Sign("@") if wants => continue,
+            Token::Sign("+" | "-") if wants => {}
             Token::Sign("(") if wants => open.push((None, 1)),
             Token::Function(name) if wants => {
-                let name = name
-                    .trim_start_matches("_xlfn.")
-                    .trim_start_matches("_xlws.");
+                let name = unmarked(name);
+                if names.contains(&name.to_lowercase()) {
+                    out.push_str(&format!("{NAMED}{name}("));
+                    open.push((None, 1));
+                    last = Some("(");
+                    continue;
+                }
                 let name = name.to_uppercase();
-                if index == 0 && is_among(FILLING, &name) {
+                if index == 0 && fills(&name) {
                     return Err(problem(&format!(
                         "gives many cells, and only Excel can lay those out: write a formula or \
                          a value for each cell instead of {name}"
                     )));
                 }
-                is_array |= is_among(FILLING, &name);
+                is_array |= fills(&name);
                 out.push_str(&format!("{}{name}(", mark(&name)));
                 open.push((Some(name), 1));
                 last = Some("(");
@@ -485,8 +439,8 @@ pub(super) fn checked(formula: &str) -> Result<Checked, String> {
                 };
                 if let Some(name) = name {
                     let count = if last == Some("(") { 0 } else { count };
-                    let (least, most) = arguments_of(&name);
-                    if !(least..=most).contains(&count) {
+                    let known = arguments_of(&name);
+                    if known.is_some_and(|(least, most)| !(least..=most).contains(&count)) {
                         return Err(problem(&format!(
                             "gives {name} {count} arguments, which it does not take"
                         )));
@@ -494,7 +448,16 @@ pub(super) fn checked(formula: &str) -> Result<Checked, String> {
                 }
                 wants = false;
             }
-            Token::Sign("%" | "#") if !wants => {}
+            Token::Sign("%") if !wants => {}
+            Token::Sign("#") if !wants => {
+                let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+                let Some((Token::Cells(_), cells)) = before else {
+                    return Err(unread());
+                };
+                let cells = out.split_off(out.len() - cells.len());
+                out.push_str(&format!("{}ANCHORARRAY({cells})", mark("ANCHORARRAY")));
+                continue;
+            }
             Token::Sign(
                 "+" | "-" | "*" | "/" | "^" | "&" | "=" | "<>" | "<" | "<=" | ">" | ">=" | ":",
             ) if !wants => {
@@ -515,6 +478,28 @@ pub(super) fn checked(formula: &str) -> Result<Checked, String> {
                     .any(|(name, _)| name.as_deref() == Some("SUMPRODUCT"));
                 is_array |= cells.to.is_some() && counts && !in_sums;
                 wants = false;
+            }
+            Token::Name(name) if wants => {
+                let name = unmarked(name);
+                let is_first = matches!(last, Some("(" | ","));
+                let is_given =
+                    is_first && matches!(tokens.get(index + 1), Some((Token::Sign("," | ";"), _)));
+                match open.last() {
+                    Some((Some(call), count))
+                        if is_given && (call == "LET" && count % 2 == 1 || call == "LAMBDA") =>
+                    {
+                        names.push(name.to_lowercase());
+                    }
+                    _ => {}
+                }
+                let mark = if names.contains(&name.to_lowercase()) {
+                    NAMED
+                } else {
+                    ""
+                };
+                out.push_str(&format!("{mark}{name}"));
+                (wants, last) = (false, None);
+                continue;
             }
             _ if wants => wants = false,
             _ => return Err(unread()),
@@ -576,6 +561,11 @@ mod tests {
             ),
             ("-(1+2)%*Bảng!a1", "-(1+2)%*Bảng!a1"),
             ("TODAY()-3", "TODAY()-3"),
+            ("SUM(b2#)+@C:C", "SUM(_xlfn.ANCHORARRAY(B2))+C:C"),
+            (
+                "LET(x,A1*2,f,LAMBDA(y,y+x),f(x))",
+                "_xlfn.LET(_xlpm.x,A1*2,_xlpm.f,_xlfn.LAMBDA(_xlpm.y,_xlpm.y+_xlpm.x),_xlpm.f(_xlpm.x))",
+            ),
         ] {
             assert_eq!(text(typed).as_deref(), Ok(written));
         }

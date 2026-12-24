@@ -15,7 +15,11 @@ use gpui_component::{Sizable as _, input::Textarea, menu::ContextMenuExt as _};
 
 use super::layout::{LETTERS, Layout, ROW, Spot};
 use super::{Drag, FilePage, Held, LEAST_WIDTH, Selection, TableState, Whole, keys, tools};
-use crate::models::sheet::{Area, Place, Value, formula, place::column_name};
+use crate::models::sheet::{
+    Area, Place, Value,
+    formula::{self, Cells},
+    place::column_name,
+};
 use crate::theme::{
     DOCK_CLEARANCE, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _, line_height,
 };
@@ -67,10 +71,11 @@ impl TableState {
             return;
         };
         let held = self.held();
-        let fitted = (0..held.sheet.width())
+        let (rows, cols) = held.size();
+        let fitted = (0..cols)
             .map(|col| {
                 let mut longest: Vec<(usize, Cow<str>)> = Vec::new();
-                for row in 0..held.sheet.len() {
+                for row in 0..rows {
                     let shown = held.shown(Place::new(row, col));
                     let count = shown.chars().count();
                     if longest.len() < MEASURED || longest.iter().any(|(least, _)| *least < count) {
@@ -369,11 +374,7 @@ impl FilePage {
             cx.stop_propagation();
             return;
         }
-        let last = table
-            .held()
-            .sheet
-            .area()
-            .map_or(Place::default(), |area| area.to);
+        let last = table.held().area().map_or(Place::default(), |area| area.to);
         let picked = table.selection;
         let whole = |from: Place, to: Place, whole: Whole| Selection {
             whole,
@@ -385,7 +386,7 @@ impl FilePage {
             Spot::Edge(col) => {
                 if event.click_count > 1 {
                     table.given.remove(&col);
-                    table.fitted.truncate(table.held().sheet.width());
+                    table.fitted.truncate(table.held().size().1);
                     table.unfit = Some(false);
                 } else {
                     table.drag = Some(Drag::Width {
@@ -441,11 +442,7 @@ impl FilePage {
         self.close_cell(cx);
         let Some(table) = self.table() else { return };
         let at = event.position - table.scroll.bounds().origin;
-        let last = table
-            .held()
-            .sheet
-            .area()
-            .map_or(Place::default(), |area| area.to);
+        let last = table.held().area().map_or(Place::default(), |area| area.to);
         let area = table.selection.area();
         let selection = match table.layout().spot(at) {
             _ if table.layout().is_past(at) => None,
@@ -557,10 +554,18 @@ impl TableState {
             series.pink,
         ];
         let text = self.field.read(cx).value();
+        let held = self.held();
+        let area = |cells: Cells| {
+            match cells {
+                Cells::Filled(from) => held.results.filled(from.place),
+                _ => None,
+            }
+            .unwrap_or_else(|| cells.area(held.size().0))
+        };
         formula::named_cells(&text)
             .into_iter()
             .zip(colors.into_iter().cycle())
-            .map(|((cells, _), color)| (cells.area(self.held().sheet.len()), color))
+            .map(|((cells, _), color)| (area(cells), color))
             .collect()
     }
 }
@@ -719,11 +724,15 @@ impl Picture {
         for (area, color) in &self.named {
             window.paint_quad(edge(*area, *color));
         }
+        let cell = self.selection.cell;
+        // All that the formula gives whose cell this is, or that fills it.
+        if let Some(filled) = self.held.results.filled(cell) {
+            window.paint_quad(edge(filled, self.rush.accent.opacity(0.5)));
+        }
         let picked = self.selection.area();
         if !picked.is_one() {
             window.paint_quad(edge(picked, self.rush.accent));
         }
-        let cell = self.selection.cell;
         if self.typing.is_none() && self.layout.lines.shows(cell.row) {
             let edge = edge(Area::between(cell, cell), self.rush.accent);
             window.paint_quad(edge.border_widths(px(2.0)));
@@ -738,10 +747,10 @@ impl Picture {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let raw = self.held.sheet.cell(at);
-        if raw.is_empty() {
+        if self.held.is_empty(at) {
             return;
         }
+        let raw = self.held.sheet.cell(at);
         let rush = &self.rush;
         let value = self.held.value(at);
         let is_name = self.names && at.row == 0;
@@ -792,7 +801,7 @@ impl Picture {
     /// The first thing under a name is a number.
     fn is_of_numbers(&self, col: usize) -> bool {
         let below =
-            (1..self.held.sheet.len().min(20)).map(|row| self.held.value(Place::new(row, col)));
+            (1..self.held.size().0.min(20)).map(|row| self.held.value(Place::new(row, col)));
         let first = below.into_iter().find(|value| *value != Value::Nothing);
         matches!(first, Some(Value::Number(_)))
     }

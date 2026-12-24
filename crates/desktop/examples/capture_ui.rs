@@ -19,6 +19,7 @@ use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
+use rushdino_desktop::client::connect_code::ConnectCode;
 use rushdino_desktop::client::state_transfer::{
     HandOver, HandOverState, Manifest, MoveFailure, MoveReport, Progress, Step,
 };
@@ -451,39 +452,6 @@ fn scenes() -> Vec<Scene> {
             },
             true,
         ),
-        click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
-            (w / 2.0 + 172.0, 317.0)
-        }),
-        steps_scene(
-            "server_connect_tailscale_manual",
-            setup_server_connect,
-            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
-            &[|w, _| (w / 2.0 - 190.0, 502.0)],
-            None,
-        ),
-        steps_scene(
-            "server_connect_tailscale_found",
-            |state| {
-                setup_server_connect(state);
-                connect_snapshot::set_mock_discovery(true);
-            },
-            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
-            &[|w, _| (w / 2.0 + 210.0, 546.0)],
-            None,
-        ),
-        steps_scene(
-            "server_connect_tailscale_selected",
-            |state| {
-                setup_server_connect(state);
-                connect_snapshot::set_mock_discovery(true);
-            },
-            Some(|w, _| (w / 2.0 + 172.0, 317.0)),
-            &[
-                |w, _| (w / 2.0 + 210.0, 546.0),
-                |w, _| (w / 2.0 + 210.0, 493.0),
-            ],
-            None,
-        ),
         click_scene(
             "server_connect_local_ready",
             |state| {
@@ -539,7 +507,7 @@ fn scenes() -> Vec<Scene> {
                     false,
                     Some((
                         "remote-1",
-                        "error sending request for url (https://rushdino-cloud.tailnet.ts.net/healthz)",
+                        "error sending request for url (https://rushdino.example.com/healthz)",
                     )),
                 );
             },
@@ -554,7 +522,7 @@ fn scenes() -> Vec<Scene> {
                     profile_id: Some("remote-1".to_owned()),
                     name: "Railway Studio".to_owned(),
                     kind: ServerKind::Remote,
-                    api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                    api_url: Some("https://rushdino.example.com".to_owned()),
                     from_env: false,
                 });
                 state.server_status = ServerStatus::Starting;
@@ -2647,7 +2615,7 @@ fn setup_home_table_wide(state: &mut AppState) {
 | Máy cá nhân | Chỉ một người dùng, máy luôn bật | Không cần gì thêm, app tự chạy server | Tắt máy là bot dừng, việc theo lịch bị lỡ | $0 | 2 ms |\n\
 | Railway | Muốn chạy liên tục mà không tự quản máy | Token deploy, volume cho `data.db`, tên miền | Quên gắn volume thì mất dữ liệu sau mỗi lần deploy | $5.20 | 48 ms |\n\
 | VPS riêng | Cần toàn quyền với máy và mạng | Docker, HTTPS, sao lưu hằng ngày | Tự cập nhật bản vá, tự theo dõi ổ đĩa | $12.00 | 31 ms |\n\
-| Mac mini ở nhà | Có sẵn máy, cần chạy công cụ macOS | Tailscale hoặc mở cổng, chống ngủ | Mất điện hoặc mất mạng ở nhà | $3.10 | 9 ms |\n\n\
+| Mac mini ở nhà | Có sẵn máy, cần chạy công cụ macOS | Mở cổng HTTPS, chống ngủ | Mất điện hoặc mất mạng ở nhà | $3.10 | 9 ms |\n\n\
 Dữ liệu gốc:\n\n\
 ```json\n\
 [{\"name\":\"Railway\",\"region\":\"asia-southeast1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":\"/data\",\"cpu\":2,\"memory_mb\":1024,\"last_deploy\":\"2026-12-22T02:41:09Z\"},\n\
@@ -3373,7 +3341,7 @@ fn setup_server_connect(state: &mut AppState) {
                 id: "remote-1".to_owned(),
                 name: "Railway Studio".to_owned(),
                 kind: ServerKind::Remote,
-                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                api_url: Some("https://rushdino.example.com".to_owned()),
                 last_connected_at: None,
                 cert_sha256: None,
             },
@@ -3414,7 +3382,7 @@ fn setup_switch_server(state: &mut AppState) {
 fn setup_server_connect_waiting(state: &mut AppState) {
     setup_server_connect(state);
     connect_snapshot::set_waiting(Some((
-        "https://rushdino-cloud.tailnet.ts.net".to_owned(),
+        "https://rushdino.example.com".to_owned(),
         "K7M-9P2".to_owned(),
     )));
 }
@@ -3849,7 +3817,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
                 id: "remote-1".to_owned(),
                 name: "Railway Studio".to_owned(),
                 kind: ServerKind::Remote,
-                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                api_url: Some("https://rushdino.example.com".to_owned()),
                 last_connected_at: None,
                 cert_sha256: None,
             },
@@ -5331,7 +5299,7 @@ fn setup_settings_computers(state: &mut AppState) {
         profile_id: Some("remote-1".to_owned()),
         name: "Railway Studio".to_owned(),
         kind: ServerKind::Remote,
-        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+        api_url: Some("https://rushdino.example.com".to_owned()),
         from_env: false,
     });
     let now = chrono::Utc::now().timestamp();
@@ -5353,9 +5321,17 @@ fn setup_settings_computers(state: &mut AppState) {
 
 fn setup_settings_computers_code(state: &mut AppState) {
     setup_settings_computers(state);
+    let code = ConnectCode {
+        url: state
+            .active_server
+            .as_ref()
+            .and_then(|server| server.api_url.clone()),
+        token: "k3j4h5g6f7d8s9a0q1w2e3r4t5".to_owned(),
+        cert_sha256: None,
+    };
     settings_snapshot::set(Some(SettingsFixture {
         devices: Some(serde_json::json!({ "devices": [] })),
-        connect_code: Some("rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby1jbG91ZC50YWlsbmV0LnRzLm5ldCIsInQiOiJrM2o0aDVnNmY3ZDhzOWEwcTF3MmUzcjR0NSJ9".to_owned()),
+        connect_code: Some(code.encode()),
         ..Default::default()
     }));
 }
@@ -6487,7 +6463,6 @@ fn set_requests(state: &mut AppState, request: serde_json::Value) {
 fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
-    connect_snapshot::set_mock_discovery(false);
     connect_snapshot::set_waiting(None);
     connect_snapshot::set_error(None);
     telegram_snapshot::set(None);

@@ -1,9 +1,9 @@
-//! Desktop-only, challenge-bound pairing and API Funnel refusal contracts.
+//! Challenge-bound desktop pairing and the local API access boundary.
 //!
 //! Failure modes this guards:
-//! - a Tailscale Funnel request (`tailscale-funnel-request`) reaches `/healthz`, `/api/pair/*`, or signed API routes;
+//! - a request forwarded by a loopback proxy inherits local privileges;
 //! - an unauthenticated caller lists, approves, or denies pairing requests;
-//! - a peer on the same tailnet completes someone else's pairing without `request_secret`;
+//! - another device completes someone else's pairing without `request_secret`;
 //! - a completed or denied pairing request can be replayed;
 //! - `/api/pair/start` ignores its strict per-IP rate limit;
 //! - pairing hands out the operator secret instead of registering the desktop's own key;
@@ -86,51 +86,55 @@ pub(crate) async fn device_get(
 }
 
 #[tokio::test]
-async fn funnel_requests_are_refused_on_all_api_routes() {
+async fn forwarded_requests_on_the_api_port_do_not_get_local_privileges() {
     let home = tempfile::tempdir().unwrap();
     let (server, _state, secret) = serve_home(home.path()).await;
     let client = reqwest::Client::new();
 
-    for (method, path, body) in [
-        (Method::GET, "/healthz", None),
-        (
-            Method::POST,
-            "/api/pair/start",
-            Some(json!({
-                "deviceName": "MacBook",
-                "challengeHash": sha256_hex("desktop-secret-material-at-least-32-bytes")
-            })),
-        ),
-        (
-            Method::POST,
-            "/api/pair/complete",
-            Some(json!({
-                "requestId": "rdpr_0",
-                "requestSecret": "desktop-secret-material-at-least-32-bytes"
-            })),
-        ),
+    let health: Value = client
+        .get(format!("{}/healthz", server.base))
+        .header("via", "1.1 proxy.example.com")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(health["service"], "rushdino");
+    assert!(health.get("version").is_none());
+
+    // Even a claimed loopback address cannot grant access to the local pairing flow.
+    for (header, value) in [
+        ("forwarded", "for=127.0.0.1"),
+        ("x-real-ip", "127.0.0.1"),
+        ("x-forwarded-for", "198.51.100.7"),
+        ("x-forwarded-proto", "https"),
     ] {
-        let mut req = client
-            .request(method.clone(), format!("{}{path}", server.base))
-            .header("tailscale-funnel-request", "1");
-        if let Some(payload) = body {
-            req = req.json(&payload);
+        for path in ["/api/pair/start", "/api/pair/complete"] {
+            let response = client
+                .post(format!("{}{path}", server.base))
+                .header(header, value)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{header} {path}");
+            let error: Value = response.json().await.unwrap();
+            assert_eq!(error["code"], "pairing_needs_code");
         }
-        let status = req.send().await.expect("send").status();
-        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}");
     }
 
-    // Even a validly signed operator request must be refused if it arrives via Funnel.
     let auth = crate::support::signed::authorization(&secret, "GET", "/api/config", b"");
-    let status = client
+    let response = client
         .get(format!("{}/api/config", server.base))
-        .header("tailscale-funnel-request", "1")
+        .header("x-forwarded-host", "my-server.example.com")
         .header("authorization", auth)
         .send()
         .await
-        .expect("send signed funnel")
-        .status();
-    assert_eq!(status, StatusCode::FORBIDDEN);
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let error: Value = response.json().await.unwrap();
+    assert_eq!(error["code"], "operator_secret_local_only");
 }
 
 #[tokio::test]
@@ -245,7 +249,7 @@ async fn desktop_challenge_bound_pairing_handshake_and_deny_and_rate_limit() {
         .post(format!("{}/api/pair/complete", server.base))
         .json(&json!({
             "requestId": request_id,
-            "requestSecret": "wrong-secret-from-another-machine-on-tailnet",
+            "requestSecret": "wrong-secret-from-another-computer",
         }))
         .send()
         .await

@@ -1,8 +1,7 @@
 //! Who a request comes from. Every admission decision lives here: routes admit only the
 //! authenticated operator (`AuthenticatedOperator`), signed either with the operator HMAC secret
-//! or with a registered desktop's own Ed25519 key (`AuthenticatedDevice` says which), and refuse
-//! `tailscale-funnel-request` headers on every route. Where a request came in
-//! ([`Ingress`]) decides which of these it may use.
+//! or with a registered desktop's own Ed25519 key (`AuthenticatedDevice` says which).
+//! [`Ingress`] decides which credentials the request may use.
 
 use std::{net::IpAddr, path::Path, sync::Arc, time::Instant};
 
@@ -64,8 +63,6 @@ pub(crate) fn secret_bytes(secret: &str) -> Vec<u8> {
     hex::decode(secret).unwrap_or_else(|_| secret.as_bytes().to_vec())
 }
 
-pub const TAILSCALE_FUNNEL_HEADER: &str = "tailscale-funnel-request";
-
 /// The registered desktop a request was signed by; absent for operator-HMAC requests.
 #[derive(Clone, Debug)]
 pub struct AuthenticatedDevice(pub String);
@@ -91,10 +88,9 @@ const UNSIGNED_REMOTE_BODY_MAX: usize = 16 * 1024;
 
 /// Authenticates every request to the API router.
 ///
-/// `tailscale-funnel-request` is refused on every route. A request from this computer
-/// ([`Ingress::Local`]) may use the routes of `is_open_route` unsigned and every other route with
-/// the operator HMAC signature or a registered device's signature. A request from another
-/// computer ([`Ingress::Remote`]) must be signed by a registered device, except `/healthz` and
+/// A direct local request ([`Ingress::Local`]) may use the routes of `is_open_route` unsigned
+/// and every other route with the operator HMAC signature or a registered device's signature.
+/// [`Ingress::Remote`] requires a registered device signature except for `/healthz` and
 /// registering with a connect code; pairing without a code and the operator secret stay on this
 /// computer. Its failed signatures count against its address, which is shut out for a while
 /// after too many.
@@ -103,14 +99,6 @@ pub async fn auth_middleware(
     request: Request,
     next: Next,
 ) -> Response {
-    if request.headers().contains_key(TAILSCALE_FUNNEL_HEADER) {
-        return ApiErrorEnvelope::new(
-            "forbidden",
-            "tailscale funnel requests are forbidden",
-            false,
-        )
-        .into_response(StatusCode::FORBIDDEN);
-    }
     let ingress = request
         .extensions()
         .get::<Ingress>()
@@ -160,9 +148,8 @@ async fn remote_request(state: &AppState, mut request: Request, next: Next) -> R
         }
         "/api/pair/start" | "/api/pair/complete" if post => ApiErrorEnvelope::new(
             "pairing_needs_code",
-            "Pairing without a code works only on the server's own computer or through \
-             Tailscale. Make a connect code on the server (rushdino connect-code) and paste it \
-             into the desktop.",
+            "Remote pairing requires a connect code. Run rushdino connect-code on the server \
+             and paste the code into RushDino Desktop.",
             false,
         )
         .into_response(StatusCode::FORBIDDEN),
@@ -290,8 +277,8 @@ async fn signed_request(
         failed();
         return ApiErrorEnvelope::new(
             "operator_secret_local_only",
-            "The operator secret works only on the server's own computer or through Tailscale. \
-             Connect this desktop with a connect code.",
+            "The operator secret only works on the local API. Run rushdino connect-code \
+             on the server to register this desktop.",
             false,
         )
         .into_response(StatusCode::UNAUTHORIZED);

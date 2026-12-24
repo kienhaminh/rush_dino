@@ -28,7 +28,7 @@ pub struct SecurityConfig {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum RemoteMode {
-    /// No remote port: desktops reach the server on its own computer or over Tailscale Serve.
+    /// Only the API listener is enabled.
     #[default]
     Off,
     /// Plain HTTP behind an HTTPS proxy that is the only way in (a platform's edge such as

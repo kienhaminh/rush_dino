@@ -4,7 +4,7 @@
 //! a bundle; the server applies it when it next starts, replacing its state or merging the
 //! bundle into it, after setting the state it changes aside, so `rushdino state undo` can bring
 //! that back. The receiving server keeps its identity
-//! (API secret, paired desktops, connect codes, Tailscale and update state).
+//! (API secret, paired desktops, connect codes and update state).
 
 mod bundle;
 mod classify;

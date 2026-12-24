@@ -124,10 +124,11 @@ impl TableState {
         let plain = without_accents(&wanted) == wanted;
         let held = self.held();
         let lines = self.lines();
-        let rows = lines.rows(0, held.sheet.len().saturating_sub(1));
+        let (rows, cols) = held.size();
+        let rows = lines.rows(0, rows.saturating_sub(1));
         let block = Block {
             rows,
-            cols: 0..=held.sheet.width().saturating_sub(1),
+            cols: 0..=cols.saturating_sub(1),
         };
         let found = block.places().filter(|place| {
             let shown = held.shown(*place);
@@ -379,7 +380,8 @@ impl FilePage {
         };
         match picked.whole {
             Whole::Cols if can_edit => {
-                if picked.area().width() == 1 {
+                let is_still = held.is_still(picked.cell.col, table.has_names());
+                if picked.area().width() == 1 && !is_still {
                     tools.push(icon(
                         "table-sort-up",
                         KitIcon::ArrowDownAZ,
@@ -420,7 +422,13 @@ impl FilePage {
             match (held.value(picked.cell), held.sheet.cell(picked.cell)) {
                 (Value::Fault(fault), _) => vec![fault.why().to_owned()],
                 (_, raw) if is_formula(raw) => vec![raw.to_owned()],
-                _ => Vec::new(),
+                _ => match held.results.filled(picked.cell) {
+                    Some(filled) => {
+                        let formula = held.sheet.cell(filled.from);
+                        vec![format!("Filled from {}: {formula}", filled.from.name())]
+                    }
+                    None => Vec::new(),
+                },
             }
         } else {
             let summary = table.summary();
@@ -495,7 +503,7 @@ impl FilePage {
     ) -> Option<AnyElement> {
         let table = self.table().filter(|table| !table.source)?;
         if let Some(only) = &table.only {
-            let all = table.held().sheet.len() - usize::from(table.has_names());
+            let all = table.held().size().0 - usize::from(table.has_names());
             let rows = many(all, "1 row", "rows");
             let mut value: String = only.shown.chars().take(VALUE_SHOWN).collect();
             if value.len() < only.shown.len() {
@@ -556,7 +564,7 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
     };
     let shown = table.held().shown(picked.cell);
     let in_body = picked.cell.row >= usize::from(table.has_names())
-        && picked.cell.row < table.held().sheet.len();
+        && picked.cell.row < table.held().size().0;
     let menu = if area.is_one() && in_body {
         let mut short: String = shown.chars().take(VALUE_SHOWN / 2).collect();
         if short.len() < shown.len() {
@@ -577,7 +585,8 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
     let (rows, cols) = (area.height(), area.width());
     let mut menu = menu;
     if picked.whole != Whole::Rows {
-        if cols == 1 {
+        let is_still = table.held().is_still(picked.cell.col, table.has_names());
+        if cols == 1 && !is_still {
             menu = menu
                 .separator()
                 .item(item("Sort A to Z".to_owned(), Act::Sort { down: false }))
