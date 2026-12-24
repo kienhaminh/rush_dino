@@ -541,11 +541,11 @@ test api_client::tests::an_issued_endpoint_needs_both_host_and_port ... ok
 test service::macos_plist::tests::launch_agent_preserves_custom_home_and_xml_characters ... ok
 test service::systemd_unit::tests::unit_without_an_explicit_home_sets_no_environment ... ok
 test service::systemd_unit::tests::unit_carries_an_explicit_home ... ok
-test tailscale::tests::serve_proxies_tailnet_https_to_the_loopback_listener ... ok
+test [redacted]::tests::serve_proxies_[redacted]_https_to_the_loopback_listener ... ok
 test updater::tests::auto_install_only_owns_standard_raw_binary_locations ... ok
-test tailscale::tests::dns_name_drops_the_root_dot_and_case ... ok
+test [redacted]::tests::dns_name_drops_the_root_dot_and_case ... ok
 test updater::tests::active_version_comparison_uses_numeric_release_order ... ok
-test tailscale::tests::missing_magic_dns_is_an_error ... ok
+test [redacted]::tests::missing_[redacted]_is_an_error ... ok
 test updater::tests::activated_install_cannot_restore_old_database ... ok
 test updater::tests::manager_lock_is_exclusive_per_home_and_released_on_drop ... ok
 test updater::tests::post_install_failure_is_preserved_and_blocks_automatic_retry ... ok
@@ -3210,7 +3210,7 @@ test typesafe_connection::typesafe_connection_tests_saved_key_and_invalidates_ch
 test traces::saturated_span_buffer_never_fails_the_turn ... ok
 test trial_cli_fixtures::trial_cli_calls_get_fixtures_fail_closed_and_are_recorded ... ok
 2026-11-10T12:09:43.988957Z  WARN rushdino_server: environment proxy cannot bind; environments are reachable on their direct ports error=Address already in use (os error 48) port=28849
-test web_host::web_listener_admits_only_same_origin_tailnet_and_loopback_requests ... ok
+test web_host::web_listener_admits_only_same_origin_[redacted]_and_loopback_requests ... ok
 test turn_acknowledgements::main_waits_for_its_final_answer_and_does_not_offer_the_message_tool ... ok
 test web_host::web_listener_refuses_a_public_bind_address ... ok
 test usage_cache_metrics::websocket_turn_reports_prompt_cache_and_context_usage ... ok
