@@ -17,8 +17,6 @@ use crate::{
 
 const ANSWER: &str = include_str!("../../../catalog/prompts/jobs/page-answer.md");
 const REVIEWER: &str = include_str!("../../../catalog/prompts/jobs/authorization/page.md");
-/// The usage of a page's questions is counted under this name.
-const USAGE: &str = "page";
 /// The longest text of one argument the reviewer reads; it is told how much was left out.
 const SHOWN: usize = 2000;
 /// The largest review input; a larger one is not reviewed.
@@ -50,15 +48,9 @@ impl AgentEngine {
             cli_sandbox: CliSandbox::ChannelRestricted,
             ..Default::default()
         };
+        // Its span is what counts it in the usage: a question belongs to no chat.
         let spans = self.background_spans();
         let response = traced::chat(&choice.provider, request, Purpose::Page, Some(&spans)).await?;
-        super::persist_usage_metric_from_execution(
-            &self.usage_metrics,
-            USAGE,
-            &response,
-            &choice.trace_identity(),
-        )
-        .await;
         Ok(response.content.trim().to_owned())
     }
 
