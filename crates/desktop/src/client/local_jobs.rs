@@ -856,7 +856,9 @@ impl ApiClient {
                     _ => break,
                 }
             };
-            if matches!(job.kind.as_str(), "read" | "look" | "frames" | "sound") {
+            if matches!(job.kind.as_str(), "read" | "look" | "frames" | "sound")
+                && receipt != "unavailable"
+            {
                 if revoked.load(Ordering::Acquire) || !local_access_async(self, space, token).await
                 {
                     break;

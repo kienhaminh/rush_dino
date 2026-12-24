@@ -235,6 +235,10 @@ fn space_file_link(space_id: &str, path: &str) -> String {
 
 pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
     job["spaceId"] = json!(space_id);
+    // Bots took it for the operation_id, which every action asks for.
+    if let Some(job) = job.as_object_mut() {
+        job.remove("id");
+    }
     if !include_link {
         return;
     }
@@ -370,7 +374,6 @@ impl SpaceTool {
                             chat,
                         )
                         .await?;
-                        job["operationId"] = json!(operation);
                         spotlight_read_result(ctx, &mut job);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
@@ -379,7 +382,6 @@ impl SpaceTool {
                         let path = require_non_empty(args.path, "path")?;
                         let mut job =
                             local_jobs::enqueue(self.store.pool(), &id, &path, &operation).await?;
-                        job["operationId"] = json!(operation);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
@@ -489,7 +491,6 @@ impl SpaceTool {
                     chat,
                 )
                 .await?;
-                job["operationId"] = json!(operation);
                 attach_space_link(&id, &mut job, true);
                 Ok(job)
             }
@@ -546,7 +547,6 @@ impl SpaceTool {
                     chat,
                 )
                 .await?;
-                job["operationId"] = json!(operation);
                 attach_space_link(
                     &id,
                     &mut job,
@@ -602,7 +602,6 @@ impl SpaceTool {
             args.wait_ms.unwrap_or(DEFAULT_VIEW_WAIT_MS),
         )
         .await?;
-        job["operationId"] = json!(operation);
         match (job["state"].as_str(), job["result"].as_str()) {
             (Some("completed"), Some("seen")) => {
                 let picture = local_jobs::brought_file(pool, space, &operation).await?;

@@ -21,6 +21,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::content_render::markdown::inline_text;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
+use crate::models::spaces::{MessageLink, message_link};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
@@ -1230,10 +1231,7 @@ fn is_openable_message_link(href: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     }
-    !matches!(
-        crate::models::spaces::message_link(href),
-        crate::models::spaces::MessageLink::Ignored
-    )
+    !matches!(message_link(href), MessageLink::Ignored)
 }
 
 fn render_image_bubble(
@@ -1431,11 +1429,7 @@ fn render_link_attachment_bubble(
                     .on_click(move |_, _, cx| {
                         crate::views::links::open_message_link(&href, cx);
                     })
-                    .child(
-                        Icon::new(IconName::ExternalLink)
-                            .size(ICON_SM)
-                            .text_color(rush.text_muted),
-                    )
+                    .child(link_icon(&url).size(ICON_SM).text_color(rush.text_muted))
                     .child(text)
                     .into_any_element()
             } else {
@@ -1453,8 +1447,20 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
-/// A web address as a person reads it: no scheme, `www.` or trailing slash.
+/// A file of My Space shows what it is; any other link leaves the app.
+fn link_icon(url: &str) -> Icon {
+    match message_link(url) {
+        MessageLink::SpaceFile { path, .. } => Icon::new(crate::views::composer::path_icon(&path)),
+        _ => Icon::new(IconName::ExternalLink),
+    }
+}
+
+/// A web address as a person reads it: no scheme, `www.` or trailing slash. A file of My Space
+/// goes by its path there.
 fn link_address(url: &str) -> String {
+    if let MessageLink::SpaceFile { path, .. } = message_link(url) {
+        return path;
+    }
     let bare = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
@@ -1988,8 +1994,6 @@ mod tests {
         );
     }
 
-    // Failure cases: sources with blank lines between them become one framed card each, a
-    // link list run on past the prose after it, or an address keeps its scheme and `www.`.
     // Slack-like messages: parts carry no buttons, so a part's actions must reach the message's
     // More menu under a name the reader can tell apart, or they would be lost.
     #[test]
@@ -2007,6 +2011,9 @@ mod tests {
         assert!(message_menu(Some("hi".into()), Vec::new()).is_some());
     }
 
+    // Failure cases: sources with blank lines between them become one framed card each, a
+    // link list run on past the prose after it, an address keeps its scheme and `www.`, or a
+    // file of My Space goes by its internal address.
     #[test]
     fn links_on_their_own_lines_are_one_list_whatever_the_blank_lines_between() {
         let md = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
@@ -2042,8 +2049,8 @@ mod tests {
             "huggingface.co/nvidia"
         );
         assert_eq!(
-            link_address("rushdino://space/s1/a.md"),
-            "rushdino://space/s1/a.md"
+            link_address("rushdino://space/s1/B%C3%A1o%20c%C3%A1o%2FQu%C3%BD%201.csv"),
+            "Báo cáo/Quý 1.csv"
         );
     }
 

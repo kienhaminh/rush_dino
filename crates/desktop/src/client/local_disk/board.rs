@@ -142,11 +142,11 @@ pub(in crate::client) fn renamed(root: &Path, from: &str, to: &str) {
 
 /// Writes into the index of the canvas `path` is the index of, if it is one, where the frames it
 /// leaves out are shown, and into the list of a deck the slides it leaves out. A bot that reads it
-/// then knows every frame, and can move any.
+/// then knows every frame, and can move any. An empty canvas or deck gets an empty one.
 pub(in crate::client) fn complete_index(root: &Path, path: &str) -> Result<(), String> {
     let name = parent_path(path);
     match (FileKind::from_name(name), file_name(path)) {
-        (FileKind::Slides, deck::FILE) => return complete_slides(root, name),
+        (FileKind::Slides, deck::FILE) => return complete_slides(root, name, path),
         (FileKind::Canvas, index::FILE) => {}
         _ => return Ok(()),
     }
@@ -177,18 +177,18 @@ pub(in crate::client) fn complete_index(root: &Path, path: &str) -> Result<(), S
             }
         }
     }
-    if changes.is_empty() {
+    if changes.is_empty() && load(root, path)?.is_some() {
         return Ok(());
     }
     place_frames(root, name, &changes)
 }
 
-fn complete_slides(root: &Path, name: &str) -> Result<(), String> {
+fn complete_slides(root: &Path, name: &str, path: &str) -> Result<(), String> {
     let known = slides(root, name);
     let deck = open(root, name)?.deck.unwrap_or_default();
     let is_listed = |slide: &&Slide| known.place(&slide.file).is_some();
     let listed: Vec<_> = deck.slides.iter().filter(is_listed).cloned().collect();
-    if deck.problem.is_some() || listed == deck.slides {
+    if deck.problem.is_some() || listed == deck.slides && load(root, path)?.is_some() {
         return Ok(());
     }
     change_slides(root, name, &listed, &deck.slides)
@@ -264,6 +264,37 @@ mod tests {
         std::fs::write(root.join("canvas.json"), "{}").unwrap();
         complete_index(&root, "canvas.json").unwrap();
         assert_eq!(std::fs::read(root.join("canvas.json")).unwrap(), b"{}");
+    }
+
+    // Failure case: a bot makes a canvas or a deck, reads its list, and is told of a file that
+    // changed, each time it asks.
+    #[test]
+    fn the_index_of_an_empty_board_is_there_for_a_bot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for (index, empty) in [
+            ("App.canvas/canvas.json", "frames"),
+            ("Talk.slides/slides.json", "slides"),
+        ] {
+            std::fs::create_dir(root.join(parent_path(index))).unwrap();
+            complete_index(&root, index).unwrap();
+            let text = std::fs::read_to_string(root.join(index)).unwrap();
+            let list: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                list.as_object().unwrap().keys().collect::<Vec<_>>(),
+                [empty]
+            );
+            complete_index(&root, index).unwrap();
+            assert_eq!(std::fs::read_to_string(root.join(index)).unwrap(), text);
+        }
+        assert!(
+            open(&root, "Talk.slides")
+                .unwrap()
+                .deck
+                .unwrap()
+                .slides
+                .is_empty()
+        );
     }
 
     #[test]

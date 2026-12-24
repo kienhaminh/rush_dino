@@ -33,7 +33,9 @@ mod macos {
         NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionKey, NSAboutPanelOptionVersion,
         NSApplication, NSImage,
     };
-    use objc2_foundation::{NSData, NSDictionary, NSString, ns_string};
+    use objc2_foundation::{
+        NSActivityOptions, NSData, NSDictionary, NSProcessInfo, NSString, ns_string,
+    };
 
     use super::{APP_BUILD, APP_COPYRIGHT, APP_ICON_ICNS, APP_NAME, APP_VERSION};
 
@@ -53,6 +55,19 @@ mod macos {
         };
         let app = NSApplication::sharedApplication(mtm);
         unsafe { app.setApplicationIconImage(Some(&icon)) };
+    }
+
+    /// Keeps the app at full speed while other windows cover it. macOS would turn it down to
+    /// background priority (App Nap), and that is when bots work: they read, look at and export
+    /// the files of My Space through this app while the user does something else, and one look
+    /// could take a minute and fail. The computer may still sleep.
+    pub fn stay_responsive() {
+        let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+            NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
+            ns_string!("Bots work through this app"),
+        );
+        // It ends with the app.
+        std::mem::forget(activity);
     }
 
     /// Opens the standard macOS About panel populated with RushDino's icon, version, and copyright.
@@ -95,13 +110,16 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{apply_app_icon, decode_app_icon, show_about_panel};
+pub use macos::{apply_app_icon, decode_app_icon, show_about_panel, stay_responsive};
 
 #[cfg(not(target_os = "macos"))]
 pub fn apply_app_icon() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn show_about_panel() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn stay_responsive() {}
 
 #[cfg(test)]
 mod tests {

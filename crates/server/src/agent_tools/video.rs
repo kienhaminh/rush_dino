@@ -280,7 +280,6 @@ impl VideoTool {
                 job["nextFrom"] = json!(to);
             }
         }
-        job["operationId"] = json!(operation);
         spotlight_read_result(ctx, &mut job);
         attach_space_link(space, &mut job, true);
         Ok(job)

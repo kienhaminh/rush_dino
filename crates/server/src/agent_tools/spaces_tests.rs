@@ -82,7 +82,12 @@ async fn local_check_is_durable_idempotent_and_cancellable() {
     assert_eq!(first["state"], "waiting_for_device");
     assert_eq!(first["operation_id"], "op1");
     assert_eq!(first["size"], 42);
-    assert_eq!(tool.call(&ctx, request()).await.unwrap()["id"], first["id"]);
+    assert_eq!(tool.call(&ctx, request()).await.unwrap(), first);
+    let jobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM space_local_jobs")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 1);
     let cancelled = tool
         .call(
             &ctx,
@@ -283,7 +288,9 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
             )
             .await
             .unwrap();
-        assert_eq!(status["id"], job["id"]);
+        // A second id beside it is the one bots ask with, and no job has that name.
+        assert_eq!(status["operation_id"], job["operation_id"]);
+        assert!(job.get("id").is_none() && status.get("id").is_none());
         assert_eq!(status["space_id"], space);
         assert_eq!(
             status["link"],
