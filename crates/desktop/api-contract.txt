@@ -1705,3 +1705,4 @@ struct Mark in src/models/export/pptx.rs
 struct Paragraph in src/models/export/pptx.rs
 struct Run in src/models/export/pptx.rs
 struct Words in src/models/export/pptx.rs
+struct Laid in src/web_page/mac.rs
