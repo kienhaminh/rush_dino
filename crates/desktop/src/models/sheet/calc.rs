@@ -2,11 +2,14 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use chrono::NaiveDateTime;
 
+use super::fills::Fills;
 use super::formula::{self, Cells, Expr, Fault, Operator, is_formula};
 use super::number::{self, Habits, Kind, Look, Number, round};
 use super::place::{Area, Block, MOST_COLUMNS, MOST_ROWS, Place};
@@ -141,9 +144,6 @@ impl From<Result<Self, Fault>> for Value {
     }
 }
 
-/// The cells formulas fill besides their own, by the formula's cell, which is the first of them.
-type Fills = BTreeMap<Place, Area>;
-
 /// What the formulas of a table give, by the cells it stands in.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Results {
@@ -167,17 +167,17 @@ impl Results {
     /// The cells that hold what one formula gives, when `place` is among them and there are
     /// several. The first is the formula's own.
     pub fn filled(&self, place: Place) -> Option<Area> {
-        self.fills.values().find(|area| area.holds(place)).copied()
+        self.fills.around(place)
     }
 
     /// All areas formulas fill, from the top.
     pub fn fills(&self) -> impl Iterator<Item = Area> {
-        self.fills.values().copied()
+        self.fills.iter()
     }
 
     /// How many rows and columns `sheet` has with those formulas fill.
     pub fn size(&self, sheet: &Sheet) -> (usize, usize) {
-        reach((sheet.len(), sheet.width()), &self.fills)
+        self.fills.reach((sheet.len(), sheet.width()))
     }
 
     /// Forgets the formulas `keep` does not hold for.
@@ -186,14 +186,10 @@ impl Results {
     }
 }
 
-fn reach(size: (usize, usize), fills: &Fills) -> (usize, usize) {
-    fills.values().fold(size, |size, area| {
-        (size.0.max(area.to.row + 1), size.1.max(area.to.col + 1))
-    })
-}
-
 /// How many cells reading a formula counts as.
 const READING: usize = 30;
+/// And working one out once more, as others turned out to fill cells it reads.
+const REPEATING: usize = 300;
 
 /// A table being worked out.
 pub struct Work<'a> {
@@ -217,8 +213,9 @@ pub struct Work<'a> {
     expected: Fills,
     /// Formulas that fill other cells each time round, as they read what they fill.
     circles: HashSet<Place>,
-    /// Formulas nothing is known about here, and so neither about what reads them.
-    unknown: Vec<Place>,
+    /// The rows, by column, of formulas nothing is known about here, and so neither about what
+    /// reads them.
+    unknown: BTreeMap<usize, BTreeSet<usize>>,
     /// Areas without a formula left to work out.
     settled: HashSet<Area>,
     /// What functions of one area gave, as `=B2/SUM(B:B)` asks for the same sum in every row.
@@ -242,10 +239,10 @@ impl Sheet {
             own: Place::default(),
             size: (self.len(), self.width()),
             done: HashMap::new(),
-            fills: Fills::new(),
-            expected: Fills::new(),
+            fills: Fills::default(),
+            expected: Fills::default(),
             circles: HashSet::new(),
-            unknown: Vec::new(),
+            unknown: BTreeMap::new(),
             settled: HashSet::new(),
             known: RefCell::default(),
             read: Cell::new(0),
@@ -339,7 +336,10 @@ impl Work<'_> {
     fn lay_out(&mut self, places: &[Place]) -> Option<()> {
         let is_many = |place: &&Place| matches!(&self.formulas[place], Ok(expr) if expr.is_many());
         let many: Vec<_> = places.iter().filter(is_many).copied().collect();
-        let mut before: Vec<Fills> = Vec::new();
+        // Many times as many cells as there are, so only their hashes are kept.
+        let hashes = RandomState::new();
+        let mut before = HashSet::new();
+        let mut rounds = 0;
         loop {
             for place in &many {
                 self.settle(*place)?;
@@ -349,14 +349,18 @@ impl Work<'_> {
             }
             // Each round is right about one more in a row of them. When there are more rounds, or
             // one is as before, some fill what they read.
-            if before.len() > many.len() || before.contains(&self.fills) {
+            rounds += 1;
+            if !before.insert(hashes.hash_one(&self.fills)) || rounds > many.len() + 1 {
                 let (now, last) = (&self.fills, &self.expected);
-                let differ = many.iter().filter(|at| now.get(at) != last.get(at));
+                let differ = many.iter().filter(|at| now.from(**at) != last.from(**at));
                 self.circles.extend(differ);
             }
-            before.push(self.fills.clone());
+            // Two rounds are what a table with such formulas takes.
+            if rounds > 1 && self.has_read(many.len() * REPEATING) {
+                return None;
+            }
             self.expected = std::mem::take(&mut self.fills);
-            self.size = reach((self.sheet.len(), self.sheet.width()), &self.expected);
+            self.size = self.expected.reach((self.sheet.len(), self.sheet.width()));
             self.done.clear();
             self.unknown.clear();
             self.settled.clear();
@@ -390,7 +394,7 @@ impl Work<'_> {
                         if needed.len() == before && !area.is_one() {
                             settled.push(area);
                         }
-                        is_known &= !self.unknown.iter().any(|place| area.holds(*place));
+                        is_known &= !self.reads_unknown(area);
                     });
                     self.settled.extend(settled);
                     if !needed.is_empty() {
@@ -411,12 +415,18 @@ impl Work<'_> {
             };
             let value = self.lay(place, spread);
             if value == Value::Fault(Fault::Name) {
-                self.unknown.push(place);
+                self.unknown.entry(place.col).or_default().insert(place.row);
             }
             self.done.insert(place, value);
             waiting.pop();
         }
         (!self.is_late()).then_some(())
+    }
+
+    /// Whether some cell in `area` holds what is not known here.
+    fn reads_unknown(&self, area: Area) -> bool {
+        let mut columns = self.unknown.range(area.cols());
+        columns.any(|(_, rows)| rows.range(area.rows()).next().is_some())
     }
 
     /// Counts what took as long as looking at so many cells. Whether that is too long already, so
@@ -463,7 +473,7 @@ impl Work<'_> {
             let value = spread.at(at.row - place.row, at.col - place.col);
             self.done.insert(at, value.clone());
         }
-        self.fills.insert(place, area);
+        self.fills.insert(area);
         first(spread)
     }
 
@@ -482,10 +492,12 @@ impl Work<'_> {
             needed.extend(places.filter(|place| !self.done.contains_key(place)));
             self.read.set(self.read.get() + (to - from));
         }
-        let filling = self.expected.iter().filter(|(place, filled)| {
-            filled.meets(&area) && !self.done.contains_key(place) && !area.holds(**place)
-        });
-        needed.extend(filling.map(|(place, _)| *place));
+        for filled in self.expected.meeting(area) {
+            self.read.set(self.read.get() + 1);
+            if !area.holds(filled.from) && !self.done.contains_key(&filled.from) {
+                needed.push(filled.from);
+            }
+        }
     }
 
     fn column(&self, col: usize) -> Option<&Vec<Value>> {
@@ -517,7 +529,7 @@ impl Work<'_> {
     pub(super) fn meant(&self, cells: &Cells) -> Area {
         match cells {
             Cells::Filled(cell) => {
-                let filled = self.fills.get(&cell.place).copied();
+                let filled = self.fills.from(cell.place);
                 filled.unwrap_or(Area::between(cell.place, cell.place))
             }
             _ => cells.area(self.size.0),

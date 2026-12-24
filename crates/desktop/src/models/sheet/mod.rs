@@ -4,6 +4,7 @@
 
 mod calc;
 mod edit;
+mod fills;
 pub mod formula;
 mod functions;
 pub mod given;
