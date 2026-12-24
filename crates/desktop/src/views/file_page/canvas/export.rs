@@ -4,7 +4,7 @@ use gpui::{Context, Window};
 
 use super::{FilePage, spawn_api};
 use crate::models::spaces::file_stem;
-use crate::web_page::{self, LookAt};
+use crate::web_page::{self, LookAt, Take};
 
 /// Slides drawn at once.
 const PAGES_AT_ONCE: usize = 3;
@@ -50,7 +50,7 @@ impl FilePage {
         cx: &gpui::App,
     ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + use<>> {
         let at = LookAt {
-            pdf: true,
+            take: Take::Sheet,
             ..LookAt::window(1, 1, 0)
         };
         let mut pages = Vec::new();

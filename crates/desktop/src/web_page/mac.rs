@@ -20,16 +20,16 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNumber, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
-use objc2_pdf_kit::PDFDocument;
+use objc2_pdf_kit::{PDFDisplayBox, PDFDocument, PDFPage};
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
-    WKNavigationActionPolicy, WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler,
-    WKScriptMessageHandlerWithReply, WKSnapshotConfiguration, WKURLSchemeHandler, WKURLSchemeTask,
-    WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationActionPolicy, WKNavigationDelegate, WKPDFConfiguration, WKScriptMessage,
+    WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKSnapshotConfiguration,
+    WKURLSchemeHandler, WKURLSchemeTask, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
-use super::{LookAt, MAX_PROBLEMS, PageEvent, PageSource, Seen, encoded};
+use super::{LookAt, MARGIN, MAX_PROBLEMS, PAPER, PageEvent, PageSource, Seen, Take, encoded};
 use crate::client::{PageFiles, PageHost};
 use crate::frame_render::imp::{self, RuleList};
 
@@ -50,8 +50,13 @@ const FRAME: &str = include_str!("frame.js");
 
 /// What lays out and mends the page of an Office file.
 const OFFICE: &str = include_str!("office.js");
+/// What reads the words of a slide, and what cuts a document into pages.
+const WORDS: &str = include_str!("words.js");
+const CUTS: &str = include_str!("paper.js");
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
+/// A long document has more pages to draw.
+const PAPER_LIMIT: Duration = Duration::from_secs(60);
 /// And this long for what the page asked the app for.
 const LOOK_ANSWERS: Duration = Duration::from_secs(6);
 /// A page that is closed has this long to say that it can hear it.
@@ -742,6 +747,13 @@ impl WebPage {
             .is_some_and(|files| files.contains(file))
     }
 
+    /// The files the page asked for since it started, by their path in My Space.
+    pub fn files(&self) -> Vec<String> {
+        let asked_for = self.bridge.ivars().asked_for.borrow();
+        let files = asked_for.get(&self.place).into_iter().flatten();
+        files.cloned().collect()
+    }
+
     /// Gives the frames of a board a script at `path` other than the one of the Space, or that
     /// one again.
     pub fn serve_file(&self, path: &str, script: Option<&[u8]>) {
@@ -834,8 +846,13 @@ impl WebPage {
 }
 
 impl WebPage {
-    /// The view's area as a page of a PDF, with its text as text.
-    fn print(&self, then: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    /// `part` of the page, or all of it, as a page of a PDF, with its text as text.
+    fn print(
+        &self,
+        part: Option<NSRect>,
+        mtm: MainThreadMarker,
+        then: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
         let then = Cell::new(Some(then));
         let done = RcBlock::new(move |pdf: *mut NSData, error: *mut NSError| {
             let result = match unsafe { pdf.as_ref() } {
@@ -846,9 +863,14 @@ impl WebPage {
                 then(result);
             }
         });
+        let config = part.map(|part| unsafe {
+            let config = WKPDFConfiguration::new(mtm);
+            config.setRect(part);
+            config
+        });
         unsafe {
             self.view
-                .createPDFWithConfiguration_completionHandler(None, &done)
+                .createPDFWithConfiguration_completionHandler(config.as_deref(), &done)
         };
     }
 }
@@ -862,17 +884,35 @@ fn undrawn(error: *mut NSError) -> String {
 }
 
 pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    bind_with(pages, |_| ())
+}
+
+/// Binds PDFs of a page each into one. `each` may change a page before.
+fn bind_with(pages: &[Vec<u8>], each: impl Fn(&PDFPage)) -> Result<Vec<u8>, String> {
     let bound = unsafe { PDFDocument::new() };
     for page in pages {
         let page = NSData::with_bytes(page);
         let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
             .and_then(|document| unsafe { document.pageAtIndex(0) })
             .ok_or("A page of the PDF could not be read")?;
+        each(&page);
         unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
     }
     unsafe { bound.dataRepresentation() }
         .map(|pdf| pdf.to_vec())
         .ok_or_else(|| "The PDF could not be written".to_owned())
+}
+
+/// Puts the text of a page at the top left of a sheet of paper, within its margins.
+fn on_paper(page: &PDFPage) {
+    let NSRect { origin, size } = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
+    let sheet = NSRect::new(
+        NSPoint::new(origin.x - MARGIN, origin.y + size.height + MARGIN - PAPER.1),
+        NSSize::new(PAPER.0, PAPER.1),
+    );
+    for kind in [PDFDisplayBox::MediaBox, PDFDisplayBox::CropBox] {
+        unsafe { page.setBounds_forBox(sheet, kind) };
+    }
 }
 
 impl Drop for WebPage {
@@ -943,7 +983,11 @@ pub(super) async fn look(source: PageSource, text: String, at: LookAt) -> Result
             }
         });
     });
-    match tokio::time::timeout(LOOK_LIMIT, seen).await {
+    let limit = match at.take {
+        Take::Paper => PAPER_LIMIT,
+        _ => LOOK_LIMIT,
+    };
+    match tokio::time::timeout(limit, seen).await {
         Ok(seen) => seen.map_err(|_| "The page stopped before it was drawn".to_owned())?,
         Err(_) => {
             DispatchQueue::main().exec_async(move || {
@@ -951,7 +995,7 @@ pub(super) async fn look(source: PageSource, text: String, at: LookAt) -> Result
             });
             Err(format!(
                 "The page did not finish loading in {} seconds; one of its scripts may never end",
-                LOOK_LIMIT.as_secs()
+                limit.as_secs()
             ))
         }
     }
@@ -1054,27 +1098,88 @@ fn settle(id: uuid::Uuid) {
 fn picture(id: uuid::Uuid, page_height: u32) {
     LOOKS.with(|looks| {
         let looks = looks.borrow();
-        let (Some(looking), Some(mtm)) = (looks.get(&id), MainThreadMarker::new()) else {
+        let (Some(Looking { page, at, .. }), Some(mtm)) = (looks.get(&id), MainThreadMarker::new())
+        else {
             return;
         };
-        let problems = looking.problems.clone();
-        let drawn = move |picture: Result<Vec<u8>, String>| {
-            let problems = problems.borrow().clone();
-            finish(
-                id,
-                picture.map(|picture| Seen {
-                    picture,
-                    page_height,
-                    problems,
-                }),
-            );
-        };
-        if looking.at.pdf {
-            looking.page.print(drawn);
-        } else {
-            looking.page.snapshot(looking.at.across(), mtm, drawn);
+        let width = at.across();
+        match at.take {
+            Take::Picture => page.snapshot(width, mtm, move |picture| {
+                drawn(id, page_height, picture, None);
+            }),
+            Take::Sheet => {
+                page.print(None, mtm, move |pdf| drawn(id, page_height, pdf, None));
+            }
+            Take::Words => call(&page.view, WORDS, mtm, move |words| {
+                with_page(id, |page, mtm| {
+                    page.snapshot(width, mtm, move |picture| {
+                        drawn(id, page_height, picture, words);
+                    });
+                });
+            }),
+            Take::Paper => {
+                let high = PAPER.1 - 2.0 * MARGIN;
+                let cuts = CUTS.replace("\"%HEIGHT%\"", &high.to_string());
+                call(&page.view, &cuts, mtm, move |cuts| {
+                    let cuts = cuts.and_then(|cuts| serde_json::from_str(&cuts).ok());
+                    let cuts: Vec<(f64, f64)> = cuts.unwrap_or_default();
+                    print_pages(id, page_height, cuts, Vec::new());
+                });
+            }
         }
     });
+}
+
+/// Draws the pages of a document one after the other: how far down each starts, and how high it
+/// is.
+fn print_pages(id: uuid::Uuid, height: u32, cuts: Vec<(f64, f64)>, mut pages: Vec<Vec<u8>>) {
+    let Some((top, high)) = cuts.get(pages.len()).copied() else {
+        let pdf = match pages.is_empty() {
+            true => Err("The document could not be cut into pages".to_owned()),
+            false => bind_with(&pages, on_paper),
+        };
+        return drawn(id, height, pdf, None);
+    };
+    with_page(id, |page, mtm| {
+        let part = NSRect::new(
+            NSPoint::new(0., top),
+            NSSize::new(PAPER.0 - 2.0 * MARGIN, high),
+        );
+        page.print(Some(part), mtm, move |pdf| match pdf {
+            Ok(pdf) => {
+                pages.push(pdf);
+                print_pages(id, height, cuts, pages);
+            }
+            Err(error) => drawn(id, height, Err(error), None),
+        });
+    });
+}
+
+fn with_page(id: uuid::Uuid, then: impl FnOnce(&WebPage, MainThreadMarker)) {
+    LOOKS.with_borrow(|looks| {
+        if let (Some(looking), Some(mtm)) = (looks.get(&id), MainThreadMarker::new()) {
+            then(&looking.page, mtm);
+        }
+    });
+}
+
+fn drawn(
+    id: uuid::Uuid,
+    page_height: u32,
+    picture: Result<Vec<u8>, String>,
+    words: Option<String>,
+) {
+    let problems = LOOKS.with_borrow(|looks| {
+        let looking = looks.get(&id);
+        looking.map(|looking| looking.problems.borrow().clone())
+    });
+    let seen = picture.map(|picture| Seen {
+        picture,
+        words,
+        page_height,
+        problems: problems.unwrap_or_default(),
+    });
+    finish(id, seen);
 }
 
 /// Replies once and ends the page, after WebKit's callback has returned.

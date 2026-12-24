@@ -71,17 +71,17 @@ pub fn meta(source: &str, name: &str) -> Option<String> {
         .find_map(|ix| doc.attr(ix, "content").map(str::to_owned))
 }
 
-struct Attribute {
-    name: String,
+pub(in crate::models) struct Attribute {
+    pub(in crate::models) name: String,
     /// The whole attribute, from its name to the end of its value.
-    whole: Range<usize>,
+    pub(in crate::models) whole: Range<usize>,
     /// The value without its quotes.
-    value: Option<Range<usize>>,
+    pub(in crate::models) value: Option<Range<usize>>,
     quote: Option<char>,
 }
 
 /// The attributes of the start tag at `span`, as HTML reads them.
-fn attributes(source: &str, span: Span) -> Vec<Attribute> {
+pub(in crate::models) fn attributes(source: &str, span: Span) -> Vec<Attribute> {
     let end = span.open_end - 1;
     let bytes = source.as_bytes();
     let space = |i: usize| bytes[i].is_ascii_whitespace();

@@ -80,9 +80,28 @@ pub struct LookAt {
     pub scale: f64,
     /// What the page gets to draw itself after it has loaded.
     pub settle: std::time::Duration,
-    /// Drawn as a page of a PDF instead of a picture.
-    pub pdf: bool,
+    pub take: Take,
 }
+
+/// What is made of a page out of sight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Take {
+    /// A PNG of the window.
+    Picture,
+    /// A PDF with all of it on one page.
+    Sheet,
+    /// A PDF of A4 pages, for a page as wide as their text ([`TEXT_WIDTH`]).
+    Paper,
+    /// A PNG of the window without its words, and what these say, as JSON.
+    Words,
+}
+
+/// An A4 page in points, and the room around its text.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const PAPER: (f64, f64) = (595.0, 842.0);
+const MARGIN: f64 = 72.0;
+/// How wide the text of an A4 page is.
+pub const TEXT_WIDTH: u32 = (PAPER.0 - 2.0 * MARGIN) as u32;
 
 impl LookAt {
     /// As a bot sees a page: at its own size, once it has settled.
@@ -93,7 +112,7 @@ impl LookAt {
             top,
             scale: 1.0,
             settle: std::time::Duration::from_millis(500),
-            pdf: false,
+            take: Take::Picture,
         }
     }
 
@@ -141,8 +160,10 @@ pub fn css(color: gpui::Hsla) -> String {
 /// What a bot saw.
 #[derive(Debug, Clone)]
 pub struct Seen {
-    /// A PNG of the window, or a PDF.
+    /// The picture or the PDF that was taken.
     pub picture: Vec<u8>,
+    /// The words that are not in it.
+    pub words: Option<String>,
     pub page_height: u32,
     pub problems: Vec<String>,
 }

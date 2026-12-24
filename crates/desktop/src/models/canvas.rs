@@ -208,17 +208,17 @@ const VOID: &[&str] = &[
 
 /// One element, in document order; its descendants are the elements `index+1..end`.
 #[derive(Debug, Default)]
-struct Element {
-    tag: String,
+pub(super) struct Element {
+    pub(super) tag: String,
     attrs: Vec<(String, String)>,
     end: usize,
     in_svg: bool,
-    span: Span,
+    pub(super) span: Span,
 }
 
 #[derive(Debug, Default)]
-struct Doc {
-    elements: Vec<Element>,
+pub(super) struct Doc {
+    pub(super) elements: Vec<Element>,
     /// Text in document order, with the element holding it (`None` at the top).
     text: Vec<(Option<usize>, String)>,
     /// The markup broke an XML rule (unclosed tag or element, mismatched end tag).
@@ -226,7 +226,7 @@ struct Doc {
 }
 
 impl Doc {
-    fn attr(&self, ix: usize, name: &str) -> Option<&str> {
+    pub(super) fn attr(&self, ix: usize, name: &str) -> Option<&str> {
         self.elements[ix]
             .attrs
             .iter()
@@ -291,7 +291,7 @@ fn find_close(s: &str, from: usize, tag: &str) -> Option<usize> {
     None
 }
 
-fn decode_entities(raw: &str) -> String {
+pub(super) fn decode_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_owned();
     }
@@ -405,7 +405,7 @@ fn tag_end(s: &str, from: usize) -> Option<usize> {
 }
 
 /// Tokenizes markup into a flat element list with an explicit stack: no recursion on the input.
-fn tokenize(src: &str, xml: bool) -> Doc {
+pub(super) fn tokenize(src: &str, xml: bool) -> Doc {
     let mut doc = Doc::default();
     let mut stack: Vec<usize> = Vec::new();
     // Elements past `MAX_ELEMENTS` are not kept; their end tags are matched by this count.
