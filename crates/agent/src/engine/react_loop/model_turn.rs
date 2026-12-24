@@ -196,7 +196,17 @@ impl ModelTurns<'_> {
         if !crate::channel_turn::serves_telegram(self.exec_ctx) {
             self.exec_ctx.source_reads.cite(&mut rich_content);
         }
-        response.content = rich_content.fallback_text.clone();
+        // A group reads Markdown, and its messages keep only this text.
+        let in_group = self
+            .exec_ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some());
+        response.content = if in_group {
+            rich_content.markdown()
+        } else {
+            rich_content.fallback_text.clone()
+        };
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();
         messages.push(Message {

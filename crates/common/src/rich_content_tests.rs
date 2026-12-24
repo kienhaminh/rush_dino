@@ -104,3 +104,24 @@ fn parse_ui_yaml_accepts_compact_yaml_and_json_and_rejects_invalid_inputs() {
     assert!(RichContent::parse_ui_yaml("- just a list").is_err());
     assert!(RichContent::parse_ui_yaml("title: [unclosed").is_err());
 }
+
+#[test]
+fn markdown_keeps_what_the_fallback_text_drops() {
+    let reply = "**Done**, see [the plan](rushdino://space/a1/plan.md).\n\n\
+        ```sql\nselect 1\n```\n\n\
+        - [Prices](https://example.org/prices)\n- [Terms](https://example.org/terms_(2026))";
+    let content = RichContent::from_markdown(reply);
+    assert!(!content.fallback_text.contains("rushdino://"));
+    assert_eq!(
+        RichContent::from_markdown(content.markdown()).blocks,
+        content.blocks
+    );
+    let kept = content.markdown();
+    for part in [
+        "**Done**, see [the plan](rushdino://space/a1/plan.md).",
+        "```sql\nselect 1\n```",
+        "[Prices](https://example.org/prices)",
+    ] {
+        assert!(kept.contains(part), "{kept}");
+    }
+}
