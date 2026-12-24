@@ -10,10 +10,11 @@ use crate::models::{
 };
 use crate::web_page::{self, LookAt, PageSource, Seen};
 use rushdino_local_client::tools::edit::{EditSpec, apply_edits};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex,
@@ -21,6 +22,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+mod changes;
+mod copies;
+
+use changes::Place;
 
 static RENDER_SEMAPHORE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 static LAST_RECEIPT_PRUNE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(Mutex::default);
@@ -49,6 +55,7 @@ struct Job {
     write: Option<TextWrite>,
     edit: Option<TextEdits>,
     retouch: Option<RetouchAsk>,
+    cells: Option<CellEdits>,
     #[serde(default)]
     request: Option<JobRequest>,
     /// The bot that asked.
@@ -56,7 +63,7 @@ struct Job {
     actor: String,
 }
 /// What a job asks of its file besides the path: which lines or page, the window to look at it
-/// in, or which moments of a video.
+/// in, which moments of a video, or where it goes.
 #[derive(Deserialize, Clone, Default)]
 #[serde(default)]
 pub(super) struct JobRequest {
@@ -72,6 +79,8 @@ pub(super) struct JobRequest {
     pub(super) frames: u32,
     pub(super) from: Option<f64>,
     pub(super) to: Option<f64>,
+    /// The new path of a move or a copy.
+    into: Option<String>,
 }
 /// New amounts for some retouch tools, on one clip or on all.
 #[derive(Deserialize, Clone)]
@@ -82,6 +91,16 @@ pub(super) struct RetouchAsk {
 #[derive(Deserialize, Clone)]
 struct TextEdits {
     edits: Vec<EditSpec>,
+}
+/// What cells of a workbook get, each by its name.
+#[derive(Deserialize, Clone)]
+struct CellEdits {
+    cells: Vec<CellEdit>,
+}
+#[derive(Deserialize, Clone)]
+struct CellEdit {
+    cell: String,
+    value: String,
 }
 #[derive(Deserialize, Clone)]
 struct TextWrite {
@@ -246,141 +265,6 @@ impl Job {
         }
         let output = local_disk::inspect_created(root, &self.path)?;
         local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
-        Ok(self.path.clone())
-    }
-    /// Makes, writes or edits the file, once however often the job is claimed.
-    fn change_once(
-        &self,
-        api: &ApiClient,
-        space: &str,
-        root: &Path,
-        receipt: &Path,
-    ) -> Result<String, String> {
-        if self.local_id.starts_with("retouch:") {
-            let ask = self
-                .retouch
-                .clone()
-                .ok_or("The retouch to set did not arrive")?;
-            return self.edit_once(api, space, root, receipt, |text| {
-                local_video::retouched(text, ask)
-            });
-        }
-        if self.local_id != "folder" && local_document::is_document(&self.path) {
-            return Err("Text is not written over a PDF or an Office file".into());
-        }
-        if self.local_id.starts_with("write:") || self.local_id.starts_with("edit:") {
-            if self.path.to_ascii_lowercase().ends_with(".rdvideo") {
-                return Err("Video projects change only through their editor".into());
-            }
-            let most = local_disk::most_bytes(&self.path);
-            return match (&self.write, &self.edit) {
-                (Some(write), None) if write.content.len() as u64 <= most => {
-                    self.write_once(api, space, root, receipt, write)
-                }
-                (None, Some(edit)) => self.edit_once(api, space, root, receipt, |text| {
-                    apply_edits(text, &edit.edits, most as usize).map(|(after, _)| after)
-                }),
-                _ => Err("The text to save did not arrive".into()),
-            };
-        }
-        self.create_once(root, receipt)
-    }
-    fn write_once(
-        &self,
-        api: &ApiClient,
-        space: &str,
-        root: &Path,
-        receipt: &Path,
-        write: &TextWrite,
-    ) -> Result<String, String> {
-        let content_sha = sha256_hex(write.content.as_bytes());
-        let intent = json!({
-            "phase": "intent",
-            "write": self.local_id,
-            "path": self.path,
-            "expected": write.revision,
-            "sha256": content_sha,
-        });
-        let signature = |output| {
-            json!({
-                "write": self.local_id,
-                "path": self.path,
-                "expected": write.revision,
-                "output": output,
-                "sha256": content_sha,
-            })
-        };
-        let saved = std::fs::read(receipt)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        if let Ok(output) = local_disk::inspect_created(root, &self.path) {
-            if saved == Some(signature(output.clone())) {
-                return Ok(self.path.clone());
-            }
-            if saved == Some(intent.clone())
-                && let Ok(existing) = local_disk::read(root, &self.path)
-                && let Some(text) = existing.file.content
-                && sha256_hex(text.as_bytes()) == content_sha
-            {
-                let _ = local_spaces::save(receipt, &signature(output));
-                return Ok(self.path.clone());
-            }
-        }
-        local_spaces::save(receipt, &intent).map_err(|e| e.message)?;
-        let by = SavedBy::Bot(self.actor.clone());
-        let mutated = local_versions::keeping(root, &self.path, &write.content, by, || {
-            if write.revision.is_some() {
-                api.save_with_aliases(
-                    space,
-                    root,
-                    &self.path,
-                    &write.content,
-                    write.revision.as_deref(),
-                )
-                .map(|_| ())
-            } else {
-                local_disk::create_bytes(root, &self.path, &write.content).map(|_| ())
-            }
-        });
-        if let Err(e) = mutated {
-            let _ = std::fs::remove_file(receipt);
-            return Err(e);
-        }
-        let output = local_disk::inspect_created(root, &self.path)?;
-        local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
-        Ok(self.path.clone())
-    }
-    /// Changes the text of the file as it is now. The receipt holds the text it was about to
-    /// write, so a retry knows the change is in, whatever it looks for.
-    fn edit_once(
-        &self,
-        api: &ApiClient,
-        space: &str,
-        root: &Path,
-        receipt: &Path,
-        change: impl FnOnce(&str) -> Result<String, String>,
-    ) -> Result<String, String> {
-        let file = local_disk::read(root, &self.path)?.file;
-        if file.truncated {
-            return Err("The file is too large".into());
-        }
-        let text = file.content.ok_or("Not a UTF-8 text file")?;
-        let saved = std::fs::read(receipt)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        let intent = |after: &str| json!({"edit":self.local_id,"path":self.path,"sha256":sha256_hex(after.as_bytes())});
-        if saved == Some(intent(&text)) {
-            return Ok(self.path.clone());
-        }
-        let after = change(&text)?;
-        local_spaces::save(receipt, &intent(&after)).map_err(|e| e.message)?;
-        let by = SavedBy::Bot(self.actor.clone());
-        local_versions::keeping(root, &self.path, &after, by, || {
-            api.save_with_aliases(space, root, &self.path, &after, file.modified_at.as_deref())
-        })
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(receipt);
-        })?;
         Ok(self.path.clone())
     }
     /// The lines asked for, what the formulas in them give, and the revision they are of.
@@ -564,6 +448,56 @@ fn compact(picture: &[u8], width: u32) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
+/// A claimed job that may take a while.
+struct Wanted {
+    api: ApiClient,
+    space: String,
+    token: String,
+    route: String,
+    /// What renews its lease.
+    lease: Value,
+    revoked: Arc<AtomicBool>,
+}
+
+impl Wanted {
+    /// The folder is still open to bots.
+    async fn is_allowed(&self) -> bool {
+        !self.revoked.load(Ordering::Acquire)
+            && local_access_async(&self.api, &self.space, &self.token).await
+    }
+
+    /// Does the `work` and renews the lease meanwhile. `None` once nobody wants it any more.
+    async fn during<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(work);
+        let mut renew = tokio::time::interval(RENDER_RENEW_INTERVAL);
+        renew.tick().await;
+        let mut last_ok = Instant::now();
+        loop {
+            tokio::select! {
+                done = &mut work => return Some(done),
+                _ = renew.tick() => {}
+            }
+            if !self.is_allowed().await {
+                return None;
+            }
+            match self
+                .api
+                .post_json::<Value>(&self.route, Some(&self.lease))
+                .await
+            {
+                Ok(_) => last_ok = Instant::now(),
+                Err(e) if matches!(e.status_code, Some(403 | 409)) => return None,
+                Err(e) => {
+                    log::warn!("local job lease renewal failed: {e}");
+                    if last_ok.elapsed() > RENDER_LEASE_MAX_STALE {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct CancelOnDrop(Arc<AtomicBool>);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
@@ -613,7 +547,7 @@ impl ApiClient {
             if !local_access_async(self, space, token).await {
                 break;
             }
-            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true});
+            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true,"supportsFiles":true});
             let claim: Claim = self.post_json(&route, Some(&request)).await?;
             let Some(job) = claim.job else { break };
             if !local_access_async(self, space, token).await {
@@ -641,44 +575,86 @@ impl ApiClient {
                 {
                     break;
                 }
-                let receipt_path = job.receipt_path(self, space);
-                let (task, api, id, tok, expected, cancel) = (
-                    job.clone(),
-                    self.clone(),
-                    space.to_owned(),
-                    token.to_owned(),
-                    root.clone(),
-                    revoked.clone(),
-                );
-                let res = match self
-                    .disk_inner(space, true, false, move |current| {
-                        if cancel.load(Ordering::Acquire)
-                            || current != expected
-                            || !api.local_access(&id, &tok)
-                        {
-                            return Err("Local access changed".into());
+                let wanted = Wanted {
+                    api: self.clone(),
+                    space: space.to_owned(),
+                    token: token.to_owned(),
+                    route: route.clone(),
+                    lease: lease.clone(),
+                    revoked: revoked.clone(),
+                };
+                let Some(made) = wanted.during(job.make(self, space, &root)).await else {
+                    continue;
+                };
+                let changed = match made {
+                    Err(why) => Err(why),
+                    Ok(made) => {
+                        let receipt = job.receipt_path(self, space);
+                        let (task, api, id, tok, expected, cancel) = (
+                            job.clone(),
+                            self.clone(),
+                            space.to_owned(),
+                            token.to_owned(),
+                            root.clone(),
+                            revoked.clone(),
+                        );
+                        let work = self.disk_inner(space, true, false, move |current| {
+                            if cancel.load(Ordering::Acquire)
+                                || current != expected
+                                || !api.local_access(&id, &tok)
+                            {
+                                return Err("Local access changed".into());
+                            }
+                            let place = Place {
+                                api: &api,
+                                space: &id,
+                                root: current,
+                                receipt: &receipt,
+                            };
+                            let done = task.change_once(place, made)?;
+                            let entry = match task.arranges() {
+                                true => None,
+                                false => completed_entry(&api, &id, current, &done.path),
+                            };
+                            Ok((done, entry))
+                        });
+                        match wanted.during(work).await {
+                            Some(changed) => changed.map_err(|e| e.message),
+                            None => continue,
                         }
-                        let path = task.change_once(&api, &id, current, &receipt_path)?;
-                        let entry = completed_entry(&api, &id, current, &path);
-                        Ok((path, entry))
-                    })
-                    .await
-                {
-                    Ok((path, entry)) => {
-                        inline_entry = entry;
-                        path
-                    }
-                    Err(e) => {
-                        more.insert("reason".into(), json!(e.message));
-                        "failed".into()
                     }
                 };
-                if res != "failed" {
-                    self.refresh_local(space);
-                    self.local_coordinator().emit_file_mutated(space, &res);
-                    self.local_coordinator().emit_catalog_changed(space);
+                match changed {
+                    Ok((done, entry)) => {
+                        inline_entry = entry;
+                        if !done.notes.is_empty() {
+                            more.insert("notes".into(), json!(done.notes));
+                        }
+                        self.refresh_local(space);
+                        if job.arranges() {
+                            // Only the whole list tells the server that a file went elsewhere, and
+                            // is not another one: what it keeps of the file goes along.
+                            if let Err(e) = self.sync_local(space).await {
+                                log::warn!("local Space sync after a move failed: {e}");
+                            }
+                            if job.local_id != "copy" {
+                                self.local_coordinator().emit_entry_moved(
+                                    space,
+                                    &job.path,
+                                    job.goes_to(),
+                                );
+                            }
+                        }
+                        self.local_coordinator()
+                            .emit_file_mutated(space, &done.path);
+                        self.local_coordinator().emit_catalog_changed(space);
+                        done.path
+                    }
+                    Err(why) => {
+                        more.insert("reason".into(), json!(why));
+                        "failed".into()
+                    }
                 }
-                res
             } else if !job_matches(self, space, &root, &job).await? {
                 let (dir, path) = (root.clone(), job.path.clone());
                 let exists =
@@ -792,127 +768,75 @@ impl ApiClient {
                         if revoked.load(Ordering::Acquire) {
                             return Ok(());
                         }
-                        let (api, id, tok, dir, route, task, lease, revoked) = (
-                            self.clone(),
-                            space.to_owned(),
-                            token.to_owned(),
-                            root.clone(),
-                            route.clone(),
-                            job.clone(),
-                            lease.clone(),
-                            revoked.clone(),
-                        );
+                        let (dir, task) = (root.clone(), job.clone());
+                        let wanted = Wanted {
+                            api: self.clone(),
+                            space: space.to_owned(),
+                            token: token.to_owned(),
+                            route: route.clone(),
+                            lease,
+                            revoked: revoked.clone(),
+                        };
                         tokio::spawn(async move {
-                            let mut renew = tokio::time::interval(RENDER_RENEW_INTERVAL);
-                            renew.tick().await;
-                            let mut last_ok = Instant::now();
-                            // Serialize ffmpeg renders across jobs while keeping the lease alive.
-                            let _permit = loop {
-                                tokio::select! {
-                                    permit = RENDER_SEMAPHORE.acquire() => match permit {
-                                        Ok(p) => break p,
-                                        Err(_) => return,
-                                    },
-                                    _ = renew.tick() => {
-                                        if revoked.load(Ordering::Acquire)
-                                            || !local_access_async(&api, &id, &tok).await
-                                        {
-                                            return;
-                                        }
-                                        match api.post_json::<Value>(&route, Some(&lease)).await {
-                                            Ok(_) => last_ok = Instant::now(),
-                                            Err(e) if matches!(e.status_code, Some(403 | 409)) => {
-                                                return;
-                                            }
-                                            Err(e) => {
-                                                log::warn!("queued render lease renewal failed: {e}");
-                                                if last_ok.elapsed() > RENDER_LEASE_MAX_STALE {
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            // One ffmpeg at a time, whatever job it is for.
+                            let Some(Ok(_permit)) = wanted.during(RENDER_SEMAPHORE.acquire()).await
+                            else {
+                                return;
                             };
-                            if revoked.load(Ordering::Acquire)
-                                || !local_access_async(&api, &id, &tok).await
-                            {
+                            if !wanted.is_allowed().await {
                                 return;
                             }
-                            let (result, entry) = if !job_matches(&api, &id, &dir, &task)
-                                .await
-                                .unwrap_or(false)
-                            {
-                                ("changed".to_owned(), None)
-                            } else {
-                                let cancel = stop.0.clone();
-                                let (render_api, render_space, render_dir, render_job) =
-                                    (api.clone(), id.clone(), dir.clone(), task.clone());
-                                let mut work = tokio::task::spawn_blocking(move || {
-                                    let path = render_job.render_once(
-                                        &render_api,
-                                        &render_space,
-                                        &render_dir,
-                                        &cancel,
-                                    )?;
-                                    let entry = completed_entry(
-                                        &render_api,
-                                        &render_space,
-                                        &render_dir,
-                                        &path,
-                                    );
-                                    Ok::<_, String>((path, entry))
-                                });
-                                let outcome = loop {
-                                    tokio::select! {
-                                        outcome = &mut work => break outcome,
-                                        _ = renew.tick() => {
-                                            if revoked.load(Ordering::Acquire)
-                                                || !local_access_async(&api, &id, &tok).await
+                            let (api, id) = (wanted.api.clone(), wanted.space.clone());
+                            let (result, entry) =
+                                if !job_matches(&api, &id, &dir, &task).await.unwrap_or(false) {
+                                    ("changed".to_owned(), None)
+                                } else {
+                                    let cancel = stop.0.clone();
+                                    let (render_api, render_space, render_dir, render_job) =
+                                        (api.clone(), id.clone(), dir.clone(), task.clone());
+                                    let work = tokio::task::spawn_blocking(move || {
+                                        let path = render_job.render_once(
+                                            &render_api,
+                                            &render_space,
+                                            &render_dir,
+                                            &cancel,
+                                        )?;
+                                        let entry = completed_entry(
+                                            &render_api,
+                                            &render_space,
+                                            &render_dir,
+                                            &path,
+                                        );
+                                        Ok::<_, String>((path, entry))
+                                    });
+                                    let Some(outcome) = wanted.during(work).await else {
+                                        return;
+                                    };
+                                    match outcome {
+                                        Ok(Ok((path, entry))) => {
+                                            api.refresh_local(&id);
+                                            api.local_coordinator().emit_file_mutated(&id, &path);
+                                            api.local_coordinator().emit_catalog_changed(&id);
+                                            (path, entry)
+                                        }
+                                        _ => {
+                                            let res = if job_matches(&api, &id, &dir, &task)
+                                                .await
+                                                .unwrap_or(false)
                                             {
-                                                return;
-                                            }
-                                            match api.post_json::<Value>(&route, Some(&lease)).await {
-                                                Ok(_) => last_ok = Instant::now(),
-                                                Err(e) if matches!(e.status_code, Some(403 | 409)) => {
-                                                    return;
-                                                }
-                                                Err(e) => {
-                                                    log::warn!("render job lease renewal failed: {e}");
-                                                    if last_ok.elapsed() > RENDER_LEASE_MAX_STALE {
-                                                        return;
-                                                    }
-                                                }
-                                            }
+                                                "failed"
+                                            } else {
+                                                "changed"
+                                            };
+                                            (res.to_owned(), None)
                                         }
                                     }
                                 };
-                                match outcome {
-                                    Ok(Ok((path, entry))) => {
-                                        api.refresh_local(&id);
-                                        api.local_coordinator().emit_file_mutated(&id, &path);
-                                        api.local_coordinator().emit_catalog_changed(&id);
-                                        (path, entry)
-                                    }
-                                    _ => {
-                                        let res = if job_matches(&api, &id, &dir, &task)
-                                            .await
-                                            .unwrap_or(false)
-                                        {
-                                            "failed"
-                                        } else {
-                                            "changed"
-                                        };
-                                        (res.to_owned(), None)
-                                    }
-                                }
-                            };
                             drop(stop);
-                            if revoked.load(Ordering::Acquire)
-                                || !local_access_async(&api, &id, &tok).await
-                            {
+                            if !wanted.is_allowed().await {
                                 return;
                             }
+                            let Wanted { route, lease, .. } = wanted;
                             let mut completion = lease;
                             completion["action"] = json!("complete");
                             completion["result"] = json!(result);
@@ -998,6 +922,7 @@ mod tests {
             write: None,
             edit: None,
             retouch: None,
+            cells: None,
             request: None,
             actor: "mira".into(),
         }
@@ -1076,7 +1001,13 @@ mod tests {
         };
         let run = |job: &Job| {
             let receipt = job.receipt_path(&api, &space);
-            job.change_once(&api, &space, &root, &receipt)
+            let place = Place {
+                api: &api,
+                space: &space,
+                root: &root,
+                receipt: &receipt,
+            };
+            job.change_once(place, None).map(|done| done.path)
         };
         let text = || std::fs::read_to_string(root.join("plan.html")).unwrap();
 
@@ -1125,7 +1056,13 @@ mod tests {
         };
         let run = |job: &Job| {
             let receipt = job.receipt_path(&api, &space);
-            job.change_once(&api, &space, &root, &receipt)
+            let place = Place {
+                api: &api,
+                space: &space,
+                root: &root,
+                receipt: &receipt,
+            };
+            job.change_once(place, None).map(|done| done.path)
         };
         let set = job("retouch", json!({"clip":0,"levels":{"smooth":40.0}}));
         assert_eq!(run(&set).unwrap(), "cut.rdvideo");
@@ -1143,7 +1080,7 @@ mod tests {
     // Failure cases: a long contract is read from its start whichever page was asked for, or a
     // bot that has read it saves text over it.
     #[test]
-    fn a_document_is_read_from_a_page_and_never_written() {
+    fn a_document_is_read_from_a_page_and_no_text_is_written_over_it() {
         let api = ApiClient::new("http://127.0.0.1:1", &"58".repeat(32)).unwrap();
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
@@ -1181,14 +1118,16 @@ mod tests {
         let past = job(json!({"request":{"page":3}})).read(&root).unwrap_err();
         assert!(past.contains("2 pages"));
 
-        let write = json!({"content":"new","revision":"rev"});
-        let edit = json!({"edits":[{"old_text":"One","new_text":"1"}]});
-        for change in [json!({ "write": write }), json!({ "edit": edit })] {
-            let job = job(change);
-            let receipt = job.receipt_path(&api, "s");
-            let why = job.change_once(&api, "s", &root, &receipt).unwrap_err();
-            assert!(why.contains("not written over"), "{why}");
-        }
+        let job = job(json!({"write":{"content":"new","revision":"rev"}}));
+        let receipt = job.receipt_path(&api, "s");
+        let place = Place {
+            api: &api,
+            space: "s",
+            root: &root,
+            receipt: &receipt,
+        };
+        let why = job.change_once(place, None).unwrap_err();
+        assert!(why.contains("not written over"), "{why}");
         assert_eq!(std::fs::read(root.join("deck.pptx")).unwrap(), deck);
     }
 
@@ -1223,6 +1162,7 @@ mod tests {
             write: None,
             edit: None,
             retouch: None,
+            cells: None,
             request: None,
             actor: "mira".into(),
         };
@@ -1325,23 +1265,24 @@ mod tests {
             }),
             edit: None,
             retouch: None,
+            cells: None,
             request: None,
             actor: "mira".into(),
         };
         let receipt = job.receipt_path(&api, "s");
+        let place = Place {
+            api: &api,
+            space: "s",
+            root: &root_path,
+            receipt: &receipt,
+        };
         let w = job.write.as_ref().unwrap();
-        assert_eq!(
-            job.write_once(&api, "s", &root_path, &receipt, w).unwrap(),
-            "retry.md"
-        );
+        assert_eq!(job.write_once(place, w).unwrap().path, "retry.md");
         // Retry with the same job ID succeeds without failing as "already exists".
-        assert_eq!(
-            job.write_once(&api, "s", &root_path, &receipt, w).unwrap(),
-            "retry.md"
-        );
+        assert_eq!(job.write_once(place, w).unwrap().path, "retry.md");
         // If the user edits the file afterwards, retry refuses to report stale success.
         std::fs::write(root_path.join("retry.md"), "user edit").unwrap();
-        assert!(job.write_once(&api, "s", &root_path, &receipt, w).is_err());
+        assert!(job.write_once(place, w).is_err());
         let _ = std::fs::remove_file(&receipt);
 
         // Verify inline entry is attached on complete without a full-tree sync before complete.
@@ -1425,30 +1366,27 @@ mod tests {
             }),
             edit: None,
             retouch: None,
+            cells: None,
             request: None,
             actor: "mira".into(),
         };
         let wreceipt = wjob.receipt_path(&api, "s");
         local_disk::create_bytes(&root_path, "note.md", "expected body").unwrap();
         let wintent = json!({
-            "phase": "intent",
-            "write": "write:note",
+            "change": "write:note",
             "path": "note.md",
-            "expected": Value::Null,
-            "sha256": sha256_hex(b"expected body"),
+            "of": sha256_hex(b"expected body"),
+            "notes": [],
         });
         local_spaces::save(&wreceipt, &wintent).unwrap();
-        assert_eq!(
-            wjob.write_once(
-                &api,
-                "s",
-                &root_path,
-                &wreceipt,
-                wjob.write.as_ref().unwrap()
-            )
-            .unwrap(),
-            "note.md"
-        );
+        let place = Place {
+            api: &api,
+            space: "s",
+            root: &root_path,
+            receipt: &wreceipt,
+        };
+        let done = wjob.write_once(place, wjob.write.as_ref().unwrap());
+        assert_eq!(done.unwrap().path, "note.md");
         let _ = std::fs::remove_file(&wreceipt);
     }
 

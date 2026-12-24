@@ -87,6 +87,31 @@ pub struct CanvasDetail {
 }
 
 impl CanvasDetail {
+    /// The frames of `page` where they lie, or the slides of a deck in their order. `sizes` are
+    /// those their files say, by path.
+    pub fn placed(
+        &self,
+        page: &CanvasPage,
+        sizes: &HashMap<String, FrameSize>,
+    ) -> Vec<PlacedFrame> {
+        let Some(deck) = &self.deck else {
+            return index::layout_frames(&self.path, &page.frames, sizes, &self.index);
+        };
+        let slides = page.frames.iter().map(|frame| {
+            // A drawing is as large as it says.
+            let drawing = sizes
+                .get(&frame.path)
+                .filter(|_| frame.kind == FrameKind::Svg);
+            PlacedFrame {
+                frame: frame.clone(),
+                x: 0.0,
+                y: 0.0,
+                size: drawing.copied().unwrap_or(deck.size),
+            }
+        });
+        slides.collect()
+    }
+
     /// Puts the slides of a deck in their order. One its list does not name, as it is about to
     /// go, stays behind the slide it followed.
     pub fn sort_slides(&mut self) {
@@ -1140,25 +1165,12 @@ impl CanvasState {
         let (Some(detail), Some(page)) = (&self.detail, self.page()) else {
             return Vec::new();
         };
-        if let Some(deck) = &detail.deck {
-            let slides = page.frames.iter().map(|frame| {
-                // A drawing is as large as it says.
-                let drawing = self.parsed(frame).filter(|_| frame.kind == FrameKind::Svg);
-                PlacedFrame {
-                    frame: frame.clone(),
-                    x: 0.0,
-                    y: 0.0,
-                    size: drawing.map_or(deck.size, |parsed| parsed.size),
-                }
-            });
-            return slides.collect();
-        }
         let sizes = page
             .frames
             .iter()
             .filter_map(|f| Some((f.path.clone(), self.parsed(f)?.size)))
             .collect();
-        index::layout_frames(&detail.path, &page.frames, &sizes, &detail.index)
+        detail.placed(page, &sizes)
     }
 
     pub fn select_page(&mut self, folder: Option<String>) {

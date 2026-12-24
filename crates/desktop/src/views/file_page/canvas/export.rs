@@ -1,30 +1,16 @@
 //! What a canvas and a deck are exported as: all of it as a PDF or a PowerPoint file, and the
 //! picked frame or the slide on the stage as a picture or the drawing it is.
-use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _};
-use gpui::{App, Context, Window};
+use futures::FutureExt as _;
+use gpui::{App, Context};
 
 use super::FilePage;
-use crate::models::canvas::{FrameKind, FrameSize};
+use crate::client::PageFiles;
+use crate::exports::{self, Exported, Frame, Written, off_thread, without};
+use crate::models::canvas::FrameKind;
 use crate::models::export::page;
-use crate::models::export::pptx::{self, Slide};
-use crate::models::spaces::{FileKind, file_name, file_stem};
-use crate::views::file_page::export::{Export, Exported, Format, Written, off_thread, without};
-use crate::web_page::{self, LookAt, Seen, Take};
-
-/// Frames drawn at once.
-const FRAMES_AT_ONCE: usize = 3;
-/// How much larger than the frame a picture of it is.
-const SHARP: f64 = 2.0;
-
-/// A look for an export. The frame says how large it is.
-fn look(take: Take, scale: f64) -> LookAt {
-    LookAt {
-        take,
-        scale,
-        exact: true,
-        ..LookAt::window(1, 1, 0)
-    }
-}
+use crate::models::spaces::{FileKind, file_stem};
+use crate::views::file_page::export::{Export, Format};
+use crate::web_page::Take;
 
 impl FilePage {
     pub(in super::super) fn canvas_formats(&self) -> Vec<(Format, &'static str)> {
@@ -82,21 +68,18 @@ impl FilePage {
     pub(in super::super) fn export_canvas(
         &mut self,
         format: Format,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<Export, String> {
         const WAIT: &str = "Wait until all frames are read, then export again.";
-        // A look is as sharp as the screen it is taken on.
-        let sharp = SHARP / f64::from(window.scale_factor());
         let stem = file_stem(&self.path);
         let frame = self.frame_out();
         Ok(match (format, frame) {
             (Format::PowerPoint, _) => Export {
                 name: format!("{stem}.pptx"),
-                written: self.write_presentation(sharp, cx).ok_or(WAIT)?.boxed(),
+                written: self.write_presentation(cx).ok_or(WAIT)?.boxed(),
             },
             (Format::Picture, Some((path, _))) => {
-                let drawn = self.draw_frame(&path, look(Take::Picture, sharp), cx);
+                let drawn = self.draw_frame(&path, exports::look(Take::Picture), cx);
                 let drawn = drawn.ok_or(WAIT)?;
                 Export {
                     name: format!("{}.png", file_stem(&path)),
@@ -117,26 +100,19 @@ impl FilePage {
         })
     }
 
-    /// Looks at all frames that are exported together, once they are read.
-    fn look_at_all(
-        &self,
-        at: LookAt,
-        cx: &App,
-    ) -> Option<impl Future<Output = Result<Vec<Seen>, String>> + Send + use<>> {
+    /// All frames that are exported together with what to call each, once they are read.
+    fn frames_to_draw(&self, cx: &App) -> Option<(PageFiles, Vec<(String, Frame)>)> {
         let word = match self.kind {
             FileKind::Slides => "Slide",
             _ => "Frame",
         };
-        let mut looks = Vec::new();
-        for (ix, path) in self.frames_out() {
-            let look = self.draw_frame(&path, at, cx)?;
-            looks.push(async move {
-                let seen = look.await;
-                seen.map_err(|error| format!("{word} {}: {error}", ix + 1))
-            });
-        }
-        let looks = futures::stream::iter(looks).buffered(FRAMES_AT_ONCE);
-        Some(looks.try_collect())
+        let files = self.api(cx)?.canvas_files(&self.space_id).ok()?;
+        let frames = self.frames_out().into_iter();
+        let frames = frames.map(|(ix, path)| {
+            let frame = self.frame_to_draw(&path)?;
+            Some((format!("{word} {}", ix + 1), frame))
+        });
+        Some((files, frames.collect::<Option<_>>()?))
     }
 
     /// Draws all frames as a PDF with a page for each.
@@ -144,51 +120,14 @@ impl FilePage {
         &self,
         cx: &App,
     ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + use<>> {
-        let pages = self.look_at_all(look(Take::Sheet, 1.0), cx)?;
-        Some(async move {
-            let pages = pages.await?.into_iter().map(|seen| seen.picture);
-            web_page::bind(pages.collect())
-        })
+        let (files, frames) = self.frames_to_draw(cx)?;
+        Some(exports::pdf(files, frames))
     }
 
-    fn write_presentation(
-        &self,
-        sharp: f64,
-        cx: &App,
-    ) -> Option<impl Future<Output = Written> + Send + use<>> {
-        let looks = self.look_at_all(look(Take::Words, sharp), cx)?;
-        let deck = self.canvas.deck()?;
-        let size = deck.size;
-        let placed = self.canvas.placed();
-        let slides: Vec<(FrameSize, String)> = self
-            .frames_out()
-            .iter()
-            .map(|(_, path)| {
-                let own = placed.iter().find(|placed| &placed.frame.path == path);
-                let notes = deck.slide(file_name(path)).map(|slide| slide.notes.clone());
-                (
-                    own.map_or(size, |placed| placed.size),
-                    notes.unwrap_or_default(),
-                )
-            })
-            .collect();
-        Some(async move {
-            let seen = looks.await?;
-            off_thread(move || {
-                let slides = seen.into_iter().zip(slides).map(|(seen, (size, notes))| {
-                    let words = seen.told.ok_or("the words of a slide could not be read")?;
-                    Ok(Slide {
-                        size,
-                        picture: seen.picture,
-                        words: serde_json::from_str(&words).map_err(|error| error.to_string())?,
-                        notes,
-                    })
-                });
-                let slides = slides.collect::<Result<Vec<_>, String>>()?;
-                pptx::presentation(size, &slides).map(Exported::from)
-            })
-            .await
-        })
+    fn write_presentation(&self, cx: &App) -> Option<impl Future<Output = Written> + Send + use<>> {
+        let (files, slides) = self.frames_to_draw(cx)?;
+        let deck = self.canvas.deck()?.clone();
+        Some(exports::presentation(files, deck, slides))
     }
 
     /// The drawing with the pictures and styles it names in it.

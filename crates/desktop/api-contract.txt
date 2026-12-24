@@ -1652,6 +1652,14 @@ route /api/pages/call
 # Bots read PDF and Office files from a page on, and look at a page of a PDF.
 field JobRequest.page
 
+[level 13]
+# Bots change cells of Excel files, and move, copy and delete what is in My Space.
+field CellEdit.cell
+field CellEdit.value
+field CellEdits.cells
+field Job.cells
+field JobRequest.into
+
 [renamed]
 # None yet.
 
@@ -1668,6 +1676,7 @@ struct LocalCredentials in src/client/backend.rs
 struct PageVersion in src/models/spaces.rs
 struct PageVersions in src/client/local_versions.rs
 struct PreparedDraft in src/client/source_drafts.rs
+struct Receipt in src/client/local_jobs/changes.rs
 struct SavedServers in src/client/profiles.rs
 struct SavedWindowBounds in src/dev_state.rs
 struct ServerIdentity in src/state.rs

@@ -77,6 +77,7 @@ rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-auth = { path = "../auth" }
 rushdino-providers = { path = "../providers" }
 rushdino-agent = { path = "../agent" }
+rushdino-documents = { path = "../documents" }
 rushdino-dreaming = { path = "../dreaming" }
 rushdino-security = { path = "../security" }
 rushdino-video = { path = "../video" }

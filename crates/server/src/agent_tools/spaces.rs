@@ -10,7 +10,7 @@ use rushdino_common::{AppError, Result};
 use super::require_non_empty;
 use crate::spaces::{
     kinds::NewFileKind,
-    local_jobs::{self, Content, Creation, TextEdit},
+    local_jobs::{self, CellEdit, Content, Creation, TextEdit},
     SpaceStore,
 };
 
@@ -38,8 +38,15 @@ pub enum SpaceAction {
     ReadFile,
     /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
     WriteFile,
-    /// Queue replacements of exact passages in a text file.
+    /// Queue replacements of exact passages in a text, Word or PowerPoint file, or new cells of an
+    /// Excel file.
     EditFile,
+    /// Queue a rename of a file, folder, canvas or deck, or its move to another folder.
+    MoveFile,
+    /// Queue a copy of a file, folder, canvas or deck, or its export as another kind of file.
+    CopyFile,
+    /// Queue a move of a file, folder, canvas or deck to the Trash.
+    DeleteFile,
     /// See a page (.html, .svg) as it runs on the desktop, with its script errors, or one of a PDF.
     ViewPage,
     /// Make a folder.
@@ -69,6 +76,9 @@ impl SpaceAction {
             | Self::LocalJobStatus => true,
             Self::WriteFile
             | Self::EditFile
+            | Self::MoveFile
+            | Self::CopyFile
+            | Self::DeleteFile
             | Self::CreateFile
             | Self::CreateFolder
             | Self::EnqueueLocalRender
@@ -109,6 +119,10 @@ pub struct SpaceArgs {
     /// Replacements for edit_file, applied in order to the file as it is then; if one fails none is
     /// written
     pub edits: Option<Vec<TextEdit>>,
+    /// What to put into the cells of an .xlsx file, by cell (edit_file)
+    pub cells: Option<Vec<CellEdit>>,
+    /// New path relative to My Space, with the name and ending (move_file, copy_file)
+    pub to: Option<String>,
     /// Line to start reading from (read_file; 0-indexed, default 0)
     pub offset: Option<u64>,
     /// Maximum number of lines to read (read_file; default as many as fit in 32 KiB)
@@ -224,7 +238,14 @@ pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: b
     if !include_link {
         return;
     }
-    let job_path = job["path"].as_str().map(str::to_owned);
+    let is_done = job["state"] == "completed" && job["result"] != "failed";
+    let job_path = match job["kind"].as_str() {
+        // What there is to open is what was made of it, or nothing any more.
+        Some("trash") if is_done => None,
+        Some("move" | "copy") if is_done => job["result"].as_str(),
+        _ => job["path"].as_str(),
+    };
+    let job_path = job_path.map(str::to_owned);
     if let Some(path) = job_path.as_deref().filter(|p| !p.is_empty()) {
         job["link"] = json!(space_file_link(space_id, path));
     }
@@ -242,6 +263,7 @@ pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: b
     }
 }
 
+/// Marks what a job brought from a file, or from a page that ran, as text from outside.
 pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
     // `from` and `to` count from 1, `offset` from 0: the line after `to` is offset `to`.
     if let Some(to) = job["lines"]["to"]
@@ -258,6 +280,15 @@ pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
                 problem.as_str().unwrap_or_default()
             ));
         }
+    }
+    // They name sheets of the file.
+    if let Some(notes) = job["notes"].as_array() {
+        ctx.source_reads.record_outside("space");
+        let notes: Vec<&str> = notes.iter().filter_map(Value::as_str).collect();
+        job["notes"] = json!(rushdino_security::spotlight::wrap(
+            "space",
+            &notes.join("\n")
+        ));
     }
     if !matches!(job["kind"].as_str(), Some("read" | "sound")) {
         return;
@@ -401,30 +432,49 @@ impl SpaceTool {
                 self.store.tree(&id).await
             }
             SpaceAction::ViewPage => self.view_page(ctx, &id, args).await,
-            SpaceAction::WriteFile | SpaceAction::EditFile => {
+            SpaceAction::WriteFile
+            | SpaceAction::EditFile
+            | SpaceAction::MoveFile
+            | SpaceAction::CopyFile
+            | SpaceAction::DeleteFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
                 let chat = ctx.conversation_id.as_deref().unwrap_or_default();
                 if chat.trim().is_empty() {
                     return Err(AppError::Validation("Local content requires a chat".into()));
                 }
                 let path = require_non_empty(args.path, "path")?;
-                if path.to_ascii_lowercase().ends_with(".rdvideo") {
+                if matches!(args.action, SpaceAction::WriteFile | SpaceAction::EditFile)
+                    && path.to_ascii_lowercase().ends_with(".rdvideo")
+                {
                     return Err(AppError::Validation(
                         "a video project is not edited as text: the operator edits it in the app, and the video tool sets its retouch".into(),
                     ));
                 }
-                let creation = if matches!(args.action, SpaceAction::EditFile) {
-                    Creation::Edits(
-                        args.edits
-                            .ok_or_else(|| AppError::Validation("edits is required".into()))?,
-                    )
-                } else {
-                    Creation::Text {
+                let to = args.to.map(|to| to.trim().trim_matches('/').to_owned());
+                let to = || {
+                    to.as_deref()
+                        .filter(|to| !to.is_empty())
+                        .ok_or_else(|| AppError::Validation("to is required".into()))
+                };
+                let creation = match args.action {
+                    SpaceAction::MoveFile => Creation::Move(to()?),
+                    SpaceAction::CopyFile => Creation::Copy(to()?),
+                    SpaceAction::DeleteFile => Creation::Trash,
+                    SpaceAction::EditFile => match (args.edits, args.cells) {
+                        (Some(edits), None) => Creation::Edits(edits),
+                        (None, Some(cells)) => Creation::Cells(cells),
+                        _ => {
+                            return Err(AppError::Validation(
+                                "edits is required, or cells for an .xlsx file".into(),
+                            ))
+                        }
+                    },
+                    _ => Creation::Text {
                         content: args
                             .content
                             .ok_or_else(|| AppError::Validation("content is required".into()))?,
                         revision: args.expected_modified_at,
-                    }
+                    },
                 };
                 let operation = args
                     .operation_id

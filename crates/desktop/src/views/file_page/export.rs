@@ -1,13 +1,14 @@
 //! Export: a file of My Space as one that others can open. Each kind has the types that fit it, in
 //! one menu of the header. The file is written while the user picks where it goes.
 use futures::future::BoxFuture;
-use gpui::{AnyElement, Context, IntoElement as _, Window};
+use gpui::{AnyElement, Context, IntoElement as _};
 use gpui_component::Disableable as _;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header::notice_line;
 use super::{FileKind, FilePage, spawn_api};
+use crate::exports::{Exported, Written};
 use crate::theme::{RushTheme, action_icon};
 
 /// What a file is exported as.
@@ -27,20 +28,6 @@ pub(super) enum Format {
     Drawing,
 }
 
-/// A written file, and what there is to say about it.
-pub(super) struct Exported {
-    pub bytes: Vec<u8>,
-    pub note: Option<String>,
-}
-
-impl From<Vec<u8>> for Exported {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self { bytes, note: None }
-    }
-}
-
-pub(super) type Written = Result<Exported, String>;
-
 /// A file being written under the name it is offered with.
 pub(super) struct Export {
     pub name: String,
@@ -58,26 +45,6 @@ impl ExportState {
     pub(super) fn is_running(&self) -> bool {
         self.running
     }
-}
-
-/// Does what takes a while off the threads that wait for others.
-pub(super) async fn off_thread<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let done = tokio::task::spawn_blocking(work).await;
-    done.map_err(|error| error.to_string())?
-}
-
-/// Says which files an export goes without.
-pub(super) fn without(missing: &[String]) -> Option<String> {
-    const NAMED: usize = 3;
-    let more = match missing.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    let named = missing[..missing.len().min(NAMED)].join(", ");
-    (!missing.is_empty())
-        .then(|| format!("Exported without {named}{more}, which could not be read."))
 }
 
 impl FilePage {
@@ -103,22 +70,17 @@ impl FilePage {
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 formats.iter().fold(menu, |menu, &(format, label)| {
                     let page = page.clone();
-                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        let _ = page.update(cx, |this, cx| this.export(format, window, cx));
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        let _ = page.update(cx, |this, cx| this.export(format, cx));
                     }))
                 })
             });
         Some(button.into_any_element())
     }
 
-    fn start_export(
-        &mut self,
-        format: Format,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Result<Export, String> {
+    fn start_export(&mut self, format: Format, cx: &mut Context<Self>) -> Result<Export, String> {
         if self.kind.holds_frames() {
-            self.export_canvas(format, window, cx)
+            self.export_canvas(format, cx)
         } else {
             self.export_document(format, cx)
         }
@@ -129,20 +91,19 @@ impl FilePage {
     pub(super) fn write_as(
         &mut self,
         label: &str,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<BoxFuture<'static, Written>, String> {
         let formats = self.export_formats();
         let format = formats.iter().find(|(_, name)| *name == label);
         let (format, _) = format.ok_or_else(|| format!("{label} is not among {formats:?}"))?;
-        Ok(self.start_export(*format, window, cx)?.written)
+        Ok(self.start_export(*format, cx)?.written)
     }
 
-    pub(super) fn export(&mut self, format: Format, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn export(&mut self, format: Format, cx: &mut Context<Self>) {
         if self.export.running {
             return;
         }
-        match self.start_export(format, window, cx) {
+        match self.start_export(format, cx) {
             Ok(export) => self.save_export(export, cx),
             Err(error) => {
                 self.export.said = Some((error, true));

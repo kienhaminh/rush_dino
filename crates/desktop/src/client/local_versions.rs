@@ -1,8 +1,8 @@
-//! Earlier versions of the pages and canvas frames in My Space: what one held after each save,
-//! kept on this computer so the user can look at one and put it back. They belong to the folder,
-//! not to a server, and go when the file is deleted.
+//! Earlier versions of the pages, tables, Office files and canvas frames in My Space: what one
+//! held after each save, kept on this computer so the user can look at one and put it back. They
+//! belong to the folder, not to a server, and go when the file is deleted.
 use super::{ApiClient, ApiError, local_disk, local_spaces};
-use crate::models::spaces::{PageVersion, SavedBy, has_versions};
+use crate::models::spaces::{PageVersion, SavedBy, has_versions, is_office};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,9 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The oldest versions go when a page has more than this, or their text passes the total.
+/// The oldest versions go when a file has more than this, or all they hold passes the total.
 const MAX_VERSIONS: usize = 100;
 const MAX_TOTAL_BYTES: u64 = 24 * 1024 * 1024;
+/// Office files have their pictures in them.
+const MAX_OFFICE_BYTES: u64 = 256 * 1024 * 1024;
+/// However large they are: what the file holds, and what it held before that.
+const LEAST_VERSIONS: usize = 2;
 const INDEX: &str = "index.json";
 
 #[derive(Default, Serialize, Deserialize)]
@@ -28,7 +32,7 @@ struct PageVersions {
 struct KeptVersion {
     #[serde(flatten)]
     version: PageVersion,
-    /// The digest that names the file holding its text; equal texts share one.
+    /// The digest that names the file with what it held; equal versions share one.
     text: String,
 }
 
@@ -59,17 +63,17 @@ fn index(dir: &Path) -> PageVersions {
         .unwrap_or_default()
 }
 
-/// Adds `text` as the newest version, unless it is what the newest one already holds.
-fn keep(root: &Path, path: &str, text: &str, by: SavedBy, saved_at: String) -> Result<(), String> {
+/// Adds `held` as the newest version, unless it is what the newest one already holds.
+fn keep(root: &Path, path: &str, held: &[u8], by: SavedBy, saved_at: String) -> Result<(), String> {
     let dir = page_folder(root, path);
     let mut index = index(&dir);
-    let name = digest(&[text.as_bytes()]);
+    let name = digest(&[held]);
     if index.versions.last().is_some_and(|kept| kept.text == name) {
         return Ok(());
     }
     let file = dir.join(&name);
     if !file.exists() {
-        local_spaces::save_text(&file, text).map_err(|e| e.message)?;
+        local_spaces::save_bytes(&file, held).map_err(|e| e.message)?;
     }
     index.path = path.to_owned();
     index.versions.push(KeptVersion {
@@ -77,10 +81,14 @@ fn keep(root: &Path, path: &str, text: &str, by: SavedBy, saved_at: String) -> R
             id: uuid::Uuid::new_v4().to_string(),
             saved_at,
             by,
-            size: text.len() as u64,
+            size: held.len() as u64,
         },
         text: name,
     });
+    let most = match is_office(path) {
+        true => MAX_OFFICE_BYTES,
+        false => MAX_TOTAL_BYTES,
+    };
     let mut total = 0;
     let fits = index
         .versions
@@ -89,10 +97,11 @@ fn keep(root: &Path, path: &str, text: &str, by: SavedBy, saved_at: String) -> R
         .take(MAX_VERSIONS)
         .take_while(|kept| {
             total += kept.version.size;
-            total <= MAX_TOTAL_BYTES
+            total <= most
         })
         .count()
-        .max(1);
+        .max(LEAST_VERSIONS)
+        .min(index.versions.len());
     index.versions.drain(..index.versions.len() - fits);
     local_spaces::save(&dir.join(INDEX), &index).map_err(|e| e.message)?;
     let used: HashSet<&str> = index
@@ -148,13 +157,13 @@ pub(super) fn deleted(root: &Path, path: &str) {
     }
 }
 
-/// Runs `save`, which gives the page at `path` this `text`, and keeps what it held before (when
+/// Runs `save`, which gives the file at `path` this to `hold`, and keeps what it held before (when
 /// something else wrote that) and what it holds now. A version that cannot be kept never stops
 /// the save.
 pub(super) fn keeping<T>(
     root: &Path,
     path: &str,
-    text: &str,
+    hold: &[u8],
     by: SavedBy,
     save: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
@@ -165,7 +174,7 @@ pub(super) fn keeping<T>(
     let saved = save()?;
     if let Err(e) = before
         .unwrap_or(Ok(()))
-        .and_then(|()| keep(root, path, text, by, now()))
+        .and_then(|()| keep(root, path, hold, by, now()))
     {
         log::warn!("page version not kept: {e}");
     }
@@ -176,13 +185,22 @@ fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// Keeps what the page holds now, when that came from outside RushDino. `None` when there is no
-/// whole text to keep.
+/// Keeps what the file holds now, when that came from outside RushDino. `None` when it cannot be
+/// read whole.
 fn found(root: &Path, path: &str) -> Option<Result<(), String>> {
-    let file = local_disk::read(root, path).ok()?.file;
-    let text = file.content.filter(|_| !file.truncated)?;
-    let saved_at = file.modified_at.unwrap_or_else(now);
-    Some(keep(root, path, &text, SavedBy::Elsewhere, saved_at))
+    let (held, saved_at) = local_disk::whole(root, path).ok()?;
+    let is_readable = is_office(path) || std::str::from_utf8(&held).is_ok();
+    is_readable.then(|| keep(root, path, &held, SavedBy::Elsewhere, saved_at))
+}
+
+/// Where what the file held in one of its versions is.
+fn kept_file(root: &Path, path: &str, version: &str) -> Result<PathBuf, String> {
+    let dir = page_folder(root, path);
+    let mut versions = index(&dir).versions.into_iter();
+    let kept = versions.find(|kept| kept.version.id == version);
+    kept.map(|kept| dir.join(kept.text))
+        .filter(|file| file.is_file())
+        .ok_or_else(|| "That version is no longer kept".to_owned())
 }
 
 impl ApiClient {
@@ -212,14 +230,44 @@ impl ApiClient {
     ) -> Result<String, ApiError> {
         let (path, version) = (path.to_owned(), version.to_owned());
         self.disk(id, false, move |root| {
-            let dir = page_folder(root, &path);
-            let kept = index(&dir)
-                .versions
-                .into_iter()
-                .find(|kept| kept.version.id == version)
-                .ok_or("That version is no longer kept")?;
-            fs::read_to_string(dir.join(kept.text))
-                .map_err(|_| "That version is no longer kept".to_owned())
+            fs::read_to_string(kept_file(root, &path, &version)?).map_err(|e| e.to_string())
+        })
+        .await
+    }
+
+    /// Copies what the file held in one of its versions to `to`, outside My Space.
+    pub async fn space_version_copy(
+        &self,
+        id: &str,
+        path: &str,
+        version: &str,
+        to: PathBuf,
+    ) -> Result<(), ApiError> {
+        let (path, version) = (path.to_owned(), version.to_owned());
+        self.disk(id, false, move |root| {
+            fs::copy(kept_file(root, &path, &version)?, to)
+                .map(drop)
+                .map_err(|e| e.to_string())
+        })
+        .await
+    }
+
+    /// Gives the file what it held in one of its versions. What it holds now stays a version.
+    pub async fn space_restore_version(
+        &self,
+        id: &str,
+        path: &str,
+        version: &str,
+    ) -> Result<(), ApiError> {
+        let (api, space) = (self.clone(), id.to_owned());
+        let (path, version) = (path.to_owned(), version.to_owned());
+        self.disk(id, true, move |root| {
+            let held = fs::read(kept_file(root, &path, &version)?).map_err(|e| e.to_string())?;
+            let (_, _, revision) = local_disk::inspect(root, &path)?;
+            keeping(root, &path, &held, SavedBy::You, || {
+                api.save_with_aliases(&space, root, &path, &held, Some(&revision))
+                    .map(drop)
+            })
         })
         .await
     }
@@ -244,7 +292,7 @@ mod tests {
     }
 
     fn save(root: &Path, path: &str, text: &str, by: SavedBy) {
-        keeping(root, path, text, by, || {
+        keeping(root, path, text.as_bytes(), by, || {
             fs::write(root.join(path), text).map_err(|e| e.to_string())
         })
         .unwrap();
@@ -273,7 +321,7 @@ mod tests {
         save(&root, "notes.md", "b", SavedBy::You);
         assert!(page(&root, "notes.md").is_empty());
         assert!(
-            keeping(&root, "new.html", "x", SavedBy::You, || Err::<(), _>(
+            keeping(&root, "new.html", b"x", SavedBy::You, || Err::<(), _>(
                 "disk full".into()
             ))
             .is_err()

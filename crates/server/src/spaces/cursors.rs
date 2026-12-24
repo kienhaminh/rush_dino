@@ -207,7 +207,10 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
             (CursorAction::View, path(call.arg("path")))
         }
         "enqueue_local_render" => (CursorAction::Run, path(call.arg("path"))),
-        "write_file" | "edit_file" => (CursorAction::Edit, path(call.arg("path"))),
+        "write_file" | "edit_file" | "move_file" | "delete_file" => {
+            (CursorAction::Edit, path(call.arg("path")))
+        }
+        "copy_file" => (CursorAction::Create, path(call.arg("to"))),
         "create_folder" => (CursorAction::Create, path(created(call, None).as_deref())),
         "create_file" => {
             let kind = call

@@ -6,6 +6,7 @@ pub mod content_render;
 pub mod desktop_install;
 pub mod desktop_updates;
 pub mod dev_state;
+pub mod exports;
 pub mod fonts;
 pub mod frame_render;
 pub mod macos_app;

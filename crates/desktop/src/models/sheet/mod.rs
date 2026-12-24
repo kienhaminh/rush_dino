@@ -25,6 +25,9 @@ pub use place::{Area, Block, Place};
 /// numbers.
 const SEPARATORS: [char; 4] = ['\t', ';', '|', ','];
 
+/// How many cells formulas may read before they are given up.
+pub const READ_AT_MOST: usize = 1_000_000_000;
+
 /// How many rows are looked at to tell how a file is written.
 const SAMPLE: usize = 50;
 

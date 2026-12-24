@@ -6,6 +6,7 @@ pub mod chat;
 pub mod cursors;
 pub mod evals;
 pub mod export;
+pub mod markdown;
 pub mod media;
 pub mod pull_request;
 pub mod settings;

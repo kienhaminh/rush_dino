@@ -9,13 +9,14 @@ use serde_json::json;
 
 use super::editor::Snapshot;
 use super::{FilePage, Panel, spawn_api};
+use crate::exports;
 use crate::models::canvas::board::{Command, Edit, Field, Info, Said, View};
 use crate::models::canvas::{
     CanvasFrame, DEFAULT_ZOOM, FrameContent, FrameKind, MAX_FRAME_BYTES, find_layer, frame_key,
     index, layer_at, markup, parts,
 };
 use crate::theme::RushTheme;
-use crate::web_page::{self, LookAt, PageSource, Seen, css};
+use crate::web_page::{self, LookAt, Seen, css};
 
 /// A frame that takes longer than this to start holds up the others.
 const START_LIMIT: Duration = Duration::from_secs(8);
@@ -779,28 +780,23 @@ impl FilePage {
         at: LookAt,
         cx: &gpui::App,
     ) -> Option<impl Future<Output = Result<Seen, String>> + Send + use<>> {
-        let api = self.api(cx)?;
-        let frame = self
-            .canvas
-            .placed()
-            .into_iter()
-            .find(|p| p.frame.path == path)?;
-        let text = markup::running(self.live.text_of(path)?, frame.frame.kind);
-        let mut name = path.to_owned();
-        if frame.frame.kind == FrameKind::Svg {
-            // What runs is a page with the drawing in it.
-            name.push_str(".html");
-        }
-        let files = api.canvas_files(&self.space_id);
-        let at = LookAt {
-            width: frame.size.width.round().max(1.0) as u32,
-            height: frame.size.height.round().max(1.0) as u32,
-            ..at
-        };
+        let files = self.api(cx)?.canvas_files(&self.space_id);
+        let frame = self.frame_to_draw(path)?;
         Some(async move {
             let files = files.map_err(|error| error.message)?;
-            let frame = PageSource::frame(files, name);
-            web_page::look(frame, text, at).await
+            exports::draw(files, frame, at).await
+        })
+    }
+
+    /// The frame at `path` as it is now, once its text is read.
+    pub(super) fn frame_to_draw(&self, path: &str) -> Option<exports::Frame> {
+        let placed = self.canvas.placed().into_iter();
+        let placed = placed.into_iter().find(|p| p.frame.path == path)?;
+        Some(exports::Frame {
+            path: path.to_owned(),
+            kind: placed.frame.kind,
+            size: placed.size,
+            text: self.live.text_of(path)?.to_owned(),
         })
     }
 }

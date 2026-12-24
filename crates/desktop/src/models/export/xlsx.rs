@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use rushdino_documents::workbook::{arguments_of, mark};
+
 use super::package::{Package, RELATIONS, Relation, escaped};
 use crate::models::sheet::formula::{self, Cells, Expr, Fault, Operator};
 use crate::models::sheet::number::{DateLook, Habits, Kind, Look, Number, Order};
@@ -493,20 +495,7 @@ fn called(name: &str, arguments: &[Expr], out: &mut String) -> Option<()> {
         return held(&arguments[0], u8::MAX, out);
     }
     // Those that came after 2007 are kept under a longer name.
-    if matches!(
-        name,
-        "CONCAT"
-            | "DAYS"
-            | "IFNA"
-            | "IFS"
-            | "MAXIFS"
-            | "MINIFS"
-            | "SWITCH"
-            | "TEXTJOIN"
-            | "XLOOKUP"
-    ) {
-        out.push_str("_xlfn.");
-    }
+    out.push_str(mark(name));
     out.push_str(name);
     out.push('(');
     for (ix, argument) in arguments.iter().enumerate() {
@@ -523,32 +512,6 @@ fn called(name: &str, arguments: &[Expr], out: &mut String) -> Option<()> {
     }
     out.push(')');
     Some(())
-}
-
-/// The fewest and the most arguments a function takes. Excel refuses a file with a formula that
-/// has others.
-fn arguments_of(name: &str) -> (usize, usize) {
-    const MANY: usize = 255;
-    match name {
-        "NOW" | "PI" | "TODAY" => (0, 0),
-        "ABS" | "COUNTBLANK" | "DAY" | "INT" | "ISBLANK" | "ISERROR" | "ISNUMBER" | "ISTEXT"
-        | "LEN" | "LN" | "LOG10" | "LOWER" | "MONTH" | "NOT" | "PROPER" | "SQRT" | "TO_DATE"
-        | "TO_PERCENT" | "TRIM" | "UPPER" | "VALUE" | "YEAR" => (1, 1),
-        "CEILING" | "FLOOR" | "LEFT" | "LOG" | "RIGHT" | "ROUND" | "ROUNDDOWN" | "ROUNDUP"
-        | "WEEKDAY" => (1, 2),
-        "COUNTIF" | "DAYS" | "EDATE" | "EOMONTH" | "IFERROR" | "IFNA" | "LARGE" | "MOD"
-        | "POWER" | "SMALL" | "TEXT" => (2, 2),
-        "AVERAGEIF" | "FIND" | "MATCH" | "RANK" | "SEARCH" | "SUMIF" => (2, 3),
-        "IF" => (2, 3),
-        "INDEX" => (2, 4),
-        "DATE" | "DATEDIF" | "MID" => (3, 3),
-        "HLOOKUP" | "SUBSTITUTE" | "VLOOKUP" => (3, 4),
-        "PMT" => (3, 5),
-        "XLOOKUP" => (3, 6),
-        "COUNTIFS" | "IFS" => (2, MANY),
-        "AVERAGEIFS" | "MAXIFS" | "MINIFS" | "SUMIFS" | "SWITCH" | "TEXTJOIN" => (3, MANY),
-        _ => (1, MANY),
-    }
 }
 
 /// Whether an area stands where one value belongs. Excel takes one cell of it there unless the

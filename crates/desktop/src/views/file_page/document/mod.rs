@@ -5,7 +5,6 @@ mod blocks;
 mod changes;
 mod export;
 mod hotkeys;
-mod markdown;
 mod notion;
 mod outline;
 mod page;
@@ -40,6 +39,7 @@ use super::buffer::FileBuffer;
 use super::header::notice_line;
 use super::table::{Held, TableState};
 use super::{FilePage, spawn_api};
+use crate::models::markdown;
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
@@ -2384,17 +2384,4 @@ fn document_skeleton(rush: RushTheme, cx: &gpui::App) -> AnyElement {
             }
         }))
         .into_any_element()
-}
-
-/// Preserve the source file's line-ending convention across formatted edits.
-fn adapt_line_endings(source: &str, original: &str) -> String {
-    let suffix = &original[original.trim_end_matches(['\r', '\n']).len()..];
-    let source = source.trim_end_matches(['\r', '\n']);
-    let mut output = if original.contains("\r\n") && !original.replace("\r\n", "").contains('\n') {
-        source.replace('\n', "\r\n")
-    } else {
-        source.to_owned()
-    };
-    output.push_str(suffix);
-    output
 }

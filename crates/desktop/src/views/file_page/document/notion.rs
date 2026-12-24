@@ -12,7 +12,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::markdown::{FrontmatterProp, FrontmatterValue};
+use crate::models::markdown::{FrontmatterProp, FrontmatterValue};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone,

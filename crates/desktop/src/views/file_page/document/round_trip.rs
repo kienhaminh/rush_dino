@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn rich_edits_keep_the_files_line_endings_and_trailing_blank_lines() {
-        use super::super::adapt_line_endings;
+        use crate::models::markdown::adapt_line_endings;
         let canonical = "Bản mới\nDòng hai\n";
         assert_eq!(adapt_line_endings(canonical, "A\nB"), "Bản mới\nDòng hai");
         assert_eq!(adapt_line_endings(canonical, "A\nB\n"), canonical);

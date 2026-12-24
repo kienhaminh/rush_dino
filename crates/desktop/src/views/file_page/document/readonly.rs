@@ -1,7 +1,8 @@
 //! Read-only delivered Markdown viewer, styled as a Notion-like page.
 use std::path::PathBuf;
 
-use super::{markdown, notion};
+use super::notion;
+use crate::models::markdown;
 use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, ghost_button};
 use crate::views::links;

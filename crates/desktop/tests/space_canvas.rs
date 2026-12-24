@@ -103,7 +103,7 @@ setInterval(() => {
         fn export(&mut self, label: &str) -> Receiver<Exported> {
             let page = self.page.clone();
             self.cx
-                .update_window(self.window, |_, w, app| export(&page, label, w, app))
+                .update_window(self.window, |_, _, app| export(&page, label, app))
                 .unwrap()
                 .unwrap()
         }

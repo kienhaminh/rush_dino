@@ -1,7 +1,8 @@
-//! Keep the metadata bytes outside the block editor's Markdown serialization.
+//! A Markdown document of My Space: its front matter, the title it shows, and the files its links
+//! name. The metadata bytes stay outside the block editor's Markdown serialization.
 use crate::models::spaces::{percent_decode, space_file_link, space_relative_path};
 
-pub(super) fn parts(source: &str) -> (&str, &str) {
+pub fn parts(source: &str) -> (&str, &str) {
     let mut lines = source.split_inclusive('\n');
     if lines.next().map(|s| {
         s.trim_start_matches('\u{feff}')
@@ -19,7 +20,7 @@ pub(super) fn parts(source: &str) -> (&str, &str) {
     ("", source)
 }
 
-pub(super) fn edited(original: &str, edited: &str) -> String {
+pub fn edited(original: &str, edited: &str) -> String {
     let (header, body) = parts(original);
     let mut output = header.to_owned();
     if !header.is_empty() && !header.ends_with('\n') && !edited.trim().is_empty() {
@@ -32,12 +33,25 @@ pub(super) fn edited(original: &str, edited: &str) -> String {
     if body.is_empty() && header.contains("\r\n") {
         output.push_str(&edited.replace('\n', "\r\n"));
     } else {
-        output.push_str(&super::adapt_line_endings(edited, body));
+        output.push_str(&adapt_line_endings(edited, body));
     }
     output
 }
 
-pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
+/// Preserve the source file's line-ending convention across formatted edits.
+pub fn adapt_line_endings(source: &str, original: &str) -> String {
+    let suffix = &original[original.trim_end_matches(['\r', '\n']).len()..];
+    let source = source.trim_end_matches(['\r', '\n']);
+    let mut output = if original.contains("\r\n") && !original.replace("\r\n", "").contains('\n') {
+        source.replace('\n', "\r\n")
+    } else {
+        source.to_owned()
+    };
+    output.push_str(suffix);
+    output
+}
+
+pub fn link(space: &str, document: &str, href: &str) -> Option<String> {
     if href.starts_with("rushdino://")
         || href.starts_with("https://")
         || href.starts_with("http://")
@@ -49,7 +63,7 @@ pub(super) fn link(space: &str, document: &str, href: &str) -> Option<String> {
 
 /// The file of the Space a document names. Relative links are resolved within the Space, with /
 /// relative to the bundle root.
-pub(in super::super) fn linked_file(document: &str, href: &str) -> Option<String> {
+pub fn linked_file(document: &str, href: &str) -> Option<String> {
     let path = percent_decode(href.split(['?', '#']).next()?)?;
     if path.is_empty()
         || path.starts_with("//")
@@ -82,26 +96,26 @@ pub(in super::super) fn linked_file(document: &str, href: &str) -> Option<String
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum FrontmatterValue {
+pub enum FrontmatterValue {
     Text(String),
     Tags(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct FrontmatterProp {
+pub struct FrontmatterProp {
     pub key: String,
     pub value: FrontmatterValue,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct FrontmatterMeta {
+pub struct FrontmatterMeta {
     pub title: Option<String>,
     pub properties: Vec<FrontmatterProp>,
 }
 
 /// Read-only YAML frontmatter extraction for Notion-style page headers.
 /// Never modifies the raw frontmatter bytes preserved by `edited()`.
-pub(super) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
+pub fn frontmatter_meta(source: &str) -> FrontmatterMeta {
     let (header, _) = parts(source);
     if header.is_empty() {
         return FrontmatterMeta::default();
@@ -198,8 +212,15 @@ pub(super) fn frontmatter_meta(source: &str) -> FrontmatterMeta {
     meta
 }
 
+/// The title a document shows above its text, and the text.
+pub fn titled(source: &str) -> (Option<String>, &str) {
+    let (_, text) = parts(source);
+    let title = frontmatter_meta(source).title;
+    (title.filter(|_| !body_starts_with_h1(text)), text)
+}
+
 /// Whether the Markdown body already begins with an H1 heading (`# ...` or `===` setext).
-pub(super) fn body_starts_with_h1(markdown: &str) -> bool {
+pub fn body_starts_with_h1(markdown: &str) -> bool {
     let mut non_empty = markdown
         .lines()
         .map(|l| l.trim_end_matches('\r'))

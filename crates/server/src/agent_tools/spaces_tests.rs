@@ -26,6 +26,8 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         path: None,
         content: None,
         edits: None,
+        cells: None,
+        to: None,
         offset: None,
         limit: None,
         width: None,
@@ -600,7 +602,7 @@ async fn answer(tool: &SpaceTool, space: &str, result: &str, more: Value) {
     let pool = tool.store.pool();
     let handle = |body: Value| crate::spaces::local_jobs::handle_for_test(pool, space, body);
     let job = handle(json!({
-        "action":"claim","token":"device-token","botAccess":true,"supportsCreate":true,"supportsLook":true
+        "action":"claim","token":"device-token","botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsFiles":true
     }))
     .await
     .unwrap()["job"]
@@ -754,9 +756,69 @@ async fn a_pdf_is_seen_by_page_and_documents_are_never_written() {
         kind: Some(NewFileKind::File),
         ..args(SpaceAction::CreateFile, &space)
     };
-    for change in [write, edit, make] {
+    let cells = SpaceArgs {
+        path: Some("Contract.PDF".into()),
+        cells: Some(Vec::new()),
+        ..args(SpaceAction::EditFile, &space)
+    };
+    for (change, why) in [
+        (write, "copy_file"),
+        (edit, "cannot be changed"),
+        (make, "Markdown"),
+        (cells, ".xlsx"),
+    ] {
         let refused = tool.call(&ctx, change).await.unwrap_err().to_string();
-        assert!(refused.contains("cannot be written as text"), "{refused}");
+        assert!(refused.contains(why), "{refused}");
+    }
+}
+
+// Failure cases: a bot links to a file that is no longer there, or cannot name its new place.
+#[tokio::test]
+async fn a_moved_file_is_linked_where_it_is_and_a_deleted_one_not_at_all() {
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
+        .bind(&space)
+        .bind(rushdino_common::digest::sha256_hex("device-token"))
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'p','plan.md','doc',90,'rev')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let ctx = ToolContext {
+        conversation_id: Some("c1".into()),
+        ..Default::default()
+    };
+    let missing = SpaceArgs {
+        path: Some("plan.md".into()),
+        ..args(SpaceAction::MoveFile, &space)
+    };
+    assert!(tool.call(&ctx, missing).await.is_err());
+    for (action, to, link) in [
+        (SpaceAction::MoveFile, Some("week.md"), Some("week.md")),
+        (SpaceAction::DeleteFile, None, None),
+    ] {
+        let asked = SpaceArgs {
+            path: Some("plan.md".into()),
+            to: to.map(Into::into),
+            ..args(action, &space)
+        };
+        let job = tool.call(&ctx, asked).await.unwrap();
+        assert!(job["link"].as_str().unwrap().ends_with("/plan.md"));
+        answer(&tool, &space, to.unwrap_or("plan.md"), json!({})).await;
+        let status = SpaceArgs {
+            operation_id: job["operation_id"].as_str().map(Into::into),
+            ..args(SpaceAction::LocalJobStatus, &space)
+        };
+        let done = tool.call(&ctx, status).await.unwrap();
+        assert_eq!(done["state"], "completed");
+        let shown = done["link"]
+            .as_str()
+            .map(|link| link.rsplit('/').next().unwrap());
+        assert_eq!(shown, link);
     }
 }
 
