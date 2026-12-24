@@ -57,6 +57,9 @@ impl Fit {
     }
 }
 
+/// How much wider the box of a line is than the line, which must not wrap.
+const SPARE: f64 = 0.25;
+
 /// A text on a slide, in the pixels of the slide.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
@@ -420,6 +423,13 @@ impl Words {
             ),
             false => ("<p:cNvSpPr txBox=\"1\"/>", "<p:nvPr/>"),
         };
+        // Without the font of the slide a line gets longer. PowerPoint lets it, others need room.
+        let spare = if self.wraps { 0.0 } else { self.w * SPARE };
+        let x = match self.align.as_str() {
+            "center" => self.x - spare / 2.0,
+            "right" => self.x - spare,
+            _ => self.x,
+        };
         let _ = write!(
             out,
             "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{}\"/>{shape}{place}</p:nvSpPr><p:spPr>\
@@ -428,9 +438,9 @@ impl Words {
              wrap=\"{}\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:spAutoFit/>\
              </a:bodyPr><a:lstStyle/>",
             escaped(&name),
-            (self.x * unit + fit.left).round() as i64,
+            (x * unit + fit.left).round() as i64,
             (self.y * unit + fit.top).round() as i64,
-            units(self.w.clamp(1.0, size.width * 2.0)),
+            units((self.w + spare).clamp(1.0, size.width * 2.0)),
             units(self.h.clamp(1.0, size.height * 2.0)),
             if self.wraps { "square" } else { "none" },
         );
@@ -639,7 +649,7 @@ mod tests {
             &[
                 "<a:blip r:embed=\"rId2\"/>",
                 "<p:ph type=\"title\"/>",
-                "<a:off x=\"1219200\" y=\"609600\"/><a:ext cx=\"6096000\" cy=\"762000\"/>",
+                "<a:off x=\"457200\" y=\"609600\"/><a:ext cx=\"7620000\" cy=\"762000\"/>",
                 "algn=\"ctr\"",
                 "sz=\"3600\" b=\"1\" i=\"0\" spc=\"-100\"",
                 "<a:t>Kế hoạch &amp; việc</a:t>",
@@ -690,7 +700,7 @@ mod tests {
             &xml,
             &[
                 "<a:fillRect l=\"21875\" t=\"0\" r=\"21875\" b=\"0\"/>",
-                "<a:off x=\"2667000\" y=\"1270000\"/><a:ext cx=\"2540000\" cy=\"635000\"/>",
+                "<a:off x=\"2667000\" y=\"1270000\"/><a:ext cx=\"3175000\" cy=\"635000\"/>",
                 "sz=\"4000\"",
             ],
         );
