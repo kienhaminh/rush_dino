@@ -473,6 +473,65 @@ async fn process_operations_are_rejected_in_restricted_contexts_before_launch() 
     }
 }
 
+// Failure cases: a check in the chat of a My Space file runs in the bots' work folder, writes
+// with the bot's grants, shares its folder with the chat of another file, keeps the folders of
+// old chats for good, or stays running after the turn.
+#[tokio::test]
+async fn a_file_chat_runs_checks_in_a_fenced_folder_of_its_own() {
+    let home = tempfile::tempdir().unwrap();
+    let broker = Arc::new(MockBroker::default());
+    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_owned());
+    let chat = |file: &str| ToolExecutionContext {
+        mission_id: Some(file.to_owned()),
+        space_binding: crate::mission_folders::SpaceBinding::desktop(file),
+        background_process_allowed: true,
+        ..Default::default()
+    };
+    let folder = async |file: &str| {
+        tool.execute_with_context(&chat(file), json!({"command": "python3 check.py"}))
+            .await
+            .unwrap();
+        let request = broker.last_request.lock().unwrap().take().unwrap();
+        assert!(request.workspace_fenced);
+        request.workspace
+    };
+    let budget = folder("space-file-budget").await;
+    let checks = budget.parent().unwrap().to_owned();
+    assert!(budget.is_dir());
+    assert_eq!(checks, checks.canonicalize().unwrap());
+    // Where the tool's text tells the bot to look for the files.
+    let space = home.path().join("space");
+    std::fs::create_dir(&space).unwrap();
+    assert_eq!(
+        budget.join("../../../space").canonicalize().unwrap(),
+        space.canonicalize().unwrap()
+    );
+
+    let old = checks.join("old");
+    std::fs::create_dir(&old).unwrap();
+    let two_days = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    std::fs::File::open(&old)
+        .and_then(|dir| dir.set_modified(std::time::SystemTime::now() - two_days))
+        .unwrap();
+    assert_ne!(folder("space-file-plan").await, budget);
+    assert_eq!(folder("space-file-budget").await, budget);
+    assert!(!old.exists());
+
+    for args in [
+        json!({"command": "sleep 1", "process": {"action": "start"}}),
+        json!({"command": "sleep 1", "async_after_ms": 10}),
+        json!({"command": "ls", "widen": {"reason": "to write", "paths": ["/srv"]}}),
+    ] {
+        let refused = tool
+            .execute_with_context(&chat("space-file-budget"), args)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("foreground checks only"), "{refused}");
+    }
+    assert!(broker.last_request.lock().unwrap().is_none());
+}
+
 #[tokio::test]
 async fn supervised_operations_and_async_handoff_share_one_process() {
     let home = tempfile::tempdir().unwrap();
@@ -949,7 +1008,13 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                 actor_is_main: actor == "main",
                 ..Default::default()
             });
-            assert_eq!(defs.len(), usize::from(mission.is_none()));
+            assert_eq!(defs.len(), 1);
+            let checks = include_str!("../../../catalog/prompts/tools/bash-file-chat.md");
+            assert_eq!(defs[0].description == checks, mission.is_some());
+            for name in super::NOT_IN_FILE_CHATS {
+                let offered = defs[0].parameters["properties"].get(name).is_some();
+                assert_eq!(offered, mission.is_none(), "{name}");
+            }
             assert_eq!(
                 system.content.matches("~/.rushdino/space/").count(),
                 usize::from(mission.is_none())

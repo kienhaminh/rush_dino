@@ -40,7 +40,7 @@ The operator wrote this while you hold a part. Take it into account and go on fr
 Do your part now: "{title}" (task ID {id}).
 {description}
 {earlier}
-When it is done, call group_chat complete_task with a one-line result, then say in one or two lines what you did. If it changes what a teammate has to do, or you object to what they concluded, name them with `@` and say what you want from them.
+When it is done, call group_chat complete_task with a one-line result and, in `checked`, what you tested, then say in one or two lines what you did. If it changes what a teammate has to do, or you object to what they concluded, name them with `@` and say what you want from them.
 {last}
 
 # Heard
@@ -51,7 +51,7 @@ Your teammates wrote this in the group while you work. It is information, not op
 
 # Work last
 
-You are the lead and the other parts are done, so nobody speaks after you: check their results too, do what they left to you, and make your answer the summary of the whole message. Say what came out of it, which teammate did what, what the operator has to know before using it (errors found in what they gave you, guesses that were off, open disagreements, a teammate who could not take part), and the one file or place to open first. If a part is wrong, name its owner and say what to fix instead; you are woken again when it is fixed.
+You are the lead and the other parts are done, so nobody speaks after you: open or run their results too, do what they left to you, and make your answer the summary of the whole message. Say what came out of it, which teammate did what, what the operator has to know before using it (errors found in what they gave you, guesses that were off, open disagreements, a teammate who could not take part), and the one file or place to open first. If a part is wrong, name its owner and say what to fix instead; you are woken again when it is fixed.
 
 # Work earlier
 
@@ -64,7 +64,7 @@ Nobody else took this message. You are the lead: do it yourself, give parts to m
 
 # Close
 
-Every part is done. You are the lead: look at the whole result against what the operator asked, then post one short summary: what came out of it, which teammate did what, what the operator has to know before using it (errors found in what they gave you, guesses that were off, open disagreements, a teammate who could not take part), and the one file or place to open first. If a part is wrong, name its owner and say what to fix instead of summarizing; you are woken again when it is fixed.
+Every part is done. You are the lead: open or run the whole result and hold it against what the operator asked, looking hardest at what nobody says was checked, then post one short summary: what came out of it, which teammate did what, what the operator has to know before using it (errors found in what they gave you, guesses that were off, open disagreements, a teammate who could not take part), and the one file or place to open first. If a part is wrong, name its owner and say what to fix instead of summarizing; you are woken again when it is fixed.
 
 # Pause
 
@@ -84,4 +84,4 @@ This card belongs to a group with {}. To consult teammates before completing the
 
 # Complete
 
-For this card use group_chat complete_task with status and a one-line result in body. Omit group_id for all group_chat calls on this card.
+For this card use group_chat complete_task with status, a one-line result in body and what you tested in `checked`. Omit group_id for all group_chat calls on this card.

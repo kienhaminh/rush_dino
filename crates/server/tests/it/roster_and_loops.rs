@@ -945,15 +945,12 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         .await;
     assert!(upward.is_err(), "{upward:?}");
     let bot_task_id = bot_created["id"].as_str().unwrap().to_owned();
+    // The first time it is asked what it checked.
+    let done = json!({"action": "update", "id": bot_task_id, "status": "done"});
+    let asked = team_tasks.execute_with_context(&ctx, done.clone()).await;
+    assert!(asked.unwrap_err().to_string().contains("verify-work"));
     let bot_patched_raw = team_tasks
-        .execute_with_context(
-            &ctx,
-            json!({
-                "action": "update",
-                "id": bot_task_id,
-                "status": "done"
-            }),
-        )
+        .execute_with_context(&ctx, done)
         .await
         .expect("team_tasks update");
     let bot_patched: Value = serde_json::from_str(&bot_patched_raw).expect("patched json");

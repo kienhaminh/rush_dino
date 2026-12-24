@@ -1,5 +1,5 @@
 //! Completion evidence belongs to a card, independent of its transient activity log.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use sqlx::SqlitePool;
 fn json_error(error: serde_json::Error) -> AppError {
     AppError::Agent(error.to_string())
@@ -14,16 +14,70 @@ pub async fn urls(pool: &sqlx::SqlitePool, id: &str) -> Result<Vec<String>> {
     .await?)
 }
 
-pub(crate) async fn summary_and_urls(
-    pool: &SqlitePool,
-    id: &str,
-) -> Result<Option<(Option<String>, String)>> {
+/// What a bot handed in with a card.
+#[derive(sqlx::FromRow)]
+pub(crate) struct HandedIn {
+    pub summary: Option<String>,
+    /// What it says it checked in the result, if it said so.
+    pub checked: Option<String>,
+    pub urls_json: String,
+}
+
+pub(crate) async fn handed_in(pool: &SqlitePool, id: &str) -> Result<Option<HandedIn>> {
     Ok(
-        sqlx::query_as("SELECT summary, urls_json FROM task_evidence WHERE task_id = ?")
+        sqlx::query_as("SELECT summary, checked, urls_json FROM task_evidence WHERE task_id = ?")
             .bind(id)
             .fetch_optional(pool)
             .await?,
     )
+}
+
+/// Sends a card back to the bot that closes it without a word on what it checked. Only once:
+/// the next time it closes, and whoever reviews it sees that nothing was said.
+pub(crate) async fn ask_for_check(pool: &SqlitePool, id: &str) -> Result<()> {
+    let asked = sqlx::query(
+        "UPDATE bot_tasks SET check_asked_at=? WHERE id=? AND check_asked_at IS NULL \
+           AND status<>'completed'",
+    )
+    .bind(chrono::Utc::now().to_rfc3339())
+    .bind(id)
+    .execute(pool)
+    .await?;
+    if asked.rows_affected() == 0 {
+        return Ok(());
+    }
+    Err(AppError::Refused {
+        kind: RefusalKind::Invalid,
+        code: "not_checked",
+        message:
+            "Not closed yet: `checked` is missing. Test the result itself if you have not, in \
+                  the way that fits the work (the skill verify-work has ways), and fix what fails. \
+                  Then complete it again with what you checked, what came out and what you could \
+                  not check."
+                .into(),
+    })
+}
+
+/// Keeps what the bot says it checked, in place of what it said of an earlier result.
+pub(crate) async fn record_checked_in(
+    tx: &mut sqlx::SqliteConnection,
+    id: &str,
+    checked: Option<&str>,
+) -> Result<()> {
+    let known = sqlx::query("UPDATE task_evidence SET checked=? WHERE task_id=?")
+        .bind(checked)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if known.rows_affected() == 0 && checked.is_some() {
+        sqlx::query("INSERT INTO task_evidence(task_id,checked,recorded_at) VALUES(?,?,?)")
+            .bind(id)
+            .bind(checked)
+            .bind(chrono::Utc::now().to_rfc3339())
+            .execute(tx)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Evidence is a web link, or a file in a Space.

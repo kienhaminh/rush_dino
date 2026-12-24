@@ -69,6 +69,13 @@ parameters:
       type:
         - string
         - 'null'
+    checked:
+      description: >-
+        What you tested in the result itself, what came out, and what you could not check
+        (`complete_task` with status completed).
+      type:
+        - string
+        - 'null'
     description:
       description: Task details.
       type:

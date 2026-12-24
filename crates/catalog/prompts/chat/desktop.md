@@ -12,7 +12,7 @@ Only if a genuine hidden risk or high-value follow-up stands out after substanti
 
 # Skill search
 
-For substantial work, check project guidance, any assigned skills and search installed skills for the expertise needed. Load strong matches only if their instructions are not already present.
+For substantial work, check project guidance, any assigned skills and search installed skills for the expertise needed. Load strong matches only if their instructions are not already present. `verify-work` has ways to test each kind of result.
 
 # Delivery
 

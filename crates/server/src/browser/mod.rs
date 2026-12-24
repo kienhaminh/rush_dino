@@ -7,7 +7,9 @@
 //! shows what the operator sees signed in. Nobody is asked (the operator wants no approval
 //! prompts, 2026-12-21): it goes ahead unless the reviewer finds it beyond the request, and a
 //! yes for a site holds while the bot's tab stays open. Background sessions and turns from an
-//! outside chat never use the browser. A tab unused
+//! outside chat never use the browser. A page opened at a screen size the bot chose, to check
+//! its own work, runs in a headless browser instead, without the operator's sign-ins or windows,
+//! and tells what is wrong with it ([`BrowserService::problems`]). A tab unused
 //! for [`BrowserConfig::idle_minutes`] closes, and so does every tab when the server stops.
 
 pub(crate) mod install;
@@ -40,7 +42,7 @@ const REVIEWER: &str = include_str!("../../../catalog/prompts/jobs/authorization
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(15);
-/// The agent-browser session that owns the shared headless browser in `headless` mode.
+/// The agent-browser session that owns the headless browser bots share.
 const HEADLESS_HOST: &str = "rd-host";
 
 /// The agent-browser commands RushDino sends, by the action names its policy checks. Anything
@@ -69,15 +71,26 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "back",
     "forward",
     "reload",
+    "viewport",
+    "errors",
+    "console",
     "close",
 ];
+
+/// Problems of a page one look reports at most, and how much of each.
+const MAX_PROBLEMS: usize = 10;
+const MAX_PROBLEM_CHARS: usize = 300;
 
 /// One browser step a bot asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserAction {
     Open {
         url: String,
+        /// The screen to show the page on, in a private tab. `None` is the usual browser.
+        screen: Option<Screen>,
     },
+    /// Changes the screen of a private tab.
+    Resize(Screen),
     Snapshot {
         interactive_only: bool,
     },
@@ -125,6 +138,30 @@ pub enum BrowserAction {
         name: Option<String>,
     },
     Close,
+}
+
+/// The size of a private tab's window in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    width: u32,
+    height: u32,
+}
+
+impl Screen {
+    /// A desktop screen, unless a side is given. A narrow one is as high as a phone.
+    pub fn new(width: Option<u32>, height: Option<u32>) -> Result<Self> {
+        let width = width.unwrap_or(1440);
+        let height = height.unwrap_or(if width < 600 { 812 } else { 900 });
+        if [width, height]
+            .iter()
+            .any(|side| !(240..=2560).contains(side))
+        {
+            return Err(AppError::Validation(
+                "width and height take 240 to 2560 pixels".into(),
+            ));
+        }
+        Ok(Self { width, height })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,13 +218,27 @@ pub struct BrowserService {
 
 struct BotSession {
     name: String,
+    private_name: String,
     last_used: Mutex<Instant>,
     tab: tokio::sync::Mutex<TabState>,
+}
+
+/// Which browser holds a bot's tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Place {
+    /// The configured one, by default the operator's Chrome.
+    #[default]
+    Usual,
+    /// The headless one, for a bot's look at its own work.
+    Private,
 }
 
 #[derive(Default)]
 struct TabState {
     open: bool,
+    place: Place,
+    /// The screen of a private tab.
+    screen: Option<Screen>,
     /// Sites this bot may open and read; forgotten when the tab closes.
     visit_sites: HashSet<String>,
     /// Sites this bot may also click, type and pick on; forgotten when the tab closes.
@@ -199,6 +250,7 @@ struct TabState {
 impl TabState {
     fn forget(&mut self) {
         self.open = false;
+        self.screen = None;
         self.visit_sites.clear();
         self.act_sites.clear();
         self.refs.clear();
@@ -296,15 +348,30 @@ impl BrowserService {
             }
             return Ok(json!({ "closed": true }));
         }
-        if let BrowserAction::Open { url } = &action {
+        if let BrowserAction::Open { url, screen } = &action {
             let url = web_url(url)?;
             let site = site_of(&url);
-            let checked = !tab.may_visit(&site);
+            let place = match screen {
+                Some(_) => Place::Private,
+                None => Place::Usual,
+            };
+            let moves = tab.place != place;
+            let checked = moves || !tab.may_visit(&site);
             if checked {
                 self.review(ctx, Ask::Visit, &site, &url, "open this page")
                     .await?;
             }
-            let opened = self.open(session, tab, &url).await?;
+            if moves {
+                // A bot has one tab.
+                if tab.open {
+                    self.close_tab(session, tab).await;
+                }
+                tab.place = place;
+            }
+            let opened = match screen {
+                Some(screen) => self.open_private(session, tab, &url, *screen).await?,
+                None => self.open(session, tab, &url).await?,
+            };
             // After the open, which forgets a closed tab's sites and binds a new tab.
             if checked {
                 tab.allow(Ask::Visit, site);
@@ -315,6 +382,12 @@ impl BrowserService {
             return Err(AppError::Validation(
                 "no page is open in your tab; call browser with action `open` and a url first"
                     .into(),
+            ));
+        }
+        let private = tab.place == Place::Private;
+        if matches!(action, BrowserAction::Resize(_)) && !private {
+            return Err(AppError::Validation(
+                "only a private tab changes its screen; open the page with a width".into(),
             ));
         }
         if action.acts_on_page() {
@@ -328,10 +401,120 @@ impl BrowserService {
             }
             _ => None,
         };
-        let args = command_args(&action, shot.as_ref().map(|(path, _)| path.as_path()));
-        let reply = self.exec(&session.name, &args, COMMAND_TIMEOUT).await?;
+        if private && action == BrowserAction::Reload {
+            self.clear_problems(session, tab).await;
+        }
+        let picture = shot.as_ref().map(|(path, _)| path.clone());
+        let args = command_args(&action, picture.as_deref());
+        let reply = self
+            .exec(session.name(tab.place), &args, COMMAND_TIMEOUT)
+            .await?;
         let reply = self.check_tab(tab, reply)?;
-        Ok(shape(&action, tab, reply.data, shot))
+        if let BrowserAction::Resize(screen) = action {
+            tab.screen = Some(screen);
+        }
+        let mut result = shape(&action, tab, reply.data, shot);
+        if private && action.reads_page() {
+            let problems = self.problems(session, tab, &action, picture).await;
+            if !problems.is_empty() {
+                result["problems"] = json!(problems);
+            }
+        }
+        Ok(result)
+    }
+
+    /// Opens `url` in a private tab that has its screen before the page loads.
+    async fn open_private(
+        &self,
+        session: &BotSession,
+        tab: &mut TabState,
+        url: &str,
+        screen: Screen,
+    ) -> Result<Value> {
+        if !tab.open {
+            self.open(session, tab, "about:blank").await?;
+        }
+        let resize = command_args(&BrowserAction::Resize(screen), None);
+        let reply = self
+            .exec(session.name(tab.place), &resize, COMMAND_TIMEOUT)
+            .await?;
+        self.check_tab(tab, reply)?;
+        tab.screen = Some(screen);
+        self.clear_problems(session, tab).await;
+        self.open(session, tab, url).await
+    }
+
+    /// Forgets what earlier pages of this tab reported.
+    async fn clear_problems(&self, session: &BotSession, tab: &TabState) {
+        for log in ["errors", "console"] {
+            let _ = self
+                .exec(
+                    session.name(tab.place),
+                    &args([log, "--clear"]),
+                    COMMAND_TIMEOUT,
+                )
+                .await;
+        }
+    }
+
+    /// What a look at a private page finds wrong: its script errors, what it logged as errors,
+    /// and a page wider than its screen. A failed look for problems is no problem of the page.
+    async fn problems(
+        &self,
+        session: &BotSession,
+        tab: &TabState,
+        action: &BrowserAction,
+        picture: Option<PathBuf>,
+    ) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        if let (Some(picture), Some(screen)) = (picture, tab.screen) {
+            let full = matches!(action, BrowserAction::Screenshot { full_page, .. } if *full_page);
+            let width = if full {
+                picture_width(&picture)
+            } else {
+                self.page_width(session, tab).await
+            };
+            if let Some(width) = width.filter(|width| *width > screen.width) {
+                found.push(format!(
+                    "the page is {width} px wide on a screen of {} px, so it scrolls sideways",
+                    screen.width
+                ));
+            }
+        }
+        for log in ["errors", "console"] {
+            let Ok(reply) = self
+                .exec(session.name(tab.place), &args([log]), COMMAND_TIMEOUT)
+                .await
+            else {
+                continue;
+            };
+            for problem in logged_problems(&reply.data) {
+                if !found.contains(&problem) {
+                    found.push(problem);
+                }
+            }
+        }
+        found.truncate(MAX_PROBLEMS);
+        found
+    }
+
+    /// How wide the whole page is, from a picture of it that is not kept.
+    async fn page_width(&self, session: &BotSession, tab: &TabState) -> Option<u32> {
+        let path = self
+            .state_dir()
+            .ok()?
+            .join(format!("{}.png", uuid::Uuid::new_v4()));
+        let whole = BrowserAction::Screenshot {
+            full_page: true,
+            name: None,
+        };
+        let command = command_args(&whole, Some(&path));
+        let taken = self
+            .exec(session.name(tab.place), &command, COMMAND_TIMEOUT)
+            .await;
+        let width = taken.ok().and_then(|_| picture_width(&path));
+        let _ = std::fs::remove_file(&path);
+        width
     }
 
     async fn open(&self, session: &BotSession, tab: &mut TabState, url: &str) -> Result<Value> {
@@ -340,16 +523,17 @@ impl BrowserService {
         let (mut command, timeout) = if tab.open {
             (Vec::new(), COMMAND_TIMEOUT)
         } else {
-            (self.connect_args().await?, ATTACH_TIMEOUT)
+            (self.connect_args(tab.place).await?, ATTACH_TIMEOUT)
         };
         command.extend(args(["open", url]));
-        let mut reply = self.exec(&session.name, &command, timeout).await?;
+        let name = session.name(tab.place);
+        let mut reply = self.exec(name, &command, timeout).await?;
         if reply.code.as_deref() == Some("tab_gone") {
             // Its tab was closed (by the operator, or when the session last closed): bind a new
             // one on the attached session.
             tab.forget();
             reply = self
-                .exec(&session.name, &args(["tab", "new", url]), COMMAND_TIMEOUT)
+                .exec(name, &args(["tab", "new", url]), COMMAND_TIMEOUT)
                 .await?;
         }
         if !reply.success {
@@ -369,7 +553,11 @@ impl BrowserService {
     /// The page the bot's tab shows now.
     async fn current_url(&self, session: &BotSession, tab: &mut TabState) -> Result<String> {
         let reply = self
-            .exec(&session.name, &args(["get", "url"]), COMMAND_TIMEOUT)
+            .exec(
+                session.name(tab.place),
+                &args(["get", "url"]),
+                COMMAND_TIMEOUT,
+            )
             .await?;
         let reply = self.check_tab(tab, reply)?;
         Ok(reply.data["url"].as_str().unwrap_or_default().to_owned())
@@ -530,7 +718,7 @@ impl BrowserService {
             return;
         };
         for name in session_names(&reply.data) {
-            if name.starts_with("bot-") {
+            if name.starts_with("bot-") || name.starts_with("own-") {
                 let _ = self
                     .exec(&name, &args(["tab", "close"]), CLEANUP_TIMEOUT)
                     .await;
@@ -541,12 +729,11 @@ impl BrowserService {
 
     async fn close_tab(&self, session: &BotSession, tab: &mut TabState) {
         // Closing the session alone would leave the tab open in the operator's Chrome.
+        let name = session.name(tab.place);
         let _ = self
-            .exec(&session.name, &args(["tab", "close"]), CLEANUP_TIMEOUT)
+            .exec(name, &args(["tab", "close"]), CLEANUP_TIMEOUT)
             .await;
-        let _ = self
-            .exec(&session.name, &args(["close"]), CLEANUP_TIMEOUT)
-            .await;
+        let _ = self.exec(name, &args(["close"]), CLEANUP_TIMEOUT).await;
         tab.forget();
     }
 
@@ -556,7 +743,8 @@ impl BrowserService {
             .entry(bot.to_owned())
             .or_insert_with(|| {
                 Arc::new(BotSession {
-                    name: session_name(bot),
+                    name: session_name("bot", bot),
+                    private_name: session_name("own", bot),
                     last_used: Mutex::new(Instant::now()),
                     tab: tokio::sync::Mutex::new(TabState::default()),
                 })
@@ -570,9 +758,13 @@ impl BrowserService {
     }
 
     /// How a bot session reaches the browser: the operator's Chrome, or the shared headless one.
-    async fn connect_args(&self) -> Result<Vec<OsString>> {
+    async fn connect_args(&self, place: Place) -> Result<Vec<OsString>> {
         let config = self.config.load_full();
-        let target = match config.mode {
+        let mode = match place {
+            Place::Usual => config.mode,
+            Place::Private => BrowserMode::Headless,
+        };
+        let target = match mode {
             BrowserMode::Chrome => match config.cdp.as_deref().map(str::trim) {
                 Some(cdp) if !cdp.is_empty() => vec!["--cdp".into(), cdp.into()],
                 _ => vec!["--auto-connect".into()],
@@ -604,7 +796,11 @@ impl BrowserService {
             )
             .await?;
         if !launched.success {
-            return Err(failure(launched));
+            return Err(AppError::Agent(format!(
+                "the server could not start a browser without a window; it needs Google Chrome or \
+                 Chromium installed: {}",
+                launched.error
+            )));
         }
         let reply = self
             .exec(HEADLESS_HOST, &args(["get", "cdp-url"]), COMMAND_TIMEOUT)
@@ -616,10 +812,12 @@ impl BrowserService {
     }
 
     async fn keep_or_close_host(&self) {
-        let any_open = self
-            .all_sessions()
-            .iter()
-            .any(|session| session.tab.try_lock().map_or(true, |tab| tab.open));
+        let headless = self.config.load().mode == BrowserMode::Headless;
+        let any_open = self.all_sessions().iter().any(|session| {
+            session.tab.try_lock().map_or(true, |tab| {
+                tab.open && (headless || tab.place == Place::Private)
+            })
+        });
         if any_open {
             // A command resets the headless daemon's idle timer while bots still use it.
             if self.headless_host.lock().await.is_some() {
@@ -750,6 +948,14 @@ impl BrowserService {
 }
 
 impl BotSession {
+    /// The agent-browser session of this bot's tab in `place`.
+    fn name(&self, place: Place) -> &str {
+        match place {
+            Place::Usual => &self.name,
+            Place::Private => &self.private_name,
+        }
+    }
+
     fn touch(&self) {
         *self.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
@@ -775,6 +981,12 @@ fn command_args(action: &BrowserAction, screenshot: Option<&Path>) -> Vec<OsStri
     let mut out: Vec<OsString> = Vec::new();
     let mut push = |part: &str| out.push(part.into());
     match action {
+        BrowserAction::Resize(screen) => {
+            push("set");
+            push("viewport");
+            push(&screen.width.to_string());
+            push(&screen.height.to_string());
+        }
         BrowserAction::Snapshot { interactive_only } => {
             push("snapshot");
             if *interactive_only {
@@ -875,13 +1087,24 @@ fn element(target: &str) -> String {
     }
 }
 
-/// The page a bot may open: http(s) only, `https://` added to a bare host.
+/// The page a bot may open: http(s) only. A bare host gets `https://`, and one on the machine
+/// itself `http://`, which is what a server under development speaks.
 fn web_url(url: &str) -> Result<String> {
     let url = url.trim();
     let candidate = if url.contains("://") {
         url.to_owned()
     } else {
-        format!("https://{url}")
+        let local = url::Url::parse(&format!("http://{url}"))
+            .ok()
+            .filter(|u| match u.host() {
+                Some(url::Host::Domain(host)) => {
+                    host == "localhost" || host.ends_with(".localhost")
+                }
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            });
+        format!("{}://{url}", if local.is_some() { "http" } else { "https" })
     };
     let parsed = url::Url::parse(&candidate)
         .map_err(|_| AppError::Validation(format!("not a web address: {url}")))?;
@@ -904,9 +1127,9 @@ fn site_of(url: &str) -> String {
 
 /// A short name whatever the bot's ID: agent-browser puts it into the path of a socket under the
 /// home folder, and macOS takes 103 bytes for the whole path. A bot's UUID alone is too long.
-fn session_name(bot: &str) -> String {
+fn session_name(kind: &str, bot: &str) -> String {
     let digest = Sha256::digest(bot.as_bytes());
-    format!("bot-{}", hex::encode(&digest[..6]))
+    format!("{kind}-{}", hex::encode(&digest[..6]))
 }
 
 fn file_stem(name: &str) -> String {
@@ -1032,6 +1255,10 @@ fn shape(
             "url": data["origin"],
             "text": data["text"],
         }),
+        BrowserAction::Resize(screen) => json!({
+            "width": screen.width,
+            "height": screen.height,
+        }),
         BrowserAction::Screenshot { .. } => {
             let (path, relative) = shot.unwrap_or_default();
             json!({
@@ -1045,6 +1272,22 @@ fn shape(
             Value::Object(object)
         }
     }
+}
+
+fn picture_width(path: &Path) -> Option<u32> {
+    image::image_dimensions(path).ok().map(|(width, _)| width)
+}
+
+/// The errors in an answer of agent-browser's `errors` or `console`, each cut to a line or two.
+fn logged_problems(data: &Value) -> Vec<String> {
+    let thrown = data["errors"].as_array().into_iter().flatten();
+    let logged = data["messages"].as_array().into_iter().flatten();
+    thrown
+        .chain(logged.filter(|message| message["type"] == "error"))
+        .filter_map(|entry| entry["text"].as_str())
+        .map(|text| text.trim().chars().take(MAX_PROBLEM_CHARS).collect())
+        .filter(|text: &String| !text.is_empty())
+        .collect()
 }
 
 fn refs_of(data: &Value) -> HashMap<String, String> {

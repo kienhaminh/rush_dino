@@ -64,6 +64,9 @@ pub struct GroupChatArgs {
     status: Option<String>,
     /// Message to send, or a one-line result for complete_task.
     body: Option<String>,
+    /// What you tested in the result itself, what came out, and what you could not check
+    /// (`complete_task` with status completed).
+    checked: Option<String>,
     /// HTTP(S) or Space file links supporting the result (`complete_task`). Name other files
     /// and commits in `body`.
     evidence: Option<Vec<String>>,
@@ -289,6 +292,7 @@ impl TypedTool for GroupChatTool {
                         Some(task_id),
                         Some(&status),
                         Some(note),
+                        args.checked,
                         args.evidence.unwrap_or_default(),
                     )
                     .await?;

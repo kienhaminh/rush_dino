@@ -63,9 +63,10 @@ pub enum ProviderService {
 }
 
 impl ProviderService {
-    /// Whether this transport can send transient images in tool results.
+    /// Whether the model sees a picture in a tool result. Antigravity saves it to a file and
+    /// gives its model the path, which RushDino keeps it from opening.
     pub fn supports_tool_images(&self) -> bool {
-        true
+        !matches!(self, Self::CliHeadless(p) if p.backend == types::CliBackendKind::Antigravity)
     }
 
     /// Whether this transport accepts native PDF documents on `Role::User` messages.

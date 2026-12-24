@@ -100,6 +100,8 @@ case "$1 $2" in
       screenshot) for last; do :; done
         if [ -f "$state/screen.png" ]; then cp "$state/screen.png" "$last"; else : > "$last"; fi
         printf '{"success":true,"data":{"path":"%s"},"error":null}\n' "$last" ;;
+      errors) if [ "$2" = "--clear" ]; then rm -f "$state/errors"; fi
+        printf '{"success":true,"data":{"errors":[%s]},"error":null}\n' "$(cat "$state/errors" 2>/dev/null)" ;;
       *) printf '{"success":true,"data":{"done":"%s"},"error":null}\n' "$1" ;;
     esac ;;
 esac
@@ -181,6 +183,14 @@ fn reviewed_chat(bot: &str, provider: &Arc<Provider>) -> ToolContext {
 fn open(url: &str) -> BrowserAction {
     BrowserAction::Open {
         url: url.to_owned(),
+        screen: None,
+    }
+}
+
+fn open_at(url: &str, width: u32) -> BrowserAction {
+    BrowserAction::Open {
+        url: url.to_owned(),
+        screen: Some(Screen::new(Some(width), None).unwrap()),
     }
 }
 
@@ -208,7 +218,7 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
 
     let log = rig.log();
     assert_eq!(log.len(), 3, "{log:?}");
-    let main = format!("--session {} ", session_name("main"));
+    let main = format!("--session {} ", session_name("bot", "main"));
     assert!(
         log[0].contains(&format!("{main}--json --config")),
         "{}",
@@ -222,7 +232,7 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
         "{}",
         log[0]
     );
-    let pixel = format!("--session {} ", session_name("pixel"));
+    let pixel = format!("--session {} ", session_name("bot", "pixel"));
     assert!(log[1].contains(&pixel), "{}", log[1]);
     assert!(
         log[1].ends_with("--pin-tab open https://example.org/a"),
@@ -714,8 +724,8 @@ async fn closing_by_hand_and_at_shutdown_closes_the_tab() {
         .filter(|line| line.ends_with("tab close"))
         .collect();
     assert_eq!(closes.len(), 2, "{closes:?}");
-    assert!(closes[0].contains(&session_name("main")));
-    assert!(closes[1].contains(&session_name("pixel")));
+    assert!(closes[0].contains(&session_name("bot", "main")));
+    assert!(closes[1].contains(&session_name("bot", "pixel")));
 }
 
 #[tokio::test]
@@ -735,7 +745,7 @@ async fn headless_mode_shares_one_browser_between_bots() {
     assert!(log[2].ends_with(
         "--cdp ws://127.0.0.1:1/devtools/browser/fake --pin-tab open https://example.com/"
     ));
-    let pixel = format!("--session {} ", session_name("pixel"));
+    let pixel = format!("--session {} ", session_name("bot", "pixel"));
     assert!(log.iter().any(|line| line.contains(&pixel)
         && line.contains("--cdp ws://127.0.0.1:1/devtools/browser/fake")));
     assert_eq!(
@@ -756,7 +766,7 @@ async fn headless_mode_shares_one_browser_between_bots() {
 #[tokio::test]
 async fn leftover_tabs_from_an_earlier_run_are_closed() {
     let rig = rig(|_| {});
-    let main = session_name("main");
+    let main = session_name("bot", "main");
     std::fs::write(rig.state.join("sessions"), format!(r#""{main}","rd-host""#)).unwrap();
     rig.service.close_leftovers().await;
     let log = rig.log();
@@ -794,6 +804,7 @@ async fn agent_browser_runs_with_a_deny_by_default_policy() {
         "fill",
         "close",
         "tab_close",
+        "viewport",
     ] {
         assert!(allowed.iter().any(|a| *a == action), "{action}");
     }
@@ -821,8 +832,8 @@ async fn agent_browser_runs_with_a_deny_by_default_policy() {
 #[test]
 fn session_names_fit_a_socket_path_and_tell_bots_apart() {
     let uuid = "c87016d6-0e23-4569-aa17-b94aa8713a91";
-    let name = session_name(uuid);
-    assert_eq!(name, session_name(uuid));
+    let name = session_name("bot", uuid);
+    assert_eq!(name, session_name("bot", uuid));
     assert!(name.starts_with("bot-"));
     // Where agent-browser 0.45 listens, for a home folder of 32 bytes.
     let socket = format!(
@@ -830,8 +841,8 @@ fn session_names_fit_a_socket_path_and_tell_bots_apart() {
         "a".repeat(25)
     );
     assert!(socket.len() <= 103, "{} bytes", socket.len());
-    assert_ne!(name, session_name("main"));
-    assert_ne!(session_name("a b"), session_name("a_b"));
+    assert_ne!(name, session_name("bot", "main"));
+    assert_ne!(session_name("bot", "a b"), session_name("bot", "a_b"));
 }
 
 #[test]
@@ -847,6 +858,139 @@ fn a_yes_covers_the_host_without_www() {
     assert_eq!(site_of("https://www.example.com/a?b"), "example.com");
     assert_eq!(site_of("http://localhost:8765/x"), "localhost");
     assert_eq!(web_url("example.com/a").unwrap(), "https://example.com/a");
+    for local in ["localhost:5173/a", "127.0.0.1:8080/", "[::1]:8080/"] {
+        assert_eq!(web_url(local).unwrap(), format!("http://{local}"));
+    }
+    assert_eq!(
+        web_url("localhost.example.com").unwrap(),
+        "https://localhost.example.com/"
+    );
+}
+
+// Failure cases: checking its own page takes a tab in the operator's Chrome, the page loads
+// before it has its screen, or what is wrong with it stays unsaid.
+#[tokio::test]
+async fn a_page_opened_at_a_width_runs_in_a_private_tab_that_tells_its_problems() {
+    let rig = rig(|_| {});
+    let ctx = operator_chat("main");
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
+    std::fs::write(rig.state.join("errors"), r#"{"text":"an older page's"}"#).unwrap();
+    rig.service
+        .run(&ctx, open_at("localhost:5173", 375))
+        .await
+        .unwrap();
+    let own = format!("--session {} ", session_name("own", "main"));
+    let log = rig.log();
+    let own_log: Vec<_> = log.iter().filter(|line| line.contains(&own)).collect();
+    for (line, end) in own_log.iter().zip([
+        "--cdp ws://127.0.0.1:1/devtools/browser/fake --pin-tab open about:blank",
+        "set viewport 375 812",
+        "errors --clear",
+        "console --clear",
+        "open http://localhost:5173/",
+    ]) {
+        assert!(line.ends_with(end), "{own_log:?}");
+    }
+    let usual = format!("--session {} ", session_name("bot", "main"));
+    assert!(
+        log.iter()
+            .any(|line| line.contains(&usual) && line.ends_with("tab close")),
+        "a bot has one tab: {log:?}"
+    );
+
+    let look = || BrowserAction::Screenshot {
+        full_page: false,
+        name: None,
+    };
+    image::RgbImage::new(375, 812)
+        .save(rig.state.join("screen.png"))
+        .unwrap();
+    let fine = rig.service.run(&ctx, look()).await.unwrap();
+    assert!(fine.get("problems").is_none(), "{fine}");
+
+    image::RgbImage::new(600, 812)
+        .save(rig.state.join("screen.png"))
+        .unwrap();
+    let thrown = r#"{"text":"ReferenceError: total is not defined"}"#;
+    std::fs::write(rig.state.join("errors"), format!("{thrown},{thrown}")).unwrap();
+    let broken = rig.service.run(&ctx, look()).await.unwrap();
+    assert_eq!(
+        broken["problems"],
+        json!([
+            "the page is 600 px wide on a screen of 375 px, so it scrolls sideways",
+            "ReferenceError: total is not defined",
+        ])
+    );
+    let kept = std::fs::read_dir(rig.data_dir.join("browser")).unwrap();
+    assert!(
+        !kept
+            .flatten()
+            .any(|file| file.path().extension().is_some_and(|ext| ext == "png")),
+        "the picture that measures the page is not kept"
+    );
+
+    let desktop = Screen::new(Some(1440), None).unwrap();
+    let resized = rig
+        .service
+        .run(&ctx, BrowserAction::Resize(desktop))
+        .await
+        .unwrap();
+    assert_eq!(resized, json!({"width": 1440, "height": 900}));
+    let wide = rig.service.run(&ctx, look()).await.unwrap();
+    assert_eq!(wide["problems"].as_array().unwrap().len(), 1, "{wide}");
+}
+
+#[tokio::test]
+async fn the_usual_tab_keeps_its_size_and_says_nothing_of_a_sites_errors() {
+    let rig = rig(|_| {});
+    let ctx = operator_chat("main");
+    rig.service
+        .run(&ctx, open("https://example.com"))
+        .await
+        .unwrap();
+    let phone = Screen::new(Some(375), None).unwrap();
+    let err = rig
+        .service
+        .run(&ctx, BrowserAction::Resize(phone))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("private tab"), "{err}");
+    std::fs::write(rig.state.join("errors"), r#"{"text":"an ad failed"}"#).unwrap();
+    let page = BrowserAction::Snapshot {
+        interactive_only: true,
+    };
+    let page = rig.service.run(&ctx, page).await.unwrap();
+    assert!(page.get("problems").is_none(), "{page}");
+    assert!(!rig.log().iter().any(|line| line.contains("viewport")));
+}
+
+// Failure case: what the bot may see in the operator's Chrome opens unreviewed in the other tab.
+#[tokio::test]
+async fn moving_to_the_other_tab_reviews_the_site_again() {
+    let rig = rig(|_| {});
+    let (reviewer, provider) = Reviewer::start("ALLOW").await;
+    let ctx = reviewed_chat("main", &provider);
+    for (action, reviews) in [
+        (open_at("localhost:5173", 375), 1),
+        (open_at("localhost:5173/trip", 375), 1),
+        (open("localhost:5173"), 2),
+    ] {
+        rig.service.run(&ctx, action).await.unwrap();
+        assert_eq!(reviewer.reviews(), reviews);
+    }
+}
+
+#[test]
+fn a_screen_has_two_sensible_sides() {
+    let size = |width, height| Screen::new(width, height).map(|s| (s.width, s.height));
+    assert_eq!(size(None, None).unwrap(), (1440, 900));
+    assert_eq!(size(Some(375), None).unwrap(), (375, 812));
+    assert_eq!(size(Some(768), Some(1024)).unwrap(), (768, 1024));
+    assert!(size(Some(100), None).is_err());
+    assert!(size(None, Some(9000)).is_err());
 }
 
 const ORDER_PAGE: &str = "<html><head><title>Order</title></head><body><h1>Order</h1>\
@@ -856,6 +1000,10 @@ const ORDER_PAGE: &str = "<html><head><title>Order</title></head><body><h1>Order
 
 /// Serves [`ORDER_PAGE`] on a loopback port.
 async fn serve_order_page() -> String {
+    serve_page(ORDER_PAGE).await
+}
+
+async fn serve_page(page: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -865,8 +1013,8 @@ async fn serve_order_page() -> String {
                 let mut buf = [0u8; 2048];
                 let _ = socket.read(&mut buf).await;
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{ORDER_PAGE}",
-                    ORDER_PAGE.len()
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
+                    page.len()
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
             });
@@ -982,11 +1130,63 @@ async fn real_agent_browser_drives_a_page_in_its_own_tab() {
     service.shutdown().await;
     assert_eq!(tabs().await, before, "shutdown closes every bot tab");
 
-    // agent-browser keeps a small run dir per namespace; this test's namespace is throwaway.
+    remove_namespace(&service);
+}
+
+/// agent-browser keeps a small run dir per namespace; a test's namespace is throwaway.
+fn remove_namespace(service: &BrowserService) {
     if let Some(home) = dirs::home_dir() {
         let namespace = home
             .join(".agent-browser/namespaces")
             .join(&service.namespace);
         let _ = std::fs::remove_dir_all(namespace);
     }
+}
+
+/// Drives a real agent-browser with a browser of its own, which must find a Chrome to launch:
+/// `RUSHDINO_TEST_AGENT_BROWSER=<agent-browser> cargo test -p rushdino-server --lib
+/// real_private_tab -- --ignored`
+#[tokio::test]
+#[ignore = "needs agent-browser and a Chrome it can launch"]
+async fn real_private_tab_shows_a_running_app_at_the_size_of_a_phone() {
+    const WIDE_PAGE: &str = "<!doctype html><meta name=viewport content='width=device-width'>\
+        <title>Prices</title><h1>Prices</h1><div style='width:600px;background:#ddd'>row</div>\
+        <script>console.error('no prices for March');total.textContent=1</script>";
+    let binary = std::env::var_os("RUSHDINO_TEST_AGENT_BROWSER").map(PathBuf::from);
+    let dir = tempfile::tempdir().unwrap();
+    let service = BrowserService::new(
+        dir.path().to_path_buf(),
+        BrowserConfig {
+            binary,
+            ..BrowserConfig::default()
+        },
+    );
+    let ctx = operator_chat("main");
+    let url = serve_page(WIDE_PAGE).await;
+    let phone = |width| BrowserAction::Open {
+        url: url.clone(),
+        screen: Some(Screen::new(Some(width), None).unwrap()),
+    };
+    let look = || BrowserAction::Screenshot {
+        full_page: false,
+        name: None,
+    };
+    service.run(&ctx, phone(375)).await.unwrap();
+    let seen = service.run(&ctx, look()).await.unwrap();
+    let picture = std::fs::read(seen["path"].as_str().unwrap()).unwrap();
+    let side = |at: usize| u32::from_be_bytes(picture[at..at + 4].try_into().unwrap());
+    assert_eq!((side(16), side(20)), (375, 812));
+    let problems = seen["problems"].to_string();
+    for problem in ["375 px", "no prices for March", "total is not defined"] {
+        assert!(problems.contains(problem), "{problem}: {problems}");
+    }
+
+    let wide = BrowserAction::Resize(Screen::new(Some(1280), None).unwrap());
+    service.run(&ctx, wide).await.unwrap();
+    let seen = service.run(&ctx, look()).await.unwrap();
+    let problems = seen["problems"].to_string();
+    assert!(!problems.contains("sideways"), "{problems}");
+    service.run(&ctx, BrowserAction::Close).await.unwrap();
+    service.shutdown().await;
+    remove_namespace(&service);
 }

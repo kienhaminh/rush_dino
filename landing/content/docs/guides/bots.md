@@ -73,6 +73,18 @@ Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a cre
 
 Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. A bot that a comment names with `@` can read that card and answer on it, also when the card belongs to another bot. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
 
+### How bots check their work
+
+A bot tests a result before it says the work is done, in the way that fits the work:
+
+- **Code and data:** it runs the tests, or writes a small script that works the result out another way.
+- **An app or a web page:** it runs it and looks at pictures of it, at the size of a computer and of a phone. RushDino also tells the bot about script errors and about a page that runs past the edge of the screen. The bot opens it in a browser of its own, without your sign-ins. It needs a model that can see pictures, and bots on the Antigravity CLI can't see them yet.
+- **A document, research or a change in another service:** it opens the saved file, the source or the service again.
+
+To close a card, a bot says what it tested and what came out. A bot that leaves this out gets the card back once. If it still can't say, the card closes without it, so that work never gets stuck, and whoever reviews the result is told. The answer is in the card's comments, after **Checked:**.
+
+A bot picks its own checks, so ask for one when it matters: "Test it with an empty list too."
+
 ### Review and merge a pull request
 
 Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.

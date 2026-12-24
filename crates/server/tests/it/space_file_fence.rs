@@ -1,4 +1,4 @@
-//! Desktop file chats queue work on the owner and never run in server folders.
+//! Desktop file chats queue work on the owner. The only server folder their shell writes is for checks.
 use crate::support::{eventually, tool_llm::ToolHarness};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -63,8 +63,9 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
 }
 
 #[tokio::test]
-async fn file_turns_never_use_a_server_folder() {
-    let base = tempfile::tempdir().unwrap();
+async fn file_turns_check_their_work_without_writing_a_server_folder() {
+    // Outside the temp folders, which every check may write.
+    let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
@@ -83,10 +84,9 @@ async fn file_turns_never_use_a_server_folder() {
     let space_id = crate::personal_space::local_space(&h.api, &[("notes.md", "doc")]).await;
     let path = "notes.md";
     let shell = |name: &str| {
-        step(
-            "bash",
-            json!({"command":format!("printf x > '{}'",base.path().join(name).display())}),
-        )
+        let outside = base.path().join(name).display().to_string();
+        let command = format!("echo $((6*7)) > sum && cat sum && printf x > '{outside}'");
+        step("bash", json!({ "command": command }))
     };
     let scout_task = json!({"steps":[shell("scout.txt")]}).to_string();
     let main_task = json!({"steps":[shell("main.txt"),step("message_agent",json!({"to":"scout","content":scout_task}))]});
@@ -112,9 +112,9 @@ async fn file_turns_never_use_a_server_folder() {
     let main = tool_results(&h, false);
     for (bot, results) in [("scout", scout), ("main", main)] {
         assert!(
-            results
-                .iter()
-                .any(|result| result.contains("disabled in a Space chat")),
+            results.iter().any(|result| {
+                result.contains("stdout:\n42") && result.contains("Checks write only in their own")
+            }),
             "{bot}: {results:?}"
         );
         assert!(!base.path().join(format!("{bot}.txt")).exists());

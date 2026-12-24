@@ -39,7 +39,8 @@ pub enum TeamTaskAction {
     AddNote,
     /// Take a task and start it (one holder per task).
     Claim,
-    /// Report a completed task with a summary and evidence, or explain remaining work.
+    /// Report a completed task with a summary, what you checked and evidence, or explain
+    /// remaining work.
     Complete,
     /// Direct manager only. Confirm a verified completed result.
     Confirm,
@@ -114,6 +115,9 @@ pub struct TeamTasksArgs {
     pub q: Option<String>,
     /// Note text (`add_note`) or result note (`complete`).
     pub note: Option<String>,
+    /// What you tested in the result itself, what came out, and what you could not check
+    /// (`complete` with status completed).
+    pub checked: Option<String>,
     /// HTTP(S) or Space file links supporting the result (`complete`). Name other files and
     /// commits in the note.
     pub evidence: Option<Vec<String>>,
@@ -217,12 +221,11 @@ impl TeamTasksTool {
                 if let Some(token) = board.review_token(&task).await? {
                     value["review_token"] = json!(token);
                 }
-                if let Some((summary, urls)) =
-                    crate::task_evidence::summary_and_urls(&self.pool, &task.id).await?
-                {
-                    value["summary"] = json!(summary);
-                    value["evidence"] =
-                        serde_json::from_str(&urls).map_err(|e| AppError::Agent(e.to_string()))?;
+                if let Some(report) = crate::task_evidence::handed_in(&self.pool, &task.id).await? {
+                    value["summary"] = json!(report.summary);
+                    value["checked"] = json!(report.checked);
+                    value["evidence"] = serde_json::from_str(&report.urls_json)
+                        .map_err(|e| AppError::Agent(e.to_string()))?;
                 }
                 value["notes"] = json!(notes);
                 crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
@@ -393,6 +396,7 @@ impl TeamTasksTool {
                         args.id,
                         status,
                         args.note,
+                        args.checked,
                         args.evidence.unwrap_or_default(),
                     )
                     .await?;

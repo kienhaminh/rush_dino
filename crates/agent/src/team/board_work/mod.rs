@@ -17,7 +17,8 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     bot_tasks::{
-        BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+        BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, Report,
+        UpdateBotTaskInput,
     },
     team_board,
     team_hierarchy::{BoardGrant, HierarchyStore, Org},
@@ -361,6 +362,10 @@ impl BoardTurn<'_> {
                 access.check_assign(Some(&next).filter(|s| !s.is_empty()).map(|s| s.as_str()))?;
             }
         }
+        let status = change.status.as_deref().map(BotTaskStatus::parse);
+        if status.transpose()? == Some(BotTaskStatus::Completed) {
+            crate::task_evidence::ask_for_check(&self.work.pool, &id).await?;
+        }
         let task = self.work.tasks.update(&id, change).await?;
         self.request_review(&existing, &task).await?;
         self.work
@@ -645,6 +650,7 @@ impl BoardTurn<'_> {
         id: Option<String>,
         status: Option<&str>,
         note: Option<String>,
+        checked: Option<String>,
         evidence: Vec<String>,
     ) -> Result<(BotTask, Option<BotTask>)> {
         let id = required(id, "id")?;
@@ -659,10 +665,16 @@ impl BoardTurn<'_> {
             ));
         }
         let updated = if status == BotTaskStatus::Completed {
-            self.work
-                .tasks
-                .complete(&id, &self.actor, note.as_deref(), &evidence)
-                .await?
+            crate::task_evidence::validate(&evidence)?;
+            if checked.as_deref().is_none_or(|text| text.trim().is_empty()) {
+                crate::task_evidence::ask_for_check(&self.work.pool, &id).await?;
+            }
+            let report = Report {
+                summary: note.as_deref(),
+                checked: checked.as_deref(),
+                evidence: &evidence,
+            };
+            self.work.tasks.complete(&id, &self.actor, report).await?
         } else {
             let note = required(note, "note")?;
             if !evidence.is_empty() {
