@@ -115,11 +115,13 @@ impl Blocked {
     }
 }
 
-/// Error texts a refused write leaves: Seatbelt's EPERM, Landlock's EACCES, a read-only mount.
-const REFUSED_WRITE: [&str; 3] = [
+/// Error texts a refused write leaves: Seatbelt's EPERM, Landlock's EACCES, a read-only mount,
+/// and Git for a branch named `topic/x`, which gives no reason.
+const REFUSED_WRITE: [&str; 4] = [
     "operation not permitted",
     "permission denied",
     "read-only file system",
+    "unable to create directory for",
 ];
 /// Lines before an error line that may name its path (Cargo's "Caused by:").
 const LINES_BEFORE: usize = 3;
@@ -182,8 +184,8 @@ fn is_program(path: &Path) -> bool {
     }
 }
 
-/// Words of `line` that look like file paths: absolute, `~`-less relative with a slash, or
-/// `./`/`../` prefixed, without surrounding quotes and punctuation.
+/// Words of `line` that look like file paths: absolute, `./`/`../` prefixed, or inside `.git`,
+/// without surrounding quotes and punctuation.
 fn path_tokens(line: &str) -> impl Iterator<Item = &str> {
     line.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '`' | ','))
         .map(|token| {
@@ -193,7 +195,9 @@ fn path_tokens(line: &str) -> impl Iterator<Item = &str> {
         })
         .filter(|token| {
             token.len() > 1
-                && (token.starts_with('/') || token.starts_with("./") || token.starts_with("../"))
+                && ["/", "./", "../", ".git/"]
+                    .iter()
+                    .any(|start| token.starts_with(start))
                 && !token.contains("://")
         })
 }
