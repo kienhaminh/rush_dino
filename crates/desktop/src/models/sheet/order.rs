@@ -9,12 +9,24 @@ use super::formula::{self, Cells, is_formula};
 use super::{Place, Sheet};
 
 impl Sheet {
-    /// What the cell at `place` holds or its formula gives, with how its column writes numbers.
+    /// What the cell at `place` holds, or what its formula or one that fills it gives, with how its
+    /// column writes numbers.
     pub fn value(&self, place: Place, results: &Results, habits: super::Habits) -> Value {
+        let cell = self.cell(place);
         match results.get(place) {
-            Some(value) => value.clone(),
-            None => Value::of_cell(self.cell(place), habits),
+            Some(value) if cell.is_empty() || is_formula(cell) => value.clone(),
+            _ => Value::of_cell(cell, habits),
         }
+    }
+
+    /// The columns whose cells stay where they are when the rows are sorted: a formula fills them
+    /// from row to row, whatever is in the rows.
+    pub fn still(&self, results: &Results, header: bool) -> Vec<usize> {
+        let body = self.body(header);
+        let filled = results.fills().filter(|area| {
+            area.height() > 1 && area.from.row < body.end && area.to.row >= body.start
+        });
+        filled.flat_map(|area| area.cols()).collect()
     }
 
     /// The rows with one thing each: those under the names and above any that sum them up.
@@ -40,6 +52,10 @@ impl Sheet {
     /// dictionary has them, and empty cells last either way.
     pub fn sort(&mut self, col: usize, down: bool, header: bool, results: &Results) {
         let body = self.body(header);
+        let still = self.still(results, header);
+        if still.contains(&col) {
+            return;
+        }
         let habits = self.habits(col);
         let mut rows: Vec<_> = body
             .clone()
@@ -62,6 +78,17 @@ impl Sheet {
                         *cell = formula::copied(cell, to as isize - from as isize, 0);
                     }
                 }
+                for col in &still {
+                    let own = self.cell(Place::new(to, *col));
+                    if row.cells.get(*col).map_or("", String::as_str) != own {
+                        let row = Arc::make_mut(&mut row);
+                        row.line = None;
+                        if row.cells.len() <= *col {
+                            row.cells.resize(self.width, String::new());
+                        }
+                        row.cells[*col] = own.to_owned();
+                    }
+                }
                 row
             })
             .collect();
@@ -77,7 +104,7 @@ fn sums_up(cell: &str, row: usize) -> bool {
             .any(|(cells, _)| match cells {
                 Cells::One(_) => false,
                 // What looks something up names whole columns too, but with a cell of its own row.
-                Cells::Columns(..) => !names_row(cell, row),
+                Cells::Columns(..) | Cells::Filled(_) => !names_row(cell, row),
                 Cells::Between(a, b) => a.place.row != b.place.row && !names_row(cell, row),
             })
 }
@@ -90,14 +117,14 @@ fn names_row(formula: &str, row: usize) -> bool {
 }
 
 /// A value by which rows are sorted.
-struct Key {
+pub(super) struct Key {
     value: Value,
     /// A text without its accents, so Đ comes with D and Á with A.
     plain: String,
 }
 
 impl Key {
-    fn of(value: Value) -> Self {
+    pub fn of(value: Value) -> Self {
         let plain = match &value {
             Value::Text(text) => without_accents(text.trim()),
             _ => String::new(),
@@ -105,7 +132,7 @@ impl Key {
         Self { value, plain }
     }
 
-    fn against(&self, other: &Self, down: bool) -> Ordering {
+    pub fn against(&self, other: &Self, down: bool) -> Ordering {
         let last = |key: &Self| matches!(key.value, Value::Nothing | Value::Fault(_));
         last(self).cmp(&last(other)).then_with(|| {
             let order = self
@@ -193,6 +220,15 @@ mod tests {
             sorted(text, 1, false),
             "n,v,x b,1,=B2*$B$2 c,2,=B3+B2 a,3,=B4*2 ,, all,=SUM(B2:B4), "
         );
+    }
+
+    // Failure cases: sorting takes a formula that fills the rows below it somewhere else, or puts
+    // its cells there as if they were typed.
+    #[test]
+    fn what_a_formula_fills_down_stays_where_it_is() {
+        let text = "n,v,s\na,3,=SORT(B2:B4)\nb,1,\nc,2,\n";
+        assert_eq!(sorted(text, 1, false), "n,v,s b,1,=SORT(B2:B4) c,2, a,3, ");
+        assert_eq!(sorted(text, 2, true), text.replace('\n', " "));
     }
 
     #[test]

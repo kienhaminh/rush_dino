@@ -4,6 +4,7 @@
 
 mod calc;
 mod edit;
+mod fills;
 pub mod formula;
 mod functions;
 pub mod given;
@@ -101,22 +102,6 @@ impl Sheet {
 
     /// The text of the file.
     pub fn write(&self) -> String {
-        self.write_with(|_, cell| cell.into())
-    }
-
-    /// The text of the file with what its formulas give in place of them, for whoever only reads
-    /// the numbers.
-    pub fn write_calculated(&self, results: &Results) -> String {
-        self.write_with(|place, cell| match results.get(place) {
-            Some(value) => value.show().into(),
-            None => cell.into(),
-        })
-    }
-
-    fn write_with<'a>(
-        &'a self,
-        shown: impl Fn(Place, &'a str) -> std::borrow::Cow<'a, str>,
-    ) -> String {
         let mut out = String::new();
         if self.style.marked {
             out.push(MARK);
@@ -125,26 +110,36 @@ impl Sheet {
             if ix > 0 {
                 out.push_str(self.style.line_end);
             }
-            let cells = row.cells.iter().enumerate();
-            let shown = |col, cell: &'a String| shown(Place::new(ix, col), cell);
-            if let Some(line) = &row.line
-                && cells.clone().all(|(col, cell)| shown(col, cell) == *cell)
-            {
+            if let Some(line) = &row.line {
                 out.push_str(line);
                 continue;
             }
-            for (col, cell) in cells {
+            for (col, cell) in row.cells.iter().enumerate() {
                 if col > 0 {
                     out.push(self.style.separator);
                 }
                 let quoted = self.style.quoted;
-                write_cell(&mut out, &shown(col, cell), self.style.separator, quoted);
+                write_cell(&mut out, cell, self.style.separator, quoted);
             }
         }
         if self.style.ends && !self.is_empty() {
             out.push_str(self.style.line_end);
         }
         out
+    }
+
+    /// The text of the file with what its formulas give in place of them, for whoever only reads
+    /// the numbers.
+    pub fn write_calculated(&self, results: &Results) -> String {
+        let mut calculated = self.clone();
+        let mut given: Vec<_> = results.iter().collect();
+        given.sort_unstable_by_key(|(place, _)| *place);
+        calculated.type_in(
+            given
+                .into_iter()
+                .map(|(place, value)| (place, value.show())),
+        );
+        calculated.write()
     }
 
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &[String]> + DoubleEndedIterator {
@@ -171,19 +166,6 @@ impl Sheet {
             .get(place.row)
             .and_then(|row| row.cells.get(place.col))
             .map_or("", String::as_str)
-    }
-
-    /// The whole table, if it has a cell.
-    pub fn area(&self) -> Option<Area> {
-        let last = Place::new(self.len().checked_sub(1)?, self.width.checked_sub(1)?);
-        Some(Area::between(Place::default(), last))
-    }
-
-    /// The part of `area` that is in the table.
-    pub fn within(&self, area: Area) -> Option<Area> {
-        let last = self.area()?.to;
-        let to = Place::new(area.to.row.min(last.row), area.to.col.min(last.col));
-        (area.from.row <= to.row && area.from.col <= to.col).then_some(Area { to, ..area })
     }
 
     /// Whether the first row names the columns: it has only texts, and under one of them stands

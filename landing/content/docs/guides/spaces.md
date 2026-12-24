@@ -123,10 +123,11 @@ A `.csv` or `.tsv` file opens as a table you can edit, and **New › Table** sta
 
 - **Write** by picking a cell and typing. `tab` goes to the next cell, and `return` to the row below. To change what is in a cell, double-click it or press `return`.
 - **Calculate** with formulas as in Excel or Google Sheets. Type `=` and click the cells you want, such as `=SUM(E2:E9)`. A result is written like the numbers it comes from, so amounts stay amounts. Pick several numbers to see their sum and average without a formula.
+- **Fill several cells** from one formula. `=SORT(FILTER(A2:E9,B2:B9="Drinks"),5,-1)` lists the drinks with the best-selling first, and `=UNIQUE(B2:B9)` names each kind once. The results go into the empty cells to the right and below, and follow the cells they come from. If something is in the way, the formula shows `#SPILL!` until you clear it.
 - **Copy and paste** within a table, or to and from Excel, Numbers and Google Sheets.
 - **Sort and filter** from the menu on a right-click. **Show only** keeps the rows with the same value, and a line above the table brings the others back.
 - **Search** with `⌘F`, and undo with `⌘Z`.
-- **Export** to Excel with your formulas in it. See [Export a file](#export-a-file).
+- **Export** to Excel with your formulas in it, also those with functions that RushDino can't work out itself. See [Export a file](#export-a-file).
 
 The first row stays in view when it holds the names of the columns. If RushDino gets that wrong, right-click the first row and change **First row is names**.
 

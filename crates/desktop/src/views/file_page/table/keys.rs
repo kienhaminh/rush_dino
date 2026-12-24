@@ -16,7 +16,7 @@ use gpui_base::input::{
 
 use super::layout::ROW;
 use super::{FilePage, Moves, Selection, Whole};
-use crate::models::sheet::{Area, Copied, Pasted, Place, formula::is_formula};
+use crate::models::sheet::{Area, Copied, Pasted, Place, Sheet, formula::is_formula};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Way {
@@ -270,7 +270,7 @@ impl FilePage {
     }
 
     fn pick_all(&mut self, cx: &mut Context<Self>) {
-        let Some(area) = self.table().and_then(|table| table.held().sheet.area()) else {
+        let Some(area) = self.table().and_then(|table| table.held().area()) else {
             return;
         };
         self.pick_cells(Selection::of(area.from, area.to), cx);
@@ -302,18 +302,20 @@ impl FilePage {
     /// Repeats the first of the picked rows in the others, or the first column across.
     fn fill_cells(&mut self, across: bool, cx: &mut Context<Self>) {
         let Some(table) = self.table() else { return };
-        let block = table.block();
-        self.change_table(Moves::Nothing, |sheet| sheet.fill(&block, across), cx);
+        let (block, results) = (table.block(), table.now.results.clone());
+        let fill = |sheet: &mut Sheet| sheet.fill(&block, &results, across);
+        self.change_table(Moves::Nothing, fill, cx);
     }
 
     /// Writes what is in `place` into every picked cell.
     fn repeat_cell(&mut self, place: Place, cx: &mut Context<Self>) {
         let Some(table) = self.table() else { return };
-        let block = table.block();
+        let (block, results) = (table.block(), table.now.results.clone());
         self.change_table(
             Moves::Nothing,
             |sheet| {
-                let copied = sheet.copied(&Area::between(place, place).into(), false);
+                let one = Area::between(place, place).into();
+                let copied = sheet.copied(&one, &results, false);
                 sheet.paste(&Pasted::Cells(copied), &block, |ix| ix);
             },
             cx,
@@ -325,7 +327,7 @@ impl FilePage {
         let Some(table) = self.table() else { return };
         let held = table.held();
         let block = table.block();
-        let copied = held.sheet.copied(&block, cut);
+        let copied = held.sheet.copied(&block, &held.results, cut);
         let text = held.sheet.copied_text(&block, &held.results);
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(text, copied));
         if cut {
@@ -352,7 +354,7 @@ impl FilePage {
         let first = lines.line(table.selection.area().from.row);
         // Rows that are hidden stay as they are; past the last one there is room for all.
         let past = lines.len();
-        let rows = table.held().sheet.len().max(lines.count);
+        let rows = table.held().size().0.max(lines.count);
         let row = |ix: usize| {
             let line = first + ix;
             lines.row(line).unwrap_or(rows + line - past)
@@ -394,17 +396,18 @@ impl super::TableState {
             Reach::One => step(1),
             Reach::Page => step(page),
             Reach::Edge => {
-                let sheet = &self.held().sheet;
-                let empty = |place| sheet.cell(place).is_empty();
+                let held = self.held();
+                let (rows, cols) = held.size();
+                let empty = |place| held.is_empty(place);
                 // Past the last cell there is nothing to look for.
                 let end = match way {
                     Way::Up => line,
                     Way::Down => lines
-                        .line(sheet.len().saturating_sub(1))
+                        .line(rows.saturating_sub(1))
                         .min(last.0)
                         .saturating_sub(line),
                     Way::Left => from.col,
-                    Way::Right => sheet.width().saturating_sub(from.col + 1),
+                    Way::Right => cols.saturating_sub(from.col + 1),
                 };
                 let over_cells = !empty(from) && end > 0 && !empty(step(1));
                 let stop = (1..=end).find(|by| {

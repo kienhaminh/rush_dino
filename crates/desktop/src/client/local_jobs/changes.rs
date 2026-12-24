@@ -77,10 +77,16 @@ fn is_open_in_office(root: &Path, path: &str) -> bool {
 
 /// Works out a table of formulas for the workbook they are of.
 fn worked_out(table: &str) -> Option<HashMap<(u32, u32), workbook::Given>> {
-    use sheet::Value;
+    use sheet::{Value, formula::Fault};
     use workbook::Given;
     let (_, results) = sheet::given::worked_out(table, sheet::READ_AT_MOST)?;
-    let given = results.iter().map(|(place, value)| {
+    // What fills several cells or cannot be laid out here is left to Excel, where a formula of a
+    // workbook has the cells it was given.
+    let is_known = |(place, value): &(sheet::Place, &Value)| {
+        !matches!(value, Value::Fault(Fault::Spill | Fault::Empty))
+            && results.filled(*place).is_none()
+    };
+    let given = results.iter().filter(is_known).map(|(place, value)| {
         let given = match value {
             Value::Nothing => Given::Number(0.0),
             Value::Number(number) => Given::Number(number.value),
