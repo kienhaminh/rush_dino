@@ -64,6 +64,8 @@ mod file_page;
 mod gallery;
 #[path = "capture_ui/media.rs"]
 mod media;
+#[path = "capture_ui/menu_bar.rs"]
+mod menu_bar;
 #[path = "capture_ui/song.rs"]
 mod song;
 #[path = "capture_ui/team.rs"]
@@ -1750,6 +1752,8 @@ fn main() {
         ));
         // The app's shortcuts (⌘\ toggles the app sidebar), as the menu bar binds them.
         app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+        // Settings › App offers the menu bar icon as it does on macOS.
+        app.set_global(rushdino_desktop::menu_bar::MenuBarPrefs::default());
         app.new(|_| {
             let mut state = AppState::new_idle();
             apply_base_fixture(&mut state);
@@ -1912,6 +1916,12 @@ fn main() {
             .is_none_or(|only| song::SCENE.starts_with(only))
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
+        if only
+            .as_deref()
+            .is_none_or(|only| only.starts_with(menu_bar::SCENE))
+        {
+            saved.extend(menu_bar::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
         if only
             .as_deref()

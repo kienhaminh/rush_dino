@@ -174,7 +174,7 @@ The text and pages a bot reads go to the provider of the model it runs on, like 
 
 ## Have a bot work on your files
 
-Ask in any chat while the RushDino app is open on the linked computer. It can stay behind your other windows:
+Ask in any chat while the RushDino app is open on the linked computer. It can stay behind your other windows, and on a Mac its window can be closed as long as its icon is in the menu bar:
 
 - **Change an Office file**: "Put the new price in `offer.docx`", "Add June to `budget.xlsx`", "Fix the typos in `pitch.pptx`". Fonts, colors and layout stay as they are, and formulas are worked out again with the new numbers.
 - **Make one**: "Write the contract as a Word file", "Give me the price list as Excel". Any document, table, page, canvas or deck in My Space can also become one of the types under [Export a file](#export-a-file), beside the original.

@@ -27,9 +27,26 @@ rushdino status
 
 Open **RushDino Desktop** and select the local server when it appears.
 
+## RushDino in the menu bar
+
+RushDino's icon stands in the menu bar, so you can write to Dino without leaving the app you are in. Click it, or press `⌥⇧Space` anywhere, and a small panel opens under it:
+
+- **Dino**: the last thing you asked, what Dino answered, and a box to write the next message, with files, `@` and dictation as in the app.
+- **Needs you**: what waits for your answer, from every bot.
+- **Bots**: who is working and on what, who just finished, and who is resting. Click a bot to open its chat.
+- **Quota**: what is left of each subscription.
+
+Press `Esc` or click anywhere else to close the panel. What you were writing stays in the box.
+
+The icon says how things are going. Dino is awake while a bot works and asleep when all of them rest. A dot means Dino answered and you haven't looked yet, and a number counts what needs you. The icon is dimmed while the app has no server.
+
+**Closing the window keeps RushDino running.** Your bots can still work on the files of this Mac, and the icon or the Dock brings the window back. To quit, press `⌘Q`, or right-click the icon and choose **Quit RushDino**.
+
+In **Settings → App** you can switch off the shortcut, or the icon. Without the icon, closing the window quits RushDino.
+
 ## Managing the background service
 
-Closing Desktop leaves the background service running so scheduled routines and Telegram channels stay active.
+Quitting Desktop leaves the background service running so scheduled routines and Telegram channels stay active.
 
 - Check status: `rushdino status`
 - Stop the server: `rushdino stop`

@@ -186,7 +186,8 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
     )
 }
 
-fn render_row(
+/// One request, in the sheet or in the menu bar's panel.
+pub(crate) fn render_row(
     app_state: &Entity<AppState>,
     state: &AppState,
     request: &InputRequest,
@@ -296,6 +297,7 @@ fn row_actions(
         let request = request.clone();
         move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
             app_state.update(cx, |s, cx| s.open_needs_you(&request, cx));
+            crate::menu_bar::show_app(cx);
         }
     };
     let answer = |values: serde_json::Value| {

@@ -38,7 +38,7 @@ pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
 pub use motion::*;
-pub use sideways::Sideways;
+pub use sideways::{Sideways, fade_below, left_below};
 pub use sliders::*;
 pub use stage::*;
 pub use states::*;

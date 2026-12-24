@@ -318,6 +318,7 @@ fn render_subscription_ring(
                 state.update(cx, |s, cx| {
                     s.navigate_settings(SettingsSectionKind::Providers, cx);
                 });
+                crate::menu_bar::show_app(cx);
             })
             .child(
                 div()

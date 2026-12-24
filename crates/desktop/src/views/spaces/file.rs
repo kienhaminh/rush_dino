@@ -60,7 +60,7 @@ impl SpacesView {
                 self.browse(&path, cx);
                 window.focus(&self.focus_handle, cx);
             }
-            Leave::Window => window.remove_window(),
+            Leave::Window => crate::menu_bar::close_window(window, cx),
             Leave::Quit => cx.quit(),
             Leave::Gone => {}
         }

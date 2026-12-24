@@ -545,6 +545,10 @@ pub struct Composer {
     drag_over: bool,
     drag_icon: KitIcon,
     drag_label: String,
+    /// The system's file window is open for an attachment.
+    picking_files: bool,
+    /// The @ menu opens under the box, for a box at the top of its window.
+    menu_below: bool,
     id: SharedString,
 
     pub(crate) dictation_phase: DictationPhase,
@@ -638,6 +642,8 @@ impl Composer {
             drag_over: false,
             drag_icon: KitIcon::Upload,
             drag_label: "Drop to attach".to_owned(),
+            picking_files: false,
+            menu_below: false,
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
             dictation_error: None,
@@ -676,6 +682,22 @@ impl Composer {
     pub fn hold_until_sent(mut self) -> Self {
         self.hold_until_sent = true;
         self
+    }
+
+    /// Open the @ menu under the box instead of over it.
+    pub(crate) fn menu_below(mut self) -> Self {
+        self.menu_below = true;
+        self
+    }
+
+    /// The @ menu is open.
+    pub(crate) fn menu_open(&self) -> bool {
+        self.mention.is_some()
+    }
+
+    /// The operator chooses files to attach in the system's own window.
+    pub(crate) fn picking_files(&self) -> bool {
+        self.picking_files
     }
 
     /// Restore a conversation's editable draft. Pending file copies continue for their
@@ -1406,10 +1428,17 @@ impl Composer {
             multiple: true,
             prompt: Some("Attach".into()),
         });
+        self.picking_files = true;
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
-                let _ = this.update(cx, |this, cx| this.add_attachments(paths, cx));
-            }
+            let paths = paths.await;
+            let _ = this.update(cx, |this, cx| {
+                this.picking_files = false;
+                if let Ok(Ok(Some(paths))) = paths {
+                    this.add_attachments(paths, cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -1894,20 +1923,21 @@ impl Composer {
                     .into_any_element(),
             );
         }
-        Some(
-            v_flex()
-                .absolute()
-                .bottom_full()
-                .left_0()
-                .right_0()
-                .mb_1()
-                .pb_1()
-                .rounded(RADIUS_LG)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
-                .children(rows)
-                .into_any_element(),
-        )
+        let menu = v_flex()
+            .absolute()
+            .left_0()
+            .right_0()
+            .pb_1()
+            .rounded(RADIUS_LG)
+            .bg(rush.raised)
+            .shadow(rush.shadow_float())
+            .children(rows);
+        Some(if self.menu_below {
+            // Over what stands under the box, which is drawn after it.
+            gpui::deferred(menu.top_full().mt_1().occlude()).into_any_element()
+        } else {
+            menu.bottom_full().mb_1().into_any_element()
+        })
     }
 
     fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
