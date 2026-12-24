@@ -2030,9 +2030,14 @@ fn mention_typing(before_caret: &str) -> &'static str {
     }
 }
 
-/// The icon a tag shows: a folder for a folder or Space, else its file kind's.
+/// The icon a tag shows.
 fn token_icon(token_id: &str) -> KitIcon {
-    let path = token_id.split_once('\u{1f}').map_or("", |(_, p)| p);
+    path_icon(token_id.split_once('\u{1f}').map_or("", |(_, p)| p))
+}
+
+/// The icon of what is at a path of a Space: a folder for a folder or the Space, else its file
+/// kind's.
+pub fn path_icon(path: &str) -> KitIcon {
     if path.is_empty() || !crate::models::spaces::file_name(path).contains('.') {
         KitIcon::Folder
     } else {

@@ -17,7 +17,11 @@ use reqwest::{Method, StatusCode};
 use rushdino_common::McpServerConfig;
 use serde_json::{json, Value};
 
-use crate::support::{signed::serve, tool_llm::ToolHarness};
+use crate::support::{
+    server::{open_db, wait_until},
+    signed::serve,
+    tool_llm::ToolHarness,
+};
 
 type Calls = Arc<Mutex<Vec<Value>>>;
 
@@ -153,6 +157,18 @@ async fn a_page_reads_acts_on_a_click_and_asks() {
     assert_eq!(requests.len(), before + 1);
     let tools = &requests.last().unwrap()["tools"];
     assert!(tools.as_array().is_none_or(Vec::is_empty), "{tools}");
+    let pool = open_db(home.path()).await;
+    wait_until("the question to count in the usage", async || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT prompt_tokens + completion_tokens FROM trace_spans \
+             WHERE kind = 'llm_call' AND json_extract(attributes_json, '$.purpose') = 'page'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+        .filter(|tokens| *tokens > 0)
+    })
+    .await;
     let (status, _) = h
         .api
         .call(

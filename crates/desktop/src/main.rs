@@ -59,6 +59,7 @@ fn main() {
             markdown_editor::init(cx);
             theme::init_theme(cx);
             macos_app::apply_app_icon();
+            macos_app::stay_responsive();
             app_menu::init(cx);
 
             let saved_dev = dev_state::load();

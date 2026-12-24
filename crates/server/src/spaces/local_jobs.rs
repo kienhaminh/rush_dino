@@ -1595,6 +1595,7 @@ async fn status_inner(
     }
     let mut job = json!({
         "id": id,
+        "operationId": operation,
         "path": row.try_get::<String, _>("path")?,
         "size": row.try_get::<i64, _>("size")?,
         "modifiedAt": row.try_get::<String, _>("modified_at")?,
