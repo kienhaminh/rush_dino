@@ -90,12 +90,14 @@ async fn a_long_file_is_read_in_parts_that_say_where_they_stop() {
             to: 450,
             total: 1200,
         });
+        done.values = Some("E2 = 12\n".into());
     })
     .await
     .unwrap();
     let read = status_for(&pool, "s", "part", "bot", "chat").await.unwrap();
     assert_eq!(read["result"], "text:<p>part</p>");
     assert_eq!(read["lines"], json!({"from":401,"to":450,"total":1200}));
+    assert_eq!(read["values"], "E2 = 12\n");
     // Neither the text nor where it stops is kept on disk.
     let kept: String = sqlx::query_scalar("SELECT result FROM space_local_jobs")
         .fetch_one(&pool)

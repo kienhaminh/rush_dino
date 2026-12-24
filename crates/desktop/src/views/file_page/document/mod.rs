@@ -37,6 +37,7 @@ use markdown_editor::{
 
 use super::buffer::FileBuffer;
 use super::header::notice_line;
+use super::table::{Held, TableState};
 use super::{FilePage, spawn_api};
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
@@ -48,6 +49,8 @@ use crate::theme::{
 
 pub(super) struct DocumentState {
     pub input: Option<Entity<TextareaState>>,
+    /// The cells of a table. They are the text of the file, unless its source is on screen.
+    pub(super) table: Option<TableState>,
     rich: Option<Entity<BlockEditorState>>,
     rich_scroll: ScrollHandle,
     places: outline::Places,
@@ -80,7 +83,7 @@ pub(super) struct DocumentState {
 
 impl DocumentState {
     pub fn new(kind: FileKind, window: &mut Window, cx: &mut Context<FilePage>) -> Self {
-        let input = matches!(kind, FileKind::Doc | FileKind::Text)
+        let input = matches!(kind, FileKind::Doc | FileKind::Text | FileKind::Table)
             .then(|| cx.new(|cx| TextareaState::new(window, cx).placeholder("Empty file")));
         let rich_scroll = ScrollHandle::new();
         let rich = (kind == FileKind::Doc).then(|| {
@@ -96,6 +99,7 @@ impl DocumentState {
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com")));
         Self {
             input,
+            table: (kind == FileKind::Table).then(|| TableState::new(window, cx)),
             rich,
             rich_scroll,
             places: Default::default(),
@@ -133,6 +137,9 @@ impl DocumentState {
 
     pub fn subscribe(&self, window: &mut Window, cx: &mut Context<FilePage>) -> Vec<Subscription> {
         let mut subscriptions = Vec::new();
+        if let Some(table) = &self.table {
+            subscriptions.push(table.subscribe(cx));
+        }
         if let Some(input) = &self.input {
             subscriptions.push(cx.subscribe_in(
                 input,
@@ -288,16 +295,42 @@ impl DocumentState {
         self.saved.is_some()
     }
 
+    /// The text as it is now, with every edit.
+    pub(super) fn text(&self, cx: &gpui::App) -> Option<SharedString> {
+        match self.cells() {
+            Some(table) => Some(table.text()),
+            None => Some(self.input.as_ref()?.read(cx).value()),
+        }
+    }
+
+    /// The table, while its cells are on screen.
+    fn cells(&self) -> Option<&TableState> {
+        self.table.as_ref().filter(|table| !table.source)
+    }
+
+    /// The text of the earlier version on screen.
+    pub(super) fn earlier_text(&self) -> Option<&str> {
+        self.page
+            .earlier
+            .as_ref()
+            .map(|earlier| earlier.text.as_str())
+    }
+
     /// Only the start of the file is shown, so saving would cut the rest off.
-    fn is_partial(&self) -> bool {
+    pub(super) fn is_partial(&self) -> bool {
         self.note
             .as_deref()
             .is_some_and(|note| note.contains("Saving is off"))
     }
 
     pub fn dirty(&self, cx: &gpui::App) -> bool {
-        match (&self.input, &self.saved) {
-            (Some(input), Some(saved)) => input.read(cx).value().as_ref() != saved.as_str(),
+        match (self.text(cx), &self.saved) {
+            // Nothing can be written in it, and the table leaves out its torn last row.
+            _ if self.is_partial() => false,
+            (Some(text), Some(saved)) => {
+                text.as_ref() != saved.as_str()
+                    || self.cells().is_some_and(|table| table.is_typing(cx))
+            }
             _ => false,
         }
     }
@@ -773,11 +806,26 @@ impl FilePage {
         let seq = self.document.buffer.next_read_seq();
         let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
+        let is_table = self.document.table.is_some();
+        let known = self.document.buffer.modified_at.clone();
         spawn_api(
             &self.app_state,
             cx,
-            async move { api.space_read_file(&id, &path).await },
-            move |this, result, cx| {
+            async move {
+                let result = api.space_read_file(&id, &path).await;
+                // A large table takes a while to read, which the page should not wait for.
+                let table = match &result {
+                    Ok(content)
+                        if is_table && (known.is_none() || content.file.modified_at != known) =>
+                    {
+                        let text = content.file.content.as_deref().unwrap_or_default();
+                        Some(Held::open(text, content.file.truncated))
+                    }
+                    _ => None,
+                };
+                (result, table)
+            },
+            move |this, (result, table), cx| {
                 if this.path_epoch != path_epoch || !this.document.buffer.is_current_read(seq) {
                     return;
                 }
@@ -821,8 +869,9 @@ impl FilePage {
                             return;
                         }
                         let body = content.file.content.unwrap_or_default();
-                        let changed = text.saved.as_deref().and_then(|old| {
-                            changes::change(old, &body, this.kind == FileKind::Doc)
+                        let changed = text.saved.as_deref().and_then(|old| match this.kind {
+                            FileKind::Table => text.table.as_ref()?.change(old, table.as_ref()?),
+                            kind => changes::change(old, &body, kind == FileKind::Doc),
                         });
                         this.cursors.note_changes(
                             &this.path,
@@ -834,7 +883,11 @@ impl FilePage {
                         text.saved = Some(body.clone());
                         text.buffer.conflict = false;
                         text.buffer.error = None;
-                        if let Some(input) = text.input.clone() {
+                        if this.document.cells().is_some() {
+                            let table =
+                                table.unwrap_or_else(|| Held::open(&body, content.file.truncated));
+                            this.load_table(table, cx);
+                        } else if let Some(input) = this.document.input.clone() {
                             this.set_input_text(&input, body.clone(), cx);
                         }
                         this.load_versions(cx);
@@ -860,6 +913,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) {
         self.document.saved = Some(body.into());
+        self.load_table(Held::open(body, false), cx);
         if let Some(input) = &self.document.input {
             input.update(cx, |input, cx| input.set_value(body.to_owned(), window, cx));
         }
@@ -996,7 +1050,8 @@ impl FilePage {
         if self.detached_reason.is_some() {
             return;
         }
-        let Some(input) = self.document.input.clone() else {
+        self.close_cell(cx);
+        let Some(content) = self.document.text(cx).map(|text| text.to_string()) else {
             return;
         };
         if self.document.buffer.saving
@@ -1007,7 +1062,6 @@ impl FilePage {
             return;
         }
         let Some(api) = self.api(cx) else { return };
-        let content = input.read(cx).value().to_string();
         let Some((save_gen, expected)) = self.document.buffer.begin_save(true) else {
             return;
         };
@@ -1115,10 +1169,10 @@ impl FilePage {
     }
 
     pub(super) fn export_document_copy(&mut self, cx: &mut Context<Self>) {
-        let Some(input) = self.document.input.as_ref() else {
+        self.close_cell(cx);
+        let Some(content) = self.document.text(cx) else {
             return;
         };
-        let content = input.read(cx).value().to_string();
         let dir = dirs::document_dir().unwrap_or_else(std::env::temp_dir);
         let original = crate::models::spaces::file_name(&self.path);
         let name = match original.rsplit_once('.') {
@@ -1213,6 +1267,9 @@ impl FilePage {
         if let Some(notice) = self.page_notice(&rush, cx) {
             return Some(notice);
         }
+        if let Some(notice) = self.table_notice(&rush, cx) {
+            return Some(notice);
+        }
         let said = text.note.as_ref().or(text.format_note.as_ref())?;
         Some(notice_line(said.clone(), false, actions, &rush))
     }
@@ -1226,6 +1283,9 @@ impl FilePage {
     ) -> AnyElement {
         if let Some(page) = self.render_page(window, cx) {
             return page;
+        }
+        if self.document.is_loaded() && self.document.cells().is_some() {
+            return self.render_table(rush, window, cx);
         }
         let Some(mut input) = self.document.input.clone() else {
             return div().into_any_element();

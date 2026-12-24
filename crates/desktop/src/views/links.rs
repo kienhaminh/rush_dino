@@ -231,7 +231,7 @@ pub(crate) fn read_space_text(
             async move { api.space_read_file(&space_id, &path).await },
             move |_, result, cx| {
                 let text = match result {
-                    Ok(content) if content.file.truncated => Err("is larger than 1 MB".to_owned()),
+                    Ok(content) if content.file.truncated => Err("it is too large".to_owned()),
                     Ok(content) => content
                         .file
                         .content

@@ -314,26 +314,8 @@ impl SpacesView {
     fn render_new_menu(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
         let header = format!("New in {}", display_local_path(&self.target_folder));
-        let item = |label: &'static str, icon: KitIcon, shortcut: &'static str| {
-            PopupMenuItem::element(move |_, cx| {
-                let rush = *cx.rush_theme();
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Icon::new(icon)
-                            .size(crate::theme::ICON_MD)
-                            .text_color(rush.icon),
-                    )
-                    .child(div().flex_1().child(label))
-                    .child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(shortcut),
-                    )
-            })
+        let item = |label: &'static str, icon: KitIcon, keys: &'static str| {
+            crate::theme::menu_item(label, Some(icon), keys)
         };
         primary_button("spaces-new")
             .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
@@ -376,6 +358,10 @@ impl SpacesView {
                     .item(
                         item("Markdown document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
+                    )
+                    .item(
+                        item("Table", KitIcon::Table, "")
+                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Table, cx))),
                     )
                     .separator()
                     .item(
@@ -741,7 +727,7 @@ fn working_verb(kind: crate::models::spaces::FileKind) -> &'static str {
     use crate::models::spaces::FileKind;
     match kind {
         FileKind::Canvas | FileKind::Slides => "drawing",
-        FileKind::Video => "editing",
+        FileKind::Video | FileKind::Table => "editing",
         FileKind::Song | FileKind::Doc | FileKind::Text => "writing",
         _ => "working",
     }

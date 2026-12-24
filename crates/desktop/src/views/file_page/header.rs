@@ -39,7 +39,7 @@ pub(super) struct SidePanel {
 /// over it.
 fn room(kind: FileKind) -> f32 {
     match kind {
-        FileKind::Doc | FileKind::Text => 560.0,
+        FileKind::Doc | FileKind::Text | FileKind::Table => 560.0,
         FileKind::Song | FileKind::Video => 700.0,
         _ => 520.0,
     }
@@ -190,7 +190,7 @@ impl FilePage {
             FileKind::Video => self.video_actions(cx),
             FileKind::Song => self.song_actions(cx),
             FileKind::Canvas | FileKind::Slides => self.canvas_actions(cx),
-            FileKind::Doc | FileKind::Text => self.document_actions(cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(cx),
             _ => Vec::new(),
         };
         if self.kind.holds_frames() {
@@ -262,7 +262,7 @@ impl FilePage {
         if let Some(reason) = &self.detached_reason {
             let mut actions = Vec::new();
             let can_export = match self.kind {
-                FileKind::Doc | FileKind::Text => self.document.is_loaded(),
+                FileKind::Doc | FileKind::Text | FileKind::Table => self.document.is_loaded(),
                 FileKind::Song => self.song.has_song(),
                 FileKind::Video => self.video.has_project(),
                 FileKind::Canvas | FileKind::Slides => self.has_exportable_canvas_frame(),
@@ -273,7 +273,9 @@ impl FilePage {
                     crate::theme::ghost_button("file-detached-export")
                         .label("Save draft copy")
                         .on_click(cx.listener(|this, _, _, cx| match this.kind {
-                            FileKind::Doc | FileKind::Text => this.export_document_copy(cx),
+                            FileKind::Doc | FileKind::Text | FileKind::Table => {
+                                this.export_document_copy(cx)
+                            }
                             FileKind::Song => this.export_song(true, cx),
                             FileKind::Video => this.export_video_draft(cx),
                             FileKind::Canvas | FileKind::Slides => {
@@ -290,7 +292,7 @@ impl FilePage {
             FileKind::Canvas | FileKind::Slides => self.canvas_notice(rush, cx),
             FileKind::Song => self.song_notice(rush, cx),
             FileKind::Video => self.video_notice(rush, cx),
-            FileKind::Doc | FileKind::Text => self.document_notice(rush, cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_notice(rush, cx),
             FileKind::Office => self.office_notice(rush, cx),
             _ => None,
         }
@@ -300,6 +302,12 @@ impl FilePage {
         let page = cx.entity().downgrade();
         let shortcuts = self.kind == FileKind::Doc && self.document.is_loaded();
         let slides = self.exports_slides();
+        let source = self
+            .document
+            .table
+            .as_ref()
+            .filter(|_| self.document.is_loaded())
+            .map(|table| table.source);
         action_icon("file-more", KitIcon::Ellipsis, "More")
             .dropdown_menu(move |menu: PopupMenu, _, _| {
                 let on = |act: fn(&mut FilePage, &mut Context<FilePage>)| {
@@ -338,6 +346,17 @@ impl FilePage {
                                 let _ = page.update(cx, |this, cx| this.export_frame(window, cx));
                             },
                         ))
+                })
+                .when_some(source, |menu, source| {
+                    let page = page.clone();
+                    let label = if source { "Show table" } else { "Show source" };
+                    menu.separator().item(PopupMenuItem::new(label).on_click(
+                        move |_, window, cx| {
+                            let _ = page.update(cx, |this, cx| {
+                                this.switch_table_source(window, cx);
+                            });
+                        },
+                    ))
                 })
                 .when(shortcuts, |menu| {
                     menu.separator().item(

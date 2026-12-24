@@ -10,8 +10,11 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
+use super::super::table::Held;
 use super::super::{FilePage, spawn_api};
-use crate::models::spaces::{PageVersion, SavedBy, ago, is_page, join_path, parent_path};
+use crate::models::spaces::{
+    PageVersion, SavedBy, ago, has_versions, is_page, join_path, parent_path,
+};
 use crate::theme::{RushTheme, action_icon, ghost_button};
 use crate::web_page::RUNS;
 
@@ -163,14 +166,14 @@ pub(in super::super) fn history_menu(
 }
 
 impl FilePage {
-    /// The file is a page, and all of it is here.
-    fn has_whole_page(&self) -> bool {
-        is_page(&self.path) && self.document.is_loaded() && !self.document.is_partial()
+    /// All of the file is here, not only its beginning.
+    fn has_whole_text(&self) -> bool {
+        self.document.is_loaded() && !self.document.is_partial()
     }
 
     /// Reads what versions there are, after the page was read or saved.
     pub(super) fn load_versions(&mut self, cx: &mut Context<Self>) {
-        if !is_page(&self.path) {
+        if !has_versions(&self.path) {
             return;
         }
         let Some(api) = self.api(cx) else { return };
@@ -235,13 +238,14 @@ impl FilePage {
         if self.document.dirty(cx) || self.document.is_saving() {
             return;
         }
-        let (Some(earlier), Some(input)) = (
-            self.document.page.earlier.take(),
-            self.document.input.clone(),
-        ) else {
+        let Some(earlier) = self.document.page.earlier.take() else {
             return;
         };
-        input.update(cx, |input, cx| input.set_value(earlier.text, window, cx));
+        if self.document.cells().is_some() {
+            self.load_table(Held::open(&earlier.text, false), cx);
+        } else if let Some(input) = self.document.input.clone() {
+            input.update(cx, |input, cx| input.set_value(earlier.text, window, cx));
+        }
         self.save_document(cx);
         cx.notify();
     }
@@ -250,7 +254,7 @@ impl FilePage {
     /// and its source.
     pub(super) fn page_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut actions = Vec::new();
-        if !self.has_whole_page() {
+        if !has_versions(&self.path) || !self.has_whole_text() {
             return actions;
         }
         let state = &self.document.page;
@@ -266,7 +270,7 @@ impl FilePage {
                 cx,
             ));
         }
-        if RUNS && state.failed.is_none() {
+        if RUNS && is_page(&self.path) && state.failed.is_none() {
             let source = state.source;
             actions.push(
                 action_icon(
@@ -294,7 +298,7 @@ impl FilePage {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !is_page(&self.path) {
+        if !has_versions(&self.path) {
             return None;
         }
         let state = &self.document.page;
@@ -404,7 +408,7 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         #[cfg(target_os = "macos")]
-        if self.has_whole_page() && self.document.page.shows_running() {
+        if is_page(&self.path) && self.has_whole_text() && self.document.page.shows_running() {
             return self.render_running(window, cx);
         }
         #[cfg(not(target_os = "macos"))]

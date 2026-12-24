@@ -41,6 +41,7 @@ impl FilePage {
                 "Tell the team what to say, or pick something on a slide to change."
             }
             FileKind::Video => "Ask the team to cut, caption or title this video.",
+            FileKind::Table => "Select cells and ask the team to fill, check or sum them up.",
             FileKind::Doc | FileKind::Text => "Ask the team to write, edit or check this file.",
             _ => "Ask the team about this file, or to make something from it.",
         };

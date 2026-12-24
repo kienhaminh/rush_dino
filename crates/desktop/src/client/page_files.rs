@@ -1,6 +1,7 @@
 //! What a running page or a frame of a canvas may load: the files of My Space it is made of or
 //! reads.
 use super::{ApiClient, ApiError, local_disk};
+use crate::models::{sheet::given, spaces::FileKind};
 use std::path::PathBuf;
 
 /// Larger files do not load; the page is told so.
@@ -35,8 +36,16 @@ impl PageFiles {
             return None;
         }
         let bytes = std::fs::read(file).ok()?;
-        let secret = std::str::from_utf8(&bytes).is_ok_and(local_disk::contains_secret);
-        (!secret).then_some((bytes, kind))
+        let text = std::str::from_utf8(&bytes).ok();
+        if text.is_some_and(local_disk::contains_secret) {
+            return None;
+        }
+        // A page reads the numbers of a table, not how they are worked out.
+        let calculated = match FileKind::from_name(path) {
+            FileKind::Table => text.and_then(given::calculated),
+            _ => None,
+        };
+        Some((calculated.map_or(bytes, String::into_bytes), kind))
     }
 }
 
@@ -48,6 +57,7 @@ fn content_type(path: &str) -> Option<&'static str> {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" => "application/json; charset=utf-8",
         "csv" => "text/csv; charset=utf-8",
+        "tsv" => "text/tab-separated-values; charset=utf-8",
         "md" | "markdown" => "text/markdown; charset=utf-8",
         "txt" => "text/plain; charset=utf-8",
         "svg" => "image/svg+xml; charset=utf-8",
@@ -91,6 +101,7 @@ mod tests {
             ("site/notes.md", "# Notes"),
             ("site/setup.sh", "echo hello"),
             ("site/keys.json", "api_key=sk-live-123456789"),
+            ("site/sales.csv", "month,total\nJul,12\nAll,=B2*2\n"),
             ("above.css", "body{}"),
         ] {
             std::fs::write(root.join(path), text).unwrap();
@@ -103,6 +114,8 @@ mod tests {
         );
         assert!(files.read("img/logo.svg").is_some());
         assert_eq!(files.read("notes.md").unwrap().0, b"# Notes");
+        let sales = files.read("sales.csv").unwrap().0;
+        assert_eq!(sales, b"month,total\nJul,12\nAll,24\n");
         for refused in [
             "setup.sh",
             "keys.json",

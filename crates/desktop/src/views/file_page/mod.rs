@@ -11,6 +11,7 @@ mod leave;
 mod open;
 mod playback;
 mod song;
+mod table;
 mod team;
 mod video;
 mod viewer;
@@ -554,7 +555,7 @@ impl FilePage {
             FileKind::Canvas | FileKind::Slides => self.load_canvas(cx),
             FileKind::Song => self.load_song(cx),
             FileKind::Video => self.load_video(cx),
-            FileKind::Doc | FileKind::Text => self.load_document(cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.load_document(cx),
             _ => self.load_viewer(cx),
         }
     }
@@ -618,7 +619,7 @@ impl FilePage {
             self.reset_canvas_for_retarget(window, cx);
         } else {
             match self.kind {
-                FileKind::Doc | FileKind::Text => {
+                FileKind::Doc | FileKind::Text | FileKind::Table => {
                     let clean = !self.document.dirty(cx);
                     let mdx_changed = old_is_mdx != new_is_mdx;
                     self.document.reset_for_retarget(
@@ -662,7 +663,7 @@ impl FilePage {
             FileKind::Song => self.save_song(cx),
             FileKind::Video => self.save_video(cx),
             FileKind::Canvas | FileKind::Slides => self.save_canvas(cx),
-            FileKind::Doc | FileKind::Text => self.save_document(cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.save_document(cx),
             _ => {}
         }
     }
@@ -690,6 +691,7 @@ impl FilePage {
             FileKind::Canvas | FileKind::Slides => self.drop_canvas_selection(),
             FileKind::Song => self.song.unpick(),
             FileKind::Video => self.video.picked = false,
+            FileKind::Table => self.drop_table_selection(),
             _ => {}
         }
         self.sync_selection(cx);
@@ -702,6 +704,7 @@ impl FilePage {
             FileKind::Canvas | FileKind::Slides => self.canvas_selection(),
             FileKind::Song => self.song.selection_label().map(Picked::from),
             FileKind::Video => self.video.selection_label().map(Picked::from),
+            FileKind::Table => self.table_selection(),
             _ => None,
         }
     }
@@ -717,15 +720,21 @@ impl FilePage {
             FileKind::Canvas | FileKind::Slides => self.render_canvas(rush, window, cx),
             FileKind::Song => self.render_song(rush, width, cx),
             FileKind::Video => self.render_video(rush, width, window, cx),
-            FileKind::Doc | FileKind::Text => self.render_document(rush, width, window, cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => {
+                self.render_document(rush, width, window, cx)
+            }
             _ => self.render_viewer(rush, width, window, cx),
         }
     }
 }
 
 impl Focusable for FilePage {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        // A table takes what is typed as soon as it is open.
+        match &self.document.table {
+            Some(table) if !table.source => table.focus_handle(cx),
+            _ => self.focus.clone(),
+        }
     }
 }
 

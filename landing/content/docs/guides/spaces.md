@@ -13,7 +13,7 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 
 Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
 
-- **Documents, canvases, slides, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
+- **Documents, tables, canvases, slides, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Web pages** (`.html`) open running. See [Pages](#pages).
 - **Pictures, audio, video, and PDFs** open in a viewer: zoom and pan pictures, scrub audio and video, and page through PDFs.
 - **Word, Excel and PowerPoint files** open for reading in the macOS app, as do `.rtf` and `.odt`. Page through the slides, switch between a workbook's sheets, and zoom, from the tools at the bottom. A file saved again in its own app shows its new content where you were. To change it, choose **Open in default app** from the menu in the page header. A line under the header says what can't be shown, such as a workbook's charts. On Windows and Linux a click shows the file in its folder.
@@ -94,6 +94,22 @@ A deck is a folder that ends in `.slides`. Its slides are ordinary `.html` and `
 <Note>
 Slides run, present and export in the macOS app. On Windows and Linux they show as pictures, and you can still arrange them and write notes.
 </Note>
+
+## Tables
+
+A `.csv` or `.tsv` file opens as a table you can edit, and **New › Table** starts an empty one. Ask your bots to fill it, or type in it yourself.
+
+- **Write** by picking a cell and typing. `tab` goes to the next cell, and `return` to the row below. To change what is in a cell, double-click it or press `return`.
+- **Calculate** with formulas as in Excel or Google Sheets. Type `=` and click the cells you want, such as `=SUM(E2:E9)`. A result is written like the numbers it comes from, so amounts stay amounts. Pick several numbers to see their sum and average without a formula.
+- **Copy and paste** within a table, or to and from Excel, Numbers and Google Sheets.
+- **Sort and filter** from the menu on a right-click. **Show only** keeps the rows with the same value, and a line above the table brings the others back.
+- **Search** with `⌘F`, and undo with `⌘Z`.
+
+The first row stays in view when it holds the names of the columns. If RushDino gets that wrong, right-click the first row and change **First row is names**.
+
+The file stays a plain CSV that other apps open. RushDino saves your formulas in it and rewrites only the rows you change. A page, a chart or a bot that reads the file gets the results. A CSV has no room for colors, column widths or a second sheet, so a table has none of these to save.
+
+You can edit files of up to 8 MB, about 100,000 rows. Larger ones show their start.
 
 ## Per-file team chat
 

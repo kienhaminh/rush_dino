@@ -115,6 +115,7 @@ const MAX_ATTEMPTS: i64 = 5;
 const MAX_LONG_POLL_MS: u64 = 10_000;
 /// The most text one read brings back; a longer file is read in parts.
 const MAX_READ_BYTES: usize = 32 * 1024;
+const MAX_VALUES_BYTES: usize = 20 * 1024;
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_EDITS: usize = 50;
 /// A picture or a stretch of sound, as base64. The route takes 2 MiB in all.
@@ -532,6 +533,9 @@ pub struct Request {
     reason: Option<String>,
     #[serde(default)]
     lines: Option<ReadLines>,
+    /// What the formulas in the lines of a table that was read give, one `E2 = 120` a line.
+    #[serde(default)]
+    values: Option<String>,
     #[serde(default)]
     look: Option<PageLook>,
     #[serde(default)]
@@ -1807,7 +1811,8 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             };
             let brought = match kind.as_str() {
                 "read" if raw_result.starts_with("text:") => {
-                    Some(json!({ "text": raw_result, "lines": req.lines }))
+                    let values = req.values.filter(|text| text.len() <= MAX_VALUES_BYTES);
+                    Some(json!({ "text": raw_result, "lines": req.lines, "values": values }))
                 }
                 "look" if raw_result == "seen" => req.look.map(|mut look| {
                     look.problems.truncate(MAX_PROBLEMS);
@@ -1950,6 +1955,7 @@ mod tests {
             entry: None,
             reason: None,
             lines: None,
+            values: None,
             look: None,
             film: None,
             sound: None,

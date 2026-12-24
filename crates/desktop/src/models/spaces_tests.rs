@@ -506,6 +506,19 @@ fn a_new_file_takes_the_first_free_name() {
     );
 }
 
+// Failure cases: the server refuses a kind it has no name for, or a table comes back from it as a
+// plain text.
+#[test]
+fn a_table_is_a_text_to_the_server_and_a_table_here() {
+    assert_eq!(FileKind::from_name("Sales.CSV"), FileKind::Table);
+    assert_eq!(serde_json::to_value(FileKind::Table).unwrap(), "text");
+    let back: FileKind = serde_json::from_value("text".into()).unwrap();
+    assert_eq!(back.of("reports/sales.tsv"), FileKind::Table);
+    assert_eq!(back.of("reports/notes.txt"), FileKind::Text);
+    assert_eq!(NewFileKind::Table.free_name(&[], ""), "Untitled.csv");
+    assert!(has_versions("reports/sales.csv") && !has_versions("reports/notes.txt"));
+}
+
 #[test]
 fn a_sent_tag_reads_as_its_label() {
     let link = space_file_link("s1", "art/Logo board.canvas");

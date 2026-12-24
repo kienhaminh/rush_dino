@@ -451,6 +451,7 @@ impl FilePage {
             FileKind::Song => "the song",
             FileKind::Video => "the video",
             FileKind::Doc => "the page",
+            FileKind::Table => "the table",
             _ if crate::models::spaces::is_page(&self.path) => "the page",
             _ => "the file",
         };

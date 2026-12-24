@@ -1698,3 +1698,5 @@ struct Item in src/models/media/office/lists.rs
 struct Note in src/models/media/office.rs
 struct Table in src/models/media/office.rs
 struct Whole in src/models/media/office.rs
+# What a table puts on the clipboard.
+struct Copied in src/models/sheet/edit.rs

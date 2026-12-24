@@ -40,6 +40,11 @@ description: >-
   text of 32px or more, details in the notes, and real pictures, charts or diagrams where they say more
   than a list. Look at each slide with view_page at width 1920 and height 1080: nothing may overlap or
   run past the edge.
+  A .csv or .tsv file opens as a table the operator can edit. Its first row names the columns. A cell
+  that starts with = is a formula as in Excel, with the English names of the functions
+  ("=SUM(E2:E9)"), and a cell with a comma in it stands in quotes. Write a formula where a number
+  follows from others, so that it stays right when they change. A read brings the formulas as they
+  are written and what they give in values; pages and charts get only what they give.
   After changing a page or a frame, look at it with view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
   [name](rushdino://space/<space_id>/<url-encoded path>).
 parameters:

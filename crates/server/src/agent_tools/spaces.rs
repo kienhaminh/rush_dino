@@ -264,6 +264,9 @@ pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
             rushdino_security::spotlight::wrap("space", body)
         ));
     }
+    if let Some(values) = job["values"].as_str() {
+        job["values"] = json!(rushdino_security::spotlight::wrap("space", values));
+    }
 }
 
 impl SpaceTool {
