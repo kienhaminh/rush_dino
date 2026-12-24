@@ -20,24 +20,24 @@ const open = async (html, width, height) => {
   return { page, failed };
 };
 const run = (page, script) => page.evaluate(`(async () => {${script}\n})()`).then(JSON.parse);
+// Whether there is anything but the ground at a place.
+const drawn = async (page, x, y, width, height) => {
+  const png = (await page.screenshot({ clip: { x, y, width, height } })).toString("base64");
+  return page.evaluate(async (png) => {
+    const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const pen = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+    pen.drawImage(picture, 0, 0);
+    const { data } = pen.getImageData(0, 0, picture.width, picture.height);
+    return data.some((part, i) => part !== data[i % 4]);
+  }, png);
+};
 
 const slide = async (body, style = "") => {
   const { page, failed } = await open(`<!doctype html><meta charset="utf-8">
 <style>body{margin:0;width:800px;height:450px;position:relative;font:20px/30px Arial}h1,p,ul{margin:0}${style}</style>${body}`, 800, 450);
   const words = await run(page, source("words.js"));
   const text = words.map((box) => box.paragraphs.map((one) => one.runs.map((run) => run.br ? "/" : run.text).join("")).join("|"));
-  // Whether there is anything but the ground at a place.
-  const drawn = async (x, y, width, height) => {
-    const png = (await page.screenshot({ clip: { x, y, width, height } })).toString("base64");
-    return page.evaluate(async (png) => {
-      const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-      const pen = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
-      pen.drawImage(picture, 0, 0);
-      const { data } = pen.getImageData(0, 0, picture.width, picture.height);
-      return data.some((part, i) => part !== data[i % 4]);
-    }, png);
-  };
-  return { words, text, drawn, end: async () => { assert.deepEqual(failed, []); await page.close(); } };
+  return { words, text, drawn: (...place) => drawn(page, ...place), end: async () => { assert.deepEqual(failed, []); await page.close(); } };
 };
 
 const tests = {
@@ -77,38 +77,58 @@ const tests = {
     await end();
   },
 
-  // Failure cases: a line, a row or a picture is cut through; a heading ends a page; some of the
-  // document is on no page; lines whose letters touch are each on a page of their own.
+  // Failure cases: a line, a row or a picture is cut through, or runs into the margin of the next
+  // sheet; a heading ends a sheet; some of the document is on no sheet or on two; lines whose
+  // letters touch are each on a sheet of their own; the last columns of a wide table are cut off.
   async "a document is cut between its lines"() {
     const text = (n) => `<p>${"Một câu của văn bản này. ".repeat(n)}</p>`;
     const rows = Array.from({ length: 30 }, (_, i) => `<tr><td>${i}</td><td>${"ô ".repeat(i % 7 * 20)}</td></tr>`).join("");
+    const picture = (size) => `<img src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2" ${size}><path fill="red" d="M0 0h4v2h-4z"/></svg>`)}">`;
     const { page, failed } = await open(`<!doctype html><meta charset="utf-8"><style>${readFileSync(new URL("../../src/models/export/paper/paper.css", import.meta.url), "utf8")}</style>
 <h1>A</h1>${text(40)}${text(90)}<h2>B</h2>${text(60)}<table>${rows}</table><h2>C</h2>${text(200)}<div style="line-height:1">${text(150)}</div><p><img src="gone.png" alt="Ảnh"></p>
-<blockquote><p>[!NOTE]\nNhớ</p></blockquote><details><summary>Thêm</summary>${text(5)}</details>`, 451, 700);
-    const cuts = await run(page, source("paper.js").replace('"%HEIGHT%"', "698"));
-    assert.ok(cuts.length > 3, `${cuts.length} pages`);
-    const said = await page.evaluate((cuts) => {
-      const wrong = [];
-      const onOne = (what, { top, bottom }) => {
-        // Letters touch the edges of their room nowhere.
-        if (!cuts.some(([from, high]) => top >= from - 2 && bottom <= from + high + 2)) wrong.push(what);
-      };
-      const range = document.createRange();
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        if (!walker.currentNode.data.trim()) continue;
-        range.selectNodeContents(walker.currentNode);
-        for (const line of range.getClientRects()) if (line.width > 1) onOne(walker.currentNode.data.slice(0, 20), line);
-      }
-      for (const row of document.querySelectorAll("tr")) onOne(`row ${row.rowIndex}`, row.getBoundingClientRect());
-      for (const heading of document.querySelectorAll("h2")) {
-        const { top } = heading.getBoundingClientRect(), next = heading.nextElementSibling.getBoundingClientRect().top;
-        if (!cuts.some(([from, high]) => top >= from - 1 && next + 16 <= from + high)) wrong.push(`${heading.textContent} alone`);
-      }
-      return { wrong, note: document.querySelector("blockquote").innerText, picture: document.images.length };
-    }, cuts);
-    assert.deepEqual(said, { wrong: [], note: "Note\n\nNhớ", picture: 0 });
-    assert.ok(cuts.every(([, high], i) => high <= 698 && (high > 400 || i === cuts.length - 1)), JSON.stringify(cuts));
+<p>${picture('width="300" height="400"')}</p><p>${picture('width="300" height="400"')}</p><p>${picture("")}</p><table><tr>${"<td>mộttừdài</td>".repeat(14)}</tr></table>
+<blockquote><p>[!NOTE]\nNhớ</p></blockquote><details><summary>Thêm</summary>${text(5)}</details>`, 595, 842);
+    const { sheets, missing } = await run(page, source("paper.js").replace('"%PAPER%"', "[595, 842, 72]"));
+    assert.ok(sheets > 5, `${sheets} sheets`);
+    assert.deepEqual(missing, ["gone.png"]);
+    const times = {}, wrong = [], filled = [];
+    for (let n = 0; n < sheets; n++) {
+      const on = await page.evaluate((n) => {
+        turnTo(n);
+        const sheet = document.querySelector("paper-sheet").getBoundingClientRect();
+        const on = { whole: [], wrong: [], room: [sheet.left, sheet.top, sheet.right], high: sheet.height };
+        const look = (what, { left, top, right, bottom }) => {
+          // Letters touch the edges of their room nowhere.
+          if (top >= sheet.top - 2 && bottom <= sheet.bottom + 2) on.whole.push(what);
+          else if (bottom > sheet.top + 2 && top < sheet.bottom - 2) on.wrong.push(`${what} is cut`);
+          if (left < sheet.left - 1 || right > sheet.right + 1) on.wrong.push(`${what} is too wide`);
+        };
+        const range = document.createRange();
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let i = 0; walker.nextNode(); i++) {
+          if (!walker.currentNode.data.trim()) continue;
+          range.selectNodeContents(walker.currentNode);
+          [...range.getClientRects()].forEach((line, j) => line.width > 1 && look(`text ${i} line ${j}`, line));
+        }
+        document.querySelectorAll("tr, img").forEach((one, i) => look(`${one.localName} ${i}`, one.getBoundingClientRect()));
+        for (const heading of document.querySelectorAll("h2")) {
+          const { top } = heading.getBoundingClientRect(), next = heading.nextElementSibling.getBoundingClientRect().top;
+          if (top >= sheet.top - 1 && top < sheet.bottom && next + 16 > sheet.bottom) on.wrong.push(`${heading.textContent} alone`);
+        }
+        return on;
+      }, n);
+      assert.deepEqual(on.room, [72, 72, 523]);
+      wrong.push(...on.wrong);
+      filled.push(on.high);
+      for (const what of on.whole) times[what] = (times[what] ?? 0) + 1;
+      for (const y of [0, 770]) assert.equal(await drawn(page, 0, y, 595, 72), false, `margin of sheet ${n} at ${y}`);
+      assert.ok(await drawn(page, 72, 72, 451, 698), `sheet ${n} is empty`);
+    }
+    assert.deepEqual(wrong, []);
+    assert.deepEqual(Object.entries(times).filter(([, n]) => n !== 1), []);
+    assert.ok(times["img 32"], JSON.stringify(Object.keys(times).filter((what) => what.startsWith("img"))));
+    assert.ok(filled.every((high) => high <= 698), JSON.stringify(filled));
+    assert.equal(await page.evaluate(() => document.querySelector("blockquote").innerText), "Note\n\nNhớ");
     assert.deepEqual(failed, []);
     await page.close();
   },

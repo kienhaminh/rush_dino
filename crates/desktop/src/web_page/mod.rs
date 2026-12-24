@@ -90,7 +90,7 @@ pub enum Take {
     Picture,
     /// A PDF with all of it on one page.
     Sheet,
-    /// A PDF of A4 pages, for a page as wide as their text ([`TEXT_WIDTH`]).
+    /// A PDF of A4 pages, for a page as wide as they are ([`PAPER_WIDTH`]).
     Paper,
     /// A PNG of the window without its words, and what these say, as JSON.
     Words,
@@ -100,8 +100,7 @@ pub enum Take {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PAPER: (f64, f64) = (595.0, 842.0);
 const MARGIN: f64 = 72.0;
-/// How wide the text of an A4 page is.
-pub const TEXT_WIDTH: u32 = (PAPER.0 - 2.0 * MARGIN) as u32;
+pub const PAPER_WIDTH: u32 = PAPER.0 as u32;
 
 impl LookAt {
     /// As a bot sees a page: at its own size, once it has settled.
@@ -162,8 +161,9 @@ pub fn css(color: gpui::Hsla) -> String {
 pub struct Seen {
     /// The picture or the PDF that was taken.
     pub picture: Vec<u8>,
-    /// The words that are not in it.
-    pub words: Option<String>,
+    /// What the app read out of the page, as JSON: the words that are not in the picture, or the
+    /// pictures that a document on paper goes without.
+    pub told: Option<String>,
     pub page_height: u32,
     pub problems: Vec<String>,
 }

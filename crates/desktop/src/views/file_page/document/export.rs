@@ -15,7 +15,7 @@ use crate::models::spaces::{FileKind, file_name, file_stem, is_page};
 use crate::views::file_page::FilePage;
 use crate::views::file_page::export::{Export, Exported, Format, Written, off_thread, without};
 use crate::views::file_page::table::READ_AT_MOST;
-use crate::web_page::{self, LookAt, PageSource, RUNS, TEXT_WIDTH, Take};
+use crate::web_page::{self, LookAt, PAPER_WIDTH, PageSource, RUNS, Take};
 
 /// The largest file read whole when the page holds only its start.
 const LARGEST: u64 = 64 * 1024 * 1024;
@@ -175,7 +175,7 @@ impl FilePage {
         let source = PageSource::frame(files, format!("{}.html", self.path));
         let at = LookAt {
             take: Take::Paper,
-            ..LookAt::window(TEXT_WIDTH, 700, 0)
+            ..LookAt::window(PAPER_WIDTH, 700, 0)
         };
         Ok(async move {
             let page = off_thread(move || {
@@ -184,9 +184,10 @@ impl FilePage {
                 Ok(paper::html(title.as_deref(), text))
             });
             let seen = web_page::look(source, page.await?, at).await?;
+            let missing = seen.told.and_then(|told| serde_json::from_str(&told).ok());
             Ok(Exported {
                 bytes: seen.picture,
-                note: seen.problems.first().cloned(),
+                note: without(&missing.unwrap_or_else(Vec::new)),
             })
         })
     }

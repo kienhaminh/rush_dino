@@ -175,7 +175,7 @@ impl FilePage {
             let seen = looks.await?;
             off_thread(move || {
                 let slides = seen.into_iter().zip(slides).map(|(seen, (size, notes))| {
-                    let words = seen.words.ok_or("the words of a slide could not be read")?;
+                    let words = seen.told.ok_or("the words of a slide could not be read")?;
                     Ok(Slide {
                         size,
                         picture: seen.picture,

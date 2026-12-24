@@ -20,7 +20,7 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNumber, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
-use objc2_pdf_kit::{PDFDisplayBox, PDFDocument, PDFPage};
+use objc2_pdf_kit::PDFDocument;
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKPDFConfiguration, WKScriptMessage,
@@ -50,9 +50,9 @@ const FRAME: &str = include_str!("frame.js");
 
 /// What lays out and mends the page of an Office file.
 const OFFICE: &str = include_str!("office.js");
-/// What reads the words of a slide, and what cuts a document into pages.
+/// What reads the words of a slide, and what lays a document out as sheets of paper.
 const WORDS: &str = include_str!("words.js");
-const CUTS: &str = include_str!("paper.js");
+const SHEETS: &str = include_str!("paper.js");
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 /// A long document has more pages to draw.
@@ -892,36 +892,19 @@ fn undrawn(error: *mut NSError) -> String {
     )
 }
 
+/// Binds PDFs of a page each into one.
 pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-    bind_with(pages, |_| ())
-}
-
-/// Binds PDFs of a page each into one. `each` may change a page before.
-fn bind_with(pages: &[Vec<u8>], each: impl Fn(&PDFPage)) -> Result<Vec<u8>, String> {
     let bound = unsafe { PDFDocument::new() };
     for page in pages {
         let page = NSData::with_bytes(page);
         let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
             .and_then(|document| unsafe { document.pageAtIndex(0) })
             .ok_or("A page of the PDF could not be read")?;
-        each(&page);
         unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
     }
     unsafe { bound.dataRepresentation() }
         .map(|pdf| pdf.to_vec())
         .ok_or_else(|| "The PDF could not be written".to_owned())
-}
-
-/// Puts the text of a page at the top left of a sheet of paper, within its margins.
-fn on_paper(page: &PDFPage) {
-    let NSRect { origin, size } = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
-    let sheet = NSRect::new(
-        NSPoint::new(origin.x - MARGIN, origin.y + size.height + MARGIN - PAPER.1),
-        NSSize::new(PAPER.0, PAPER.1),
-    );
-    for kind in [PDFDisplayBox::MediaBox, PDFDisplayBox::CropBox] {
-        unsafe { page.setBounds_forBox(sheet, kind) };
-    }
 }
 
 impl Drop for WebPage {
@@ -1127,39 +1110,52 @@ fn picture(id: uuid::Uuid, page_height: u32) {
                 });
             }),
             Take::Paper => {
-                let high = PAPER.1 - 2.0 * MARGIN;
-                let cuts = CUTS.replace("\"%HEIGHT%\"", &high.to_string());
-                call(&page.view, &cuts, mtm, move |cuts| {
-                    let cuts = cuts.and_then(|cuts| serde_json::from_str(&cuts).ok());
-                    let cuts: Vec<(f64, f64)> = cuts.unwrap_or_default();
-                    print_pages(id, page_height, cuts, Vec::new());
+                let paper = format!("[{}, {}, {MARGIN}]", PAPER.0, PAPER.1);
+                let script = SHEETS.replace("\"%PAPER%\"", &paper);
+                call(&page.view, &script, mtm, move |told| {
+                    let laid: Option<Laid> = told.and_then(|told| serde_json::from_str(&told).ok());
+                    let Some(Laid { sheets, missing }) = laid else {
+                        let error = "The document could not be cut into pages".to_owned();
+                        return drawn(id, page_height, Err(error), None);
+                    };
+                    print_sheets(id, page_height, sheets, missing.to_string(), Vec::new());
                 });
             }
         }
     });
 }
 
-/// Draws the pages of a document one after the other: how far down each starts, and how high it
-/// is.
-fn print_pages(id: uuid::Uuid, height: u32, cuts: Vec<(f64, f64)>, mut pages: Vec<Vec<u8>>) {
-    let Some((top, high)) = cuts.get(pages.len()).copied() else {
-        let pdf = match pages.is_empty() {
-            true => Err("The document could not be cut into pages".to_owned()),
-            false => bind_with(&pages, on_paper),
-        };
-        return drawn(id, height, pdf, None);
-    };
+/// What `paper.js` answers.
+#[derive(serde::Deserialize)]
+struct Laid {
+    sheets: usize,
+    missing: serde_json::Value,
+}
+
+/// Draws the sheets of a document one after the other.
+fn print_sheets(
+    id: uuid::Uuid,
+    height: u32,
+    sheets: usize,
+    missing: String,
+    mut pages: Vec<Vec<u8>>,
+) {
+    if pages.len() == sheets {
+        return drawn(id, height, bind(&pages), Some(missing));
+    }
+    let turn = format!("turnTo({}); return ''", pages.len());
     with_page(id, |page, mtm| {
-        let part = NSRect::new(
-            NSPoint::new(0., top),
-            NSSize::new(PAPER.0 - 2.0 * MARGIN, high),
-        );
-        page.print(Some(part), mtm, move |pdf| match pdf {
-            Ok(pdf) => {
-                pages.push(pdf);
-                print_pages(id, height, cuts, pages);
-            }
-            Err(error) => drawn(id, height, Err(error), None),
+        call(&page.view, &turn, mtm, move |_| {
+            with_page(id, |page, mtm| {
+                let sheet = NSRect::new(NSPoint::new(0., 0.), NSSize::new(PAPER.0, PAPER.1));
+                page.print(Some(sheet), mtm, move |pdf| match pdf {
+                    Ok(pdf) => {
+                        pages.push(pdf);
+                        print_sheets(id, height, sheets, missing, pages);
+                    }
+                    Err(error) => drawn(id, height, Err(error), None),
+                });
+            });
         });
     });
 }
@@ -1172,19 +1168,14 @@ fn with_page(id: uuid::Uuid, then: impl FnOnce(&WebPage, MainThreadMarker)) {
     });
 }
 
-fn drawn(
-    id: uuid::Uuid,
-    page_height: u32,
-    picture: Result<Vec<u8>, String>,
-    words: Option<String>,
-) {
+fn drawn(id: uuid::Uuid, page_height: u32, picture: Result<Vec<u8>, String>, told: Option<String>) {
     let problems = LOOKS.with_borrow(|looks| {
         let looking = looks.get(&id);
         looking.map(|looking| looking.problems.borrow().clone())
     });
     let seen = picture.map(|picture| Seen {
         picture,
-        words,
+        told,
         page_height,
         problems: problems.unwrap_or_default(),
     });
