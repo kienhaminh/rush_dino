@@ -65,10 +65,16 @@ pub(crate) fn shown<R: Read + Seek>(
             _ => diagram(root),
         });
     }
-    let pictures = node
+    let has = |names: [&str; 2]| {
+        let mut parts = node.descendants();
+        parts.any(|part| names.contains(&part.tag_name().name()))
+    };
+    // One that is there for its look alone says nothing.
+    let looks = node
         .descendants()
-        .any(|part| matches!(part.tag_name().name(), "pic" | "imagedata"));
-    Ok(pictures.then(|| picture(node)))
+        .filter(|part| part.tag_name().name() == "decorative")
+        .any(|part| value(part, "val").is_some_and(|val| matches!(val, "1" | "true")));
+    Ok((has(["pic", "imagedata"]) && !looks).then(|| picture(node)))
 }
 
 /// A picture as what its author says of it, which is often nothing.

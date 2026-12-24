@@ -201,7 +201,7 @@ mod tests {
     }
 
     // Failure cases: slides come in the order they were made, a hidden slide or the speaker's
-    // notes go unsaid, and a table or a chart is missing.
+    // notes go unsaid, a table or a chart is missing, or each picture behind a slide is told of.
     #[test]
     fn a_deck_is_read_as_it_is_shown() {
         let sub = "<a:p><a:pPr lvl=\"1\"/><a:r><a:t>Under it</a:t></a:r></a:p>";
@@ -216,9 +216,14 @@ mod tests {
             cells(["Khoản", "Giá"]),
             cells(["A|B", "5"])
         );
+        let picture = |look: &str| {
+            format!("<p:pic><p:nvPicPr><p:cNvPr id=\"4\">{look}</p:cNvPr></p:nvPicPr></p:pic>")
+        };
+        let pictures = picture("<a:ext><adec:decorative xmlns:adec=\"d\" val=\"1\"/></a:ext>")
+            + &picture("<a:ext><adec:decorative xmlns:adec=\"d\" val=\"0\"/></a:ext>");
         let first = slide(
             &format!(
-                "{}{number}<p:grpSp>{table}</p:grpSp>",
+                "{pictures}{}{number}<p:grpSp>{table}</p:grpSp>",
                 text(&(says("Kế hoạch") + sub))
             ),
             "",
@@ -254,7 +259,7 @@ mod tests {
         ]);
         assert_eq!(
             found,
-            "--- Slide 1 of 2 ---\nKế hoạch\n- Under it\n\
+            "--- Slide 1 of 2 ---\n[Picture]\nKế hoạch\n- Under it\n\
              | Khoản | Giá |\n| --- | --- |\n| A\\|B | 5 |\n\
              [Notes]\nNói chậm\n\n\
              --- Slide 2 of 2 (hidden) ---\n[Chart, pie: Doanh thu]\n\
