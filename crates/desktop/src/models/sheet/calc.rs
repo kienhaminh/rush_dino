@@ -336,7 +336,7 @@ impl Work<'_> {
     fn lay_out(&mut self, places: &[Place]) -> Option<()> {
         let is_many = |place: &&Place| matches!(&self.formulas[place], Ok(expr) if expr.is_many());
         let many: Vec<_> = places.iter().filter(is_many).copied().collect();
-        // Many times as many cells as there are, so only their hashes are kept.
+        // What was filled in each round, by hash: many rounds of it would take much memory.
         let hashes = RandomState::new();
         let mut before = HashSet::new();
         let mut rounds = 0;
