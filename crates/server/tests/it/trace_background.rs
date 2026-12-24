@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use crate::support::server::write_artifact;
 use crate::trace_autonomous::{
-    children_of, get, post_json, start_app_with, text, text_of, tool_call,
+    children_of, get, post_json, settled_inbox_trace, start_app_with, text, text_of, tool_call,
 };
 
 async fn mock_completions(Json(body): Json<Value>) -> Response {
@@ -70,27 +70,6 @@ async fn create_agent(client: &reqwest::Client, base: &str, mut body: Value) -> 
     agent["id"].as_str().expect("created bot UUID").to_owned()
 }
 
-/// Waits until `query` lists exactly one settled root, then returns the list and its tree.
-async fn settled_single_root(client: &reqwest::Client, base: &str, query: &str) -> (Value, Value) {
-    tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let list = get(client, format!("{base}/api/traces?{query}")).await;
-            let items = list["items"].as_array().cloned().unwrap_or_default();
-            if let Some(root) = items.first() {
-                if root["status"] != "running" {
-                    assert_eq!(items.len(), 1, "one root: {list}");
-                    let trace_id = root["traceId"].as_str().expect("traceId");
-                    let tree = get(client, format!("{base}/api/traces/{trace_id}")).await;
-                    return (list, tree);
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("root settles")
-}
-
 async fn assign(client: &reqwest::Client, base: &str, agent: &str, message: &str) -> Value {
     post_json(
         client,
@@ -119,8 +98,7 @@ async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
     .await;
 
     let assignment = assign(&client, &base, "courier", "deliver the morning mail").await;
-    let (list, tree) =
-        settled_single_root(&client, &base, &format!("agentId={courier_id}&limit=10")).await;
+    let (list, tree) = settled_inbox_trace(&client, &base, &courier_id).await;
 
     let root = &tree["root"];
     let span = &root["span"];
@@ -214,8 +192,7 @@ async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
     );
     assert_eq!(courier_root["span"]["status"], "ok", "{courier_root}");
 
-    let (scout_list, scout_tree) =
-        settled_single_root(&client, &base, &format!("agentId={scout_id}&limit=10")).await;
+    let (scout_list, scout_tree) = settled_inbox_trace(&client, &base, &scout_id).await;
     let scout_root = &scout_tree["root"];
     assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
     assert_eq!(scout_root["span"]["agentId"], scout_id, "{scout_root}");

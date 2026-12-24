@@ -1,28 +1,21 @@
 //! Videos looked at, listened to, split from their sound and retouched.
 use super::{
-    tests::{request, PAYLOADS},
+    tests::{complete, request, space_with_device_grant, PAYLOADS},
     *,
 };
 use base64::Engine as _;
 
 async fn linked() -> (tempfile::TempDir, SqlitePool) {
     let temp = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
-        .await
-        .unwrap();
-    for sql in [
-        "INSERT INTO spaces(id,name,path) VALUES ('s','Space','/test')",
+    let pool = space_with_device_grant(&temp).await;
+    sqlx::query(
         "INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) \
          VALUES ('s','talk','talk.mp4','footage',9000,'rev'), \
                 ('s','cut','cut.rdvideo','video',900,'rev')",
-    ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
-    }
-    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES ('s',?)")
-        .bind(rushdino_common::digest::sha256_hex("device-token"))
-        .execute(&pool)
-        .await
-        .unwrap();
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     (temp, pool)
 }
 
@@ -35,18 +28,6 @@ async fn claim(pool: &SqlitePool, supports_video: bool) -> Value {
         ..request("claim", None)
     };
     execute(pool, "s", claim).await.unwrap().0["job"].clone()
-}
-
-async fn complete(
-    pool: &SqlitePool,
-    job: &Value,
-    result: &str,
-    with: impl FnOnce(&mut Request),
-) -> Result<()> {
-    let mut done = request("complete", Some(job));
-    done.result = Some(result.into());
-    with(&mut done);
-    execute(pool, "s", done).await.map(|_| ())
 }
 
 async fn ask(pool: &SqlitePool, path: &str, operation: &str, content: Content) -> Result<Value> {
