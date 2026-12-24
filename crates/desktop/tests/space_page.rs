@@ -17,14 +17,18 @@ mod native {
     use std::time::{Duration, Instant};
 
     use gpui::{AppContext as _, VisualTestAppContext, px, size};
+    use objc2::rc::Retained;
+    use objc2::{AllocAnyThread as _, msg_send};
+    use objc2_foundation::{NSArray, NSData};
+    use objc2_pdf_kit::{PDFDisplayBox, PDFDocument};
     use rushdino_desktop::{
         assets::RushAssets,
         fonts,
-        models::spaces::FileKind,
+        models::{export::paper, spaces::FileKind},
         state::AppState,
         theme,
         views::file_page::snapshot::{file_changed, page, running_page},
-        web_page::{self, LookAt, PageSource, Seen},
+        web_page::{self, LookAt, PageSource, Seen, TEXT_WIDTH, Take},
     };
 
     use crate::my_space::MySpace;
@@ -43,7 +47,16 @@ mod native {
             .unwrap()
             .for_bot();
         let at = LookAt::window(width, height, top);
-        let looking = runtime.spawn(web_page::look(PageSource::page(page), space.read(path), at));
+        look_at(&runtime, PageSource::page(page), space.read(path), at)
+    }
+
+    fn look_at(
+        runtime: &tokio::runtime::Runtime,
+        source: PageSource,
+        text: String,
+        at: LookAt,
+    ) -> Result<Seen, String> {
+        let looking = runtime.spawn(web_page::look(source, text, at));
         while !looking.is_finished() {
             turn();
         }
@@ -56,6 +69,63 @@ mod native {
             std::fs::write(std::path::Path::new(&dir).join(name), &seen.picture).unwrap();
         }
         image::load_from_memory(&seen.picture).unwrap().to_rgba8()
+    }
+
+    /// A document on sheets of A4: every line of it is on one, as text, and its links work.
+    fn on_paper(space: &MySpace) {
+        std::fs::create_dir_all(space.root.join("Notes/img")).unwrap();
+        std::fs::write(
+            space.root.join("Notes/img/a.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"/>",
+        )
+        .unwrap();
+        let lines = (1..=400).map(|n| format!("Dòng {n:03} của kế hoạch.  \n"));
+        let text = format!(
+            "[Trang](https://example.com/) ![](img/a.svg) ![Thiếu](img/no.png)\n\n{}",
+            lines.collect::<String>()
+        );
+        let at = LookAt {
+            take: Take::Paper,
+            ..LookAt::window(TEXT_WIDTH, 700, 0)
+        };
+        let files = space.api.canvas_files(MySpace::ID).unwrap();
+        let source = PageSource::frame(files, "Notes/plan.md.html".into());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let page = paper::html(Some("Kế hoạch"), &text);
+        let seen = look_at(&runtime, source, page, at).unwrap();
+        if let Some(dir) = std::env::var_os("RUSHDINO_PAGE_SHOTS") {
+            std::fs::write(std::path::Path::new(&dir).join("paper.pdf"), &seen.picture).unwrap();
+        }
+        println!("on paper: {:?}", seen.problems);
+        assert!(
+            seen.problems
+                .iter()
+                .all(|problem| problem.contains("no.png"))
+        );
+        assert_eq!(seen.problems.len(), 1);
+        let (words, links) = unsafe {
+            let pdf = NSData::with_bytes(&seen.picture);
+            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &pdf).unwrap();
+            let pages: Vec<_> = (0..pdf.pageCount())
+                .map(|ix| pdf.pageAtIndex(ix).unwrap())
+                .collect();
+            for page in &pages {
+                let sheet = page.boundsForBox(PDFDisplayBox::MediaBox).size;
+                assert_eq!((sheet.width, sheet.height), (595., 842.));
+            }
+            assert!((10..16).contains(&pages.len()), "{} pages", pages.len());
+            let words = pages.iter().map(|page| page.string().unwrap().to_string());
+            let links: Retained<NSArray> = msg_send![&*pages[0], annotations];
+            (words.collect::<Vec<_>>(), links.count())
+        };
+        assert!(words[0].starts_with("Kế hoạch"), "{}", words[0]);
+        assert!(words[0].contains("Thiếu"), "{}", words[0]);
+        assert_eq!(links, 1);
+        for n in 1..=400 {
+            let line = format!("Dòng {n:03} của kế hoạch.");
+            let on = words.iter().filter(|words| words.contains(&line)).count();
+            assert_eq!(on, 1, "{line}");
+        }
     }
 
     /// A server with one connector tool, which takes its time.
@@ -135,6 +205,8 @@ fetch("docs/notes.md").then((file) => file.text()).then((text) => {{ throw new E
         assert!(told("read # Ghi chú"), "{:?}", seen.problems);
         let further = look(&space, "site/plan.html", (390, 844), 1200).unwrap();
         shot("phone.png", &further);
+
+        on_paper(&space);
 
         // What a page keeps and reads, and what the app answers it; a look changes nothing.
         write("Tools/keeps.html", KEEPS);

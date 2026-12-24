@@ -111,16 +111,38 @@ impl FilePage {
         Some(button.into_any_element())
     }
 
+    fn start_export(
+        &mut self,
+        format: Format,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Export, String> {
+        if self.kind.holds_frames() {
+            self.export_canvas(format, window, cx)
+        } else {
+            self.export_document(format, cx)
+        }
+    }
+
+    /// Writes the type the menu calls `label`, for tests on a real web view.
+    #[cfg(feature = "visual-snapshot")]
+    pub(super) fn write_as(
+        &mut self,
+        label: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<BoxFuture<'static, Written>, String> {
+        let formats = self.export_formats();
+        let format = formats.iter().find(|(_, name)| *name == label);
+        let (format, _) = format.ok_or_else(|| format!("{label} is not among {formats:?}"))?;
+        Ok(self.start_export(*format, window, cx)?.written)
+    }
+
     pub(super) fn export(&mut self, format: Format, window: &Window, cx: &mut Context<Self>) {
         if self.export.running {
             return;
         }
-        let export = if self.kind.holds_frames() {
-            self.export_canvas(format, window, cx)
-        } else {
-            self.export_document(format, cx)
-        };
-        match export {
+        match self.start_export(format, window, cx) {
             Ok(export) => self.save_export(export, cx),
             Err(error) => {
                 self.export.said = Some((error, true));

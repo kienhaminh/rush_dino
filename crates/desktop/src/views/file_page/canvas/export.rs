@@ -139,7 +139,7 @@ impl FilePage {
     }
 
     /// Draws all frames as a PDF with a page for each.
-    pub(in super::super) fn draw_pdf(
+    fn draw_pdf(
         &self,
         cx: &App,
     ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + use<>> {

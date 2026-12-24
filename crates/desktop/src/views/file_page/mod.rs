@@ -237,18 +237,23 @@ pub mod snapshot {
         view.update(cx, |view, _| view.run_on_board(script));
     }
 
-    /// Draws a deck as a PDF, or answers nothing while some of it is not read yet.
-    pub fn draw_deck(
+    /// What an export comes to: the file, and what there is to say about it.
+    pub type Exported = Result<(Vec<u8>, Option<String>), String>;
+
+    /// Exports the file as the type the menu calls `label`, without asking where to.
+    pub fn export(
         view: &Entity<FilePage>,
+        label: &str,
+        window: &gpui::Window,
         cx: &mut App,
-    ) -> Option<futures::channel::oneshot::Receiver<Result<Vec<u8>, String>>> {
+    ) -> Result<futures::channel::oneshot::Receiver<Exported>, String> {
         view.update(cx, |view, cx| {
-            let drawn = view.draw_pdf(cx)?;
-            let (send, pdf) = futures::channel::oneshot::channel();
-            super::spawn_api(&view.app_state, cx, drawn, move |_, drawn, _| {
-                let _ = send.send(drawn);
+            let written = view.write_as(label, window, cx)?;
+            let (send, file) = futures::channel::oneshot::channel();
+            super::spawn_api(&view.app_state, cx, written, move |_, written, _| {
+                let _ = send.send(written.map(|file| (file.bytes, file.note)));
             });
-            Some(pdf)
+            Ok(file)
         })
     }
 
