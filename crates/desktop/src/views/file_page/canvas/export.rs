@@ -21,6 +21,7 @@ fn look(take: Take, scale: f64) -> LookAt {
     LookAt {
         take,
         scale,
+        exact: true,
         ..LookAt::window(1, 1, 0)
     }
 }

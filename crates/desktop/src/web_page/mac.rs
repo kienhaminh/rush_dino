@@ -20,7 +20,7 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSHTTPURLResponse, NSNumber, NSObject, NSObjectProtocol,
     NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string,
 };
-use objc2_pdf_kit::PDFDocument;
+use objc2_pdf_kit::{PDFDisplayBox, PDFDocument, PDFPage};
 use objc2_web_kit::{
     WKContentRuleList, WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKPDFConfiguration, WKScriptMessage,
@@ -29,7 +29,7 @@ use objc2_web_kit::{
     WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 
-use super::{LookAt, MARGIN, MAX_PROBLEMS, PAPER, PageEvent, PageSource, Seen, Take, encoded};
+use super::{LookAt, MAX_PROBLEMS, PAPER, PageEvent, PageSource, Seen, Take, encoded};
 use crate::client::{PageFiles, PageHost};
 use crate::frame_render::imp::{self, RuleList};
 
@@ -53,6 +53,8 @@ const OFFICE: &str = include_str!("office.js");
 /// What reads the words of a slide, and what lays a document out as sheets of paper.
 const WORDS: &str = include_str!("words.js");
 const SHEETS: &str = include_str!("paper.js");
+/// The room around the text of a sheet, in points.
+const MARGIN: f64 = 72.0;
 /// A bot's look waits this long for the page to load, settle and be drawn.
 const LOOK_LIMIT: Duration = Duration::from_secs(9);
 /// A long document has more pages to draw.
@@ -822,31 +824,49 @@ impl WebPage {
     /// The view's area as a PNG.
     fn snapshot(
         &self,
-        width: f64,
+        at: LookAt,
         mtm: MainThreadMarker,
         then: impl FnOnce(Result<Vec<u8>, String>) + 'static,
     ) {
-        let config = unsafe { WKSnapshotConfiguration::new(mtm) };
-        unsafe { config.setSnapshotWidth(Some(&NSNumber::new_f64(width))) };
-        let then = Cell::new(Some(then));
-        let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-            let result = match unsafe { image.as_ref() } {
-                Some(image) => imp::png(image),
-                None => Err(undrawn(error)),
-            };
-            if let Some(then) = then.take() {
-                then(result);
-            }
-        });
-        unsafe {
-            self.view
-                .takeSnapshotWithConfiguration_completionHandler(Some(&config), &done)
-        };
+        if !at.exact {
+            return snapshot(&self.view, at.across(), mtm, then);
+        }
+        // WebKit counts in points, which a sharper screen has more pixels for.
+        let view = self.view.clone();
+        call(
+            &self.view,
+            "return String(devicePixelRatio)",
+            mtm,
+            move |sharp| {
+                let sharp = sharp.and_then(|sharp| sharp.parse().ok()).unwrap_or(1.0);
+                snapshot(&view, at.across() / sharp, mtm, then);
+            },
+        );
     }
 }
 
+fn snapshot(
+    view: &WKWebView,
+    width: f64,
+    mtm: MainThreadMarker,
+    then: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+) {
+    let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+    unsafe { config.setSnapshotWidth(Some(&NSNumber::new_f64(width))) };
+    let then = Cell::new(Some(then));
+    let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+        let result = match unsafe { image.as_ref() } {
+            Some(image) => imp::png(image),
+            None => Err(undrawn(error)),
+        };
+        if let Some(then) = then.take() {
+            then(result);
+        }
+    });
+    unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
+}
+
 impl WebPage {
-    /// `part` of the page, or all of it, as a page of a PDF, with its text as text.
     /// All of the page as it is now on one page of a PDF.
     pub fn sheet(
         &self,
@@ -856,6 +876,7 @@ impl WebPage {
         self.print(None, mtm, then);
     }
 
+    /// `part` of the page, or all of it, as a page of a PDF, with its text as text.
     fn print(
         &self,
         part: Option<NSRect>,
@@ -894,17 +915,35 @@ fn undrawn(error: *mut NSError) -> String {
 
 /// Binds PDFs of a page each into one.
 pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    bind_with(pages, |_| ())
+}
+
+/// The same, where `each` may change a page before.
+fn bind_with(pages: &[Vec<u8>], each: impl Fn(&PDFPage)) -> Result<Vec<u8>, String> {
     let bound = unsafe { PDFDocument::new() };
     for page in pages {
         let page = NSData::with_bytes(page);
         let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
             .and_then(|document| unsafe { document.pageAtIndex(0) })
             .ok_or("A page of the PDF could not be read")?;
+        each(&page);
         unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
     }
     unsafe { bound.dataRepresentation() }
         .map(|pdf| pdf.to_vec())
         .ok_or_else(|| "The PDF could not be written".to_owned())
+}
+
+/// Puts the text of a sheet of paper within its margins.
+fn on_paper(page: &PDFPage) {
+    let NSRect { origin, size } = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
+    let sheet = NSRect::new(
+        NSPoint::new(origin.x - MARGIN, origin.y + size.height + MARGIN - PAPER.1),
+        NSSize::new(PAPER.0, PAPER.1),
+    );
+    for kind in [PDFDisplayBox::MediaBox, PDFDisplayBox::CropBox] {
+        unsafe { page.setBounds_forBox(sheet, kind) };
+    }
 }
 
 impl Drop for WebPage {
@@ -1094,9 +1133,9 @@ fn picture(id: uuid::Uuid, page_height: u32) {
         else {
             return;
         };
-        let width = at.across();
+        let at = *at;
         match at.take {
-            Take::Picture => page.snapshot(width, mtm, move |picture| {
+            Take::Picture => page.snapshot(at, mtm, move |picture| {
                 drawn(id, page_height, picture, None);
             }),
             Take::Sheet => {
@@ -1104,7 +1143,7 @@ fn picture(id: uuid::Uuid, page_height: u32) {
             }
             Take::Words => call(&page.view, WORDS, mtm, move |words| {
                 with_page(id, |page, mtm| {
-                    page.snapshot(width, mtm, move |picture| {
+                    page.snapshot(at, mtm, move |picture| {
                         drawn(id, page_height, picture, words);
                     });
                 });
@@ -1128,7 +1167,8 @@ fn picture(id: uuid::Uuid, page_height: u32) {
 /// What `paper.js` answers.
 #[derive(serde::Deserialize)]
 struct Laid {
-    sheets: usize,
+    /// How high the text of each sheet is.
+    sheets: Vec<f64>,
     missing: serde_json::Value,
 }
 
@@ -1136,19 +1176,23 @@ struct Laid {
 fn print_sheets(
     id: uuid::Uuid,
     height: u32,
-    sheets: usize,
+    sheets: Vec<f64>,
     missing: String,
     mut pages: Vec<Vec<u8>>,
 ) {
-    if pages.len() == sheets {
-        return drawn(id, height, bind(&pages), Some(missing));
-    }
+    let Some(high) = sheets.get(pages.len()).copied() else {
+        return drawn(id, height, bind_with(&pages, on_paper), Some(missing));
+    };
     let turn = format!("turnTo({}); return ''", pages.len());
     with_page(id, |page, mtm| {
         call(&page.view, &turn, mtm, move |_| {
             with_page(id, |page, mtm| {
-                let sheet = NSRect::new(NSPoint::new(0., 0.), NSSize::new(PAPER.0, PAPER.1));
-                page.print(Some(sheet), mtm, move |pdf| match pdf {
+                // Only the text: WebKit writes down whatever else is in the part, hidden or not.
+                let text = NSRect::new(
+                    NSPoint::new(MARGIN, MARGIN),
+                    NSSize::new(PAPER.0 - 2.0 * MARGIN, high),
+                );
+                page.print(Some(text), mtm, move |pdf| match pdf {
                     Ok(pdf) => {
                         pages.push(pdf);
                         print_sheets(id, height, sheets, missing, pages);

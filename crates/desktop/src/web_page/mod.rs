@@ -78,6 +78,8 @@ pub struct LookAt {
     pub top: u32,
     /// How large the picture is beside the window.
     pub scale: f64,
+    /// The picture has as many pixels as that on every screen, not more on a sharper one.
+    pub exact: bool,
     /// What the page gets to draw itself after it has loaded.
     pub settle: std::time::Duration,
     pub take: Take,
@@ -96,10 +98,8 @@ pub enum Take {
     Words,
 }
 
-/// An A4 page in points, and the room around its text.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// An A4 page in points.
 const PAPER: (f64, f64) = (595.0, 842.0);
-const MARGIN: f64 = 72.0;
 pub const PAPER_WIDTH: u32 = PAPER.0 as u32;
 
 impl LookAt {
@@ -110,6 +110,7 @@ impl LookAt {
             height,
             top,
             scale: 1.0,
+            exact: false,
             settle: std::time::Duration::from_millis(500),
             take: Take::Picture,
         }

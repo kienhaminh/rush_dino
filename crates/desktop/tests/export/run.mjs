@@ -89,10 +89,10 @@ const tests = {
 <p>${picture('width="300" height="400"')}</p><p>${picture('width="300" height="400"')}</p><p>${picture("")}</p><table><tr>${"<td>mộttừdài</td>".repeat(14)}</tr></table>
 <blockquote><p>[!NOTE]\nNhớ</p></blockquote><details><summary>Thêm</summary>${text(5)}</details>`, 595, 842);
     const { sheets, missing } = await run(page, source("paper.js").replace('"%PAPER%"', "[595, 842, 72]"));
-    assert.ok(sheets > 5, `${sheets} sheets`);
+    assert.ok(sheets.length > 5, `${sheets.length} sheets`);
     assert.deepEqual(missing, ["gone.png"]);
-    const times = {}, wrong = [], filled = [];
-    for (let n = 0; n < sheets; n++) {
+    const times = {}, wrong = [];
+    for (let n = 0; n < sheets.length; n++) {
       const on = await page.evaluate((n) => {
         turnTo(n);
         const sheet = document.querySelector("paper-sheet").getBoundingClientRect();
@@ -119,7 +119,7 @@ const tests = {
       }, n);
       assert.deepEqual(on.room, [72, 72, 523]);
       wrong.push(...on.wrong);
-      filled.push(on.high);
+      assert.equal(on.high, sheets[n]);
       for (const what of on.whole) times[what] = (times[what] ?? 0) + 1;
       for (const y of [0, 770]) assert.equal(await drawn(page, 0, y, 595, 72), false, `margin of sheet ${n} at ${y}`);
       assert.ok(await drawn(page, 72, 72, 451, 698), `sheet ${n} is empty`);
@@ -127,7 +127,7 @@ const tests = {
     assert.deepEqual(wrong, []);
     assert.deepEqual(Object.entries(times).filter(([, n]) => n !== 1), []);
     assert.ok(times["img 32"], JSON.stringify(Object.keys(times).filter((what) => what.startsWith("img"))));
-    assert.ok(filled.every((high) => high <= 698), JSON.stringify(filled));
+    assert.ok(sheets.every((high) => high <= 698), JSON.stringify(sheets));
     assert.equal(await page.evaluate(() => document.querySelector("blockquote").innerText), "Note\n\nNhớ");
     assert.deepEqual(failed, []);
     await page.close();

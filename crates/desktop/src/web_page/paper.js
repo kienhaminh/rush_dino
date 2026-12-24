@@ -1,6 +1,6 @@
 // Lays a document out as sheets of paper (`models/export/paper.rs`), cut so that no line, picture
 // or row of a table is cut through. Runs as the body of an async function in the app's own world
-// and answers JSON: how many sheets there are, and the pictures that could not be loaded.
+// and answers JSON: how high the text of each sheet is, and the pictures that could not be loaded.
 // `turnTo(n)` then shows the nth sheet in place of the page, from 0.
 const [WIDE, HIGH, MARGIN] = "%PAPER%";
 const ROOM = HIGH - 2 * MARGIN;
@@ -45,8 +45,10 @@ for (const table of text.querySelectorAll("table")) {
 
 const start = text.getBoundingClientRect().top;
 const solid = [];
+// Where the screen's pixels are, a picture ends and the next one starts at the same place.
+const even = (y) => Math.round((y - start) * devicePixelRatio) / devicePixelRatio;
 const add = (top, bottom) => {
-  if (bottom > top && bottom - top <= ROOM) solid.push([top - start, bottom - start]);
+  if (bottom > top && bottom - top <= ROOM) solid.push([even(top), even(bottom)]);
 };
 const range = document.createRange();
 const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
@@ -83,7 +85,7 @@ while (top < end || !cuts.length) {
     // Each move up may bring the cut into another line, in the next cell or the heading before.
     for (let at = solid.length - 1; at >= 0; at--) {
       const [from, to] = solid[at];
-      if (from < cut - 1 && to > cut + 1 && from > top) {
+      if (from < cut && to > cut && from > top) {
         cut = from;
         at = solid.length;
       }
@@ -91,7 +93,7 @@ while (top < end || !cuts.length) {
   }
   cuts.push([top, Math.max(1, cut - top)]);
   // The room between two blocks is not carried over to the next page.
-  const next = solid.find(([from]) => from >= cut - 1);
+  const next = solid.find(([from]) => from >= cut);
   top = next && next[0] < end ? Math.max(cut, Math.floor(next[0]) - 8) : Math.max(cut, end);
 }
 globalThis.turnTo = (n) => {
@@ -100,4 +102,4 @@ globalThis.turnTo = (n) => {
   sheet.style.height = `${high}px`;
   scrollTo(0, 0);
 };
-return JSON.stringify({ sheets: cuts.length, missing });
+return JSON.stringify({ sheets: cuts.map(([, high]) => high), missing });
