@@ -185,6 +185,39 @@ pub(crate) fn children_of(node: &Value) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
+/// These inbox turns produce a reply. The runtime can project a completed status
+/// before the trace writer persists the final excerpt and preceding child spans.
+pub(crate) async fn settled_inbox_trace(
+    client: &reqwest::Client,
+    base: &str,
+    agent_id: &str,
+) -> (Value, Value) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(
+                client,
+                format!("{base}/api/traces?agentId={agent_id}&limit=10"),
+            )
+            .await;
+            let items = list["items"].as_array().cloned().unwrap_or_default();
+            if let Some(root) = items.first() {
+                if root["status"] != "running" {
+                    assert_eq!(items.len(), 1, "one root: {list}");
+                    let trace_id = root["traceId"].as_str().expect("traceId");
+                    let tree = get(client, format!("{base}/api/traces/{trace_id}")).await;
+                    let span = &tree["root"]["span"];
+                    if span["status"] != "ok" || !span["outputExcerpt"].is_null() {
+                        return (list, tree);
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("inbox trace receives its final output")
+}
+
 #[tokio::test]
 async fn message_agent_links_main_turn_and_inbox_trace() {
     let home = tempfile::tempdir().expect("temp home");
@@ -242,25 +275,7 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
         "{root}"
     );
 
-    let scout_tree = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let list = get(
-                &client,
-                format!("{base}/api/traces?agentId={scout_id}&limit=5"),
-            )
-            .await;
-            if let Some(item) = list["items"].as_array().and_then(|items| items.first()) {
-                if item["status"] != "running" {
-                    let trace_id = item["traceId"].as_str().expect("traceId");
-                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("scout inbox trace closes");
-
+    let (_, scout_tree) = settled_inbox_trace(&client, &base, &scout_id).await;
     let scout_root = &scout_tree["root"];
     assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
     assert_eq!(scout_root["span"]["agentId"], scout_id, "{scout_root}");
