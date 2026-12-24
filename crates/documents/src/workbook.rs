@@ -13,18 +13,31 @@ use quick_xml::{
     events::{BytesStart, Event},
     Reader,
 };
+use roxmltree::Node;
 
 use crate::{
     drawing,
-    package::{child, children, is_on, tree, value, Package},
+    package::{child, children, is_on, tree, value, Links, Package},
     Problem, Written, INVALID,
 };
 
+mod change;
+mod entry;
+mod formula;
 mod formulas;
+mod grid;
 mod looks;
+mod plan;
+mod results;
+mod shift;
+mod styles;
+mod tables;
 
+pub use change::{set_cells, Changed};
+pub use formula::{arguments_of, mark};
 pub(crate) use looks::plain_number;
 use looks::Look;
+pub use results::Given;
 
 /// Formulas written under a sheet; the rest are counted.
 const MAX_FORMULAS: usize = 200;
@@ -47,43 +60,13 @@ pub(crate) fn read<R: Read + Seek>(
         .unwrap_or_default();
     let looks = looks::of_styles(&package.optional(&part("styles"))?);
 
-    struct Sheet {
-        name: String,
-        part: String,
-        hidden: bool,
-    }
     let book = tree(&text);
     let root = book.as_ref().map(|book| book.root_element());
     // Workbooks from old Macs count days from 1904.
     let from_1904 = root
         .and_then(|root| value(child(root, "workbookPr")?, "date1904"))
         .is_some_and(|flag| is_on(Some(flag)));
-    let listed = root.and_then(|root| child(root, "sheets")).map(|sheets| {
-        let sheets = children(sheets, "sheet").filter_map(|sheet| {
-            let link = links.get(value(sheet, "id")?)?;
-            Some(Sheet {
-                name: value(sheet, "name")?.to_owned(),
-                part: link.target.clone(),
-                hidden: matches!(value(sheet, "state"), Some(state) if state != "visible"),
-            })
-        });
-        sheets.collect::<Vec<_>>()
-    });
-    let sheets = listed
-        .filter(|sheets| !sheets.is_empty())
-        .unwrap_or_else(|| {
-            let parts = package.names("xl/worksheets/sheet").into_iter();
-            let sheets = parts.enumerate().map(|(at, part)| Sheet {
-                name: format!("Sheet{}", at + 1),
-                part,
-                hidden: false,
-            });
-            sheets.collect()
-        });
-    if sheets.is_empty() {
-        return Err(INVALID);
-    }
-
+    let sheets = sheets(package, root, &links)?;
     let count = sheets.len();
     for (at, sheet) in sheets.iter().enumerate() {
         if out.is_full() {
@@ -112,6 +95,48 @@ pub(crate) fn read<R: Read + Seek>(
         out.gap();
     }
     Ok(())
+}
+
+/// A sheet as the workbook lists it.
+struct Sheet {
+    name: String,
+    part: String,
+    hidden: bool,
+}
+
+/// The sheets in their order; without a list, by their numbers.
+fn sheets<R: Read + Seek>(
+    package: &Package<R>,
+    book: Option<Node>,
+    links: &Links,
+) -> Result<Vec<Sheet>, Problem> {
+    let listed = book.and_then(|book| child(book, "sheets")).map(|sheets| {
+        let sheets = children(sheets, "sheet").filter_map(|sheet| {
+            let link = links.get(value(sheet, "id")?)?;
+            Some(Sheet {
+                name: value(sheet, "name")?.to_owned(),
+                part: link.target.clone(),
+                hidden: matches!(value(sheet, "state"), Some(state) if state != "visible"),
+            })
+        });
+        sheets.collect::<Vec<_>>()
+    });
+    if let Some(listed) = listed.filter(|sheets| !sheets.is_empty()) {
+        return Ok(listed);
+    }
+    let parts = package.names("xl/worksheets/sheet").into_iter();
+    let sheets: Vec<_> = parts
+        .enumerate()
+        .map(|(at, part)| Sheet {
+            name: format!("Sheet{}", at + 1),
+            part,
+            hidden: false,
+        })
+        .collect();
+    if sheets.is_empty() {
+        return Err(INVALID);
+    }
+    Ok(sheets)
 }
 
 /// The charts on a sheet by their names, and what people noted at its cells.

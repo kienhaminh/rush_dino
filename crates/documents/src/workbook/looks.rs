@@ -43,6 +43,23 @@ pub(super) fn of_styles(styles: &str) -> Vec<Look> {
     looks.collect()
 }
 
+/// Whether each cell format takes whatever is typed for text.
+pub(super) fn texts(styles: &str) -> Vec<bool> {
+    let Some(styles) = tree(styles) else {
+        return Vec::new();
+    };
+    let root = styles.root_element();
+    let own = child(root, "numFmts").into_iter();
+    let own = own.flat_map(|formats| children(formats, "numFmt"));
+    let own = own.filter(|format| value(*format, "formatCode") == Some("@"));
+    let own: Vec<_> = own.filter_map(|format| value(format, "numFmtId")).collect();
+    let cells = child(root, "cellXfs").into_iter();
+    let looks = cells.flat_map(|cells| children(cells, "xf"));
+    let looks =
+        looks.map(|look| value(look, "numFmtId").is_some_and(|id| id == "49" || own.contains(&id)));
+    looks.collect()
+}
+
 /// The formats every Excel has, which files name only by number.
 fn built_in(id: u32) -> Look {
     match id {
@@ -143,6 +160,18 @@ fn date(day: i64, from_1904: bool) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// The number of a day, or `None` for one that was not, or that Excel does not count.
+pub(super) fn day(year: i64, month: i64, day: i64, from_1904: bool) -> Option<i64> {
+    let years = year - i64::from(month <= 2);
+    let (era, of_era) = (years.div_euclid(400), years.rem_euclid(400));
+    let of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let since_1970 = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let number = since_1970 + if from_1904 { 24_107 } else { 25_569 };
+    let is_counted = number > if from_1904 { 0 } else { 60 };
+    (is_counted && date(number, from_1904) == format!("{year:04}-{month:02}-{day:02}"))
+        .then_some(number)
+}
+
 /// A number as Excel shows it whole: 15 digits, without what counting in binary leaves behind.
 fn rounded(number: f64) -> String {
     let near: f64 = format!("{number:.14e}").parse().unwrap_or(number);
@@ -200,5 +229,14 @@ mod tests {
         assert_eq!(shown(Look::Plain, "15000000"), "15000000");
         assert_eq!(shown(Look::Plain, "1.2E+30"), "1.2E30");
         assert_eq!(shown(Look::Date, "-5"), "-5");
+        for from_1904 in [false, true] {
+            for number in [61, 20_000, 45_351, 46_380, 73_051] {
+                let shown = Look::Date.shown(&number.to_string(), from_1904);
+                let part = |at: std::ops::Range<usize>| shown[at].parse().unwrap();
+                let back = day(part(0..4), part(5..7), part(8..10), from_1904);
+                assert_eq!(back, Some(number), "{shown}");
+            }
+        }
+        assert_eq!(day(2026, 2, 29, false), None);
     }
 }

@@ -2883,6 +2883,7 @@ dependencies = [
  "quick-xml",
  "roxmltree",
  "serde",
+ "similar",
  "unicode-normalization",
  "zip",
 ]
@@ -3019,6 +3020,7 @@ dependencies = [
  "rushdino-client-rpc",
  "rushdino-common",
  "rushdino-context",
+ "rushdino-documents",
  "rushdino-dreaming",
  "rushdino-local-client",
  "rushdino-providers",

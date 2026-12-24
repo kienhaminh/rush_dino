@@ -6699,6 +6699,7 @@ dependencies = [
  "quick-xml 0.43.0",
  "roxmltree 0.21.2",
  "serde",
+ "similar",
  "unicode-normalization",
  "zip",
 ]

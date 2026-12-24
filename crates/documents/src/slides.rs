@@ -72,7 +72,7 @@ pub(crate) fn read<R: Read + Seek>(
 }
 
 /// The slides' parts as the presentation lists them; without a list, by their numbers.
-fn in_order<R: Read + Seek>(package: &mut Package<R>) -> Result<Vec<String>, Problem> {
+pub(crate) fn in_order<R: Read + Seek>(package: &mut Package<R>) -> Result<Vec<String>, Problem> {
     let list = package.main("ppt/presentation.xml")?;
     let text = package.optional(&list)?;
     let links = package.links(&list)?;

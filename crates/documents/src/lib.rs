@@ -4,11 +4,14 @@
 use std::io::{Read, Seek, SeekFrom};
 
 mod drawing;
+mod edit;
 mod package;
 mod pdf;
 mod slides;
 pub mod word;
-mod workbook;
+pub mod workbook;
+
+pub use edit::rewrite;
 
 #[cfg(any(test, feature = "test-support"))]
 mod samples;

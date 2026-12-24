@@ -1,5 +1,7 @@
 //! A sheet's formulas, with one filled down a column written once.
 
+use super::formula::{tokens, Token};
+
 /// A formula and the cell it is in, both counted from 1.
 #[derive(Debug, Clone)]
 pub(super) struct Formula {
@@ -54,65 +56,31 @@ pub(super) fn groups(formulas: Vec<Formula>) -> Vec<(String, String)> {
 /// The formula with every cell it names written as how far that is, so that one filled into
 /// other cells is the same there.
 fn relative(formula: &Formula) -> String {
-    let text = formula.text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    let mut quote = None;
-    while at < text.len() {
-        let byte = text[at];
-        match quote {
-            Some(open) if byte == open => quote = None,
-            None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
-            _ => {}
-        }
-        let begins = at == 0 || !is_word(text[at - 1]);
-        if quote.is_none() && begins {
-            if let Some((length, name)) = named(&formula.text[at..], formula) {
-                out.push_str(&name);
-                at += length;
-                continue;
+    let Some(tokens) = tokens(&formula.text) else {
+        return formula.text.clone();
+    };
+    let far = |part: Option<(u32, bool)>, from: u32| match part {
+        Some((at, true)) => format!("={at}"),
+        Some((at, false)) => format!("{:+}", i64::from(at) - i64::from(from)),
+        None => String::new(),
+    };
+    let mut out = String::with_capacity(formula.text.len());
+    let mut reached = 0;
+    for (token, at) in tokens {
+        if let Token::Cells(cells) = token {
+            out.push_str(&formula.text[reached..at.start]);
+            out.push_str(cells.sheet.unwrap_or_default());
+            for corner in [Some(cells.from), cells.to].into_iter().flatten() {
+                let (row, column) = (
+                    far(corner.row, formula.row),
+                    far(corner.column, formula.column),
+                );
+                out.push_str(&format!("{{{row},{column}}}"));
             }
+            reached = at.end;
         }
-        let letter = formula.text[at..].chars().next().unwrap_or(' ');
-        out.push(letter);
-        at += letter.len_utf8();
     }
-    out
-}
-
-fn is_word(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'$') || !byte.is_ascii()
-}
-
-/// The cell that `text` begins with, as its distance from the formula, and the length of its name.
-fn named(text: &str, from: &Formula) -> Option<(usize, String)> {
-    let end = text
-        .bytes()
-        .position(|byte| !is_word(byte))
-        .unwrap_or(text.len());
-    // LOG10( is a function.
-    if text.as_bytes().get(end) == Some(&b'(') {
-        return None;
-    }
-    let name = text.get(..end)?;
-    let (fixed_column, rest) = match name.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, name),
-    };
-    let split = rest.find(|letter: char| !letter.is_ascii_alphabetic())?;
-    let (column, rest) = rest.split_at(split);
-    let (fixed_row, row) = match rest.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, rest),
-    };
-    let (row, column) = place(&format!("{column}{row}"))?;
-    let part = |fixed: bool, to: u32, from: u32| match fixed {
-        true => format!("={to}"),
-        false => format!("{:+}", i64::from(to) - i64::from(from)),
-    };
-    let row = part(fixed_row, row, from.row);
-    let column = part(fixed_column, column, from.column);
-    Some((end, format!("{{{row},{column}}}")))
+    out + &formula.text[reached..]
 }
 
 /// The row and column of a cell by its name.
