@@ -33,6 +33,11 @@ impl Sheet {
 
     /// Types into many cells at once.
     pub fn set_all(&mut self, cells: impl IntoIterator<Item = (Place, String)>) {
+        self.type_in(cells);
+        self.trim();
+    }
+
+    pub(super) fn type_in(&mut self, cells: impl IntoIterator<Item = (Place, String)>) {
         for (place, text) in cells {
             if self.cell(place) == text {
                 continue;
@@ -54,7 +59,6 @@ impl Sheet {
             }
             row.cells[place.col] = text;
         }
-        self.trim();
     }
 
     /// Empties cells. Those past the end are empty anyway.
@@ -192,11 +196,16 @@ impl Sheet {
 
     // ---- Copies ----
 
-    /// The cells of `block` for elsewhere in this app; `cut` when they go from here.
-    pub fn copied(&self, block: &Block, cut: bool) -> Copied {
+    /// The cells of `block` for elsewhere in this app; `cut` when they go from here. What a formula
+    /// fills comes along as it is, unless the formula does, which fills cells there again.
+    pub fn copied(&self, block: &Block, results: &Results, cut: bool) -> Copied {
+        let cell = |place: Place| match (results.filled(place), results.get(place)) {
+            (Some(filled), Some(value)) if !block.holds(filled.from) => value.show(),
+            _ => self.cell(place).to_owned(),
+        };
         let cells = |row: &usize| {
             let places = block.cols.clone().map(|col| Place::new(*row, col));
-            places.map(|place| self.cell(place).to_owned()).collect()
+            places.map(cell).collect()
         };
         Copied {
             cells: block.rows.iter().map(cells).collect(),
@@ -279,14 +288,15 @@ impl Sheet {
     }
 
     /// Repeats the first row of `block` down it, or its first column across.
-    pub fn fill(&mut self, block: &Block, across: bool) {
+    pub fn fill(&mut self, block: &Block, results: &Results, across: bool) {
         let mut first = block.clone();
         if across {
             first.cols = *block.cols.start()..=*block.cols.start();
         } else {
             first.rows.truncate(1);
         }
-        self.paste(&Pasted::Cells(self.copied(&first, false)), block, |ix| ix);
+        let copied = self.copied(&first, results, false);
+        self.paste(&Pasted::Cells(copied), block, |ix| ix);
     }
 }
 
@@ -360,7 +370,7 @@ mod tests {
         let text = "1,=A1*2\n2,\n3,\n";
         let copy = |cut| {
             after(text, |sheet| {
-                let copied = Pasted::Cells(sheet.copied(&block("B1"), cut));
+                let copied = Pasted::Cells(sheet.copied(&block("B1"), &Results::default(), cut));
                 let over = block("B2:B3");
                 assert_eq!(sheet.paste(&copied, &over, |ix| ix), Some(over));
             })
@@ -368,9 +378,26 @@ mod tests {
         assert_eq!(copy(false), "1,=A1*2\n2,=A2*2\n3,=A3*2\n");
         assert_eq!(copy(true), "1,=A1*2\n2,=A1*2\n3,=A1*2\n");
         assert_eq!(
-            after(text, |sheet| sheet.fill(&block("B1:B3"), false)),
+            after(text, |sheet| sheet.fill(
+                &block("B1:B3"),
+                &Results::default(),
+                false
+            )),
             copy(false)
         );
+    }
+
+    // Failure cases: a copy of filled cells comes out empty, or a formula copied along with them
+    // is blocked by its own results.
+    #[test]
+    fn what_a_formula_fills_is_copied_as_it_is_unless_the_formula_comes_along() {
+        let sheet = Sheet::read("3,=SORT(A1:A3)\n1,\n2,\n");
+        let results = sheet.calculate(Default::default(), 1_000).unwrap();
+        let copy = |name| sheet.copied(&block(name), &results, false).cells;
+        assert_eq!(copy("B2:B4"), [["2"], ["3"], [""]]);
+        assert_eq!(copy("B1:B2"), [["=SORT(A1:A3)"], [""]]);
+        assert_eq!(sheet.copied_text(&block("B1:B3"), &results), "1\n2\n3");
+        assert_eq!(sheet.write_calculated(&results), "3,1\n1,2\n2,3\n");
     }
 
     #[test]
@@ -398,10 +425,10 @@ mod tests {
         let text = "1,=A1\n2,b\n3,=A3\n4,d\n";
         assert_eq!(after(text, |sheet| sheet.clear(&shown)), ",\n2,b\n,\n4,d\n");
         assert_eq!(
-            after(text, |sheet| sheet.fill(&shown, false)),
+            after(text, |sheet| sheet.fill(&shown, &Results::default(), false)),
             "1,=A1\n2,b\n1,=A3\n4,d\n"
         );
-        let copied = Sheet::read(text).copied(&shown, false);
+        let copied = Sheet::read(text).copied(&shown, &Results::default(), false);
         let pasted = after(text, |sheet| {
             let over = block("D1");
             sheet.paste(&Pasted::Cells(copied), &over, |ix| ix * 3);

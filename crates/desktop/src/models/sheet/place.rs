@@ -1,6 +1,10 @@
 //! Where a cell is: rows and columns counted from 0, written the way every spreadsheet writes
 //! them (`B2`, `B2:D9`).
 
+/// The most rows and columns a table has anywhere.
+pub const MOST_ROWS: usize = 1_048_576;
+pub const MOST_COLUMNS: usize = 16_384;
+
 /// One cell of a table.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
@@ -59,6 +63,14 @@ impl Area {
         self.rows().contains(&place.row) && self.cols().contains(&place.col)
     }
 
+    /// Whether some cells are in both.
+    pub fn meets(&self, other: &Self) -> bool {
+        let meet = |a: std::ops::RangeInclusive<usize>, b: std::ops::RangeInclusive<usize>| {
+            a.start() <= b.end() && b.start() <= a.end()
+        };
+        meet(self.rows(), other.rows()) && meet(self.cols(), other.cols())
+    }
+
     /// The area with `place` in it too.
     pub fn with(self, place: Place) -> Self {
         let low = Area::between(self.from, place).from;
@@ -102,6 +114,10 @@ impl Block {
 
     pub fn is_one(&self) -> bool {
         self.rows.len() == 1 && self.cols.start() == self.cols.end()
+    }
+
+    pub fn holds(&self, place: Place) -> bool {
+        self.cols.contains(&place.col) && self.rows.binary_search(&place.row).is_ok()
     }
 }
 

@@ -25,6 +25,7 @@ mod change;
 mod entry;
 mod formula;
 mod formulas;
+mod functions;
 mod grid;
 mod looks;
 mod plan;
@@ -34,7 +35,7 @@ mod styles;
 mod tables;
 
 pub use change::{set_cells, Changed};
-pub use formula::{arguments_of, mark};
+pub use functions::{arguments_of, mark};
 pub(crate) use looks::plain_number;
 use looks::Look;
 pub use results::Given;
@@ -360,7 +361,11 @@ fn shown(cell: &Cell, strings: &Shared, looks: &[Look], from_1904: bool) -> Stri
 
 /// A formula as people type it. Newer functions have a mark in the file.
 fn plain(formula: &str) -> String {
-    in_line(&formula.replace("_xlfn.", "").replace("_xlws.", ""))
+    let marks = ["_xlfn.", "_xlws.", "_xlpm."];
+    let plain = marks
+        .iter()
+        .fold(formula.to_owned(), |text, mark| text.replace(mark, ""));
+    in_line(&plain)
 }
 
 /// A text on one line and in one cell of the grid.

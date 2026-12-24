@@ -1,8 +1,12 @@
 //! Formulas as spreadsheets write them (`=SUM(B2:B9)*1.1`): read into something to work out, and
 //! rewritten when the cells they name move.
 
+use std::sync::Arc;
+
+use super::calc::Value;
 use super::functions::Function;
 use super::place::{Area, Place, column_name, column_of};
+use super::spread::Spread;
 
 /// The deepest a formula may nest. No one writes deeper, and a file could.
 const MAX_DEPTH: usize = 64;
@@ -22,10 +26,22 @@ pub enum Expr {
     /// An argument left out, as in `IF(A1,,2)`.
     Nothing,
     Cells(Cells),
+    /// `{1,2;3,4}`, or what a part of the formula gave while the rest is worked out.
+    Many(Arc<Spread>),
+    /// The same for one value.
+    Value(Value),
     Negate(Box<Expr>),
     Percent(Box<Expr>),
     Operate(Operator, Box<Expr>, Box<Expr>),
     Call(Function, Vec<Expr>),
+    /// A function that is none here, though it may be one in Excel.
+    Unknown(String, Vec<Expr>),
+    /// What `LET` or `LAMBDA` around it gave this name.
+    Name(Arc<str>),
+    Let(Vec<(Arc<str>, Expr)>, Box<Expr>),
+    Lambda(Vec<Arc<str>>, Box<Expr>),
+    /// What a `LAMBDA`, or the name of one, gives for these.
+    Apply(Box<Expr>, Vec<Expr>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,10 +71,14 @@ pub enum Fault {
     Missing,
     Number,
     Circle,
+    /// What a formula gives has no room.
+    Spill,
+    /// A list of nothing.
+    Empty,
 }
 
 impl Fault {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Unread,
         Self::Name,
         Self::Divide,
@@ -67,6 +87,8 @@ impl Fault {
         Self::Missing,
         Self::Number,
         Self::Circle,
+        Self::Spill,
+        Self::Empty,
     ];
 
     /// What stands in the cell.
@@ -80,6 +102,8 @@ impl Fault {
             Self::Missing => "#N/A",
             Self::Number => "#NUM!",
             Self::Circle => "#CIRCLE!",
+            Self::Spill => "#SPILL!",
+            Self::Empty => "#CALC!",
         }
     }
 
@@ -87,13 +111,17 @@ impl Fault {
     pub fn why(self) -> &'static str {
         match self {
             Self::Unread => "This formula can't be read. Check its brackets, commas and quotes.",
-            Self::Name => "This formula uses a name that isn't a function here.",
+            Self::Name => "This needs a function that isn't available here. Excel may have it.",
             Self::Divide => "This divides by zero or by an empty cell.",
             Self::Value => "This counts with a cell that holds no number.",
             Self::Reference => "This formula names a cell that is gone.",
             Self::Missing => "What this looks for isn't there.",
             Self::Number => "This has no number as its result.",
             Self::Circle => "This formula needs its own result.",
+            Self::Spill => {
+                "This fills more cells than are empty here. Clear those below and beside it."
+            }
+            Self::Empty => "Nothing fits what this asks for.",
         }
     }
 
@@ -116,19 +144,31 @@ pub enum Cells {
     Between(Reference, Reference),
     /// `B:C`, down to the last row there is. The rows of the two mean nothing.
     Columns(Reference, Reference),
+    /// `B2#`, all that the formula in this cell fills.
+    Filled(Reference),
 }
 
 impl Cells {
-    /// The cells meant, in a table of `rows` rows.
+    /// The cells meant, in a table of `rows` rows. Of those a formula fills it is the first.
     pub fn area(&self, rows: usize) -> Area {
         match self {
-            Self::One(cell) => Area::between(cell.place, cell.place),
+            Self::One(cell) | Self::Filled(cell) => Area::between(cell.place, cell.place),
             Self::Between(a, b) => Area::between(a.place, b.place),
             Self::Columns(a, b) => Area::between(
                 Place::new(0, a.place.col),
                 Place::new(rows.saturating_sub(1), b.place.col),
             ),
         }
+    }
+
+    /// These cells, from one corner to the other.
+    pub(super) fn between(a: Place, b: Place) -> Self {
+        let [a, b] = [a, b].map(|place| Reference {
+            place,
+            fixed_row: false,
+            fixed_col: false,
+        });
+        Self::Between(a, b)
     }
 
     /// As a formula names them.
@@ -145,6 +185,7 @@ impl Cells {
             Self::One(a) => cell(a),
             Self::Between(a, b) => format!("{}:{}", cell(a), cell(b)),
             Self::Columns(a, b) => format!("{}:{}", col(a), col(b)),
+            Self::Filled(a) => format!("{}#", cell(a)),
         }
     }
 }
@@ -164,8 +205,9 @@ enum Token {
 /// The tokens of `formula` after its `=`, with where each stands in it. `None` for a character
 /// that belongs to no formula.
 fn tokens(formula: &str) -> Option<Vec<(Token, std::ops::Range<usize>)>> {
-    const SIGNS: [&str; 17] = [
+    const SIGNS: [&str; 19] = [
         "<=", ">=", "<>", "+", "-", "*", "/", "^", "&", "=", "<", ">", "(", ")", ",", ";", "%",
+        "{", "}",
     ];
     let mut found = Vec::new();
     let mut at = 1;
@@ -194,7 +236,7 @@ fn tokens(formula: &str) -> Option<Vec<(Token, std::ops::Range<usize>)>> {
             let len = rest
                 .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')))
                 .unwrap_or(rest.len());
-            (Token::Name(rest[..len].to_uppercase()), len)
+            (Token::Name(rest[..len].to_owned()), len)
         } else {
             return None;
         };
@@ -282,7 +324,10 @@ fn cells(rest: &str) -> Option<(Cells, usize)> {
         return Some((Cells::Between(a, b), len));
     }
     if let Some((a, len)) = one(rest, true) {
-        return Some((Cells::One(a), len));
+        return Some(match rest[len..].starts_with('#') {
+            true => (Cells::Filled(a), len + 1),
+            false => (Cells::One(a), len),
+        });
     }
     let (a, b, len) = two(false)?;
     Some((Cells::Columns(a, b), len))
@@ -295,6 +340,7 @@ pub fn read(formula: &str) -> Result<Expr, Fault> {
         tokens: tokens.into_iter().map(|(token, _)| token).collect(),
         at: 0,
         depth: 0,
+        names: Vec::new(),
     };
     let expr = reader.compared()?;
     if reader.at < reader.tokens.len() {
@@ -307,6 +353,8 @@ struct Reader {
     tokens: Vec<Token>,
     at: usize,
     depth: usize,
+    /// The names given by the `LET` and `LAMBDA` around here, the innermost last.
+    names: Vec<Arc<str>>,
 }
 
 impl Reader {
@@ -393,25 +441,139 @@ impl Reader {
                 self.takes(&[")"]).ok_or(Fault::Unread)?;
                 Ok(expr)
             }
+            Token::Sign("{") => self.constant(),
             Token::Sign(_) => Err(Fault::Unread),
-            Token::Name(name) => {
-                if self.takes(&["("]).is_none() {
-                    return match name.as_str() {
-                        "TRUE" => Ok(Expr::Bool(true)),
-                        "FALSE" => Ok(Expr::Bool(false)),
-                        _ => Err(Fault::Name),
-                    };
+            Token::Name(name) => self.named(&name),
+        }
+    }
+
+    /// What follows from `name`, which is read.
+    fn named(&mut self, name: &str) -> Result<Expr, Fault> {
+        let is_called = self.takes(&["("]).is_some();
+        if let Some(given) = self.given(name) {
+            return self.applied(Expr::Name(given), is_called);
+        }
+        let name = name.to_uppercase();
+        if matches!(name.as_str(), "TRUE" | "FALSE") {
+            if is_called {
+                self.takes(&[")"]).ok_or(Fault::Unread)?;
+            }
+            return Ok(Expr::Bool(name == "TRUE"));
+        }
+        if !is_called {
+            return Err(Fault::Name);
+        }
+        let around = self.names.len();
+        match name.as_str() {
+            "LET" => {
+                let expr = self.names_given();
+                self.names.truncate(around);
+                expr
+            }
+            "LAMBDA" => {
+                while let Some(name) = self.new_name() {
+                    self.names.push(name);
                 }
+                let body = self.last_argument();
+                let names = self.names.split_off(around);
+                let lambda = Expr::Lambda(names, Box::new(body?));
+                let is_called = self.takes(&["("]).is_some();
+                self.applied(lambda, is_called)
+            }
+            _ => {
                 let arguments = self.arguments()?;
-                match name.as_str() {
-                    "TRUE" => Ok(Expr::Bool(true)),
-                    "FALSE" => Ok(Expr::Bool(false)),
-                    _ => Function::named(&name)
-                        .map(|function| Expr::Call(function, arguments))
-                        .ok_or(Fault::Name),
-                }
+                Ok(match Function::named(&name) {
+                    Some(function) => Expr::Call(function, arguments),
+                    None => Expr::Unknown(name, arguments),
+                })
             }
         }
+    }
+
+    fn applied(&mut self, to: Expr, is_called: bool) -> Result<Expr, Fault> {
+        if !is_called {
+            return Ok(to);
+        }
+        Ok(Expr::Apply(Box::new(to), self.arguments()?))
+    }
+
+    /// The name as it was given, whatever its case is here.
+    fn given(&self, name: &str) -> Option<Arc<str>> {
+        let name = name.to_lowercase();
+        let mut names = self.names.iter().rev();
+        names.find(|given| given.to_lowercase() == name).cloned()
+    }
+
+    /// A name with a comma after it, which is there to be given.
+    fn new_name(&mut self) -> Option<Arc<str>> {
+        let Some(Token::Name(name)) = self.tokens.get(self.at) else {
+            return None;
+        };
+        let name = Arc::from(name.as_str());
+        let next = self.tokens.get(self.at + 1);
+        matches!(next, Some(Token::Sign("," | ";"))).then(|| {
+            self.at += 2;
+            name
+        })
+    }
+
+    /// The names and values of a `LET`, and what it makes of them.
+    fn names_given(&mut self) -> Result<Expr, Fault> {
+        let mut names = Vec::new();
+        while let Some(name) = self.new_name() {
+            let value = self.compared()?;
+            self.takes(&[",", ";"]).ok_or(Fault::Unread)?;
+            self.names.push(name.clone());
+            names.push((name, value));
+        }
+        if names.is_empty() {
+            return Err(Fault::Unread);
+        }
+        Ok(Expr::Let(names, Box::new(self.last_argument()?)))
+    }
+
+    fn last_argument(&mut self) -> Result<Expr, Fault> {
+        let expr = self.compared()?;
+        self.takes(&[")"]).ok_or(Fault::Unread)?;
+        Ok(expr)
+    }
+
+    /// `{1,2;3,4}` after its first bracket: cells by comma, rows by semicolon.
+    fn constant(&mut self) -> Result<Expr, Fault> {
+        let mut rows = vec![Vec::new()];
+        loop {
+            let minus = self.takes(&["-", "+"]) == Some("-");
+            let token = self.tokens.get(self.at).cloned();
+            self.at += 1;
+            let value = match token {
+                Some(Token::Number(value)) => Value::number(if minus { -value } else { value }),
+                Some(Token::Text(text)) if !minus => Value::text(text),
+                Some(Token::Fault(fault)) if !minus => Value::Fault(fault),
+                Some(Token::Name(name)) if !minus => match name.to_uppercase().as_str() {
+                    "TRUE" => Value::Bool(true),
+                    "FALSE" => Value::Bool(false),
+                    _ => return Err(Fault::Unread),
+                },
+                _ => return Err(Fault::Unread),
+            };
+            if let Some(row) = rows.last_mut() {
+                row.push(value);
+            }
+            match self.takes(&[",", ";", "}"]).ok_or(Fault::Unread)? {
+                "," => {}
+                ";" => rows.push(Vec::new()),
+                _ => break,
+            }
+        }
+        let width = rows[0].len();
+        if rows.iter().any(|row| row.len() != width) {
+            return Err(Fault::Unread);
+        }
+        Ok(Expr::Many(Arc::new(Spread {
+            size: (rows.len(), width),
+            values: rows.concat(),
+            in_table: false,
+        })))
     }
 
     /// What is between the brackets of a function, the first of which is read.
@@ -436,21 +598,95 @@ impl Reader {
 }
 
 impl Expr {
-    /// Calls `seen` with every group of cells the formula names.
-    pub fn cells(&self, seen: &mut impl FnMut(&Cells)) {
+    /// Calls `seen` with each expression this one is made of.
+    pub(super) fn inner<'a>(&'a self, seen: &mut dyn FnMut(&'a Self)) {
         match self {
-            Self::Cells(cells) => seen(cells),
-            Self::Negate(inner) | Self::Percent(inner) => inner.cells(seen),
+            Self::Negate(inner) | Self::Percent(inner) | Self::Lambda(_, inner) => seen(inner),
             Self::Operate(_, a, b) => {
-                a.cells(seen);
-                b.cells(seen);
+                seen(a);
+                seen(b);
             }
-            Self::Call(_, arguments) => {
-                for argument in arguments {
-                    argument.cells(seen);
-                }
+            Self::Call(_, arguments) | Self::Unknown(_, arguments) => {
+                arguments.iter().for_each(seen);
+            }
+            Self::Let(names, result) => {
+                names.iter().for_each(|(_, value)| seen(value));
+                seen(result);
+            }
+            Self::Apply(to, arguments) => {
+                seen(to);
+                arguments.iter().for_each(seen);
             }
             _ => {}
+        }
+    }
+
+    /// Calls `seen` with every group of cells the formula names.
+    pub fn cells<'a>(&'a self, seen: &mut dyn FnMut(&'a Cells)) {
+        if let Self::Cells(cells) = self {
+            seen(cells);
+        }
+        self.inner(&mut |inner| inner.cells(seen));
+    }
+
+    /// It needs a function that is none here.
+    pub fn is_unknown(&self) -> bool {
+        let mut found = matches!(self, Self::Unknown(..));
+        self.inner(&mut |inner| found |= inner.is_unknown());
+        found
+    }
+
+    /// It may give more than one value: there are cells where one value belongs, or a function
+    /// that gives as many as it finds.
+    pub fn is_many(&self) -> bool {
+        match self {
+            Self::Cells(cells) => !matches!(cells, Cells::One(_)),
+            Self::Many(_) | Self::Name(_) | Self::Let(..) | Self::Apply(..) => true,
+            Self::Negate(inner) | Self::Percent(inner) => inner.is_many(),
+            Self::Operate(_, a, b) => a.is_many() || b.is_many(),
+            Self::Call(function, arguments) => {
+                let mut one_each = arguments.iter().enumerate();
+                function.fills(arguments)
+                    || one_each.any(|(ix, one)| !function.takes_cells(ix) && one.is_many())
+            }
+            _ => false,
+        }
+    }
+
+    /// The expression with what `names` stand for in place of them, the last one first.
+    pub(super) fn with(&self, names: &[(Arc<str>, Self)]) -> Self {
+        let inner = |expr: &Self| Box::new(expr.with(names));
+        let all = |all: &[Self]| all.iter().map(|expr| expr.with(names)).collect();
+        // A name given again inside stands for something else there.
+        let without = |again: &[Arc<str>]| -> Vec<_> {
+            let others = names.iter().filter(|(name, _)| !again.contains(name));
+            others.cloned().collect()
+        };
+        match self {
+            Self::Name(name) => {
+                let given = names.iter().rev().find(|(given, _)| given == name);
+                given.map_or_else(|| self.clone(), |(_, given)| given.clone())
+            }
+            Self::Negate(of) => Self::Negate(inner(of)),
+            Self::Percent(of) => Self::Percent(inner(of)),
+            Self::Operate(operator, a, b) => Self::Operate(*operator, inner(a), inner(b)),
+            Self::Call(function, arguments) => Self::Call(*function, all(arguments)),
+            Self::Unknown(name, arguments) => Self::Unknown(name.clone(), all(arguments)),
+            Self::Apply(to, arguments) => Self::Apply(inner(to), all(arguments)),
+            Self::Lambda(own, body) => {
+                Self::Lambda(own.clone(), Box::new(body.with(&without(own))))
+            }
+            Self::Let(own, result) => {
+                let mut again = Vec::new();
+                let values = own.iter().map(|(name, value)| {
+                    let value = value.with(&without(&again));
+                    again.push(name.clone());
+                    (name.clone(), value)
+                });
+                let values = values.collect();
+                Self::Let(values, Box::new(result.with(&without(&again))))
+            }
+            _ => self.clone(),
         }
     }
 }
@@ -560,6 +796,7 @@ pub fn copied(formula: &str, rows: isize, cols: isize) -> String {
     rewrite(formula, |cells| {
         Some(match cells {
             Cells::One(a) => Cells::One(moved(a, rows)?),
+            Cells::Filled(a) => Cells::Filled(moved(a, rows)?),
             Cells::Between(a, b) => Cells::Between(moved(a, rows)?, moved(b, rows)?),
             Cells::Columns(a, b) => Cells::Columns(moved(a, 0)?, moved(b, 0)?),
         })
@@ -624,6 +861,7 @@ pub fn after(formula: &str, place: Place, moved: Moved) -> Option<String> {
         };
         match cells {
             Cells::One(a) => now(line(&a), line(&a)).map(|(line, _)| Cells::One(on(a, line))),
+            Cells::Filled(a) => now(line(&a), line(&a)).map(|(line, _)| Cells::Filled(on(a, line))),
             Cells::Between(a, b) => pair(a, b).map(|(a, b)| Cells::Between(a, b)),
             // Whole columns have every row, whatever comes and goes.
             Cells::Columns(..) if by_row => Some(cells),
@@ -653,7 +891,8 @@ mod tests {
         ] {
             assert_eq!(read(formula), Err(Fault::Unread), "{formula}");
         }
-        assert_eq!(read("=NOSUCH(1)"), Err(Fault::Name));
+        // Another program may well know this one.
+        assert!(matches!(read("=NOSUCH(1)"), Ok(expr) if expr.is_unknown()));
         assert_eq!(read("=Total"), Err(Fault::Name));
         assert_eq!(read(&format!("={}1", "(".repeat(5000))), Err(Fault::Unread));
         assert!(is_formula("=1") && !is_formula("=") && !is_formula("1=1"));
@@ -665,6 +904,32 @@ mod tests {
         assert!(matches!(read("=LOG10"), Ok(Expr::Cells(Cells::One(_)))));
         assert!(matches!(read("=sum(b2:b9; 3)"), Ok(Expr::Call(_, args)) if args.len() == 2));
         assert_eq!(read("=true"), Ok(Expr::Bool(true)));
+    }
+
+    #[test]
+    fn several_values_and_names_are_part_of_a_formula() {
+        for formula in [
+            "={1,-2;\"a\",TRUE}",
+            "=SUM(A2#)",
+            "=LET(x,1,y,x+1,x*y)",
+            "=MAP(A1:A3,LAMBDA(x,x*2))",
+            "=LAMBDA(x,x+1)(2)",
+            "=LET(double,LAMBDA(n,n*2),double(3))",
+        ] {
+            assert!(read(formula).is_ok(), "{formula}");
+        }
+        for formula in [
+            "={1,2;3}",
+            "={A1}",
+            "={}",
+            "=LET(x,1)",
+            "=1#",
+            "=LAMBDA(1,2)",
+        ] {
+            assert_eq!(read(formula), Err(Fault::Unread), "{formula}");
+        }
+        // A name is known only where it is given.
+        assert_eq!(read("=LET(x,1,x)+x"), Err(Fault::Name));
     }
 
     #[test]
@@ -693,6 +958,7 @@ mod tests {
             ("=A1", -1, 0, "=#REF!"),
             ("=sum( b2 : b3 )", 1, 0, "=sum( B3:B4 )"),
             ("=1+2", 5, 5, "=1+2"),
+            ("=SUM(B2#)", 1, 0, "=SUM(B3#)"),
         ] {
             assert_eq!(copied(formula, rows, cols), expected, "{formula}");
         }

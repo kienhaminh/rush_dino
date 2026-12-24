@@ -86,13 +86,12 @@ impl Table {
     fn shown(&self, cx: &VisualTestContext) -> Vec<String> {
         self.page.read_with(cx, |page, _| {
             let held = page.table().unwrap().held();
-            let rows = 0..held.sheet.len();
-            rows.map(|row| {
-                let cells = 0..held.sheet.width();
-                let cells: Vec<_> = cells.map(|col| held.shown(Place::new(row, col))).collect();
-                cells.join("|")
-            })
-            .collect()
+            let (rows, cols) = held.size();
+            let rows = (0..rows).map(|row| {
+                let cells = (0..cols).map(|col| held.shown(Place::new(row, col)));
+                cells.collect::<Vec<_>>().join("|")
+            });
+            rows.collect()
         })
     }
 
@@ -330,6 +329,71 @@ fn sorting_keeps_the_names_and_the_total_and_can_be_undone(cx: &mut TestAppConte
     assert_eq!(table.shown(cx), sorted);
     cx.simulate_keystrokes("secondary-z");
     assert_eq!(table.text(cx), SHOP);
+}
+
+// Failure cases: what a formula fills cannot be seen, picked, found or copied, because no cell of
+// the file is there; it is written into the file; what is typed there is lost without a word.
+#[gpui::test]
+fn the_cells_a_formula_fills_are_cells_of_the_table(cx: &mut TestAppContext) {
+    let text = "Item,Kind,Price,Found\n\
+        Desk,Room,120,\"=FILTER(A2:C4,B2:B4=\"\"Light\"\")\"\n\
+        Lamp,Light,35.5,\nBulb,Light,4,\n";
+    let (table, cx) = Table::open(cx, "filled.csv", text);
+    let filled = [
+        "Item|Kind|Price|Found||",
+        "Desk|Room|120|Lamp|Light|35.5",
+        "Lamp|Light|35.5|Bulb|Light|4",
+        "Bulb|Light|4|||",
+    ];
+    assert_eq!(table.shown(cx), filled);
+    let said = |cx: &VisualTestContext| {
+        table
+            .page
+            .read_with(cx, |page, _| page.table_selection().map(|said| said.label))
+    };
+    table.click(cx, "F3", Modifiers::none());
+    assert_eq!(said(cx).as_deref(), Some("F3"));
+    table.click(cx, "F4", Modifiers::none());
+    assert_eq!(said(cx), None);
+    cx.simulate_keystrokes("secondary-a");
+    assert_eq!(table.picked(cx), "A1:F4");
+
+    table.click(cx, "E3", Modifiers::none());
+    table.click(cx, "F3", Modifiers::shift());
+    cx.simulate_keystrokes("secondary-c");
+    table.click(cx, "A6", Modifiers::none());
+    cx.simulate_keystrokes("secondary-v");
+    assert_eq!(table.text(cx), format!("{text},,,\nLight,4,,\n"));
+    cx.simulate_keystrokes("secondary-z secondary-f");
+    cx.simulate_input("35.5");
+    assert_eq!(table.picked(cx), "F2");
+    cx.simulate_keystrokes("escape");
+
+    table.click(cx, "E3", Modifiers::none());
+    cx.simulate_input("mine");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(table.shown(cx)[1], "Desk|Room|120|#SPILL!|");
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(
+        (table.shown(cx), table.text(cx)),
+        (filled.map(String::from).into(), text.into())
+    );
+}
+
+// Failure case: rows are sorted by a column that stays as it is, and nothing happens.
+#[gpui::test]
+fn rows_are_not_sorted_by_what_a_formula_fills(cx: &mut TestAppContext) {
+    let (table, cx) = Table::open(cx, "still.csv", "n,s\nb,=SORT(A2:A3)\na,\n");
+    let still = |cx: &VisualTestContext| {
+        table.page.read_with(cx, |page, _| {
+            let table = page.table().unwrap();
+            [0, 1].map(|col| table.held().is_still(col, table.has_names()))
+        })
+    };
+    assert_eq!(still(cx), [false, true]);
+    table.click(cx, "A2", Modifiers::none());
+    table.act(cx, Act::Sort { down: false });
+    assert_eq!(table.shown(cx), ["n|s", "a|a", "b|b"]);
 }
 
 // Failure case: rows and columns that come in between leave formulas on the old cells.

@@ -2,7 +2,7 @@
 //! bots.
 
 use super::formula::Fault;
-use super::{Results, Sheet, Value};
+use super::{Place, Results, Sheet, Value};
 
 /// How many cells the formulas of a file may read before it is handed on as it is.
 const READ_AT_MOST: usize = 10_000_000;
@@ -26,9 +26,12 @@ pub fn given(text: &str, from: usize, to: usize, most: usize) -> Option<String> 
         lines.push(next);
         next += 1 + row.line.as_deref().map_or(0, more);
     }
+    // What a formula fills past the last line comes with that line.
+    let last = lines.last().copied().unwrap_or(1);
+    let line = |place: &Place| lines.get(place.row).copied().unwrap_or(last);
     let mut left = found
         .into_iter()
-        .filter(|(place, _)| (from..=to).contains(&lines[place.row]));
+        .filter(|(place, _)| (from..=to).contains(&line(place)));
     let mut out = String::new();
     let mut said = 0;
     for (place, value) in left.by_ref() {
@@ -61,9 +64,7 @@ pub fn worked_out(text: &str, most: usize) -> Option<(Sheet, Results)> {
     let now = chrono::Local::now().naive_local();
     let mut results = sheet.calculate(now, most)?;
     // A text that starts with `=` and is no formula stays that text.
-    results
-        .0
-        .retain(|_, value| *value != Value::Fault(Fault::Unread));
+    results.retain(|value| *value != Value::Fault(Fault::Unread));
     Some((sheet, results))
 }
 

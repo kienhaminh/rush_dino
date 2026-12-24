@@ -8,12 +8,16 @@ use rushdino_documents::workbook::{arguments_of, mark};
 use super::package::{Package, RELATIONS, Relation, escaped};
 use crate::models::sheet::formula::{self, Cells, Expr, Fault, Operator};
 use crate::models::sheet::number::{DateLook, Habits, Kind, Look, Number, Order};
+use crate::models::sheet::place::Area;
 use crate::models::sheet::{Place, Results, Sheet, Value};
 
 const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const MOST_ROWS: usize = 1_048_576;
 const MOST_COLUMNS: usize = 16_384;
 const MOST_CHARACTERS: usize = 32_767;
+/// In a formula, and in a text within one.
+const MOST_IN_FORMULA: usize = 8_192;
+const MOST_IN_TEXT: usize = 255;
 /// Excel takes 1900 for a leap year, so its days match only after that February.
 const FIRST_DAY: f64 = 61.0;
 /// The formats a workbook adds are numbered from here.
@@ -24,7 +28,8 @@ const WIDEST: usize = 48;
 
 /// The table as a workbook with one sheet called `name`. `results` is what its formulas give.
 pub fn workbook(sheet: &Sheet, results: &Results, name: &str) -> Result<Vec<u8>, String> {
-    if sheet.len() > MOST_ROWS || sheet.width() > MOST_COLUMNS {
+    let (rows, width) = results.size(sheet);
+    if rows > MOST_ROWS || width > MOST_COLUMNS {
         return Err(format!(
             "An Excel sheet holds at most {MOST_ROWS} rows and {MOST_COLUMNS} columns"
         ));
@@ -60,23 +65,35 @@ pub fn workbook(sheet: &Sheet, results: &Results, name: &str) -> Result<Vec<u8>,
         "",
         &[Relation::new("rId1", "officeDocument", "xl/workbook.xml")],
     )?;
+    // Excel works out what is left open here.
+    let calculation = if book.is_open {
+        "<calcPr fullCalcOnLoad=\"1\"/>"
+    } else {
+        ""
+    };
     file.part(
         "xl/workbook.xml",
         "officedocument.spreadsheetml.sheet.main",
         &format!(
             "<workbook xmlns=\"{MAIN}\" xmlns:r=\"{RELATIONS}\"><sheets>\
-             <sheet name=\"{}\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+             <sheet name=\"{}\" sheetId=\"1\" r:id=\"rId1\"/></sheets>{calculation}</workbook>",
             escaped(&sheet_name(name))
         ),
     )?;
-    file.relations(
-        "xl/workbook.xml",
-        &[
-            Relation::new("rId1", "worksheet", "worksheets/sheet1.xml"),
-            Relation::new("rId2", "styles", "styles.xml"),
-            Relation::new("rId3", "sharedStrings", "sharedStrings.xml"),
-        ],
-    )?;
+    let mut relations = vec![
+        Relation::new("rId1", "worksheet", "worksheets/sheet1.xml"),
+        Relation::new("rId2", "styles", "styles.xml"),
+        Relation::new("rId3", "sharedStrings", "sharedStrings.xml"),
+    ];
+    if book.fills {
+        relations.push(Relation::new("rId4", "sheetMetadata", "metadata.xml"));
+        file.part(
+            "xl/metadata.xml",
+            "officedocument.spreadsheetml.sheetMetadata",
+            &filling(),
+        )?;
+    }
+    file.relations("xl/workbook.xml", &relations)?;
     file.part(
         "xl/worksheets/sheet1.xml",
         "officedocument.spreadsheetml.worksheet",
@@ -97,6 +114,35 @@ pub fn workbook(sheet: &Sheet, results: &Results, name: &str) -> Result<Vec<u8>,
         &format!("<sst xmlns=\"{MAIN}\">{}</sst>", book.texts),
     )?;
     file.finish()
+}
+
+/// The part cells refer to whose formula fills as many cells as it finds. Without it Excel takes
+/// the formula for one of the older kind, which is bound to the cells it was given.
+fn filling() -> String {
+    let space = "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray";
+    let keeps = [
+        "copy",
+        "pasteAll",
+        "pasteValues",
+        "merge",
+        "splitFirst",
+        "rowColShift",
+        "clearFormats",
+        "clearComments",
+        "assign",
+        "coerce",
+        "cellMeta",
+    ];
+    let keeps: String = keeps.iter().map(|name| format!(" {name}=\"1\"")).collect();
+    format!(
+        "<metadata xmlns=\"{MAIN}\" xmlns:xda=\"{space}\"><metadataTypes count=\"1\">\
+         <metadataType name=\"XLDAPR\" minSupportedVersion=\"120000\"{keeps}/></metadataTypes>\
+         <futureMetadata name=\"XLDAPR\" count=\"1\"><bk><extLst>\
+         <ext uri=\"{{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}}\">\
+         <xda:dynamicArrayProperties fDynamic=\"1\" fCollapsed=\"0\"/></ext></extLst></bk>\
+         </futureMetadata><cellMetadata count=\"1\"><bk><rc t=\"1\" v=\"0\"/></bk>\
+         </cellMetadata></metadata>"
+    )
 }
 
 /// `name` as Excel lets a sheet be called.
@@ -129,6 +175,10 @@ struct Book {
     texts: String,
     text_at: HashMap<String, usize>,
     widths: Vec<usize>,
+    /// Some formula fills other cells.
+    fills: bool,
+    /// Some formula has no result yet.
+    is_open: bool,
 }
 
 impl Book {
@@ -139,42 +189,46 @@ impl Book {
         habits: &[Habits],
         header: bool,
     ) -> Result<String, String> {
-        self.widths = vec![0; sheet.width()];
+        let (height, width) = results.size(sheet);
+        self.widths = vec![0; width];
         let mut out = String::new();
-        for (row, cells) in sheet.rows().enumerate() {
+        for row in 0..height {
             let _ = write!(out, "<row r=\"{}\">", row + 1);
-            for (col, raw) in cells.iter().enumerate() {
+            for col in 0..width {
                 let place = Place::new(row, col);
+                let raw = sheet.cell(place);
+                let at = place.name();
                 if raw.is_empty() {
+                    // What a formula fills here comes with it as its result.
+                    if let Some(value) = results.get(place).filter(|v| **v != Value::Nothing) {
+                        self.result(&mut out, col, &at, value, "", "");
+                    }
                     continue;
                 }
                 if raw.chars().count() > MOST_CHARACTERS {
-                    return Err(format!(
-                        "{} holds more text than a cell of Excel can",
-                        place.name()
-                    ));
+                    return Err(format!("{at} holds more text than a cell of Excel can"));
                 }
-                let at = place.name();
                 if header && row == 0 {
                     self.seen(col, raw);
                     self.text(&mut out, &at, HEADER, raw);
                     continue;
                 }
-                match results.get(place) {
+                let Some(value) = results.get(place) else {
+                    let habits = habits.get(col).copied().unwrap_or_default();
+                    let value = Value::of_cell(raw, habits);
+                    self.value(&mut out, col, &at, &value, raw);
+                    continue;
+                };
+                match excel_formula(raw) {
+                    Some((written, array)) => {
+                        let filled = results.filled(place);
+                        self.formula(&mut out, place, value, &written, filled, array);
+                    }
                     // A text that starts with `=` and is no formula.
-                    Some(Value::Fault(Fault::Unread | Fault::Name)) => {
+                    None if matches!(value, Value::Fault(Fault::Unread | Fault::Name)) => {
                         self.value(&mut out, col, &at, &Value::Nothing, raw);
                     }
-                    Some(value) => match excel_formula(raw) {
-                        Some((written, array)) => {
-                            self.formula(&mut out, col, &at, value, &written, array);
-                        }
-                        None => self.value(&mut out, col, &at, value, &value.show()),
-                    },
-                    None => {
-                        let value = Value::of_cell(raw, habits[col]);
-                        self.value(&mut out, col, &at, &value, raw);
-                    }
+                    None => self.value(&mut out, col, &at, value, &value.show()),
                 }
             }
             out.push_str("</row>");
@@ -224,14 +278,37 @@ impl Book {
         }
     }
 
+    /// The formula of the cell at `place` with its result, and the cells it fills if there are
+    /// several.
     fn formula(
+        &mut self,
+        out: &mut String,
+        place: Place,
+        value: &Value,
+        formula: &str,
+        filled: Option<Area>,
+        array: bool,
+    ) {
+        let (mut mark, mut kind) = ("", String::new());
+        if array || filled.is_some() {
+            self.fills = true;
+            mark = " cm=\"1\"";
+            let area = filled.unwrap_or(Area::between(place, place));
+            kind = format!(" t=\"array\" ref=\"{}\"", area.name());
+        }
+        let formula = format!("<f{kind}>{}</f>", escaped(formula));
+        self.result(out, place.col, &place.name(), value, mark, &formula);
+    }
+
+    /// A cell with what its `formula` gives, or one that fills it.
+    fn result(
         &mut self,
         out: &mut String,
         col: usize,
         at: &str,
         value: &Value,
+        mark: &str,
         formula: &str,
-        array: bool,
     ) {
         let shown = value.show();
         self.seen(col, &shown);
@@ -242,21 +319,21 @@ impl Book {
                 (style, "", number.value.to_string())
             }
             Value::Bool(value) => (PLAIN, " t=\"b\"", u8::from(*value).to_string()),
+            // Excel may well know what is unknown here.
+            Value::Fault(Fault::Name | Fault::Spill | Fault::Empty | Fault::Circle) => {
+                self.is_open = true;
+                let _ = write!(out, "<c r=\"{at}\"{mark}>{formula}</c>");
+                return;
+            }
             Value::Fault(fault) => (PLAIN, " t=\"e\"", excel_fault(*fault).to_owned()),
             Value::Nothing | Value::Text(_) => {
                 let text = without_codes(&shown);
                 (PLAIN, " t=\"str\"", escaped(&text).into_owned())
             }
         };
-        let array = if array {
-            format!(" t=\"array\" ref=\"{at}\"")
-        } else {
-            String::new()
-        };
         let _ = write!(
             out,
-            "<c r=\"{at}\" s=\"{style}\"{kind}><f{array}>{}</f><v>{result}</v></c>",
-            escaped(formula)
+            "<c r=\"{at}\" s=\"{style}\"{kind}{mark}>{formula}<v>{result}</v></c>"
         );
     }
 
@@ -390,14 +467,14 @@ fn date_format(date: DateLook) -> String {
 
 fn excel_fault(fault: Fault) -> &'static str {
     match fault {
-        // Excel has no such signs.
-        Fault::Unread | Fault::Circle => Fault::Value.sign(),
+        // Excel has no such signs, or none it reads in a file.
+        Fault::Unread | Fault::Circle | Fault::Spill | Fault::Empty => Fault::Value.sign(),
         fault => fault.sign(),
     }
 }
 
-/// `raw` as Excel writes a formula, and whether it is one of those Excel works out cell by cell
-/// only when told so. `None` for one it could not read: it refuses the whole file then.
+/// `raw` as Excel writes a formula, and whether it goes through many cells where Excel takes one
+/// unless told so. `None` for one it could not read: it refuses the whole file then.
 fn excel_formula(raw: &str) -> Option<(String, bool)> {
     if !formula::is_formula(raw) {
         return None;
@@ -405,7 +482,8 @@ fn excel_formula(raw: &str) -> Option<(String, bool)> {
     let expr = formula::read(raw).ok()?;
     let mut out = String::new();
     written(&expr, &mut out)?;
-    Some((out, is_array(&expr, true)))
+    let fits = out.chars().count() <= MOST_IN_FORMULA;
+    fits.then(|| (out, is_array(&expr, true)))
 }
 
 /// How tightly an expression holds together, as far as brackets go.
@@ -430,6 +508,7 @@ fn written(expr: &Expr, out: &mut String) -> Option<()> {
         Expr::Number(value) => {
             let _ = write!(out, "{value}");
         }
+        Expr::Text(text) if text.chars().count() > MOST_IN_TEXT => return None,
         Expr::Text(text) => {
             let _ = write!(out, "\"{}\"", text.replace('"', "\"\""));
         }
@@ -441,7 +520,66 @@ fn written(expr: &Expr, out: &mut String) -> Option<()> {
             if area.to.row >= MOST_ROWS || area.to.col >= MOST_COLUMNS {
                 return None;
             }
-            out.push_str(&cells.write());
+            match cells {
+                Cells::Filled(cell) => {
+                    let _ = write!(out, "{}ANCHORARRAY(", mark("ANCHORARRAY"));
+                    out.push_str(&Cells::One(*cell).write());
+                    out.push(')');
+                }
+                _ => out.push_str(&cells.write()),
+            }
+        }
+        // Between curly brackets a formula has nothing but such values.
+        Expr::Many(given) => {
+            out.push('{');
+            for (row, values) in given.values.chunks(given.size.1).enumerate() {
+                for (col, value) in values.iter().enumerate() {
+                    out.push_str(match (row, col) {
+                        (0, 0) => "",
+                        (_, 0) => ";",
+                        _ => ",",
+                    });
+                    match value {
+                        Value::Text(text) => written(&Expr::Text(text.to_string()), out)?,
+                        Value::Number(number) => written(&Expr::Number(number.value), out)?,
+                        Value::Bool(value) => written(&Expr::Bool(*value), out)?,
+                        Value::Fault(fault) => written(&Expr::Fault(*fault), out)?,
+                        Value::Nothing => return None,
+                    }
+                }
+            }
+            out.push('}');
+        }
+        // Only a formula being worked out has one.
+        Expr::Value(_) => return None,
+        Expr::Name(name) => named(name, out),
+        Expr::Let(names, result) => {
+            out.push_str(mark("LET"));
+            out.push_str("LET(");
+            for (name, value) in names {
+                named(name, out);
+                out.push(',');
+                written(value, out)?;
+                out.push(',');
+            }
+            written(result, out)?;
+            out.push(')');
+        }
+        Expr::Lambda(names, result) => {
+            out.push_str(mark("LAMBDA"));
+            out.push_str("LAMBDA(");
+            for name in names {
+                named(name, out);
+                out.push(',');
+            }
+            written(result, out)?;
+            out.push(')');
+        }
+        Expr::Apply(to, arguments) => {
+            written(to, out)?;
+            out.push('(');
+            listed(arguments, out)?;
+            out.push(')');
         }
         Expr::Negate(inner) => {
             out.push('-');
@@ -469,7 +607,35 @@ fn written(expr: &Expr, out: &mut String) -> Option<()> {
             });
             held(right, hold(expr) + 1, out)?;
         }
-        Expr::Call(function, arguments) => called(function.name(), arguments, out)?,
+        Expr::Call(function, arguments) => {
+            let wants_table = |(ix, argument): (usize, &Expr)| {
+                function.wants_table(ix) && !matches!(argument, Expr::Cells(_))
+            };
+            if arguments.iter().enumerate().any(wants_table) {
+                return None;
+            }
+            called(function.name(), arguments, out, |ix| {
+                function.wants_values(ix)
+            })?;
+        }
+        Expr::Unknown(name, arguments) => called(name, arguments, out, |_| false)?,
+    }
+    Some(())
+}
+
+/// What `LET` and `LAMBDA` name has a mark.
+fn named(name: &str, out: &mut String) {
+    out.push_str("_xlpm.");
+    out.push_str(name);
+}
+
+/// `expressions` with a comma between them.
+fn listed(expressions: &[Expr], out: &mut String) -> Option<()> {
+    for (ix, expression) in expressions.iter().enumerate() {
+        if ix > 0 {
+            out.push(',');
+        }
+        written(expression, out)?;
     }
     Some(())
 }
@@ -485,9 +651,21 @@ fn held(expr: &Expr, least: u8, out: &mut String) -> Option<()> {
     Some(())
 }
 
-fn called(name: &str, arguments: &[Expr], out: &mut String) -> Option<()> {
-    let (least, most) = arguments_of(name);
-    if !(least..=most).contains(&arguments.len()) {
+/// Whether it is one of the functions for the macro sheets Excel once had, which are no part of a
+/// cell.
+fn is_macro(name: &str) -> bool {
+    const MACROS: [&str; 4] = ["CALL", "EVALUATE", "EXEC", "GOTO"];
+    arguments_of(name).is_none() && (name.contains('.') || MACROS.contains(&name))
+}
+
+fn called(
+    name: &str,
+    arguments: &[Expr],
+    out: &mut String,
+    wants_values: impl Fn(usize) -> bool,
+) -> Option<()> {
+    let is_wrong = |(least, most)| !(least..=most).contains(&arguments.len());
+    if arguments_of(name).is_some_and(is_wrong) || is_macro(name) {
         return None;
     }
     // Google Sheets has these. In Excel the look of the cell does the same.
@@ -502,6 +680,10 @@ fn called(name: &str, arguments: &[Expr], out: &mut String) -> Option<()> {
         if ix > 0 {
             out.push(',');
         }
+        // The plus makes values of cells.
+        if wants_values(ix) && matches!(argument, Expr::Cells(_)) && argument.is_many() {
+            out.push('+');
+        }
         written(argument, out)?;
     }
     // These may be left out here, but not in Excel.
@@ -514,24 +696,29 @@ fn called(name: &str, arguments: &[Expr], out: &mut String) -> Option<()> {
     Some(())
 }
 
-/// Whether an area stands where one value belongs. Excel takes one cell of it there unless the
-/// formula is marked, but for the plain sums in `SUMPRODUCT`.
+/// Whether `expr` may give or go through many values where Excel takes one of them unless the
+/// formula is marked: not in the plain sums of `SUMPRODUCT`. It says so of `one` value that is
+/// wanted, or of what a function takes as it comes.
 fn is_array(expr: &Expr, one: bool) -> bool {
     match expr {
         Expr::Cells(Cells::One(_)) => false,
         Expr::Cells(_) => one,
+        Expr::Many(_) => one,
         Expr::Negate(inner) | Expr::Percent(inner) => is_array(inner, one),
         Expr::Operate(_, a, b) => is_array(a, one) || is_array(b, one),
         Expr::Call(function, arguments) if function.name() == "SUMPRODUCT" => {
             arguments.iter().any(|argument| is_array(argument, false))
         }
-        Expr::Call(function, arguments) => {
+        Expr::Call(function, arguments) if !function.fills(arguments) => {
             let mut arguments = arguments.iter().enumerate();
             arguments.any(|(ix, argument)| {
                 let whole = function.takes_cells(ix);
                 is_array(argument, !(whole && matches!(argument, Expr::Cells(_))))
             })
         }
+        // Of what is unknown here Excel would take one value only.
+        Expr::Unknown(..) | Expr::Call(..) => true,
+        Expr::Let(..) | Expr::Lambda(..) | Expr::Apply(..) => true,
         _ => false,
     }
 }
@@ -568,6 +755,8 @@ Tổng,,,=SUM(D2:D3),=AVERAGE(E2:E3),=MAX(F2:F3),=NOSUCH(1)
             "<v>0.125</v>",
             "<v>46379</v>",
             "<f>MAX(F2:F3)</f><v>46379</v>",
+            // Excel is asked about what is unknown here.
+            "<c r=\"G4\" cm=\"1\"><f t=\"array\" ref=\"G4\">NOSUCH(1)</f></c>",
         ] {
             assert!(sheet.contains(cell), "{cell}\n{sheet}");
         }
@@ -583,16 +772,38 @@ Tổng,,,=SUM(D2:D3),=AVERAGE(E2:E3),=MAX(F2:F3),=NOSUCH(1)
                 "{styles}"
             );
         }
-        for text in [
-            "Bàn &amp; ghế",
-            "Hai\ndòng",
-            "0905123456",
-            "_x005F_x0041_",
-            "=NOSUCH(1)",
-        ] {
+        for text in ["Bàn &amp; ghế", "Hai\ndòng", "0905123456", "_x005F_x0041_"] {
             assert!(texts.contains(&format!(">{text}</t>")), "{text}\n{texts}");
         }
         assert!(!parts("a,b\nc,d\n")[0].contains("<f>"));
+    }
+
+    // Failure cases: Excel shows one cell of what a formula fills, writes its own results over
+    // cells it takes for typed ones, or finds the file broken.
+    #[test]
+    fn a_formula_brings_the_cells_it_fills() {
+        let text = "Tên,Giá,\n\nb,$2.50,\"=SORT(A3:B4)\"\na,$1.00,\n=SUM(C3#),=Tổng,=SUM(1;2)\n";
+        let sheet = Sheet::read(text);
+        let results = sheet.calculate(Default::default(), 1_000).unwrap();
+        let file = workbook(&sheet, &results, "x").unwrap();
+        let cells = part_of(&file, "xl/worksheets/sheet1.xml");
+        for cell in [
+            "<c r=\"C3\" s=\"0\" t=\"str\" cm=\"1\"><f t=\"array\" ref=\"C3:D4\">\
+             _xlfn._xlws.SORT(A3:B4)</f><v>a</v></c>",
+            "<c r=\"D3\" s=\"3\"><v>1</v></c>",
+            "<c r=\"C4\" s=\"0\" t=\"str\"><v>b</v></c>",
+            "<c r=\"D4\" s=\"3\"><v>2.5</v></c>",
+            "<f>SUM(_xlfn.ANCHORARRAY(C3))</f><v>3.5</v>",
+            "<c r=\"C5\" s=\"0\"><f>SUM(1,2)</f><v>3</v></c>",
+        ] {
+            assert!(cells.contains(cell), "{cell}\n{cells}");
+        }
+        assert!(part_of(&file, "xl/metadata.xml").contains("fDynamic=\"1\""));
+        assert!(part_of(&file, "[Content_Types].xml").contains("sheetMetadata+xml"));
+        assert!(part_of(&file, "xl/_rels/workbook.xml.rels").contains("\"metadata.xml\""));
+        // A name no one gave is a text.
+        assert!(part_of(&file, "xl/sharedStrings.xml").contains(">=Tổng</t>"));
+        assert!(!part_of(&file, "xl/workbook.xml").contains("fullCalcOnLoad"));
     }
 
     #[test]
@@ -613,7 +824,36 @@ Tổng,,,=SUM(D2:D3),=AVERAGE(E2:E3),=MAX(F2:F3),=NOSUCH(1)
                 "{ours}"
             );
         }
-        for unknown in ["=IF()", "=NOW(1)", "=1+", "text"] {
+        for (ours, excel) in [
+            ("=OFFSET(A1;1;0)", "OFFSET(A1,1,0)"),
+            ("=randarray(2)", "_xlfn.RANDARRAY(2)"),
+            ("=SUM({1,-2;\"a\",TRUE})", "SUM({1,-2;\"a\",TRUE})"),
+            (
+                "=LET(x,A1:A3,MAP(x,LAMBDA(n,n+1)))",
+                "_xlfn.LET(_xlpm.x,A1:A3,_xlfn.MAP(_xlpm.x,_xlfn.LAMBDA(_xlpm.n,_xlpm.n+1)))",
+            ),
+            // Excel takes no cells there, only values.
+            ("=EDATE(A1:A3,A1)", "EDATE(+A1:A3,A1)"),
+            ("=LAMBDA(n,n)(2)", "_xlfn.LAMBDA(_xlpm.n,_xlpm.n)(2)"),
+        ] {
+            assert_eq!(
+                excel_formula(ours),
+                Some((excel.to_owned(), true)),
+                "{ours}"
+            );
+        }
+        // With one of these Excel would not open the file.
+        let long = format!("=\"{}\"", "a".repeat(256));
+        for unknown in [
+            "=IF()",
+            "=NOW(1)",
+            "=OFFSET(A1)",
+            "=SUMIF(UNIQUE(A1:A9),1)",
+            "=GET.CELL(1,A1)",
+            "=1+",
+            "text",
+            &long,
+        ] {
             assert_eq!(excel_formula(unknown), None, "{unknown}");
         }
         for (formula, array) in [
@@ -621,6 +861,10 @@ Tổng,,,=SUM(D2:D3),=AVERAGE(E2:E3),=MAX(F2:F3),=NOSUCH(1)
             ("=SUMPRODUCT(IF(B2:B9=1,2,3))", true),
             ("=MAX(IF(B2:B9=1,C2:C9))", true),
             ("=SUM(B2:B9)*2", false),
+            ("=SUM({1,2})*XLOOKUP(A1,B2:B9,C2:C9)", true),
+            ("=XLOOKUP(A1,B2:B9,C2:C9)", false),
+            ("=INDEX(C2:C9,MATCH(A1,B2:B9,0))", false),
+            ("=XLOOKUP(A1,B2:B9,C2:D9)", true),
             ("=VLOOKUP(A1,B2:C9,2,FALSE)", false),
         ] {
             assert_eq!(
