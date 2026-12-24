@@ -142,7 +142,7 @@ impl FilePage {
         if self.unsaved(cx) {
             return Some("Edited".to_owned());
         }
-        if self.kind == FileKind::Slides && self.canvas_editor.is_exporting() {
+        if self.export.is_running() {
             return Some("Exporting…".to_owned());
         }
         let saved = self.document.saved_at()?;
@@ -193,6 +193,7 @@ impl FilePage {
             FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(cx),
             _ => Vec::new(),
         };
+        actions.extend(self.export_menu(cx));
         if self.kind.holds_frames() {
             actions.extend(
                 [
@@ -288,6 +289,9 @@ impl FilePage {
             }
             return Some(notice_line(reason.clone(), true, actions, &rush));
         }
+        if let Some(notice) = self.export_notice(&rush, cx) {
+            return Some(notice);
+        }
         match self.kind {
             FileKind::Canvas | FileKind::Slides => self.canvas_notice(rush, cx),
             FileKind::Song => self.song_notice(rush, cx),
@@ -301,7 +305,6 @@ impl FilePage {
     fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.entity().downgrade();
         let shortcuts = self.kind == FileKind::Doc && self.document.is_loaded();
-        let slides = self.exports_slides();
         let source = self
             .document
             .table
@@ -334,19 +337,6 @@ impl FilePage {
                         ));
                     }
                 })))
-                .when(slides, |menu| {
-                    let page = page.clone();
-                    menu.separator()
-                        .item(
-                            PopupMenuItem::new("Export as PDF…")
-                                .on_click(on(|this, cx| this.export_deck(cx))),
-                        )
-                        .item(PopupMenuItem::new("Export slide as PNG…").on_click(
-                            move |_, window, cx| {
-                                let _ = page.update(cx, |this, cx| this.export_frame(window, cx));
-                            },
-                        ))
-                })
                 .when_some(source, |menu, source| {
                     let page = page.clone();
                     let label = if source { "Show table" } else { "Show source" };

@@ -3,6 +3,7 @@
 
 mod blocks;
 mod changes;
+mod export;
 mod hotkeys;
 mod markdown;
 mod notion;

@@ -51,7 +51,7 @@ pub(super) struct Earlier {
 }
 
 impl PageState {
-    fn shows_running(&self) -> bool {
+    pub(super) fn shows_running(&self) -> bool {
         RUNS && !self.source && self.failed.is_none()
     }
 

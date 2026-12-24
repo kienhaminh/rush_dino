@@ -20,6 +20,28 @@ Click a file to open it in the same window. The file takes the whole window: the
 
 If you leave a page with edits that aren't saved yet, RushDino asks what to do with them first.
 
+## Export a file
+
+Click the download button in the page header to save what you made as a file that others can open without RushDino. The menu lists the types that fit the file you are in.
+
+| In My Space | Exports as |
+| --- | --- |
+| Document (`.md`) | Word (`.docx`), PDF |
+| Table (`.csv`, `.tsv`) | Excel (`.xlsx`) with working formulas, or a plain table with their results |
+| Slides | PowerPoint (`.pptx`) with your speaker notes, PDF, or the slide you are on as a PNG |
+| Canvas | PDF with a page for each frame, the picked frame as a PNG, a picked drawing as an SVG |
+| Web page (`.html`) | One `.html` file with everything it loads, PDF |
+| Song, video project | WAV, MP4 and SRT, from their own **Export** buttons |
+
+- **You get what is on the screen**, with edits you haven't saved, or the earlier version you are looking at.
+- **PowerPoint slides stay editable.** Titles, texts and lists can be rewritten. Everything behind them, such as charts, shapes and backgrounds, is one picture. Animations and buttons don't come along, and neither do the slides you skip when presenting.
+- **A page in one file** opens in any browser, offline too. It holds the data the page has kept so far, so look at what is in it before you send it. What it uses from your connectors or asks your bot works only in RushDino.
+- **A line under the header** names any picture or file that could not be read and is missing from the export.
+
+<Note>
+PDF, PowerPoint and PNG exports need the macOS app. Word, Excel, `.html` and SVG exports work everywhere.
+</Note>
+
 ## Pages
 
 Ask your bots for a dashboard, a report, a small tool or a prototype, and they write it as a page: one `.html` file, with pictures, styles or data in files beside it when it needs them.
@@ -57,7 +79,7 @@ A canvas is a board of frames: screens, drawings, or variations of one idea side
 - **Try a frame** with the play button in the dock. The pointer then works in the frames, and `esc` brings you back to editing.
 - **Point and ask.** Pick an element, open the team chat and say what you want. The bots get the file and the lines it is in, and their cursors show where they work.
 - **Go back.** `⌘Z` undoes changes across frames, moved, copied and deleted ones too. The history button lists what the picked frame held after each save, with who saved it.
-- **Export** the picked frame as a PNG at twice its size.
+- **Export** all frames as a PDF, or the picked one as a picture. See [Export a file](#export-a-file).
 
 ### One design for every frame
 
@@ -85,7 +107,7 @@ Ask your bots for a presentation, or choose **New › Slides** in My Space. The 
 - **Arrange the deck.** Drag a slide in the list to another place. Right-click it to add, duplicate or delete a slide, or choose **Skip when presenting** to keep it out of the talk. `⌘Z` undoes all of this.
 - **Write notes** for what you want to say. Only you see them, never your audience.
 - **Present** from the slide you are on. The slides fill the screen, and when a second display is connected they go there, while your notes stay on this one. Turn slides with the arrow keys, space, a clicker or a click, and end with `esc`. A slide you click in the list is shown next.
-- **Export** the deck as a PDF, or one slide as a PNG at twice its size, from the menu in the page header. Skipped slides are left out of the PDF.
+- **Export** the deck to PowerPoint or PDF. See [Export a file](#export-a-file).
 
 What your audience sees is the deck as it was when you clicked **Present**. Changes you make meanwhile show the next time you present.
 
@@ -104,6 +126,7 @@ A `.csv` or `.tsv` file opens as a table you can edit, and **New › Table** sta
 - **Copy and paste** within a table, or to and from Excel, Numbers and Google Sheets.
 - **Sort and filter** from the menu on a right-click. **Show only** keeps the rows with the same value, and a line above the table brings the others back.
 - **Search** with `⌘F`, and undo with `⌘Z`.
+- **Export** to Excel with your formulas in it. See [Export a file](#export-a-file).
 
 The first row stays in view when it holds the names of the columns. If RushDino gets that wrong, right-click the first row and change **First row is names**.
 

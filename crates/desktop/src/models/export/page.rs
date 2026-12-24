@@ -45,18 +45,8 @@ pub fn alone(
     asked: &[String],
     read: &Read,
 ) -> Result<Alone, String> {
-    let mut packer = Packer {
-        page,
-        read,
-        files: BTreeMap::new(),
-        placed: BTreeSet::new(),
-        named: BTreeSet::new(),
-        modules: BTreeMap::new(),
-        missing: Vec::new(),
-        open: Vec::new(),
-        size: 0,
-    };
-    let (mut edits, map) = packer.markup(text);
+    let mut packer = Packer::new(page, read);
+    let (mut edits, map) = packer.markup(text, false);
     for file in asked {
         if !packer.placed.contains(file) && !packer.modules.contains_key(file) {
             packer.named.insert(file.clone());
@@ -89,29 +79,15 @@ pub fn alone(
     if let Some((place, own)) = map {
         edits.push((place, in_script(&packer.import_map(own))));
     }
-    if packer.size > LARGEST {
-        return Err(format!(
-            "the files it loads are over {} MB",
-            LARGEST / 1024 / 1024
-        ));
-    }
     edits.push((start_of(text), start));
-    edits.sort_by_key(|(place, _)| (place.start, place.end));
-    let mut out = String::with_capacity(text.len() + packer.size);
-    let mut at = 0;
-    for (place, new) in edits {
-        if place.start < at {
-            continue;
-        }
-        out.push_str(&text[at..place.start]);
-        out.push_str(&new);
-        at = place.end;
-    }
-    out.push_str(&text[at..]);
-    Ok(Alone {
-        text: out,
-        missing: packer.missing,
-    })
+    packer.finish(text, edits)
+}
+
+/// Puts the pictures, styles and fonts that the drawing (SVG) at `path` names into its `text`.
+pub fn drawing(path: &str, text: &str, read: &Read) -> Result<Alone, String> {
+    let mut packer = Packer::new(path, read);
+    let (edits, _) = packer.markup(text, true);
+    packer.finish(text, edits)
 }
 
 type Edit = (Range<usize>, String);
@@ -132,10 +108,50 @@ struct Packer<'a> {
     size: usize,
 }
 
-impl Packer<'_> {
-    /// What to change in the page, and its own import map with its place.
-    fn markup(&mut self, text: &str) -> (Vec<Edit>, Option<(Range<usize>, Value)>) {
-        let doc = tokenize(text, false);
+impl<'a> Packer<'a> {
+    fn new(page: &'a str, read: &'a Read<'a>) -> Self {
+        Self {
+            page,
+            read,
+            files: BTreeMap::new(),
+            placed: BTreeSet::new(),
+            named: BTreeSet::new(),
+            modules: BTreeMap::new(),
+            missing: Vec::new(),
+            open: Vec::new(),
+            size: 0,
+        }
+    }
+
+    /// `text` with what changes in it.
+    fn finish(self, text: &str, mut edits: Vec<Edit>) -> Result<Alone, String> {
+        if self.size > LARGEST {
+            return Err(format!(
+                "the files it loads are over {} MB",
+                LARGEST / 1024 / 1024
+            ));
+        }
+        edits.sort_by_key(|(place, _)| (place.start, place.end));
+        let mut out = String::with_capacity(text.len() + self.size);
+        let mut at = 0;
+        for (place, new) in edits {
+            if place.start < at {
+                continue;
+            }
+            out.push_str(&text[at..place.start]);
+            out.push_str(&new);
+            at = place.end;
+        }
+        out.push_str(&text[at..]);
+        Ok(Alone {
+            text: out,
+            missing: self.missing,
+        })
+    }
+
+    /// What to change in the page or `drawing`, and the page's own import map with its place.
+    fn markup(&mut self, text: &str, drawing: bool) -> (Vec<Edit>, Option<(Range<usize>, Value)>) {
+        let doc = tokenize(text, drawing);
         let page = self.page.to_owned();
         let mut edits = Vec::new();
         let mut map = None;
@@ -153,7 +169,7 @@ impl Packer<'_> {
                     let own = serde_json::from_str(&text[inside()]).unwrap_or(Value::Null);
                     map = Some((inside(), own));
                 }
-                "script" if doc.attr(ix, "src").is_none() => {
+                "script" if !drawing && doc.attr(ix, "src").is_none() => {
                     edits.push((inside(), self.script(&page, &text[inside()])));
                 }
                 _ => {}

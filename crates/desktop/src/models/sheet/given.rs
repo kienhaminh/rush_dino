@@ -9,14 +9,14 @@ const READ_AT_MOST: usize = 10_000_000;
 
 /// The file with its formulas worked out, or `None` when there is nothing to work out.
 pub fn calculated(text: &str) -> Option<String> {
-    let (sheet, results) = worked_out(text)?;
+    let (sheet, results) = formulas(text)?;
     Some(sheet.write_calculated(&results))
 }
 
 /// What the formulas in the lines `from` to `to` of the file (from 1) give, one `E2 = 120` a line
 /// and `most` bytes at most. `None` when there are none.
 pub fn given(text: &str, from: usize, to: usize, most: usize) -> Option<String> {
-    let (sheet, results) = worked_out(text)?;
+    let (sheet, results) = formulas(text)?;
     let mut found: Vec<_> = results.iter().collect();
     found.sort_by_key(|(place, _)| *place);
     let mut lines = Vec::with_capacity(sheet.len());
@@ -46,18 +46,25 @@ pub fn given(text: &str, from: usize, to: usize, most: usize) -> Option<String> 
     (!out.is_empty()).then_some(out)
 }
 
-fn worked_out(text: &str) -> Option<(Sheet, Results)> {
+fn formulas(text: &str) -> Option<(Sheet, Results)> {
     if !text.contains('=') {
         return None;
     }
+    let (sheet, results) = worked_out(text, READ_AT_MOST)?;
+    (!results.is_empty()).then_some((sheet, results))
+}
+
+/// The table in `text` with what its formulas give, or `None` when they read more than `most`
+/// cells.
+pub fn worked_out(text: &str, most: usize) -> Option<(Sheet, Results)> {
     let sheet = Sheet::read(text);
     let now = chrono::Local::now().naive_local();
-    let mut results = sheet.calculate(now, READ_AT_MOST)?;
+    let mut results = sheet.calculate(now, most)?;
     // A text that starts with `=` and is no formula stays that text.
     results
         .0
         .retain(|_, value| *value != Value::Fault(Fault::Unread));
-    (!results.is_empty()).then_some((sheet, results))
+    Some((sheet, results))
 }
 
 fn one_line(text: &str) -> String {

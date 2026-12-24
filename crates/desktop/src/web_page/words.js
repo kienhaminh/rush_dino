@@ -322,8 +322,9 @@ const take = (element, pieces, broken, first) => {
   if (over && !holds(element, over) && !holds(over, element)) return;
 
   const box = element.getBoundingClientRect();
-  const scale = element.offsetWidth ? box.width / element.offsetWidth
-    : element.getScreenCTM?.()?.a || 1;
+  // A width is known here only in whole pixels, so less than one says nothing.
+  const wide = element.offsetWidth;
+  const scale = !wide ? element.getScreenCTM?.()?.a || 1 : Math.abs(box.width - wide) < 1 ? 1 : box.width / wide;
   const runs = runsOf(pieces, scale, seen);
   if (!runs.length) return;
   const style = getComputedStyle(element);

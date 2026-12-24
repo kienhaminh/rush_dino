@@ -15,7 +15,7 @@ use crate::models::canvas::{
     index, layer_at, markup, parts,
 };
 use crate::theme::RushTheme;
-use crate::web_page::{self, LookAt, PageSource, css};
+use crate::web_page::{self, LookAt, PageSource, Seen, css};
 
 /// A frame that takes longer than this to start holds up the others.
 const START_LIMIT: Duration = Duration::from_secs(8);
@@ -758,9 +758,9 @@ impl FilePage {
                     this.live.pictures.wanted.retain(|wanted| *wanted != path);
                 }
                 // A frame that cannot be drawn goes on running.
-                let url = picture.ok().map(|png| {
+                let url = picture.ok().map(|Seen { picture, .. }| {
                     let at = format!("picture-{host}");
-                    this.live.put(&at, "picture.png", &png);
+                    this.live.put(&at, "picture.png", &picture);
                     format!("rushpage://{at}/picture.png?r={look}")
                 });
                 this.live.tell(
@@ -778,7 +778,7 @@ impl FilePage {
         path: &str,
         at: LookAt,
         cx: &gpui::App,
-    ) -> Option<impl Future<Output = Result<Vec<u8>, String>> + Send + use<>> {
+    ) -> Option<impl Future<Output = Result<Seen, String>> + Send + use<>> {
         let api = self.api(cx)?;
         let frame = self
             .canvas
@@ -800,7 +800,7 @@ impl FilePage {
         Some(async move {
             let files = files.map_err(|error| error.message)?;
             let frame = PageSource::frame(files, name);
-            Ok(web_page::look(frame, text, at).await?.picture)
+            web_page::look(frame, text, at).await
         })
     }
 }

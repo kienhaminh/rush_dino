@@ -82,6 +82,30 @@ fn unreadable(error: image::ImageError) -> String {
 }
 
 fn read_svg(data: &[u8], bytes: u64, svg: &SvgRenderer) -> Result<Picture, String> {
+    let (image, pixels, (width, height)) = draw_svg(data, svg)?;
+    Ok(Picture {
+        width,
+        height,
+        bytes,
+        see_through: pixels.pixels().any(|p| p.0[3] < 255),
+        light: light(&pixels),
+        image,
+    })
+}
+
+/// A drawing as a PNG, for what shows no drawings, and the size it says it has.
+pub fn svg_as_png(data: &[u8], svg: &SvgRenderer) -> Result<(Vec<u8>, (u32, u32)), String> {
+    let (_, pixels, size) = draw_svg(data, svg)?;
+    let mut png = Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|e| format!("Could not draw the drawing: {e}"))?;
+    Ok((png.into_inner(), size))
+}
+
+type Drawn = (Arc<RenderImage>, RgbaImage, (u32, u32));
+
+fn draw_svg(data: &[u8], svg: &SvgRenderer) -> Result<Drawn, String> {
     let unreadable = |e: usvg::Error| format!("Could not read the drawing: {e}");
     let own = usvg::Tree::from_data(data, &usvg::Options::default())
         .map_err(unreadable)?
@@ -105,14 +129,8 @@ fn read_svg(data: &[u8], bytes: u64, svg: &SvgRenderer) -> Result<Picture, Strin
         })
         .ok_or("Could not read the drawing.")?;
     swap_red_and_blue(&mut pixels);
-    Ok(Picture {
-        width: own.width().round() as u32,
-        height: own.height().round() as u32,
-        bytes,
-        see_through: pixels.pixels().any(|p| p.0[3] < 255),
-        light: light(&pixels),
-        image,
-    })
+    let size = |side: f32| (side.round() as u32).max(1);
+    Ok((image, pixels, (size(own.width()), size(own.height()))))
 }
 
 /// The renderer takes blue first.

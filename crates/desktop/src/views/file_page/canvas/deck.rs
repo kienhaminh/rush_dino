@@ -595,7 +595,7 @@ impl FilePage {
                 .and_then(|picture| picture.image);
             let new = picture
                 .ok()
-                .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+                .map(|seen| Arc::new(Image::from_bytes(ImageFormat::Png, seen.picture)));
             // A slide that cannot be drawn keeps the picture it had.
             if new.is_some() && new != old {
                 list.replaced.extend(old.clone());

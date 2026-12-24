@@ -20,6 +20,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use serde_json::json;
 
+use super::super::export::Format;
 use super::FilePage;
 use super::deck::Notes;
 use super::styles::{NamedColor, Reach, SharedFields, color_control, named_colors};
@@ -468,8 +469,10 @@ impl FilePage {
                     secondary_button("canvas-export")
                         .icon(IconName::Image)
                         .label("Export as PNG")
-                        .disabled(self.canvas_editor.exporting)
-                        .on_click(cx.listener(|this, _, window, cx| this.export_frame(window, cx))),
+                        .disabled(self.export.is_running())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.export(Format::Picture, window, cx);
+                        })),
                 ),
             );
         }

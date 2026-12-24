@@ -6,6 +6,7 @@ mod buffer;
 mod canvas;
 mod cursors;
 pub mod document;
+mod export;
 mod header;
 mod leave;
 mod open;
@@ -242,7 +243,7 @@ pub mod snapshot {
         cx: &mut App,
     ) -> Option<futures::channel::oneshot::Receiver<Result<Vec<u8>, String>>> {
         view.update(cx, |view, cx| {
-            let drawn = view.draw_deck(cx)?;
+            let drawn = view.draw_pdf(cx)?;
             let (send, pdf) = futures::channel::oneshot::channel();
             super::spawn_api(&view.app_state, cx, drawn, move |_, drawn, _| {
                 let _ = send.send(drawn);
@@ -406,6 +407,7 @@ pub struct FilePage {
     song: song::SongState,
     video: video::VideoState,
     document: document::DocumentState,
+    export: export::ExportState,
     focus: FocusHandle,
     viewer: viewer::ViewerState,
     /// The page's width, as of the frame being drawn: the window's, once the app sidebar has
@@ -476,6 +478,7 @@ impl FilePage {
             song: song::SongState::default(),
             video: video::VideoState::new(kind, window, cx),
             document,
+            export: export::ExportState::default(),
             viewer: viewer::ViewerState::default(),
             focus: cx.focus_handle(),
             width: 0.0,

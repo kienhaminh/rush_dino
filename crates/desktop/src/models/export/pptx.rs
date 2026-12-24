@@ -22,10 +22,39 @@ const POINT: f64 = 12_700.0;
 const HEAVY: usize = 1024 * 1024;
 
 pub struct Slide {
+    /// Its own size in pixels: a drawing may have another one than the deck.
+    pub size: FrameSize,
     /// A PNG of the slide without its words.
     pub picture: Vec<u8>,
     pub words: Vec<Words>,
     pub notes: String,
+}
+
+/// Where a slide of another size lies on those of the deck: as large as it fits, in the middle.
+#[derive(Clone, Copy)]
+struct Fit {
+    /// English Metric Units in a pixel of the slide.
+    unit: f64,
+    left: f64,
+    top: f64,
+}
+
+impl Fit {
+    fn new(slide: FrameSize, deck: FrameSize, unit: f64) -> Self {
+        let across = deck.width / slide.width.max(1.0);
+        let scale = across.min(deck.height / slide.height.max(1.0));
+        Self {
+            unit: unit * scale,
+            left: (deck.width - slide.width * scale) / 2.0 * unit,
+            top: (deck.height - slide.height * scale) / 2.0 * unit,
+        }
+    }
+
+    /// The room beside it and above it, in thousandths of a percent of the deck's slide.
+    fn room(&self, deck: FrameSize, unit: f64) -> (i64, i64) {
+        let part = |room: f64, side: f64| (room / (side * unit) * 100_000.0).round() as i64;
+        (part(self.left, deck.width), part(self.top, deck.height))
+    }
 }
 
 /// A text on a slide, in the pixels of the slide.
@@ -84,7 +113,7 @@ struct Run {
     link: Option<String>,
 }
 
-/// Writes `slides`, each of `size` pixels, as a PowerPoint file.
+/// Writes `slides` as a PowerPoint file whose slides are of `size` pixels.
 pub fn presentation(size: FrameSize, slides: &[Slide]) -> Result<Vec<u8>, String> {
     let unit = SIDE / size.width.max(size.height).max(1.0);
     let mut package = Package::new();
@@ -278,10 +307,12 @@ fn write_slide(
         Relation::new("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
         Relation::new("rId2", "image", format!("../media/slide{number}.{kind}")),
     ];
+    let fit = Fit::new(slide.size, size, unit);
+    let (beside, above) = fit.room(size, unit);
     let mut shapes = String::new();
     for (at, words) in slide.words.iter().enumerate() {
-        let behind = words.behind(&behind, size);
-        words.write(at + 2, unit, size, behind, &mut relations, &mut shapes);
+        let behind = words.behind(&behind, slide.size);
+        words.write(at + 2, fit, slide.size, behind, &mut relations, &mut shapes);
     }
     package.part(
         &part,
@@ -290,8 +321,9 @@ fn write_slide(
             "sld",
             &format!(
                 "<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed=\"rId2\"/><a:stretch>\
-                 <a:fillRect/></a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>{}</p:cSld>\
-                 <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>",
+                 <a:fillRect l=\"{beside}\" t=\"{above}\" r=\"{beside}\" b=\"{above}\"/>\
+                 </a:stretch></a:blipFill><a:effectLst/></p:bgPr></p:bg>{}</p:cSld><p:clrMapOvr>\
+                 <a:masterClrMapping/></p:clrMapOvr>",
                 tree(&shapes)
             ),
         ),
@@ -368,12 +400,13 @@ impl Words {
     fn write(
         &self,
         id: usize,
-        unit: f64,
+        fit: Fit,
         size: FrameSize,
         behind: [f64; 3],
         relations: &mut Vec<Relation>,
         out: &mut String,
     ) {
+        let unit = fit.unit;
         let units = |pixels: f64| (pixels * unit).round() as i64;
         // Hundredths of a point.
         let points = |pixels: f64| (pixels * unit / POINT * 100.0).round() as i64;
@@ -395,8 +428,8 @@ impl Words {
              wrap=\"{}\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:spAutoFit/>\
              </a:bodyPr><a:lstStyle/>",
             escaped(&name),
-            units(self.x),
-            units(self.y),
+            (self.x * unit + fit.left).round() as i64,
+            (self.y * unit + fit.top).round() as i64,
             units(self.w.clamp(1.0, size.width * 2.0)),
             units(self.h.clamp(1.0, size.height * 2.0)),
             if self.wraps { "square" } else { "none" },
@@ -562,6 +595,7 @@ mod tests {
             .write_to(&mut picture, ImageFormat::Png)
             .unwrap();
         Slide {
+            size: SIZE,
             picture: picture.into_inner(),
             words: serde_json::from_str(words).unwrap(),
             notes: notes.to_owned(),
@@ -634,6 +668,32 @@ mod tests {
         );
         let second = part_of(&file, "ppt/slides/_rels/slide2.xml.rels");
         assert!(!second.contains("notes"), "{second}");
+    }
+
+    // Failure case: a drawing of another size is pulled out of shape, its words beside their place.
+    #[test]
+    fn a_drawing_of_another_size_lies_in_the_middle() {
+        let words = r#"[{"x":0,"y":100,"w":200,"h":50,"line":1,
+            "paragraphs":[{"runs":[{"text":"a","size":40}]}]}]"#;
+        let square = Slide {
+            size: FrameSize {
+                width: 540.0,
+                height: 540.0,
+            },
+            ..slide(words, "")
+        };
+        let xml = part_of(
+            &presentation(SIZE, &[square]).unwrap(),
+            "ppt/slides/slide1.xml",
+        );
+        has(
+            &xml,
+            &[
+                "<a:fillRect l=\"21875\" t=\"0\" r=\"21875\" b=\"0\"/>",
+                "<a:off x=\"2667000\" y=\"1270000\"/><a:ext cx=\"2540000\" cy=\"635000\"/>",
+                "sz=\"4000\"",
+            ],
+        );
     }
 
     #[test]

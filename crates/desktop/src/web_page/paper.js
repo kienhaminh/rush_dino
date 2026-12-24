@@ -24,7 +24,12 @@ const range = document.createRange();
 const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 while (walker.nextNode()) {
   range.selectNodeContents(walker.currentNode);
-  for (const { top, bottom } of range.getClientRects()) add(top - 2, bottom + 2);
+  // Letters may take more room than their line has. Lines that overlapped would never be cut.
+  const line = parseFloat(getComputedStyle(walker.currentNode.parentElement).lineHeight);
+  for (const { top, bottom } of range.getClientRects()) {
+    const over = Math.max(0, bottom - top - line) / 2 || 0;
+    add(top + over, bottom - over);
+  }
 }
 for (const element of document.querySelectorAll("img, tr, hr, input")) {
   const { top, bottom } = element.getBoundingClientRect();
@@ -50,7 +55,7 @@ while (top < end || !pages.length) {
     // Each move up may bring the cut into another line, in the next cell or the heading before.
     for (let at = solid.length - 1; at >= 0; at--) {
       const [from, to] = solid[at];
-      if (from < cut && to > cut && from > top) {
+      if (from < cut - 1 && to > cut + 1 && from > top) {
         cut = from;
         at = solid.length;
       }

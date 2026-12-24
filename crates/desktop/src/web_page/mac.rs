@@ -847,6 +847,15 @@ impl WebPage {
 
 impl WebPage {
     /// `part` of the page, or all of it, as a page of a PDF, with its text as text.
+    /// All of the page as it is now on one page of a PDF.
+    pub fn sheet(
+        &self,
+        mtm: MainThreadMarker,
+        then: impl FnOnce(Result<Vec<u8>, String>) + 'static,
+    ) {
+        self.print(None, mtm, then);
+    }
+
     fn print(
         &self,
         part: Option<NSRect>,
@@ -1108,7 +1117,7 @@ fn picture(id: uuid::Uuid, page_height: u32) {
                 drawn(id, page_height, picture, None);
             }),
             Take::Sheet => {
-                page.print(None, mtm, move |pdf| drawn(id, page_height, pdf, None));
+                page.sheet(mtm, move |pdf| drawn(id, page_height, pdf, None));
             }
             Take::Words => call(&page.view, WORDS, mtm, move |words| {
                 with_page(id, |page, mtm| {

@@ -1700,3 +1700,8 @@ struct Table in src/models/media/office.rs
 struct Whole in src/models/media/office.rs
 # What a table puts on the clipboard.
 struct Copied in src/models/sheet/edit.rs
+# What the app's own scripts tell of a slide that is exported.
+struct Mark in src/models/export/pptx.rs
+struct Paragraph in src/models/export/pptx.rs
+struct Run in src/models/export/pptx.rs
+struct Words in src/models/export/pptx.rs

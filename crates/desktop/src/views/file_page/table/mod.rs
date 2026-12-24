@@ -38,7 +38,7 @@ const READ_AT_ONCE: usize = 300_000;
 const SLOW: Duration = Duration::from_millis(30);
 /// How many they may read before the file is on screen, and before they are given up.
 const READ_AHEAD: usize = 10_000_000;
-const READ_AT_MOST: usize = 1_000_000_000;
+pub(super) const READ_AT_MOST: usize = 1_000_000_000;
 /// The width of a column with nothing in it.
 const EMPTY_WIDTH: f32 = 96.0;
 const LEAST_WIDTH: f32 = 48.0;
