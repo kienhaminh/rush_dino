@@ -59,4 +59,4 @@ See [Models & Providers](../models/providers.md) for full details on model selec
 
 ## Desktop app settings
 
-**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, on a Mac the [menu bar icon](/install/macos#rushdino-in-the-menu-bar) and its shortcut, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.
+**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, on a Mac the menu bar icon and its shortcut, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.

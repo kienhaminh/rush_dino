@@ -1673,6 +1673,7 @@ struct DraftRecord in src/client/source_drafts.rs
 struct KeptVersion in src/client/local_versions.rs
 struct LocalConfig in src/client/backend.rs
 struct LocalCredentials in src/client/backend.rs
+struct MenuBarPrefs in src/menu_bar/prefs.rs
 struct PageVersion in src/models/spaces.rs
 struct PageVersions in src/client/local_versions.rs
 struct PreparedDraft in src/client/source_drafts.rs
