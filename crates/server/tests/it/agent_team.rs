@@ -1662,6 +1662,33 @@ async fn a_split_card_reaches_the_operator_as_one_answer() {
     })
     .await;
     assert_eq!(said().await, ["The song kit is ready."]);
+
+    // Cards that Main makes one by one are its plan just as well.
+    let made = h
+        .steps(
+            "desktop",
+            vec![bots
+                .iter()
+                .zip(["Rain video cover", "Rain video cuts"])
+                .map(|(bot, title)| {
+                    (
+                        "team_tasks",
+                        json!({"action": "create", "title": title, "assigned_agent": bot,
+                            "areas": ["videos/rain"]}),
+                    )
+                })
+                .collect()],
+        )
+        .await;
+    for card in &made {
+        let card: Value = serde_json::from_str(card["content"].as_str().unwrap()).unwrap();
+        h.tool(
+            "desktop",
+            "team_tasks",
+            json!({"action": "dispatch", "id": card["id"]}),
+        )
+        .await;
+    }
     let overlaps: i64 = sqlx::query_scalar(
         "SELECT (SELECT COUNT(*) FROM bot_task_notes WHERE body LIKE '%may overlap%') \
               + (SELECT COUNT(*) FROM agent_messages WHERE content LIKE 'Possible overlap%')",

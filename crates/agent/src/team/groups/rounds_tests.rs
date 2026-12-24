@@ -751,6 +751,25 @@ async fn a_bot_that_waits_to_try_again_holds_nobody_up() {
 }
 
 #[tokio::test]
+async fn the_others_learn_who_could_not_take_part() {
+    let team = Team::new().await;
+    team.post("Words and beat").await;
+    team.hear(&["mixer", "drums"]).await;
+    team.fail("mixer", "usage limit reached").await;
+    let turn = team.begin("drums").await;
+    assert!(
+        !team.prompt(&turn).await.contains("Could not take part"),
+        "it tries again"
+    );
+    team.fail("mixer", "usage limit reached").await;
+    let input = team.prompt(&turn).await;
+    assert!(
+        input.contains("Could not take part: @mixer (usage limit reached)"),
+        "{input}"
+    );
+}
+
+#[tokio::test]
 async fn a_part_finished_on_the_board_is_not_tried_again() {
     let team = Team::new().await;
     team.post("Fix the rhythm").await;

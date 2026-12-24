@@ -163,7 +163,8 @@ pub async fn board_context(
 
 /// Flags active tasks that look like the same work as `task`: a note on both tasks, and a
 /// message to the nearest manager of both bots so it can split or merge the work. Each pair is
-/// flagged once. Returns the overlapping tasks.
+/// flagged once. Cards that one bot made for others are its own plan: it reads the overlap in the
+/// returned tasks, and nobody else is asked about it.
 pub async fn flag_overlaps(
     pool: Arc<SqlitePool>,
     messages: &AgentMessageStore,
@@ -189,6 +190,9 @@ pub async fn flag_overlaps(
     let slug = |id: &str| slugs.get(id).cloned().unwrap_or_else(|| id.to_owned());
     let mine = slug(&mine);
     for other in &overlaps {
+        if other.created_by == task.created_by && task.created_by != crate::team_ops::OPERATOR_ID {
+            continue;
+        }
         let other_bot = slug(other.assigned_agent.as_deref().unwrap_or_default());
         let marker = format!("may overlap with task {}", other.id);
         if flagged.iter().any(|b| b.contains(&marker)) {

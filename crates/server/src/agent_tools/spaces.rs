@@ -500,7 +500,17 @@ impl SpaceTool {
                 if chat.trim().is_empty() {
                     return Err(AppError::Validation("Local content requires a chat".into()));
                 }
-                let name = require_non_empty(args.name, "name")?;
+                // A folder may come as its path, as every other action takes it.
+                let (parent, name) = match (args.name, args.path) {
+                    (None, Some(path)) if matches!(args.action, SpaceAction::CreateFolder) => {
+                        let path = path.trim_matches('/');
+                        match path.rsplit_once('/') {
+                            Some((parent, name)) => (Some(parent.to_owned()), name.to_owned()),
+                            None => (None, path.to_owned()),
+                        }
+                    }
+                    (name, _) => (args.parent, require_non_empty(name, "name")?),
+                };
                 let kind = if matches!(args.action, SpaceAction::CreateFolder) {
                     None
                 } else {
@@ -524,7 +534,7 @@ impl SpaceTool {
                     Some(NewFileKind::Doc) => "doc",
                     Some(NewFileKind::File) => "file",
                 };
-                let parent = args.parent.as_deref().unwrap_or("").trim_matches('/');
+                let parent = parent.as_deref().unwrap_or("").trim_matches('/');
                 let leaf = kind.map_or_else(
                     || name.clone(),
                     |k| crate::spaces::kinds::with_extension(&name, k),

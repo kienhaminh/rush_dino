@@ -231,6 +231,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
         ask = ask,
         NO_REPLY = NO_REPLY,
         parts = parts_block(&mut conn, &round, &bot).await?,
+        absent = absent(&mut conn, &round).await?,
         author = author,
         body = clip(&row.get::<String, _>("body"), 8000),
         parent = parent,
@@ -345,6 +346,27 @@ async fn parts_block(conn: &mut SqliteConnection, round: &str, bot: &str) -> Res
                 _ => format!("waits for \"{}\"", part.after.join("\", \"")),
             };
             format!("\n- \"{}\" ({}): {owner}, {status}", part.title, part.id)
+        })
+        .collect())
+}
+
+/// The bots whose last turn on this message failed for good: nobody heard them, and only the app's
+/// note under the message says so.
+async fn absent(conn: &mut SqliteConnection, round: &str) -> Result<String> {
+    let failed: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT b.slug,a.failure_reason FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+         JOIN bots b ON b.id=w.bot_id \
+         WHERE a.state='failed' AND w.cancelled=0 AND w.rowid=(SELECT MAX(l.rowid) FROM group_wakes l \
+           WHERE l.root_operator_id=?1 AND l.bot_id=w.bot_id) ORDER BY w.rowid",
+    )
+    .bind(round)
+    .fetch_all(conn)
+    .await?;
+    Ok(failed
+        .iter()
+        .map(|(slug, reason)| {
+            let reason = clip(reason.as_deref().unwrap_or("it stopped"), 200);
+            format!("\nCould not take part: @{slug} ({reason})")
         })
         .collect())
 }
