@@ -77,12 +77,16 @@ setInterval(() => {
     const PARTS: &str = "customElements.define(\"app-nav\", class extends HTMLElement {\n  \
         connectedCallback() { this.innerHTML = `<nav><a>Home</a></nav>`; }\n});\n";
 
-    /// A slide that says it runs, on a ground of its own. Its title comes in slowly.
+    /// A slide that says it runs, on a ground of its own. Its title comes in slowly, and some of
+    /// its text stands beside elements, in none of its own.
     fn slide(title: &str, ground: &str) -> String {
         format!(
             "<!doctype html><style>body {{ background: {ground} }} \
              h1 {{ opacity: 0; transition: opacity .6s }} .on h1 {{ opacity: 1 }}</style>\
-             <h1>{title}</h1><script>addEventListener('load', () => setTimeout(() => {{ \
+             <h1>{title}</h1><div style='display: flex'>Loose</div><div>Beside<p>block</p></div>\
+             <x-box></x-box><script>customElements.define('x-box', class extends HTMLElement {{ \
+             connectedCallback() {{ this.attachShadow({{ mode: 'open' }}).innerHTML = 'Inside' }} }}); \
+             addEventListener('load', () => setTimeout(() => {{ \
              document.body.className = 'on'; \
              throw new Error(`{title} ran ${{innerWidth}} ${{innerHeight}}`) }}))</script>"
         )
@@ -337,7 +341,8 @@ setInterval(() => {
                 .collect::<Vec<_>>()
         };
         let pages: Vec<_> = pages.iter().map(|page| page.trim()).collect();
-        assert_eq!(pages, ["Start", "End"]);
+        assert_eq!(pages.len(), 2);
+        assert!(pages[0].starts_with("Start") && pages[1].starts_with("End"));
 
         // In PowerPoint the words are over a picture that has none of them.
         let show = run.exported(&mut show);
@@ -349,7 +354,9 @@ setInterval(() => {
                 .unwrap()
                 .read_to_string(&mut xml)
                 .unwrap();
-            assert!(xml.contains(&format!("<a:t>{text}</a:t>")), "{xml}");
+            for text in [text, "Loose", "Beside", "Inside"] {
+                assert!(xml.contains(&format!("<a:t>{text}</a:t>")), "{text}: {xml}");
+            }
             let mut picture = Vec::new();
             let name = format!("ppt/media/slide{number}.png");
             show.by_name(&name)

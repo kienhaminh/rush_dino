@@ -97,30 +97,41 @@ const isPlain = (style) => style.visibility === "visible" && style.writingMode =
 // ---- Hiding ----
 
 const hidden = globalThis.Highlight && CSS.highlights ? new Highlight() : null;
-const HIDE = "{color:transparent;-webkit-text-fill-color:transparent;text-shadow:none}";
+const HIDE = "color:transparent;-webkit-text-fill-color:transparent;text-shadow:none";
 const sheets = new Set();
+// WebKit highlights no text that stands in a box of its own making: among the items of a flex
+// box, or beside blocks.
+const loose = (element) => {
+  if (!element || /flex|grid|table(?!-c)|contents/.test(getComputedStyle(element).display)) return true;
+  return [...element.children].some((child) => {
+    const { display, position, float } = getComputedStyle(child);
+    return !/^(inline|none|contents)/.test(display) && !/absolute|fixed/.test(position) && float === "none";
+  });
+};
 const hide = (node) => {
   const element = node.parentElement;
   if (element instanceof SVGElement) {
+    element.style.setProperty("transition", "none", "important");
     element.style.setProperty("fill", "transparent", "important");
     return;
   }
-  const root = node.getRootNode();
-  if (!sheets.has(root)) {
-    sheets.add(root);
-    const sheet = document.createElement("style");
-    sheet.textContent = `::highlight(rush-words)${HIDE}.rush-words${HIDE}`;
-    (root === document ? document.documentElement : root).append(sheet);
-  }
-  if (hidden) {
+  if (hidden && !loose(element)) {
+    const root = node.getRootNode();
+    if (!sheets.has(root)) {
+      sheets.add(root);
+      const sheet = document.createElement("style");
+      sheet.textContent = `::highlight(rush-words){${HIDE}}`;
+      (root === document ? document.documentElement : root).append(sheet);
+    }
     const range = document.createRange();
     range.selectNodeContents(node);
     hidden.add(range);
   } else {
-    const span = document.createElement("span");
-    span.className = "rush-words";
-    node.replaceWith(span);
-    span.append(node);
+    // The page's own rules say nothing of it.
+    const box = document.createElement("rush-words");
+    box.style.cssText = `all:unset;${HIDE}`;
+    node.replaceWith(box);
+    box.append(node);
   }
   for (let one = element; one && one !== document.documentElement; one = parentOf(one)) {
     const style = getComputedStyle(one);
