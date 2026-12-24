@@ -7,7 +7,7 @@
 //!
 //! Everything is read back from the database: [`advance`] looks at where the round stands and
 //! starts what comes next, so a restart or a failure outside a turn is picked up by the next tick.
-use rushdino_common::{AppError, Result};
+use rushdino_common::{error::RefusalKind, AppError, Result};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
@@ -121,6 +121,15 @@ async fn set_state(conn: &mut SqliteConnection, round: &mut Round, state: &str) 
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+
+/// What a turn hears when the round it works in is no longer there.
+pub(super) fn over() -> AppError {
+    AppError::Refused {
+        kind: RefusalKind::Conflict,
+        code: "group_round_over",
+        message: "The operator stopped this work. End your turn.".into(),
+    }
 }
 
 /// The round a new post belongs to: the one under way, else one of its own. A message from the
@@ -261,6 +270,13 @@ pub(super) async fn wake(
         }
         return Ok(false);
     }
+    // Talk leaves the last turns to the parts that still have to start.
+    if phase == Phase::Reply {
+        let unstarted = parts::unstarted(conn, &round.id, None).await?;
+        if unstarted > 0 && round.turns + unstarted >= MAX_TURNS {
+            return Ok(false);
+        }
+    }
     if !is_available(conn, round, bot).await? {
         return Ok(false);
     }
@@ -363,12 +379,30 @@ pub(super) async fn try_again(
     Ok(true)
 }
 
-/// A turn of `bot` is already queued and will read whatever is said until it starts.
-pub(super) async fn has_turn_ahead(
+/// Wakes the teammates that `author`'s post is for. One whose turn is still ahead reads it
+/// there, and so does one with a part to start, once the author's own work no longer waits for
+/// an answer.
+pub(super) async fn call_on(
     conn: &mut SqliteConnection,
-    round: &str,
-    bot: &str,
-) -> Result<bool> {
+    round: &mut Round,
+    post: &str,
+    author: &str,
+    mates: &[String],
+) -> Result<()> {
+    let handed_over = parts::is_finished(conn, &round.id, author).await?;
+    for mate in mates {
+        if has_turn_ahead(conn, &round.id, mate).await?
+            || handed_over && parts::unstarted(conn, &round.id, Some(mate)).await? > 0
+        {
+            continue;
+        }
+        wake(conn, round, mate, post, Phase::Reply, None).await?;
+    }
+    Ok(())
+}
+
+/// A turn of `bot` is already queued and will read whatever is said until it starts.
+async fn has_turn_ahead(conn: &mut SqliteConnection, round: &str, bot: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
            WHERE w.root_operator_id=?1 AND w.bot_id=?2 AND w.cancelled=0 AND a.state='pending') \
@@ -496,11 +530,14 @@ async fn finish(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
             }
         }
     } else if status.workers > 1 {
-        let closed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM group_wakes w WHERE w.root_operator_id=?1 AND w.phase='close' \
-             AND julianday(w.created_at)>=(SELECT MAX(julianday(t.completed_at)) FROM group_parts p \
-                JOIN bot_tasks t ON t.id=p.task_id WHERE p.round_id=?1))",
-        )
+        // A teammate that answers the lead's last word, such as with a fix, is looked at again.
+        let closed: bool = sqlx::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM group_wakes w WHERE w.root_operator_id=?1 AND {CLOSES} \
+               AND (w.phase='close' OR EXISTS(SELECT 1 FROM group_messages WHERE wake_message_id=w.message_id)) \
+               AND NOT EXISTS(SELECT 1 FROM group_messages p WHERE p.root_operator_id=?1 \
+                 AND p.wake_message_id IS NOT NULL AND p.author<>w.bot_id \
+                 AND p.seq>(SELECT seq FROM group_messages WHERE wake_message_id=w.message_id)))"
+        ))
         .bind(&round.id)
         .fetch_one(&mut *conn)
         .await?;
@@ -515,6 +552,41 @@ async fn finish(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     }
     Ok(())
 }
+
+/// Whether the answer to this wake is the last word on the round: every part but the one it
+/// works on was done when it started.
+pub(super) async fn closes(conn: &mut SqliteConnection, message: &str) -> Result<bool> {
+    let closes: Option<bool> = sqlx::query_scalar(&format!(
+        "SELECT {CLOSES} AND EXISTS(SELECT 1 FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
+           WHERE p.round_id=w.root_operator_id AND t.assigned_agent<>w.bot_id) \
+         FROM group_wakes w WHERE w.message_id=?"
+    ))
+    .bind(message)
+    .fetch_optional(conn)
+    .await?;
+    Ok(closes.unwrap_or_default())
+}
+
+/// Whether the lead wrote this post after every other part was done.
+pub(super) async fn was_last_word(conn: &mut SqliteConnection, post: &str) -> Result<bool> {
+    let wake: Option<String> =
+        sqlx::query_scalar("SELECT wake_message_id FROM group_messages WHERE id=?")
+            .bind(post)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+    match wake {
+        Some(wake) => closes(conn, &wake).await,
+        None => Ok(false),
+    }
+}
+
+/// A turn of the lead, `group_wakes w`, that every other part was done for.
+const CLOSES: &str = "w.phase IN ('close','work') \
+     AND w.bot_id=(SELECT lead FROM group_chats WHERE id=w.group_id) \
+     AND NOT EXISTS(SELECT 1 FROM group_parts q JOIN bot_tasks o ON o.id=q.task_id \
+       WHERE q.round_id=w.root_operator_id AND q.task_id IS NOT w.task_id \
+         AND (o.status<>'completed' OR julianday(o.completed_at)>julianday(w.created_at)))";
 
 async fn lead(conn: &mut SqliteConnection, group: &str) -> Result<String> {
     Ok(

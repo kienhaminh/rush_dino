@@ -477,6 +477,7 @@ pub(super) async fn post(
     actor: &str,
     id: &str,
     req: PostMessage,
+    in_turn: bool,
 ) -> Result<GroupMessage> {
     let body = req.body.trim();
     if body.is_empty() || body.chars().count() > 32_000 {
@@ -519,6 +520,9 @@ pub(super) async fn post(
     let operator = actor == "operator";
     let mut round = if silent {
         None
+    } else if in_turn {
+        let live = rounds::live(&mut tx, id).await?;
+        Some(live.ok_or_else(rounds::over)?)
     } else {
         Some(rounds::join(&mut tx, id, &post, operator).await?)
     };
@@ -540,7 +544,11 @@ pub(super) async fn post(
     .await?;
     if let Some(round) = &mut round {
         let to = wakes::addressed(&mut tx, id, body, actor, req.parent_id.as_deref()).await?;
-        rounds::deliver(&mut tx, round, &post, operator, to).await?;
+        if in_turn {
+            rounds::call_on(&mut tx, round, &post, actor, &to.unwrap_or_default()).await?;
+        } else {
+            rounds::deliver(&mut tx, round, &post, operator, to).await?;
+        }
     }
     sqlx::query("UPDATE group_chats SET updated_at=?2 WHERE id=?1")
         .bind(id)

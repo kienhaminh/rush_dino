@@ -270,6 +270,201 @@ async fn picked_bots_speak_in_turn_take_parts_and_the_lead_closes() {
     );
 }
 
+impl Team {
+    /// What `group_chat complete_task` does in a turn of `slug`.
+    async fn complete(&self, slug: &str, task: &str) {
+        let mut conn = self.pool.acquire().await.unwrap();
+        BotTaskStore::complete_in(&mut conn, task, &self.bots[slug], Some("done"), &[])
+            .await
+            .unwrap();
+    }
+
+    async fn say(&self, slug: &str, body: &str) -> Result<GroupMessage> {
+        let message = PostMessage {
+            body: body.into(),
+            ..Default::default()
+        };
+        self.groups
+            .say(&self.bots[slug], &self.group, message)
+            .await
+    }
+
+    async fn prompt(&self, turn: &str) -> String {
+        wakes::turn_input(&self.pool, turn)
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+    }
+}
+
+#[tokio::test]
+async fn a_part_starts_with_the_last_words_of_the_one_it_waited_for() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("mixer").await;
+    team.take("mixer", "Mix", &[&drums]).await.unwrap();
+    team.end(&turn, "I mix after that.").await;
+
+    let turn = team.begin("drums").await;
+    team.complete("drums", &drums).await;
+    tick(&team.store).await.unwrap();
+    assert!(
+        team.queue().await.is_empty(),
+        "the drummer is still writing what the mix has to know"
+    );
+    team.end(&turn, "@mixer the kick is doubled, keep it dry.")
+        .await;
+    assert_eq!(team.queue().await, ["mixer work"], "one turn, not two");
+    let turn = team.begin("mixer").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("keep it dry"), "{input}");
+}
+
+#[tokio::test]
+async fn the_leads_own_last_part_is_the_summary() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "main"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("main").await;
+    team.take("main", "Listen to it all", &[&drums])
+        .await
+        .unwrap();
+    team.end(&turn, "I check it at the end.").await;
+
+    let turn = team.begin("drums").await;
+    let input = team.prompt(&turn).await;
+    assert!(!input.contains("You are the lead"), "{input}");
+    team.end(&turn, "Kick doubled.").await;
+    let turn = team.begin("main").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("summary of the whole message"), "{input}");
+    team.end(&turn, "The chorus is bigger: drums doubled the kick.")
+        .await;
+    assert!(team.queue().await.is_empty(), "said once");
+    assert_eq!(team.state().await, "done");
+}
+
+#[tokio::test]
+async fn the_lead_looks_again_at_what_it_sent_back() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "lyrics"]).await;
+    for (slug, part) in [("drums", "Chorus drums"), ("lyrics", "Chorus words")] {
+        let turn = team.begin(slug).await;
+        team.take(slug, part, &[]).await.unwrap();
+        team.end(&turn, &format!("I take {part}.")).await;
+        team.turn(slug, &format!("{part} are in.")).await;
+    }
+    assert_eq!(team.queue().await, ["main close"]);
+    team.turn("main", "@drums the kick clips in bar 3.").await;
+    assert_eq!(team.queue().await, ["drums reply"]);
+    team.turn("drums", "Fixed, it peaks at -1 dB.").await;
+    assert_eq!(team.queue().await, ["main close"]);
+    team.turn("main", "The chorus is bigger.").await;
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.state().await, "done");
+}
+
+#[tokio::test]
+async fn the_lead_concludes_once_its_teammates_are_done_talking() {
+    let team = Team::new().await;
+    team.post("Verse or chorus first?").await;
+    team.hear(&["drums", "lyrics", "main"]).await;
+    let mut parts = Vec::new();
+    for (slug, part) in [("drums", "Rhythm view"), ("lyrics", "Words view")] {
+        let turn = team.begin(slug).await;
+        parts.push(team.take(slug, part, &[]).await.unwrap());
+        team.end(&turn, &format!("I take the {part}.")).await;
+    }
+    let turn = team.begin("main").await;
+    team.take("main", "Decide", &[&parts[0], &parts[1]])
+        .await
+        .unwrap();
+    team.end(&turn, "I decide from both.").await;
+
+    team.turn("drums", "Chorus first.").await;
+    let turn = team.begin("lyrics").await;
+    team.complete("lyrics", &parts[1]).await;
+    team.end(
+        &turn,
+        "@drums verse first, the words build up. @main see that.",
+    )
+    .await;
+    assert_eq!(
+        team.queue().await,
+        ["drums reply"],
+        "the lead reads it when it decides, after the answer"
+    );
+    team.turn("drums", "Fair, verse first.").await;
+    assert_eq!(team.queue().await, ["main work"]);
+    let turn = team.begin("main").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("Fair, verse first."), "{input}");
+    assert!(input.contains("@lyrics, done: done"), "{input}");
+}
+
+#[tokio::test]
+async fn talk_leaves_the_last_turns_to_the_parts() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("mixer").await;
+    team.take("mixer", "Mix", &[&drums]).await.unwrap();
+    team.end(&turn, "I mix after that.").await;
+    sqlx::query("UPDATE group_rounds SET turns=?")
+        .bind(MAX_TURNS - 1)
+        .execute(team.pool.as_ref())
+        .await
+        .unwrap();
+
+    let turn = team.begin("drums").await;
+    team.say("drums", "@lyrics how many bars?").await.unwrap();
+    assert!(team.queue().await.is_empty(), "the mix needs the last turn");
+    assert_eq!(team.state().await, "open");
+    team.end(&turn, "Kick doubled.").await;
+    assert_eq!(team.queue().await, ["mixer work"]);
+}
+
+#[tokio::test]
+async fn a_bot_can_speak_while_it_works() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "lyrics"]).await;
+    let turn = team.begin("drums").await;
+    team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let work = team.begin("drums").await;
+    team.turn("lyrics", "[NO_REPLY]").await;
+
+    team.say("drums", "The chorus is at 92 BPM.").await.unwrap();
+    assert!(team.queue().await.is_empty(), "nobody was named");
+    let said = team.say("drums", "@lyrics eight bars, not four.").await;
+    assert_eq!(said.unwrap().deliveries.len(), 1);
+    assert_eq!(team.queue().await, ["lyrics reply"]);
+    team.say("drums", "@lyrics and the last one is empty.")
+        .await
+        .unwrap();
+    assert_eq!(team.queue().await, ["lyrics reply"], "it reads both");
+    assert_eq!(team.parts().await, ["Chorus drums: drums in_progress"]);
+    team.turn("lyrics", "[NO_REPLY]").await;
+    team.end(&work, "Kick doubled.").await;
+    assert_eq!(team.state().await, "done");
+
+    // A bot whose work the operator stopped starts nothing new.
+    assert!(team.say("drums", "@lyrics one more thing").await.is_err());
+}
+
 #[tokio::test]
 async fn a_small_question_gets_one_answer_and_no_summary() {
     let team = Team::new().await;

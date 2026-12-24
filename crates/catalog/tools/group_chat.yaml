@@ -3,8 +3,9 @@ description: >-
   Use a group when a shared conversation helps. Reuse a suitable group or create one and send the opening
   message yourself. Use get for history, members and linked work. Use send_message for the group, @slug
   to address someone, or parent_id to reply to the author. Share only information appropriate for all
-  members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
-  and @mention teammates. Only a lead can update the group. create_task adds a card to the group's work;
+  members. On a card, omit group_id to use its group. In a group turn your final answer is posted for
+  you; use send_message there only for what others need before you finish, such as a format they build
+  on or a finding that changes their part. Only a lead can update the group. create_task adds a card to the group's work;
   one with an owner starts by itself. In a group turn it is a part of the message's work and yours unless
   you name an assignee. Group messages natively render ```ui compact YAML cards, ```mermaid
   diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
@@ -74,7 +75,9 @@ parameters:
         - string
         - 'null'
     evidence:
-      description: Links supporting the result (`complete_task`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete_task`). Name other files and
+        commits in `body`.
       items:
         type: string
       type:

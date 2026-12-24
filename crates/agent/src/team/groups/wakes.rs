@@ -174,6 +174,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
     let task: Option<String> = row.get("task_id");
     let ask = ask(
         &mut conn,
+        message,
         Phase::parse(row.get("phase")),
         &round,
         &bot,
@@ -249,6 +250,7 @@ fn speaker(slug: Option<String>, author: &str) -> String {
 /// What this wake asks of the bot.
 async fn ask(
     conn: &mut SqliteConnection,
+    message: &str,
     phase: Phase,
     round: &str,
     bot: &str,
@@ -285,8 +287,13 @@ async fn ask(
                 "SELECT body FROM bot_task_notes WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 4",
             )
             .bind(task)
-            .fetch_all(conn)
+            .fetch_all(&mut *conn)
             .await?;
+            let last = if rounds::closes(conn, message).await? {
+                chat_prompt!(group.work_last)
+            } else {
+                ""
+            };
             let earlier = if earlier.is_empty() {
                 String::new()
             } else {
@@ -301,8 +308,11 @@ async fn ask(
                 id = task.unwrap_or_default(),
                 description = row.get::<String, _>("description"),
                 earlier = earlier,
+                last = last,
             )
             .replace("\n\n\n", "\n\n")
+            .trim_end()
+            .to_owned()
         }
         Phase::Lead => chat_prompt!(group.lead).to_owned(),
         Phase::Close => chat_prompt!(group.close).to_owned(),
@@ -325,21 +335,16 @@ async fn parts_block(conn: &mut SqliteConnection, round: &str, bot: &str) -> Res
                 _ => "nobody".to_owned(),
             };
             let status = match part.status.as_str() {
-                "completed" => "done",
-                "needs_you" => "waits for the operator",
-                "in_progress" => "under way",
-                _ if part.after.is_empty() => "about to start",
-                _ => "waits",
+                "completed" => match &part.result {
+                    Some(result) => format!("done: {result}"),
+                    None => "done".to_owned(),
+                },
+                "needs_you" => "waits for the operator".to_owned(),
+                "in_progress" => "under way".to_owned(),
+                _ if part.after.is_empty() => "about to start".to_owned(),
+                _ => format!("waits for \"{}\"", part.after.join("\", \"")),
             };
-            let after = if part.after.is_empty() {
-                String::new()
-            } else {
-                format!(" for \"{}\"", part.after.join("\", \""))
-            };
-            format!(
-                "\n- \"{}\" ({}): {owner}, {status}{after}",
-                part.title, part.id
-            )
+            format!("\n- \"{}\" ({}): {owner}, {status}", part.title, part.id)
         })
         .collect())
 }
@@ -463,9 +468,12 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
         asked_team = !named.members.is_empty();
         to = named.members;
         if !asked_team && !asked_operator {
-            // An answer goes back to the teammate who asked, while it still has work to do.
+            // An answer goes back to the teammate who asked, while it still has work to do. What
+            // the lead sent back at the end comes to it when it looks at the whole again.
             if let Some(asker) = author_of(&mut tx, &group, &asked_in, &bot).await? {
-                if !parts::is_finished(&mut tx, &root, &asker).await? {
+                if !parts::is_finished(&mut tx, &root, &asker).await?
+                    && !rounds::was_last_word(&mut tx, &asked_in).await?
+                {
                     to.push(asker);
                 }
             }
@@ -488,13 +496,7 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     .await?;
     if let Some(mut round) = rounds::by_id(&mut tx, &root).await? {
         if round.state == "open" {
-            // A part that starts now reads this post anyway.
-            parts::start_ready(&mut tx, &mut round).await?;
-            for mate in to {
-                if !rounds::has_turn_ahead(&mut tx, &round.id, &mate).await? {
-                    rounds::wake(&mut tx, &mut round, &mate, &post, Phase::Reply, None).await?;
-                }
-            }
+            rounds::call_on(&mut tx, &mut round, &post, &bot, &to).await?;
         }
         rounds::advance(&mut tx, &round.id).await?;
     }
