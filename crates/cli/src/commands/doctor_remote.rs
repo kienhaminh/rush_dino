@@ -1,6 +1,5 @@
-//! `rushdino doctor --remote`: checks, run on the server machine itself, that a desktop on
-//! another computer can reach this server (its remote port, or Tailscale) and that bots run
-//! under the shell guard.
+//! `rushdino doctor --remote` checks the server's remote port and address, service
+//! persistence, clock and shell guard from the server machine.
 
 use std::{path::Path, process::Command, time::Duration};
 
@@ -54,24 +53,7 @@ impl Check {
 /// the remote port makes.
 pub async fn checks(config: &AppConfig, home: &Path) -> Vec<Check> {
     let mut checks = Vec::new();
-    let remote_port = config.remote.mode != RemoteMode::Off;
-    if remote_port {
-        remote_port_checks(config, home, &mut checks).await;
-    } else {
-        checks.push(
-            Check::new(
-                "Remote port",
-                Status::Skip,
-                "off: desktops on other computers need Tailscale",
-            )
-            .fix("rushdino init --remote opens it, then restart the server"),
-        );
-    }
-    // With the remote port Tailscale is optional; without it, it is the way in.
-    let tailnet = tailscale_checks(config.port, !remote_port, &mut checks);
-    if let Some(name) = tailnet {
-        checks.push(tailnet_https(&name).await);
-    }
+    remote_port_checks(config, home, &mut checks).await;
     checks.push(linger());
     checks.push(clock().await);
     checks.push(shell_guard());
@@ -82,6 +64,13 @@ pub async fn checks(config: &AppConfig, home: &Path) -> Vec<Check> {
 /// address connect codes carry.
 async fn remote_port_checks(config: &AppConfig, home: &Path, checks: &mut Vec<Check>) {
     let remote = &config.remote;
+    if remote.mode == RemoteMode::Off {
+        checks.push(
+            Check::new("Remote port", Status::Warn, "disabled")
+                .fix("run `rushdino init --remote`, then restart the server"),
+        );
+        return;
+    }
     let tls = remote.mode == RemoteMode::Tls;
     let host = match remote.host.parse::<std::net::IpAddr>() {
         Ok(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
@@ -206,137 +195,6 @@ async fn fetch_health(url: &str, own_certificate: bool) -> Result<Option<String>
         .and_then(rushdino_security::tls_pin::certificate_pin))
 }
 
-/// Tailscale up, the Serve rule on HTTPS 443 pointing at the API, and no Funnel. Returns the
-/// machine's tailnet name when Serve is set up. When it is not `required`, a machine without
-/// Tailscale skips it.
-fn tailscale_checks(port: u16, required: bool, checks: &mut Vec<Check>) -> Option<String> {
-    let status = match run_json("tailscale", &["status", "--json", "--peers=false"]) {
-        Ok(status) => status,
-        Err(error) if !required => {
-            checks.push(Check::new(
-                "Tailscale",
-                Status::Skip,
-                format!("not used ({error}); desktops use the remote port"),
-            ));
-            return None;
-        }
-        Err(error) => {
-            checks.push(Check::new("Tailscale", Status::Fail, error).fix(
-                    "install Tailscale (https://tailscale.com/download) and run `tailscale up`, or open the remote port with `rushdino init --remote`",
-                ));
-            return None;
-        }
-    };
-    let state = status["BackendState"].as_str().unwrap_or("unknown");
-    if state != "Running" {
-        checks.push(
-            Check::new("Tailscale", Status::Fail, format!("state: {state}"))
-                .fix("run `sudo tailscale up` (or set TS_AUTHKEY in a container) and log in"),
-        );
-        return None;
-    }
-    let name = status["Self"]["DNSName"]
-        .as_str()
-        .map(|name| name.trim_end_matches('.').to_ascii_lowercase())
-        .unwrap_or_default();
-    if name.is_empty() {
-        checks.push(
-            Check::new(
-                "Tailscale",
-                Status::Fail,
-                "this machine has no MagicDNS name",
-            )
-            .fix("enable MagicDNS in the Tailscale admin console"),
-        );
-        return None;
-    }
-    checks.push(Check::new("Tailscale", Status::Ok, format!("up as {name}")));
-
-    let serve = match run_json("tailscale", &["serve", "status", "--json"]) {
-        Ok(serve) => serve,
-        Err(error) => {
-            checks.push(Check::new("Tailscale Serve", Status::Fail, error));
-            return None;
-        }
-    };
-    match serve_rule(&serve, &name, port) {
-        ServeRule::Proxies { funnel: false } => checks.push(Check::new(
-            "Tailscale Serve",
-            Status::Ok,
-            format!("https://{name} → 127.0.0.1:{port}"),
-        )),
-        ServeRule::Proxies { funnel: true } => checks.push(
-            Check::new(
-                "Tailscale Serve",
-                Status::Fail,
-                "Funnel publishes the API to the whole internet",
-            )
-            .fix("sudo tailscale funnel --https=443 off"),
-        ),
-        ServeRule::Missing => checks.push(
-            Check::new(
-                "Tailscale Serve",
-                Status::Fail,
-                format!("nothing serves https://{name} from 127.0.0.1:{port}"),
-            )
-            .fix(format!(
-                "rushdino init --remote --tailnet, or: tailscale serve --bg --https=443 http://127.0.0.1:{port}"
-            )),
-        ),
-    }
-    Some(name)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ServeRule {
-    Proxies { funnel: bool },
-    Missing,
-}
-
-/// Whether `tailscale serve status --json` proxies `https://<name>:443/` to the API port.
-pub fn serve_rule(serve: &Value, name: &str, port: u16) -> ServeRule {
-    let host = format!("{name}:443");
-    let target = format!("http://127.0.0.1:{port}");
-    let proxies = serve["Web"][&host]["Handlers"]["/"]["Proxy"]
-        .as_str()
-        .is_some_and(|proxy| proxy.trim_end_matches('/') == target);
-    if !proxies {
-        return ServeRule::Missing;
-    }
-    ServeRule::Proxies {
-        funnel: serve["AllowFunnel"][&host].as_bool().unwrap_or(false),
-    }
-}
-
-/// `/healthz` through the tailnet name, as a desktop reaches it.
-async fn tailnet_https(name: &str) -> Check {
-    let url = format!("https://{name}/healthz");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .build();
-    let result = match client {
-        Ok(client) => client.get(&url).send().await,
-        Err(error) => return Check::new("HTTPS on the tailnet", Status::Warn, error.to_string()),
-    };
-    match result {
-        Ok(response) if response.status().is_success() => {
-            Check::new("HTTPS on the tailnet", Status::Ok, format!("{url} answers"))
-        }
-        Ok(response) => Check::new(
-            "HTTPS on the tailnet",
-            Status::Fail,
-            format!("{url} answered {}", response.status()),
-        ),
-        // A container on userspace networking cannot reach its own tailnet address.
-        Err(error) => Check::new(
-            "HTTPS on the tailnet",
-            Status::Warn,
-            format!("{url} is not reachable from this machine: {error}"),
-        )
-        .fix("open the address from a computer in the tailnet; if Tailscale asked to enable HTTPS or Serve for the tailnet, do that once"),
-    }
-}
-
 /// The service keeps running after logout and starts at boot.
 fn linger() -> Check {
     if !cfg!(target_os = "linux") || !std::path::Path::new("/run/systemd/system").exists() {
@@ -445,22 +303,6 @@ fn shell_guard() -> Check {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     Check::new("Shell guard", Status::Skip, "no OS guard on this platform")
-}
-
-fn run_json(program: &str, args: &[&str]) -> Result<Value, String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|error| format!("`{program}` cannot run: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "`{program} {}` failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("unreadable `{program} {}`: {error}", args.join(" ")))
 }
 
 pub fn print(checks: &[Check]) {
