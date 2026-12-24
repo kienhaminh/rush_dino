@@ -330,7 +330,8 @@ pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
         )
 }
 
-/// File chats must never fall back to a bot's backend working directory.
+/// File chats must never fall back to a bot's backend working directory. `bash` runs there in a
+/// folder of its own ([`crate::tools::bash`]), for checks.
 pub(crate) fn unavailable_in_space(
     space: &crate::mission_folders::SpaceBinding,
     name: &str,
@@ -338,8 +339,7 @@ pub(crate) fn unavailable_in_space(
     match space {
         crate::mission_folders::SpaceBinding::DesktopSpace { .. } => matches!(
             name,
-            "bash"
-                | "background_process"
+            "background_process"
                 | "glob"
                 | "grep"
                 | "git_remote"
@@ -619,6 +619,8 @@ impl SessionToolContext {
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
             .iter()
+            // There bash is only for checks ([`crate::tools::bash::for_file_chat`]).
+            .filter(|tool| !(space.is_desktop_space() && tool.name() == "bash"))
             .filter_map(|tool| tool.prompt_guide().map(str::to_owned))
             .collect()
     }
@@ -697,6 +699,11 @@ impl SessionToolContext {
         if crate::team_ops::is_peer_operator_turn(ctx) {
             if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
                 crate::tools::manage_bots::peer_actions(bots);
+            }
+        }
+        if ctx.is_desktop_space() {
+            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
+                crate::tools::bash::for_file_chat(shell);
             }
         }
         let outside = ctx.telegram_card_dm_id.is_some()
