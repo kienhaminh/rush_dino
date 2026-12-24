@@ -1382,6 +1382,23 @@ pub(crate) async fn keep_transcript(
     Ok(())
 }
 
+fn finish_cancellation(rows: Vec<sqlx::sqlite::SqliteRow>) {
+    if rows.is_empty() {
+        return;
+    }
+    for row in rows {
+        if let Ok(id) = row.try_get::<String, _>("id") {
+            forget(&id);
+        }
+        if let Ok(Some(res)) = row.try_get::<Option<String>, _>("result") {
+            if res.starts_with("read:") {
+                forget(&res);
+            }
+        }
+    }
+    notify_change();
+}
+
 pub(crate) async fn cancel(pool: &SqlitePool, space: &str, operation: &str) -> Result<Value> {
     status(pool, space, operation).await?;
     let rows = sqlx::query(
@@ -1394,20 +1411,7 @@ pub(crate) async fn cancel(pool: &SqlitePool, space: &str, operation: &str) -> R
     .bind(operation)
     .fetch_all(pool)
     .await?;
-    let changed = !rows.is_empty();
-    for row in rows {
-        if let Ok(id) = row.try_get::<String, _>("id") {
-            forget(&id);
-        }
-        if let Ok(Some(res)) = row.try_get::<Option<String>, _>("result") {
-            if res.starts_with("read:") {
-                forget(&res);
-            }
-        }
-    }
-    if changed {
-        notify_change();
-    }
+    finish_cancellation(rows);
     status(pool, space, operation).await
 }
 
@@ -1444,20 +1448,7 @@ pub(crate) async fn cancel_for_mission(
     .bind(operation)
     .fetch_all(pool)
     .await?;
-    let changed = !rows.is_empty();
-    for row in rows {
-        if let Ok(id) = row.try_get::<String, _>("id") {
-            forget(&id);
-        }
-        if let Ok(Some(res)) = row.try_get::<Option<String>, _>("result") {
-            if res.starts_with("read:") {
-                forget(&res);
-            }
-        }
-    }
-    if changed {
-        notify_change();
-    }
+    finish_cancellation(rows);
     status_for_mission(pool, space, operation, actor, conversation, mission_id).await
 }
 
@@ -1970,7 +1961,19 @@ mod tests {
     /// test still has to read.
     pub(super) static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    async fn space_with_device_grant(temp: &tempfile::TempDir) -> SqlitePool {
+    pub(super) async fn complete(
+        pool: &SqlitePool,
+        job: &Value,
+        result: &str,
+        with: impl FnOnce(&mut Request),
+    ) -> Result<()> {
+        let mut done = request("complete", Some(job));
+        done.result = Some(result.into());
+        with(&mut done);
+        execute(pool, "s", done).await.map(|_| ())
+    }
+
+    pub(super) async fn space_with_device_grant(temp: &tempfile::TempDir) -> SqlitePool {
         let pool = rushdino_common::db::open_and_migrate(&temp.path().join("test.db"))
             .await
             .unwrap();
