@@ -735,7 +735,8 @@ async fn headless_mode_shares_one_browser_between_bots() {
     assert!(log[2].ends_with(
         "--cdp ws://127.0.0.1:1/devtools/browser/fake --pin-tab open https://example.com/"
     ));
-    assert!(log.iter().any(|line| line.contains("--session bot-pixel ")
+    let pixel = format!("--session {} ", session_name("pixel"));
+    assert!(log.iter().any(|line| line.contains(&pixel)
         && line.contains("--cdp ws://127.0.0.1:1/devtools/browser/fake")));
     assert_eq!(
         log.iter()

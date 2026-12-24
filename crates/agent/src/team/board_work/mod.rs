@@ -660,7 +660,7 @@ impl BoardTurn<'_> {
             let note = required(note, "note")?;
             if !evidence.is_empty() {
                 return Err(AppError::Validation(
-                    "Submit evidence when completing the task".into(),
+                    "Evidence goes with status completed. To report progress, leave it out.".into(),
                 ));
             }
             self.work
