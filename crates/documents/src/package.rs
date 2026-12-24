@@ -5,6 +5,8 @@ use std::{
     io::{BufReader, Cursor, Read, Seek, Write as _},
 };
 
+// zip's deflate-flate2 feature needs our direct dependency to enable the Rust backend.
+use flate2 as _;
 use roxmltree::{Document, Node, ParsingOptions};
 use zip::{result::ZipError, write::SimpleFileOptions, CompressionMethod, ZipArchive, ZipWriter};
 
