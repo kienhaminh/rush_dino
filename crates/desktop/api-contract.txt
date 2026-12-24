@@ -1648,6 +1648,10 @@ field PageAct.control
 route /api/pages/ask
 route /api/pages/call
 
+[level 12]
+# Bots read PDF and Office files from a page on, and look at a page of a PDF.
+field JobRequest.page
+
 [renamed]
 # None yet.
 
@@ -1694,7 +1698,6 @@ struct ClassEdit in src/models/canvas/markup.rs
 struct TextEdit in src/models/canvas/markup.rs
 struct View in src/models/canvas/board.rs
 # What the app tells an Office file's page to mend.
-struct Item in src/models/media/office/lists.rs
 struct Note in src/models/media/office.rs
 struct Table in src/models/media/office.rs
 struct Whole in src/models/media/office.rs
