@@ -138,7 +138,7 @@ impl Sheet {
                 write_cell(&mut out, &shown(col, cell), self.style.separator, quoted);
             }
         }
-        if self.style.ends && !self.rows.is_empty() {
+        if self.style.ends && !self.is_empty() {
             out.push_str(self.style.line_end);
         }
         out
