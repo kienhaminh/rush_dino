@@ -258,6 +258,7 @@ async fn collect_and_stream_chunks(
     let mut seen_sent = current_sent_reply(sent_reply);
     let mut text_so_far = String::new();
     let mut holding = true;
+    let mut aside = String::new();
     // Pre-expire so the very first token flushes immediately for minimum perceived TTFT.
     let mut last_flush = Instant::now() - STREAM_COALESCE_INTERVAL;
 
@@ -273,6 +274,16 @@ async fn collect_and_stream_chunks(
                     .any(|b| b.get("type").and_then(|v| v.as_str()) == Some("tool_use"))
             });
 
+        if chunk.was_aside {
+            // The draft keeps nothing of it either; what follows starts over.
+            aside = std::mem::take(&mut response.content);
+            text_so_far.clear();
+            pending_text.clear();
+            holding = true;
+            if let Some(tx) = event_tx {
+                let _ = tx.send(StreamingEvent::DraftReset).await;
+            }
+        }
         response.content.push_str(&chunk.delta);
         response.tool_calls.extend(chunk.tool_calls);
         if let Some(delta) = &chunk.thinking_delta {
@@ -340,6 +351,10 @@ async fn collect_and_stream_chunks(
         }
 
         if chunk.done {
+            // A bot that said everything beside its last tool call has answered.
+            if response.content.trim().is_empty() && current_sent_reply(sent_reply).is_none() {
+                response.content = aside;
+            }
             response.total_ms = chunk.total_ms;
             response.ttft_ms = chunk.ttft_ms;
             return Ok(response);
