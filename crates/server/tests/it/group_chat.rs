@@ -561,10 +561,12 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         turn: rushdino_agent::caller::Turn::Agent,
         ..Default::default()
     };
+    // A group turn speaks in its own group only.
+    let other = group(&h, &peer, &[&author, &peer]).await;
     assert!(tool
         .execute_with_context(
             &ctx,
-            json!({"action":"send_message","body":"@card-author restart"})
+            json!({"action":"send_message","group_id":other["id"],"body":"@card-author restart"})
         )
         .await
         .is_err());

@@ -1057,6 +1057,18 @@ impl BotTaskStore {
         Ok(out)
     }
 
+    /// Whether a comment on the task names `bot`, which asks it to read the task and answer there.
+    pub async fn is_named_on(&self, id: &str, bot: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_task_notes n, json_each(n.mentions_json) named \
+             WHERE n.task_id=? AND named.value=?)",
+        )
+        .bind(id)
+        .bind(bot)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     /// Active tasks held by other bots that look like the same work as `task`: a shared work
     /// area (one area containing the other), or most of the title's words in common.
     pub async fn overlaps_for(&self, task: &BotTask) -> Result<Vec<BotTask>> {
@@ -1066,7 +1078,7 @@ impl BotTaskStore {
             .await?
             .into_iter()
             .filter(|other| other.id != task.id && other.assigned_agent.as_deref() != mine)
-            .filter(|other| tasks_overlap(task, other))
+            .filter(|other| !same_split(task, other) && tasks_overlap(task, other))
             .collect())
     }
 }
@@ -1074,6 +1086,14 @@ impl BotTaskStore {
 /// Orders `urgent` first and `low` last.
 const PRIORITY_ORDER: &str = "CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 \
      WHEN 'medium' THEN 2 ELSE 3 END";
+
+/// A card and its parts, which whoever split it told apart on purpose. They share a name and
+/// the card's areas.
+fn same_split(a: &BotTask, b: &BotTask) -> bool {
+    let parent = |task: &BotTask| task.parent_id.clone();
+    parent(a).is_some_and(|id| id == b.id || parent(b).as_ref() == Some(&id))
+        || parent(b).is_some_and(|id| id == a.id)
+}
 
 /// True when two tasks look like the same piece of work.
 pub fn tasks_overlap(a: &BotTask, b: &BotTask) -> bool {

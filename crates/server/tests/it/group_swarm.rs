@@ -61,6 +61,9 @@ fn quick_read(request: &Value) -> bool {
         .contains("who in a group chat acts on its newest message")
 }
 
+/// Formatting and a file link, which a group's messages keep.
+const SUMMARY: &str = "The song has **words** and drums: [song](rushdino://space/a1/Rain.song).";
+
 /// Two bots: `lyrics` first, then `drums`, whose part waits for the words.
 fn script(llm: &Llm) {
     *llm.responder.lock().unwrap() = Some(Arc::new(|request| {
@@ -73,7 +76,7 @@ fn script(llm: &Llm) {
         } else if prompt.contains("Do your part now") {
             format!("{slug} is finished.")
         } else if prompt.contains("Every part is done") {
-            "The song has words and drums.".to_owned()
+            SUMMARY.to_owned()
         } else {
             "[NO_REPLY]".to_owned()
         })
@@ -169,7 +172,7 @@ async fn bots_in_a_files_chat_split_the_message_and_the_lead_sums_it_up() {
     let took_drums = at(&drums, "drums takes a part.");
     let words = at(&lyrics, "lyrics is finished.");
     let drums_done = at(&drums, "drums is finished.");
-    let summary = at("lead", "The song has words and drums.");
+    let summary = at("lead", SUMMARY);
     assert!(took_words < took_drums, "one at a time: {said:?}");
     assert!(words < drums_done, "the drums wait for the words: {said:?}");
     assert_eq!(summary, said.len() - 1, "one summary, last: {said:?}");

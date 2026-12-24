@@ -3,7 +3,11 @@
 use gpui::ClickEvent;
 
 use super::*;
-use crate::models::{PullStage, PullStatus, pull_repo_and_number};
+use crate::models::{
+    PullStage, PullStatus, pull_repo_and_number,
+    spaces::{MessageLink, message_link},
+};
+use crate::views::links::open_message_link;
 
 /// Under a task's pull requests when the server has no GitHub account; the button beside it
 /// signs in.
@@ -12,6 +16,9 @@ const SIGNED_OUT_NOTE: &str = "Not signed in to GitHub on the server's machine."
 fn evidence_label(url: &str) -> String {
     if let Some((repo, number)) = pull_repo_and_number(url) {
         return format!("{repo} PR #{number}");
+    }
+    if let MessageLink::SpaceFile { path, .. } = message_link(url) {
+        return path;
     }
     url.strip_prefix("https://").unwrap_or(url).to_owned()
 }
@@ -285,10 +292,7 @@ impl BoardView {
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.accent_text)
                             .hover(|s| s.underline())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.app_state
-                                    .update(cx, |s, _| s.open_external_url(&target))
-                            }))
+                            .on_click(move |_, _, cx| open_message_link(&target, cx))
                             .child(evidence_label(url)),
                     )
                     .when_some(badge, |row, badge| {

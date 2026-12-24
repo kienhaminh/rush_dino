@@ -134,6 +134,36 @@ impl RichContent {
         }
     }
 
+    /// The content as Markdown, for a reader that takes it: formatting and file links stay,
+    /// which [`Self::fallback_text`] drops.
+    pub fn markdown(&self) -> String {
+        let blocks: Vec<String> = self
+            .blocks
+            .iter()
+            .map(|block| match block {
+                RichContentBlock::FormattedText { text, .. } => text.clone(),
+                RichContentBlock::LinkList { items } => items
+                    .iter()
+                    .map(|item| format!("- {}", markdown_link(item)))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                RichContentBlock::LinkButtons { items } => items
+                    .iter()
+                    .map(markdown_link)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                RichContentBlock::Image { url, alt } => {
+                    format!("![{}]({url})", alt.as_deref().unwrap_or_default())
+                }
+                RichContentBlock::CodeBlock { .. } | RichContentBlock::UiWidget { .. } => {
+                    render_plain_text_block(block)
+                }
+            })
+            .filter(|block| !block.trim().is_empty())
+            .collect();
+        blocks.join("\n\n")
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.fallback_text.trim().is_empty() {
             return Err(AppError::Validation("fallback_text is required".to_owned()));
@@ -420,6 +450,15 @@ fn parse_link_target(line: &str) -> Option<LinkTarget> {
     }
 
     None
+}
+
+/// The line [`parse_link_target`] read; its label is still Markdown.
+fn markdown_link(item: &LinkTarget) -> String {
+    if item.label == item.url {
+        item.url.clone()
+    } else {
+        format!("[{}]({})", item.label, item.url)
+    }
 }
 
 pub fn render_blocks_as_plain_text(blocks: &[RichContentBlock]) -> String {

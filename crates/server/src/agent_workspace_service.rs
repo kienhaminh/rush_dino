@@ -771,7 +771,6 @@ pub(crate) async fn post_board_comment(
             .await?;
     }
     if !targets.is_empty() {
-        let brief = rushdino_agent::team_board::comment_wake_brief(&task, "You", &note.body);
         let hierarchy = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool());
         let engine = state.engine_opt();
         for target in targets {
@@ -785,6 +784,14 @@ pub(crate) async fn post_board_comment(
                 hierarchy.reset_autopull_streak(&target_agent).await?;
             }
             let reopen_here = should_reopen && is_assignee;
+            let brief = rushdino_agent::team_board::comment_wake_brief(
+                state.pool().as_ref(),
+                &task,
+                &target_agent,
+                "You",
+                &note.body,
+            )
+            .await?;
             if let Some(engine) = engine.as_ref() {
                 engine
                     .wake_bot_for_board_comment(&task.id, &target_agent, &brief, reopen_here)

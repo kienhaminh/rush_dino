@@ -111,6 +111,13 @@ fetching https://example.com/a/b: Permission denied";
         "{names:?}"
     );
     assert!(blocked_paths(output, Path::new("/work"), &Fence::open()).is_empty());
+
+    // Git names the folder it could not make for a branch, but not why.
+    let git = "fatal: cannot lock ref 'refs/heads/feature/x': \
+               unable to create directory for .git/refs/heads/feature/x";
+    let found = blocked_paths(git, Path::new("/srv/app"), &fence);
+    assert_eq!(found, [PathBuf::from("/srv/app/.git/refs/heads/feature/x")]);
+    assert!(blocked_paths(git, Path::new("/work"), &fence).is_empty());
 }
 
 #[test]

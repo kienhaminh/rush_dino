@@ -91,15 +91,17 @@ impl BridgeSteering {
     }
 }
 
-/// `payload` followed by each message the user sent while the CLI worked.
+/// `payload` followed by each message the user, or in a group a teammate, sent while the CLI
+/// worked.
 fn with_steering(mut payload: String, messages: &[Message]) -> String {
     for message in messages {
+        let text = message.content.trim();
         payload.push_str("\n\n");
-        payload.push_str(
-            &STEERING_NOTE
-                .trim_end()
-                .replace("{message}", message.content.trim()),
-        );
+        if crate::groups::wakes::is_from_teammates(text) {
+            payload.push_str(&format!("<system-reminder>\n{text}\n</system-reminder>"));
+        } else {
+            payload.push_str(&STEERING_NOTE.trim_end().replace("{message}", text));
+        }
     }
     payload
 }

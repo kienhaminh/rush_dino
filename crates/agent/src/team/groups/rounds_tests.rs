@@ -174,7 +174,13 @@ impl Team {
     /// What `group_chat create_task` does in a turn of `slug`.
     async fn take(&self, slug: &str, title: &str, after: &[&str]) -> Result<String> {
         let after: Vec<String> = after.iter().map(|id| (*id).to_owned()).collect();
-        parts::check_new(&self.pool, &self.group, title, &after).await?;
+        let round = parts::check_new(&self.pool, &self.group, None, title, &after).await?;
+        let task = self.card(slug, title).await?;
+        parts::add(&self.pool, &round, &task, &after).await?;
+        Ok(task)
+    }
+
+    async fn card(&self, slug: &str, title: &str) -> Result<String> {
         let task = BotTaskStore::new(self.pool.clone())
             .create_in_group(
                 CreateBotTaskInput {
@@ -186,7 +192,6 @@ impl Team {
                 Some(&self.group),
             )
             .await?;
-        parts::add(&self.pool, &self.group, &task.id, &after).await?;
         Ok(task.id)
     }
 
@@ -199,6 +204,13 @@ impl Team {
         .fetch_all(self.pool.as_ref())
         .await
         .unwrap()
+    }
+
+    async fn turns(&self) -> i64 {
+        sqlx::query_scalar("SELECT turns FROM group_rounds")
+            .fetch_one(self.pool.as_ref())
+            .await
+            .unwrap()
     }
 
     async fn state(&self) -> String {
@@ -268,6 +280,273 @@ async fn picked_bots_speak_in_turn_take_parts_and_the_lead_closes() {
         team.parts().await,
         ["Chorus drums: drums completed", "Mix: mixer completed"]
     );
+}
+
+impl Team {
+    /// What `group_chat complete_task` does in a turn of `slug`.
+    async fn complete(&self, slug: &str, task: &str) {
+        let mut conn = self.pool.acquire().await.unwrap();
+        BotTaskStore::complete_in(&mut conn, task, &self.bots[slug], Some("done"), &[])
+            .await
+            .unwrap();
+    }
+
+    async fn say(&self, slug: &str, body: &str) -> Result<GroupMessage> {
+        let message = PostMessage {
+            body: body.into(),
+            ..Default::default()
+        };
+        self.groups
+            .say(&self.bots[slug], &self.group, message)
+            .await
+    }
+
+    async fn prompt(&self, turn: &str) -> String {
+        wakes::turn_input(&self.pool, turn)
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+    }
+}
+
+#[tokio::test]
+async fn a_part_starts_with_the_last_words_of_the_one_it_waited_for() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("mixer").await;
+    team.take("mixer", "Mix", &[&drums]).await.unwrap();
+    team.end(&turn, "I mix after that.").await;
+
+    let turn = team.begin("drums").await;
+    team.complete("drums", &drums).await;
+    tick(&team.store).await.unwrap();
+    assert!(
+        team.queue().await.is_empty(),
+        "the drummer is still writing what the mix has to know"
+    );
+    team.end(&turn, "@mixer the kick is doubled, keep it dry.")
+        .await;
+    assert_eq!(team.queue().await, ["mixer work"], "one turn, not two");
+    let turn = team.begin("mixer").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("keep it dry"), "{input}");
+}
+
+#[tokio::test]
+async fn the_leads_own_last_part_is_the_summary() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "main"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("main").await;
+    team.take("main", "Listen to it all", &[&drums])
+        .await
+        .unwrap();
+    team.end(&turn, "I check it at the end.").await;
+
+    let turn = team.begin("drums").await;
+    let input = team.prompt(&turn).await;
+    assert!(!input.contains("You are the lead"), "{input}");
+    team.end(&turn, "Kick doubled.").await;
+    let turn = team.begin("main").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("summary of the whole message"), "{input}");
+    team.end(&turn, "The chorus is bigger: drums doubled the kick.")
+        .await;
+    assert!(team.queue().await.is_empty(), "said once");
+    assert_eq!(team.state().await, "done");
+}
+
+#[tokio::test]
+async fn the_lead_looks_again_at_what_it_sent_back() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "lyrics"]).await;
+    for (slug, part) in [("drums", "Chorus drums"), ("lyrics", "Chorus words")] {
+        let turn = team.begin(slug).await;
+        team.take(slug, part, &[]).await.unwrap();
+        team.end(&turn, &format!("I take {part}.")).await;
+        team.turn(slug, &format!("{part} are in.")).await;
+    }
+    assert_eq!(team.queue().await, ["main close"]);
+    team.turn("main", "@drums the kick clips in bar 3.").await;
+    assert_eq!(team.queue().await, ["drums reply"]);
+    team.turn("drums", "Fixed, it peaks at -1 dB.").await;
+    assert_eq!(team.queue().await, ["main close"]);
+    team.turn("main", "The chorus is bigger.").await;
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.state().await, "done");
+}
+
+#[tokio::test]
+async fn the_lead_concludes_once_its_teammates_are_done_talking() {
+    let team = Team::new().await;
+    team.post("Verse or chorus first?").await;
+    team.hear(&["drums", "lyrics", "main"]).await;
+    let mut parts = Vec::new();
+    for (slug, part) in [("drums", "Rhythm view"), ("lyrics", "Words view")] {
+        let turn = team.begin(slug).await;
+        parts.push(team.take(slug, part, &[]).await.unwrap());
+        team.end(&turn, &format!("I take the {part}.")).await;
+    }
+    let turn = team.begin("main").await;
+    team.take("main", "Decide", &[&parts[0], &parts[1]])
+        .await
+        .unwrap();
+    team.end(&turn, "I decide from both.").await;
+
+    team.turn("drums", "Chorus first.").await;
+    let turn = team.begin("lyrics").await;
+    team.complete("lyrics", &parts[1]).await;
+    team.end(
+        &turn,
+        "@drums verse first, the words build up. @main see that.",
+    )
+    .await;
+    assert_eq!(
+        team.queue().await,
+        ["drums reply"],
+        "the lead reads it when it decides, after the answer"
+    );
+    team.turn("drums", "Fair, verse first.").await;
+    assert_eq!(team.queue().await, ["main work"]);
+    let turn = team.begin("main").await;
+    let input = team.prompt(&turn).await;
+    assert!(input.contains("Fair, verse first."), "{input}");
+    assert!(input.contains("@lyrics, done: done"), "{input}");
+}
+
+#[tokio::test]
+async fn talk_leaves_the_last_turns_to_the_parts() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    let turn = team.begin("drums").await;
+    let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let turn = team.begin("mixer").await;
+    team.take("mixer", "Mix", &[&drums]).await.unwrap();
+    team.end(&turn, "I mix after that.").await;
+    sqlx::query("UPDATE group_rounds SET turns=?")
+        .bind(MAX_TURNS - 1)
+        .execute(team.pool.as_ref())
+        .await
+        .unwrap();
+
+    let turn = team.begin("drums").await;
+    team.say("drums", "@lyrics how many bars?").await.unwrap();
+    assert!(team.queue().await.is_empty(), "the mix needs the last turn");
+    assert_eq!(team.state().await, "open");
+    team.end(&turn, "Kick doubled.").await;
+    assert_eq!(team.queue().await, ["mixer work"]);
+}
+
+#[tokio::test]
+async fn a_bot_can_speak_while_it_works() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "lyrics"]).await;
+    let turn = team.begin("drums").await;
+    team.take("drums", "Chorus drums", &[]).await.unwrap();
+    team.end(&turn, "I take the drums.").await;
+    let work = team.begin("drums").await;
+    team.turn("lyrics", "[NO_REPLY]").await;
+
+    team.say("drums", "The chorus is at 92 BPM.").await.unwrap();
+    assert!(team.queue().await.is_empty(), "nobody was named");
+    let said = team.say("drums", "@lyrics eight bars, not four.").await;
+    assert_eq!(said.unwrap().deliveries.len(), 1);
+    assert_eq!(team.queue().await, ["lyrics reply"]);
+    team.say("drums", "@lyrics and the last one is empty.")
+        .await
+        .unwrap();
+    assert_eq!(team.queue().await, ["lyrics reply"], "it reads both");
+    assert_eq!(team.parts().await, ["Chorus drums: drums in_progress"]);
+    team.turn("lyrics", "[NO_REPLY]").await;
+    team.end(&work, "Kick doubled.").await;
+    assert_eq!(team.state().await, "done");
+
+    // A bot whose work the operator stopped starts nothing new.
+    assert!(team.say("drums", "@lyrics one more thing").await.is_err());
+}
+
+impl Team {
+    /// Gives a turn that has begun a run, as the model working on it has.
+    async fn runs(&self, slug: &str, turn: &str) {
+        sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('run','assistant','running','s',NULL,'t','i','p','m','now','now')")
+            .execute(self.pool.as_ref()).await.unwrap();
+        sqlx::query("INSERT INTO peer_inbox_runs(message_id,run_id) VALUES(?,'run')")
+            .bind(turn)
+            .execute(self.pool.as_ref())
+            .await
+            .unwrap();
+        let conversation = wakes::conversation_id(&self.group, &self.bots[slug]);
+        crate::conversation::ConversationManager::new(self.pool.clone())
+            .create_agent_conversation_with_id(&conversation, "Group turn")
+            .await
+            .unwrap();
+    }
+
+    /// What the run has taken in after another look at the chat.
+    async fn hears(&self, slug: &str, ending: bool) -> Vec<String> {
+        let conversation = wakes::conversation_id(&self.group, &self.bots[slug]);
+        wakes::absorb(&self.pool, &conversation, "run", ending)
+            .await
+            .unwrap();
+        sqlx::query_scalar(
+            "SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id ORDER BY s.sequence",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_bot_at_work_hears_what_its_teammates_say_to_it() {
+    let team = Team::new().await;
+    team.post("Make the chorus bigger").await;
+    team.hear(&["drums", "mixer"]).await;
+    for (slug, part) in [("drums", "Chorus drums"), ("mixer", "Mix")] {
+        let turn = team.begin(slug).await;
+        team.take(slug, part, &[]).await.unwrap();
+        team.end(&turn, &format!("I take the {part}.")).await;
+    }
+    let mixer = team.begin("mixer").await;
+    team.runs("mixer", &mixer).await;
+    let drums = team.begin("drums").await;
+    let turns = team.turns().await;
+    team.say("drums", "@mixer it is 92 BPM now.").await.unwrap();
+    team.say("drums", "@mixer how loud is the kick?")
+        .await
+        .unwrap();
+    assert_eq!(team.queue().await, ["mixer reply"]);
+
+    // The end of a turn leaves teammates to a turn of their own; its next step takes them in.
+    assert!(team.hears("mixer", true).await.is_empty());
+    let heard = team.hears("mixer", false).await;
+    assert_eq!(heard.len(), 1);
+    assert!(wakes::is_from_teammates(&heard[0]), "{heard:?}");
+    assert!(
+        heard[0]
+            .ends_with("@drums: @mixer it is 92 BPM now.\n\n@drums: @mixer how loud is the kick?"),
+        "{heard:?}"
+    );
+    assert!(team.queue().await.is_empty());
+    assert_eq!(team.turns().await, turns, "no turn was taken for it");
+
+    // Whoever asked and still works gets the answer.
+    team.end(&mixer, "Mixed at 92 BPM, kick at -6 dB.").await;
+    assert_eq!(team.queue().await, ["drums reply"]);
+    team.end(&drums, "Kick doubled.").await;
+    assert!(!wakes::is_from_teammates("Keep it slow"));
 }
 
 #[tokio::test]
@@ -477,6 +756,52 @@ async fn a_bot_that_waits_to_try_again_holds_nobody_up() {
 }
 
 #[tokio::test]
+async fn a_turn_the_operator_stopped_takes_no_part_in_the_next_round() {
+    let team = Team::new().await;
+    team.post("Words and beat").await;
+    team.hear(&["lyrics", "drums"]).await;
+    let turn = team.begin("lyrics").await;
+    sqlx::query("INSERT INTO peer_inbox_runs(message_id,run_id) VALUES(?,'old')")
+        .bind(&turn)
+        .execute(team.pool.as_ref())
+        .await
+        .unwrap();
+    let new = |title| parts::check_new(&team.pool, &team.group, Some("old"), title, &[]);
+    let round = new("Words").await.unwrap();
+    // The stop and the next message come while the card is being made.
+    team.groups.stop(&team.group).await.unwrap();
+    team.post("Try again").await;
+    let card = team.card("lyrics", "Words").await.unwrap();
+    for refused in [
+        parts::add(&team.pool, &round, &card, &[]).await.err(),
+        new("Chords").await.err(),
+    ] {
+        let refused = refused.expect("the round is over").to_string();
+        assert!(refused.contains("stopped this work"), "{refused}");
+    }
+    assert!(team.parts().await.is_empty());
+}
+
+#[tokio::test]
+async fn the_others_learn_who_could_not_take_part() {
+    let team = Team::new().await;
+    team.post("Words and beat").await;
+    team.hear(&["mixer", "drums"]).await;
+    team.fail("mixer", "usage limit reached").await;
+    let turn = team.begin("drums").await;
+    assert!(
+        !team.prompt(&turn).await.contains("Could not take part"),
+        "it tries again"
+    );
+    team.fail("mixer", "usage limit reached").await;
+    let input = team.prompt(&turn).await;
+    assert!(
+        input.contains("Could not take part: @mixer (usage limit reached)"),
+        "{input}"
+    );
+}
+
+#[tokio::test]
 async fn a_part_finished_on_the_board_is_not_tried_again() {
     let team = Team::new().await;
     team.post("Fix the rhythm").await;
@@ -602,24 +927,12 @@ async fn an_owner_going_on_later_and_a_new_message_reach_only_whom_they_concern(
     assert_eq!(team.queue().await, ["drums note", "lyrics take"]);
 
     // The running turn takes it in at its next step.
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,session_id,conversation_id,title,input_text,provider,model,created_at,updated_at) VALUES('run','assistant','running','s',NULL,'t','i','p','m','now','now')")
-        .execute(team.pool.as_ref()).await.unwrap();
-    let conversation = wakes::conversation_id(&team.group, &team.bots["drums"]);
-    crate::conversation::ConversationManager::new(team.pool.clone())
-        .create_agent_conversation_with_id(&conversation, "Group turn")
-        .await
-        .unwrap();
-    wakes::absorb(&team.pool, &conversation, "run")
-        .await
-        .unwrap();
+    team.runs("drums", &running).await;
+    assert_eq!(
+        team.hears("drums", false).await,
+        ["Keep it slow, and write a verse"]
+    );
     assert_eq!(team.queue().await, ["lyrics take"]);
-    let heard: String = sqlx::query_scalar(
-        "SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id='run'",
-    )
-    .fetch_one(team.pool.as_ref())
-    .await
-    .unwrap();
-    assert_eq!(heard, "Keep it slow, and write a verse");
     team.end(&running, "Slow beat done.").await;
     assert_eq!(team.parts().await, ["Beat: drums completed"]);
 }

@@ -174,6 +174,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
     let task: Option<String> = row.get("task_id");
     let ask = ask(
         &mut conn,
+        message,
         Phase::parse(row.get("phase")),
         &round,
         &bot,
@@ -230,6 +231,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
         ask = ask,
         NO_REPLY = NO_REPLY,
         parts = parts_block(&mut conn, &round, &bot).await?,
+        absent = absent(&mut conn, &round).await?,
         author = author,
         body = clip(&row.get::<String, _>("body"), 8000),
         parent = parent,
@@ -249,6 +251,7 @@ fn speaker(slug: Option<String>, author: &str) -> String {
 /// What this wake asks of the bot.
 async fn ask(
     conn: &mut SqliteConnection,
+    message: &str,
     phase: Phase,
     round: &str,
     bot: &str,
@@ -285,8 +288,13 @@ async fn ask(
                 "SELECT body FROM bot_task_notes WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 4",
             )
             .bind(task)
-            .fetch_all(conn)
+            .fetch_all(&mut *conn)
             .await?;
+            let last = if rounds::closes(conn, message).await? {
+                chat_prompt!(group.work_last)
+            } else {
+                ""
+            };
             let earlier = if earlier.is_empty() {
                 String::new()
             } else {
@@ -301,8 +309,11 @@ async fn ask(
                 id = task.unwrap_or_default(),
                 description = row.get::<String, _>("description"),
                 earlier = earlier,
+                last = last,
             )
             .replace("\n\n\n", "\n\n")
+            .trim_end()
+            .to_owned()
         }
         Phase::Lead => chat_prompt!(group.lead).to_owned(),
         Phase::Close => chat_prompt!(group.close).to_owned(),
@@ -325,35 +336,58 @@ async fn parts_block(conn: &mut SqliteConnection, round: &str, bot: &str) -> Res
                 _ => "nobody".to_owned(),
             };
             let status = match part.status.as_str() {
-                "completed" => "done",
-                "needs_you" => "waits for the operator",
-                "in_progress" => "under way",
-                _ if part.after.is_empty() => "about to start",
-                _ => "waits",
+                "completed" => match &part.result {
+                    Some(result) => format!("done: {result}"),
+                    None => "done".to_owned(),
+                },
+                "needs_you" => "waits for the operator".to_owned(),
+                "in_progress" => "under way".to_owned(),
+                _ if part.after.is_empty() => "about to start".to_owned(),
+                _ => format!("waits for \"{}\"", part.after.join("\", \"")),
             };
-            let after = if part.after.is_empty() {
-                String::new()
-            } else {
-                format!(" for \"{}\"", part.after.join("\", \""))
-            };
-            format!(
-                "\n- \"{}\" ({}): {owner}, {status}{after}",
-                part.title, part.id
-            )
+            format!("\n- \"{}\" ({}): {owner}, {status}", part.title, part.id)
         })
         .collect())
 }
 
-/// Hands a running turn what the operator wrote to its bot in the meantime, so the work goes on
-/// with it instead of starting another turn after this one.
-pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str) -> Result<()> {
-    let queued = "SELECT w.message_id,p.body FROM group_wakes w \
+/// The bots whose last turn on this message failed for good: nobody heard them, and only the app's
+/// note under the message says so.
+async fn absent(conn: &mut SqliteConnection, round: &str) -> Result<String> {
+    let failed: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT b.slug,a.failure_reason FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+         JOIN bots b ON b.id=w.bot_id \
+         WHERE a.state='failed' AND w.cancelled=0 AND w.rowid=(SELECT MAX(l.rowid) FROM group_wakes l \
+           WHERE l.root_operator_id=?1 AND l.bot_id=w.bot_id) ORDER BY w.rowid",
+    )
+    .bind(round)
+    .fetch_all(conn)
+    .await?;
+    Ok(failed
+        .iter()
+        .map(|(slug, reason)| {
+            let reason = clip(reason.as_deref().unwrap_or("it stopped"), 200);
+            format!("\nCould not take part: @{slug} ({reason})")
+        })
+        .collect())
+}
+
+/// Hands a running turn what was written to its bot in the meantime, so the work goes on with it
+/// instead of starting another turn after this one. `ending` is the turn's last look: only the
+/// operator's words are worth another round of it, and a teammate's wait for a turn of their own.
+pub(crate) async fn absorb(
+    pool: &Arc<SqlitePool>,
+    conversation: &str,
+    run: &str,
+    ending: bool,
+) -> Result<()> {
+    let queued = "SELECT w.message_id,p.id,p.author='operator' FROM group_wakes w \
          JOIN agent_messages a ON a.id=w.message_id JOIN group_messages p ON p.id=w.group_message_id \
          WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.phase IN ('note','reply') AND w.cancelled=0 \
-           AND a.state='pending' AND p.author='operator' ORDER BY p.seq";
+           AND a.state='pending' AND (p.author='operator' OR NOT ?) ORDER BY p.seq";
     // Read first: most rounds of a turn find nothing, and need no writer lock.
-    let waiting: Vec<(String, String)> = sqlx::query_as(queued)
+    let waiting: Vec<(String, String, bool)> = sqlx::query_as(queued)
         .bind(conversation)
+        .bind(ending)
         .fetch_all(pool.as_ref())
         .await?;
     if waiting.is_empty() {
@@ -361,11 +395,38 @@ pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str
     }
     let transcript = crate::conversation::ConversationManager::new(pool.clone());
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let waiting: Vec<(String, String)> = sqlx::query_as(queued)
+    let waiting: Vec<(String, String, bool)> = sqlx::query_as(queued)
         .bind(conversation)
+        .bind(ending)
         .fetch_all(&mut *tx)
         .await?;
-    for (wake, body) in waiting {
+    let mut heard = false;
+    for (wake, post, operator) in waiting {
+        // The first of the teammates' wakes brings all they said since.
+        let body = if operator {
+            sqlx::query_scalar("SELECT body FROM group_messages WHERE id=?")
+                .bind(&post)
+                .fetch_one(&mut *tx)
+                .await?
+        } else if heard {
+            None
+        } else {
+            heard = true;
+            Some(said_since(&mut tx, &wake, &post).await?)
+        };
+        sqlx::query("UPDATE agent_messages SET state='processed',read=1 WHERE id=?")
+            .bind(&wake)
+            .execute(&mut *tx)
+            .await?;
+        // The turn it would have started is not taken.
+        sqlx::query(
+            "UPDATE group_rounds SET turns=MAX(turns-1,0) \
+             WHERE id=(SELECT root_operator_id FROM group_wakes WHERE message_id=?)",
+        )
+        .bind(&wake)
+        .execute(&mut *tx)
+        .await?;
+        let Some(body) = body else { continue };
         let message = Message::new(Uuid::new_v4().to_string(), Role::User, body);
         transcript
             .insert_message(&mut tx, conversation, &message, false)
@@ -376,13 +437,36 @@ pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str
             .bind(&message.id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE agent_messages SET state='processed',read=1 WHERE id=?")
-            .bind(&wake)
-            .execute(&mut *tx)
-            .await?;
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// What teammates said in the group from this post on, for the bot this wake is for.
+async fn said_since(conn: &mut SqliteConnection, wake: &str, post: &str) -> Result<String> {
+    let said: Vec<(String, String)> = sqlx::query_as(
+        "SELECT b.slug,p.body FROM group_messages p JOIN bots b ON b.id=p.author \
+         JOIN group_wakes w ON w.message_id=?1 AND w.group_id=p.group_id AND w.bot_id<>p.author \
+         WHERE p.seq>=(SELECT seq FROM group_messages WHERE id=?2) ORDER BY p.seq",
+    )
+    .bind(wake)
+    .bind(post)
+    .fetch_all(conn)
+    .await?;
+    let said: Vec<String> = said
+        .iter()
+        .map(|(slug, body)| format!("@{slug}: {}", clip(body, 4000)))
+        .collect();
+    Ok(chat_prompt!(group.heard).replace("{messages}", &said.join("\n\n")))
+}
+
+/// Whether a message of a running turn is what its teammates said, which is never the
+/// operator's word. Only [`absorb`] writes these.
+pub(crate) fn is_from_teammates(message: &str) -> bool {
+    chat_prompt!(group.heard)
+        .split("{messages}")
+        .next()
+        .is_some_and(|opening| message.starts_with(opening))
 }
 
 /// What the operator wrote in the round a bot is taking a turn in, in their own words. The
@@ -421,6 +505,25 @@ pub(crate) async fn operator_words(
 pub async fn skip(store: &AgentMessageStore, message: &str) -> Result<()> {
     sqlx::query("UPDATE agent_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state IN ('pending','processing')").bind(message).execute(store.pool().as_ref()).await?;
     rounds::after_failure(store, message, false).await
+}
+
+/// The post a turn was started for, and those it took in while it ran.
+async fn heard_in(
+    conn: &mut SqliteConnection,
+    message: &str,
+    asked_in: &str,
+) -> Result<Vec<String>> {
+    let mut posts = vec![asked_in.to_owned()];
+    posts.extend(
+        sqlx::query_scalar::<_, String>(
+            "SELECT w.group_message_id FROM peer_inbox_runs r JOIN run_steering s ON s.run_id=r.run_id \
+             JOIN group_wakes w ON w.message_id=s.request_id WHERE r.message_id=? ORDER BY s.sequence",
+        )
+        .bind(message)
+        .fetch_all(conn)
+        .await?,
+    );
+    Ok(posts)
 }
 
 /// Posts a finished turn's answer, settles the bot's part and starts what comes next.
@@ -463,10 +566,16 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
         asked_team = !named.members.is_empty();
         to = named.members;
         if !asked_team && !asked_operator {
-            // An answer goes back to the teammate who asked, while it still has work to do.
-            if let Some(asker) = author_of(&mut tx, &group, &asked_in, &bot).await? {
-                if !parts::is_finished(&mut tx, &root, &asker).await? {
-                    to.push(asker);
+            // An answer goes back to the teammate who asked, while it still has work to do. What
+            // the lead sent back at the end comes to it when it looks at the whole again.
+            for post in heard_in(&mut tx, message, &asked_in).await? {
+                if let Some(asker) = author_of(&mut tx, &group, &post, &bot).await? {
+                    if !to.contains(&asker)
+                        && !parts::is_finished(&mut tx, &root, &asker).await?
+                        && !rounds::was_last_word(&mut tx, &post).await?
+                    {
+                        to.push(asker);
+                    }
                 }
             }
         }
@@ -488,13 +597,7 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     .await?;
     if let Some(mut round) = rounds::by_id(&mut tx, &root).await? {
         if round.state == "open" {
-            // A part that starts now reads this post anyway.
-            parts::start_ready(&mut tx, &mut round).await?;
-            for mate in to {
-                if !rounds::has_turn_ahead(&mut tx, &round.id, &mate).await? {
-                    rounds::wake(&mut tx, &mut round, &mate, &post, Phase::Reply, None).await?;
-                }
-            }
+            rounds::call_on(&mut tx, &mut round, &post, &bot, &to).await?;
         }
         rounds::advance(&mut tx, &round.id).await?;
     }

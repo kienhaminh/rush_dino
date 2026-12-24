@@ -20,7 +20,11 @@ parameters:
             - create
             - update
             - delete
-            - dispatch
+          type: string
+        - const: dispatch
+          description: |-
+            Start the task's bot on it. Its result comes back as a message that wakes you, so end your
+            turn rather than wait for it or keep checking.
           type: string
         - const: list_agents
           description: List Main and teammates, including descriptions, claim tags and assigned skill
@@ -104,7 +108,9 @@ parameters:
         - string
         - 'null'
     evidence:
-      description: Links supporting the result (`complete`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete`). Name other files and commits
+        in the note.
       items:
         type: string
       type:

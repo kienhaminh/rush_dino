@@ -125,6 +125,7 @@ fn own_tools_denied() -> Value {
 
 #[derive(Default)]
 struct OpenCodeState {
+    /// Text went out since the last tool call.
     emitted_text: bool,
     usage: Option<Usage>,
     finished: bool,
@@ -158,6 +159,10 @@ impl NdjsonCliHandler for OpenCodeState {
                         chunks.push(ChatChunk::text(text));
                     }
                 }
+            }
+            // Text before a tool call is an aside, not the answer.
+            Some("tool_use") if std::mem::take(&mut self.emitted_text) => {
+                chunks.push(ChatChunk::aside());
             }
             Some("reasoning") => {
                 if let Some(text) = value

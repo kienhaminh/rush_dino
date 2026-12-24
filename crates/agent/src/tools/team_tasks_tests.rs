@@ -513,6 +513,12 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
     let wait = |source: &Value, target: &Value| json!({"action":"wait_for","id":source["id"],"dependency_id":target["id"],"note":"Need result"});
     run(&tool, "pm", wait(&a, &b)).await.unwrap();
     assert!(run(&tool, "pm", wait(&b, &a)).await.is_err());
+    let c = run(&tool, "pm", card("Third")).await.unwrap();
+    let second = run(&tool, "pm", wait(&a, &c))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(second.contains("already waits (Need result)"), "{second}");
     crate::task_waits::tick(&store).await.unwrap();
     let get = json!({"action":"get","id":a["id"]});
     let blocked = run(&tool, "pm", get.clone()).await.unwrap();
@@ -560,6 +566,45 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
         store.get(wake).await.unwrap().unwrap().state,
         crate::agent_message_store::AgentMessageState::Failed
     );
+}
+
+#[tokio::test]
+async fn a_comment_opens_the_card_to_the_bot_it_names() {
+    let (_dir, store, tool) = team_with_pm().await;
+    let card = run(
+        &tool,
+        "pm",
+        json!({"action": "create", "title": "Login", "assigned_agent": "dev"}),
+    )
+    .await
+    .unwrap();
+    let get = json!({"action": "get", "id": card["id"]});
+    let note = |text: &str| json!({"action": "add_note", "id": card["id"], "note": text});
+    assert!(run(&tool, "writer", get.clone()).await.is_err());
+
+    run(&tool, "dev", note("@writer which words go on the button?"))
+        .await
+        .unwrap();
+    let writer = tool.agent_manager.resolve("writer").unwrap();
+    let asked = &store.inbox(&writer, true).await.unwrap()[0].content;
+    assert!(asked.contains("The card is not yours"), "{asked}");
+    let read = run(&tool, "writer", get).await.unwrap();
+    assert_eq!(read["title"], "Login");
+    run(&tool, "writer", note("@dev Sign in")).await.unwrap();
+    let dev = tool.agent_manager.resolve("dev").unwrap();
+    let answered = &store.inbox(&dev, true).await.unwrap()[0].content;
+    assert!(
+        answered.contains("Update or complete the task when done"),
+        "{answered}"
+    );
+    // Reading and answering is all it opens.
+    assert!(run(
+        &tool,
+        "writer",
+        json!({"action": "update", "id": card["id"], "priority": "high"})
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]

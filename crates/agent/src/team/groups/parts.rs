@@ -17,6 +17,8 @@ use crate::{
 
 /// Bots that may fail at one part before it waits for the operator.
 const MAX_TRIES: usize = 2;
+/// The longest result a teammate reads beside a part.
+const MAX_RESULT_CHARS: usize = 400;
 /// The longest error kept on a part.
 const MAX_REASON_CHARS: usize = 200;
 const NOT_AVAILABLE: &str = "cannot take work now";
@@ -31,6 +33,8 @@ pub(super) struct Part {
     pub owner_slug: Option<String>,
     /// Titles of the parts it still waits for.
     pub after: Vec<String>,
+    /// What its owner reported when it was done, with the links it gave.
+    pub result: Option<String>,
 }
 
 pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec<Part>> {
@@ -42,9 +46,10 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
     .fetch_all(&mut *conn)
     .await?;
     let rows = sqlx::query(
-        "SELECT t.id,t.title,t.status,t.assigned_agent,b.slug FROM group_parts p \
+        "SELECT t.id,t.title,t.status,t.assigned_agent,b.slug,e.summary, \
+           (SELECT group_concat(value,' ') FROM json_each(e.urls_json)) AS links FROM group_parts p \
          JOIN bot_tasks t ON t.id=p.task_id LEFT JOIN bots b ON b.id=t.assigned_agent \
-         WHERE p.round_id=? ORDER BY p.position",
+         LEFT JOIN task_evidence e ON e.task_id=t.id WHERE p.round_id=? ORDER BY p.position",
     )
     .bind(round)
     .fetch_all(conn)
@@ -53,7 +58,14 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
         .into_iter()
         .map(|row| {
             let id: String = row.get("id");
+            let summary: Option<String> = row.get("summary");
+            let result = [
+                summary.map(|text| hearing::clip(&text, MAX_RESULT_CHARS)),
+                row.get("links"),
+            ];
+            let result: Vec<String> = result.into_iter().flatten().collect();
             Part {
+                result: (!result.is_empty()).then(|| result.join(" ")),
                 title: row.get("title"),
                 status: row.get("status"),
                 owner: row.get("assigned_agent"),
@@ -69,21 +81,27 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
         .collect())
 }
 
-/// Refuses a part someone already holds, before its card is created.
+/// Refuses a part someone already holds, before its card is created. Returns the round the part
+/// is for: the one the turn `run` works in, which a stop and a new message may have replaced.
 pub(crate) async fn check_new(
     pool: &SqlitePool,
     group: &str,
+    run: Option<&str>,
     title: &str,
     after: &[String],
-) -> Result<()> {
+) -> Result<String> {
     let mut conn = pool.acquire().await?;
-    let Some(round) = rounds::live(&mut conn, group).await? else {
-        return Err(AppError::Refused {
-            kind: RefusalKind::Conflict,
-            code: "group_round_over",
-            message: "The operator stopped this work. End your turn.".into(),
-        });
-    };
+    let turn_of: Option<String> = sqlx::query_scalar(
+        "SELECT w.root_operator_id FROM group_wakes w JOIN peer_inbox_runs r ON r.message_id=w.message_id \
+         WHERE r.run_id=?",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let round = rounds::live(&mut conn, group)
+        .await?
+        .filter(|round| turn_of.is_none_or(|own| own == round.id))
+        .ok_or_else(rounds::over)?;
     let held = list(&mut conn, &round.id).await?;
     if let Some(part) = held
         .iter()
@@ -104,20 +122,22 @@ pub(crate) async fn check_new(
             "after takes the IDs of parts in this chat; {unknown} is not one"
         )));
     }
-    Ok(())
+    Ok(round.id)
 }
 
-/// Lists a new card as a part of the round under way.
+/// Lists a new card as a part of this round. Once the operator has stopped it the card stays on
+/// the board, not started, as the other parts do.
 pub(crate) async fn add(
     pool: &SqlitePool,
-    group: &str,
+    round: &str,
     task: &str,
     after: &[String],
 ) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let Some(round) = rounds::live(&mut tx, group).await? else {
-        return Ok(());
-    };
+    let round = rounds::by_id(&mut tx, round)
+        .await?
+        .filter(|round| matches!(round.state.as_str(), "open" | "pausing" | "paused"))
+        .ok_or_else(rounds::over)?;
     sqlx::query(
         "INSERT INTO group_parts(task_id,round_id,position) \
          SELECT ?1,?2,COALESCE(MAX(position),0)+1 FROM group_parts WHERE round_id=?2",
@@ -244,17 +264,25 @@ async fn note(conn: &mut SqliteConnection, task: &str, body: &str) -> Result<()>
     Ok(())
 }
 
-/// Starts every part that has an owner and waits for nothing.
+/// Starts every part that has an owner and waits for nothing. A part another one waits for
+/// counts as done when the turn that finished it is over, so what its owner says at the end
+/// comes first.
 pub(super) async fn start_ready(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     loop {
+        let held = held_conclusion(conn, &round.id).await?;
         let next: Option<(String, String)> = sqlx::query_as(
             "SELECT t.id,t.assigned_agent FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
-             WHERE p.round_id=? AND t.status='todo' AND t.assigned_agent IS NOT NULL \
+             WHERE p.round_id=? AND t.status='todo' AND t.assigned_agent IS NOT NULL AND p.task_id IS NOT ? \
                AND NOT EXISTS(SELECT 1 FROM group_part_waits w JOIN bot_tasks d ON d.id=w.after_id \
-                 WHERE w.task_id=p.task_id AND d.status<>'completed') \
+                 WHERE w.task_id=p.task_id AND (d.status<>'completed' OR EXISTS( \
+                   SELECT 1 FROM group_wakes f JOIN agent_messages a ON a.id=f.message_id \
+                   WHERE f.root_operator_id=p.round_id AND f.bot_id=d.assigned_agent \
+                     AND (f.task_id IS NULL OR f.task_id=d.id) AND a.state='processing' \
+                     AND julianday(f.created_at)<=julianday(d.completed_at)))) \
              ORDER BY p.position LIMIT 1",
         )
         .bind(&round.id)
+        .bind(held)
         .fetch_optional(&mut *conn)
         .await?;
         let Some((task, owner)) = next else {
@@ -267,6 +295,26 @@ pub(super) async fn start_ready(conn: &mut SqliteConnection, round: &mut Round) 
             drop_owner(conn, round, &task, &owner, NOT_AVAILABLE).await?;
         }
     }
+}
+
+/// The lead's part, when the others are done but a teammate still has a turn: the lead concludes
+/// from what they settle among themselves.
+async fn held_conclusion(conn: &mut SqliteConnection, round: &str) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT p.task_id FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
+         JOIN group_rounds r ON r.id=p.round_id JOIN group_chats g ON g.id=r.group_id \
+         WHERE p.round_id=? AND t.status='todo' AND t.assigned_agent=g.lead \
+           AND EXISTS(SELECT 1 FROM group_parts WHERE round_id=r.id AND task_id<>p.task_id) \
+           AND NOT EXISTS(SELECT 1 FROM group_parts q JOIN bot_tasks o ON o.id=q.task_id \
+             WHERE q.round_id=r.id AND q.task_id<>p.task_id AND o.status<>'completed') \
+           AND (EXISTS(SELECT 1 FROM group_speakers WHERE round_id=r.id AND bot_id<>g.lead) \
+             OR EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+               WHERE w.root_operator_id=r.id AND w.bot_id<>g.lead AND w.cancelled=0 \
+                 AND a.state IN ('pending','processing')))",
+    )
+    .bind(round)
+    .fetch_optional(conn)
+    .await?)
 }
 
 async fn start(
@@ -377,6 +425,22 @@ pub(super) async fn status(conn: &mut SqliteConnection, round: &str) -> Result<S
         done,
         workers,
     })
+}
+
+/// Parts nobody started yet, of `bot` or of anyone.
+pub(super) async fn unstarted(
+    conn: &mut SqliteConnection,
+    round: &str,
+    bot: Option<&str>,
+) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
+         WHERE p.round_id=?1 AND t.status='todo' AND (?2 IS NULL OR t.assigned_agent=?2)",
+    )
+    .bind(round)
+    .bind(bot)
+    .fetch_one(conn)
+    .await?)
 }
 
 /// Whether `bot` took parts in this round and finished them all.

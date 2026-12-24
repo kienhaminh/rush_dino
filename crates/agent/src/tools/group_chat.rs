@@ -64,7 +64,8 @@ pub struct GroupChatArgs {
     status: Option<String>,
     /// Message to send, or a one-line result for complete_task.
     body: Option<String>,
-    /// Links supporting the result (`complete_task`)
+    /// HTTP(S) or Space file links supporting the result (`complete_task`). Name other files
+    /// and commits in `body`.
     evidence: Option<Vec<String>>,
     /// Message ID when posting a reply.
     parent_id: Option<String>,
@@ -155,14 +156,13 @@ impl TypedTool for GroupChatTool {
                     Action::Get | Action::SendMessage | Action::CompleteTask
                 ))
             || current.is_some_and(|group| {
-                (matches!(args.action, Action::SendMessage)
-                    || (receipt.is_none() && matches!(args.action, Action::Create)))
+                (receipt.is_none() && matches!(args.action, Action::Create))
                     || args.group_id.as_deref().is_some_and(|id| id != group)
             })
         {
             return Err(AppError::forbidden(
                 "group_scope",
-                "In a group, post through your final answer. A group card only allows get, send_message and complete_task.",
+                "A group turn works in its own group. A group card only allows get, send_message and complete_task.",
             ));
         }
         let actor =
@@ -270,7 +270,10 @@ impl TypedTool for GroupChatTool {
                     silent: false,
                     request_id: ctx.tool_call_id.as_ref().map(|id| format!("tool:{id}")),
                 };
-                json!(self.groups.post(&actor, &group, message).await?)
+                json!(match in_turn {
+                    Some(_) => self.groups.say(&actor, &group, message).await?,
+                    None => self.groups.post(&actor, &group, message).await?,
+                })
             }
             Action::CompleteTask => {
                 let (_, task_id) = card.ok_or_else(|| {
@@ -297,7 +300,10 @@ impl TypedTool for GroupChatTool {
                 let after = args.after.unwrap_or_default();
                 match in_turn {
                     Some(group) => {
-                        parts::check_new(self.groups.pool(), &group, &title, &after).await?;
+                        let run = ctx.run_id.as_deref();
+                        let round =
+                            parts::check_new(self.groups.pool(), &group, run, &title, &after)
+                                .await?;
                         let task = board
                             .create_part(
                                 &group,
@@ -307,7 +313,7 @@ impl TypedTool for GroupChatTool {
                                 args.area,
                             )
                             .await?;
-                        parts::add(self.groups.pool(), &group, &task.id, &after).await?;
+                        parts::add(self.groups.pool(), &round, &task.id, &after).await?;
                         json!(task)
                     }
                     None => {

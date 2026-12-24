@@ -237,9 +237,13 @@ impl ChatResponse {
             thinking: None,
             anthropic_content: None,
         };
+        let mut aside = String::new();
         while let Some(chunk) = stream.recv().await {
             if let Some(error) = chunk.error {
                 return Err(rushdino_common::AppError::ProviderFailed(error));
+            }
+            if chunk.was_aside {
+                aside = std::mem::take(&mut response.content);
             }
             response.content.push_str(&chunk.delta);
             response.tool_calls.extend(chunk.tool_calls);
@@ -259,6 +263,9 @@ impl ChatResponse {
                 response.finish_reason = reason;
             }
             if chunk.done {
+                if response.content.trim().is_empty() {
+                    response.content = aside;
+                }
                 response.total_ms = chunk.total_ms;
                 response.ttft_ms = chunk.ttft_ms;
                 return Ok(response);
@@ -277,6 +284,10 @@ mod tests;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatChunk {
     pub delta: String,
+    /// The text so far was said on the way to a tool call, which a coding CLI makes within one
+    /// stream. It is not part of the answer.
+    #[serde(default)]
+    pub was_aside: bool,
     pub tool_calls: Vec<ToolCall>,
     pub done: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -302,6 +313,7 @@ impl ChatChunk {
     fn empty() -> Self {
         Self {
             delta: String::new(),
+            was_aside: false,
             tool_calls: Vec::new(),
             done: false,
             finish_reason: None,
@@ -317,6 +329,13 @@ impl ChatChunk {
     pub fn text(delta: impl Into<String>) -> Self {
         Self {
             delta: delta.into(),
+            ..Self::empty()
+        }
+    }
+
+    pub fn aside() -> Self {
+        Self {
+            was_aside: true,
             ..Self::empty()
         }
     }

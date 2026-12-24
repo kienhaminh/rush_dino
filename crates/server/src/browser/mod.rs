@@ -902,23 +902,11 @@ fn site_of(url: &str) -> String {
         .unwrap_or_else(|| url.to_owned())
 }
 
+/// A short name whatever the bot's ID: agent-browser puts it into the path of a socket under the
+/// home folder, and macOS takes 103 bytes for the whole path. A bot's UUID alone is too long.
 fn session_name(bot: &str) -> String {
-    let clean: String = bot
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if clean == bot {
-        format!("bot-{clean}")
-    } else {
-        let digest = Sha256::digest(bot.as_bytes());
-        format!("bot-{clean}-{}", hex::encode(&digest[..3]))
-    }
+    let digest = Sha256::digest(bot.as_bytes());
+    format!("bot-{}", hex::encode(&digest[..6]))
 }
 
 fn file_stem(name: &str) -> String {

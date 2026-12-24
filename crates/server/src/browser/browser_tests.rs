@@ -208,8 +208,9 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
 
     let log = rig.log();
     assert_eq!(log.len(), 3, "{log:?}");
+    let main = format!("--session {} ", session_name("main"));
     assert!(
-        log[0].contains("--session bot-main --json --config"),
+        log[0].contains(&format!("{main}--json --config")),
         "{}",
         log[0]
     );
@@ -221,14 +222,15 @@ async fn each_bot_gets_its_own_pinned_tab_in_the_operators_chrome() {
         "{}",
         log[0]
     );
-    assert!(log[1].contains("--session bot-pixel "), "{}", log[1]);
+    let pixel = format!("--session {} ", session_name("pixel"));
+    assert!(log[1].contains(&pixel), "{}", log[1]);
     assert!(
         log[1].ends_with("--pin-tab open https://example.org/a"),
         "{}",
         log[1]
     );
     // The bot's tab is open: later pages load in it.
-    assert!(log[2].contains("--session bot-main "), "{}", log[2]);
+    assert!(log[2].contains(&main), "{}", log[2]);
     assert!(
         log[2].ends_with("open https://example.com/next"),
         "{}",
@@ -712,8 +714,8 @@ async fn closing_by_hand_and_at_shutdown_closes_the_tab() {
         .filter(|line| line.ends_with("tab close"))
         .collect();
     assert_eq!(closes.len(), 2, "{closes:?}");
-    assert!(closes[0].contains("--session bot-main "));
-    assert!(closes[1].contains("--session bot-pixel "));
+    assert!(closes[0].contains(&session_name("main")));
+    assert!(closes[1].contains(&session_name("pixel")));
 }
 
 #[tokio::test]
@@ -733,7 +735,8 @@ async fn headless_mode_shares_one_browser_between_bots() {
     assert!(log[2].ends_with(
         "--cdp ws://127.0.0.1:1/devtools/browser/fake --pin-tab open https://example.com/"
     ));
-    assert!(log.iter().any(|line| line.contains("--session bot-pixel ")
+    let pixel = format!("--session {} ", session_name("pixel"));
+    assert!(log.iter().any(|line| line.contains(&pixel)
         && line.contains("--cdp ws://127.0.0.1:1/devtools/browser/fake")));
     assert_eq!(
         log.iter()
@@ -753,16 +756,17 @@ async fn headless_mode_shares_one_browser_between_bots() {
 #[tokio::test]
 async fn leftover_tabs_from_an_earlier_run_are_closed() {
     let rig = rig(|_| {});
-    std::fs::write(rig.state.join("sessions"), r#""bot-main","rd-host""#).unwrap();
+    let main = session_name("main");
+    std::fs::write(rig.state.join("sessions"), format!(r#""{main}","rd-host""#)).unwrap();
     rig.service.close_leftovers().await;
     let log = rig.log();
     assert!(log[0].ends_with("session list"), "{log:?}");
     assert!(log
         .iter()
-        .any(|l| l.contains("--session bot-main ") && l.ends_with("tab close")));
+        .any(|l| l.contains(&main) && l.ends_with("tab close")));
     assert!(log
         .iter()
-        .any(|l| l.contains("--session bot-main ") && l.ends_with(" close")));
+        .any(|l| l.contains(&main) && !l.ends_with("tab close") && l.ends_with(" close")));
     assert!(log
         .iter()
         .any(|l| l.contains("--session rd-host ") && l.ends_with(" close")));
@@ -815,14 +819,18 @@ async fn agent_browser_runs_with_a_deny_by_default_policy() {
 }
 
 #[test]
-fn session_names_are_safe_and_distinct() {
-    assert_eq!(session_name("main"), "bot-main");
-    assert_eq!(session_name("pixel_2-a"), "bot-pixel_2-a");
-    let odd = session_name("Thư ký");
-    assert!(odd.starts_with("bot-Th_") && odd.len() > "bot-Th_".len());
-    assert!(odd
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+fn session_names_fit_a_socket_path_and_tell_bots_apart() {
+    let uuid = "c87016d6-0e23-4569-aa17-b94aa8713a91";
+    let name = session_name(uuid);
+    assert_eq!(name, session_name(uuid));
+    assert!(name.starts_with("bot-"));
+    // Where agent-browser 0.45 listens, for a home folder of 32 bytes.
+    let socket = format!(
+        "/Users/{}/.agent-browser/namespaces/rushdino-00000000/run/{name}.sock",
+        "a".repeat(25)
+    );
+    assert!(socket.len() <= 103, "{} bytes", socket.len());
+    assert_ne!(name, session_name("main"));
     assert_ne!(session_name("a b"), session_name("a_b"));
 }
 

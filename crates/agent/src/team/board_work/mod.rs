@@ -227,11 +227,11 @@ impl BoardTurn<'_> {
         .collect())
     }
 
-    /// A task the actor may see; others' tasks read as unknown.
+    /// A task the actor may see, or that a comment asked it about; others' tasks read as unknown.
     async fn visible_task(&self, id: Option<String>) -> Result<BotTask> {
         let id = required(id, "id")?;
         let task = self.work.get_task(&id).await?;
-        if !self.access().can_see(&task) {
+        if !self.access().can_see(&task) && !self.work.tasks.is_named_on(&id, &self.actor).await? {
             return Err(AppError::NotFound(format!("unknown task: {id}")));
         }
         Ok(task)
@@ -555,7 +555,6 @@ impl BoardTurn<'_> {
                 .get(&self.actor)
                 .map(|b| b.label())
                 .unwrap_or_else(|| self.actor.clone());
-            let brief = team_board::comment_wake_brief(&task, &author_label, &note.body);
             for target in targets {
                 if waiting_owner.as_ref() == Some(&target) {
                     continue;
@@ -566,13 +565,21 @@ impl BoardTurn<'_> {
                 if !(bot.is_main || bot.inbox_enabled) {
                     continue;
                 }
+                let brief = team_board::comment_wake_brief(
+                    self.work.pool.as_ref(),
+                    &task,
+                    &bot.id,
+                    &author_label,
+                    &note.body,
+                )
+                .await?;
                 let _ = self
                     .work
                     .messages
                     .send_structured(crate::agent_message_store::SendMessageOptions {
                         from: team_board::BOARD_SENDER.to_owned(),
                         to: bot.id,
-                        content: brief.clone(),
+                        content: brief,
                         state: AgentMessageState::Pending,
                         kind: Some("handoff".to_owned()),
                         mission_id: self.ctx.mission_id.clone(),
@@ -660,7 +667,7 @@ impl BoardTurn<'_> {
             let note = required(note, "note")?;
             if !evidence.is_empty() {
                 return Err(AppError::Validation(
-                    "Submit evidence when completing the task".into(),
+                    "Evidence goes with status completed. To report progress, leave it out.".into(),
                 ));
             }
             self.work

@@ -58,7 +58,7 @@ You can ask Dino to hand work off between bots:
 
 In a bot's chat, the messages bots send each other between two replies show as one line in the header of the reply they led to, such as **Architect and Builder · 3 messages**. Select the line to see each message with its time and first line, and select a message to open the other bot's chat. Messages that no reply has followed yet show as one line of their own.
 
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Open **Board** in the sidebar to check progress while bots work.
+For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. When Main splits a card over several bots, each result comes back to Main, and you hear from it once the last one is in or when a decision is yours. Open **Board** in the sidebar to check progress while bots work.
 
 ### Track work on the Board
 
@@ -71,13 +71,13 @@ The Board and List show four task statuses.
 
 Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a creation period in UTC. Totals include archived cards and counts of deleted completions. The main columns contain live, unarchived cards. Use **Archived** to find older results. Search by title, task ID, label or description. In List, select a column to sort or group by status, assignee or priority.
 
-Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
+Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. A bot that a comment names with `@` can read that card and answer on it, also when the card belongs to another bot. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
 
 ### Review and merge a pull request
 
 Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.
 
-Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
+Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. A link to a file in a Space opens that file. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
 
 The server works on GitHub.com pull requests as the GitHub account signed in on the server's computer, the one the GitHub CLI (`gh`) uses. Nothing is registered in RushDino. If that computer is not signed in, choose **Sign in to GitHub** under the task's pull requests, or **Sign in** on GitHub in **Settings → Connectors**, then enter the one-time code on GitHub and approve. You can also run `gh auth login` there. The environment variable `RUSHDINO_GITHUB_TOKEN`, when set on the server, takes precedence. The GitHub connector gives bots GitHub's tools as the same account. Limit that account to the intended repositories and keep branch protection in place.
 
