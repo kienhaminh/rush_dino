@@ -300,7 +300,10 @@ impl TypedTool for GroupChatTool {
                 let after = args.after.unwrap_or_default();
                 match in_turn {
                     Some(group) => {
-                        parts::check_new(self.groups.pool(), &group, &title, &after).await?;
+                        let run = ctx.run_id.as_deref();
+                        let round =
+                            parts::check_new(self.groups.pool(), &group, run, &title, &after)
+                                .await?;
                         let task = board
                             .create_part(
                                 &group,
@@ -310,7 +313,7 @@ impl TypedTool for GroupChatTool {
                                 args.area,
                             )
                             .await?;
-                        parts::add(self.groups.pool(), &group, &task.id, &after).await?;
+                        parts::add(self.groups.pool(), &round, &task.id, &after).await?;
                         json!(task)
                     }
                     None => {

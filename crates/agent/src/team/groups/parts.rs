@@ -81,17 +81,27 @@ pub(super) async fn list(conn: &mut SqliteConnection, round: &str) -> Result<Vec
         .collect())
 }
 
-/// Refuses a part someone already holds, before its card is created.
+/// Refuses a part someone already holds, before its card is created. Returns the round the part
+/// is for: the one the turn `run` works in, which a stop and a new message may have replaced.
 pub(crate) async fn check_new(
     pool: &SqlitePool,
     group: &str,
+    run: Option<&str>,
     title: &str,
     after: &[String],
-) -> Result<()> {
+) -> Result<String> {
     let mut conn = pool.acquire().await?;
-    let Some(round) = rounds::live(&mut conn, group).await? else {
-        return Err(rounds::over());
-    };
+    let turn_of: Option<String> = sqlx::query_scalar(
+        "SELECT w.root_operator_id FROM group_wakes w JOIN peer_inbox_runs r ON r.message_id=w.message_id \
+         WHERE r.run_id=?",
+    )
+    .bind(run)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let round = rounds::live(&mut conn, group)
+        .await?
+        .filter(|round| turn_of.is_none_or(|own| own == round.id))
+        .ok_or_else(rounds::over)?;
     let held = list(&mut conn, &round.id).await?;
     if let Some(part) = held
         .iter()
@@ -112,20 +122,22 @@ pub(crate) async fn check_new(
             "after takes the IDs of parts in this chat; {unknown} is not one"
         )));
     }
-    Ok(())
+    Ok(round.id)
 }
 
-/// Lists a new card as a part of the round under way.
+/// Lists a new card as a part of this round. Once the operator has stopped it the card stays on
+/// the board, not started, as the other parts do.
 pub(crate) async fn add(
     pool: &SqlitePool,
-    group: &str,
+    round: &str,
     task: &str,
     after: &[String],
 ) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let Some(round) = rounds::live(&mut tx, group).await? else {
-        return Ok(());
-    };
+    let round = rounds::by_id(&mut tx, round)
+        .await?
+        .filter(|round| matches!(round.state.as_str(), "open" | "pausing" | "paused"))
+        .ok_or_else(rounds::over)?;
     sqlx::query(
         "INSERT INTO group_parts(task_id,round_id,position) \
          SELECT ?1,?2,COALESCE(MAX(position),0)+1 FROM group_parts WHERE round_id=?2",

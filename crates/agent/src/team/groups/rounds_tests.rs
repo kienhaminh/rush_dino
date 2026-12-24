@@ -174,7 +174,13 @@ impl Team {
     /// What `group_chat create_task` does in a turn of `slug`.
     async fn take(&self, slug: &str, title: &str, after: &[&str]) -> Result<String> {
         let after: Vec<String> = after.iter().map(|id| (*id).to_owned()).collect();
-        parts::check_new(&self.pool, &self.group, title, &after).await?;
+        let round = parts::check_new(&self.pool, &self.group, None, title, &after).await?;
+        let task = self.card(slug, title).await?;
+        parts::add(&self.pool, &round, &task, &after).await?;
+        Ok(task)
+    }
+
+    async fn card(&self, slug: &str, title: &str) -> Result<String> {
         let task = BotTaskStore::new(self.pool.clone())
             .create_in_group(
                 CreateBotTaskInput {
@@ -186,7 +192,6 @@ impl Team {
                 Some(&self.group),
             )
             .await?;
-        parts::add(&self.pool, &self.group, &task.id, &after).await?;
         Ok(task.id)
     }
 
@@ -748,6 +753,33 @@ async fn a_bot_that_waits_to_try_again_holds_nobody_up() {
     team.fail("lyrics", "stream error").await;
     assert_eq!(team.queue().await, ["lyrics take", "drums take"]);
     assert_eq!(team.state().await, "open");
+}
+
+#[tokio::test]
+async fn a_turn_the_operator_stopped_takes_no_part_in_the_next_round() {
+    let team = Team::new().await;
+    team.post("Words and beat").await;
+    team.hear(&["lyrics", "drums"]).await;
+    let turn = team.begin("lyrics").await;
+    sqlx::query("INSERT INTO peer_inbox_runs(message_id,run_id) VALUES(?,'old')")
+        .bind(&turn)
+        .execute(team.pool.as_ref())
+        .await
+        .unwrap();
+    let new = |title| parts::check_new(&team.pool, &team.group, Some("old"), title, &[]);
+    let round = new("Words").await.unwrap();
+    // The stop and the next message come while the card is being made.
+    team.groups.stop(&team.group).await.unwrap();
+    team.post("Try again").await;
+    let card = team.card("lyrics", "Words").await.unwrap();
+    for refused in [
+        parts::add(&team.pool, &round, &card, &[]).await.err(),
+        new("Chords").await.err(),
+    ] {
+        let refused = refused.expect("the round is over").to_string();
+        assert!(refused.contains("stopped this work"), "{refused}");
+    }
+    assert!(team.parts().await.is_empty());
 }
 
 #[tokio::test]
