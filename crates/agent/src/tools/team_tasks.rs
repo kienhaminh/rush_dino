@@ -112,7 +112,8 @@ pub struct TeamTasksArgs {
     pub q: Option<String>,
     /// Note text (`add_note`) or result note (`complete`).
     pub note: Option<String>,
-    /// Links supporting the result (`complete`)
+    /// HTTP(S) or Space file links supporting the result (`complete`). Name other files and
+    /// commits in the note.
     pub evidence: Option<Vec<String>>,
     /// Optional comment id being replied to (`add_note`).
     pub reply_to_note_id: Option<String>,

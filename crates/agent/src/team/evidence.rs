@@ -26,24 +26,28 @@ pub(crate) async fn summary_and_urls(
     )
 }
 
+/// Evidence is a web link, or a file in a Space.
 pub fn validate(urls: &[String]) -> Result<()> {
-    if urls.len() > 32
-        || urls.iter().any(|url| {
-            url.len() > 2048
-                || url.chars().any(|c| c.is_whitespace() || c.is_control())
-                || !reqwest::Url::parse(url).is_ok_and(|u| {
-                    matches!(u.scheme(), "https" | "http")
-                        && u.has_host()
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                })
-        })
-    {
+    if urls.len() > 32 || !urls.iter().all(|url| is_evidence(url)) {
         return Err(AppError::Validation(
-            "Use up to 32 HTTP(S) evidence links without embedded credentials.".into(),
+            "Evidence takes up to 32 links: HTTP(S) without embedded credentials, or \
+             rushdino://space/<space_id>/<url-encoded path>. Name other files and commits in the note."
+                .into(),
         ));
     }
     Ok(())
+}
+
+fn is_evidence(url: &str) -> bool {
+    url.len() <= 2048
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        && (rushdino_widgets::links::space_file(url).is_some()
+            || reqwest::Url::parse(url).is_ok_and(|u| {
+                matches!(u.scheme(), "https" | "http")
+                    && u.has_host()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            }))
 }
 
 pub async fn record(
@@ -178,7 +182,15 @@ mod tests {
             let row:(String,i64,bool)=sqlx::query_as("SELECT summary,json_array_length(urls_json),verification_pending FROM task_evidence").fetch_one(&pool).await.unwrap();
             assert_eq!(row, ("Result".into(), 2, i == 0));
         }
-        assert!(validate(&["javascript:alert(1)".into()]).is_err());
+        for (url, accepted) in [
+            ("javascript:alert(1)", false),
+            ("https://user:pass@example.com/a", false),
+            ("src/report.rs", false),
+            ("rushdino://space/personal/..%2Fsecret", false),
+            ("rushdino://space/personal/reports%2FQ3%20plan.md", true),
+        ] {
+            assert_eq!(validate(&[url.into()]).is_ok(), accepted, "{url}");
+        }
     }
 
     #[tokio::test]

@@ -104,7 +104,9 @@ parameters:
         - string
         - 'null'
     evidence:
-      description: Links supporting the result (`complete`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete`). Name other files and commits
+        in the note.
       items:
         type: string
       type:
