@@ -2,8 +2,8 @@
 //!
 //! Desktop generates a `request_secret` in memory and submits `sha256(request_secret)` as
 //! `challenge_hash`, with the public key of its device key. The server returns a non-secret
-//! verification code that the operator approves; only the desktop holding `request_secret` can
-//! complete the exchange over Tailscale TLS, which registers that public key.
+//! verification code that the operator approves. Only the desktop holding `request_secret` can
+//! complete the exchange and register that public key.
 
 use std::{
     sync::Mutex,

@@ -34,7 +34,7 @@ fn keeps_what_tools_need_and_drops_credentials() {
         ("HOMEBREW_GITHUB_API_TOKEN", "x"),
         ("NPM_CONFIG__AUTH", "x"),
         ("npm_config_//registry.npmjs.org/:_authToken", "x"),
-        ("TS_AUTHKEY", "tskey-x"),
+        ("SERVICE_AUTHKEY", "example-key"),
         ("LITESTREAM_ACCESS_KEY_ID", "x"),
         ("RUSH_DINO_API_SECRET", "x"),
         ("RUSHDINO_SETUP_CODE", "rdc1-x"),

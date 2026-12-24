@@ -28,7 +28,7 @@ fn retired_security_switches_still_load_and_are_dropped_on_save() {
 #[test]
 fn a_retired_web_section_still_loads_and_is_dropped_on_save() {
     // The browser workspace is gone; an upgraded config keeps loading.
-    let config = load("[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = 28848\nallowed_hosts = [\"box.ts.net\"]\n");
+    let config = load("[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = 28848\nallowed_hosts = [\"box.example.com\"]\n");
     let saved = toml::to_string(&config).unwrap();
     assert!(!saved.contains("[web]"), "{saved}");
 }
