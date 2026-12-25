@@ -10,8 +10,8 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
 use super::{
-    RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, TypeScale as _,
-    line_height, motion_allowed, secondary_button, skeleton_pulse,
+    ICON_MD, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, TypeScale as _, line_height, motion_allowed, secondary_button, skeleton_pulse,
 };
 
 /// The label of every control that asks again after a failure.
@@ -63,6 +63,8 @@ pub enum TagTone {
     Attention,
     /// Good news: Free (`success_surface`, `success`).
     Success,
+    /// Something went wrong (`danger_surface`, `danger`).
+    Danger,
 }
 
 impl TagTone {
@@ -73,6 +75,7 @@ impl TagTone {
             Self::Accent => (rush.accent_surface, rush.accent_text),
             Self::Attention => (rush.attention_surface, rush.attention),
             Self::Success => (rush.success_surface, rush.success),
+            Self::Danger => (rush.danger_surface, rush.danger),
         }
     }
 }
@@ -91,6 +94,48 @@ pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> D
         .text_color(ink)
         .type_size(TYPE_MICRO)
         .child(label.into())
+}
+
+/// A remark set apart from the text around it: a quiet group with `icon` on its first line, a
+/// title when it has one, then what it says. Only the icon takes the tone's colour, and its shape
+/// says the same, so the tone is never told by colour alone.
+pub fn callout(
+    icon: impl Into<Icon>,
+    tone: TagTone,
+    title: Option<SharedString>,
+    body: impl IntoElement,
+    rush: &RushTheme,
+) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .px_3()
+        .py_2p5()
+        .gap_2()
+        .items_start()
+        .rounded(RADIUS_LG)
+        .bg(rush.inset())
+        .type_size(TYPE_SECONDARY)
+        .text_color(rush.text)
+        .child(
+            // As tall as the first line, for the icon to stand in its middle.
+            div()
+                .h(line_height(TYPE_SECONDARY))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .child(icon.into().size(ICON_MD).text_color(tone.colors(rush).1)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .when_some(title, |col, title| {
+                    col.child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                })
+                .child(body),
+        )
 }
 
 /// Like [`tag`], but shrinks inside tight flex rows and truncates an overflowing label with an

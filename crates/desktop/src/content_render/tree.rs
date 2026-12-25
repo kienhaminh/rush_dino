@@ -652,9 +652,7 @@ impl RenderOnce for TreeCardBubble {
             KitIcon::Ellipsis,
             "Actions",
         )
-        .bg(self.rush.raised.opacity(0.92))
-        .border_1()
-        .border_color(self.rush.hair)
+        .bg(self.rush.raised)
         .shadow(self.rush.shadow_control())
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
             menu_builder(menu, window, cx)
@@ -682,12 +680,7 @@ impl RenderOnce for TreeCardBubble {
                 }
                 ParsedTree::Indented(roots) => render_indented_tree(roots, self.rush, cx),
             };
-            div()
-                .w_full()
-                .min_w_0()
-                .p_4()
-                .child(content)
-                .into_any_element()
+            div().w_full().min_w_0().child(content).into_any_element()
         };
 
         div()
@@ -695,11 +688,10 @@ impl RenderOnce for TreeCardBubble {
             .relative()
             .w_full()
             .min_w_0()
-            .rounded(RADIUS_LG)
-            .bg(self.rush.surface)
-            .border_1()
-            .border_color(self.rush.border)
-            .overflow_hidden()
+            // Its source is a group of its own; drawn, it sits open on the page.
+            .when(state.show_raw, |d| {
+                d.rounded(RADIUS_LG).bg(self.rush.inset()).overflow_hidden()
+            })
             .on_hover(move |entered, _, cx| {
                 let hovered = *entered;
                 hover_handle.update(cx, |s, cx| {
@@ -713,8 +705,8 @@ impl RenderOnce for TreeCardBubble {
             .child(
                 div()
                     .absolute()
-                    .top_2()
-                    .right_2()
+                    .top_1()
+                    .right_1()
                     .opacity(progress)
                     .when(progress <= 0.01 && !visible, |d| d.invisible())
                     .child(trigger),
@@ -793,9 +785,7 @@ fn render_org_node_card(
         .items_center()
         .gap_2()
         .rounded(RADIUS_MD)
-        .bg(if elevated { rush.item } else { rush.canvas })
-        .border_1()
-        .border_color(if elevated { rush.hair2 } else { rush.hair })
+        .bg(if elevated { rush.fill } else { rush.inset() })
         .px_2p5()
         .py_1p5()
         .when_some(avatar, |row, av| row.child(av))

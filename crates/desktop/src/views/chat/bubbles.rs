@@ -1037,10 +1037,10 @@ fn render_data_table_bubble(
             }
         };
         let (headers, rows) = &*table;
+        // A heading reads in the table's own small type, whatever its bot marked it up with.
         let header = headers
             .iter()
-            .enumerate()
-            .map(|(ix, value)| cell(format!("{prefix}-th-{ix}"), value))
+            .map(|value| div().child(inline_text(value)).into_any_element())
             .collect();
         let count = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
         let body = rows
@@ -1126,9 +1126,7 @@ fn code_card(
     div()
         .w_full()
         .rounded(RADIUS_LG)
-        .bg(rush.sunken)
-        .border_1()
-        .border_color(rush.border)
+        .bg(rush.inset())
         .overflow_hidden()
         .child(
             TextView::markdown(element_id, fenced)

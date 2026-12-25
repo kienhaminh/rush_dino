@@ -341,16 +341,34 @@ impl Gallery {
                 let rows: Vec<Vec<String>> = [
                     ["Architect", "claude-opus-5-5", "3", "$4.21"],
                     ["Builder", "gpt-5.5-codex", "17", "$12.80"],
+                    ["Reviewer", "claude-sonnet-5-6", "41", "$20.05"],
                 ]
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
-                let columns = t::table_columns(&headers, &rows);
+                let sized: Vec<String> = headers
+                    .iter()
+                    .map(|name| format!("{name}{}", t::SORT_MARK_ROOM))
+                    .collect();
+                let columns = t::table_columns(&sized, &rows);
                 let text = t::table_text(&headers, &rows);
                 let cell = |text: &String| gpui::div().child(text.clone()).into_any_element();
                 t::data_table(
                     "table",
                     &columns,
-                    headers.iter().map(cell).collect(),
+                    headers
+                        .iter()
+                        .enumerate()
+                        .map(|(ix, name)| {
+                            t::sort_heading(
+                                ("table-sort", ix),
+                                name.clone(),
+                                (ix == 3).then_some(true),
+                                columns[ix],
+                                r,
+                            )
+                            .into_any_element()
+                        })
+                        .collect(),
                     rows.iter()
                         .map(|row| row.iter().map(cell).collect())
                         .collect(),
@@ -358,6 +376,55 @@ impl Gallery {
                 )
                 .copyable(move || text.clone())
             }))
+            .child(
+                row("Notes", r).child(
+                    v_flex()
+                        .w(px(420.))
+                        .gap_2()
+                        .child(t::callout(
+                            IconName::Info,
+                            TagTone::Accent,
+                            Some("A new version is ready".into()),
+                            div().child("It opens the next time you start the app."),
+                            r,
+                        ))
+                        .child(t::callout(
+                            IconName::TriangleAlert,
+                            TagTone::Attention,
+                            None,
+                            div().child("The disk is nearly full. 1.2 GB is left for backups, and one takes about 600 MB."),
+                            r,
+                        )),
+                ),
+            )
+            .child(
+                row("Shares and marks", r).child(
+                    v_flex()
+                        .w(px(320.))
+                        .gap_4()
+                        .child(t::named_value(
+                            "Storage",
+                            "62%",
+                            t::share_bar(0.62, r.accent, r),
+                            r,
+                        ))
+                        .child(t::named_value(
+                            "Only just started",
+                            "1%",
+                            t::share_bar(0.01, r.accent, r),
+                            r,
+                        ))
+                        .child(h_flex().gap_2().children(r.series_marks().into_iter().map(
+                            |color| {
+                                div()
+                                    .w(px(28.))
+                                    .h(px(28.))
+                                    .rounded_t(t::BAR_CORNER)
+                                    .bg(color)
+                            },
+                        ))),
+                ),
+            )
             .child(row("Table too wide to fit", r).child({
                 let headers: Vec<String> = ["Host", "Good for", "What to prepare", "Main risk"]
                     .map(String::from)
@@ -453,7 +520,8 @@ impl Gallery {
                 row("Tags", r)
                     .child(t::tag("Shared", TagTone::Neutral, r))
                     .child(t::tag("Needs review", TagTone::Attention, r))
-                    .child(t::tag("Connected", TagTone::Success, r)),
+                    .child(t::tag("Connected", TagTone::Success, r))
+                    .child(t::tag("Failed", TagTone::Danger, r)),
             )
             .child(
                 row("Status", r).children(
