@@ -1163,10 +1163,15 @@ impl Render for ChatView {
                 ))
                 .children(inspector)
                 .child(crate::shell::details_toggle(
+                    &self.app_state,
                     "chat-details-toggle",
                     self.inspector_open,
-                    &rush,
-                    cx.listener(|this, _, _, cx| this.toggle_inspector(cx)),
+                    {
+                        let chat = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = chat.update(cx, |this, cx| this.toggle_inspector(cx));
+                        }
+                    },
                 )),
         )
     }

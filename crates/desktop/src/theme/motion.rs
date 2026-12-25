@@ -759,6 +759,12 @@ impl ThemeButton {
         self
     }
 
+    /// The keyboard finds the button under this handle, not one of its own.
+    pub(super) fn track_focus(mut self, keys: &gpui::FocusHandle) -> Self {
+        self.button = self.button.track_focus(keys);
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

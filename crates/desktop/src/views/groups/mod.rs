@@ -409,13 +409,18 @@ impl Render for GroupsView {
                 .child(div().flex_1().min_h_0().w_full().child(feed));
             let toggle = (!self.board && group.is_some()).then(|| {
                 crate::shell::details_toggle(
+                    &self.app_state,
                     "group-details-toggle",
                     show_details,
-                    &rush,
-                    cx.listener(|this, _, _, cx| {
-                        this.inspector = !this.inspector;
-                        cx.notify();
-                    }),
+                    {
+                        let groups = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = groups.update(cx, |this, cx| {
+                                this.inspector = !this.inspector;
+                                cx.notify();
+                            });
+                        }
+                    },
                 )
             });
             // Beside the chat the details slide in; in a narrow window they take the whole page.

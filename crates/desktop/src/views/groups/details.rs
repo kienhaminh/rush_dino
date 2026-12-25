@@ -59,7 +59,7 @@ impl GroupsView {
                     .min_w_0()
                     .items_center()
                     .pl_1p5()
-                    .pr_2()
+                    .pr(px(14.0))
                     .cursor_pointer()
                     .smooth()
                     .hover_bg(rush.raised)
@@ -80,12 +80,6 @@ impl GroupsView {
                             .truncate()
                             .text_color(rush.text)
                             .child(group.title.clone()),
-                    )
-                    .child(
-                        Icon::new(KitIcon::ChevronRight)
-                            .size(ICON_MD)
-                            .ml_1()
-                            .text_color(rush.text_muted),
                     ),
             )
             .into_any_element()

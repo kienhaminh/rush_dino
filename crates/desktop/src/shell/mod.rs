@@ -356,7 +356,7 @@ mod native_window {
 }
 
 /// An icon button of a header row: bare in the app sidebar's, on a `theme::toolbar_group` in a
-/// page's.
+/// page's. One that stands alone there is a `theme::glass_button`.
 pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
@@ -375,10 +375,10 @@ pub fn header_icon_button(
 /// ends the page's header row and keeps that place while the panel slides in under it or away, so
 /// the press that hides the details can be taken back on the spot. Lay it over both, last.
 pub fn details_toggle(
-    id: impl Into<gpui::ElementId>,
+    app_state: &gpui::Entity<crate::state::AppState>,
+    id: &'static str,
     shown: bool,
-    rush: &crate::theme::RushTheme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
     use gpui::{ParentElement as _, Styled as _};
     let label = if shown {
@@ -386,14 +386,36 @@ pub fn details_toggle(
     } else {
         "Show details"
     };
-    let toggle = header_icon_button(id, gpui_kit_assets::IconName::PanelRight, label)
-        .toggled(shown)
-        .on_click(on_click);
     gpui::div()
         .absolute()
         .top(DETAILS_TOGGLE_INSET)
         .right(DETAILS_TOGGLE_INSET)
-        .child(crate::theme::toolbar_group([toggle], rush))
+        .child(
+            header_glass_button(
+                app_state,
+                id,
+                gpui_kit_assets::IconName::PanelRight,
+                label,
+                act,
+            )
+            .toggled(shown),
+        )
+}
+
+/// The system's button is pressed above everything the page draws, also above the scrim of
+/// "Needs You", which any press beside the sheet closes.
+fn header_glass_button(
+    app_state: &gpui::Entity<crate::state::AppState>,
+    id: &'static str,
+    icon: gpui_kit_assets::IconName,
+    label: &'static str,
+    act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> crate::theme::GlassButton {
+    let app_state = app_state.clone();
+    crate::theme::glass_button(id, icon, label, move |window, cx| {
+        app_state.update(cx, |state, cx| state.close_needs_you(cx));
+        act(window, cx);
+    })
 }
 
 /// The same room above [`details_toggle`] and beside it, so it follows the window's corner.
