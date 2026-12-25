@@ -312,7 +312,7 @@ pub struct HealthResponse {
 }
 
 /// The machine a server runs on (`host` of `GET /api/system/summary`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerHost {
     pub name: String,

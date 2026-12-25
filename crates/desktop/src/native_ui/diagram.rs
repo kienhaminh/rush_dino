@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Pixels, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, outline, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -15,8 +15,8 @@ use serde_json::Value;
 use super::spec::{UiTone, parse_tone_name, tone_palette};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, Sideways,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, corner_icon,
+    ICON_SM, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, Sideways, SmoothHoverExt as _,
+    TYPE_MICRO, TYPE_SECONDARY, corner_icon, floating_surface, on_surface,
 };
 
 pub type DiagramActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -302,6 +302,14 @@ fn estimate_text_width(text: &str, font_size: f32) -> f32 {
 }
 
 /// The tag an arrow's label sits in.
+/// Room around a drawing: nearly none at its sides, where it starts on the prose's edge.
+const STAGE_SIDE: f32 = 2.0;
+const STAGE_TOP: f32 = 10.0;
+/// How far right of its participant a call to itself is named.
+const SELF_CALL_REACH: f32 = 40.0;
+/// How far a sequence's block reaches past the participants in it.
+const BLOCK_REACH: f32 = 14.0;
+
 fn edge_label_width(label: &str) -> f32 {
     (estimate_text_width(label, 11.0) + 14.0).max(30.0)
 }
@@ -1966,9 +1974,8 @@ fn layout_flowchart(
         }
     }
 
-    let pad = 20.0_f32;
-    let shift_x = pad - min_x;
-    let shift_y = pad - min_y;
+    let shift_x = STAGE_SIDE - min_x;
+    let shift_y = STAGE_TOP - min_y;
     for n in &mut measured {
         n.x += shift_x;
         n.y += shift_y;
@@ -1991,8 +1998,8 @@ fn layout_flowchart(
     }
 
     Ok(DiagramLayout::Flow {
-        width: (max_x - min_x + pad * 2.0).max(240.0),
-        height: (max_y - min_y + pad * 2.0).max(110.0),
+        width: (max_x - min_x + STAGE_SIDE * 2.0).max(240.0),
+        height: max_y - min_y + STAGE_TOP * 2.0,
         groups: laid_groups,
         nodes: measured,
         edges: routed_edges,
@@ -2040,14 +2047,19 @@ fn layout_sequence(
     }
 
     let mut xs = Vec::with_capacity(p_count);
-    let mut cur_x = 28.0 + box_widths[0] * 0.5;
+    let side = if blocks.is_empty() {
+        STAGE_SIDE
+    } else {
+        STAGE_SIDE + BLOCK_REACH
+    };
+    let mut cur_x = side + box_widths[0] * 0.5;
     xs.push(cur_x);
     for gap in col_gaps {
         cur_x += gap;
         xs.push(cur_x);
     }
 
-    let header_y = 18.0_f32;
+    let header_y = STAGE_TOP;
     let header_h = 34.0_f32;
     let row_h = 42.0_f32;
     let start_y = header_y + header_h + 32.0;
@@ -2107,8 +2119,22 @@ fn layout_sequence(
 
     let lifeline_top = header_y + header_h;
     let lifeline_bottom = start_y + (rows.len().max(1) as f32) * row_h + 14.0;
-    let total_w = (xs[p_count - 1] + box_widths[p_count - 1] * 0.5 + 36.0).max(280.0);
-    let total_h = lifeline_bottom + 20.0;
+    // A call to oneself and a note may stand right of the last participant.
+    let beside = rows.iter().map(|row| match row {
+        LaidOutSeqRow::Msg {
+            from_x,
+            text,
+            self_call: true,
+            ..
+        } => from_x + SELF_CALL_REACH + estimate_text_width(text, 11.5) + 12.0,
+        LaidOutSeqRow::Note { x, w, .. } => x + w,
+        LaidOutSeqRow::Msg { .. } => 0.0,
+    });
+    let total_w = beside.fold(
+        (xs[p_count - 1] + box_widths[p_count - 1] * 0.5 + side).max(280.0),
+        f32::max,
+    );
+    let total_h = lifeline_bottom + STAGE_TOP;
 
     let row_y = |row_idx: usize| -> f32 { start_y + (row_idx as f32) * row_h };
     let laid_blocks = blocks
@@ -2119,9 +2145,9 @@ fn layout_sequence(
             LaidOutSeqBlock {
                 kind: b.kind.clone(),
                 label: b.label.clone(),
-                x: 12.0,
+                x: STAGE_SIDE,
                 y: y1,
-                w: total_w - 24.0,
+                w: total_w - STAGE_SIDE * 2.0,
                 h: (y2 - y1).max(36.0),
                 else_lines: b
                     .else_rows
@@ -2160,8 +2186,8 @@ fn layout_timeline(title: Option<String>, items: &[TimelineItem]) -> Result<Diag
     }
     let card_w = 172.0_f32;
     let gap = 18.0_f32;
-    let pad_x = 20.0_f32;
-    let axis_y = if title.is_some() { 48.0 } else { 22.0 };
+    let pad_x = STAGE_SIDE;
+    let axis_y = if title.is_some() { 44.0 } else { 16.0 };
     let card_y = axis_y + 20.0;
 
     let cards: Vec<LaidOutTimelineCard> = items
@@ -2198,7 +2224,7 @@ fn layout_timeline(title: Option<String>, items: &[TimelineItem]) -> Result<Diag
         + (cards.len() as f32) * card_w
         + (cards.len().saturating_sub(1) as f32) * gap)
         .max(260.0);
-    let height = card_y + max_h + 18.0;
+    let height = card_y + max_h + STAGE_TOP;
     Ok(DiagramLayout::Timeline {
         width,
         height,
@@ -2231,6 +2257,49 @@ fn build_layout(input: &DiagramInput, room: Option<f32>) -> Result<DiagramLayout
         } => layout_sequence(&participants, &events, &blocks),
         ParsedDiagram::Timeline { title, items } => layout_timeline(title, &items),
     }
+}
+
+/// A cubic curve: its start, its two control points and its end.
+type Curve = [(f32, f32); 4];
+
+/// The part of `curve` between two of its shares, each 0 to 1, as a curve of its own.
+fn part_of(curve: Curve, from: f32, to: f32) -> Curve {
+    let mix = |a: (f32, f32), b: (f32, f32), t: f32| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+    // The curve's blossom: its control points at any mix of the two ends.
+    let at = |t: [f32; 3]| {
+        let [p, q, r, s] = curve;
+        let (a, b, c) = (mix(p, q, t[0]), mix(q, r, t[0]), mix(r, s, t[0]));
+        mix(mix(a, b, t[1]), mix(b, c, t[1]), t[2])
+    };
+    [
+        at([from, from, from]),
+        at([from, from, to]),
+        at([from, to, to]),
+        at([to, to, to]),
+    ]
+}
+
+/// The shares of `curve` that show beside its label, start to end: the line stops short of the
+/// words, so they need nothing under them to read, whatever they lie on.
+fn beside_label(curve: Curve, label: Option<Bounds<Pixels>>) -> Vec<(f32, f32)> {
+    const STEPS: u16 = 64;
+    let Some(label) = label else {
+        return vec![(0.0, 1.0)];
+    };
+    let share = |step: u16| f32::from(step) / f32::from(STEPS);
+    let under: Vec<u16> = (0..=STEPS)
+        .filter(|step| {
+            let (x, y) = part_of(curve, share(*step), share(*step))[0];
+            label.contains(&point(px(x), px(y)))
+        })
+        .collect();
+    let (Some(first), Some(last)) = (under.first(), under.last()) else {
+        return vec![(0.0, 1.0)];
+    };
+    [(0.0, share(*first)), (share(*last), 1.0)]
+        .into_iter()
+        .filter(|(from, to)| to > from)
+        .collect()
 }
 
 fn eval_cubic_tangent(
@@ -2372,10 +2441,8 @@ impl RenderOnce for NativeDiagram {
                     .w_full()
                     .p_3()
                     .gap_1p5()
-                    .rounded(RADIUS_LG)
+                    .rounded(RADIUS_MD)
                     .bg(rush.attention_surface)
-                    .border_1()
-                    .border_color(rush.attention.opacity(0.45))
                     .child(
                         h_flex()
                             .items_center()
@@ -2470,6 +2537,7 @@ impl RenderOnce for NativeDiagram {
                         let dimmed = hovered_id
                             .as_ref()
                             .is_some_and(|hid| &e.from != hid && &e.to != hid);
+                        // Its line stops short of it on both sides ([`beside_label`]).
                         Some(
                             div()
                                 .absolute()
@@ -2480,13 +2548,9 @@ impl RenderOnce for NativeDiagram {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(RADIUS_SM)
-                                .bg(rush.surface)
-                                .border_1()
-                                .border_color(rush.border)
-                                .when(dimmed, |d| d.opacity(0.35))
+                                .when(dimmed, |d| d.text_color(rush.text_subtle.opacity(0.4)))
+                                .when(!dimmed, |d| d.text_color(rush.text_muted))
                                 .zoomed_size(TYPE_MICRO, zoom)
-                                .text_color(rush.text)
                                 .child(lbl)
                                 .into_any_element(),
                         )
@@ -2542,7 +2606,11 @@ impl RenderOnce for NativeDiagram {
                                 d.rounded(card_radius)
                                     .bg(palette.fill)
                                     .border_1()
-                                    .border_color(if active { rush.accent } else { palette.border })
+                                    .border_color(if active {
+                                        rush.accent
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
                             })
                             .when(dimmed, |d| d.opacity(0.42))
                             .when(click_action.is_some(), |d| d.cursor_pointer())
@@ -2578,9 +2646,8 @@ impl RenderOnce for NativeDiagram {
                                             .w_full()
                                             .px(px(10.0 * zoom))
                                             .py(px(4.0 * zoom))
-                                            .bg(rush.sunken)
                                             .border_b_1()
-                                            .border_color(palette.border)
+                                            .border_color(rush.hair2)
                                             .text_center()
                                             .truncate()
                                             .zoomed_size(TYPE_MICRO, zoom)
@@ -2642,32 +2709,19 @@ impl RenderOnce for NativeDiagram {
                                 let ox = f32::from(bounds.origin.x);
                                 let oy = f32::from(bounds.origin.y);
 
-                                // Subgraph frames
+                                // Subgraph faces: a step lighter than the nodes on them.
                                 for g in &groups_for_canvas {
-                                    let pal = tone_palette(g.tone, rush);
-                                    let x = ox + g.x * zoom;
-                                    let y = oy + g.y * zoom;
-                                    let w = g.w * zoom;
-                                    let h = g.h * zoom;
-                                    let mut fill = PathBuilder::fill();
-                                    fill.move_to(point(px(x), px(y)));
-                                    fill.line_to(point(px(x + w), px(y)));
-                                    fill.line_to(point(px(x + w), px(y + h)));
-                                    fill.line_to(point(px(x), px(y + h)));
-                                    fill.close();
-                                    if let Ok(built) = fill.build() {
-                                        window.paint_path(built, rush.sunken.opacity(0.65));
-                                    }
-                                    let mut stroke = PathBuilder::stroke(px(1.0))
-                                        .dash_array(&[px(4.0), px(3.0)]);
-                                    stroke.move_to(point(px(x), px(y)));
-                                    stroke.line_to(point(px(x + w), px(y)));
-                                    stroke.line_to(point(px(x + w), px(y + h)));
-                                    stroke.line_to(point(px(x), px(y + h)));
-                                    stroke.close();
-                                    if let Ok(built) = stroke.build() {
-                                        window.paint_path(built, pal.border);
-                                    }
+                                    let face = Bounds::new(
+                                        point(px(ox + g.x * zoom), px(oy + g.y * zoom)),
+                                        size(px(g.w * zoom), px(g.h * zoom)),
+                                    );
+                                    let color = match g.tone {
+                                        UiTone::Neutral => rush.inset(),
+                                        tone => tone_palette(tone, rush).fill.opacity(0.5),
+                                    };
+                                    window.paint_quad(
+                                        fill(face, color).corner_radii(RADIUS_MD * zoom),
+                                    );
                                 }
 
                                 // Diamond, DB, and start/end Circle node geometries
@@ -2715,42 +2769,39 @@ impl RenderOnce for NativeDiagram {
                                         if let Ok(built) = poly.build() {
                                             window.paint_path(built, pal.fill);
                                         }
-                                        let mut st = PathBuilder::stroke(px(1.3));
-                                        st.move_to(point(px(cx), px(y)));
-                                        st.line_to(point(px(x + w), px(cy)));
-                                        st.line_to(point(px(cx), px(y + h)));
-                                        st.line_to(point(px(x), px(cy)));
-                                        st.close();
-                                        if let Ok(built) = st.build() {
-                                            window.paint_path(built, pal.border);
-                                        }
                                     } else if n.shape == NodeShape::Database {
+                                        // A can: its lid and foot are half ellipses, and the
+                                        // lid's near edge is one fine line.
+                                        let lid = 6.0 * zoom;
+                                        let bulge = lid * 4.0 / 3.0;
+                                        let (left, right) = (px(x), px(x + w));
+                                        let (top, foot) = (y + lid, y + h - lid);
                                         let mut body = PathBuilder::fill();
-                                        body.move_to(point(px(x), px(y + 6.0 * zoom)));
-                                        body.line_to(point(px(x + w), px(y + 6.0 * zoom)));
-                                        body.line_to(point(px(x + w), px(y + h - 4.0 * zoom)));
-                                        body.line_to(point(px(x), px(y + h - 4.0 * zoom)));
+                                        body.move_to(point(left, px(top)));
+                                        body.cubic_bezier_to(
+                                            point(right, px(top)),
+                                            point(left, px(top - bulge)),
+                                            point(right, px(top - bulge)),
+                                        );
+                                        body.line_to(point(right, px(foot)));
+                                        body.cubic_bezier_to(
+                                            point(left, px(foot)),
+                                            point(right, px(foot + bulge)),
+                                            point(left, px(foot + bulge)),
+                                        );
                                         body.close();
                                         if let Ok(built) = body.build() {
                                             window.paint_path(built, pal.fill);
                                         }
-                                        let mut st = PathBuilder::stroke(px(1.3));
-                                        st.move_to(point(px(x), px(y + 6.0 * zoom)));
-                                        st.line_to(point(px(x + w), px(y + 6.0 * zoom)));
-                                        st.line_to(point(px(x + w), px(y + h - 4.0 * zoom)));
-                                        st.line_to(point(px(x), px(y + h - 4.0 * zoom)));
-                                        st.close();
-                                        if let Ok(built) = st.build() {
-                                            window.paint_path(built, pal.border);
-                                        }
-                                        let mut cap = PathBuilder::stroke(px(1.0));
-                                        cap.move_to(point(px(x), px(y + 12.0 * zoom)));
-                                        cap.curve_to(
-                                            point(px(x + w), px(y + 12.0 * zoom)),
-                                            point(px(x + w * 0.5), px(y + 18.0 * zoom)),
+                                        let mut edge = PathBuilder::stroke(px(1.0));
+                                        edge.move_to(point(left, px(top)));
+                                        edge.cubic_bezier_to(
+                                            point(right, px(top)),
+                                            point(left, px(top + bulge)),
+                                            point(right, px(top + bulge)),
                                         );
-                                        if let Ok(built) = cap.build() {
-                                            window.paint_path(built, pal.border);
+                                        if let Ok(built) = edge.build() {
+                                            window.paint_path(built, rush.border_strong);
                                         }
                                     }
                                 }
@@ -2782,10 +2833,6 @@ impl RenderOnce for NativeDiagram {
                                                 }
                                             }
                                         };
-                                        let mut pb = PathBuilder::stroke(px(sw));
-                                        if e.style == EdgeStyle::Dashed {
-                                            pb = pb.dash_array(&[px(5.0), px(4.0)]);
-                                        }
                                         let sx = ox + e.sx * zoom;
                                         let sy = oy + e.sy * zoom;
                                         let c1x = ox + e.c1x * zoom;
@@ -2794,14 +2841,30 @@ impl RenderOnce for NativeDiagram {
                                         let c2y = oy + e.c2y * zoom;
                                         let ex = ox + e.ex * zoom;
                                         let ey = oy + e.ey * zoom;
-                                        pb.move_to(point(px(sx), px(sy)));
-                                        pb.cubic_bezier_to(
-                                            point(px(ex), px(ey)),
-                                            point(px(c1x), px(c1y)),
-                                            point(px(c2x), px(c2y)),
-                                        );
-                                        if let Ok(built) = pb.build() {
-                                            window.paint_path(built, color);
+                                        let curve = [(sx, sy), (c1x, c1y), (c2x, c2y), (ex, ey)];
+                                        let label = e.label.as_ref().map(|label| {
+                                            let w = edge_label_width(label) * zoom;
+                                            let h = 20.0 * zoom;
+                                            Bounds::new(
+                                                point(
+                                                    px(ox + e.label_x * zoom - w * 0.5),
+                                                    px(oy + e.label_y * zoom - h * 0.5),
+                                                ),
+                                                size(px(w), px(h)),
+                                            )
+                                        });
+                                        for (from, to) in beside_label(curve, label) {
+                                            let mut pb = PathBuilder::stroke(px(sw));
+                                            if e.style == EdgeStyle::Dashed {
+                                                pb = pb.dash_array(&[px(5.0), px(4.0)]);
+                                            }
+                                            let [start, c1, c2, end] = part_of(curve, from, to)
+                                                .map(|(x, y)| point(px(x), px(y)));
+                                            pb.move_to(start);
+                                            pb.cubic_bezier_to(end, c1, c2);
+                                            if let Ok(built) = pb.build() {
+                                                window.paint_path(built, color);
+                                            }
                                         }
                                         if e.arrow {
                                             let (dx, dy) = eval_cubic_tangent(
@@ -2850,9 +2913,7 @@ impl RenderOnce for NativeDiagram {
                             .justify_center()
                             .px_2()
                             .rounded(RADIUS_MD)
-                            .bg(rush.sunken)
-                            .border_1()
-                            .border_color(rush.border_strong)
+                            .bg(rush.fill)
                             .truncate()
                             .zoomed_size(TYPE_MICRO, zoom)
                             .font_weight(FontWeight::SEMIBOLD)
@@ -2919,8 +2980,6 @@ impl RenderOnce for NativeDiagram {
                                 .px_2()
                                 .rounded(RADIUS_SM)
                                 .bg(rush.accent_surface)
-                                .border_1()
-                                .border_color(rush.accent.opacity(0.45))
                                 .truncate()
                                 .zoomed_size(TYPE_MICRO, zoom)
                                 .text_color(rush.text)
@@ -2940,7 +2999,7 @@ impl RenderOnce for NativeDiagram {
                             }
                             let lw = (estimate_text_width(&text, 11.5) + 12.0).max(40.0) * zoom;
                             let lx = if self_call {
-                                (from_x + 40.0) * zoom
+                                (from_x + SELF_CALL_REACH) * zoom
                             } else {
                                 (from_x + to_x) * 0.5 * zoom - lw * 0.5
                             };
@@ -2950,13 +3009,12 @@ impl RenderOnce for NativeDiagram {
                                 (y - 20.0) * zoom
                             };
                             Some(
-                                div()
+                                on_surface(div(), None, &rush, Into::into)
                                     .absolute()
                                     .left(px(lx))
                                     .top(px(ly))
                                     .px_1()
-                                    .rounded(RADIUS_SM)
-                                    .bg(rush.canvas)
+                                    .whitespace_nowrap()
                                     .zoomed_size(TYPE_MICRO, zoom)
                                     .text_color(rush.text)
                                     .child(text)
@@ -2983,15 +3041,12 @@ impl RenderOnce for NativeDiagram {
                                     let y = oy + b.y * zoom;
                                     let w = b.w * zoom;
                                     let h = b.h * zoom;
-                                    let mut st = PathBuilder::stroke(px(1.0));
-                                    st.move_to(point(px(x), px(y)));
-                                    st.line_to(point(px(x + w), px(y)));
-                                    st.line_to(point(px(x + w), px(y + h)));
-                                    st.line_to(point(px(x), px(y + h)));
-                                    st.close();
-                                    if let Ok(built) = st.build() {
-                                        window.paint_path(built, rush.border);
-                                    }
+                                    let frame =
+                                        Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+                                    window.paint_quad(
+                                        outline(frame, rush.hair2, gpui::BorderStyle::Solid)
+                                            .corner_radii(RADIUS_MD * zoom),
+                                    );
                                     for (ey, _) in &b.else_lines {
                                         let mut div_line = PathBuilder::stroke(px(1.0))
                                             .dash_array(&[px(4.0), px(3.0)]);
@@ -3100,9 +3155,8 @@ impl RenderOnce for NativeDiagram {
                             .h(px(c.h * zoom))
                             .p(px(10.0 * zoom))
                             .rounded(RADIUS_MD)
-                            .bg(pal.fill)
-                            .border_1()
-                            .border_color(pal.border)
+                            // The step's own colour says the tone; the card stays quiet.
+                            .bg(rush.inset())
                             .when(click_act.is_some(), |d| d.cursor_pointer())
                             .when_some(click_act.zip(on_act), |d, (act, cb)| {
                                 d.on_click(move |_, window, cx| cb(act.clone(), window, cx))
@@ -3145,7 +3199,7 @@ impl RenderOnce for NativeDiagram {
                         d.child(
                             div()
                                 .absolute()
-                                .left(px(20.0 * zoom))
+                                .left_0()
                                 .top(px(10.0 * zoom))
                                 .zoomed_size(TYPE_SECONDARY, zoom)
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -3211,8 +3265,6 @@ impl RenderOnce for NativeDiagram {
 
         let toolbar = h_flex()
             .w_full()
-            .px_3()
-            .pt_2()
             .items_center()
             .gap_2()
             // The bot's own title. Without one there is no label: the message says what it is.
@@ -3222,7 +3274,7 @@ impl RenderOnce for NativeDiagram {
                     .min_w_0()
                     .truncate()
                     .type_size(TYPE_SECONDARY)
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(FontWeight::SEMIBOLD)
                     .children(self.title),
             )
             .child(
@@ -3271,43 +3323,28 @@ impl RenderOnce for NativeDiagram {
                     .children(self.controls),
             );
 
-        let content = v_flex()
-            .w_full()
-            .rounded(RADIUS_LG)
-            .bg(rush.canvas)
-            .border_1()
-            .border_color(rush.border)
-            .overflow_hidden()
-            .child(toolbar)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(
-                        sideways
-                            .show(stage_body, wide, Some(rush.canvas), &rush)
-                            .w_full(),
+        // Open on the page like a table or a chart: its boxes are all the frame it has.
+        let content = v_flex().w_full().gap_1().child(toolbar).child(
+            div()
+                .relative()
+                .w_full()
+                .child(sideways.show(stage_body, wide, None, &rush).w_full())
+                .when_some(hovered_detail, |d, detail| {
+                    d.child(
+                        floating_surface(div(), &rush)
+                            .absolute()
+                            .bottom_2()
+                            .left_0()
+                            .max_w(px(360.0))
+                            .px_2p5()
+                            .py_1()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .truncate()
+                            .child(detail),
                     )
-                    .when_some(hovered_detail, |d, detail| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .bottom_2()
-                                .left_3()
-                                .max_w(px(360.0))
-                                .px_2p5()
-                                .py_1()
-                                .rounded(RADIUS_SM)
-                                .bg(rush.surface)
-                                .border_1()
-                                .border_color(rush.border)
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_muted)
-                                .truncate()
-                                .child(detail),
-                        )
-                    }),
-            );
+                }),
+        );
 
         content.into_any_element()
     }
@@ -3417,6 +3454,42 @@ mod tests {
         assert_eq!(nodes.len(), 2);
         assert_eq!(edges.len(), 1);
         assert_eq!(nodes[1].action.as_deref(), Some("Inspect Worker"));
+    }
+
+    // Failure cases: a line runs through its own label, stops far from it, or goes missing
+    // because it has none.
+    #[test]
+    fn a_line_stops_short_of_its_label() {
+        let line: Curve = [(0.0, 50.0), (60.0, 50.0), (120.0, 50.0), (180.0, 50.0)];
+        assert_eq!(beside_label(line, None), [(0.0, 1.0)]);
+        let label = Bounds::new(point(px(70.0), px(40.0)), size(px(40.0), px(20.0)));
+        let parts = beside_label(line, Some(label));
+        let [before, after] = parts[..] else {
+            panic!("{parts:?}");
+        };
+        let before = part_of(line, before.0, before.1);
+        let after = part_of(line, after.0, after.1);
+        assert_eq!((before[0], after[3]), (line[0], line[3]));
+        assert!((before[3].0 - 70.0).abs() < 4.0, "{before:?}");
+        assert!((after[0].0 - 110.0).abs() < 4.0, "{after:?}");
+        let elsewhere = Bounds::new(point(px(70.0), px(0.0)), size(px(40.0), px(20.0)));
+        assert_eq!(beside_label(line, Some(elsewhere)), [(0.0, 1.0)]);
+    }
+
+    // Failure cases: what the last participant tells itself is cut off at the drawing's edge.
+    #[test]
+    fn a_call_to_oneself_has_room_for_its_name() {
+        let text = "Đọc lại toàn bộ lịch sử trò chuyện";
+        let steps =
+            DiagramInput::Mermaid(format!("sequenceDiagram\n  A->>B: Gửi\n  B->>B: {text}\n"));
+        let layout = build_layout(&steps, None).unwrap();
+        let DiagramLayout::Sequence { rows, width, .. } = layout else {
+            panic!("a sequence");
+        };
+        let LaidOutSeqRow::Msg { from_x, .. } = &rows[1] else {
+            panic!("a message");
+        };
+        assert!(width >= from_x + SELF_CALL_REACH + estimate_text_width(text, 11.5));
     }
 
     #[test]

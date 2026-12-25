@@ -42,46 +42,24 @@ fn drawn(parsed: rushdino_widgets::Parsed) -> UiSpec {
     parsed.spec
 }
 
+/// What a tone draws with: a fill that stands out from the page by itself, without an edge, and
+/// the ink of the few words that carry the tone on it.
 #[derive(Debug, Clone, Copy)]
 pub struct TonePalette {
     pub fill: Hsla,
-    pub border: Hsla,
     pub fg: Hsla,
 }
 
 pub fn tone_palette(tone: UiTone, rush: RushTheme) -> TonePalette {
-    match tone {
-        UiTone::Neutral => TonePalette {
-            fill: rush.canvas,
-            border: rush.border,
-            fg: rush.text,
-        },
-        UiTone::Accent => TonePalette {
-            fill: rush.accent_surface,
-            border: rush.accent.opacity(0.45),
-            fg: rush.accent_text,
-        },
-        UiTone::Success => TonePalette {
-            fill: rush.success_surface,
-            border: rush.success.opacity(0.45),
-            fg: rush.success_fill,
-        },
-        UiTone::Attention => TonePalette {
-            fill: rush.attention_surface,
-            border: rush.attention.opacity(0.45),
-            fg: rush.attention_fill,
-        },
-        UiTone::Danger => TonePalette {
-            fill: rush.danger_surface,
-            border: rush.danger.opacity(0.45),
-            fg: rush.danger,
-        },
-        UiTone::Muted => TonePalette {
-            fill: rush.sunken,
-            border: rush.border,
-            fg: rush.text_muted,
-        },
-    }
+    let (fill, fg) = match tone {
+        UiTone::Neutral => (rush.fill, rush.text),
+        UiTone::Accent => (rush.accent_surface, rush.accent_text),
+        UiTone::Success => (rush.success_surface, rush.success),
+        UiTone::Attention => (rush.attention_surface, rush.attention),
+        UiTone::Danger => (rush.danger_surface, rush.danger),
+        UiTone::Muted => (rush.item, rush.text_muted),
+    };
+    TonePalette { fill, fg }
 }
 
 pub fn parse_tone_name(name: Option<&str>) -> UiTone {

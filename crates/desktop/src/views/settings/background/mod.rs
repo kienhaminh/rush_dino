@@ -18,27 +18,49 @@ use super::{SettingsView, count_noun};
 
 impl SettingsView {
     pub(crate) fn refresh_background(&mut self, cx: &mut Context<Self>) {
+        self.refresh_background_with_config(true, cx);
+    }
+
+    pub(crate) fn refresh_background_with_config(
+        &mut self,
+        fetch_config: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
         if self.background.loading {
             return;
         }
+        let conn_gen = self.last_connection_generation;
         self.background.loading = true;
         self.spawn_api(
             cx,
             async move {
-                tokio::join!(
-                    api.get_json("/api/background/status"),
-                    api.get_json("/api/config"),
-                    api.get_json("/api/heartbeat/settings")
-                )
+                if fetch_config {
+                    let (status, config, settings) = tokio::join!(
+                        api.get_json("/api/background/status"),
+                        api.get_json("/api/config"),
+                        api.get_json("/api/heartbeat/settings")
+                    );
+                    (status, Some(config), settings)
+                } else {
+                    let (status, settings) = tokio::join!(
+                        api.get_json("/api/background/status"),
+                        api.get_json("/api/heartbeat/settings")
+                    );
+                    (status, None, settings)
+                }
             },
-            |view, (status, config, settings), cx| {
+            move |view, (status, config, settings), cx| {
+                if view.last_connection_generation != conn_gen {
+                    return;
+                }
                 view.background.loading = false;
                 let next_status = status
-                    .map_err(|err| err.message)
-                    .and_then(|value| parse_status(&value));
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_status);
                 if let Ok(ref s) = next_status {
                     let count = s.active_runs.len();
                     let subagents: Vec<_> = s
@@ -62,17 +84,41 @@ impl SettingsView {
                         }
                     });
                 }
-                let next_policy = config
-                    .map_err(|err| err.message)
-                    .and_then(|value| parse_runtime_policy(&value));
+                let cached_config = if let Some(config_res) = config {
+                    let next_policy = config_res
+                        .as_ref()
+                        .map_err(|err| err.message.clone())
+                        .and_then(parse_runtime_policy);
+                    view.background.policy =
+                        keep_loaded(view.background.policy.take(), next_policy);
+                    config_res.ok()
+                } else {
+                    None
+                };
                 let next_settings = settings
-                    .map_err(|err| err.message)
-                    .and_then(|value| parse_settings(&value));
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_settings);
 
                 view.background.status = keep_loaded(view.background.status.take(), next_status);
-                view.background.policy = keep_loaded(view.background.policy.take(), next_policy);
                 view.background.settings =
                     keep_loaded(view.background.settings.take(), next_settings);
+
+                let cached_status = status.ok();
+                let cached_settings = settings.ok();
+                if cached_status.is_some() || cached_config.is_some() || cached_settings.is_some() {
+                    view.persist_settings_cache(cx, |entry| {
+                        if let Some(val) = cached_status {
+                            entry.background_status = Some(val);
+                        }
+                        if let Some(val) = cached_config {
+                            entry.config = Some(val);
+                        }
+                        if let Some(val) = cached_settings {
+                            entry.heartbeat_settings = Some(val);
+                        }
+                    });
+                }
             },
         );
     }
@@ -98,6 +144,9 @@ impl SettingsView {
                     Ok(value) => {
                         let parsed = parse_runtime_policy(&value);
                         view.background.policy = keep_loaded(view.background.policy.take(), parsed);
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.config = Some(value);
+                        });
                         view.background.feedback =
                             Some(("Background policy saved.".to_owned(), false));
                     }

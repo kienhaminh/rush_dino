@@ -94,26 +94,71 @@ pub(super) struct UsagePanel {
     dream: dreaming::DreamState,
     show_dream: bool,
     last_connection_generation: u64,
+    last_server_identity: Option<crate::state::ServerIdentity>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl UsagePanel {
+    fn hydrate_overview_from_cache(
+        &mut self,
+        identity: Option<&crate::state::ServerIdentity>,
+    ) -> bool {
+        let Some(entry) = identity.and_then(crate::client::settings_cache::load_entry) else {
+            return false;
+        };
+        let Some(raw) = entry.usage_overviews.get(self.range.as_str()) else {
+            return false;
+        };
+        let Ok(overview) = serde_json::from_value::<Overview>(raw.clone()) else {
+            return false;
+        };
+        self.load.data = Some(overview);
+        self.load.error = None;
+        true
+    }
+
     pub(super) fn new(app_state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let initial_gen = app_state.read(cx).connection_generation;
+        let (initial_gen, initial_identity) = {
+            let s = app_state.read(cx);
+            (s.connection_generation, s.server_identity())
+        };
         // Loads when the section is shown and the server is ready; no polling.
         let sub = cx.observe(&app_state, |this, state, cx| {
             #[cfg(feature = "visual-snapshot")]
             if snapshot::current().is_some() {
                 return;
             }
-            let next_gen = state.read(cx).connection_generation;
-            if next_gen != this.last_connection_generation {
-                this.last_connection_generation = next_gen;
-                this.load = LoadState::default();
-                this.needs_load = true;
-                this.tabs = tabs::TabsState::default();
-                this.log.reset();
-                this.dream.reset();
+            let (next_gen, next_identity) = {
+                let s = state.read(cx);
+                (s.connection_generation, s.server_identity())
+            };
+            match super::classify_connection_change(
+                this.last_connection_generation,
+                next_gen,
+                this.last_server_identity.as_ref(),
+                next_identity.as_ref(),
+            ) {
+                super::ConnectionChange::SwitchedServer => {
+                    this.last_server_identity = next_identity.clone();
+                    this.last_connection_generation = next_gen;
+                    this.load = LoadState::default();
+                    this.needs_load = true;
+                    this.tabs = tabs::TabsState::default();
+                    this.log.reset();
+                    this.dream.reset();
+                    this.hydrate_overview_from_cache(next_identity.as_ref());
+                }
+                super::ConnectionChange::ReconnectedSameServer => {
+                    this.last_connection_generation = next_gen;
+                    this.needs_load = true;
+                    this.tabs.mark_stale();
+                    this.dream.mark_stale();
+                    if this.load.loading {
+                        this.load.generation += 1;
+                        this.load.loading = false;
+                    }
+                }
+                super::ConnectionChange::None => {}
             }
             let visible = this.visible(cx);
             let should_reload = should_reload_on_usage_observe(
@@ -142,6 +187,7 @@ impl UsagePanel {
             dream: dreaming::DreamState::default(),
             show_dream: false,
             last_connection_generation: initial_gen,
+            last_server_identity: initial_identity.clone(),
             _subscriptions: vec![sub],
         };
         #[cfg(feature = "visual-snapshot")]
@@ -152,6 +198,7 @@ impl UsagePanel {
                 return panel;
             }
         }
+        panel.hydrate_overview_from_cache(initial_identity.as_ref());
         if panel.visible(cx) {
             panel.was_visible = true;
             panel.reload(cx);
@@ -212,6 +259,8 @@ impl UsagePanel {
             return;
         };
         let rt = state.runtime().clone();
+        let req_identity = state.server_identity();
+        let range_key = self.range.as_str().to_owned();
         self.needs_load = false;
         self.tabs.mark_stale();
         self.dream.mark_stale();
@@ -226,7 +275,13 @@ impl UsagePanel {
         let path = metrics_path(self.range, offset);
         let (tx, rx) = tokio::sync::oneshot::channel();
         rt.spawn(async move {
-            let _ = tx.send(api.get::<Overview>(&path).await.map_err(|e| e.message));
+            let res = match api.get_json(&path).await {
+                Ok(raw) => serde_json::from_value::<Overview>(raw.clone())
+                    .map(|overview| (overview, raw))
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.message),
+            };
+            let _ = tx.send(res);
         });
         cx.spawn(async move |this, cx| {
             // A dropped request still ends the loading state, with an error.
@@ -234,11 +289,27 @@ impl UsagePanel {
                 .await
                 .unwrap_or_else(|_| Err("The request stopped before it answered.".to_owned()));
             let _ = this.update(cx, |panel, cx| {
+                let (parsed, raw_to_cache) = match result {
+                    Ok((overview, raw)) => (Ok(overview), Some(raw)),
+                    Err(err) => (Err(err), None),
+                };
                 // Only an applied, successful answer reloads the shown tab: the tabs read its
                 // `since`, so a stale or failed one would send the old range.
-                let applied = panel.load.generation == sent && result.is_ok();
-                panel.load.finish(sent, result);
+                let applied = panel.load.generation == sent && parsed.is_ok();
+                panel.load.finish(sent, parsed);
                 if applied {
+                    if let (Some(raw), Some(identity)) = (raw_to_cache, req_identity)
+                        && panel.last_server_identity.as_ref() == Some(&identity)
+                    {
+                        let rt = panel.app_state.read(cx).runtime().clone();
+                        crate::client::settings_cache::update_entry(
+                            &identity,
+                            rt.handle(),
+                            |entry| {
+                                entry.usage_overviews.insert(range_key, raw);
+                            },
+                        );
+                    }
                     panel.ensure_tab(true, cx);
                 }
                 cx.notify();
@@ -253,6 +324,8 @@ impl UsagePanel {
             return;
         }
         self.range = range;
+        let identity = self.app_state.read(cx).server_identity();
+        self.hydrate_overview_from_cache(identity.as_ref());
         self.reload(cx);
     }
 }

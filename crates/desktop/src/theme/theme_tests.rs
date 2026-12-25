@@ -929,13 +929,16 @@ fn meta_row_drops_blank_entries_and_uses_muted_text() {
 }
 
 #[test]
-fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
+fn a_choice_card_is_one_quiet_group_whose_rows_fill_only_when_ticked() {
     use super::{CHOICE_CARD_MAX_WIDTH, ChoicePick, LIST_ROW_HEIGHT, choice_card, choice_row};
     for rush in [RushTheme::light(), RushTheme::dark()] {
         let mut card = choice_card("probe-card", &rush);
         let style = card.style();
-        assert!(style.background.is_none(), "the card sits on the page");
-        assert_eq!(style.border_color, Some(rush.border));
+        assert_eq!(
+            style.background.as_ref().and_then(|bg| bg.color()),
+            Some(rush.inset().into())
+        );
+        assert!(style.border_color.is_none(), "its fill is all its frame");
         assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
         assert_eq!(
             style.max_size.width,

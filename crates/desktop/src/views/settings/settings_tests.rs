@@ -694,6 +694,46 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
 }
 
 #[test]
+fn connection_change_preserves_cache_on_same_server_reconnect() {
+    use super::{ConnectionChange, classify_connection_change};
+    use crate::state::ServerIdentity;
+
+    let server_a: ServerIdentity = serde_json::from_value(json!({
+        "profile_id": "a",
+        "kind": "remote",
+        "endpoint": "https://a.example",
+    }))
+    .unwrap();
+    let server_b: ServerIdentity = serde_json::from_value(json!({
+        "profile_id": "b",
+        "kind": "remote",
+        "endpoint": "https://b.example",
+    }))
+    .unwrap();
+
+    assert_eq!(
+        classify_connection_change(1, 1, Some(&server_a), Some(&server_a)),
+        ConnectionChange::None
+    );
+    assert_eq!(
+        classify_connection_change(1, 2, Some(&server_a), Some(&server_a)),
+        ConnectionChange::ReconnectedSameServer
+    );
+    assert_eq!(
+        classify_connection_change(1, 2, Some(&server_a), Some(&server_b)),
+        ConnectionChange::SwitchedServer
+    );
+    assert_eq!(
+        classify_connection_change(1, 1, None, Some(&server_a)),
+        ConnectionChange::SwitchedServer
+    );
+    assert_eq!(
+        classify_connection_change(1, 2, Some(&server_a), None),
+        ConnectionChange::SwitchedServer
+    );
+}
+
+#[test]
 fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
     assert_eq!(network_label(true), "HTTPS, pinned certificate");
     assert_eq!(network_label(false), "HTTPS");
