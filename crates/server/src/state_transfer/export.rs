@@ -389,7 +389,6 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("routines", "routines"),
     ("contextSources", "context_sources"),
     ("knowledgeRevisions", "policy_revisions"),
-    ("handoffRevisions", "context_handoff_revisions"),
 ];
 
 pub(super) async fn open_copy(path: &Path) -> Result<SqliteConnection> {

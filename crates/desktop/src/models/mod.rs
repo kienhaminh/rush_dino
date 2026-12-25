@@ -4,7 +4,6 @@ pub mod brain;
 pub mod canvas;
 pub mod chat;
 pub mod cursors;
-pub mod evals;
 pub mod export;
 pub mod markdown;
 pub mod media;

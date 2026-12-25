@@ -132,7 +132,7 @@ impl BotPresence {
     }
 
     /// Status line used above the input box while working: prefers the bot's explicit step
-    /// (`update_status` / `update_plan`), and falls back to the active tool, live streaming
+    /// (`update_plan`), and falls back to the active tool, live streaming
     /// reply, or peer activity when no step is set.
     pub fn status_line_with_work(
         self,
@@ -148,7 +148,7 @@ impl BotPresence {
         }
         if self == Self::Working {
             if let Some(tool) = work.tool.map(str::trim).filter(|t| !t.is_empty())
-                && !matches!(tool, "update_status" | "update_plan" | "tool_search")
+                && !matches!(tool, "update_plan" | "tool_search")
             {
                 return tool_status_label(tool);
             }
@@ -195,9 +195,7 @@ fn tool_status_label(tool: &str) -> String {
         "video" => "Working on a video".to_owned(),
         "bash" => "Running a command".to_owned(),
         "render_ui" | "preview_html" | "generate_image" => "Building visual".to_owned(),
-        "message_bot" | "group_chat" | "context_handoff_write" => {
-            "Coordinating with team".to_owned()
-        }
+        "message_bot" | "group_chat" => "Coordinating with team".to_owned(),
         "memory" => "Checking memory".to_owned(),
         "team_tasks" => "Updating tasks".to_owned(),
         other => format!("Using {}", humanize_tool(other)),
@@ -358,8 +356,6 @@ impl<'a> Work<'a> {
                 "send_user",
                 "channel_send",
                 "group_chat",
-                "context_handoff_write",
-                "channel_react",
             ]) {
                 State::Collaborating
             } else {
@@ -734,13 +730,7 @@ mod tests {
                 State::Searching
             );
         }
-        for name in [
-            "read",
-            "web_fetch",
-            "skill_load",
-            "fs.Read_file",
-            "context_handoff_read",
-        ] {
+        for name in ["read", "web_fetch", "skill_load", "fs.Read_file"] {
             assert_eq!(
                 BotPresence::Working.portrait_state(Work::new(Some(name), false), None),
                 State::Reading
@@ -934,7 +924,7 @@ mod tests {
         assert_eq!(
             BotPresence::Working.status_line_with_work(
                 None,
-                Work::new(Some("update_status"), false),
+                Work::new(Some("update_plan"), false),
                 Some(&peer),
             ),
             "Searching"

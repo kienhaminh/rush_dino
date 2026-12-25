@@ -12,7 +12,7 @@ use super::{
     ChannelPlatformRegistry,
 };
 
-/// Models normally choose the next speaker with channel_delivery. Also recognize a
+/// Models normally choose the next speaker with channel_send (`next_bot_id`). Also recognize a
 /// question that explicitly addresses one bot by its name or Telegram handle.
 pub(super) async fn addressed_question(
     pool: &SqlitePool,

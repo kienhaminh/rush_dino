@@ -57,17 +57,6 @@ pub enum SettingsDialog {
     Remove(String),
     /// Confirm undoing the bot run of this checkpoint.
     UndoRun(String),
-    /// Confirm applying a tuned eval candidate to the live bot.
-    EvalApply {
-        run_id: String,
-        iteration: i64,
-        label: String,
-    },
-    /// Confirm rolling back an applied eval tuning version.
-    EvalRollback {
-        version_id: String,
-        label: String,
-    },
     /// Confirm installing the coding CLI of this id.
     CliInstall(String),
     /// How to sign in to the coding CLI of this id.
@@ -185,22 +174,6 @@ impl SettingsView {
                     .map(SettingsDialog::UndoRun)
             })
             .or_else(|| {
-                self.evals
-                    .confirm_apply
-                    .clone()
-                    .map(|(run_id, iteration, label)| SettingsDialog::EvalApply {
-                        run_id,
-                        iteration,
-                        label,
-                    })
-            })
-            .or_else(|| {
-                self.evals
-                    .confirm_rollback
-                    .clone()
-                    .map(|(version_id, label)| SettingsDialog::EvalRollback { version_id, label })
-            })
-            .or_else(|| {
                 self.cli_dialog.clone().map(|dialog| match dialog {
                     super::cli_install::CliDialog::Install(id) => SettingsDialog::CliInstall(id),
                     super::cli_install::CliDialog::SignIn(id) => SettingsDialog::CliSignIn(id),
@@ -283,8 +256,6 @@ impl SettingsView {
         self.connectors.client_form = None;
         self.connectors.confirm_remove = None;
         self.sandbox.confirm_undo = None;
-        self.evals.confirm_apply = None;
-        self.evals.confirm_rollback = None;
         self.cli_dialog = None;
         self.cli_command_copied = false;
         self.stop_cli_sign_in(cx);
@@ -314,9 +285,6 @@ impl SettingsView {
             Some(SettingsDialog::AddSubscription) => self.subscription_sign_in_busy,
             Some(SettingsDialog::Key(_)) => self.saving_credentials,
             Some(SettingsDialog::UndoRun(_)) => self.sandbox.busy,
-            Some(SettingsDialog::EvalApply { .. } | SettingsDialog::EvalRollback { .. }) => {
-                self.evals.busy
-            }
             Some(SettingsDialog::MoveData) => self.move_data.as_ref().is_some_and(|d| d.running()),
             Some(SettingsDialog::ExportChats) => {
                 self.export_chats.as_ref().is_some_and(|e| e.saving())
@@ -363,13 +331,9 @@ impl SettingsView {
                     self.check_cli_sign_in(cx);
                 }
             }
-            // Enter never removes or applies/rolls back: only the explicit button does.
+            // Enter never removes: only the explicit button does.
             Some(
-                SettingsDialog::MoveData
-                | SettingsDialog::Remove(_)
-                | SettingsDialog::UndoRun(_)
-                | SettingsDialog::EvalApply { .. }
-                | SettingsDialog::EvalRollback { .. },
+                SettingsDialog::MoveData | SettingsDialog::Remove(_) | SettingsDialog::UndoRun(_),
             )
             | None => {}
         }
@@ -402,14 +366,6 @@ impl SettingsView {
             SettingsDialog::Edit(name) => self.edit_parts(&name, &rush, cx)?,
             SettingsDialog::Remove(name) => self.remove_parts(&name, &rush, cx)?,
             SettingsDialog::UndoRun(id) => self.undo_run_parts(&id, &rush, cx)?,
-            SettingsDialog::EvalApply {
-                run_id,
-                iteration,
-                label,
-            } => self.eval_apply_parts(&run_id, iteration, &label, cx),
-            SettingsDialog::EvalRollback { version_id, label } => {
-                self.eval_rollback_parts(&version_id, &label, cx)
-            }
             SettingsDialog::CliInstall(id) => self.cli_parts(&id, true, &rush, cx)?,
             SettingsDialog::CliSignIn(id) if self.signs_in_from_app(&id) => {
                 self.cli_sign_in_parts(&id, &rush, cx)?
@@ -896,69 +852,6 @@ impl SettingsView {
             footer: footer.into_any_element(),
             busy,
         })
-    }
-
-    fn eval_apply_parts(
-        &mut self,
-        run_id: &str,
-        iteration: i64,
-        label: &str,
-        cx: &mut Context<Self>,
-    ) -> Parts {
-        let busy = self.evals.busy;
-        let run_owned = run_id.to_owned();
-        let body = div().prose_size(TYPE_SECONDARY).child(format!(
-            "Update live bot configuration ({label}). The current text will be saved in version \
-             history so you can roll back anytime."
-        ));
-        let footer = dialog_footer()
-            .child(self.cancel_button("dialog-eval-apply-cancel", busy, cx))
-            .child(
-                main_button("dialog-eval-apply-confirm", "Apply to bot", busy).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.confirm_apply_eval_run(run_owned.clone(), iteration, cx);
-                    }),
-                ),
-            );
-        Parts {
-            title: crate::theme::dialog_title("Apply tuned prompt?")
-                .mr_6()
-                .into_any_element(),
-            body: body.into_any_element(),
-            footer: footer.into_any_element(),
-            busy,
-        }
-    }
-
-    fn eval_rollback_parts(
-        &mut self,
-        version_id: &str,
-        label: &str,
-        cx: &mut Context<Self>,
-    ) -> Parts {
-        let busy = self.evals.busy;
-        let ver_owned = version_id.to_owned();
-        let body = div().prose_size(TYPE_SECONDARY).child(format!(
-            "Restore {label} to the exact text saved before this eval version was applied."
-        ));
-        let footer = dialog_footer()
-            .child(self.cancel_button("dialog-eval-rollback-cancel", busy, cx))
-            .child(
-                destructive_button("dialog-eval-rollback-confirm")
-                    .label("Rollback")
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.confirm_rollback_eval_version(ver_owned.clone(), cx);
-                    })),
-            );
-        Parts {
-            title: crate::theme::dialog_title("Roll back prompt version?")
-                .mr_6()
-                .into_any_element(),
-            body: body.into_any_element(),
-            footer: footer.into_any_element(),
-            busy,
-        }
     }
 
     /// Install closes the dialog and runs in the CLI's row.

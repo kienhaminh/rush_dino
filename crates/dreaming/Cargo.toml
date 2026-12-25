@@ -11,12 +11,10 @@ reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_yaml = "0.9"
 sha2.workspace = true
 similar = "2"
 sqlx.workspace = true
 tokio.workspace = true
-toml.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 rushdino-agent = { path = "../agent" }

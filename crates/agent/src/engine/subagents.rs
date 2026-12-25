@@ -79,7 +79,6 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "web_search",
     "web_fetch",
     "context_map",
-    "context_handoff_read",
     "skill_search",
     "skill_load",
     "app_guide",
@@ -99,9 +98,7 @@ pub const DENIED_SUBAGENT_TOOLS: &[&str] = &[
     "team_tasks",
     "runtime",
     "channel_send",
-    "channel_react",
     "channel_profile",
-    "channel_delivery",
     "channel_roles",
 ];
 

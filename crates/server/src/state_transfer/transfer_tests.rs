@@ -870,7 +870,6 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
         .await
         .unwrap();
     context_sources::finish(&pool, &file.id).await.unwrap();
-    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'22222222-2222-4222-8222-222222222222','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
     let page = "---\ntype: note\n---\nReview the mix";
     let revision = rushdino_common::digest::sha256_hex(page);
     sqlx::query("INSERT INTO policy_revisions VALUES ('s1','notes.md',?,?)")
@@ -898,33 +897,6 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
             .await
             .unwrap(),
         bytes
-    );
-    pool.close().await;
-    // On the same server a later withdrawal must survive restoring the older bundle.
-    stage_import(
-        dest.import(ImportMode::Replace),
-        &bundle,
-        BundleKey::Raw(key),
-    )
-    .await
-    .unwrap();
-    let pool = dest.pool().await;
-    sqlx::query(
-        "UPDATE context_handoff_source_grants SET revoked_at=CURRENT_TIMESTAMP WHERE id='review'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-    apply_pending(&dest.home, &dest.db()).await.unwrap();
-    let pool = dest.pool().await;
-    assert_eq!(
-        count(
-            &pool,
-            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
-        )
-        .await,
-        0
     );
     assert_eq!(
         count(&pool, "SELECT count(*) FROM policy_revisions").await,

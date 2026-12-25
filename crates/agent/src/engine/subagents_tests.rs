@@ -76,9 +76,7 @@ const NON_READ_ONLY_TOOLS: &[&str] = &[
     "preview_html",
     "runtime",
     "channel_send",
-    "channel_react",
     "channel_profile",
-    "channel_delivery",
     "channel_roles",
     "subagent",
 ];

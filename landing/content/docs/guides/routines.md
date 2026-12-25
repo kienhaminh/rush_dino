@@ -41,7 +41,7 @@ A **one-shot check-in** (`scheduleKind: "once"`) wakes a bot once at a future ti
 RushDino separates scheduled **Routines** from persistent-bot **Heartbeat** wakes and avoids waking a model when nothing needs attention:
 
 - **Crash watchdog:** On the configured interval (default 5 minutes), pure Rust checks fail orphaned `queued`/`running` runs that no longer have a live worker handle (never touching `waiting` or aborted runs) and stop any leaked processes so stalled lanes recover automatically.
-- **Zero-token backlog gate:** On each Heartbeat tick, SQLite checks eligible Main and Peer bots for pending Board tasks, unread handoffs, failed routines, or auto-paused bots. If nothing is pending or the backlog fingerprint has not changed inside its cooldown window (with exponential backoff on silent `HEARTBEAT_OK` replies), zero model tokens are spent.
+- **Zero-token backlog gate:** On each Heartbeat tick, SQLite checks eligible Main and Peer bots for pending Board tasks, failed routines, or auto-paused bots. If nothing is pending or the backlog fingerprint has not changed inside its cooldown window (with exponential backoff on silent `HEARTBEAT_OK` replies), zero model tokens are spent.
 - **Control plane (`Settings › Background`):** View live worker usage and active background runs (with one-click **Stop**), tune dynamic runtime limits, configure quiet hours and attention guard policy (with **Deliver now** when deferred notices are waiting), toggle heartbeat scheduling and the crash watchdog, and adjust the watchdog interval (5 min to 1 h).
 
 ## Runtime limits & attention guard

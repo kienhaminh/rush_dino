@@ -211,16 +211,6 @@ impl ViewerScope {
                 .await?;
         scope.allowed_channels.extend(channels);
 
-        let grants: Vec<String> = sqlx::query_scalar(
-            "SELECT source_id FROM context_handoff_source_grants
-             WHERE recipient_agent = ?1 AND revoked_at IS NULL",
-        )
-        .bind(bot_id)
-        .fetch_all(pool)
-        .await?;
-        let grant_set: BTreeSet<String> = grants.into_iter().collect();
-        scope.granted_node_ids.extend(grant_set);
-
         Ok(scope)
     }
 }

@@ -24,9 +24,6 @@ mod experience;
 #[path = "telegram_features.rs"]
 mod features;
 
-#[path = "context_handoffs_channel.rs"]
-mod context_handoffs_channel;
-
 const SECRET: &str = "telegram-it-operator-secret";
 const BAD_TOKEN: &str = "111222:REJECTED_SECRET_TOKEN_99999";
 
@@ -850,8 +847,6 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "channel_send",
             "channel_history",
             "channel_memory",
-            "channel_delivery",
-            "channel_react",
             "web_search",
             "generate_image",
         ] {
@@ -1869,7 +1864,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
         }
         let card = support::text_of(last);
         (card.contains("seat: member") && current_channel_message(last)?.contains(MESSAGE))
-            .then(|| json!({"tool": "channel_react", "args": {"emoji": "👍"}}))
+            .then(|| json!({"tool": "channel_send", "args": {"react_emoji": "👍"}}))
     }));
     *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
         let messages = body["messages"].as_array()?;
@@ -2215,7 +2210,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         } else {
             return None;
         };
-        Some(json!({"tool": "channel_delivery", "args": args}))
+        Some(json!({"tool": "channel_send", "args": args}))
     }));
     let (card_main, card_sales) = (main_bot_id.clone(), sales_bot_id.clone());
     *tg.responder.lock().unwrap() = Some(Arc::new(move |body| {

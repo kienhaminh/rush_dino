@@ -10,13 +10,9 @@ routines	Create a recurring schedule for the bot to check the report weekly.
 channel_roles	From the operator chat, change a person’s role across the platform.
 generate_image	Draw a small watercolor fox and save the resulting PNG.
 message_bot	Ask the testing bot to run the checks and send back the results.
-context_handoff_write	Leave a silent note for the next bot about the unresolved issue.
 context_source	Read the exact attached file revision from this conversation and cite it.
-update_plan	Mark the review step as underway in the project plan.
 web_search	Find official articles about the latest version of Rust.
-context_handoff_read	Open the colleague’s frozen handoff note for this turn.
 web_fetch	Extract the text from the public documentation URL I provided.
-codex_request_guide	How can I request a coding agent on the client machine from desktop chat?
 skill_load	Open the full instructions of the installed git-worktrees skill.
 skill_search	Find an enabled skill suited to audio processing.
 channel_profile	Change my connected bot's public Telegram display name.

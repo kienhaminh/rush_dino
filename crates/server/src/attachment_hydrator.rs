@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use rushdino_agent::{
     channel_turn::channel_of_context,
-    context_handoff,
+    conversation::source_access,
     media::{
         documents,
         hydrate::{AttachmentHydrator, HydratedAttachments},
@@ -403,14 +403,11 @@ async fn can_read_conversation(
     ctx: &ToolContext,
     conversation_id: &str,
 ) -> bool {
-    let trusted = context_handoff::trusted_chat(pool, ctx)
-        .await
-        .ok()
-        .flatten();
+    let trusted = source_access::trusted_chat(pool, ctx).await.ok().flatten();
     if trusted.as_deref() == Some(conversation_id) {
         return true;
     }
-    context_handoff::can_read_channel_source(pool, ctx, conversation_id)
+    source_access::can_read_channel_source(pool, ctx, conversation_id)
         .await
         .unwrap_or(false)
 }
@@ -420,12 +417,7 @@ async fn can_read_source(
     ctx: &ToolContext,
     source: &context_sources::Source,
 ) -> bool {
-    if can_read_conversation(pool, ctx, &source.conversation_id).await {
-        return true;
-    }
-    context_handoff::can_read_granted_source(pool, ctx, &source.id)
-        .await
-        .unwrap_or(false)
+    can_read_conversation(pool, ctx, &source.conversation_id).await
 }
 
 async fn hydrate_bytes(

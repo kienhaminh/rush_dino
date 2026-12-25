@@ -89,13 +89,6 @@
   docs:
     - ops/safety.md
   tools: []
-- id: evals
-  name: Settings › Evals
-  where: Settings (⌘,) › Evals.
-  summary: Evaluate the whole setup through Dino and improve weak spots with hill-climbing.
-  docs:
-    - guides/evals.md
-  tools: []
 - id: background
   name: Settings › Background
   where: Settings (⌘,) › Background.

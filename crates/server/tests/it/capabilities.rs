@@ -155,28 +155,8 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
         assert_eq!(entry["boundary"], "cli_only");
     }
 
-    // Teammates read capabilities in-process; HTTP rejects caller tokens.
-    let engine = state.engine().expect("engine");
-    let caps_tool = engine
-        .tool_registry()
-        .get("codex_request_guide")
-        .expect("codex_request_guide tool");
-    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: "forge".to_owned(),
-        conversation_id: Some("inbox-forge@desktop".to_owned()),
-        run_id: Some("run-cap-1".to_owned()),
-        ..Default::default()
-    };
-    let caps_raw = caps_tool
-        .execute_with_context(&ctx, serde_json::json!({}))
-        .await
-        .expect("in-process capabilities");
-    let caps_json: Value = serde_json::from_str(&caps_raw).expect("capabilities json");
-    assert!(caps_json["local_clis"].is_null(), "{caps_json}");
-    assert!(caps_json["guidance"]
-        .as_str()
-        .unwrap()
-        .contains("Check Codex CLI"));
+    // HTTP rejects caller tokens on the capabilities route.
+    let _ = state.engine().expect("engine");
     let denied_res = reqwest::Client::new()
         .get(format!("{}/api/system/capabilities", server.base))
         .header(

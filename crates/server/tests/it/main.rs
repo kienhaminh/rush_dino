@@ -19,7 +19,6 @@ mod cli_setup;
 #[cfg(target_os = "macos")]
 mod codex_images;
 mod config_concurrency;
-mod context_handoffs;
 mod context_hub;
 mod context_hub_admission;
 mod context_policies;

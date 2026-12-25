@@ -25,16 +25,11 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [app_guide](tools/app_guide.yaml) | [AppGuideTool](../agent/src/tools/app_guide.rs) |
 | [bash](tools/bash.yaml) | [ShellExecTool](../agent/src/tools/bash.rs) |
 | [browser](tools/browser.yaml) | [BrowserTool](../server/src/agent_tools/browser.rs) |
-| [channel_delivery](tools/channel_delivery.yaml) | [ChannelDeliveryTool](../agent/src/tools/channel_delivery.rs) |
 | [channel_history](tools/channel_history.yaml) | [ChannelHistoryTool](../server/src/agent_tools/channel_history.rs) |
 | [channel_memory](tools/channel_memory.yaml) | [ChannelMemoryTool](../server/src/agent_tools/channels.rs) |
 | [channel_profile](tools/channel_profile.yaml) | [ChannelProfileTool](../server/src/agent_tools/channel_profile.rs) |
-| [channel_react](tools/channel_react.yaml) | [ChannelReactTool](../server/src/agent_tools/channel_react.rs) |
 | [channel_roles](tools/channel_roles.yaml) | [ChannelRolesTool](../server/src/agent_tools/channels.rs) |
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
-| [codex_request_guide](tools/codex_request_guide.yaml) | [CodexRequestGuideTool](../server/src/agent_tools/codex_request_guide.rs) |
-| [context_handoff_read](tools/context_handoff_read.yaml) | [ContextHandoffReadTool](../agent/src/tools/context_handoff.rs) |
-| [context_handoff_write](tools/context_handoff_write.yaml) | [ContextHandoffWriteTool](../agent/src/tools/context_handoff.rs) |
 | [context_map](tools/context_map.yaml) | [ContextMapTool](../agent/src/tools/context_map.rs) |
 | [context_source](tools/context_source.yaml) | [ContextSource](../server/src/agent_tools/context_source.rs) |
 | [edit](tools/edit.yaml) | [FileEditTool](../agent/src/tools/file_edit.rs) |
@@ -61,7 +56,6 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [team_tasks](tools/team_tasks.yaml) | [TeamTasksTool](../agent/src/tools/team_tasks.rs) |
 | [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
 | [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
-| [update_status](tools/update_status.yaml) | [UpdateStatusTool](../agent/src/tools/update_status.rs) |
 | [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |
 | [view_image](tools/view_image.yaml) | [ViewImage](../server/src/agent_tools/vision.rs) |
 | [web_fetch](tools/web_fetch.yaml) | [WebFetchTool](../agent/src/tools/web_fetch.rs) |

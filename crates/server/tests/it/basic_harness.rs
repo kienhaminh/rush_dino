@@ -106,7 +106,7 @@ async fn main_turns_send_the_basic_tools() {
             "read",
             "send_user",
             "tool_search",
-            "update_status"
+            "update_plan"
         ]
     );
     let description = |name: &str| {

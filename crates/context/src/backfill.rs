@@ -8,10 +8,9 @@ use crate::{
     store::{
         link_wake_origin_in, recompute_degrees, sync_agent_message_in, sync_bot_in,
         sync_bot_task_in, sync_derived_record_in, sync_document_review_in, sync_group_message_in,
-        sync_handoff_revision_in, sync_observation_in, sync_task_evidence_in, sync_task_note_in,
-        AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
-        DocumentReviewGraphRecord, GroupMessageGraphRecord, HandoffGraphRecord,
-        ObservationGraphRecord, TaskGraphRecord, TaskNoteGraphRecord,
+        sync_observation_in, sync_task_evidence_in, sync_task_note_in, AgentMessageGraphRecord,
+        BotGraphRecord, DerivedRecordGraphRecord, DocumentReviewGraphRecord,
+        GroupMessageGraphRecord, ObservationGraphRecord, TaskGraphRecord, TaskNoteGraphRecord,
     },
     types::{gmsg_node_id, msg_node_id, task_node_id, ScopeKind},
 };
@@ -27,7 +26,6 @@ pub struct BackfillReport {
     pub agent_messages: usize,
     pub group_messages: usize,
     pub group_wakes: usize,
-    pub handoff_revisions: usize,
     pub observations: usize,
     pub derived_records: usize,
 }
@@ -316,34 +314,6 @@ pub async fn backfill_all(pool: &SqlitePool) -> Result<BackfillReport> {
             &created_at,
         )
         .await?;
-    }
-
-    // 9. Context handoff revisions
-    let handoff_rows = sqlx::query(
-        "SELECT r.id AS revision_id, r.parent_revision, h.recipient, r.author,
-                h.scope_kind, h.scope_id, r.content, r.created_at
-         FROM context_handoff_revisions r
-         JOIN context_handoffs h ON h.id = r.handoff_id
-         ORDER BY r.created_at ASC",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for row in handoff_rows {
-        sync_handoff_revision_in(
-            &mut tx,
-            &HandoffGraphRecord {
-                revision_id: row.try_get("revision_id")?,
-                parent_revision: row.try_get("parent_revision")?,
-                recipient: row.try_get("recipient")?,
-                author: row.try_get("author")?,
-                scope_kind: row.try_get("scope_kind")?,
-                scope_id: row.try_get("scope_id")?,
-                content: row.try_get("content")?,
-                created_at: row.try_get("created_at")?,
-            },
-        )
-        .await?;
-        report.handoff_revisions += 1;
     }
 
     // 10. Observations

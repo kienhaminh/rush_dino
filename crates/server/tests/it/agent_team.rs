@@ -947,13 +947,7 @@ async fn runtime_view_reports_full_deduped_tools() {
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
         );
     }
-    for scoped in [
-        "channel_roles",
-        "channel_history",
-        "channel_delivery",
-        "channel_react",
-        "channel_memory",
-    ] {
+    for scoped in ["channel_roles", "channel_history", "channel_memory"] {
         assert!(
             all_peer_tools.iter().any(|id| id == scoped),
             "{scoped} missing from inventory"

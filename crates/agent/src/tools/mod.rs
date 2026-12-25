@@ -2,8 +2,6 @@ pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
-pub mod channel_delivery;
-pub mod context_handoff;
 pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
@@ -26,7 +24,6 @@ pub mod skill_search;
 pub mod subagent;
 pub mod team_tasks;
 pub mod update_plan;
-pub mod update_status;
 pub mod web_fetch;
 pub mod web_search;
 
@@ -50,8 +47,6 @@ use crate::{
 
 use app_guide::AppGuideTool;
 use bash::ShellExecTool;
-use channel_delivery::ChannelDeliveryTool;
-use context_handoff::{ContextHandoffReadTool, ContextHandoffWriteTool};
 use context_map::ContextMapTool;
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
@@ -72,7 +67,6 @@ use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
 use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
-use update_status::UpdateStatusTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
@@ -158,16 +152,6 @@ impl ToolContributor for BuiltinToolContributor {
                 UpdatePlanTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
-            Arc::new(
-                UpdateStatusTool::new(self.pool.clone())
-                    .with_commit_notifier(self.commit_notifier.clone()),
-            ),
-            Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
-            Arc::new(ContextHandoffWriteTool::new(
-                self.pool.clone(),
-                self.agent_manager.clone(),
-            )),
-            Arc::new(ContextHandoffReadTool::new(self.pool.clone())),
             Arc::new(ContextMapTool::new(self.pool.clone())),
             Arc::new(MessageBotTool::new(
                 self.message_store.clone(),
@@ -251,9 +235,6 @@ fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
     check_schema::<app_guide::AppGuideTool>();
     check_schema::<bash::ShellExecTool>();
-    check_schema::<channel_delivery::ChannelDeliveryTool>();
-    check_schema::<context_handoff::ContextHandoffWriteTool>();
-    check_schema::<context_handoff::ContextHandoffReadTool>();
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
     check_schema::<generate_image::GenerateImageTool>();
@@ -275,7 +256,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<subagent::SubagentTool>();
     check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
-    check_schema::<update_status::UpdateStatusTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();
     check_schema::<file_write::FileWriteTool>();

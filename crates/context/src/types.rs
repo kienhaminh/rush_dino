@@ -250,10 +250,6 @@ pub fn obs_node_id(id: &str) -> String {
     format!("obs:{id}")
 }
 
-pub fn handoff_node_id(id: &str) -> String {
-    format!("handoff:{id}")
-}
-
 pub fn bot_node_id(id: &str) -> String {
     format!("bot:{id}")
 }

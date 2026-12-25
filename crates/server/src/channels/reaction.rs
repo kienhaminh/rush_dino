@@ -1,5 +1,5 @@
 //! A speaking bot reacts to the human message that started its Telegram group or topic turn
-//! (docs/features/channels.md). `channel_react` adapts it.
+//! (docs/features/channels.md). `channel_send` (`react_emoji`) adapts it.
 
 use sqlx::SqlitePool;
 

@@ -40,7 +40,6 @@ mod conversation_updates;
 mod devices;
 mod dream_schedule;
 mod egress;
-mod eval_tuning_service;
 mod github;
 mod host_metrics;
 mod housekeeping;

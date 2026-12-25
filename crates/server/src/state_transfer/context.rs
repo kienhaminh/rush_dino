@@ -48,7 +48,7 @@ pub(super) async fn verify(conn: &mut SqliteConnection) -> Result<()> {
 
 /// Process live decisions made after the backup, including between staging and apply.
 pub(super) async fn keep_withdrawals(conn: &mut SqliteConnection) -> Result<()> {
-    for table in ["context_handoff_source_grants", "context_policy_bindings"] {
+    for table in ["context_policy_bindings"] {
         let present:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM live.sqlite_master WHERE type='table' AND name=?) AND EXISTS(SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=?)").bind(table).bind(table).fetch_one(&mut *conn).await?;
         if !present {
             continue;

@@ -17,7 +17,7 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_status"];
+const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_plan"];
 /// Tools no turn starts with, not even one that cannot search: a bot has to look for them.
 const ON_DEMAND: &[&str] = &["video"];
 
@@ -104,10 +104,6 @@ impl TurnTools {
             (
                 "message_bot",
                 include_str!("../../catalog/prompts/tools/find-message-bot.md"),
-            ),
-            (
-                "context_handoff_write",
-                include_str!("../../catalog/prompts/tools/find-context-handoff.md"),
             ),
             (
                 "context_map",

@@ -54,8 +54,6 @@ const FIRST: &[&str] = &["conversations", "messages", "dream_proposals"];
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("routines", "origin_chat_id"),
     ("context_sources", "conversation_id"),
-    ("context_handoff_source_grants", "target_conversation"),
-    ("context_handoff_snapshots", "scope_chat"),
     ("context_policy_turns", "conversation_id"),
     ("bot_messages", "root_chat_conversation_id"),
     ("channels", "conversation_id"),
@@ -356,13 +354,12 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
             }
         }
     }
-    for table in ["context_handoff_source_grants", "context_policy_bindings"] {
+    for table in ["context_policy_bindings"] {
         sqlx::query(&format!("UPDATE main.{table} SET revoked_at=(SELECT revoked_at FROM src.{table} WHERE id=main.{table}.id) WHERE revoked_at IS NULL AND id IN (SELECT id FROM src.{table} WHERE revoked_at IS NOT NULL)"))
             .execute(&mut *conn).await?;
     }
     // Different grant IDs can represent the same permission. A withdrawal wins
     // over a stale active copy from either side of the merge.
-    sqlx::query("UPDATE main.context_handoff_source_grants AS g SET revoked_at=(SELECT MIN(r.revoked_at) FROM main.context_handoff_source_grants r WHERE r.source_id=g.source_id AND r.recipient_agent=g.recipient_agent AND r.target_conversation=g.target_conversation AND r.revoked_at IS NOT NULL) WHERE g.revoked_at IS NULL AND EXISTS(SELECT 1 FROM main.context_handoff_source_grants r WHERE r.source_id=g.source_id AND r.recipient_agent=g.recipient_agent AND r.target_conversation=g.target_conversation AND r.revoked_at IS NOT NULL)").execute(&mut *conn).await?;
     sqlx::query("UPDATE main.context_policy_bindings AS g SET revoked_at=(SELECT MIN(r.revoked_at) FROM main.context_policy_bindings r WHERE r.subject_kind=g.subject_kind AND r.subject_id=g.subject_id AND r.scope_kind=g.scope_kind AND r.scope_id=g.scope_id AND r.topic=g.topic AND r.locked=g.locked AND r.space_id=g.space_id AND r.path=g.path AND r.revision=g.revision AND r.revoked_at IS NOT NULL) WHERE g.revoked_at IS NULL AND EXISTS(SELECT 1 FROM main.context_policy_bindings r WHERE r.subject_kind=g.subject_kind AND r.subject_id=g.subject_id AND r.scope_kind=g.scope_kind AND r.scope_id=g.scope_id AND r.topic=g.topic AND r.locked=g.locked AND r.space_id=g.space_id AND r.path=g.path AND r.revision=g.revision AND r.revoked_at IS NOT NULL)").execute(&mut *conn).await?;
     result.dropped = drop_dangling(conn, &merged, &before_rows).await?;
     super::context::verify(conn).await?;
@@ -433,12 +430,6 @@ fn mapped_expr(
              'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"memory_scope\", 7)), substr({alias}.\"memory_scope\", 7)) \
              ELSE {alias}.\"memory_scope\" END"
         ),
-        ("context_handoffs", "scope_id") => format!(
-            "CASE {alias}.scope_kind \
-             WHEN 'chat' THEN COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.scope_id), {alias}.scope_id) \
-             WHEN 'space' THEN COALESCE((SELECT new FROM temp.merge_space WHERE old = {alias}.scope_id), {alias}.scope_id) \
-             ELSE {alias}.scope_id END"
-        ),
         ("context_policy_bindings", "scope_id") => format!(
             "CASE {alias}.scope_kind \
              WHEN 'conversation' THEN COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.scope_id), {alias}.scope_id) \
@@ -463,10 +454,6 @@ async fn reject_conflicting_hub_evidence(
     for table in [
         "context_sources",
         "context_source_pieces",
-        "context_handoffs",
-        "context_handoff_revisions",
-        "context_handoff_snapshots",
-        "context_handoff_run_events",
         "context_policy_turns",
         "policy_revisions",
     ] {
@@ -498,13 +485,6 @@ async fn reject_conflicting_hub_evidence(
                 "Cannot merge conflicting Context Hub evidence in {table}"
             )));
         }
-    }
-    let conflict: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM main.context_handoff_snapshots m JOIN src.context_handoff_snapshots s ON s.event_id=m.event_id WHERE EXISTS(SELECT revision_id FROM main.context_handoff_snapshot_revisions WHERE event_id=m.event_id EXCEPT SELECT revision_id FROM src.context_handoff_snapshot_revisions WHERE event_id=s.event_id) OR EXISTS(SELECT revision_id FROM src.context_handoff_snapshot_revisions WHERE event_id=s.event_id EXCEPT SELECT revision_id FROM main.context_handoff_snapshot_revisions WHERE event_id=m.event_id))")
-        .fetch_one(&mut *conn).await?;
-    if conflict {
-        return Err(rushdino_common::AppError::Validation(
-            "Cannot merge conflicting handoff snapshots".into(),
-        ));
     }
     Ok(())
 }

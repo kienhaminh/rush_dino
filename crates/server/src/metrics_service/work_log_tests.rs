@@ -100,7 +100,7 @@ async fn channel_fixture() -> sqlx::SqlitePool {
                     json_object('messageId','peer1'),'2026-12-12T00:00:01Z','2026-12-12T00:00:04Z','ok','now'),
                    ('p2','p2','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','request','request','second','[NO_REPLY]',
                     json_object('messageId','peer2'),'2026-12-12T00:00:03Z','2026-12-12T00:00:05Z','ok','now'),
-                   ('react','p1','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','tool_call','channel_react',NULL,NULL,
+                   ('react','p1','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','tool_call','channel_send',NULL,json_object('reacted',true,'emoji','👍'),
                     NULL,'2026-12-12T00:00:02Z','2026-12-12T00:00:03Z','ok','now');",
     ).execute(&pool).await.unwrap();
     pool

@@ -316,29 +316,7 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
                 "createdAt": row.get::<String, _>("created_at"),
             }))
         }
-        NodeKind::Handoff => {
-            let hid = raw_id(&node.id, "handoff:");
-            let row = sqlx::query(
-                "SELECT handoff_id, parent_revision, author, content, source_ids, created_at
-                 FROM context_handoff_revisions WHERE id = ?1",
-            )
-            .bind(hid)
-            .fetch_optional(pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-            let content: String = row.get("content");
-            let src_raw: String = row.get("source_ids");
-            Ok(json!({
-                "handoffId": row.get::<String, _>("handoff_id"),
-                "parentRevision": row.get::<Option<String>, _>("parent_revision"),
-                "author": row.get::<String, _>("author"),
-                "content": truncate_summary(&content, 2000),
-                "sourceIds": serde_json::from_str::<Value>(&src_raw).unwrap_or_else(|_| json!([])),
-                "createdAt": row.get::<String, _>("created_at"),
-            }))
-        }
+        NodeKind::Handoff => Ok(json!({ "summary": node.summary })),
         NodeKind::Bot => {
             let bid = raw_id(&node.id, "bot:");
             let row = sqlx::query(

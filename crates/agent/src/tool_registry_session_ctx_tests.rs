@@ -340,8 +340,8 @@ async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_fo
 }
 
 #[test]
-fn turn_tools_keeps_context_map_and_handoff_read_in_search_for_stable_prefix() {
-    let tools: Vec<Arc<dyn Tool>> = ["read", "context_map", "context_handoff_read", "team_tasks"]
+fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
+    let tools: Vec<Arc<dyn Tool>> = ["read", "context_map", "team_tasks"]
         .into_iter()
         .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
         .collect();

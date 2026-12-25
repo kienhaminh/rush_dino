@@ -361,21 +361,6 @@ impl TurnContext<'_> {
             append("selected-skills", &skill);
         }
         let timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
-        let handoff = crate::context_handoff::snapshot_with_receipt(
-            pool,
-            scope.event,
-            bot,
-            Some(scope.chat),
-            scope.mission,
-            scope.receipt,
-        )
-        .await?;
-        if !handoff.is_empty() {
-            let mut data =
-                Message::new(format!("handoff:{}", scope.policy_key), Role::User, handoff);
-            data.is_ephemeral = Some(true);
-            history.push(data);
-        }
         let policies =
             crate::context_policy::for_turn(pool, scope.policy_key, bot, scope.chat, scope.mission)
                 .await?;

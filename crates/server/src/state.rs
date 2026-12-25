@@ -65,9 +65,6 @@ pub struct AppState {
     /// The remote port: its mode, certificate pin and the addresses it has shut out.
     pub(crate) remote: Arc<crate::remote::Remote>,
     pub(crate) client_gateway: Arc<crate::client_gateway::AxumClientGateway>,
-    pub(crate) eval_runs_cancel: Arc<
-        tokio::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
-    >,
 }
 
 /// The application composes the chat runtime with its owners.
@@ -136,7 +133,6 @@ impl AppState {
             egress: cfg.egress,
             remote: cfg.remote,
             client_gateway: cfg.client_gateway,
-            eval_runs_cancel: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 

@@ -8,9 +8,9 @@ use crate::{
     extractor::{normalize_file_path, AnchorExtractor, AnchorKind, ExtractedAnchor},
     types::{
         anchor_area_id, anchor_file_id, anchor_pr_id, anchor_subject_id, bot_node_id, gmsg_node_id,
-        handoff_node_id, mem_node_id, msg_node_id, note_node_id, obs_node_id, review_node_id,
-        task_node_id, truncate_summary, wait_node_id, EdgeClass, EdgeProvenance, MapManifest,
-        NodeKind, NodeLayer, ScopeKind, TelemetrySignal, UpsertEdge, UpsertNode, SUMMARY_MAX_CHARS,
+        mem_node_id, msg_node_id, note_node_id, obs_node_id, review_node_id, task_node_id,
+        truncate_summary, wait_node_id, EdgeClass, EdgeProvenance, MapManifest, NodeKind,
+        NodeLayer, ScopeKind, TelemetrySignal, UpsertEdge, UpsertNode, SUMMARY_MAX_CHARS,
     },
 };
 
@@ -1447,88 +1447,6 @@ pub async fn link_wake_origin_in(
         },
     )
     .await
-}
-
-#[derive(Debug, Clone)]
-pub struct HandoffGraphRecord {
-    pub revision_id: String,
-    pub parent_revision: Option<String>,
-    pub recipient: String,
-    pub author: String,
-    pub scope_kind: String,
-    pub scope_id: String,
-    pub content: String,
-    pub created_at: String,
-}
-
-pub async fn sync_handoff_revision_in(
-    conn: &mut SqliteConnection,
-    rec: &HandoffGraphRecord,
-) -> Result<()> {
-    let id = handoff_node_id(&rec.revision_id);
-    let (scope_kind, scope_id) = match rec.scope_kind.as_str() {
-        "mission" | "space" => (ScopeKind::Space, rec.scope_id.clone()),
-        "group" => (ScopeKind::Group, rec.scope_id.clone()),
-        "channel" => (ScopeKind::Channel, rec.scope_id.clone()),
-        "bot" => (ScopeKind::Bot, rec.recipient.clone()),
-        _ => (ScopeKind::Team, String::new()),
-    };
-
-    upsert_node_in(
-        conn,
-        &UpsertNode {
-            id: id.clone(),
-            kind: NodeKind::Handoff,
-            layer: NodeLayer::Operational,
-            summary: format!("@{}: {}", rec.author, rec.content),
-            status: Some("active".to_owned()),
-            owner_bot: Some(rec.recipient.clone()),
-            scope_kind,
-            scope_id: scope_id.clone(),
-            mission_id: (rec.scope_kind == "mission").then(|| rec.scope_id.clone()),
-            event_at: rec.created_at.clone(),
-            updated_at: rec.created_at.clone(),
-        },
-    )
-    .await?;
-
-    if let Some(parent) = rec
-        .parent_revision
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let parent_id = handoff_node_id(parent);
-        ensure_stub_node_in(
-            conn,
-            &parent_id,
-            NodeKind::Handoff,
-            NodeLayer::Operational,
-            scope_kind,
-            &scope_id,
-            &format!("Handoff {parent}"),
-            &rec.created_at,
-        )
-        .await?;
-        sqlx::query("UPDATE kg_nodes SET status = 'superseded' WHERE id = ?1")
-            .bind(&parent_id)
-            .execute(&mut *conn)
-            .await?;
-        upsert_edge_in(
-            conn,
-            &UpsertEdge {
-                src: id,
-                dst: parent_id,
-                rel: "supersedes".to_owned(),
-                edge_class: EdgeClass::Causal,
-                weight: 1.00,
-                provenance: EdgeProvenance::DbFk,
-                created_at: rec.created_at.clone(),
-            },
-        )
-        .await?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone)]

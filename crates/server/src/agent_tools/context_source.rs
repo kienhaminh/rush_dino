@@ -48,7 +48,7 @@ impl ContextSource {
     /// reference in a task brief alone does not grant access to another conversation.
     async fn can_read(&self, ctx: &ToolContext, owner: &str) -> Result<bool> {
         Ok(
-            rushdino_agent::context_handoff::trusted_chat(&self.pool, ctx)
+            rushdino_agent::conversation::source_access::trusted_chat(&self.pool, ctx)
                 .await?
                 .as_deref()
                 == Some(owner),
@@ -96,13 +96,7 @@ impl TypedTool for ContextSource {
 
     async fn call(&self, ctx: &ToolContext, args: SourceArgs) -> Result<Value> {
         let source = context_sources::metadata(&self.pool, &args.source_id).await?;
-        if !source.ready
-            || !(self.can_read(ctx, &source.conversation_id).await?
-                || rushdino_agent::context_handoff::can_read_granted_source(
-                    &self.pool, ctx, &source.id,
-                )
-                .await?)
-        {
+        if !source.ready || !self.can_read(ctx, &source.conversation_id).await? {
             return Err(AppError::NotFound("context hub source".into()));
         }
         let offset = args.offset.unwrap_or(0);

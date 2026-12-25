@@ -590,8 +590,6 @@ impl InboxDispatcher {
         let effective_run_id = tracked_run_id
             .clone()
             .unwrap_or_else(|| format!("inbox:{}", message.id));
-        sqlx::query("INSERT INTO context_handoff_run_events(run_id,event_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET event_id=excluded.event_id")
-            .bind(&effective_run_id).bind(&delivery_key).execute(pool.as_ref()).await?;
         let run_pool = tracked_run_id
             .as_ref()
             .and(self.runtime.as_ref())

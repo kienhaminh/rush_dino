@@ -2,20 +2,9 @@
 use std::{
     fs::{self, File},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{AppError, Result};
-
-static DESKTOP_BOUND: AtomicBool = AtomicBool::new(false);
-
-pub fn mark_desktop_bound() {
-    DESKTOP_BOUND.store(true, Ordering::Relaxed);
-}
-
-pub fn desktop_bound() -> bool {
-    DESKTOP_BOUND.load(Ordering::Relaxed)
-}
 
 /// Identity used when a local desktop authenticates a service it did not spawn.
 pub fn home_id(home: &Path) -> Result<String> {

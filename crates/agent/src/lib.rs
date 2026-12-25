@@ -46,7 +46,6 @@ pub use conversation::checkpoint;
 pub(crate) use conversation::compaction;
 pub(crate) use conversation::completion as conversation_completion;
 pub use conversation::context_policy;
-pub use conversation::handoff as context_handoff;
 pub(crate) use conversation::idle_compaction;
 pub use conversation::idle_compaction::ContextMeasurement;
 pub(crate) use conversation::mapper as conversation_mapper;
@@ -60,10 +59,6 @@ pub mod engine;
 pub use engine::background_model;
 pub use engine::background_processes as engine_background_processes;
 pub use engine::deps as engine_deps;
-pub use engine::eval_turn::{
-    EvalBudgetTracker, EvalCostRole, EvalCostSnapshot, EvalDelegationHop, IsolatedEvalTurnOutput,
-    IsolatedEvalTurnRequest,
-};
 pub use engine::fresh_bootstrap;
 pub use engine::model_choice;
 pub(crate) use engine::prompt_cache;

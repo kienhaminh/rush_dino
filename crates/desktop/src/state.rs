@@ -61,8 +61,6 @@ pub enum SettingsSectionKind {
     App,
     /// Runs and grants within the sandbox.
     Sandbox,
-    /// Hill-climb evaluation & bot prompt/rules/skill optimization.
-    Evals,
     /// Heartbeat scheduling, deterministic self-healing watchdog, goals, and Board follow-ups.
     Background,
 }

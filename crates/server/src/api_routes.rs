@@ -542,22 +542,12 @@ api_routes! {
     "/api/pages/call" {
         POST routes::pages::call [body crate::routes::pages::PageCall] => "Call a connector for a page of My Space",
     }
-    "/api/context-handoffs" {
-        GET routes::context_handoffs::list => "List handoffs visible in a Space",
-        POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
-    }
     "/api/context/policies" {
         GET routes::context_policies::list => "List approved policy bindings",
         POST routes::context_policies::activate [body crate::routes::context_policies::Activation] => "Activate a pinned Knowledge policy for a scope",
     }
     "/api/context/policies/:id" {
         DELETE routes::context_policies::revoke => "Revoke a policy binding",
-    }
-    "/api/context/source-grants" {
-        POST routes::context_policies::grant [body crate::routes::context_policies::Grant] => "Grant scoped access to an immutable source",
-    }
-    "/api/context/source-grants/:id" {
-        DELETE routes::context_policies::revoke_grant => "Revoke a scoped source grant",
     }
     "/api/spaces" {
         GET routes::spaces::list_spaces => "List Spaces",
@@ -714,45 +704,5 @@ api_routes! {
     }
     "/api/version/upgrade" {
         POST routes::version::trigger_upgrade [body crate::routes::common::EmptyBody] => "Upgrade to the newest release",
-    }
-    "/api/evals/suites" {
-        GET routes::evals::list_suites => "List imported golden eval suites",
-    }
-    "/api/evals/suites/import" {
-        POST routes::evals::import_suite [body crate::eval_tuning_service::ImportSuiteRequest] => "Import and validate a TOML, JSON, or YAML eval suite",
-    }
-    "/api/evals/suites/:id" {
-        DELETE routes::evals::delete_suite => "Delete an imported eval suite",
-    }
-    "/api/evals/templates" {
-        GET routes::evals::list_templates => "List built-in starter eval suite templates",
-    }
-    "/api/evals/models" {
-        GET routes::evals::list_models => "List selectable eval execution, judge, and optimizer models with per-1M pricing",
-    }
-    "/api/evals/estimate" {
-        POST routes::evals::estimate_run [body crate::eval_tuning_service::EstimateEvalRunRequest] => "Estimate baseline and hill-climb USD and token cost before running",
-    }
-    "/api/evals/runs" {
-        GET routes::evals::list_runs => "List hill-climb eval runs",
-        POST routes::evals::start_run [body crate::eval_tuning_service::StartEvalRunRequest] => "Start an isolated hill-climb evaluation run",
-    }
-    "/api/evals/runs/:id" {
-        GET routes::evals::get_run_detail => "Inspect a hill-climb run and its iteration trajectory",
-    }
-    "/api/evals/runs/:id/stop" {
-        POST routes::evals::stop_run [body crate::routes::common::EmptyBody] => "Cancel a running hill-climb evaluation",
-    }
-    "/api/evals/runs/:id/apply" {
-        POST routes::evals::apply_run [body crate::eval_tuning_service::ApplyEvalRunRequest] => "Apply a tuned prompt, rules, or skill candidate to the live bot with rollback snapshot",
-    }
-    "/api/evals/versions" {
-        GET routes::evals::list_versions => "List applied eval tuning versions eligible for rollback",
-    }
-    "/api/evals/versions/:id/rollback" {
-        POST routes::evals::rollback_version [body crate::routes::common::EmptyBody] => "Roll back an applied eval tuning version",
-    }
-    "/api/evals/bundles/:id/rollback" {
-        POST routes::evals::rollback_bundle [body crate::routes::common::EmptyBody] => "Roll back an entire applied eval change bundle",
     }
 }

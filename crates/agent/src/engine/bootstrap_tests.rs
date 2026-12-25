@@ -567,7 +567,6 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
             "message_bot",
             "team_tasks",
             "group_chat",
-            "context_handoff_write",
         ] {
             assert!(
                 !section.contains(forbidden_tool),

@@ -133,7 +133,7 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
         FakeTool::base("bash"),
         FakeTool::base("read"),
         FakeTool::base("send_user"),
-        FakeTool::core("codex_request_guide"),
+        FakeTool::core("context_source"),
     ] {
         registry.insert(tool);
     }
@@ -179,8 +179,6 @@ fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
         "channel_history",
         "channel_memory",
         "channel_roles",
-        "channel_react",
-        "channel_delivery",
     ];
     for name in legacy.into_iter().chain(channels).chain(["bash", "read"]) {
         registry.insert(FakeTool::base(name));

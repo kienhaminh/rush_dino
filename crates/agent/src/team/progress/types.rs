@@ -36,15 +36,9 @@ impl AgentActivity {
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
             Some("bash") => Self::Running,
-            Some(
-                "message_bot"
-                | "agent_inbox"
-                | "send_user"
-                | "channel_send"
-                | "group_chat"
-                | "context_handoff_write"
-                | "channel_react",
-            ) => Self::Talking,
+            Some("message_bot" | "agent_inbox" | "send_user" | "channel_send" | "group_chat") => {
+                Self::Talking
+            }
             _ => Self::Thinking,
         }
     }

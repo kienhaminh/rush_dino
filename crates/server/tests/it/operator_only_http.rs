@@ -164,15 +164,6 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .expect("memory search");
     assert!(recalled.contains("memory"), "{recalled}");
 
-    let caps = registry
-        .get("codex_request_guide")
-        .expect("codex_request_guide")
-        .execute_with_context(&ctx, json!({}))
-        .await
-        .expect("codex_request_guide");
-    assert!(caps.contains("Check Codex CLI"), "{caps}");
-    assert!(!caps.contains("local_clis"), "{caps}");
-
     let spaces = registry
         .get("space")
         .expect("space")

@@ -26,7 +26,6 @@ pub mod bootstrap;
 pub mod conversations;
 pub mod decisions;
 pub mod deps;
-pub mod eval_turn;
 pub mod fresh_bootstrap;
 pub mod live_stream;
 pub mod model_choice;

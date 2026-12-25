@@ -119,23 +119,6 @@ async fn backlog_fingerprint(
         }
     }
 
-    let handoffs: Vec<(String, String)> = sqlx::query_as(
-        "SELECT h.id, h.head_revision FROM context_handoffs h \
-         WHERE h.recipient = ?1 \
-           AND NOT EXISTS ( \
-               SELECT 1 FROM context_handoff_snapshot_revisions sr \
-               JOIN context_handoff_snapshots s ON s.event_id = sr.event_id \
-               WHERE s.recipient = ?1 AND sr.revision_id = h.head_revision \
-           ) \
-         ORDER BY h.id LIMIT 25",
-    )
-    .bind(bot_id)
-    .fetch_all(pool)
-    .await?;
-    for (id, rev) in handoffs {
-        keys.push(format!("handoff:{id}:{rev}"));
-    }
-
     if keys.is_empty() {
         return Ok(None);
     }

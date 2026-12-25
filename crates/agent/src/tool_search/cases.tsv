@@ -42,34 +42,18 @@ message_bot	Ask the security teammate to review the patch and send back evidence
 message_bot	Send the designer a direct assignment with its scope and expected deliverable.
 message_bot	Ask the security teammate to review the patch and return evidence for any issues found.
 message_bot	Assign the design bot directly with the scope and expected deliverable.
-context_handoff_write	Leave a silent note for the next bot in this mission describing the unresolved findings, without waking it.
-context_handoff_write	Revise my existing frozen handoff note for the teammate with the latest evidence.
-context_handoff_write	Leave a silent handoff note for the next bot in this mission describing outstanding findings.
-context_handoff_write	Update the saved handoff note for the teammate with new evidence without waking the bot.
 context_source	Read the exact revision of the file attached to this chat and cite its source link.
 context_source	Retrieve the next byte range of the uploaded attachment using its revision ID.
 context_source	Read the exact revision of the file attached to this conversation and cite its source link.
 context_source	Retrieve the next byte range of an uploaded attachment by its revision ID.
-update_plan	Show the milestones for this migration and mark the testing phase in progress.
-update_plan	Revise the task plan to reflect that implementation is finished and review is underway.
-update_plan	Show the data migration milestones and mark testing as underway.
-update_plan	Update the plan because implementation is complete and review is in progress.
 web_search	Find recent articles about battery recycling and return titles and links.
 web_search	Search the internet for the official documentation on PostgreSQL indexing.
 web_search	Find recent articles on battery recycling and return their titles and links.
 web_search	Look online for official documentation about PostgreSQL indexes.
-context_handoff_read	List the silent teammate handoff notes frozen for this turn.
-context_handoff_read	Open the previous bot's frozen handoff revision to inspect its findings.
-context_handoff_read	List the silent colleague handoff notes frozen for this turn.
-context_handoff_read	Open the previous bot’s handoff note revision to inspect its findings.
 web_fetch	Extract the readable article from this exact public URL.
 web_fetch	Read the contents of the documentation link I supplied without using a browser session.
 web_fetch	Extract the readable article content from this public link.
 web_fetch	Read the documentation at the link I provided without a browser session.
-codex_request_guide	Explain how I can request a coding CLI task on my own computer from desktop chat.
-codex_request_guide	What is the supported route for asking the client machine to run a coding agent?
-codex_request_guide	Explain how to request a coding command-line tool on my computer from desktop chat.
-codex_request_guide	How can I request work from a coding agent on the client machine through the supported route?
 skill_load	Read the full instructions for the installed git-worktrees skill.
 skill_load	Load the enabled video-editing skill's procedure and referenced file path.
 skill_load	Read all instructions for the installed git-worktrees skill.

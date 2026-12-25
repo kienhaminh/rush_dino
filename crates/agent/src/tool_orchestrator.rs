@@ -261,7 +261,7 @@ async fn run_guarded(
         .as_ref()
         .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
         || match invocation.tool_name.as_str() {
-            "message_bot" | "channel_react" | "channel_profile" | "send_user" | "render_ui"
+            "message_bot" | "channel_profile" | "send_user" | "render_ui"
             | "request_user_input" | "subagent" => true,
             "channel_send" => [
                 "channel_id",
@@ -269,8 +269,10 @@ async fn run_guarded(
                 "caption",
                 "media",
                 "buttons",
+                "poll_options",
                 "pin_message_id",
                 "unpin_message_id",
+                "react_emoji",
             ]
             .iter()
             .any(|key| {
