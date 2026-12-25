@@ -33,7 +33,7 @@ use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 /// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
 pub const PANEL_WIDTH: Pixels = px(380.0);
 /// The panel is never taller, however much there is to show.
-const MAX_HEIGHT: Pixels = px(680.0);
+const MAX_HEIGHT: Pixels = px(760.0);
 /// Before the content has been laid out once.
 pub(super) const FIRST_HEIGHT: Pixels = px(320.0);
 /// Around the chat box.
@@ -53,6 +53,8 @@ const SHORT_LINE_HEIGHT: Pixels = px(30.0);
 /// Lines of one kind before the last one says how many more the Board has.
 const SHOWN: usize = 4;
 const DONE_SHOWN: usize = 3;
+/// Of Dino's last answer; the chat has the rest.
+const ANSWER_LINES: usize = 3;
 /// Resting bots stand in one row; the last place says how many more there are.
 const RESTING_SHOWN: usize = 9;
 
@@ -393,7 +395,12 @@ impl PanelView {
                     .justify_center()
                     .when(line.bot.is_some(), |place| place.child(face))
                     .when(line.bot.is_none(), |place| {
-                        place.child(theme::status_dot(DotTone::Attention, rush))
+                        let done = if short {
+                            DotTone::Ok
+                        } else {
+                            DotTone::Attention
+                        };
+                        place.child(theme::status_dot(tone.unwrap_or(done), rush))
                     }),
             )
             .child(
@@ -496,12 +503,20 @@ impl PanelView {
         })
     }
 
-    /// Dino's last words, a few lines of them: the chat has the rest.
+    /// The start of Dino's last words.
     fn answer(&self, rush: &RushTheme, cx: &App) -> Option<AnyElement> {
         let state = self.app_state.read(cx);
         let reply = model::answer(&state.messages, self.news, Utc::now())?;
-        let words = clean_message_preview(&renderable_message_markdown(reply))
-            .unwrap_or_else(|| "Sent something to look at".to_owned());
+        // Line by line, so that the points of a list do not run into each other.
+        let mut words = renderable_message_markdown(reply)
+            .lines()
+            .filter_map(clean_message_preview)
+            .take(ANSWER_LINES)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if words.is_empty() {
+            words = "Sent something to look at".to_owned();
+        }
         let row = h_flex()
             .id("menu-bar-answer")
             .w_full()
@@ -524,7 +539,7 @@ impl PanelView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .line_clamp(3)
+                        .line_clamp(ANSWER_LINES)
                         .text_ellipsis()
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.text)
@@ -537,8 +552,8 @@ impl PanelView {
     /// The bots that are free, in one row.
     fn resting(&self, brief: &Brief, rush: &RushTheme, cx: &App) -> Option<AnyElement> {
         let state = self.app_state.read(cx);
-        // Dino alone is no team; the sentence at the top says that it rests.
-        if state.agents.len() < 2 || brief.resting.is_empty() {
+        // Dino alone is no team, and the row to write to it is right below.
+        if brief.resting.iter().all(|bot| bot == DINO) {
             return None;
         }
         let bots: Vec<&AgentSummary> = brief
@@ -745,8 +760,8 @@ impl Render for PanelView {
         let way_back = self.way_back(rush, cx);
         // Bots do not go away with the model, but nothing is known of them without a server.
         let state = self.app_state.read(cx);
-        let brief = (state.server_status.is_ready() && !state.server_gated())
-            .then(|| brief(state, Utc::now()));
+        let knows = state.server_status.is_ready() && !state.server_gated() && state.agents_loaded;
+        let brief = knows.then(|| brief(state, Utc::now()));
         let board = brief
             .as_ref()
             .map(|brief| self.board(brief, rush, cx))

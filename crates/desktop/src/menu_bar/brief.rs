@@ -62,7 +62,7 @@ pub(crate) struct Brief {
     /// The latest first.
     pub done: Vec<Line>,
     pub todo: usize,
-    /// Bots with nothing to do.
+    /// Bots with nothing begun.
     pub resting: Vec<String>,
 }
 
@@ -119,6 +119,9 @@ impl Brief {
         } else if let Some(working) = self.working_says(dino) {
             rest.push("nothing is stuck".to_owned());
             working
+        } else if !self.waiting.is_empty() {
+            rest.push(format!("{} waiting", self.waiting.len()));
+            "No bot is working".to_owned()
         } else if self.resting.len() > 1 {
             "All bots are resting".to_owned()
         } else {
@@ -156,6 +159,10 @@ pub(crate) fn brief(state: &AppState, now: DateTime<Utc>) -> Brief {
         asks: state.needs_you.len(),
         ..Brief::default()
     };
+    if !state.agents_loaded {
+        // Without the bots every task looks as if nobody were on it.
+        return brief;
+    }
     // What a bot asks stands under "Needs you" already.
     let asks = |agent: &AgentSummary| {
         state
@@ -255,6 +262,10 @@ pub(crate) fn brief(state: &AppState, now: DateTime<Utc>) -> Brief {
     }
     done.sort_by_key(|(at, _)| Reverse(*at));
     brief.done = done.into_iter().map(|(_, line)| line).collect();
+    let begun: Vec<&Line> = brief.stuck.iter().chain(&brief.waiting).collect();
+    brief
+        .resting
+        .retain(|bot| !begun.iter().any(|line| line.bot.as_ref() == Some(bot)));
     brief
 }
 
