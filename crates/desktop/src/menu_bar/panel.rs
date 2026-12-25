@@ -6,7 +6,7 @@ use chrono::Utc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, input::Escape, tooltip::Tooltip, v_flex};
@@ -14,6 +14,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::brief::{Brief, DINO, Line, Opens, bot_name, brief};
 use super::model;
+use super::shape::{Outline, PANEL_WIDTH, ground, sheet_origin};
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, NewConversation,
     OpenSettings, Quit,
@@ -30,20 +31,14 @@ use crate::views::chat::renderable_message_markdown;
 use crate::views::chat::roster::clean_message_preview;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
-/// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
-pub const PANEL_WIDTH: Pixels = px(380.0);
 /// The panel is never taller, however much there is to show.
 const MAX_HEIGHT: Pixels = px(760.0);
 /// Before the content has been laid out once.
 pub(super) const FIRST_HEIGHT: Pixels = px(320.0);
-/// Around the chat box.
-const SIDE: Pixels = px(12.0);
 /// Where words, faces and buttons start and end.
 const INSET: Pixels = px(16.0);
-/// What a row under the pointer keeps from the panel's edge.
+/// What a row under the pointer and the chat box keep from the panel's edge.
 const ROW_SIDE: Pixels = px(8.0);
-/// The sheet of glass turns around the chat box in step with the box's own corners.
-pub const SHEET_RADIUS: Pixels = px(26.0);
 /// The face of a line of two rows, and of a line of one.
 const FACE: f32 = 28.0;
 const SMALL_FACE: f32 = 20.0;
@@ -66,9 +61,14 @@ struct Scrolls {
 }
 
 impl Scrolls {
-    /// Looks at how it was laid out; true when what shows that it goes on has to change.
-    fn measured(&mut self) -> bool {
-        let left = theme::left_below(&self.handle);
+    /// Looks at how it was laid out; true when what shows that it goes on has to change. Unless it
+    /// `scrolls`, it is only short of room while the panel grows.
+    fn measured(&mut self, scrolls: bool) -> bool {
+        let left = if scrolls {
+            theme::left_below(&self.handle)
+        } else {
+            px(0.0)
+        };
         std::mem::replace(&mut self.left, left) != left
     }
 
@@ -101,7 +101,14 @@ pub struct PanelView {
     placeholder: String,
     /// What the display leaves for the panel.
     room: Pixels,
+    /// How tall the content wants to be, up to the room there is, and how tall a sheet the window
+    /// has room for: it shrinks only once the sheet has.
     height: Pixels,
+    fits: Pixels,
+    /// The middle of the icon, from the sheet's left edge.
+    arrow: Pixels,
+    open: bool,
+    outline: Outline,
     board: Scrolls,
     /// Dino's last reply had not been seen when the panel opened.
     news: bool,
@@ -157,6 +164,10 @@ impl PanelView {
             placeholder,
             room: MAX_HEIGHT,
             height: FIRST_HEIGHT,
+            fits: FIRST_HEIGHT,
+            arrow: PANEL_WIDTH / 2.0,
+            open: false,
+            outline: Outline::new(0.0, FIRST_HEIGHT, PANEL_WIDTH / 2.0),
             board: Scrolls::default(),
             news: false,
             send_error: None,
@@ -164,9 +175,14 @@ impl PanelView {
         }
     }
 
-    /// How tall the content is, up to what the display has room for.
-    pub fn height(&self) -> Pixels {
-        self.height
+    /// How tall a sheet its window has room for.
+    pub fn fits(&self) -> Pixels {
+        self.fits
+    }
+
+    /// What the sheet looks like now.
+    pub fn outline(&self) -> Outline {
+        self.outline
     }
 
     /// About to show, with this much height left on the display. `news` is that Dino has replied
@@ -179,6 +195,20 @@ impl PanelView {
         cx.notify();
     }
 
+    /// It shows now, and comes out of the icon.
+    pub fn unfold(&mut self, cx: &mut Context<Self>) {
+        self.open = true;
+        cx.notify();
+    }
+
+    /// The arrow points here, counted from the sheet's left edge.
+    pub fn point_at(&mut self, icon: Pixels, cx: &mut Context<Self>) {
+        if self.arrow != icon {
+            self.arrow = icon;
+            cx.notify();
+        }
+    }
+
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let handle = if takes_messages(self.app_state.read(cx)) {
             self.composer.focus_handle(cx)
@@ -188,8 +218,10 @@ impl PanelView {
         window.focus(&handle, cx);
     }
 
-    /// Out of sight, nothing goes on listening.
+    /// It goes back into the icon, and nothing goes on listening.
     pub(super) fn closes(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        cx.notify();
         self.composer
             .update(cx, |composer, cx| composer.cancel_dictation(cx));
     }
@@ -232,16 +264,51 @@ impl PanelView {
         });
     }
 
-    /// The content was laid out this tall.
-    fn measured(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        if self.board.measured() {
+    /// Works out how tall the content wants to be. It was laid out as tall as the sheet is now:
+    /// `slack` is what was left over, and `bottom` where the last of it ends.
+    fn measured(
+        &mut self,
+        (slack, bottom): (Pixels, Pixels),
+        has_board: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hidden = if has_board {
+            self.board.handle.max_offset().y
+        } else {
+            px(0.0)
+        };
+        let whole = (bottom - sheet_origin().y + ROW_SIDE - slack + hidden).ceil();
+        let height = whole.min(self.room.min(MAX_HEIGHT));
+        if self.board.measured(whole > height) || self.height != height {
+            self.height = height;
             let view = cx.entity_id();
             window.on_next_frame(move |_, cx| cx.notify(view));
         }
-        if (f32::from(self.height) - f32::from(height)).abs() > 0.5 {
-            self.height = height;
+    }
+
+    /// The outline to draw now, on its way to where it belongs. The sheet of glass takes it along,
+    /// and the window makes room for it.
+    fn take_shape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
+        let follow = |id: &'static str, target: Pixels, window: &mut Window, cx: &mut App| {
+            let target = f32::from(target);
+            px(theme::follow_value(id, target, self.open, window, cx))
+        };
+        let height = follow("menu-bar-height", self.height, window, cx);
+        let arrow = follow("menu-bar-arrow", self.arrow, window, cx);
+        let open = theme::unfold_share("menu-bar-unfold", self.open, window, cx);
+        self.outline = Outline::new(open, height, arrow);
+        super::shape(&self.outline, cx);
+        let fits = if height == self.height {
+            height
+        } else {
+            self.fits.max(self.height)
+        };
+        if self.fits != fits {
+            self.fits = fits;
             super::fit(cx);
         }
+        height
     }
 
     /// How things stand, in one sentence, and the ways into the app.
@@ -750,6 +817,8 @@ impl Render for PanelView {
         if self.on_glass {
             rush = rush.on_glass();
         }
+        let height = self.take_shape(window, cx);
+        let outline = self.outline;
         let placeholder = placeholder(self.app_state.read(cx));
         if self.placeholder != placeholder {
             self.placeholder = placeholder.clone();
@@ -781,7 +850,7 @@ impl Render for PanelView {
                 )
                 .child(
                     v_flex()
-                        .px(SIDE)
+                        .px(ROW_SIDE)
                         .gap_1p5()
                         .child(self.composer.clone())
                         .children(
@@ -792,15 +861,17 @@ impl Render for PanelView {
                 )
         });
         let view = cx.weak_entity();
+        let has_board = !board.is_empty();
 
         let content = v_flex()
             .absolute()
             .top_0()
-            .left_0()
-            .w_full()
-            .max_h(self.room.min(MAX_HEIGHT))
-            .pb(SIDE)
+            .left(sheet_origin().x - outline.sheet.left())
+            .w(PANEL_WIDTH)
+            .h(height)
+            .pb(ROW_SIDE)
             .gap_3()
+            .opacity(outline.content)
             .child(self.header(brief.as_ref(), &rush, cx))
             .children(way_back)
             .when(!board.is_empty(), |content| {
@@ -834,26 +905,28 @@ impl Render for PanelView {
                         .children(quota),
                 )
             })
-            .children(talk)
             .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.measured(bounds.size.height, window, cx);
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+                // What is left over while the sheet shrinks stands above the chat box.
+                v_flex()
+                    .w_full()
+                    .flex_grow(1.0)
+                    .flex_shrink_0()
+                    .child(div().flex_1())
+                    .child(div().w_full().children(talk))
+                    .on_children_prepainted(move |parts, window, cx| {
+                        if let [slack, talk] = parts[..] {
+                            let _ = view.update(cx, |this, cx| {
+                                let laid_out = (slack.size.height, talk.bottom());
+                                this.measured(laid_out, has_board, window, cx);
+                            });
+                        }
+                    }),
             );
 
         div()
             .id("menu-bar-panel")
             .relative()
             .size_full()
-            .overflow_hidden()
-            .bg(rush.canvas)
             .text_color(rush.text)
             .font_family(crate::fonts::UI_FONT_FAMILY)
             .type_size(TYPE_BODY)
@@ -873,17 +946,40 @@ impl Render for PanelView {
             .on_action(|action: &GoBoard, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoChannels, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoSpaces, _, cx| super::in_app(action, cx))
-            .child(content)
+            // The window reaches further than the sheet: a press there is one beside the panel.
+            .on_any_mouse_down(move |press, _, cx| {
+                if !outline.sheet.contains(&press.position) {
+                    super::dismiss(cx);
+                }
+            })
+            .when(!self.on_glass, |panel| {
+                let clear = |color: gpui::Hsla| color.opacity(outline.solid);
+                panel.child(ground(
+                    outline,
+                    clear(rush.canvas),
+                    clear(rush.float_ring()),
+                    rush.shadow_float()
+                        .into_iter()
+                        .map(|shadow| gpui::BoxShadow {
+                            color: clear(shadow.color),
+                            ..shadow
+                        })
+                        .collect(),
+                ))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(outline.sheet.left())
+                    .top(outline.sheet.top())
+                    .w(outline.sheet.size.width)
+                    .h(outline.sheet.size.height)
+                    .overflow_hidden()
+                    .child(content),
+            )
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::theme::RADIUS_LG;
-
-    #[test]
-    fn the_sheet_turns_in_step_with_the_chat_box() {
-        assert_eq!(SHEET_RADIUS, RADIUS_LG + SIDE);
-    }
-}
+#[path = "panel_tests.rs"]
+mod tests;

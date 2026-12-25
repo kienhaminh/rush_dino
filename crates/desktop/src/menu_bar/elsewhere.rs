@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::Window;
 
-use super::{Event, Glyph, Look, Rect, Spot};
+use super::{Event, Glyph, Look, Outline, Rect, Spot};
 
 pub struct StatusItem(Infallible);
 
@@ -24,6 +24,10 @@ impl StatusItem {
     }
 
     pub fn spot(&self) -> Option<Spot> {
+        match self.0 {}
+    }
+
+    pub fn frame(&self) -> Option<Rect> {
         match self.0 {}
     }
 }
@@ -53,6 +57,10 @@ impl NativeWindow {
     }
 
     pub fn become_panel(&self) {
+        match self.0 {}
+    }
+
+    pub fn undress(&self) {
         match self.0 {}
     }
 
@@ -93,7 +101,11 @@ impl Glass {
         None
     }
 
-    pub fn lie_under(&self, _: &NativeWindow, _: f64, _: bool) {
+    pub fn lie_under(&self, _: &NativeWindow, _: bool) {
+        match self.0 {}
+    }
+
+    pub fn take_shape(&self, _: &Outline) {
         match self.0 {}
     }
 }

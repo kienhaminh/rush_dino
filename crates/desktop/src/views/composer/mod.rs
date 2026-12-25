@@ -1515,6 +1515,10 @@ impl Composer {
             .into_any_element()
     }
 
+    fn has_content(&self) -> bool {
+        self.has_text || !self.attachments.is_empty()
+    }
+
     /// The toolbar's last button. Send stays put: tonal while the box is empty, indigo once there
     /// is something to send. While the team works and the box is empty, Stop takes its place.
     fn render_send(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -1529,7 +1533,7 @@ impl Composer {
                 .items_center()
                 .justify_center()
         };
-        let has_content = self.has_text || !self.attachments.is_empty();
+        let has_content = self.has_content();
         if self.working && !has_content {
             return base("stop")
                 .cursor_pointer()
@@ -1999,7 +2003,9 @@ impl Composer {
         v_flex()
             .w_full()
             .gap_0p5()
-            .child(self.render_textarea(rush))
+            .when(!self.one_row || self.has_text, |rows| {
+                rows.child(self.render_textarea(rush))
+            })
             .child(
                 h_flex()
                     .h(px(ROUND))
@@ -2114,9 +2120,13 @@ impl Render for Composer {
                         .w_full()
                         .gap_0p5()
                         .items_end()
-                        .child(self.render_textarea(rush).flex_1().pb_1())
-                        .child(self.render_mic(rush, cx))
-                        .child(self.render_send(rush, cx)),
+                        .child(self.render_textarea(rush).flex_1().pl_2().pb_1())
+                        // One button: to speak while there is nothing to send, then to send.
+                        .child(if self.has_content() || self.working {
+                            self.render_send(rush, cx)
+                        } else {
+                            self.render_mic(rush, cx)
+                        }),
                 )
                 .into_any_element()
         } else {
@@ -2152,12 +2162,16 @@ impl Render for Composer {
             .id(SharedString::from(format!("{}-field", self.id)))
             .relative()
             .w_full()
-            .bg(rush.surface)
+            .map(|field| {
+                if self.one_row {
+                    crate::theme::capsule_field(field, &rush).p_1()
+                } else {
+                    field.bg(rush.surface).rounded(RADIUS_LG).p_1p5()
+                }
+            })
             .border_color(rush.hair2)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rush.accent))
             .when(drag_over, |s| s.bg(rush.accent_surface))
-            .rounded(RADIUS_LG)
-            .p_1p5()
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -2244,7 +2258,11 @@ impl Render for Composer {
                         .gap_2()
                         .items_center()
                         .justify_center()
-                        .rounded(RADIUS_LG)
+                        .rounded(if self.one_row {
+                            crate::theme::RADIUS_CAPSULE
+                        } else {
+                            RADIUS_LG
+                        })
                         .bg(rush.accent_surface)
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)
@@ -2343,11 +2361,13 @@ impl Render for Composer {
                     ),
                 )
             })
-            .child(
+            .child(if self.one_row {
+                field.into_any_element()
+            } else {
                 EmbeddedField::new(field, self.input.clone())
                     .floating(SharedString::from(format!("{}-focus", self.id)))
-                    .on_glass(self.on_glass),
-            )
+                    .into_any_element()
+            })
     }
 }
 

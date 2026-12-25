@@ -7,12 +7,12 @@ use super::{
     setup_home_empty, setup_home_failed, setup_home_needs_provider, setup_home_needs_you,
 };
 use gpui::{
-    AnyView, AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Pixels, Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop,
-    linear_gradient, px, size,
+    AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels,
+    Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 use rushdino_desktop::{
-    menu_bar::{PANEL_WIDTH, PanelView, SHEET_RADIUS},
+    menu_bar::{PANEL_WIDTH, PanelView, ground, window_size},
     models::{AgentActivity, AgentMood, AgentSummary, BotTask, BotTaskWait, ChatRole},
     state::{AppState, ServerStatus},
     theme::{ActiveRushTheme as _, AppearancePreference},
@@ -59,32 +59,36 @@ const ON_GLASS: [&str; 6] = [
     "answered",
     "long",
 ];
-/// How much of the desktop shows around the sheet.
-const AROUND: Pixels = px(28.0);
+/// What lies behind the panel. For a panel on glass it stands in for the glass too, which no
+/// capture has: strong colours under as thin a veil as the system leaves over them.
+struct Desktop {
+    panel: Entity<PanelView>,
+    glass: bool,
+}
 
-/// Stands in for the system's glass, which no capture has: what lies behind in strong colours,
-/// under as thin a veil as the system leaves over it.
-struct Sheet(Entity<PanelView>);
-
-impl Render for Sheet {
+impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let (veil, series) = (if rush.is_dark { 0.68 } else { 0.72 }, rush.series);
+        let outline = self.panel.read(cx).outline();
         div()
             .size_full()
-            .p(AROUND)
-            .bg(linear_gradient(
-                160.0,
-                linear_color_stop(series.indigo, 0.1),
-                linear_color_stop(series.amber, 0.9),
-            ))
-            .child(
-                div()
-                    .size_full()
-                    .rounded(SHEET_RADIUS)
-                    .bg(rush.canvas.alpha(veil))
-                    .child(self.0.clone()),
-            )
+            .bg(rush.chrome)
+            .when(self.glass, |desktop| {
+                desktop
+                    .bg(linear_gradient(
+                        160.0,
+                        linear_color_stop(series.indigo, 0.1),
+                        linear_color_stop(series.amber, 0.9),
+                    ))
+                    .child(ground(
+                        outline,
+                        rush.canvas.alpha(veil),
+                        rush.canvas.alpha(0.0),
+                        Vec::new(),
+                    ))
+            })
+            .child(self.panel.clone())
     }
 }
 
@@ -117,7 +121,7 @@ pub fn capture(
             });
             // The app gives the window its content's height; here it is measured in a tall one.
             let (tall, view) = open(cx, app_state, TALL, text, glass);
-            let height = cx.update(|app| view.read(app).height());
+            let height = cx.update(|app| view.read(app).fits());
             close(cx, tall);
             let (window, _) = open(cx, app_state, height, text, glass);
             let kind = if glass { "glass_" } else { "" };
@@ -139,28 +143,30 @@ fn open(
     text: &str,
     glass: bool,
 ) -> (AnyWindowHandle, Entity<PanelView>) {
-    let mut view = None;
-    let around = if glass { AROUND * 2.0 } else { px(0.0) };
+    let (mut view, mut behind) = (None, None);
     let window: AnyWindowHandle = cx
-        .open_offscreen_window(
-            size(PANEL_WIDTH + around, height + around),
-            |window, app| {
-                let panel = app.new(|cx| PanelView::new(app_state.clone(), glass, window, cx));
-                panel.update(app, |panel, cx| panel.focus(window, cx));
-                view = Some(panel.clone());
-                let sheet: AnyView = if glass {
-                    app.new(|_| Sheet(panel)).into()
-                } else {
-                    panel.into()
-                };
-                app.new(|cx| gpui_component::Root::new(sheet, window, cx))
-            },
-        )
+        .open_offscreen_window(window_size(height), |window, app| {
+            let panel = app.new(|cx| PanelView::new(app_state.clone(), glass, window, cx));
+            panel.update(app, |panel, cx| {
+                panel.point_at(PANEL_WIDTH / 2.0, cx);
+                panel.unfold(cx);
+                panel.focus(window, cx);
+            });
+            view = Some(panel.clone());
+            let desktop = app.new(|_| Desktop { panel, glass });
+            behind = Some(desktop.clone());
+            app.new(|cx| gpui_component::Root::new(desktop, window, cx))
+        })
         .expect("open the menu bar panel")
         .into();
     settle(cx);
     if !text.is_empty() {
         cx.simulate_input(window, text);
+        settle(cx);
+    }
+    // The stand-in for the glass takes the outline that the panel drew last.
+    if let Some(desktop) = behind {
+        cx.update(|app| desktop.update(app, |_, cx| cx.notify()));
         settle(cx);
     }
     (window, view.expect("the panel is made with its window"))

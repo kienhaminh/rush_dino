@@ -14,27 +14,29 @@ mod model;
 mod native;
 mod panel;
 mod prefs;
+mod shape;
 
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    Action, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, Styled as _,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, px, size,
+    Action, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, Pixels,
+    Styled as _, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, px,
 };
 use gpui_component::Root;
 
 use crate::app_menu::{OpenSettings, Quit};
 use crate::state::{AppState, NavSection};
-use crate::theme::ActiveRushTheme as _;
+use crate::theme::{self, ActiveRushTheme as _};
 use model::Unread;
 use native::{ClickAway, Glass, HotKey, NativeWindow, StatusItem};
 
 pub use icon::png as glyph_png;
 pub use model::{Face, Look};
-pub use panel::{PANEL_WIDTH, PanelView, SHEET_RADIUS};
+pub use panel::PanelView;
 pub use prefs::MenuBarPrefs;
+pub use shape::{Outline, PANEL_WIDTH, ground, window_size};
 
 /// The keys that open the panel from any app, as the menus write them.
 pub const SHORTCUT: &str = "⌥⇧Space";
@@ -70,6 +72,8 @@ enum Event {
     ClickedAway,
     /// RushDino came to the front, or back from being hidden.
     CameToFront,
+    /// The icon got wider or narrower, or others beside it did.
+    IconMoved,
 }
 
 /// The icon's menu, under a right click.
@@ -135,9 +139,12 @@ struct Spot {
     room: Rect,
 }
 
-/// Between the menu bar and the panel, and between the panel and the edges of the display.
-const PANEL_DROP: f64 = 6.0;
+/// Between the panel and the edges of the display.
 const PANEL_EDGE: f64 = 8.0;
+
+fn points(length: Pixels) -> f64 {
+    f64::from(f32::from(length))
+}
 
 impl Spot {
     /// The most height a panel can have here.
@@ -147,16 +154,19 @@ impl Spot {
 
     /// Under the icon, or under the menu bar when the icon has slid away above the display.
     fn panel_top(&self) -> f64 {
-        self.icon.y.min(self.room.top()) - PANEL_DROP
+        self.icon.y.min(self.room.top()) - points(shape::DROPS_BY)
+    }
+
+    fn middle(&self) -> f64 {
+        self.icon.x + self.icon.width / 2.0
     }
 
     /// A panel of this size hangs from the middle of the icon and stays whole on its display.
     fn panel(&self, width: f64, height: f64) -> Rect {
         let height = height.min(self.height_left());
-        let middle = self.icon.x + self.icon.width / 2.0;
         let last = self.room.right() - PANEL_EDGE - width;
         Rect {
-            x: (middle - width / 2.0)
+            x: (self.middle() - width / 2.0)
                 .min(last)
                 .max(self.room.x + PANEL_EDGE)
                 .round(),
@@ -200,7 +210,18 @@ struct Panel {
 /// The panel while it shows.
 struct Open {
     spot: Spot,
+    /// The panel's left edge, which stays when the icon moves: only the arrow follows.
+    left: f64,
+    /// The icon as it stands on the main display.
+    icon: Option<Rect>,
     _click_away: Option<ClickAway>,
+}
+
+impl Open {
+    /// The middle of the icon, from the panel's left edge.
+    fn arrow(&self) -> Pixels {
+        px((self.spot.middle() - self.left) as f32)
+    }
 }
 
 /// Puts the icon in the menu bar, unless it is switched off, and answers it from then on.
@@ -456,6 +477,23 @@ fn answer(event: Event, cx: &mut AsyncApp) {
                 native.take_free_keys();
             }
         }
+        Event::IconMoved => cx.update(|cx| {
+            let bar = cx.global_mut::<MenuBar>();
+            let (Some(open), Some(icon)) = (&mut bar.open, &bar.icon) else {
+                return;
+            };
+            let now = icon.frame();
+            if let (Some(was), Some(now)) = (open.icon, now) {
+                open.spot.icon.x += now.x - was.x;
+                open.spot.icon.width = now.width;
+            }
+            open.icon = now;
+            let arrow = open.arrow();
+            let view = bar.panel.as_ref().map(|panel| panel.view.clone());
+            if let Some(view) = view {
+                view.update(cx, |view, cx| view.point_at(arrow, cx));
+            }
+        }),
         Event::Chosen(choice) => cx.update(|cx| match choice {
             Choice::Open => show_app(cx),
             Choice::Settings => in_app(&OpenSettings, cx),
@@ -482,7 +520,10 @@ fn open_panel(at: Option<Spot>, cx: &mut AsyncApp) {
             .map(|panel| panel.view.clone());
         let _ = window.update(cx, |_, window, cx| {
             if let Some(view) = view {
-                view.update(cx, |view, cx| view.focus(window, cx));
+                view.update(cx, |view, cx| {
+                    view.unfold(cx);
+                    view.focus(window, cx);
+                });
             }
         });
     });
@@ -514,31 +555,40 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
     if stale {
         bar.usage_read = Some(Instant::now());
     }
-    bar.open = Some(Open {
-        spot,
-        _click_away: ClickAway::watch(events),
-    });
     if let Some(icon) = &bar.icon {
         icon.set_open(true);
     }
+    let open = Open {
+        spot,
+        left: spot.panel(points(PANEL_WIDTH), 0.0).x,
+        icon: bar.icon.as_ref().and_then(StatusItem::frame),
+        _click_away: ClickAway::watch(events),
+    };
+    let arrow = open.arrow();
+    bar.open = Some(open);
     let unread = bar.unread.get();
     let panel = bar.panel.as_ref()?;
     let (window, view) = (panel.window, panel.view.clone());
     refresh_look(cx);
     view.update(cx, |view, cx| {
         view.opens(px(spot.height_left() as f32), unread, cx);
+        view.point_at(arrow, cx);
     });
-    window
-        .update(cx, |_, window, cx| window.draw(cx).clear(cx))
-        .ok()?;
+    // The first time says how tall it is, and the second draws it so.
+    for _ in 0..2 {
+        window
+            .update(cx, |_, window, cx| window.draw(cx).clear(cx))
+            .ok()?;
+    }
     Some((Place::now(cx)?, window))
 }
 
-/// Where the open panel belongs, as tall as its content, and the look of the sheet under it.
+/// Where the open panel's window belongs, with room for its sheet, and the look of the sheet.
 struct Place {
     native: NativeWindow,
     glass: Option<Glass>,
     at: Rect,
+    outline: Outline,
     dark: bool,
 }
 
@@ -546,22 +596,40 @@ impl Place {
     fn now(cx: &App) -> Option<Self> {
         let bar = cx.try_global::<MenuBar>()?;
         let (open, panel) = (bar.open.as_ref()?, bar.panel.as_ref()?);
+        let view = panel.view.read(cx);
+        let (window, sheet) = (window_size(view.fits()), shape::sheet_origin());
+        let (top, height) = (open.spot.panel_top(), points(window.height));
         Some(Self {
             native: panel.native.clone(),
             glass: panel.glass.clone(),
-            at: open.spot.panel(
-                f64::from(f32::from(PANEL_WIDTH)),
-                f64::from(f32::from(panel.view.read(cx).height())).ceil(),
-            ),
+            at: Rect {
+                x: open.left - points(sheet.x),
+                y: top + points(sheet.y) - height,
+                width: points(window.width),
+                height,
+            },
+            outline: view.outline(),
             dark: cx.rush_theme().is_dark,
         })
     }
 
     fn take(&self) {
-        if let Some(glass) = &self.glass {
-            glass.lie_under(&self.native, f64::from(f32::from(SHEET_RADIUS)), self.dark);
-        }
+        self.native.undress();
         self.native.place(self.at);
+        if let Some(glass) = &self.glass {
+            glass.lie_under(&self.native, self.dark);
+            glass.take_shape(&self.outline);
+        }
+    }
+}
+
+/// The sheet of glass follows what is drawn on it.
+fn shape(outline: &Outline, cx: &App) {
+    let panel = cx
+        .try_global::<MenuBar>()
+        .and_then(|bar| bar.panel.as_ref());
+    if let Some(glass) = panel.and_then(|panel| panel.glass.as_ref()) {
+        glass.take_shape(outline);
     }
 }
 
@@ -571,7 +639,7 @@ fn make_panel(app_state: Entity<AppState>, cx: &mut App) -> Option<Panel> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(PANEL_WIDTH, panel::FIRST_HEIGHT),
+            window_size(panel::FIRST_HEIGHT),
             cx,
         ))),
         titlebar: None,
@@ -581,11 +649,7 @@ fn make_panel(app_state: Entity<AppState>, cx: &mut App) -> Option<Panel> {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        window_background: if on_glass {
-            WindowBackgroundAppearance::Transparent
-        } else {
-            WindowBackgroundAppearance::Opaque
-        },
+        window_background: WindowBackgroundAppearance::Transparent,
         ..WindowOptions::default()
     };
     let mut made = None;
@@ -624,16 +688,33 @@ fn close_panel(cx: &mut AsyncApp) {
         });
         let bar = cx.global_mut::<MenuBar>();
         bar.open = None;
-        bar.closed_at = Some(Instant::now());
+        let closed_at = Instant::now();
+        bar.closed_at = Some(closed_at);
         if let Some(icon) = &bar.icon {
             icon.set_open(false);
         }
         view.update(cx, |view, cx| view.closes(cx));
-        Some(native)
+        Some((native, closed_at, theme::motion_allowed(cx)))
     });
-    if let Some(native) = native {
+    let Some((native, closed_at, folds)) = native else {
+        return;
+    };
+    if !folds {
         native.hide();
+        return;
     }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(theme::FOLD).await;
+        // Opened again meanwhile, it unfolds from where it was.
+        let stays_closed = cx.update(|cx| {
+            let bar = cx.try_global::<MenuBar>();
+            bar.is_some_and(|bar| bar.open.is_none() && bar.closed_at == Some(closed_at))
+        });
+        if stays_closed {
+            native.hide();
+        }
+    })
+    .detach();
 }
 
 /// Puts the panel away: Escape, ⌘W, or the keyboard went to another window.
@@ -716,7 +797,7 @@ mod tests {
     fn the_panel_hangs_from_the_icon_and_stays_on_its_display() {
         let middle = icon(700.0, LAPTOP).panel(380.0, 400.0);
         assert_eq!(middle.x + middle.width / 2.0, 717.0);
-        assert_eq!(middle.top(), LAPTOP.top() - PANEL_DROP);
+        assert_eq!(middle.top(), LAPTOP.top() - 12.0);
         assert_eq!(middle.height, 400.0);
 
         let right = icon(1400.0, LAPTOP).panel(380.0, 400.0);
@@ -745,7 +826,7 @@ mod tests {
             },
             room: LAPTOP,
         };
-        assert_eq!(hidden.panel(380.0, 400.0).top(), LAPTOP.top() - PANEL_DROP);
+        assert_eq!(hidden.panel(380.0, 400.0).top(), LAPTOP.top() - 12.0);
     }
 
     #[test]
