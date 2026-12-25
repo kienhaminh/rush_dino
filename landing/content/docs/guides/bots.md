@@ -23,7 +23,7 @@ Dino and teammates reply concisely in their own voices, group related thoughts i
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
+Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. When work starts, the portrait switches back to the bot's activity.
 

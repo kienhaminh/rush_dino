@@ -1505,7 +1505,9 @@ pub fn render_transcript_area(
         view.transcript_agents = arc;
     }
 
-    let header_lead = crate::shell::row_start(px(16.0), view.app_state().read(cx), window);
+    let header_end = crate::shell::row_end(px(16.0), view.inspector_share);
+    // As much on both sides, so the pill stays over the middle of the chat.
+    let header_lead = crate::shell::row_start(header_end, view.app_state().read(cx), window);
     let header = render_transcript_header(
         view,
         active_agent.as_ref(),
@@ -1517,6 +1519,7 @@ pub fn render_transcript_area(
             None
         },
         header_lead,
+        header_end,
         rush,
         cx,
     );
@@ -1810,6 +1813,7 @@ fn render_transcript_header(
     bot_name: &str,
     active_run: Option<&ConversationRun>,
     lead: gpui::Pixels,
+    end: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -1822,7 +1826,7 @@ fn render_transcript_header(
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
         .pl(lead)
-        .pr_4()
+        .pr(end)
         .items_center()
         .justify_center()
         .child({
