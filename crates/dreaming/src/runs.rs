@@ -250,27 +250,3 @@ fn map_run(row: &SqliteRow) -> Result<DreamRun> {
         finished_at: row.try_get("finished_at")?,
     })
 }
-
-/// The last Main reply dreams measured, by message rowid.
-pub(crate) async fn measured_rowid(pool: &SqlitePool) -> Result<i64> {
-    Ok(
-        sqlx::query_scalar("SELECT measured_rowid FROM dream_checkpoints WHERE singleton=1")
-            .fetch_optional(pool)
-            .await?
-            .unwrap_or(0),
-    )
-}
-
-/// Moves the measured reply forward, never back.
-pub(crate) async fn advance_measured(tx: &mut Transaction<'_, Sqlite>, rowid: i64) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO dream_checkpoints (singleton,measured_rowid,updated_at) VALUES (1,?1,?2) \
-         ON CONFLICT(singleton) DO UPDATE SET measured_rowid=MAX(measured_rowid,excluded.measured_rowid), \
-         updated_at=excluded.updated_at",
-    )
-    .bind(rowid)
-    .bind(Utc::now().to_rfc3339())
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
-}

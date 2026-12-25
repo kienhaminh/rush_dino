@@ -373,27 +373,7 @@ impl AgentManager {
                 write_bot(&mut connection, &saved, avatar_json.as_deref(), create).await?;
             }
 
-            if let (Some(prev), Some(new_model)) = (
-                previous,
-                saved
-                    .model
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty()),
-            ) {
-                let prev_model = prev.model.as_deref().map(str::trim);
-                if prev_model != Some(new_model) {
-                    if let Err(error) = crate::memory::dream_hooks::mark_bot_model_changed(
-                        pool.as_ref(),
-                        &saved.id,
-                        new_model,
-                    )
-                    .await
-                    {
-                        tracing::warn!(bot = %saved.id, %error, "could not mark SIM entries stale after model change");
-                    }
-                }
-            }
+            drop(previous);
         }
 
         self.bots

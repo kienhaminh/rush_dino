@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use rushdino_common::config::DreamingConfig;
 use rushdino_providers::{CompletionsProvider, Provider};
 
 use super::{bot_ready_for_silent_commit, flush_staged_for_idle_bots, STAGED_GATE_REASON};
@@ -9,7 +8,6 @@ use rushdino_agent::observations::{Evidence, Observation, ObservationKind, Prove
 
 use crate::{
     consolidate::{infer_memory_scope, Consolidator, Plan},
-    measure::Measurer,
     records::{pending_edits, DerivedRecord, DreamChange},
 };
 
@@ -96,7 +94,6 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         token_budget: 10_000,
         pin_max_chars: 200,
         idle_commit_cooldown_minutes: 15,
-        calibration_tripped: false,
     };
 
     let mut plan = Plan::default();
@@ -295,110 +292,6 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
         .unwrap();
     assert_eq!(inbox_count, 0);
     assert_eq!(run_count, 1);
-}
-
-#[tokio::test]
-async fn per_bot_guidance_reaches_only_target_bot_and_respects_per_target_budget() {
-    let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::db::open_and_migrate(&home.path().join("data.db"))
-        .await
-        .unwrap();
-    sqlx::query(
-        "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'completed', '2026-12-03T00:00:00Z')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    for (id, target, text, evidence, created_at) in [
-        (
-            "m-strong",
-            "main",
-            "When replying to user, verify paths.",
-            "[\"o1\",\"o2\"]",
-            "2026-12-03T00:00:01Z",
-        ),
-        (
-            "m-weak",
-            "main",
-            "When replying to user, keep replies short.",
-            "[\"o3\"]",
-            "2026-12-03T00:00:02Z",
-        ),
-        (
-            "w-strong",
-            "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            "When drafting code, include unit tests.",
-            "[\"o4\",\"o5\"]",
-            "2026-12-03T00:00:03Z",
-        ),
-        (
-            "w-weak",
-            "agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            "When drafting docs, add a short summary.",
-            "[\"o6\"]",
-            "2026-12-03T00:00:04Z",
-        ),
-        (
-            "r-only",
-            "agent:reviewer",
-            "When reviewing PRs, inspect diffs first.",
-            "[\"o7\",\"o8\"]",
-            "2026-12-03T00:00:05Z",
-        ),
-    ] {
-        sqlx::query(
-            "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, target, text, evidence_json, status, version, created_at, updated_at) \
-             VALUES (?1, 'guidance', 'team', ?1, 'global', 'general', 'positive', ?2, ?3, ?4, 'active', 1, ?5, ?5)",
-        )
-        .bind(id)
-        .bind(target)
-        .bind(text)
-        .bind(evidence)
-        .bind(created_at)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
-
-    // Budget of 50 chars per target retires only the weaker item of `main` and of `agent:dddddddd-dddd-4ddd-8ddd-dddddddddddd`
-    // independently, keeping both strong items active.
-    let settings = DreamingConfig {
-        guidance_budget_chars: 50,
-        ..DreamingConfig::default()
-    };
-    let provider = Provider::OpenRouter(CompletionsProvider::new(
-        "http://127.0.0.1:9".to_owned(),
-        "noop".to_owned(),
-        None,
-        Some("openrouter".to_owned()),
-    ));
-    let choice = rushdino_agent::background_model::BackgroundChoice {
-        provider: Arc::new(provider),
-        provider_name: "openrouter".into(),
-        profile_id: None,
-        model: "noop".into(),
-    };
-    let judge = crate::judge::DreamJudge::new(None, None, &choice.provider, &choice.model);
-    let routes = crate::routing::DreamRoutes::single_for_test("main", &choice, judge);
-    let measurer = Measurer {
-        pool: &pool,
-        routes: &routes,
-        dream_id: "dream",
-        settings: &settings,
-    };
-    measurer.verdicts().await.unwrap();
-
-    let statuses: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, status FROM derived_records ORDER BY id")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    let map: std::collections::HashMap<_, _> = statuses.into_iter().collect();
-    assert_eq!(map["m-strong"], "active");
-    assert_eq!(map["m-weak"], "retired");
-    assert_eq!(map["w-strong"], "active");
-    assert_eq!(map["w-weak"], "retired");
-    assert_eq!(map["r-only"], "active");
 }
 
 #[tokio::test]

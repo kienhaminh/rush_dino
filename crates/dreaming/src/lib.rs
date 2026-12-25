@@ -4,8 +4,6 @@
 //! resumes without duplicate effects.
 use rushdino_workspace_hack as _;
 
-mod behavior;
-mod calibration;
 mod chat_memory;
 mod checks;
 mod comprehend;
@@ -17,20 +15,13 @@ pub(crate) mod idle_gate;
 pub mod impact;
 mod issues;
 pub mod judge;
-mod learning;
-pub mod measure;
 mod private_pins;
 pub mod records;
-pub mod research;
 pub(crate) mod routing;
 pub mod runs;
 pub mod schedule;
 pub mod signals;
-pub mod sim;
-pub mod skill_proposals;
-mod team_nominations;
 pub use rushdino_agent::tracing::dream_telemetry as telemetry;
-mod versions;
 
 use std::sync::Arc;
 
@@ -55,6 +46,14 @@ pub async fn collect_task_signals(pool: &SqlitePool) -> Result<()> {
     issues::collect_if_dirty(pool).await
 }
 
+pub(crate) fn target_scope_for_bot(bot_id: &str) -> String {
+    if bot_id == MAIN_BOT_SLUG {
+        MAIN_BOT_SLUG.to_owned()
+    } else {
+        format!("agent:{bot_id}")
+    }
+}
+
 /// Flushes staged Dreaming changes for bots that are now sleeping past `cooldown_minutes`.
 pub async fn flush_staged_changes(pool: &SqlitePool, cooldown_minutes: u32) -> Result<usize> {
     idle_gate::flush_staged_for_idle_bots(
@@ -75,15 +74,10 @@ pub struct Dreamer {
     bots: Arc<AgentManager>,
     /// Main's base prompt without guidance/pins, for comprehension tests.
     base_prompt: Arc<String>,
-    /// The runtime home containing skills considered for proposals.
-    home: std::path::PathBuf,
     /// The longest a Pinned instruction may be, as Main's pins are bounded.
     pin_max_chars: usize,
     /// Runtime safety guards (daily/weekly spend budgets).
     safety: Arc<rushdino_agent::safety::Safety>,
-    /// Tool registry providing read-only `web_search` for quarantined research.
-    tools: Arc<rushdino_agent::tool_registry::ToolRegistry>,
-    skills: Arc<rushdino_agent::skill_manager::SkillManager>,
 }
 
 /// Why a dream ended, when it did not complete.
@@ -99,11 +93,8 @@ impl Dreamer {
         background: BackgroundModels,
         bots: Arc<AgentManager>,
         base_prompt: Arc<String>,
-        home: std::path::PathBuf,
         pin_max_chars: usize,
         safety: Arc<rushdino_agent::safety::Safety>,
-        tools: Arc<rushdino_agent::tool_registry::ToolRegistry>,
-        skills: Arc<rushdino_agent::skill_manager::SkillManager>,
     ) -> Self {
         Self {
             pool,
@@ -113,11 +104,8 @@ impl Dreamer {
             background,
             bots,
             base_prompt,
-            home,
             pin_max_chars,
             safety,
-            tools,
-            skills,
         }
     }
 
@@ -132,11 +120,8 @@ impl Dreamer {
             parts.background,
             parts.agent_manager,
             parts.base_prompt,
-            parts.home_dir,
             parts.pinned_instructions_max_chars,
             parts.safety,
-            parts.tool_registry,
-            parts.skill_manager,
         )
     }
 
@@ -180,16 +165,12 @@ impl Dreamer {
     }
 
     async fn dream(&self, id: &str, settings: &DreamingConfig) -> Result<Outcome> {
-        if let Err(error) = versions::recover(&self.pool, &self.home).await {
-            tracing::warn!(%error, "skill transition recovery deferred");
-        }
         flush_staged_changes(&self.pool, settings.idle_commit_cooldown_minutes).await?;
         collect_task_signals(&self.pool).await?;
         if let Err(error) = maintain_context_graph(&self.pool).await {
             tracing::warn!(%error, "context graph maintenance deferred");
         }
         issues::sync_changes(&self.pool).await?;
-        learning::monitor(&self.pool, &self.home, id).await?;
         let queued = issues::pending(&self.pool).await?;
         let checkpoint = runs::checkpoint(&self.pool).await?;
         let latest = latest(&self.pool).await?;
@@ -204,26 +185,10 @@ impl Dreamer {
                 .fetch_one(self.pool.as_ref())
                 .await?;
         let has_work = queued
-            || (settings.max_operations > 0 && learning::pending(&self.pool).await?)
             || pending_judgments
             || (experience_pending && experience_ready)
             || chat_memory_pending
-            || latest.is_beyond(&checkpoint)
-            || skill_proposals::has_ready(
-                &self.pool,
-                &self.home,
-                settings.token_budget,
-                settings.max_operations,
-            )
-            .await?
-            || skill_proposals::has_ready_playbook_proposals(
-                &self.pool,
-                &self.home,
-                settings.max_operations,
-            )
-            .await?
-            || sim::has_stale_model(&self.pool).await?
-            || (settings.web_research_enabled && research::has_queued_agenda(&self.pool).await?);
+            || latest.is_beyond(&checkpoint);
         let skipped = || {
             Ok((
                 DreamStatus::Skipped,
@@ -336,14 +301,6 @@ impl Dreamer {
                 ),
                 Err(error) => tracing::warn!(dream = id, %error, "experience stage failed"),
             }
-            let measurer = measure::Measurer {
-                pool: &self.pool,
-                routes: &routes,
-                dream_id: id,
-                settings,
-            };
-            measurer.run().await?;
-            let calibration_tripped = measure::calibration_tripped(&self.pool, settings).await?;
             let consolidator = Consolidator {
                 pool: &self.pool,
                 routes: &routes,
@@ -354,7 +311,6 @@ impl Dreamer {
                 token_budget: settings.token_budget,
                 pin_max_chars: self.pin_max_chars,
                 idle_commit_cooldown_minutes: settings.idle_commit_cooldown_minutes,
-                calibration_tripped,
             };
             consolidator.rerun_regressions().await?;
             let after = runs::checkpoint(&self.pool).await?.observation_sequence;
@@ -364,9 +320,6 @@ impl Dreamer {
                 Consolidated::OverBudget => return Ok(over_budget()),
             };
             issues::sync_changes(&self.pool).await?;
-            if let Err(error) = research::mine_learning_gaps(&self.pool).await {
-                tracing::warn!(dream = id, %error, "learning gap mining failed");
-            }
             if more || runs::spent(&self.pool, id).await? >= settings.token_budget {
                 return Ok(over_budget());
             }
@@ -390,73 +343,6 @@ impl Dreamer {
                 }
                 Err(error) => tracing::warn!(dream = id, %error, "chat memory stage failed"),
             }
-            let spent = runs::spent(&self.pool, id).await?;
-            if settings.web_research_enabled && settings.max_research_per_dream > 0 {
-                let searcher = research::RegistryWebSearcher {
-                    tools: self.tools.clone(),
-                };
-                if let Err(error) = (research::Researcher {
-                    pool: &self.pool,
-                    home: &self.home,
-                    routes: &routes,
-                    safety: &self.safety,
-                    searcher: &searcher,
-                    dream_id: id,
-                    max_items: settings.max_research_per_dream,
-                    token_budget: settings.token_budget.saturating_sub(spent),
-                })
-                .run()
-                .await
-                {
-                    tracing::warn!(dream = id, %error, "web research stage failed");
-                }
-            }
-            let spent = runs::spent(&self.pool, id).await?;
-            if let Err(error) = skill_proposals::propose_playbooks_from_routines(
-                &self.pool,
-                &self.home,
-                id,
-                settings.max_operations,
-            )
-            .await
-            {
-                tracing::warn!(dream = id, %error, "passive playbook proposal stage failed");
-            }
-            let skill_failure = match routes.get(MAIN_BOT_SLUG) {
-                Ok(main) => (skill_proposals::Proposer {
-                    pool: &self.pool,
-                    routes: &routes,
-                    home: &self.home,
-                    provider: &main.choice.provider,
-                    model: &main.choice.model,
-                    dream_id: id,
-                    budget: settings.token_budget.saturating_sub(spent),
-                    max_operations: settings.max_operations,
-                })
-                .run()
-                .await
-                .err(),
-                Err(_) => None, // The skill checkpoint stays pending until Main is available.
-            };
-            if let Some(error) = &skill_failure {
-                tracing::warn!(dream = id, %error, "skill proposal stage failed");
-            }
-            if settings.max_operations > 0 && !calibration_tripped {
-                Box::pin(learning::review(self, &routes, id, settings)).await?;
-            }
-            let outcome = if skill_failure.is_some() {
-                let (status, detail) = outcome;
-                let warning = "skill proposal stage failed; see server log";
-                (
-                    status,
-                    Some(detail.map_or_else(
-                        || warning.to_owned(),
-                        |detail| format!("{detail}; {warning}"),
-                    )),
-                )
-            } else {
-                outcome
-            };
             Ok(outcome)
         });
         let outcome: Result<Outcome> = scope::within(Some(&trace), stages).await;

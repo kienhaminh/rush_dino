@@ -178,10 +178,7 @@ pub(super) async fn window(
     for row in rows {
         proposals.push(from_row(state, &row).await?.0);
     }
-    let calibration: Option<String> =
-        sqlx::query_scalar("SELECT status FROM dream_calibration_checks ORDER BY id DESC LIMIT 1")
-            .fetch_optional(pool.as_ref())
-            .await?;
+    let calibration: Option<String> = None;
     Ok((
         Learning {
             confirmed,

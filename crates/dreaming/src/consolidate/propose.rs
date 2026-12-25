@@ -50,7 +50,7 @@ impl Consolidator<'_> {
         let own_target = if self.scope_bot == self.routes.main_id() {
             "main".to_owned()
         } else {
-            crate::sim::target_scope_for_bot(self.scope_bot)
+            crate::target_scope_for_bot(self.scope_bot)
         };
         lines.push(format!(
             include_str!("../../../catalog/prompts/jobs/dreaming/propose-target.md"),
@@ -133,33 +133,6 @@ impl Consolidator<'_> {
             let label = format!("q{}", index + 1);
             lines.push(format!("[{label}] {}", one_line(&request)));
             labels.requests.insert(label, request);
-        }
-        let sim_lessons = crate::sim::recent_for_prompt(self.pool, 10).await?;
-        if !sim_lessons.is_empty() {
-            lines.push("Prior improvement lessons (SIM):".to_owned());
-            for lesson in sim_lessons.into_iter().filter(|lesson| {
-                lesson.target_scope
-                    == if self.scope_bot == self.routes.main_id() {
-                        "main".to_owned()
-                    } else {
-                        crate::sim::target_scope_for_bot(self.scope_bot)
-                    }
-                    || lesson.target_scope == "team"
-            }) {
-                let observed = lesson
-                    .observed_effect
-                    .as_deref()
-                    .map(one_line)
-                    .unwrap_or_else(|| "-".to_owned());
-                lines.push(format!(
-                    "- [{}] {} | {} | {} (observed: {})",
-                    lesson.status,
-                    lesson.target_scope,
-                    one_line(&lesson.issue_key),
-                    one_line(&lesson.edit_diff),
-                    observed
-                ));
-            }
         }
         let route = self.routes.get(self.scope_bot)?;
         let request = ChatRequest {

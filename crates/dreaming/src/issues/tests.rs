@@ -176,7 +176,6 @@ async fn run_script(
             token_budget: budget,
             pin_max_chars: 1000,
             idle_commit_cooldown_minutes: 0,
-            calibration_tripped: false,
         }
         .run(0)
         .await

@@ -25,9 +25,8 @@ use rushdino_desktop::client::state_transfer::{
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, CalibrationSummary, DerivedRecord, DreamHealthDigest,
-    GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource, SimEntry,
-    SkillProposal, SkillRecord, SkillUser, UndoState,
+    BrainChange, BrainData, BrainLoad, DerivedRecord, PinnedInstruction, SkillRecord, SkillUser,
+    UndoState,
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
@@ -940,46 +939,6 @@ fn scenes() -> Vec<Scene> {
             None,
             &[],
             Some("tab tab tab tab tab tab tab down"),
-        ),
-        steps_scene(
-            "brain_skill_proposals",
-            setup_brain_skill_proposals,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
-            &[|w, _| (536.0 + shift(w), 152.0)],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_health",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (536.0 + shift(w), 286.0)],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_agenda",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 1), 66.0), |_, _| (536.0, 134.0)],
-            None,
-        ),
-        // Add gap opens the queue form on the page surface, not inside a card.
-        steps_scene(
-            "brain_learning_add_gap",
-            setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[
-                |_, _| (458.0, 23.0),
-                |_, _| (536.0, 134.0),
-                |_, _| (854.0, 22.0),
-            ],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_research",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
-            None,
         ),
         // My Space shows the files and the bots working on them.
         Scene {
@@ -5963,12 +5922,6 @@ fn brain_fixture() -> BrainData {
     );
     guidance.target = Some("main".to_owned());
     guidance.conditions = "a test fails".to_owned();
-    guidance.effect = Some(GuidanceEffect {
-        opportunities: 31,
-        complied: 28,
-        verdict: "measured".to_owned(),
-        ..Default::default()
-    });
     let mut retired = record(
         "rec-old",
         "memory",
@@ -6248,144 +6201,7 @@ fn learning_fixture() -> BrainData {
         };
         records.insert(0, staged);
     }
-    data.skill_proposals = BrainLoad::Ready(vec![SkillProposal {
-        id: "prop-review-tests".to_owned(),
-        dream_id: "dream-9".to_owned(),
-        skill: "code-review".to_owned(),
-        base_hash: "sha256:abc".to_owned(),
-        candidate: "# code-review\n\nReviews a branch against standards and verifies tests pass."
-            .to_owned(),
-        diff: "- 2. Do the work.\n+ 2. Run cargo clippy and targeted tests before approving."
-            .to_owned(),
-        rationale: "Two recent reviews missed compilation failures before sign-off.".to_owned(),
-        evidence: vec!["run-42: missed cargo test regression".to_owned()],
-        status: "proposed".to_owned(),
-        created_at: "2026-12-03T05:30:00Z".to_owned(),
-        decided_at: None,
-        applied_at: None,
-    }]);
-    data.health = BrainLoad::Ready(DreamHealthDigest {
-        calibration: CalibrationSummary {
-            labeled: 12,
-            opportunity_agreement: Some(0.92),
-            compliance_agreement: Some(0.83),
-        },
-        calibration_circuit_breaker_tripped: false,
-        guidance_active: 5,
-        guidance_staged: 1,
-        guidance_reverted: 1,
-        guidance_retired: 2,
-        operator_undos: 1,
-        sim_stale_model: 0,
-        sim_rejected: 1,
-        tool_errors_7d: 3,
-        corrections_7d: 2,
-        pending_skill_proposals: 1,
-        queued_learning_agenda: 1,
-        flagged_research_briefs: 1,
-    });
-    data.sim = BrainLoad::Ready(vec![
-        SimEntry {
-            id: "sim-1".to_owned(),
-            dream_id: Some("dream-9".to_owned()),
-            change_id: Some("chg-guid".to_owned()),
-            proposal_id: None,
-            record_id: Some("rec-staged".to_owned()),
-            issue_key: "missed-test-output".to_owned(),
-            target_scope: "global".to_owned(),
-            target_model: "claude-sonnet-4".to_owned(),
-            edit_diff: "+ Always paste failing test names before fixing.".to_owned(),
-            rationale: "Avoids hiding test assertions during debugging.".to_owned(),
-            predicted_effect: "Fewer back-and-forth turns when diagnosing failures.".to_owned(),
-            observed_effect: Some("Followed in 2 of 2 recent runs.".to_owned()),
-            status: "staged".to_owned(),
-            created_at: "2026-12-03T06:00:00Z".to_owned(),
-            updated_at: "2026-12-03T06:00:00Z".to_owned(),
-        },
-        SimEntry {
-            id: "sim-2".to_owned(),
-            dream_id: Some("dream-7".to_owned()),
-            change_id: Some("chg-merge".to_owned()),
-            proposal_id: None,
-            record_id: Some("rec-bun".to_owned()),
-            issue_key: "wrong-package-manager".to_owned(),
-            target_scope: "space:rushdino".to_owned(),
-            target_model: "claude-sonnet-4".to_owned(),
-            edit_diff: "+ The web app uses bun, not npm.".to_owned(),
-            rationale: "Corrected repeated npm usage.".to_owned(),
-            predicted_effect: "Zero npm invocations in web/.".to_owned(),
-            observed_effect: Some("Verified across 6 runs.".to_owned()),
-            status: "applied".to_owned(),
-            created_at: "2026-11-30T03:10:00Z".to_owned(),
-            updated_at: "2026-12-01T08:00:00Z".to_owned(),
-        },
-    ]);
-    data.agenda = BrainLoad::Ready(vec![
-        LearningAgendaItem {
-            id: "ag-1".to_owned(),
-            gap_key: "gpui-dialog-focus".to_owned(),
-            target_scope: "skill:desktop-ui".to_owned(),
-            query: "GPUI gpui_component Dialog focus management keyboard escape".to_owned(),
-            summary: "Verify focus traps inside nested GPUI dialogs.".to_owned(),
-            evidence: vec!["tool_error: escape handled twice".to_owned()],
-            occurrence_count: 3,
-            priority: 80,
-            status: "queued".to_owned(),
-            brief_id: None,
-            last_error: None,
-            created_at: "2026-12-03T07:00:00Z".to_owned(),
-            updated_at: "2026-12-03T07:00:00Z".to_owned(),
-        },
-        LearningAgendaItem {
-            id: "ag-2".to_owned(),
-            gap_key: "sqlite-wal-checkpoint".to_owned(),
-            target_scope: "global".to_owned(),
-            query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
-            summary: "Researched SQLite lock contention under concurrent triggers.".to_owned(),
-            evidence: vec!["database is locked in dream writeback".to_owned()],
-            occurrence_count: 2,
-            priority: 65,
-            status: "researched".to_owned(),
-            brief_id: Some("brief-1".to_owned()),
-            last_error: None,
-            created_at: "2026-12-02T04:00:00Z".to_owned(),
-            updated_at: "2026-12-02T05:00:00Z".to_owned(),
-        },
-    ]);
-    data.briefs = BrainLoad::Ready(vec![ResearchBrief {
-        id: "brief-1".to_owned(),
-        agenda_id: "ag-2".to_owned(),
-        dream_id: "dream-8".to_owned(),
-        provenance: "third_party".to_owned(),
-        target_scope: "global".to_owned(),
-        query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
-        summary: "Set busy_timeout >= 5000ms and serialize write transactions through one pool."
-            .to_owned(),
-        sources: vec![ResearchSource {
-            title: "SQLite PRAGMA busy_timeout docs".to_owned(),
-            url: "https://sqlite.org/pragma.html#pragma_busy_timeout".to_owned(),
-            snippet: "Sets a sleep handler when another connection holds the write lock."
-                .to_owned(),
-        }],
-        lint_status: "flagged".to_owned(),
-        lint_findings: vec!["Matched imperative phrasing in external snippet".to_owned()],
-        proposal_id: Some("prop-review-tests".to_owned()),
-        freshness_at: "2026-12-02T05:00:00Z".to_owned(),
-        created_at: "2026-12-02T05:00:00Z".to_owned(),
-    }]);
     data
-}
-
-fn setup_brain_skill_proposals(state: &mut AppState) {
-    state.active_section = NavSection::Brain;
-    state.brain = learning_fixture();
-}
-
-fn setup_brain_learning(state: &mut AppState) {
-    state.active_section = NavSection::Brain;
-    state.brain = learning_fixture();
-    // Learning is a Developer mode tab.
-    state.developer_mode = true;
 }
 
 // ---------------------------------------------------------------------------------------------

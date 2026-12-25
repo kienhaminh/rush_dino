@@ -49,11 +49,6 @@ impl Consolidator<'_> {
             None
         };
         if kind == "guidance" {
-            if self.calibration_tripped {
-                return Err(Stop::Drop(
-                    "calibration circuit breaker active; Guidance admission paused".to_owned(),
-                ));
-            }
             if !checks::guidance_target_supported(target.as_deref()) {
                 return Err(Stop::Drop(format!(
                     "Guidance target {} is not supported for delivery in this scope",
@@ -150,36 +145,6 @@ impl Consolidator<'_> {
             let target_scope = target
                 .as_deref()
                 .unwrap_or(rushdino_agent::agent_manager::MAIN_BOT_SLUG);
-            let edit_diff = format!("add: {text}");
-            if crate::sim::recent_failed_diff(self.pool, issue, target_scope, &edit_diff).await? {
-                return Err(Stop::Drop(format!(
-                    "SIM recorded this exact failed diff for \"{issue}\""
-                )));
-            }
-            let route = self
-                .routes
-                .get(self.scope_bot)
-                .map_err(|error| Stop::Defer(error.to_string()))?;
-            let key = json!([
-                route.choice.provider_name,
-                route.choice.profile_id,
-                route.choice.model
-            ])
-            .to_string();
-            let calibration = crate::calibration::check(
-                self.pool,
-                &key,
-                &route.judge,
-                self.dream_id,
-                self.token_budget,
-            )
-            .await?;
-            if !calibration.admission_allowed {
-                return Err(Stop::Defer(format!(
-                    "judge calibration {}: Guidance admission paused",
-                    calibration.status
-                )));
-            }
             if let Some(retired) = records::retired_of_issue(self.pool, issue, target_scope).await?
             {
                 if team_ready && !self.misread_now(&retired.id).await? {

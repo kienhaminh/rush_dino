@@ -5,14 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-async-trait.workspace = true
 chrono.workspace = true
-reqwest.workspace = true
-schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-similar = "2"
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true

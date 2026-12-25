@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration, Utc};
 use rushdino_common::{AppError, Result};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
-use super::{checks, records, sim};
+use super::{checks, records};
 
 const TEAM_SCOPE: &str = "\0team";
 
@@ -157,7 +157,6 @@ pub(crate) async fn flush_staged_for_idle_bots(
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         match records::apply_auto(&mut tx, &id).await {
             Ok(()) => {
-                sim::update_status_by_change_in(&mut tx, &id, "applied", None).await?;
                 flushed += 1;
             }
             Err(AppError::Conflict(reason)) => {

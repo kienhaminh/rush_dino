@@ -923,21 +923,11 @@ fn render_inspector(
     let (title, body): (Vec<String>, Vec<AnyElement>) = if let Some(record) = record {
         let scope = record_scope_key(record);
         let guidance = record.kind == "guidance";
-        let stats = match &record.effect {
-            Some(effect) if guidance => [
-                (
-                    "Used",
-                    plural(effect.opportunities.max(0) as usize, "time", "times"),
-                ),
-                ("Followed", effect.complied.to_string()),
-                ("Learned", format_day(&record.created_at, now)),
-            ],
-            _ => [
-                ("Evidence", record.evidence.len().to_string()),
-                ("Updated", format_day(&record.updated_at, now)),
-                ("Learned", format_day(&record.created_at, now)),
-            ],
-        };
+        let stats = [
+            ("Evidence", record.evidence.len().to_string()),
+            ("Updated", format_day(&record.updated_at, now)),
+            ("Learned", format_day(&record.created_at, now)),
+        ];
         steps.insert(
             0,
             TrailStep {

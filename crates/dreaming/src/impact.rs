@@ -152,48 +152,6 @@ async fn issue_samples(
     Ok((before, after, before_ids, after_ids))
 }
 
-/// Pair exposed revisions only within the same bot, model and workload.
-pub(super) async fn skill_samples(
-    pool: &SqlitePool,
-    proposal_id: &str,
-) -> rushdino_common::Result<(Sample, Sample, Vec<String>, Vec<String>)> {
-    let rows = sqlx::query("WITH eligible AS ( \
-        SELECT t.*, CASE WHEN julianday(t.ended_at)<julianday(p.applied_at) THEN 0 ELSE 1 END AS side \
-        FROM dream_skill_proposals p JOIN dream_skill_versions v ON v.proposal_id=p.id \
-        JOIN dream_tasks t ON t.model<>'' AND t.cohort<>'' \
-        WHERE p.id=?1 AND p.applied_at IS NOT NULL AND v.before_hash<>v.after_hash \
-        AND t.status IN ('completed','failed') AND t.feedback IN ('correction','follow_up') \
-        AND (julianday(t.ended_at)<julianday(p.applied_at) OR julianday(t.started_at)>julianday(p.applied_at)) \
-        AND EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='skill' AND e.subject=v.skill AND e.version=CASE WHEN julianday(t.ended_at)<julianday(p.applied_at) THEN v.before_hash ELSE v.after_hash END) \
-        AND NOT EXISTS(SELECT 1 FROM json_each(t.trace_ids) j JOIN dream_exposures e ON e.trace_id=j.value AND e.agent_id=t.agent_id WHERE e.kind='skill' AND e.subject=v.skill AND e.version<>CASE WHEN julianday(t.ended_at)<julianday(p.applied_at) THEN v.before_hash ELSE v.after_hash END) \
-        ), ranked AS (SELECT *, ROW_NUMBER() OVER(PARTITION BY agent_id,model,cohort,side ORDER BY julianday(started_at) DESC,task_id DESC) AS rn FROM eligible) \
-        SELECT b.task_id AS before_id,b.total_tokens AS before_tokens,b.cost_micro_usd AS before_cost,b.duration_ms AS before_duration,b.feedback AS before_feedback,b.status AS before_status, \
-        a.task_id AS after_id,a.total_tokens AS after_tokens,a.cost_micro_usd AS after_cost,a.duration_ms AS after_duration,a.feedback AS after_feedback,a.status AS after_status \
-        FROM ranked b JOIN ranked a ON b.agent_id=a.agent_id AND b.model=a.model AND b.cohort=a.cohort AND b.rn=a.rn AND a.side=1 \
-        WHERE b.side=0 ORDER BY julianday(a.started_at) DESC,a.task_id DESC LIMIT 20")
-        .bind(proposal_id).fetch_all(pool).await?;
-    let mut before = Vec::new();
-    let mut after = Vec::new();
-    let mut before_ids = Vec::new();
-    let mut after_ids = Vec::new();
-    for row in rows {
-        for (prefix, tasks, ids) in [
-            ("before", &mut before, &mut before_ids),
-            ("after", &mut after, &mut after_ids),
-        ] {
-            ids.push(row.try_get::<String, _>(format!("{prefix}_id").as_str())?);
-            tasks.push(Task {
-                tokens: row.try_get(format!("{prefix}_tokens").as_str())?,
-                cost: row.try_get(format!("{prefix}_cost").as_str())?,
-                duration: row.try_get(format!("{prefix}_duration").as_str())?,
-                feedback: row.try_get(format!("{prefix}_feedback").as_str())?,
-                signal: row.try_get::<String, _>(format!("{prefix}_status").as_str())? == "failed",
-            });
-        }
-    }
-    Ok((summarize(&before), summarize(&after), before_ids, after_ids))
-}
-
 /// Refresh only measurements of changes actually applied. Silence is not positive feedback.
 pub async fn refresh(pool: &SqlitePool) -> rushdino_common::Result<()> {
     let ids: Vec<(String, String, String,Option<String>)> = sqlx::query_as("SELECT id, detector, applied_at,change_id FROM dream_issues WHERE status IN ('measuring','improved') AND applied_at IS NOT NULL").fetch_all(pool).await?;

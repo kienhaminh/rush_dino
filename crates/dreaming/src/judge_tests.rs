@@ -84,8 +84,7 @@ async fn decisions_handles_a_judgment_jev_could_not_score() {
     use rushdino_providers::CompletionsProvider;
     let (jev_endpoint, jev_request) = server(json!({"answers": {}})).await;
     let (decisions_endpoint, decisions_request) = server(json!({"answers": [
-        {"name": "complied", "type": "predicate", "probability": 0.25},
-        {"name": "opportunity", "type": "predicate", "probability": 0.9}
+        {"name": "feedback", "type": "predicate", "probability": 0.9}
     ]}))
     .await;
     let jev = JevClient::with_endpoint("test-key", jev_endpoint).unwrap();
@@ -97,11 +96,11 @@ async fn decisions_handles_a_judgment_jev_could_not_score() {
         None,
     ));
     let judge = DreamJudge::new(Some(&jev), Some(&decisions), &provider, "test");
-    let scores = judge
-        .guidance_use_chances("When asked, include units.", "How long?", "Five.")
+    let score = judge
+        .feedback_chance("Five.", "No, in hours.")
         .await
         .unwrap();
-    assert_eq!(scores, (0.9, 0.25));
+    assert_eq!(score, 0.9);
     let first = jev_request.await.unwrap();
     let second = decisions_request.await.unwrap();
     assert_eq!(first["state"], second["input"][0]["content"][0]["data"]);

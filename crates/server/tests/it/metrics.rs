@@ -441,7 +441,6 @@ async fn dream_proposal_history_pages_and_redacts_revoked_evidence() {
         sqlx::query("INSERT INTO dream_proposal_events(proposal_id,dream_id,status,reason,created_at,data_json) VALUES(?1,'dream','confirmed','reason',?2,'{\"observedTasks\":5,\"savingsUsd\":2.5}')").bind(id).bind(&now).execute(&pool).await.unwrap();
     }
     sqlx::query("INSERT INTO dream_proposal_usage(span_id,proposal_id,trace_id,tokens,cost_micro_usd) VALUES('span','p2','trace',123,NULL)").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO dream_calibration_checks(route_key,checked_at,status,details) VALUES('test',?1,'deferred','')").bind(&now).execute(&pool).await.unwrap();
     let base = serve(app).await;
     let get = |path: String| async move {
         reqwest::get(path)
@@ -455,7 +454,7 @@ async fn dream_proposal_history_pages_and_redacts_revoked_evidence() {
     };
     let summary = get(format!("{base}/api/metrics/dreaming?range=7d")).await;
     assert_eq!(summary["learning"]["confirmed"], 2);
-    assert_eq!(summary["learning"]["calibration"], "deferred");
+    assert!(summary["learning"]["calibration"].is_null());
     assert!(summary["learning"]["netSavingsUsd"].is_null());
     assert_eq!(summary["proposals"][0]["tokens"], 123);
     assert!(summary["proposals"][0]["costUsd"].is_null());

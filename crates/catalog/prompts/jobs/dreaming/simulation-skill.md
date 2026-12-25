@@ -1,4 +1,0 @@
-{PROTOCOL}
-
-Skill {skill}:
-{instructions}

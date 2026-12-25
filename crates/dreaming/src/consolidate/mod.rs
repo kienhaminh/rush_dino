@@ -21,9 +21,7 @@ pub(super) use super::checks;
 use super::{
     idle_gate,
     records::{self, DerivedRecord, DreamChange},
-    runs,
-    sim::{self, NewSimEntry},
-    Checkpoint,
+    runs, Checkpoint,
 };
 use rushdino_agent::{
     observations::{Observation, ObservationStore},
@@ -67,8 +65,6 @@ pub(crate) struct Consolidator<'a> {
     pub pin_max_chars: usize,
     /// Minutes a bot must stay idle before staged changes commit silently.
     pub idle_commit_cooldown_minutes: u32,
-    /// When true, judge calibration fell below floor and new Guidance admission is paused.
-    pub calibration_tripped: bool,
 }
 
 /// Why an operation is not written.
@@ -219,7 +215,6 @@ impl Consolidator<'_> {
             token_budget: self.token_budget,
             pin_max_chars: self.pin_max_chars,
             idle_commit_cooldown_minutes: self.idle_commit_cooldown_minutes,
-            calibration_tripped: self.calibration_tripped,
         })
     }
 
@@ -244,14 +239,6 @@ impl Consolidator<'_> {
         let store = ObservationStore::new(self.pool.clone());
         let mut scoped = Vec::new();
         for record in known {
-            if record.target.as_deref() == Some("team")
-                && record.status == "waiting"
-                && super::team_nominations::sources(self.pool, &record.evidence)
-                    .await?
-                    .is_none()
-            {
-                continue;
-            }
             if record.target.as_deref() != Some("team") {
                 if owner != self.routes.main_id()
                     && record.memory_scope.starts_with("space:")
@@ -488,52 +475,8 @@ impl Consolidator<'_> {
         {
             return Err(Stop::Drop("only Main may edit team records".into()));
         }
-        if team_add {
-            let evidence = cited(&proposed.evidence, labels)?;
-            guards::supports_guidance(&evidence)?;
-            for observation in &evidence {
-                match team_source(self.pool, observation).await? {
-                    TeamSource::Bot(bot) if bot == self.scope_bot => {}
-                    TeamSource::Operational => {}
-                    _ => {
-                        return Err(Stop::Drop(
-                            "team nomination evidence is not attributable to its owner".into(),
-                        ))
-                    }
-                }
-            }
-            let sources = contents(&evidence);
-            let text = proposed.text.as_deref().unwrap_or("");
-            let route = self
-                .routes
-                .get(self.scope_bot)
-                .map_err(|e| Stop::Defer(e.to_string()))?;
-            let faithful = route
-                .judge
-                .faithful_chance(text, &sources)
-                .await
-                .map_err(|e| Stop::Defer(format!("team nomination check unavailable: {e}")))?;
-            let nomination = json!({"rule": text, "subject": proposed.subject, "attribute": proposed.attribute,
-                "conditions": proposed.conditions, "issue": proposed.issue, "qualifiers": proposed.qualifiers}).to_string();
-            let safe = route
-                .judge
-                .team_nomination_chance(&nomination, &sources)
-                .await
-                .map_err(|e| Stop::Defer(format!("team nomination review unavailable: {e}")))?;
-            if faithful < 0.5 || safe < 0.5 {
-                return Err(Stop::Drop(
-                    "team nomination did not pass source and privacy review".into(),
-                ));
-            }
-            let ids: Vec<String> = evidence.iter().map(|o| o.id.clone()).collect();
-            super::team_nominations::record(self.pool, self.scope_bot, &ids, text).await?;
-            if self.scope_bot != self.routes.main_id() {
-                return self
-                    .for_owner(self.routes.main_id())
-                    .map_err(|error| Stop::Defer(error.to_string()))?
-                    .add(proposed, labels, known, plan)
-                    .await;
-            }
+        if team_add && self.scope_bot != self.routes.main_id() {
+            return Err(Stop::Drop("only Main may propose team records".into()));
         }
         self.plan(proposed, labels, known, plan).await
     }
@@ -626,12 +569,10 @@ impl Consolidator<'_> {
     /// transaction. Changes targeting an active or recently active bot stage until that bot
     /// sleeps past `idle_commit_cooldown_minutes`.
     pub(crate) async fn commit(&self, plan: Plan, through: Option<i64>, tokens: u64) -> Result<()> {
-        // Compute idle readiness, bot models, and record metadata before opening `BEGIN IMMEDIATE`
+        // Compute idle readiness before opening `BEGIN IMMEDIATE`
         // so we never query `self.pool` while holding a SQLite write transaction.
         let mut change_bots: HashMap<String, String> = HashMap::new();
         let mut bot_ready: HashMap<String, bool> = HashMap::new();
-        let mut bot_models: HashMap<String, String> = HashMap::new();
-        let mut record_meta: HashMap<String, (String, String, String, String)> = HashMap::new();
         let cooldown = chrono::Duration::minutes(i64::from(self.idle_commit_cooldown_minutes));
         let now = Utc::now();
         for change in plan
@@ -646,19 +587,6 @@ impl Consolidator<'_> {
                     idle_gate::bot_ready_for_silent_commit(self.pool, &bot_id, cooldown, now)
                         .await?;
                 bot_ready.insert(bot_id.clone(), ready);
-                let effective = self
-                    .routes
-                    .get(&bot_id)
-                    .map(|route| route.choice.model.clone())
-                    .unwrap_or_else(|_| "unknown".to_owned());
-                bot_models.insert(bot_id.clone(), effective);
-            }
-            if let Some(record_id) = change.record_id.as_deref() {
-                if !record_meta.contains_key(record_id) {
-                    if let Some(meta) = self.record_sim_meta(record_id, &plan).await? {
-                        record_meta.insert(record_id.to_owned(), meta);
-                    }
-                }
             }
             change_bots.insert(change.id.clone(), bot_id);
         }
@@ -708,15 +636,14 @@ impl Consolidator<'_> {
                 .bind(&attempt.id).bind(self.dream_id).bind(kind).bind(subject)
                 .bind(&attempt.record_id).bind(attempt.text.as_deref().filter(|_|!private))
                 .bind(json!(attempt.evidence).to_string()).bind(&attempt.created_at).bind(private).execute(&mut *tx).await?;
-            super::learning::event(
-                &mut tx,
-                &attempt.id,
-                self.dream_id,
-                "inconclusive",
-                attempt.reason.as_deref().unwrap_or("Review deferred"),
-                &attempt.detail,
-            )
-            .await?;
+            sqlx::query("INSERT INTO dream_proposal_events(proposal_id,dream_id,status,reason,created_at,data_json) VALUES(?1,?2,'inconclusive',?3,?4,?5)")
+                .bind(&attempt.id)
+                .bind(self.dream_id)
+                .bind(attempt.reason.as_deref().unwrap_or("Review deferred"))
+                .bind(&attempt.created_at)
+                .bind(attempt.detail.to_string())
+                .execute(&mut *tx)
+                .await?;
         }
         for record in &plan.records {
             records::insert_record(&mut tx, record).await?;
@@ -774,77 +701,37 @@ impl Consolidator<'_> {
                 .cloned()
                 .unwrap_or_else(|| self.routes.main_id().to_owned());
             let ready = bot_ready.get(&bot_id).copied().unwrap_or(true);
-            let sim_status = if !ready {
+            let applied = if !ready {
                 idle_gate::stage_change(&mut tx, &change.id).await?;
-                Some("staged")
+                true
             } else {
                 // An earlier change of this batch moved the record on: this one cannot apply.
                 match records::apply_auto(&mut tx, &change.id).await {
-                    Ok(()) => Some("applied"),
+                    Ok(()) => true,
                     Err(AppError::Conflict(reason)) => {
                         records::drop_change(&mut tx, &change.id, &reason).await?;
-                        None
+                        false
                     }
                     Err(error) => return Err(error),
                 }
             };
-            if let (Some(status), Some(record_id)) = (sim_status, change.record_id.as_deref()) {
-                if matches!(
+            if applied
+                && matches!(
                     change.operation.as_str(),
-                    "add" | "rephrase" | "merge" | "split" | "retire" | "return"
-                ) {
-                    if let Some((kind, issue_key, target_scope, fallback_text)) =
-                        record_meta.get(record_id)
-                    {
-                        if kind == "guidance" {
-                            if matches!(
-                                change.operation.as_str(),
-                                "add" | "rephrase" | "merge" | "split"
-                            ) {
-                                sqlx::query(
-                                    "UPDATE dream_issues SET change_id=?1 WHERE agent_id=?2
-                                     AND status='investigated' AND change_id IS NULL AND id IN (
-                                        SELECT issue_id FROM dream_priority_sources
-                                        WHERE observation_id IN (SELECT value FROM json_each(?3)))",
-                                )
-                                .bind(&change.id)
-                                .bind(&bot_id)
-                                .bind(json!(change.evidence).to_string())
-                                .execute(&mut *tx)
-                                .await?;
-                            }
-                            let target_model = bot_models
-                                .get(&bot_id)
-                                .map(String::as_str)
-                                .unwrap_or("unknown");
-                            let diff = format!(
-                                "{}: {}",
-                                change.operation,
-                                change.text.as_deref().unwrap_or(fallback_text.as_str())
-                            );
-                            let rationale = change.reason.as_deref().unwrap_or("");
-                            let predicted =
-                                format!("apply {} for {}", change.operation, target_scope);
-                            sim::record_in(
-                                &mut tx,
-                                &NewSimEntry {
-                                    dream_id: Some(self.dream_id),
-                                    change_id: Some(&change.id),
-                                    proposal_id: None,
-                                    record_id: Some(record_id),
-                                    issue_key,
-                                    target_scope,
-                                    target_model,
-                                    edit_diff: &diff,
-                                    rationale,
-                                    predicted_effect: &predicted,
-                                    status,
-                                },
-                            )
-                            .await?;
-                        }
-                    }
-                }
+                    "add" | "rephrase" | "merge" | "split"
+                )
+            {
+                sqlx::query(
+                    "UPDATE dream_issues SET change_id=?1 WHERE agent_id=?2
+                     AND status='investigated' AND change_id IS NULL AND id IN (
+                        SELECT issue_id FROM dream_priority_sources
+                        WHERE observation_id IN (SELECT value FROM json_each(?3)))",
+                )
+                .bind(&change.id)
+                .bind(&bot_id)
+                .bind(json!(change.evidence).to_string())
+                .execute(&mut *tx)
+                .await?;
             }
         }
         if let Some(sequence) = through {
@@ -894,43 +781,5 @@ impl Consolidator<'_> {
             bot
         }
         .to_owned())
-    }
-
-    async fn record_sim_meta(
-        &self,
-        record_id: &str,
-        plan: &Plan,
-    ) -> Result<Option<(String, String, String, String)>> {
-        if let Some(record) = plan.records.iter().find(|record| record.id == record_id) {
-            return Ok(Some((
-                record.kind.clone(),
-                record
-                    .issue
-                    .clone()
-                    .unwrap_or_else(|| record.attribute.clone()),
-                record
-                    .target
-                    .clone()
-                    .unwrap_or_else(|| rushdino_agent::agent_manager::MAIN_BOT_SLUG.to_owned()),
-                record.text.clone(),
-            )));
-        }
-        let row = sqlx::query(
-            "SELECT kind, COALESCE(issue, attribute) AS issue_key, \
-             COALESCE(target, ?2) AS target_scope, text \
-             FROM derived_records WHERE id = ?1",
-        )
-        .bind(record_id)
-        .bind(rushdino_agent::agent_manager::MAIN_BOT_SLUG)
-        .fetch_optional(&**self.pool)
-        .await?;
-        Ok(row.map(|row| {
-            (
-                row.get("kind"),
-                row.get("issue_key"),
-                row.get("target_scope"),
-                row.get("text"),
-            )
-        }))
     }
 }

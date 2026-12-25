@@ -218,8 +218,6 @@ const SOURCE: &[&str] = &[
     "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
      ('o-source', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01'), \
      ('o-new', 'msg-10', 'user', 'feedback', 'Use tables', '2026-12-02')",
-    "INSERT INTO dream_skill_skipped_observations (skill, observation_id, reason, created_at) \
-     VALUES ('cli-delegation', 'o-source', 'off topic', '2026-12-02')",
     // Its own Dream was running too: only one may, so the target's stays and this one's
     // change, which points at it, is left out.
     "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES \
@@ -438,14 +436,6 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     // Numbered rows get new numbers; one both had is not repeated.
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM bot_task_log").await, 2);
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM observations").await, 2);
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT observation_id FROM dream_skill_skipped_observations"
-        )
-        .await,
-        "o-target"
-    );
 
     // A change of a Dream that could not come along is left out.
     assert_eq!(

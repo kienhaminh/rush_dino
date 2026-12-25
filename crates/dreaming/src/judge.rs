@@ -83,22 +83,6 @@ impl<'a> DreamJudge<'a> {
             .await?["feedback"])
     }
 
-    pub async fn guidance_use_chances(
-        &self,
-        item: &str,
-        request: &str,
-        reply: &str,
-    ) -> Result<(f64, f64)> {
-        let questions = rushdino_agent::jev::guidance_questions();
-        let scores = self
-            .evaluate(
-                json!({"item":item,"request":request,"reply":reply}),
-                &questions,
-            )
-            .await?;
-        Ok((scores["opportunity"], scores["complied"]))
-    }
-
     pub async fn faithful_chance(&self, text: &str, sources: &[String]) -> Result<f64> {
         let questions = rushdino_agent::jev::faithfulness_questions();
         Ok(self
@@ -121,28 +105,6 @@ impl<'a> DreamJudge<'a> {
         Ok(self
             .evaluate(json!({"rule": rule, "sources": sources}), &questions)
             .await?["team_lesson"])
-    }
-
-    /// A single bot may nominate portable wording for Main's separate team review.
-    pub(super) async fn team_nomination_chance(
-        &self,
-        rule: &str,
-        sources: &[String],
-    ) -> Result<f64> {
-        let questions = BTreeMap::from([(
-            "team_nomination".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/team-nomination.md"),
-                "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/team-nomination-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/team-nomination-false.md")
-                }
-            }),
-        )]);
-        Ok(self
-            .evaluate(json!({"rule": rule, "sources": sources}), &questions)
-            .await?["team_nomination"])
     }
 
     async fn evaluate(

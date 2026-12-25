@@ -17,7 +17,7 @@ use super::{
     checks,
     consolidate::{kept_qualifiers, team_source, Checked, Consolidator, Plan, Stop, TeamSource},
     gather::{tokens_of, user_speaker},
-    idle_gate, records, runs, sim,
+    idle_gate, records, runs,
 };
 use rushdino_agent::observations::ObservationStore;
 
@@ -215,14 +215,12 @@ impl Consolidator<'_> {
     pub(super) async fn rerun_regressions(&self) -> Result<()> {
         let items = records::active_guidance(self.pool).await?;
         let pending = records::pending_edits(self.pool).await?;
-        let stale_sim = sim::stale_record_ids(self.pool).await?;
         'items: for item in &items {
             let cases = records::cases(self.pool, &item.id).await?;
             let Some(newest) = cases.last() else { continue };
             if runs::spent(self.pool, self.dream_id).await? >= self.token_budget {
                 break;
             }
-            let is_sim_stale = stale_sim.contains(&item.id);
             let contexts = self
                 .guidance_contexts(
                     item.target.as_deref(),
@@ -247,7 +245,7 @@ impl Consolidator<'_> {
                     .iter()
                     .rev()
                     .find(|case| case.bot_id == bot_id && case.change_id == newest.change_id);
-                if !is_sim_stale && latest.is_some_and(|case| case.model == *model) {
+                if latest.is_some_and(|case| case.model == *model) {
                     continue;
                 }
                 let mut suite = Vec::new();
@@ -356,22 +354,6 @@ impl Consolidator<'_> {
                 ));
                 change.detail = json!({"regression": {"failed": failed}});
                 records::insert_applied(&mut tx, &change).await?;
-            }
-            if is_sim_stale {
-                let model = &results[0].4;
-                let summary = if failed.is_empty() {
-                    format!("passed regression re-verification under {model}")
-                } else {
-                    format!("failed {} case(s) under {model}", failed.len())
-                };
-                sim::resolve_stale_for_record_in(
-                    &mut tx,
-                    &item.id,
-                    model,
-                    failed.is_empty(),
-                    &summary,
-                )
-                .await?;
             }
             runs::count_operations(
                 &mut tx,

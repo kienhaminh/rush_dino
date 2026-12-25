@@ -2892,21 +2892,17 @@ dependencies = [
 name = "rushdino-dreaming"
 version = "0.1.8"
 dependencies = [
- "async-trait",
  "axum",
  "chrono",
- "reqwest",
  "rushdino-agent",
  "rushdino-common",
  "rushdino-context",
  "rushdino-providers",
  "rushdino-security",
  "rushdino-workspace-hack",
- "schemars",
  "serde",
  "serde_json",
  "sha2",
- "similar",
  "sqlx",
  "tempfile",
  "tokio",

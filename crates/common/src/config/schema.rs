@@ -651,30 +651,12 @@ pub struct DreamingConfig {
     pub max_operations: usize,
     /// Model tokens one dream may spend; what is left resumes from the checkpoint.
     pub token_budget: u64,
-    /// Opportunities below which a Guidance item's verdict is "insufficient data" and it stays.
-    pub min_opportunities: u32,
-    /// Compliance, in percent of opportunities, below which an item retires once it has the
-    /// minimum opportunities.
-    pub low_compliance_percent: u32,
-    /// Harmed complied opportunities that revert an item.
-    pub harm_to_revert: u32,
-    /// Days after admission during which an item counts as newly admitted, so harm on a turn
-    /// can be attributed to it.
-    pub observation_window_days: u32,
     /// Characters all active Guidance may use in a prompt; past it the items with the weakest
     /// evidence retire first.
     pub guidance_budget_chars: usize,
     /// Minutes a bot must stay idle before staged Dreaming changes commit silently
     /// so hot prompt caches are not invalidated (0 commits immediately when not running).
     pub idle_commit_cooldown_minutes: u32,
-    /// Enables bounded gap-driven quarantined web research during background dreams.
-    pub web_research_enabled: bool,
-    /// Maximum number of Learning Agenda items researched in a single dream.
-    pub max_research_per_dream: usize,
-    /// Minimum labeled turns before the calibration circuit breaker can trip.
-    pub calibration_min_labeled: i64,
-    /// Minimum opportunity/compliance agreement percentage (0-100) before pausing new Guidance.
-    pub calibration_min_agreement_percent: u32,
 }
 
 impl Default for DreamingConfig {
@@ -686,16 +668,8 @@ impl Default for DreamingConfig {
             idle_minutes: 30,
             max_operations: 10,
             token_budget: 50_000,
-            min_opportunities: 5,
-            low_compliance_percent: 30,
-            harm_to_revert: 2,
-            observation_window_days: 14,
             guidance_budget_chars: 2_000,
             idle_commit_cooldown_minutes: 15,
-            web_research_enabled: false,
-            max_research_per_dream: 2,
-            calibration_min_labeled: 5,
-            calibration_min_agreement_percent: 80,
         }
     }
 }

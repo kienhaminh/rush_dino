@@ -20,4 +20,3 @@ Rust embeds these files at compile time. Keep whitespace, including leading and 
 | `chat-memory`, `experience`, `extract` | [Chat memory](../../../dreaming/src/chat_memory.rs), [experience review](../../../dreaming/src/experience.rs), [observation gathering](../../../dreaming/src/gather.rs) |
 | `investigate`, `propose` | [Issue investigation](../../../dreaming/src/issues/investigate.rs), [consolidation](../../../dreaming/src/consolidate/propose.rs) |
 | `comprehend`, `rephrase`, `team-`, `regression-` | [Guidance comprehension and synthesis](../../../dreaming/src/comprehend.rs) |
-| `research`, `skill-proposal`, `simulation` | [Research](../../../dreaming/src/research.rs), [skill proposals](../../../dreaming/src/skill_proposals.rs), [behavior checks](../../../dreaming/src/behavior.rs) |

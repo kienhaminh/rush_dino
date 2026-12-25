@@ -352,7 +352,6 @@ mod tests {
             token_budget: 10_000,
             pin_max_chars: 200,
             idle_commit_cooldown_minutes: 15,
-            calibration_tripped: false,
         };
         let mut known = vec![
             memory_record("r1", "space:space-a"),

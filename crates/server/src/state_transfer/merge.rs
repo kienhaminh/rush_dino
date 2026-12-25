@@ -23,7 +23,6 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     // Aggregated days cannot be deduplicated against live cards in another home.
     "deleted_task_counts",
     "dream_checkpoints",
-    "dream_skill_checkpoints",
     "fresh_install_bootstrap",
     "heartbeat_settings",
     "kg_meta",
@@ -36,7 +35,6 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
 /// server already has (the same values in these columns) are left out.
 pub(super) const RENUMBERED: &[(&str, &[&str])] = &[
     ("bot_task_log", &["bot_id", "created_at", "task"]),
-    ("dream_calibration_checks", &["route_key", "checked_at"]),
     (
         "dream_proposal_events",
         &["proposal_id", "created_at", "status", "data_json"],
@@ -59,7 +57,6 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("channels", "conversation_id"),
     ("conversation_feed_generations", "conversation_id"),
     ("conversations", "parent_id"),
-    ("guidance_measurements", "conversation_id"),
     ("messages", "conversation_id"),
     ("peer_assignment_receipts", "conversation_id"),
     ("pinned_instructions", "conversation_id"),
@@ -172,8 +169,6 @@ pub(super) const MATCHES: &[Match] = &[
             ("derived_record_versions", "record_id"),
             ("dream_changes", "record_id"),
             ("dream_regression_cases", "record_id"),
-            ("dream_sim_entries", "record_id"),
-            ("guidance_measurements", "record_id"),
         ],
     },
     Match {
@@ -184,11 +179,7 @@ pub(super) const MATCHES: &[Match] = &[
                 JOIN main.observations m ON m.source_id = s.source_id \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.observations) \
                 GROUP BY s.id",
-        refs: &[
-            ("dream_priority_sources", "observation_id"),
-            ("dream_skill_skipped_observations", "observation_id"),
-            ("dream_team_nominations", "observation_id"),
-        ],
+        refs: &[("dream_priority_sources", "observation_id")],
     },
     Match {
         name: "dream_issue",
@@ -201,16 +192,6 @@ pub(super) const MATCHES: &[Match] = &[
             ("dream_priority_sources", "issue_id"),
             ("dream_reviews", "issue_id"),
         ],
-    },
-    Match {
-        name: "agenda",
-        table: "dream_learning_agenda",
-        id: "id",
-        pairs: "SELECT s.id, MIN(m.id) FROM src.dream_learning_agenda s \
-                JOIN main.dream_learning_agenda m ON m.gap_key = s.gap_key \
-                WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.dream_learning_agenda) \
-                GROUP BY s.id",
-        refs: &[("dream_research_briefs", "agenda_id")],
     },
     Match {
         // The same pinned instruction, or the one in force for the same thing: this server's.
@@ -719,14 +700,6 @@ async fn advance_cursors(conn: &mut SqliteConnection, before: &Cursors) -> Resul
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(
-        "UPDATE main.dream_skill_checkpoints SET through_sequence = ?2 \
-         WHERE through_sequence >= ?1",
-    )
-    .bind(before.observations)
-    .bind(after.observations)
-    .execute(&mut *conn)
-    .await?;
     if before.channel_messages > 0 {
         sqlx::query(
             "UPDATE main.channels SET memory_message_rowid = ?2 \

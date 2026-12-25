@@ -128,3 +128,50 @@ async fn a_correction_is_traced_from_the_original_reply_to_the_dream_review() {
         .any(|s| s["stage"] == "investigate" && s["issueId"] == issue && s["calls"] == 1));
     assert_eq!(report["summary"]["improved"], 0);
 }
+
+#[tokio::test]
+async fn spend_budget_defers_dream_without_llm_calls() {
+    use chrono::Utc;
+    use rushdino_agent::observations::{
+        Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
+    };
+    use std::sync::Arc;
+
+    let home = tempfile::tempdir().unwrap();
+    let env = DreamEnv::start(home.path(), |config| {
+        config.limits.daily_budget_usd = Some(0.05);
+        config.limits.allow_over_budget = false;
+    })
+    .await;
+
+    let pool = Arc::new(crate::support::server::open_db(home.path()).await);
+    let store = ObservationStore::new(pool.clone());
+    store
+        .append(NewObservation {
+            source_id: "budget-obs-1".into(),
+            provenance: Provenance::User,
+            kind: ObservationKind::Feedback,
+            signal: None,
+            content: "Keep responses concise.".into(),
+            evidence: Evidence::default(),
+        })
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO service_usage (service, operation, estimated_cost_usd, created_at) \
+         VALUES ('tinyfish', 'web_search', 0.50, ?1)",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let run = env.dream().await;
+    assert_eq!(run["status"], "deferred", "{run}");
+    assert!(run["detail"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("spend budget"));
+    assert!(env.llm.requests.lock().unwrap().is_empty());
+}

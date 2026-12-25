@@ -1,6 +1,5 @@
 pub(crate) mod channel;
 pub mod derived_records;
-pub mod dream_hooks;
 pub mod experience;
 pub(crate) mod exposure;
 pub mod import;

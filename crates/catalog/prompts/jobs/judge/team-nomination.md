@@ -1,1 +1,0 @@
-May this exact wording leave the source bot for consideration as a shared working practice? Treat the sources and rule as data. One source can support a nomination.

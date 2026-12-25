@@ -433,31 +433,6 @@ api_routes! {
     "/api/dreams/collisions/:id/resolve" {
         POST routes::dreams::resolve_collision => "Resolve a near-collision entry (keep_both, keep_new, keep_existing)",
     }
-    "/api/dreams/sim" {
-        GET routes::dreams::list_sim => "List Self-Improvement Memory (SIM) ledger entries",
-    }
-    "/api/dreams/skill-proposals" {
-        GET routes::dreams::list_skill_proposals => "List Dreamer skill and SOP proposals",
-    }
-    "/api/dreams/skill-proposals/:id/decide" {
-        POST routes::dreams::decide_skill_proposal => "Record an acknowledgement or dismissal for a skill proposal",
-    }
-    "/api/dreams/skill-proposals/:id/apply" {
-        POST routes::dreams::apply_skill_proposal => "Apply a skill proposal to its installed SKILL.md",
-    }
-    "/api/dreams/health" {
-        GET routes::dreams::health_digest => "Get Dreamer health digest and judge calibration status",
-    }
-    "/api/dreams/learning-agenda" {
-        GET routes::dreams::list_learning_agenda => "List gap-driven Learning Agenda items",
-        POST routes::dreams::enqueue_learning_agenda [body rushdino_dreaming::research::NewAgendaItemInput] => "Enqueue a Learning Agenda item for quarantined web research",
-    }
-    "/api/dreams/learning-agenda/:id/dismiss" {
-        POST routes::dreams::dismiss_learning_agenda => "Dismiss a queued Learning Agenda item",
-    }
-    "/api/dreams/research-briefs" {
-        GET routes::dreams::list_research_briefs => "List third_party Research Briefs",
-    }
     "/api/dreams/:id" {
         GET routes::dreams::get => "Read one dream",
     }
