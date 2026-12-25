@@ -1,8 +1,9 @@
-//! The visible inspector and any active bot row in the sidebar own animation clocks.
+//! The faces of bots at work move in the sidebar's list. Every other face keeps still and moves
+//! only under the pointer.
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, Subscription, Window, div, px,
+    StyleRefinement, Styled as _, Subscription, Task, Window, div, px,
 };
 use rushdino_dino::portrait::{Frame, Motion, State};
 use std::time::{Duration, Instant};
@@ -10,15 +11,29 @@ use std::time::{Duration, Instant};
 use super::BotPresence;
 use crate::assets::{CIRCLE_QUESTION_FILL, TRIANGLE_ALERT_FILL};
 use crate::models::AgentSummary;
-use crate::theme::ActiveRushTheme as _;
+use crate::theme::{ActiveRushTheme as _, next_face_frame};
 use crate::views::chat::avatar::{LiveAvatar, ResolvedBotAvatar, resolve_shown_avatar};
+
+/// When a face moves. Each of its frames has the window around it drawn again, so one that would
+/// move all the time costs the app its rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Moves {
+    /// By itself, at the calm pace of [`next_face_frame`].
+    Always,
+    /// While the pointer is over it, as smoothly as the display allows.
+    #[default]
+    OnHover,
+}
 
 #[derive(Default)]
 struct Playback {
+    moves: Moves,
     motion: Motion,
     live: Option<LiveAvatar>,
     sampled: Option<Instant>,
     hovered: bool,
+    /// Runs until the next frame of a face that always moves.
+    beat: Option<Task<()>>,
     wake: Option<Subscription>,
 }
 
@@ -29,7 +44,9 @@ impl Playback {
         } else {
             target
         };
-        if reduced {
+        // A face the pointer has left eases back to rest.
+        let easing = target == State::Rest && self.sampled.is_some();
+        if reduced || !(self.moves == Moves::Always || self.hovered || easing) {
             self.sampled = None;
             self.motion.advance(target, 0., true);
             return Frame::still(target);
@@ -40,7 +57,12 @@ impl Playback {
             .replace(now)
             .map_or(Duration::ZERO, |last| now.saturating_duration_since(last));
         let dt = dt.as_secs_f32().min(0.08);
-        self.motion.advance(target, dt, false)
+        let frame = self.motion.advance(target, dt, false);
+        if self.motion.settled() {
+            self.sampled = None;
+            return Frame::still(target);
+        }
+        frame
     }
 }
 
@@ -75,11 +97,21 @@ impl Render for PresenceAvatarView {
             self.playback.sampled = None;
         } else {
             self.playback.wake = None;
-            if !reduced {
-                window.request_animation_frame();
-            }
         }
         let frame = self.playback.sample(self.target, now, reduced || !visible);
+        if frame.is_still() {
+            self.playback.beat = None;
+        } else if self.playback.moves == Moves::OnHover {
+            window.request_animation_frame();
+        } else if self.playback.beat.is_none() {
+            self.playback.beat = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(next_face_frame(now)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.playback.beat = None;
+                    cx.notify();
+                });
+            }));
+        }
         let (image, frame) = LiveAvatar::show(
             &mut self.playback.live,
             self.resolved,
@@ -110,6 +142,7 @@ struct PresenceAvatar {
     resolved: ResolvedBotAvatar,
     size: f32,
     target: State,
+    moves: Moves,
 }
 
 impl RenderOnce for PresenceAvatar {
@@ -118,6 +151,7 @@ impl RenderOnce for PresenceAvatar {
         let resolved = self.resolved;
         let size = self.size;
         let target = self.target;
+        let moves = self.moves;
         let slot = window.use_keyed_state(state_key.clone(), cx, |window, cx| {
             let view = cx.new(|cx| {
                 cx.on_release_in(window, |view: &mut PresenceAvatarView, window, cx| {
@@ -132,7 +166,10 @@ impl RenderOnce for PresenceAvatar {
                     resolved,
                     size,
                     target,
-                    playback: Playback::default(),
+                    playback: Playback {
+                        moves,
+                        ..Playback::default()
+                    },
                     _theme_sub: theme_sub,
                 }
             });
@@ -140,11 +177,19 @@ impl RenderOnce for PresenceAvatar {
         });
         let view = slot.read(cx).0.clone();
         view.update(cx, |state, cx| {
-            if state.resolved != resolved || state.size != size || state.target != target {
+            if state.resolved != resolved
+                || state.size != size
+                || state.target != target
+                || state.playback.moves != moves
+            {
+                state.playback.moves = moves;
                 state.resolved = resolved;
                 state.size = size;
                 state.target = target;
-                cx.notify();
+                // The window is being drawn, and what is notified now would wait for its next
+                // draw, which a still face never asks for.
+                let face = cx.entity_id();
+                window.on_next_frame(move |_, cx| cx.notify(face));
             }
         });
         view.cached(StyleRefinement::default().size_full())
@@ -221,6 +266,7 @@ pub fn render_presence_avatar(
     size: f32,
     presence: BotPresence,
     work: super::Work<'_>,
+    moves: Moves,
 ) -> AnyElement {
     let element_id: SharedString = element_id.into();
     let target = presence.portrait_state(work, agent);
@@ -237,6 +283,7 @@ pub fn render_presence_avatar(
             resolved,
             size,
             target,
+            moves,
         })
         .into_any_element()
 }
@@ -248,6 +295,7 @@ mod tests {
     #[test]
     fn hello_is_idle_only_and_attention_tracks_interrupted_blends() {
         let mut player = Playback {
+            moves: Moves::Always,
             hovered: true,
             ..Playback::default()
         };
@@ -282,12 +330,16 @@ mod tests {
 
     #[test]
     fn long_hover_stays_in_the_greeting_and_yields_to_work() {
-        let mut player = Playback::default();
+        let mut player = Playback {
+            moves: Moves::Always,
+            hovered: true,
+            ..Playback::default()
+        };
         let mut expected = Motion::default();
         let mut now = Instant::now();
         let step = Duration::from_millis(50);
         player.sample(State::Rest, now, false);
-        expected.advance(State::Rest, 0., false);
+        expected.advance(State::Hello, 0., false);
         // A full 12 seconds of hover must match the greeting alone, frame for frame.
         for (hovered, activity, gesture, ticks) in [
             (true, State::Rest, State::Hello, 240),
@@ -297,12 +349,16 @@ mod tests {
             player.hovered = hovered;
             for _ in 0..ticks {
                 now += step;
-                assert_eq!(
-                    player.sample(activity, now, false),
-                    expected.advance(gesture, step.as_secs_f32(), false)
-                );
+                let moved = expected.advance(gesture, step.as_secs_f32(), false);
+                let shown = if expected.settled() {
+                    Frame::still(gesture)
+                } else {
+                    moved
+                };
+                assert_eq!(player.sample(activity, now, false), shown);
             }
         }
+        assert!(expected.settled());
     }
 
     #[test]
@@ -317,5 +373,96 @@ mod tests {
             player.sample(State::Done, now + Duration::from_secs(1), true)
         );
         assert!(player.sampled.is_none());
+    }
+}
+
+#[cfg(all(test, feature = "visual-snapshot"))]
+mod window_tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+
+    struct Page {
+        presence: BotPresence,
+        moves: Moves,
+        faces: usize,
+        drawn: usize,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.drawn += 1;
+            let face = |n: usize| {
+                let (id, work) = (format!("face-{n}"), Default::default());
+                render_presence_avatar(id, None, "main", 144., self.presence, work, self.moves)
+            };
+            div().children((0..self.faces).map(face))
+        }
+    }
+
+    /// In how many of the next second's 50 frames the page is drawn.
+    fn draws(page: &Entity<Page>, cx: &mut VisualTestContext) -> usize {
+        let mut frame = || {
+            let before = page.read_with(cx, |page, _| page.drawn);
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            page.read_with(cx, |page, _| page.drawn) > before
+        };
+        (0..50).filter(|_| frame()).count()
+    }
+
+    #[gpui::test]
+    fn a_page_rests_unless_a_bot_in_the_list_works_or_the_pointer_is_on_a_face(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let (page, cx) = cx.add_window_view(|_, _| Page {
+            presence: BotPresence::Idle,
+            moves: Moves::OnHover,
+            faces: 1,
+            drawn: 0,
+        });
+        let show = |presence, moves, faces, cx: &mut VisualTestContext| {
+            page.update(cx, |page, cx| {
+                (page.presence, page.moves, page.faces) = (presence, moves, faces);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let move_pointer = |to: f32, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(gpui::point(px(to), px(to)), None, Modifiers::default());
+        };
+        // The pointer of a test window starts in its corner, on the face.
+        move_pointer(400., cx);
+        draws(&page, cx);
+        for presence in [
+            BotPresence::Idle,
+            BotPresence::Thinking,
+            BotPresence::Working,
+            BotPresence::Waiting,
+            BotPresence::Blocked,
+            BotPresence::Done,
+        ] {
+            show(presence, Moves::OnHover, 1, cx);
+            let drawn = draws(&page, cx);
+            assert!(drawn <= 1, "{presence:?} moves by itself: {drawn}");
+            assert_eq!(draws(&page, cx), 0, "{presence:?} moves by itself");
+            move_pointer(72., cx);
+            assert_eq!(draws(&page, cx), 50, "{presence:?} under the pointer");
+            move_pointer(400., cx);
+            draws(&page, cx);
+            assert_eq!(draws(&page, cx), 0, "{presence:?} once the pointer left");
+        }
+        for faces in [1, 3] {
+            show(BotPresence::Working, Moves::Always, faces, cx);
+            let drawn = draws(&page, cx);
+            assert!((28..=32).contains(&drawn), "{faces} at work: {drawn}");
+        }
+        show(BotPresence::Idle, Moves::Always, 3, cx);
+        draws(&page, cx);
+        assert_eq!(draws(&page, cx), 0, "after work");
     }
 }

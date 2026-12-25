@@ -207,6 +207,12 @@ impl Motion {
             still,
         }
     }
+
+    /// Whether the face has come to rest: it ends in the pose of [`Frame::still`] and needs no
+    /// further frame until the next activity.
+    pub fn settled(&self) -> bool {
+        self.active == Some(State::Rest) && self.weights[State::Rest as usize] == 1.
+    }
 }
 
 fn place([x, y]: [f32; 2], [tx, ty]: [f32; 2], angle: f32, [sx, sy]: [f32; 2]) -> Transform {
@@ -341,7 +347,13 @@ pub(super) fn styled_pose(
     let rest_expression = (rest > 0. && expression != Expression::Happy).then_some(expression);
     let face = rest_face(rest_expression.unwrap_or(Expression::Happy));
     let t = if frame.still { 0. } else { frame.elapsed };
-    let alive = if frame.still { 0. } else { 1. };
+    // Breathing and blinking fade out as a face comes to rest, so it stops without a jump. The
+    // gallery shows faces on their own, and there they always live.
+    let alive = match (frame.still, gallery) {
+        (true, _) => 0.,
+        (false, true) => 1.,
+        (false, false) => 1. - rest,
+    };
     let side = p.lean.signum();
     let thought_side = bubble_side(species);
     let cycle = |period: f32| {
@@ -881,9 +893,31 @@ mod tests {
             assert!((first.head.ty - last.head.ty).abs() < 0.001);
             assert!((first.eyes[0].sy - last.eyes[0].sy).abs() < 0.001);
         }
+        let [start, end] = [1., 16.].map(|dt| motion.advance(State::Thinking, dt, false));
         assert_ne!(
             pose(Species::Rex, &start, false).head,
             pose(Species::Rex, &end, false).head
         );
+    }
+
+    #[test]
+    fn a_face_eases_into_its_still_pose() {
+        use crate::portrait::Appearance;
+        let still = Frame::still(State::Rest);
+        for species in Species::ALL {
+            let face = Appearance::new(species);
+            let mut motion = Motion::default();
+            motion.advance(State::Hello, 0., false);
+            let mut last = motion.advance(State::Hello, 7.3, false);
+            assert!(!motion.settled());
+            let mut frames = 0;
+            while !motion.settled() {
+                last = motion.advance(State::Rest, 1. / 60., false);
+                frames += 1;
+                assert!(frames < 30, "{species:?} never settles");
+            }
+            let drawn = face.render(&last, 48, None);
+            assert!(drawn == face.render(&still, 48, None), "{species:?} jumps");
+        }
     }
 }

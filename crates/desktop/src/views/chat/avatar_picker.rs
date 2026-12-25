@@ -16,7 +16,7 @@ use super::avatar::{
     BotAvatarShape, ResolvedBotAvatar, render_avatar_preview, resolve_bot_avatar,
     resolve_shown_avatar,
 };
-use super::presence::{BotPresence, render_presence_avatar, repaint_after, settle_presence};
+use super::presence::{BotPresence, Moves, render_presence_avatar, repaint_after, settle_presence};
 use crate::models::AgentSummary;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
@@ -58,7 +58,15 @@ pub(super) fn avatar_picker(
     } else {
         Default::default()
     };
-    let avatar = render_presence_avatar("inspector-face", agent, bot_id, size, presence, work);
+    let avatar = render_presence_avatar(
+        "inspector-face",
+        agent,
+        bot_id,
+        size,
+        presence,
+        work,
+        Moves::OnHover,
+    );
     repaint_after(wake, cx);
     if agent.is_none() {
         return avatar;
