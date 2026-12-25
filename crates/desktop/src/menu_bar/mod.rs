@@ -314,25 +314,17 @@ pub fn close_window(window: &mut Window, cx: &mut App) {
     cx.global_mut::<MenuBar>().main_hidden = true;
     cx.spawn(async move |cx| {
         if native.is_fullscreen() {
-            native.leave_fullscreen();
-            // Hidden before it is back on the desktop, it would leave its empty space behind.
-            for _ in 0..FULLSCREEN_LOOKS {
-                cx.background_executor().timer(FULLSCREEN_LOOK).await;
-                if !native.is_fullscreen() {
-                    break;
-                }
-            }
-            cx.background_executor().timer(FULLSCREEN_SETTLES).await;
+            // Hidden before it is back on the desktop, macOS would show it again there.
+            let at_most = cx.background_executor().timer(FULLSCREEN_LEAVES);
+            native.leave_fullscreen(at_most).await;
         }
         native.hide();
     })
     .detach();
 }
 
-/// Leaving full screen is animated; how often and for how long to look whether it is done.
-const FULLSCREEN_LOOK: Duration = Duration::from_millis(50);
-const FULLSCREEN_LOOKS: usize = 40;
-const FULLSCREEN_SETTLES: Duration = Duration::from_millis(100);
+/// Leaving full screen is animated, for less than this.
+const FULLSCREEN_LEAVES: Duration = Duration::from_secs(3);
 
 /// Brings the main window to the front, from behind other apps, the Dock or being closed, and
 /// puts the panel away. Without a menu bar icon the window is always there and this does nothing.

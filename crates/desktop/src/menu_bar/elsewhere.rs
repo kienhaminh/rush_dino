@@ -76,7 +76,7 @@ impl NativeWindow {
         match self.0 {}
     }
 
-    pub fn leave_fullscreen(&self) {
+    pub async fn leave_fullscreen(&self, _at_most: impl Future<Output = ()>) {
         match self.0 {}
     }
 }

@@ -6,10 +6,12 @@
 
 use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
+use std::pin::pin;
 use std::ptr::{NonNull, null_mut};
 
 use block2::RcBlock;
-use futures::channel::mpsc::UnboundedSender;
+use futures::channel::{mpsc::UnboundedSender, oneshot};
+use futures::future::select;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
@@ -18,11 +20,11 @@ use objc2_app_kit::{
     NSAccessibility as _, NSApplication, NSBitmapImageRep, NSCellImagePosition, NSEvent,
     NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSImage, NSMenu,
     NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSView, NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSData, NSObject, NSObjectNSDelayedPerforming as _, NSPoint, NSRect, NSSize, NSString,
-    ns_string,
+    NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming as _,
+    NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -368,8 +370,30 @@ impl NativeWindow {
         self.0.styleMask().contains(NSWindowStyleMask::FullScreen)
     }
 
-    pub fn leave_fullscreen(&self) {
+    /// Leaves full screen and waits until the window stands on the desktop again, or for
+    /// `at_most`. Its style says so already while the animation still runs.
+    pub async fn leave_fullscreen(&self, at_most: impl Future<Output = ()>) {
+        let (left, back) = oneshot::channel();
+        let left = Cell::new(Some(left));
+        let told = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(left) = left.take() {
+                let _ = left.send(());
+            }
+        });
+        let center = NSNotificationCenter::defaultCenter();
+        // SAFETY: the window is the sender of this notification, and both stay on this thread.
+        let watch = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWindowDidExitFullScreenNotification),
+                Some(&self.0),
+                None,
+                &told,
+            )
+        };
         self.0.toggleFullScreen(None);
+        select(back, pin!(at_most)).await;
+        // SAFETY: the observer came from this center.
+        unsafe { center.removeObserver((*watch).as_ref()) };
     }
 }
 
