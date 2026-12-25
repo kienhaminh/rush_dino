@@ -101,7 +101,6 @@ impl InboxDispatcher {
         for message in messages {
             let snapshot = self.store.get(&message).await.ok().flatten();
             let blocked = self.fail_message(&message, error).await?;
-            self.group_failure(&message, true).await;
             if let Some(msg) = snapshot {
                 if !blocked && !self.turn.agent_manager.is_main(&msg.to_agent) {
                     self.notify_of_teammate_failure(&msg.to_agent, &msg, error)
@@ -110,15 +109,6 @@ impl InboxDispatcher {
             }
         }
         Ok(())
-    }
-
-    /// A group repeats a failed turn of its, or hands on what it left behind. `again` is false
-    /// where the same turn would only fail the same way.
-    async fn group_failure(&self, message: &str, again: bool) {
-        if let Err(error) = crate::groups::rounds::after_failure(&self.store, message, again).await
-        {
-            tracing::warn!(%message, %error, "could not hand on a failed group turn");
-        }
     }
 
     async fn fail_message(&self, message: &str, error: &str) -> Result<bool> {
@@ -227,8 +217,6 @@ impl InboxDispatcher {
                         let _ = tasks
                             .sync_from_message(&msg.id, crate::bot_tasks::BotTaskStatus::InProgress)
                             .await;
-                        self.group_failure(&msg.id, crate::run_recovery::can_succeed_later(&err))
-                            .await;
                         tracing::warn!(
                             agent = %agent_id,
                             queue_key,
@@ -276,7 +264,6 @@ impl InboxDispatcher {
                                 crate::bot_tasks::BotTaskStatus::InProgress,
                             )
                             .await;
-                    self.group_failure(&message.id, false).await;
                     tracing::info!(
                         agent = %agent_id,
                         queue_key,
@@ -294,8 +281,6 @@ impl InboxDispatcher {
                 let blocked = self.fail_message(&message.id, &err_text).await?;
                 let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
                     .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::InProgress)
-                    .await;
-                self.group_failure(&message.id, crate::run_recovery::can_succeed_later(&err))
                     .await;
                 if !blocked {
                     self.notify_of_teammate_failure(

@@ -1,1 +1,0 @@
-The message asks for two or more separate results, and they are the jobs of different members.

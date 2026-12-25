@@ -34,7 +34,7 @@ use crate::{
     },
 };
 
-use super::round::{GroupRound, render_parts};
+use super::round::GroupRound;
 
 /// Lines the group writes itself, about what no bot can say.
 const GROUP_AUTHOR: &str = "system:group";
@@ -781,7 +781,7 @@ impl GroupFeed {
         let agent = agents.iter().find(|agent| agent.matches_id(lead));
         let name = agent.map_or_else(|| self.name(lead, cx), |agent| agent.name.clone());
         let ask = self.file.as_ref().map_or_else(
-            || "Say what you need. The bots it concerns split the work, or name one with @.".into(),
+            || "Say what you need. The group lead answers, or name any teammate with @.".into(),
             |file| file.ask.clone(),
         );
         v_flex()
@@ -1147,7 +1147,7 @@ impl Render for GroupFeed {
             prev_author = Some(message.author.as_str());
             prev_created_at = Some(&message.created_at);
         }
-        // Bots at work show once: with their part above the chat box, or here.
+        // Bots at work show once.
         let agents = &self.app_state.read(cx).agents;
         if let Some(round) = &self.round {
             use crate::views::chat::presence::{BotPresence, render_presence_row};
@@ -1163,20 +1163,12 @@ impl Render for GroupFeed {
                     bot,
                     &turn.bot_id,
                     presence,
-                    if turn.retrying() {
-                        Some("Trying again")
-                    } else {
-                        bot.and_then(|a| a.current_step.as_deref())
-                    },
+                    bot.and_then(|a| a.current_step.as_deref()),
                     Default::default(),
                     cx,
                 ));
             }
         }
-        let parts = self.round.as_ref().and_then(|round| {
-            let narrow = self.file.is_some();
-            render_parts(round, agents, |id| self.name(id, cx), narrow, rush, cx)
-        });
         let quiet = self.messages.is_empty() && (self.loaded || self.file.is_some());
         let quiet = (quiet && !self.working()).then(|| self.render_quiet(rush, cx));
         let reply_label = self.reply.as_ref().map(|id| {
@@ -1311,7 +1303,6 @@ impl Render for GroupFeed {
                         .px(padding)
                         .pb(padding)
                         .gap_2()
-                        .children(parts)
                         .when_some(reply_label, |v, label| {
                             v.child(
                                 h_flex()

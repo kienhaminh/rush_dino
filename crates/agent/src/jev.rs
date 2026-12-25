@@ -97,37 +97,6 @@ pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
     questions
 }
 
-/// How a group message fits the members that could act on it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GroupFit {
-    /// The message splits into parts for different members.
-    pub several: f64,
-    /// Each member's own fit, in the order of the state's `members`.
-    pub members: Vec<f64>,
-}
-
-fn group_member_question(index: usize) -> Value {
-    json!({
-        "type": "noul",
-        "instructions": format!(include_str!("../../catalog/prompts/jobs/judge/group-member.md"), index = index),
-        "criteria": {
-            "true": include_str!("../../catalog/prompts/jobs/judge/group-member-true.md"),
-            "false": include_str!("../../catalog/prompts/jobs/judge/group-member-false.md")
-        }
-    })
-}
-
-fn group_several_question() -> Value {
-    json!({
-        "type": "noul",
-        "instructions": include_str!("../../catalog/prompts/jobs/judge/group-several.md"),
-        "criteria": {
-            "true": include_str!("../../catalog/prompts/jobs/judge/group-several-true.md"),
-            "false": include_str!("../../catalog/prompts/jobs/judge/group-several-false.md")
-        }
-    })
-}
-
 #[derive(Clone)]
 pub struct JevClient {
     http: reqwest::Client,
@@ -232,31 +201,6 @@ impl JevClient {
             has_relevant_knowledge: scores["has_relevant_knowledge"],
             teammate_better_suited: scores.get("teammate_better_suited").copied(),
         })
-    }
-
-    /// Score every member of a group for a message, in one call for up to 31 members.
-    pub async fn judge_group_message(&self, state: Value, members: usize) -> Result<GroupFit> {
-        const BATCH: usize = MAX_QUESTIONS - 1;
-        let mut fit = GroupFit {
-            several: 0.0,
-            members: Vec::with_capacity(members),
-        };
-        for first in (0..members).step_by(BATCH) {
-            let batch = first..members.min(first + BATCH);
-            let mut questions: BTreeMap<_, _> = batch
-                .clone()
-                .map(|index| (format!("member_{index}"), group_member_question(index)))
-                .collect();
-            if first == 0 {
-                questions.insert("several".to_owned(), group_several_question());
-            }
-            let body = self.evaluate_once(state.clone(), &questions).await?;
-            let scores = parse_noul_answers(&body["answers"], &questions)?;
-            fit.several = scores.get("several").copied().unwrap_or(fit.several);
-            fit.members
-                .extend(batch.map(|index| scores[&format!("member_{index}")]));
-        }
-        Ok(fit)
     }
 
     async fn rank_candidates(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
@@ -505,49 +449,6 @@ mod tests {
             .await
             .is_err());
 
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn a_group_message_is_scored_for_every_member_in_order() {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let app = Router::new().route(
-            "/jev",
-            post({
-                let calls = Arc::clone(&calls);
-                move |Json(request): Json<Value>| {
-                    let questions = request["questions"].as_object().unwrap().clone();
-                    calls.lock().unwrap().push(questions.len());
-                    async move {
-                        let answers: serde_json::Map<_, _> = questions
-                            .keys()
-                            .map(|name| {
-                                let score = name
-                                    .strip_prefix("member_")
-                                    .map_or(0.9, |index| index.parse::<f64>().unwrap() / 100.0);
-                                (name.clone(), json!({"type": "noul", "noul": score}))
-                            })
-                            .collect();
-                        Json(json!({"model": MODEL, "answers": answers}))
-                    }
-                }
-            }),
-        );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = JevClient::with_endpoint("test-key", format!("http://{addr}/jev")).unwrap();
-
-        let fit = client
-            .judge_group_message(json!({"message": "hi"}), 40)
-            .await
-            .unwrap();
-        assert_eq!(fit.several, 0.9);
-        assert_eq!(
-            fit.members,
-            (0..40).map(|i| f64::from(i) / 100.0).collect::<Vec<_>>()
-        );
-        assert_eq!(*calls.lock().unwrap(), [32, 9]);
         server.abort();
     }
 }

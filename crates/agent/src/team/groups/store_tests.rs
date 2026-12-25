@@ -342,7 +342,7 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
         )
         .await
         .unwrap();
-    // A bot opens the chat: the quick read decides who hears it, never the author.
+    // A bot opens the chat: other available members wake, never the author.
     let post = groups
         .post(
             &bots[0],
@@ -354,12 +354,8 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
         )
         .await
         .unwrap();
-    assert!(post.deliveries.is_empty());
-    let view = groups.get("operator", &group.id, None, 20).await.unwrap();
-    assert!(view.round.unwrap().listening);
-    rounds::heard(&store, &post.id, &post.id, &bots[1..2])
-        .await
-        .unwrap();
+    assert_eq!(post.deliveries.len(), 2);
+    assert!(post.deliveries.iter().all(|d| d.bot_id != bots[0]));
     let analyst: String = sqlx::query_scalar("SELECT message_id FROM group_wakes WHERE bot_id=?")
         .bind(&bots[1])
         .fetch_one(pool.as_ref())
@@ -373,8 +369,22 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
         .unwrap();
     let view = groups.get("operator", &group.id, None, 20).await.unwrap();
     assert_eq!(view.messages.len(), 2);
-    assert_eq!(view.messages[1].deliveries[0].bot_id, bots[0]);
-    assert_eq!(view.round.unwrap().working[0].bot_id, bots[0]);
+    // An unmentioned answer does not bounce back to the asker.
+    assert!(view.messages[1].deliveries.is_empty());
+    // An unmentioned operator message wakes the lead.
+    let lead_post = groups
+        .post(
+            "operator",
+            &group.id,
+            PostMessage {
+                body: "Anyone here?".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_post.deliveries.len(), 1);
+    assert_eq!(lead_post.deliveries[0].bot_id, bots[0]);
     let reply = groups
         .post(
             "operator",

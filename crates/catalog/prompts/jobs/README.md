@@ -7,7 +7,6 @@ Rust embeds these files at compile time. Keep whitespace, including leading and 
 | [Conversation compaction](compaction.md) | [History summarizer](../../../agent/src/conversation/compaction.rs) |
 | [Web page instructions](web-page-system.md) and [page input](web-page-user.md) | [Web extraction](../../../agent/src/web_page.rs) |
 | [Heartbeat wake](heartbeat.md) | [Inbox dispatcher](../../../agent/src/team/inbox_dispatcher/heartbeat.rs) |
-| [Who hears a group message](group-hearing.md), when Jev is not connected | [Group quick read](../../../agent/src/team/groups/hearing.rs) |
 | [A page's question](page-answer.md) and [the check of a page's action](authorization/page.md) | [Page requests](../../../agent/src/engine/page_requests.rs) |
 | [Bot creation](authorization/bot-creation.md) and [administration](authorization/bot-admin.md) | [Bot access](../../../agent/src/team/ops/bot_access.rs) |
 | [Shell](authorization/shell.md) and [connector](authorization/connector.md) authorization | [Shell tool](../../../agent/src/tools/bash_widen.rs) and [MCP tools](../../../server/src/mcp_manager/tools.rs) supply the [boundary reviewer](../../../agent/src/safety/boundary_review.rs) |

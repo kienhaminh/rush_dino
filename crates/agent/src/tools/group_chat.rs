@@ -12,7 +12,8 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     board_work::{BoardWork, Dispatch, NewTask},
-    groups::{parts, wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
+    bot_tasks::UpdateBotTaskInput,
+    groups::{wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
     team_ops::{is_main_operator_turn, is_peer_operator_turn},
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
@@ -25,9 +26,9 @@ enum Action {
     Create,
     Update,
     SendMessage,
-    /// In a group turn the task is a part of its work and starts by itself.
+    /// Add a Kanban card linked to the group; one with an owner starts right away.
     CreateTask,
-    /// Record the outcome of your own part, or of the currently dispatched group card.
+    /// Record the outcome of the currently dispatched group card.
     CompleteTask,
 }
 
@@ -40,16 +41,11 @@ pub struct GroupChatArgs {
     title: Option<String>,
     /// Task details.
     description: Option<String>,
-    /// A member's bot ID or slug, subject to normal board permissions. In a group turn, any
-    /// member; you unless you name someone.
+    /// A member's bot ID or slug, subject to normal board permissions. Inside a group turn,
+    /// defaults to you when omitted.
     assignee: Option<String>,
-    /// IDs of parts that must be done before this one starts (`create_task` in a group turn).
-    after: Option<Vec<String>>,
-    /// The place in the shared file this part works on, named as the file names it: a track, a
-    /// section, a heading, a frame, a clip (`create_task`). Your cursor rests there.
+    /// Optional place in a shared Space file this task works on (`create_task`).
     area: Option<String>,
-    /// Your part to complete, when you hold several.
-    task_id: Option<String>,
     /// Bot managing membership and group settings. Defaults to the creator.
     lead: Option<String>,
     /// Initial members, by bot ID or slug.
@@ -193,15 +189,6 @@ impl TypedTool for GroupChatTool {
                 "group_id",
             )
         };
-        // A group turn completes its own part; a dispatched card is bound by its receipt.
-        let card = match (card, current) {
-            (None, Some(group)) if matches!(args.action, Action::CompleteTask) => {
-                parts::under_way(self.groups.pool(), group, &actor, args.task_id.as_deref())
-                    .await?
-                    .map(|task| (group.to_owned(), task))
-            }
-            (card, _) => card,
-        };
         let value = match args.action {
             Action::List => {
                 let items = match current {
@@ -274,7 +261,7 @@ impl TypedTool for GroupChatTool {
             }
             Action::CompleteTask => {
                 let (_, task_id) = card.ok_or_else(|| {
-                    AppError::forbidden("group_scope", "You hold no part or card under way here")
+                    AppError::forbidden("group_scope", "You hold no group card under way here")
                 })?;
                 let status = require_non_empty(args.status, "status")?;
                 let note = require_non_empty(args.body, "body")?;
@@ -294,45 +281,41 @@ impl TypedTool for GroupChatTool {
             Action::CreateTask => {
                 let board = self.board.for_turn(ctx).await?;
                 let title = require_non_empty(args.title, "title")?;
-                let after = args.after.unwrap_or_default();
-                match in_turn {
-                    Some(group) => {
-                        parts::check_new(self.groups.pool(), &group, &title, &after).await?;
-                        let task = board
-                            .create_part(
-                                &group,
-                                title,
-                                args.description.unwrap_or_default(),
-                                args.assignee.as_deref(),
-                                args.area,
-                            )
-                            .await?;
-                        parts::add(self.groups.pool(), &group, &task.id, &after).await?;
-                        json!(task)
-                    }
-                    None => {
-                        if !after.is_empty() {
-                            return Err(AppError::Validation(
-                                "after works inside a group turn only".into(),
-                            ));
-                        }
-                        let task = NewTask {
-                            title: Some(title),
-                            description: args.description,
-                            assigned_agent: args.assignee,
-                            ..Default::default()
-                        };
-                        let task = board.create_in_group(task, Some(&id()?)).await?;
-                        match task.assigned_agent {
-                            // A card with an owner starts at once.
-                            Some(_) => match board.dispatch(Some(task.id), None).await? {
-                                Dispatch::AlreadyDispatched { task }
-                                | Dispatch::Held { task, .. }
-                                | Dispatch::Sent { task, .. } => json!(task),
-                            },
-                            None => json!(task),
+                let task = NewTask {
+                    title: Some(title),
+                    description: args.description,
+                    assigned_agent: args
+                        .assignee
+                        .or_else(|| in_turn.as_ref().map(|_| actor.clone())),
+                    areas: args.area.map(|a| vec![a]),
+                    ..Default::default()
+                };
+                let task = board.create_in_group(task, Some(&id()?)).await?;
+                match task.assigned_agent.as_deref() {
+                    // A card for the caller itself stays on this turn (inbox forbids self-messages).
+                    Some(owner) if owner == actor => {
+                        if in_turn.is_some() && task.status.as_str() != "in_progress" {
+                            let task = board
+                                .update(
+                                    Some(task.id),
+                                    UpdateBotTaskInput {
+                                        status: Some("in_progress".to_owned()),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?;
+                            json!(task)
+                        } else {
+                            json!(task)
                         }
                     }
+                    // A card with another owner starts at once.
+                    Some(_) => match board.dispatch(Some(task.id), None).await? {
+                        Dispatch::AlreadyDispatched { task }
+                        | Dispatch::Held { task, .. }
+                        | Dispatch::Sent { task, .. } => json!(task),
+                    },
+                    None => json!(task),
                 }
             }
         };

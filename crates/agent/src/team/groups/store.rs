@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use super::{
-    parts, rounds, wakes, CreateGroup, Delivery, Group, GroupMessage, GroupPart, GroupRound,
-    GroupTurn, GroupView, Groups, Member, PostMessage, UpdateGroup,
+    wakes, CreateGroup, Delivery, Group, GroupMessage, GroupRound, GroupTurn, GroupView, Groups,
+    Member, PostMessage, UpdateGroup,
 };
 use rushdino_common::{AppError, Result};
-use sqlx::{Row, SqliteConnection};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 fn invalid(s: impl Into<String>) -> AppError {
@@ -109,7 +111,22 @@ async fn message(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<GroupMessage> {
     let id: String = row.get("id");
-    let deliveries = sqlx::query("SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id WHERE w.group_message_id=?1 AND a.failure_reason IS NOT ?2 ORDER BY w.bot_id").bind(&id).bind(rounds::STOPPED).fetch_all(conn).await?.into_iter().map(|r| Delivery { bot_id:r.get("bot_id"),state:r.get("state"),error:r.get("failure_reason") }).collect();
+    let deliveries = sqlx::query(
+        "SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w \
+         JOIN bot_messages a ON a.id=w.message_id \
+         WHERE w.group_message_id=?1 AND a.failure_reason IS NOT ?2 ORDER BY w.bot_id",
+    )
+    .bind(&id)
+    .bind(wakes::STOPPED)
+    .fetch_all(conn)
+    .await?
+    .into_iter()
+    .map(|r| Delivery {
+        bot_id: r.get("bot_id"),
+        state: r.get("state"),
+        error: r.get("failure_reason"),
+    })
+    .collect();
     Ok(GroupMessage {
         id,
         group_id: row.get("group_id"),
@@ -159,10 +176,20 @@ pub(super) async fn get(
         .collect();
     if let (Some(newest), Some(oldest)) = (messages.first(), messages.last()) {
         // A turn the operator stopped did not fail.
-        let deliveries = sqlx::query("SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id JOIN bot_messages a ON a.id=w.message_id WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 AND a.failure_reason IS NOT ?4 ORDER BY w.bot_id")
-            .bind(id).bind(oldest.seq).bind(newest.seq).bind(rounds::STOPPED).fetch_all(&mut *conn).await?;
-        let mut by_post: std::collections::HashMap<String, Vec<Delivery>> =
-            std::collections::HashMap::new();
+        let deliveries = sqlx::query(
+            "SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason \
+             FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id \
+             JOIN bot_messages a ON a.id=w.message_id \
+             WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 AND a.failure_reason IS NOT ?4 \
+             ORDER BY w.bot_id",
+        )
+        .bind(id)
+        .bind(oldest.seq)
+        .bind(newest.seq)
+        .bind(wakes::STOPPED)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut by_post: HashMap<String, Vec<Delivery>> = HashMap::new();
         for row in deliveries {
             by_post
                 .entry(row.get("group_message_id"))
@@ -189,51 +216,50 @@ pub(super) async fn get(
 }
 
 async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<GroupRound>> {
-    let newest: Option<(String, String, bool)> = sqlx::query_as(
-        "SELECT id,state,hearing_id IS NOT NULL FROM group_rounds WHERE group_id=? \
-         ORDER BY created_at DESC LIMIT 1",
+    let working = sqlx::query(
+        "SELECT w.bot_id, a.state \
+         FROM group_wakes w JOIN bot_messages a ON a.id = w.message_id \
+         WHERE w.group_id = ? AND w.cancelled = 0 AND a.state IN ('pending', 'processing') \
+         ORDER BY a.state DESC, w.created_at",
     )
     .bind(group)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((id, state, listening)) = newest else {
-        return Ok(None);
-    };
-    let working = sqlx::query(
-        "SELECT w.bot_id,w.task_id, \
-           CASE WHEN a.state='pending' AND a.not_before IS NOT NULL THEN 'retrying' ELSE a.state END AS state \
-         FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
-         WHERE w.root_operator_id=? AND w.cancelled=0 AND a.state IN ('pending','processing') \
-         ORDER BY a.state DESC,w.created_at",
-    )
-    .bind(&id)
     .fetch_all(&mut *conn)
     .await?
     .into_iter()
     .map(|row| GroupTurn {
         bot_id: row.get("bot_id"),
         state: row.get("state"),
-        task_id: row.get("task_id"),
     })
-    .collect();
-    let parts = parts::list(conn, &id)
-        .await?
-        .into_iter()
-        .map(|part| GroupPart {
-            id: part.id,
-            title: part.title,
-            status: part.status,
-            owner: part.owner,
-            after: part.after,
-        })
-        .collect();
+    .collect::<Vec<_>>();
+    if working.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(GroupRound {
-        id,
-        state,
-        listening,
-        parts,
+        id: group.to_owned(),
+        state: "open".to_owned(),
+        listening: false,
+        parts: Vec::new(),
         working,
     }))
+}
+
+/// First working area declared on any in-progress board card linked to `group`, per bot.
+pub async fn working_areas(pool: &SqlitePool, group: &str) -> Result<HashMap<String, String>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT assigned_agent, json_extract(areas_json, '$[0]') \
+         FROM bot_tasks \
+         WHERE origin_group_id = ? AND status = 'in_progress' \
+           AND assigned_agent IS NOT NULL AND json_extract(areas_json, '$[0]') IS NOT NULL \
+         ORDER BY updated_at DESC",
+    )
+    .bind(group)
+    .fetch_all(pool)
+    .await?;
+    let mut areas = HashMap::new();
+    for (bot, area) in rows {
+        areas.entry(bot).or_insert(area);
+    }
+    Ok(areas)
 }
 
 /// The chat of a file: one group per file. Bots added since it was last used join it, except
@@ -463,13 +489,8 @@ pub(super) async fn update(
         .bind(now())
         .execute(&mut *tx)
         .await?;
-    // Parts of a removed bot find another owner.
-    if let Some(round) = rounds::live(&mut tx, id).await? {
-        rounds::advance(&mut tx, &round.id).await?;
-    }
     let result = group(&mut tx, id).await?;
     tx.commit().await?;
-    this.messages.notify_pending();
     Ok(result)
 }
 pub(super) async fn post(
@@ -516,14 +537,9 @@ pub(super) async fn post(
     }
     let post = self::id();
     let now = now();
-    let operator = actor == "operator";
-    let mut round = if silent {
-        None
-    } else {
-        Some(rounds::join(&mut tx, id, &post, operator).await?)
-    };
+    let root = (!silent).then_some(post.as_str());
     sqlx::query("INSERT INTO group_messages(id,group_id,seq,author,body,parent_id,root_operator_id,request_id,silent,created_at) SELECT ?1,?2,COALESCE(MAX(seq),0)+1,?3,?4,?5,?6,?7,?8,?9 FROM group_messages WHERE group_id=?2")
-        .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(round.as_ref().map(|r| &r.id)).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
+        .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(root).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
     let extractor = rushdino_context::AnchorExtractor::default();
     rushdino_context::sync_group_message_in(
         &mut tx,
@@ -538,9 +554,16 @@ pub(super) async fn post(
         &extractor,
     )
     .await?;
-    if let Some(round) = &mut round {
-        let to = wakes::addressed(&mut tx, id, body, actor, req.parent_id.as_deref()).await?;
-        rounds::deliver(&mut tx, round, &post, operator, to).await?;
+    let mut woke = false;
+    if !silent {
+        let targets =
+            wakes::targets_for_post(&mut tx, id, &g.lead, body, actor, req.parent_id.as_deref())
+                .await?;
+        for target in targets {
+            if wakes::wake_bot(&mut tx, id, &target, &post, &post).await? {
+                woke = true;
+            }
+        }
     }
     sqlx::query("UPDATE group_chats SET updated_at=?2 WHERE id=?1")
         .bind(id)
@@ -555,7 +578,7 @@ pub(super) async fn post(
     .await?;
     let result = message(&mut tx, row).await?;
     tx.commit().await?;
-    if round.is_some() {
+    if woke {
         this.messages.notify_pending();
     }
     Ok(result)

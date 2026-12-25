@@ -975,7 +975,7 @@ async fn space_chat_cannot_request_arbitrary_client_commands() {
         .api
         .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(chat["round"]["state"], "done", "{chat}");
+    assert!(chat["round"].is_null(), "{chat}");
     let requests = h.api.get("/api/input-requests").await;
     assert_eq!(requests["items"], json!([]), "{requests}");
     assert!(h

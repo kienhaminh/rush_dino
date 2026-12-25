@@ -1,8 +1,5 @@
-//! Persistent group conversations between the operator and bots, who split the work themselves.
+//! Persistent group conversations between the operator and bots.
 
-pub(crate) mod hearing;
-pub(crate) mod parts;
-pub(crate) mod rounds;
 mod store;
 pub mod wakes;
 
@@ -12,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use std::sync::Arc;
 
-pub use parts::working_areas;
+pub use store::working_areas;
 pub use wakes::{is_group_sender, turn_input};
 
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
@@ -82,37 +79,22 @@ pub struct GroupMessage {
     pub created_at: String,
     pub deliveries: Vec<Delivery>,
 }
-/// A part of the work and who holds it.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GroupPart {
-    pub id: String,
-    pub title: String,
-    pub status: String,
-    pub owner: Option<String>,
-    /// Titles of the parts it waits for.
-    pub after: Vec<String>,
-}
 /// A bot with a turn queued or running.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupTurn {
     pub bot_id: String,
-    /// `pending`, `processing`, or `retrying`: it failed, and starts again shortly.
+    /// `pending` or `processing`.
     pub state: String,
-    /// The part this turn works on.
-    pub task_id: Option<String>,
 }
-/// Where the newest message's work stands.
+/// Live group activity summary (wire-compatible with older Desktop clients).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupRound {
     pub id: String,
-    /// `open`, `pausing`, `paused` (out of turns, asks the operator), `stopped` or `done`.
     pub state: String,
-    /// The group is still choosing who speaks.
     pub listening: bool,
-    pub parts: Vec<GroupPart>,
+    pub parts: Vec<serde_json::Value>,
     pub working: Vec<GroupTurn>,
 }
 #[derive(Debug, Clone, Serialize)]
@@ -187,7 +169,7 @@ impl Groups {
     }
     /// Stops every bot in the group. Returns the runs to abort.
     pub async fn stop(&self, id: &str) -> Result<Vec<String>> {
-        rounds::stop(&self.messages, id).await
+        wakes::stop(&self.messages, id).await
     }
     /// The chat of a file, made on first use with every bot in it.
     pub async fn for_file(&self, file_id: &str) -> Result<String> {

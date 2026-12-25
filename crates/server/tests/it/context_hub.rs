@@ -472,7 +472,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
             .api
             .wait_group(sent["file"]["groupId"].as_str().expect("file chat"))
             .await;
-        assert_eq!(chat["round"]["state"], "done", "{chat}");
+        assert!(chat["round"].is_null(), "{chat}");
         let requests = h.requests.lock().unwrap();
         let result = requests[before..]
             .iter()
@@ -672,11 +672,13 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     let server = support::server::start_server(home.path(), port, secret).await;
     let repeat = server.api.post(&url, request).await;
     assert_eq!(repeat["message"]["id"], sent["message"]["id"]);
-    // The interrupted turn runs again and its check stays the same one.
+    // Replaying the same requestId after a restart is idempotent: it does not wake the bot again,
+    // records the interrupted delivery cleanly, and keeps the queued check unchanged.
     let chat = server.api.wait_group(chat).await;
     let messages = chat["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 2, "{chat}");
+    assert_eq!(messages.len(), 1, "{chat}");
     assert_eq!(messages[0]["author"], "operator");
+    assert_eq!(messages[0]["deliveries"][0]["state"], "failed", "{chat}");
     assert_eq!(
         &server.api.get(&tree).await["entries"][0]["pendingCheck"],
         pending

@@ -71,21 +71,6 @@ pub fn is_transient_provider_error(error: &AppError) -> bool {
     }
 }
 
-/// False when the same turn would only end in the same error: the provider turned the request
-/// down, or something the bot needs is not set up.
-pub fn can_succeed_later(error: &AppError) -> bool {
-    match error {
-        AppError::ProviderFailed(_) | AppError::Provider(_) => is_transient_provider_error(error),
-        AppError::Agent(msg) => !is_final_agent_error(msg),
-        AppError::Halted(..)
-        | AppError::Refused { .. }
-        | AppError::Validation(_)
-        | AppError::NotFound(_)
-        | AppError::Config(_) => false,
-        _ => true,
-    }
-}
-
 fn is_final_agent_error(msg: &str) -> bool {
     const NON_RECOVERABLE: &[&str] = &[
         "aborted",

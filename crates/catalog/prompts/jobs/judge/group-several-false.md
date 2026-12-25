@@ -1,1 +1,0 @@
-One member can do all of it: a question, small talk, a small change, or work that a single role covers.

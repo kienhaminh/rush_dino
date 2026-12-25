@@ -40,18 +40,12 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     let before = h.api.get(&cursors_route).await;
     assert_eq!(before, json!([]), "a canvas nobody opened has no cursors");
 
-    // Both speak about the message, one after the other; each makes a frame, then takes a part.
-    *h.llm.responder.lock().unwrap() = Some(Arc::new(|request| {
-        request["messages"]
-            .to_string()
-            .contains("open_parts")
-            .then(|| r#"{"members":["main","pixel"]}"#.to_owned())
-    }));
+    // Mention both bots directly in the file's team chat; each makes a frame and creates a linked card with an area.
     *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|request| {
         let messages = request["messages"].as_array()?;
         let turn = messages.iter().rposition(|m| m["role"] == "user")?;
         let prompt = text_of(&messages[turn]);
-        if !prompt.contains("it is your turn to speak") {
+        if !prompt.contains("Draw the home frame and a second one") {
             return None;
         }
         let name = if prompt.contains("You are @main ") {
@@ -69,13 +63,13 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
             .count();
         steps.get(taken).cloned()
     }));
-    let at_work = h.llm.pause_request_containing("Do your part now");
+    let at_work = h.llm.pause_request_containing("Home frame");
     let (status, sent) = h
         .api
         .call(
             Method::POST,
             &format!("/api/spaces/{space_id}/files/messages"),
-            Some(json!({"path": CANVAS, "message": "Draw the home frame and a second one"})),
+            Some(json!({"path": CANVAS, "message": "@main @pixel Draw the home frame and a second one"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");

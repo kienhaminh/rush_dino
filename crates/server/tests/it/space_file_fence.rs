@@ -49,7 +49,7 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
         .api
         .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(chat["round"]["state"], "done", "{chat}");
+    assert!(chat["round"].is_null(), "{chat}");
     let job: String = sqlx::query_scalar(
         "SELECT state FROM space_local_jobs WHERE space_id=? AND path='offline.md'",
     )
@@ -103,7 +103,7 @@ async fn file_turns_never_use_a_server_folder() {
         .api
         .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(chat["round"]["state"], "done", "{chat}");
+    assert!(chat["round"].is_null(), "{chat}");
     let scout = eventually(
         || async { tool_results(&h, true) },
         |results| !results.is_empty(),

@@ -22,14 +22,6 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
     result["id"].as_str().expect("bot id").to_owned()
 }
 
-/// The answer of the quick read that picks who a message concerns, or `None` for any other request.
-fn picks(request: &Value, members: &[&str]) -> Option<String> {
-    request["messages"]
-        .to_string()
-        .contains("open_parts")
-        .then(|| json!({ "members": members }).to_string())
-}
-
 async fn group(h: &ToolHarness, lead: &str, members: &[&str]) -> Value {
     h.api
         .post(
@@ -169,12 +161,10 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
     let path = format!("/api/groups/{}", g["id"].as_str().unwrap());
     h.api.turn("desktop", "private-dm-only-secret").await;
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|request| {
-        picks(request, &["main"]).or_else(|| {
-            request["messages"]
-                .to_string()
-                .contains("group-only")
-                .then(|| "group-only-reply-marker".to_owned())
-        })
+        request["messages"]
+            .to_string()
+            .contains("group-only")
+            .then(|| "group-only-reply-marker".to_owned())
     }));
 
     let plain = h
@@ -657,9 +647,6 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let writer = bot(&h, "comms").await;
     let marker = format!("(member ID {analyst})");
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
-        if let Some(picked) = picks(request, &["stock", "comms"]) {
-            return Some(picked);
-        }
         let messages = request["messages"].to_string();
         messages.contains("(member ID ").then(|| {
             if messages.contains(&marker) {
@@ -699,7 +686,7 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
             .iter()
             .flat_map(|m| m["deliveries"].as_array().unwrap())
             .collect();
-        if deliveries.len() >= 3 && deliveries.iter().all(|d| d["state"] == "processed") {
+        if deliveries.len() >= 2 && deliveries.iter().all(|d| d["state"] == "processed") {
             break view;
         }
         assert!(Instant::now() < deadline, "incomplete deliveries: {view}");

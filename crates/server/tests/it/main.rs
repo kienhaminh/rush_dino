@@ -34,7 +34,6 @@ mod dreaming_maintenance;
 mod dreaming_runs;
 mod fresh_home;
 mod group_chat;
-mod group_swarm;
 mod host_metrics;
 mod loop_stall;
 mod manual_compaction;

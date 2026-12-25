@@ -1,9 +1,9 @@
 ---
 title: "Groups"
-description: "Write once in a shared chat and let the bots split the work."
+description: "Talk with multiple bots in one shared conversation."
 ---
 
-[Direct chats](bots.md) are best for one-on-one tasks. In a **Group** you write once, and the bots whose role it touches answer, divide the work among themselves and get it done. The [chat beside a file](spaces.md) works the same way.
+[Direct chats](bots.md) are best for one-on-one tasks. In a **Group** you keep several bots in one shared conversation, mention teammates with `@`, reply in context, and link longer work to the Board. The [chat beside a file](spaces.md) works the same way.
 
 ## Create or edit a group
 
@@ -13,31 +13,26 @@ To update a group, click its name above the conversation and choose **Edit group
 
 ## When to use a group
 
-- Work with parts for different roles, such as a song that needs words, drums and a cover.
-- Reviewing a deliverable from several angles, such as an engineer bot and a reviewer bot.
-- Keeping one record of what was decided and who did what.
+- Coordinating several specialists in one thread, such as an engineer bot and a reviewer bot.
+- Discussing or editing a shared Space file with multiple bots.
+- Keeping one record of what was decided and which Board cards were created.
 
-## What happens when you write
+## How messages are routed
 
-1. **The right bots wake up.** A quick read of your message picks the bots whose role it concerns, at most four. The others stay silent. A question or a small change goes to one bot. When **TypeSafe (Jev)** is connected in **Settings → Providers**, Jev scores every bot against your message in one call. Otherwise the lead's fast model reads it.
-2. **Each takes a part.** The bots speak one at a time, best fit first, so each reads what the others took. A part has one owner.
-3. **They start at once.** Parts that do not depend on each other run side by side. A part that needs another one first starts by itself when that one is done.
-4. **They help each other.** A bot that needs something, or sees a mistake in a teammate's part, names that teammate with `@`. Only the owner changes a part.
-5. **The lead sums up.** When every part is done, the lead checks the whole result and posts one message. If one bot did all the work, it reports itself.
+1. **Mention a bot with `@`** to wake only the teammate(s) you name.
+2. **Reply to a message** (without an `@mention`) to wake the bot who wrote that message.
+3. **Send an unmentioned message** to wake the group **Lead** (or the first available member if the lead is paused).
+4. **Bot-to-bot mentions** wake the named teammate directly, up to a small safety cap per message chain so bots cannot loop endlessly.
+5. **Unmentioned bot replies** stay in the thread without bouncing back to the asker.
 
-The list above the chat box shows who holds which part and how far it is.
+## Controls
 
-## Steer the work
-
-- **Name a bot with `@`** to wake only that one.
-- **Write while they work.** Your message goes straight to the bots at work. They take it into account without starting over.
-- **Stop** ends every bot in this chat. Your next message starts afresh.
-- **A question for you** waits in the chat while the other parts go on.
-- **After 24 bot turns** for one message, the group stops, tells you what is unfinished and asks whether to go on.
-- **If a bot fails,** it tries again after half a minute, from what it already has. If that fails too, its part goes to the next bot that fits, picked the same way, or to the lead. If that bot cannot finish it either, the part waits for you.
+- **Write while they work.** New messages you send to a working bot are absorbed into its active turn.
+- **Stop** cancels pending and running turns for every bot in the group.
+- **Notes (silent messages):** silent posts stay in history without waking anyone.
 
 ## Good to know
 
 - **Members:** only bots in the group can read it and answer. Removing a bot cancels what was waiting for it there.
-- **The Board:** parts are cards on the Kanban board. A card you give to a member there starts at once.
+- **The Board:** use `group_chat create_task` (or **Add task** in the group's board view) to create Kanban cards linked to the group. A card with an owner starts right away.
 - **Private context:** a bot keeps its direct chats with you out of the group.

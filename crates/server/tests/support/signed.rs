@@ -264,10 +264,12 @@ impl Signed {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         loop {
             let view = self.get(&path).await;
-            if matches!(
-                view["round"]["state"].as_str(),
-                Some("done" | "paused" | "stopped")
-            ) {
+            if view["round"].is_null()
+                || matches!(
+                    view["round"]["state"].as_str(),
+                    Some("done" | "paused" | "stopped")
+                )
+            {
                 return view;
             }
             assert!(
