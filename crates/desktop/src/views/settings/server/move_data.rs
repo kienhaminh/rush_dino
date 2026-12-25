@@ -1094,7 +1094,7 @@ fn render_failure(data: &MoveData, failure: &MoveFailure, rush: &RushTheme) -> A
     let resumed = match failure.resumed {
         Some(true) => Some(format!("{source} runs its work again.")),
         Some(false) => Some(format!(
-            "{source} still has its work paused. Use Resume here on {} to run it again.",
+            "{source} still has its work paused. Use Resume Here on {} to run it again.",
             mid(source)
         )),
         None => None,

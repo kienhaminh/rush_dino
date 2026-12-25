@@ -53,6 +53,18 @@ pub fn settings_group(
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
+    settings_section(title, trailing, footer, grouped_rows(content, rush), rush)
+}
+
+/// The heading and note of a [`settings_group`] around a body that is no list of rows. A form
+/// stands on the page itself, never on a sheet; inset its body by [`GROUP_INSET`].
+pub fn settings_section(
+    title: Option<&str>,
+    trailing: Option<AnyElement>,
+    footer: Option<&str>,
+    body: impl IntoElement,
+    rush: &RushTheme,
+) -> Div {
     let mut outer = v_flex().w_full().gap_2();
 
     if title.is_some() || trailing.is_some() {
@@ -70,7 +82,7 @@ pub fn settings_group(
         );
     }
 
-    outer = outer.child(grouped_rows(content, rush));
+    outer = outer.child(body);
 
     if let Some(foot) = footer {
         outer = outer.child(
@@ -97,6 +109,17 @@ const ROW_LINE_GAP: gpui::Pixels = px(4.0);
 /// up and a status that comes or goes (Installing, Install failed) never moves the rows below.
 pub fn item_row_min_height() -> gpui::Pixels {
     line_height(TYPE_SECONDARY) + ROW_LINE_GAP + line_height(TYPE_MICRO) + ROW_PADDING_Y * 2.0
+}
+
+/// What stands on a group's sheet in place of its rows: that they load, that there are none, or an
+/// error with its retry. As tall as a row, so the sheet keeps its shape when they arrive.
+pub fn line_row(line: impl IntoElement) -> AnyElement {
+    h_flex()
+        .w_full()
+        .min_h(ROW_MIN_HEIGHT)
+        .py_2()
+        .child(div().flex_1().min_w_0().child(line))
+        .into_any_element()
 }
 
 pub fn settings_row(

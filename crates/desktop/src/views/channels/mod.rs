@@ -830,7 +830,7 @@ impl ChannelsView {
             Some(Ok(list)) => Some(list.len()),
             _ => None,
         };
-        // Pending chats stack under "To review", the rest under "Chats"; labels and rows are
+        // Pending chats stack under "To Review", the rest under "Chats"; labels and rows are
         // the scroll's direct children so the arrow keys can scroll a row into view.
         let mut items: Vec<AnyElement> = Vec::new();
         // The first load holds a few rows' shapes while the server is on its way.

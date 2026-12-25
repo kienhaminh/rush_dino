@@ -117,7 +117,7 @@ pub fn open_routines_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title: SharedString = format!("{name}'s routines").into();
+    let title: SharedString = format!("{name}'s Routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
         dialog_frame(

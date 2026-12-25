@@ -17,14 +17,16 @@ use crate::models::evals::{
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, error_line, form_field,
-    ghost_button, meta_row, note, plain_reason, primary_button, removal_button, secondary_button,
-    segmented_control, select_button, tag, toggle,
+    GROUP_INSET, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list,
+    error_line, form_field, ghost_button, grouped_rows, meta_row, note, plain_reason,
+    primary_button, removal_button, secondary_button, segmented_control, select_button, tag,
+    toggle,
 };
 
 use super::SettingsView;
 use super::components::{
-    DotTone, GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
+    DotTone, GROUP_GAP, inline_feedback, line_row, page_header, settings_group, settings_row,
+    settings_section, status_line,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -629,16 +631,13 @@ fn render_suites_section(
         .into_any_element();
 
     let rows: Vec<AnyElement> = match view.evals.suites.as_ref() {
-        None => vec![note("Loading eval suites…", rush).py_3().into_any_element()],
-        Some(Err(err)) => vec![inline_feedback(&plain_reason(err), true, rush)],
-        Some(Ok(list)) if list.is_empty() => vec![
-            note(
-                "No eval suites imported yet. Import a .toml, .json, or .yaml task suite or load a starter sample.",
-                rush,
-            )
-            .py_3()
-            .into_any_element(),
-        ],
+        None => vec![line_row(note("Loading eval suites…", rush))],
+        Some(Err(err)) => vec![line_row(inline_feedback(&plain_reason(err), true, rush))],
+        Some(Ok(list)) if list.is_empty() => vec![line_row(note(
+            "No eval suites imported yet. Import a .toml, .json, or .yaml task suite or load a \
+             starter sample.",
+            rush,
+        ))],
         Some(Ok(list)) => list
             .iter()
             .enumerate()
@@ -653,11 +652,7 @@ fn render_suites_section(
                     suite.near_miss_count,
                     suite.invariant_count
                 );
-                let tone = if selected {
-                    DotTone::Ok
-                } else {
-                    DotTone::Idle
-                };
+                let tone = if selected { DotTone::Ok } else { DotTone::Idle };
                 let status = status_line(
                     tone,
                     suite.format.to_ascii_uppercase(),
@@ -723,15 +718,15 @@ fn render_model_picker(
     let (selected, default_label) = match role {
         CostRole::Execution => (
             view.evals.execution_model.as_deref(),
-            "Team default (each bot's model)".to_owned(),
+            "Team Default (each bot's model)".to_owned(),
         ),
         CostRole::Judge => (
             view.evals.judge_model.as_deref(),
-            format!("Provider default ({default_hint})"),
+            format!("Provider Default ({default_hint})"),
         ),
         CostRole::Optimizer => (
             view.evals.optimizer_model.as_deref(),
-            format!("Provider default ({default_hint})"),
+            format!("Provider Default ({default_hint})"),
         ),
     };
     let current_label = selected
@@ -1070,35 +1065,28 @@ fn render_run_monitor_section(
                     ghost_button(("eval-run-pick", idx))
                 };
                 let mode_tag = if r.mode == "baseline_only" {
-                    "baseline"
+                    "Baseline"
                 } else {
-                    "hill-climb"
+                    "Hill-Climb"
                 };
                 btn.label(format!("{mode_tag} ({})", r.status))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_eval_run(run_id.clone(), cx);
                     }))
             }));
-        children.push(form_field("Recent runs", pills, rush).into_any_element());
+        children.push(inset(form_field("Recent runs", pills, rush)));
     }
 
     let Some(detail) = view.evals.active_detail.as_ref() else {
         children.push(
             note(
-                "Run Evaluate baseline to benchmark current quality, or Start hill-climb to optimize bottlenecks automatically.",
+                "Choose Evaluate Baseline to benchmark current quality, or Start Hill-Climb to optimize bottlenecks automatically.",
                 rush,
             )
-            .py_3()
+            .px(GROUP_INSET)
             .into_any_element(),
         );
-        return settings_group(
-            Some("Diagnosis, Trajectory & Cost"),
-            None,
-            None,
-            children,
-            rush,
-        )
-        .into_any_element();
+        return run_monitor(children, rush);
     };
 
     let run = &detail.run;
@@ -1130,7 +1118,7 @@ fn render_run_monitor_section(
         best_pct,
         run.total_tokens
     );
-    children.push(
+    let mut about = vec![
         settings_row(
             run.suite_name.clone(),
             Some(status_line(
@@ -1145,7 +1133,7 @@ fn render_run_monitor_section(
             rush,
         )
         .into_any_element(),
-    );
+    ];
     if let Some(meta) = meta_row(
         [
             format!("Total ${:.3}", run.total_cost_usd),
@@ -1155,11 +1143,12 @@ fn render_run_monitor_section(
         ],
         rush,
     ) {
-        children.push(meta.into_any_element());
+        about.push(line_row(meta));
     }
     if let Some(err) = &run.error {
-        children.push(error_line(err, rush).into_any_element());
+        about.push(line_row(error_line(err, rush)));
     }
+    children.push(grouped_rows(about, rush).into_any_element());
 
     if !run.diagnosis.is_empty() {
         let diag_text = run
@@ -1168,23 +1157,20 @@ fn render_run_monitor_section(
             .map(|line| format!("• {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        children.push(
-            form_field(
-                "Current-state bottleneck diagnosis",
-                div()
-                    .w_full()
-                    .p_3()
-                    .rounded(RADIUS_MD)
-                    .bg(rush.surface)
-                    .border_1()
-                    .border_color(rush.border)
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text)
-                    .child(diag_text),
-                rush,
-            )
-            .into_any_element(),
-        );
+        children.push(inset(form_field(
+            "Current-state bottleneck diagnosis",
+            div()
+                .w_full()
+                .p_3()
+                .rounded(RADIUS_MD)
+                .bg(rush.surface)
+                .border_1()
+                .border_color(rush.border)
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text)
+                .child(diag_text),
+            rush,
+        )));
     }
 
     if detail.iterations.is_empty() {
@@ -1193,7 +1179,7 @@ fn render_run_monitor_section(
                 "Running baseline from Main bot in isolated workspaces…",
                 rush,
             )
-            .py_2()
+            .px(GROUP_INSET)
             .into_any_element(),
         );
     } else {
@@ -1205,7 +1191,7 @@ fn render_run_monitor_section(
                 render_iteration_row(idx, iter, view.evals.selected_iteration, rush, cx)
             })
             .collect();
-        children.push(detail_list(iter_rows, rush).into_any_element());
+        children.push(grouped_rows(iter_rows, rush).into_any_element());
 
         let selected_iter_num = view
             .evals
@@ -1218,18 +1204,33 @@ fn render_run_monitor_section(
             .find(|i| i.iteration == selected_iter_num)
             .or_else(|| detail.iterations.last())
         {
-            children.push(render_selected_iteration_detail(run, chosen, rush, cx));
+            children.push(inset(render_selected_iteration_detail(
+                run, chosen, rush, cx,
+            )));
         }
     }
 
-    settings_group(
+    run_monitor(children, rush)
+}
+
+/// The runs' own section. Its lists stand on sheets, the rest of it on the page in line with them.
+fn run_monitor(children: Vec<AnyElement>, rush: &RushTheme) -> AnyElement {
+    settings_section(
         Some("Diagnosis, Trajectory & Cost"),
         None,
         None,
-        children,
+        v_flex().w_full().gap_4().children(children),
         rush,
     )
     .into_any_element()
+}
+
+fn inset(part: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .px(GROUP_INSET)
+        .child(part)
+        .into_any_element()
 }
 
 fn render_iteration_row(
@@ -1414,17 +1415,12 @@ fn render_versions_section(
 ) -> AnyElement {
     let busy = view.evals.busy;
     let rows: Vec<AnyElement> = match view.evals.versions.as_ref() {
-        None => vec![
-            note("Loading version history…", rush)
-                .py_3()
-                .into_any_element(),
-        ],
-        Some(Err(err)) => vec![inline_feedback(&plain_reason(err), true, rush)],
-        Some(Ok(list)) if list.is_empty() => vec![
-            note("No eval tuning updates have been applied yet.", rush)
-                .py_3()
-                .into_any_element(),
-        ],
+        None => vec![line_row(note("Loading version history…", rush))],
+        Some(Err(err)) => vec![line_row(inline_feedback(&plain_reason(err), true, rush))],
+        Some(Ok(list)) if list.is_empty() => vec![line_row(note(
+            "No eval tuning updates have been applied yet.",
+            rush,
+        ))],
         Some(Ok(list)) => list
             .iter()
             .enumerate()

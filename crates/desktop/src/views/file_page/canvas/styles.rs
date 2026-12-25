@@ -602,9 +602,9 @@ impl FilePage {
         }
         let every = |class: &str| format!("Every .{class}");
         let one = if part.is_some() {
-            "This part"
+            "This Part"
         } else {
-            "This one"
+            "This One"
         };
         let chosen = self.fields.reach.clone();
         let label = match &chosen {

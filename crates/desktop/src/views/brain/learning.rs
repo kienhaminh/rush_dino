@@ -417,7 +417,7 @@ fn render_sim_inspector(
     let shadow = cx.rush_theme().shadow_float();
     parts::inspector(
         "brain-sim-inspector",
-        "Improvement entry".to_owned(),
+        "Improvement Entry".to_owned(),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),

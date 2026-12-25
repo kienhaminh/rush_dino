@@ -411,13 +411,13 @@ impl PanelView {
                     cx,
                 )
             });
-            let part = section("Needs you", &rush)
+            let part = section("Needs You", &rush)
                 .children(requests)
                 .children(lines(&brief.reviews, SHOWN, None));
             parts.push(part.into_any_element());
         }
         if !brief.working.is_empty() || !brief.waiting.is_empty() {
-            let part = section("In progress", &rush)
+            let part = section("In Progress", &rush)
                 .children(lines(&brief.working, usize::MAX, Some(DotTone::Live)))
                 .children(lines(&brief.waiting, SHOWN, Some(DotTone::Idle)));
             parts.push(part.into_any_element());

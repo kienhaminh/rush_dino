@@ -1216,9 +1216,9 @@ impl FilePage {
             && (self.document.rich_unavailable || partial)
         {
             let label = match (self.document.preview, partial) {
-                (true, true) => "View source",
-                (true, false) => "Edit source",
-                (false, _) => "Reading view",
+                (true, true) => "View Source",
+                (true, false) => "Edit Source",
+                (false, _) => "Reading View",
             };
             named.push(
                 toolbar_button("file-text-preview", &rush)

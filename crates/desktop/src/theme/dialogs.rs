@@ -176,7 +176,7 @@ pub fn form_label(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
 pub struct Confirm {
     pub title: SharedString,
     pub body: SharedString,
-    /// The action's label: a specific verb ("Remove", "Block chat"), never "OK".
+    /// The action's label: a specific verb ("Remove", "Block Chat"), never "OK".
     pub action: SharedString,
     /// Red for a removal or anything that loses work; else the indigo primary.
     pub destructive: bool,

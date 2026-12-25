@@ -250,14 +250,14 @@ impl Render for Editor {
                     .iter()
                     .find(|s| &s.id == id)
                     .map(|s| s.name.clone())
-                    .unwrap_or_else(|| "Unavailable space".into())
+                    .unwrap_or_else(|| "Unavailable Space".into())
             })
-            .unwrap_or_else(|| "No space".into());
+            .unwrap_or_else(|| "No Space".into());
         let owner = cx.entity();
         let space = theme::select_button("group-space", label, &rush)
             .disabled(self.saving)
             .dropdown_menu(move |mut menu, _, _| {
-                for (id, name) in std::iter::once((None, "No space".to_string()))
+                for (id, name) in std::iter::once((None, "No Space".to_string()))
                     .chain(spaces.iter().map(|s| (Some(s.id.clone()), s.name.clone())))
                 {
                     let owner = owner.clone();

@@ -401,7 +401,7 @@ impl FilePage {
                     .size(crate::theme::ICON_TILE)
                     .text_color(rush.icon),
             )
-            .child(toolbar_title(div()).child("Start Your Video"))
+            .child(toolbar_title(div()).child("Start your video"))
             .child(
                 div()
                     .type_size(TYPE_SECONDARY)

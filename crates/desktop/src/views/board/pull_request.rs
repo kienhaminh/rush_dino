@@ -245,8 +245,8 @@ pub(super) fn open(
             .auto_grow(2, 8)
     });
     let title = match pull_repo_and_number(&url) {
-        Some((_, number)) => format!("Pull request #{number}"),
-        None => "Pull request".to_owned(),
+        Some((_, number)) => format!("Pull Request #{number}"),
+        None => "Pull Request".to_owned(),
     };
     let review = cx.new(|cx| {
         cx.observe(&app, |_: &mut Review, _, cx| cx.notify())

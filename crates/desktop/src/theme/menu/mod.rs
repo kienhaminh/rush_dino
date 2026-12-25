@@ -112,13 +112,10 @@ impl MenuItem {
             destructive,
             on_click,
         } = self;
-        let plain = color.is_none() && keys.is_empty() && !destructive;
+        // The popup's own icon stands where check marks do, a step left of one drawn here.
+        let plain = icon.is_none() && color.is_none() && keys.is_empty() && !destructive;
         let item = if plain {
-            let item = PopupMenuItem::new(label);
-            match icon {
-                Some(path) => item.icon(Icon::empty().path(path)),
-                None => item,
-            }
+            PopupMenuItem::new(label)
         } else {
             PopupMenuItem::element(move |_, cx| {
                 let rush = *cx.rush_theme();
@@ -132,7 +129,12 @@ impl MenuItem {
                         Icon::empty().path(path).size(ICON_MD).text_color(color)
                     }))
                     .children(color.map(|color| swatch(color, &rush)))
-                    .child(div().flex_1().child(label.clone()))
+                    .child(
+                        div()
+                            .debug_selector(|| format!("name-{label}"))
+                            .flex_1()
+                            .child(label.clone()),
+                    )
                     .when(!keys.is_empty(), |line| {
                         line.child(
                             div()
@@ -415,11 +417,13 @@ mod tests {
         assert!(!Menu::default().item(MenuItem::new("Copy")).is_empty());
     }
 
-    // Failure case: the keys follow each label, so they start at a different place on every line.
+    // Failure case: the keys follow each label, so they start at a different place on every line,
+    // or an item with keys stands further in than its neighbour without them.
     #[cfg(feature = "visual-snapshot")]
     #[gpui::test]
-    fn the_keys_of_a_menu_stand_in_one_column(cx: &mut gpui::TestAppContext) {
+    fn the_names_and_keys_of_a_menu_stand_in_columns(cx: &mut gpui::TestAppContext) {
         use gpui::px;
+        use gpui_kit_assets::IconName as KitIcon;
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::theme::init_theme(cx);
@@ -428,8 +432,13 @@ mod tests {
             let menu = PopupMenu::build(window, cx, |popup, window, cx| {
                 Menu::default()
                     .min_w(px(200.0))
-                    .item(MenuItem::new("Cut").keys("⌘X"))
-                    .item(MenuItem::new("Copy Files Here…").keys("⌘O"))
+                    .item(MenuItem::new("Folder").icon(KitIcon::Folder).keys("⌘X"))
+                    .item(MenuItem::new("Table").icon(KitIcon::Table))
+                    .item(
+                        MenuItem::new("Copy Files Here…")
+                            .icon(KitIcon::Folder)
+                            .keys("⌘O"),
+                    )
                     .draw(popup, window, cx)
             });
             gpui_component::Root::new(menu, window, cx)
@@ -438,5 +447,8 @@ mod tests {
         let [cut, copy] = ["keys-⌘X", "keys-⌘O"].map(|keys| cx.debug_bounds(keys).unwrap());
         assert_eq!(cut.right(), copy.right());
         assert!(cut.left() > px(140.0));
+        let [folder, table] =
+            ["name-Folder", "name-Table"].map(|name| cx.debug_bounds(name).unwrap());
+        assert_eq!(folder.left(), table.left());
     }
 }

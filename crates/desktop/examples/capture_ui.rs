@@ -4297,7 +4297,7 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row of the list column, under its 46 px header and the 28 px "To review" label.
+/// The first list row of the list column, under its 46 px header and the 28 px "To Review" label.
 const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 140.0, 100.0);
 /// The "My Space" crumb at the left of an open Space's trail, and the overview's search field.
 const SPACES_CRUMB_HOME: ClickAt = |w, _| (side_width(w) + 56.0, 23.0);

@@ -788,11 +788,11 @@ fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
     use super::dialogs::key_text;
 
     let (title, label, note) = key_text("gemini_api_key", false);
-    assert_eq!(title, "Add Image generation");
+    assert_eq!(title, "Add Image Generation");
     assert_eq!(label, "Gemini API key");
     assert_eq!(note, "Bots use it to make and edit images.");
     let (title, label, note) = key_text("openrouter_api_key", true);
-    assert_eq!(title, "Replace OpenRouter key");
+    assert_eq!(title, "Replace OpenRouter Key");
     assert_eq!(label, "New OpenRouter API key");
     assert_eq!(note, "It replaces the saved key.");
 }

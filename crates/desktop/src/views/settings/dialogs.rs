@@ -99,6 +99,17 @@ pub fn wanted_dialog(panel: Option<&Panel>, client: Option<&ClientForm>) -> Opti
     })
 }
 
+/// A row's name as a dialog's title writes it: "Web search" as "Web Search".
+fn as_title(name: &str) -> String {
+    let word = |word: &str| {
+        let mut letters = word.chars();
+        letters.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(letters).collect()
+        })
+    };
+    name.split(' ').map(word).collect::<Vec<String>>().join(" ")
+}
+
 /// A key's wording: the dialog title, the field's label and the line under it.
 pub fn key_text(field: &str, replacing: bool) -> (String, String, String) {
     let (name, service, does) = SERVICE_KEYS
@@ -114,13 +125,13 @@ pub fn key_text(field: &str, replacing: bool) -> (String, String, String) {
         .unwrap_or(("API Key", "Service", ""));
     if replacing {
         (
-            format!("Replace {name} key"),
+            format!("Replace {name} Key"),
             format!("New {service} API key"),
             "It replaces the saved key.".to_owned(),
         )
     } else {
         (
-            format!("Add {name}"),
+            format!("Add {}", as_title(name)),
             format!("{service} API key"),
             does.to_owned(),
         )

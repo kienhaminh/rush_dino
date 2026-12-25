@@ -9,11 +9,13 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use super::{SettingsView, settings_group, settings_row};
+use super::SettingsView;
+use super::components::{line_row, settings_group, settings_row, settings_section};
 use crate::models::TaskRetentionPolicy as Policy;
 use crate::theme::{
-    Confirm, RushTheme, confirm_dialog, error_line, field_control, field_invalid, form_field,
-    loading_line, plain_reason, primary_button, retry_button, secondary_button, section_error,
+    Confirm, GROUP_INSET, RushTheme, confirm_dialog, error_line, field_control, field_invalid,
+    form_field, loading_line, plain_reason, primary_button, retry_button, secondary_button,
+    section_error,
 };
 
 #[derive(Default)]
@@ -194,8 +196,13 @@ impl SettingsView {
     pub(super) fn retention_section(&self, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.retention;
         let ready = self.app_state.read(cx).server_status.is_ready();
-        let content = if let Some(editor) = &state.editor {
-            let mut form = v_flex().gap_3().w_full();
+        let title = Some("Task Retention");
+        let note = Some(
+            "Days are counted from completion on this server. Trimming keeps the latest comment \
+             and its reply chain.",
+        );
+        if let Some(editor) = &state.editor {
+            let mut form = v_flex().gap_3().w_full().px(GROUP_INSET);
             for (i, label) in [
                 "Archive after (days)",
                 "Trim comments after (days)",
@@ -216,7 +223,8 @@ impl SettingsView {
                         .children(issue.map(|(_, msg)| error_line(msg, rush))),
                 );
             }
-            form.children(state.error.as_ref().map(|msg| error_line(msg, rush)))
+            let form = form
+                .children(state.error.as_ref().map(|msg| error_line(msg, rush)))
                 .child(
                     h_flex()
                         .items_center()
@@ -239,9 +247,10 @@ impl SettingsView {
                                     view.review_retention(window, cx)
                                 })),
                         ),
-                )
-                .into_any_element()
-        } else if let Some(policy) = state.current {
+                );
+            return settings_section(title, None, note, form, rush).into_any_element();
+        }
+        let content = if let Some(policy) = state.current {
             settings_row(
                 "Completed tasks",
                 None,
@@ -256,22 +265,19 @@ impl SettingsView {
             )
             .into_any_element()
         } else if let Some(message) = &state.error {
-            section_error(
+            line_row(section_error(
                 message,
                 retry_button("retention-retry")
                     .disabled(!ready)
                     .on_click(cx.listener(|view, _, _, cx| view.load_retention(cx))),
                 rush,
-            )
-            .into_any_element()
+            ))
         } else if state.busy {
-            loading_line("Loading task retention…", rush).into_any_element()
+            line_row(loading_line("Loading task retention…", rush))
         } else {
             settings_row("Connect to view task retention", None, None, [], rush).into_any_element()
         };
-        settings_group(Some("Task Retention"), None,
-            Some("Days are counted from completion on this server. Trimming keeps the latest comment and its reply chain."),
-            [content], rush).into_any_element()
+        settings_group(title, None, note, [content], rush).into_any_element()
     }
 }
 

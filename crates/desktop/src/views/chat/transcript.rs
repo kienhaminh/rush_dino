@@ -1002,7 +1002,7 @@ fn render_transcript_row(
     let inner = match row {
         TranscriptRow::LoadOlder { hidden_turns } => {
             let label = if *hidden_turns > 0 {
-                format!("Show earlier turns ({hidden_turns})")
+                format!("Show Earlier Turns ({hidden_turns})")
             } else {
                 "Show Earlier Turns".to_owned()
             };

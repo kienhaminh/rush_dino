@@ -157,7 +157,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 None => "A move from here didn't finish".to_owned(),
             },
             Some("Telegram, routines and scheduled Dreaming are off here."),
-            Some(("Resume here", CardAction::Resume)),
+            Some(("Resume Here", CardAction::Resume)),
         ),
     };
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());

@@ -96,7 +96,7 @@ pub fn capture(
             .expect("save song");
         println!("captured {}", dir.join(&file).display());
         files.push(file);
-        assert_eq!(state(cx).0, "Piano roll", "song opens in the piano roll");
+        assert_eq!(state(cx).0, "Piano Roll", "song opens in the piano roll");
 
         // Fixed window coordinates deliberately exercise the same visible controls as a user.
         // If the layout changes, the state assertions identify stale hit targets.

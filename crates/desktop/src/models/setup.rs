@@ -178,7 +178,7 @@ pub fn effort_label(effort: &str) -> &'static str {
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
-        "xhigh" => "Extra high",
+        "xhigh" => "Extra High",
         "max" => "Max",
         "adaptive" => "Adaptive",
         _ => "Default",

@@ -45,7 +45,7 @@ impl ChannelState {
         }
     }
 
-    /// Whether a list row names its state: the "To review" stack already says a chat is
+    /// Whether a list row names its state: the "To Review" stack already says a chat is
     /// pending, and active is the usual state.
     pub fn named_on_row(self) -> bool {
         matches!(self, Self::Paused | Self::Blocked)
@@ -211,7 +211,7 @@ impl Channel {
     }
 }
 
-pub const REVIEW_LABEL: &str = "To review";
+pub const REVIEW_LABEL: &str = "To Review";
 pub const CHATS_LABEL: &str = "Chats";
 
 /// A stack of the channel list under its label; `None` when the list needs no labels.
@@ -221,7 +221,7 @@ pub struct ListSection<'a> {
     pub channels: Vec<&'a Channel>,
 }
 
-/// Pending chats stack under "To review" above the other chats, each in the server's order;
+/// Pending chats stack under "To Review" above the other chats, each in the server's order;
 /// one unlabelled stack when nothing waits.
 pub fn list_sections(channels: &[Channel]) -> Vec<ListSection<'_>> {
     let (pending, rest): (Vec<&Channel>, Vec<&Channel>) = channels

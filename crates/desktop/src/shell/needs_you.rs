@@ -45,7 +45,7 @@ pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
         crate::theme::sidebar_row("nav-needs-you", open, &rush)
             .on_click(move |_, _, cx| app_state.update(cx, |s, cx| s.toggle_needs_you(cx)))
             .child(crate::theme::sidebar_icon(KitIcon::Inbox, &rush))
-            .child(div().flex_1().min_w_0().truncate().child("Needs you"))
+            .child(div().flex_1().min_w_0().truncate().child("Needs You"))
             .child(
                 div()
                     .type_size(TYPE_MICRO)
@@ -152,7 +152,7 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
                                     .child(
                                         toolbar_title(div())
                                             .text_color(rush.text)
-                                            .child("Needs you"),
+                                            .child("Needs You"),
                                     )
                                     .child(
                                         div()
