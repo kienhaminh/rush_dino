@@ -544,6 +544,37 @@ impl RushTheme {
         }
     }
 
+    /// The same theme for what is drawn on a sheet of the system's glass (`menu_bar`), where
+    /// nothing opaque may cover the sheet: faces are tints of the text, a field is a lighter
+    /// pane, and quieter text is the text let through, so it follows what shines from behind
+    /// instead of sinking into it. What floats over the sheet keeps its opaque `raised` face.
+    pub fn on_glass(mut self) -> Self {
+        let text = self.text;
+        let [item, fill, selection] = if self.is_dark {
+            [0.06, 0.10, 0.16]
+        } else {
+            [0.04, 0.07, 0.12]
+        };
+        self.chrome = self.chrome.alpha(0.0);
+        self.canvas = self.canvas.alpha(0.0);
+        self.surface = if self.is_dark {
+            text.alpha(0.09)
+        } else {
+            self.surface.alpha(0.6)
+        };
+        self.sunken = text.alpha(item);
+        self.item = text.alpha(item);
+        self.item_raised = self.surface;
+        self.fill = text.alpha(fill);
+        self.selection = text.alpha(selection);
+        self.border = self.hair;
+        self.border_strong = text.alpha(0.24);
+        self.text_muted = text.alpha(0.86);
+        self.text_subtle = text.alpha(0.8);
+        self.icon = text.alpha(0.7);
+        self
+    }
+
     /// `shadowControl` (web `--elevation-control`): the chosen segment only.
     #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_control(&self) -> Vec<BoxShadow> {
@@ -1096,6 +1127,7 @@ pub struct EmbeddedField<T: Styled + IntoElement + 'static> {
     frame: T,
     editor: AnyInputState,
     floating: Option<ElementId>,
+    on_glass: bool,
 }
 
 impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
@@ -1104,6 +1136,7 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
             frame,
             editor: editor.into(),
             floating: None,
+            on_glass: false,
         }
     }
 
@@ -1114,12 +1147,22 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
         self.floating = Some(id.into());
         self
     }
+
+    /// Set into a sheet of glass ([`RushTheme::on_glass`]) instead of floating over a page: its
+    /// face lets light through, which would show the shadow under it.
+    pub fn on_glass(mut self, on_glass: bool) -> Self {
+        self.on_glass = on_glass;
+        self
+    }
 }
 
 impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.editor.focus_handle(cx).is_focused(window);
-        let rush = *cx.rush_theme();
+        let mut rush = *cx.rush_theme();
+        if self.on_glass {
+            rush = rush.on_glass();
+        }
         let Some(id) = self.floating else {
             return self
                 .frame
@@ -1133,7 +1176,7 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
         self.frame
             .border_1()
             .border_color(edge)
-            .shadow(rush.shadow_lift())
+            .when(!self.on_glass, |frame| frame.shadow(rush.shadow_lift()))
     }
 }
 
@@ -1512,6 +1555,23 @@ pub fn action_icon(
 ) -> ThemeButton {
     let label = label.into();
     icon_button(id)
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
+/// [`action_icon`] on a sheet of glass ([`RushTheme::on_glass`]): a round face of its own, since
+/// the sheet has no bar that would hold the buttons together.
+pub fn round_icon(
+    id: impl Into<ElementId>,
+    icon: gpui_kit_assets::IconName,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> ThemeButton {
+    let label = label.into();
+    ThemeButton::custom_smooth(id, rush.fill, rush.selection, rush.selection, rush.text)
+        .size(CONTROL_HEIGHT)
+        .rounded(RADIUS_PILL)
         .icon(icon)
         .tooltip(label.clone())
         .accessibility_label(label)

@@ -19,19 +19,20 @@ use std::time::{Duration, Instant};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    Action, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, Pixels,
-    Styled as _, Window, WindowBounds, WindowKind, WindowOptions, px, size,
+    Action, AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Entity, Global, Styled as _,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, px, size,
 };
 use gpui_component::Root;
 
 use crate::app_menu::{OpenSettings, Quit};
 use crate::state::{AppState, NavSection};
+use crate::theme::ActiveRushTheme as _;
 use model::Unread;
-use native::{ClickAway, HotKey, NativeWindow, StatusItem};
+use native::{ClickAway, Glass, HotKey, NativeWindow, StatusItem};
 
 pub use icon::png as glyph_png;
 pub use model::{Face, Look};
-pub use panel::{PANEL_WIDTH, PanelView};
+pub use panel::{PANEL_WIDTH, PanelView, SHEET_RADIUS};
 pub use prefs::MenuBarPrefs;
 
 /// The keys that open the panel from any app, as the menus write them.
@@ -180,6 +181,8 @@ struct Panel {
     window: AnyWindowHandle,
     view: Entity<PanelView>,
     native: NativeWindow,
+    /// The sheet its content lies on, where macOS has it.
+    glass: Option<Glass>,
 }
 
 /// The panel while it shows.
@@ -454,11 +457,11 @@ fn answer(event: Event, cx: &mut AsyncApp) {
 }
 
 fn open_panel(at: Option<Spot>, cx: &mut AsyncApp) {
-    let Some((native, frame, window)) = cx.update(|cx| ready_panel(at, cx)) else {
+    let Some((place, window)) = cx.update(|cx| ready_panel(at, cx)) else {
         return;
     };
-    native.place(frame);
-    native.show_with_keys();
+    place.take();
+    place.native.show_with_keys();
     cx.update(|cx| {
         let view = cx
             .global::<MenuBar>()
@@ -474,7 +477,7 @@ fn open_panel(at: Option<Spot>, cx: &mut AsyncApp) {
 }
 
 /// Reads what the panel shows again, lays it out unseen to know its height, and marks it open.
-fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(NativeWindow, Rect, AnyWindowHandle)> {
+fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle)> {
     let bar = cx.try_global::<MenuBar>()?;
     let spot = at.or_else(|| bar.icon.as_ref()?.spot())?;
     let app_state = bar.app_state.clone();
@@ -505,7 +508,7 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(NativeWindow, Rect, An
         icon.set_open(true);
     }
     let panel = bar.panel.as_ref()?;
-    let (window, view, native) = (panel.window, panel.view.clone(), panel.native.clone());
+    let (window, view) = (panel.window, panel.view.clone());
     refresh_look(cx);
     view.update(cx, |view, cx| {
         view.opens(px(spot.height_left() as f32), cx);
@@ -513,18 +516,43 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(NativeWindow, Rect, An
     window
         .update(cx, |_, window, cx| window.draw(cx).clear(cx))
         .ok()?;
-    let height = view.read(cx).height();
-    Some((native, frame(&spot, height), window))
+    Some((Place::now(cx)?, window))
 }
 
-fn frame(spot: &Spot, height: Pixels) -> Rect {
-    spot.panel(
-        f64::from(f32::from(PANEL_WIDTH)),
-        f64::from(f32::from(height)).ceil(),
-    )
+/// Where the open panel belongs, as tall as its content, and the look of the sheet under it.
+struct Place {
+    native: NativeWindow,
+    glass: Option<Glass>,
+    at: Rect,
+    dark: bool,
+}
+
+impl Place {
+    fn now(cx: &App) -> Option<Self> {
+        let bar = cx.try_global::<MenuBar>()?;
+        let (open, panel) = (bar.open.as_ref()?, bar.panel.as_ref()?);
+        Some(Self {
+            native: panel.native.clone(),
+            glass: panel.glass.clone(),
+            at: open.spot.panel(
+                f64::from(f32::from(PANEL_WIDTH)),
+                f64::from(f32::from(panel.view.read(cx).height())).ceil(),
+            ),
+            dark: cx.rush_theme().is_dark,
+        })
+    }
+
+    fn take(&self) {
+        if let Some(glass) = &self.glass {
+            glass.lie_under(&self.native, f64::from(f32::from(SHEET_RADIUS)), self.dark);
+        }
+        self.native.place(self.at);
+    }
 }
 
 fn make_panel(app_state: Entity<AppState>, cx: &mut App) -> Option<Panel> {
+    let glass = Glass::offered();
+    let on_glass = glass.is_some();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -538,12 +566,17 @@ fn make_panel(app_state: Entity<AppState>, cx: &mut App) -> Option<Panel> {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        window_background: if on_glass {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        },
         ..WindowOptions::default()
     };
     let mut made = None;
     let window = cx
         .open_window(options, |window, cx| {
-            let view = cx.new(|cx| PanelView::new(app_state, window, cx));
+            let view = cx.new(|cx| PanelView::new(app_state, on_glass, window, cx));
             made = Some((view.clone(), NativeWindow::of(window)));
             cx.new(|cx| {
                 Root::new(view, window, cx)
@@ -561,6 +594,7 @@ fn make_panel(app_state: Entity<AppState>, cx: &mut App) -> Option<Panel> {
         window: window.into(),
         view,
         native,
+        glass,
     })
 }
 
@@ -592,14 +626,8 @@ fn dismiss(cx: &mut App) {
 /// The panel's content grew or shrank: its window follows, still hanging from the icon.
 fn fit(cx: &mut App) {
     cx.spawn(async move |cx| {
-        let placed = cx.update(|cx| {
-            let bar = cx.try_global::<MenuBar>()?;
-            let (open, panel) = (bar.open.as_ref()?, bar.panel.as_ref()?);
-            let at = frame(&open.spot, panel.view.read(cx).height());
-            Some((panel.native.clone(), at))
-        });
-        if let Some((native, at)) = placed {
-            native.place(at);
+        if let Some(place) = cx.update(|cx| Place::now(cx)) {
+            place.take();
         }
     })
     .detach();

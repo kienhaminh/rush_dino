@@ -84,3 +84,16 @@ impl NativeWindow {
         match self.0 {}
     }
 }
+
+#[derive(Clone)]
+pub struct Glass(Infallible);
+
+impl Glass {
+    pub fn offered() -> Option<Self> {
+        None
+    }
+
+    pub fn lie_under(&self, _: &NativeWindow, _: f64, _: bool) {
+        match self.0 {}
+    }
+}

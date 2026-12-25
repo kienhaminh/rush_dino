@@ -38,13 +38,13 @@ const QUOTA_MARK_SIZE: f32 = 13.0;
 
 /// One ring per available (or stale) subscription, in the order the server lists them, for
 /// the footer's left side. Clicking a ring opens Settings › Usage.
-pub fn quota_rings(app_state: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+pub fn quota_rings(app_state: &Entity<AppState>, rush: RushTheme, cx: &App) -> Vec<AnyElement> {
     app_state
         .read(cx)
         .subscriptions
         .iter()
         .filter(|sub| sub.is_available_or_stale())
-        .map(|sub| render_subscription_ring(app_state, sub, cx))
+        .map(|sub| render_subscription_ring(app_state, sub, rush, cx))
         .collect()
 }
 
@@ -269,9 +269,9 @@ fn ring_look(sub: &SubscriptionMetrics, rush: &RushTheme) -> RingLook {
 fn render_subscription_ring(
     app_state: &Entity<AppState>,
     sub: &SubscriptionMetrics,
+    rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    let rush = *cx.rush_theme();
     let using_credits = sub.is_using_credits();
     let look = ring_look(sub, &rush);
 

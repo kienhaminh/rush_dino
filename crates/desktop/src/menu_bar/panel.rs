@@ -20,7 +20,8 @@ use crate::client::dictation::DictationPhase;
 use crate::models::{AgentSummary, ChatMessage};
 use crate::state::{AppState, ServerStatus, SettingsSectionKind};
 use crate::theme::{
-    self, ActiveRushTheme as _, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
+    self, ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    TypeScale as _,
 };
 use crate::views::chat::message_row::message_clock_time;
 use crate::views::chat::presence::{
@@ -39,14 +40,21 @@ pub(super) const FIRST_HEIGHT: Pixels = px(320.0);
 const TALK_HEIGHT: Pixels = px(260.0);
 /// Room under the box for its @ menu.
 const MENU_ROOM: Pixels = px(290.0);
+/// Around the chat box.
 const SIDE: Pixels = px(12.0);
+/// Where words, faces and buttons start and end.
+const INSET: Pixels = px(16.0);
+/// What a row under the pointer keeps from the panel's edge.
+const ROW_SIDE: Pixels = px(8.0);
+/// The sheet of glass turns around the chat box in step with the box's own corners.
+pub const SHEET_RADIUS: Pixels = px(26.0);
 const DINO_SIZE: f32 = 36.0;
 const BOT_SIZE: f32 = 22.0;
 const BOT_ROW: Pixels = px(32.0);
 /// Resting bots stand in one line; the last place says how many more there are.
 const RESTING_SHOWN: usize = 11;
 
-/// A part of the panel that scrolls in its place, and fades out where it goes on.
+/// A part of the panel that scrolls in its place, and shows where it goes on.
 #[derive(Default)]
 struct Scrolls {
     handle: ScrollHandle,
@@ -54,20 +62,35 @@ struct Scrolls {
 }
 
 impl Scrolls {
-    /// Looks at how it was laid out; true when its fade has to change.
+    /// Looks at how it was laid out; true when what shows that it goes on has to change.
     fn measured(&mut self) -> bool {
         let left = theme::left_below(&self.handle);
         std::mem::replace(&mut self.left, left) != left
     }
 
-    fn fade(&self, rush: &RushTheme) -> Option<gpui::Div> {
-        (self.left > px(0.0)).then(|| theme::fade_below(self.left, rush))
+    /// Fades into the panel, or ends at a line: on glass there is no colour to fade into.
+    fn goes_on(&self, on_glass: bool, rush: &RushTheme) -> Option<gpui::Div> {
+        (self.left > px(0.0)).then(|| {
+            if on_glass {
+                div()
+                    .absolute()
+                    .left(INSET)
+                    .right(INSET)
+                    .bottom_0()
+                    .h(px(1.0))
+                    .bg(rush.hair2)
+            } else {
+                theme::fade_below(self.left, rush)
+            }
+        })
     }
 }
 
 pub struct PanelView {
     app_state: Entity<AppState>,
     composer: Entity<Composer>,
+    /// It lies on a sheet of the system's glass and paints no ground of its own.
+    on_glass: bool,
     /// Keeps Escape and the menu's shortcuts at work when no control has the keyboard.
     focus_handle: FocusHandle,
     window: gpui::AnyWindowHandle,
@@ -86,7 +109,12 @@ pub struct PanelView {
 }
 
 impl PanelView {
-    pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        app_state: Entity<AppState>,
+        on_glass: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let placeholder = placeholder(app_state.read(cx));
         let composer = cx.new(|cx| {
             Composer::new(
@@ -98,6 +126,7 @@ impl PanelView {
             )
             .hold_until_sent()
             .menu_below()
+            .on_glass(on_glass)
         });
         let subscriptions = vec![
             cx.observe(&app_state, |_, _, cx| cx.notify()),
@@ -117,11 +146,13 @@ impl PanelView {
             }),
             window.observe_window_appearance(|window, cx| {
                 theme::sync_system_appearance(Some(window), cx);
+                super::fit(cx);
             }),
         ];
         Self {
             app_state,
             composer,
+            on_glass,
             focus_handle: cx.focus_handle(),
             window: window.window_handle(),
             placeholder,
@@ -245,8 +276,8 @@ impl PanelView {
         let row = h_flex()
             .w_full()
             .flex_shrink_0()
-            .px(SIDE)
-            .pt(SIDE)
+            .px(INSET)
+            .pt(INSET)
             .gap_2p5()
             .items_center()
             .child(render_presence_avatar(
@@ -282,8 +313,27 @@ impl PanelView {
                     }),
             )
             .child(
-                theme::action_icon("menu-bar-open-chat", KitIcon::AppWindow, "Open in RushDino")
-                    .on_click(opens_chat(&self.app_state, "main")),
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1p5()
+                    .child(
+                        theme::round_icon(
+                            "menu-bar-settings",
+                            KitIcon::Settings,
+                            "Settings",
+                            &rush,
+                        )
+                        .on_click(opens_settings(&self.app_state)),
+                    )
+                    .child(
+                        theme::round_icon(
+                            "menu-bar-open-chat",
+                            KitIcon::AppWindow,
+                            "Open in RushDino",
+                            &rush,
+                        )
+                        .on_click(opens_chat(&self.app_state, "main")),
+                    ),
             )
             .into_any_element();
         repaint_after(wake, cx);
@@ -310,7 +360,6 @@ impl PanelView {
         if exchange.is_empty() && failed.is_none() {
             return None;
         }
-        let name = SharedString::from(model::main_name(state));
         let Exchange { asked, replies } = exchange;
         let ids: Vec<String> = asked
             .iter()
@@ -318,9 +367,14 @@ impl PanelView {
             .map(|message| message.id.clone())
             .collect();
         let mut said: Vec<AnyElement> = Vec::new();
-        said.extend(asked.map(|message| asked_line(message, &rush)));
-        for (index, message) in replies.iter().enumerate() {
-            said.push(self.reply(message, index == 0, &name, &rush, cx));
+        let mut last_time = asked.and_then(|asked| message_clock_time(asked.created_at.as_deref()));
+        said.extend(asked.map(|asked| asked_bubble(asked, last_time.clone(), &rush)));
+        for message in replies {
+            // Said once, until the clock has moved on.
+            let time = message_clock_time(message.created_at.as_deref());
+            let new_time = (time != last_time).then(|| time.clone()).flatten();
+            said.push(self.reply(message, new_time, &rush));
+            last_time = time;
         }
         said.extend(failed.map(|error| theme::error_line(&error, &rush).into_any_element()));
         if self.shown != ids {
@@ -340,23 +394,16 @@ impl PanelView {
                         .max_h(TALK_HEIGHT)
                         .overflow_y_scroll()
                         .track_scroll(&self.talk.handle)
-                        .px(SIDE)
+                        .px(INSET)
                         .gap_3()
                         .children(said),
                 )
-                .children(self.talk.fade(&rush))
+                .children(self.talk.goes_on(self.on_glass, &rush))
                 .into_any_element(),
         )
     }
 
-    fn reply(
-        &self,
-        message: &ChatMessage,
-        first: bool,
-        name: &SharedString,
-        rush: &RushTheme,
-        cx: &App,
-    ) -> AnyElement {
+    fn reply(&self, message: &ChatMessage, time: Option<String>, rush: &RushTheme) -> AnyElement {
         let app_state = self.app_state.clone();
         let words = renderable_message_markdown(message);
         let widgets = message
@@ -368,9 +415,7 @@ impl PanelView {
             .w_full()
             .min_w_0()
             .gap_1()
-            .when(first, |said| {
-                said.child(said_by(name.clone(), message, rush))
-            })
+            .children(time.map(|time| said_at(time, rush)))
             .when(!words.is_empty(), |said| {
                 let on_send = move |text: String, _: &mut Window, cx: &mut App| {
                     app_state.update(cx, |state, cx| state.send_to_main(text, |_, _, _| {}, cx));
@@ -380,7 +425,7 @@ impl PanelView {
                     &words,
                     false,
                     std::rc::Rc::new(on_send),
-                    cx,
+                    *rush,
                 ))
             })
             // What a bot drew to be used needs the room of the app.
@@ -462,30 +507,20 @@ impl PanelView {
         )
     }
 
-    fn footer(&self, rush: RushTheme, cx: &App) -> AnyElement {
-        let app_state = self.app_state.clone();
-        h_flex()
-            .w_full()
-            .flex_shrink_0()
-            .px(px(8.0))
-            .py(px(6.0))
-            .gap(px(2.0))
-            .items_center()
-            .border_t_1()
-            .border_color(rush.hair)
-            .children(crate::shell::quota::quota_rings(&self.app_state, cx))
-            .child(div().flex_1())
-            .child(
-                theme::action_icon("menu-bar-settings", KitIcon::Settings, "Settings").on_click(
-                    move |_, _, cx| {
-                        app_state.update(cx, |state, cx| {
-                            state.navigate(crate::state::NavSection::Settings, cx);
-                        });
-                        super::show_app(cx);
-                    },
-                ),
-            )
-            .into_any_element()
+    /// What is left of each subscription, in one line.
+    fn quota(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
+        let rings = crate::shell::quota::quota_rings(&self.app_state, rush, cx);
+        (!rings.is_empty()).then(|| {
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .px(INSET)
+                .items_center()
+                .justify_between()
+                .child(theme::section_label("Quota", &rush))
+                .child(h_flex().gap(px(2.0)).children(rings))
+                .into_any_element()
+        })
     }
 
     /// In place of the chat box: why there is nobody to write to, and the way out of it.
@@ -508,7 +543,7 @@ impl PanelView {
             ServerStatus::Starting => {
                 return Some(
                     div()
-                        .px(SIDE)
+                        .px(INSET)
                         .child(theme::loading_line("Connecting…", &rush))
                         .into_any_element(),
                 );
@@ -555,8 +590,7 @@ impl PanelView {
         Some(
             v_flex()
                 .w_full()
-                .px(SIDE)
-                .pb_1()
+                .px(INSET)
                 .gap_3()
                 .items_start()
                 .child(
@@ -603,12 +637,24 @@ fn opens_chat(
     }
 }
 
+fn opens_settings(
+    app_state: &Entity<AppState>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
+    let app_state = app_state.clone();
+    move |_, _, cx| {
+        app_state.update(cx, |state, cx| {
+            state.navigate(crate::state::NavSection::Settings, cx);
+        });
+        super::show_app(cx);
+    }
+}
+
 /// A part of the panel under its label, with a few quiet words at the end of the label's line.
 fn section(label: &'static str, aside: Option<&'static str>, rush: &RushTheme) -> gpui::Div {
-    v_flex().w_full().px(px(4.0)).child(
+    v_flex().w_full().px(ROW_SIDE).child(
         h_flex()
             .w_full()
-            .px(px(8.0))
+            .px(INSET - ROW_SIDE)
             .pb_1()
             .items_center()
             .justify_between()
@@ -622,67 +668,63 @@ fn section(label: &'static str, aside: Option<&'static str>, rush: &RushTheme) -
     )
 }
 
-/// Who said it, and when.
-fn said_by(name: SharedString, message: &ChatMessage, rush: &RushTheme) -> AnyElement {
-    h_flex()
-        .w_full()
-        .gap_1p5()
-        .items_baseline()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .type_size(TYPE_SECONDARY)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rush.text)
-                .child(name),
-        )
-        .children(
-            message_clock_time(message.created_at.as_deref()).map(|time| {
-                div()
-                    .flex_shrink_0()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .tabular_nums()
-                    .child(time)
-            }),
-        )
-        .into_any_element()
+fn said_at(time: String, rush: &RushTheme) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .type_size(TYPE_MICRO)
+        .text_color(rush.text_subtle)
+        .tabular_nums()
+        .child(time)
 }
 
-/// The operator's own words, a few lines of them: they know the rest.
-fn asked_line(message: &ChatMessage, rush: &RushTheme) -> AnyElement {
+/// The operator's own words, a few lines of them: they know the rest. They stand on the other
+/// side, on a face of their own, so nobody has to be named.
+fn asked_bubble(message: &ChatMessage, time: Option<String>, rush: &RushTheme) -> AnyElement {
     let asked = parse_operator_message(&crate::models::spaces::tags_as_text(&message.content));
     let words = asked.text.trim().to_owned();
     let files = asked.attachments.len();
-    v_flex()
+    h_flex()
         .w_full()
         .min_w_0()
-        .gap_0p5()
-        .child(said_by("You".into(), message, rush))
-        .when(!words.is_empty(), |said| {
-            said.child(
-                div()
-                    .w_full()
-                    .line_clamp(3)
-                    .prose_size(TYPE_BODY)
-                    .text_color(rush.text)
-                    .child(words),
-            )
-        })
-        .when(files > 0, |said| {
-            said.child(theme::note(
-                crate::views::settings::count_noun(files, "file attached", "files attached"),
-                rush,
-            ))
-        })
+        .gap_2()
+        .items_end()
+        .justify_end()
+        .children(time.map(|time| said_at(time, rush).pb_2()))
+        .child(
+            v_flex()
+                .min_w_0()
+                .px_3()
+                .py_1p5()
+                .rounded(RADIUS_LG)
+                .bg(rush.tonal)
+                .when(!words.is_empty(), |said| {
+                    said.child(
+                        div()
+                            .line_clamp(3)
+                            .text_ellipsis()
+                            .prose_size(TYPE_BODY)
+                            .text_color(rush.text)
+                            .child(words),
+                    )
+                })
+                .when(files > 0, |said| {
+                    said.child(theme::note(
+                        crate::views::settings::count_noun(
+                            files,
+                            "file attached",
+                            "files attached",
+                        ),
+                        rush,
+                    ))
+                }),
+        )
         .into_any_element()
 }
 
 fn talk_on_its_way(rush: &RushTheme, cx: &App) -> AnyElement {
     v_flex()
         .w_full()
-        .px(SIDE)
+        .px(INSET)
         .gap_1()
         .children(
             [220.0, 300.0, 180.0]
@@ -712,7 +754,7 @@ fn bot_row(
         .id(SharedString::from(format!("menu-bar-bot-{}", agent.id)))
         .w_full()
         .h(BOT_ROW)
-        .px(px(8.0))
+        .px(INSET - ROW_SIDE)
         .gap_2()
         .items_center();
     theme::pick_row(row, false, rush)
@@ -812,7 +854,10 @@ fn resting_line(
 
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rush = *cx.rush_theme();
+        let mut rush = *cx.rush_theme();
+        if self.on_glass {
+            rush = rush.on_glass();
+        }
         let placeholder = placeholder(self.app_state.read(cx));
         if self.placeholder != placeholder {
             self.placeholder = placeholder.clone();
@@ -829,6 +874,7 @@ impl Render for PanelView {
         let menu_open = self.composer.read(cx).menu_open();
         let needs_you = knows_bots.then(|| self.needs_you(rush, cx)).flatten();
         let bots = knows_bots.then(|| self.bots(rush, cx)).flatten();
+        let quota = self.quota(rush, cx);
         let view = cx.weak_entity();
         let error = self.send_error.clone();
 
@@ -838,6 +884,7 @@ impl Render for PanelView {
             .left_0()
             .w_full()
             .max_h(self.room.min(MAX_HEIGHT))
+            .pb(SIDE)
             .gap_3()
             .child(self.header(rush, cx))
             .children(way_back)
@@ -875,11 +922,11 @@ impl Render for PanelView {
                                     .children(needs_you)
                                     .children(bots),
                             )
-                            .children(self.team.fade(&rush)),
+                            .children(self.team.goes_on(self.on_glass, &rush)),
                     )
                 },
             )
-            .child(self.footer(rush, cx))
+            .children(quota)
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -919,5 +966,15 @@ impl Render for PanelView {
             .on_action(|action: &GoChannels, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoSpaces, _, cx| super::in_app(action, cx))
             .child(content)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sheet_turns_in_step_with_the_chat_box() {
+        assert_eq!(SHEET_RADIUS, RADIUS_LG + SIDE);
     }
 }

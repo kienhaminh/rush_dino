@@ -136,7 +136,7 @@ keyring = { version = "3", features = ["windows-native", "sync-secret-service"] 
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityProtocols", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication", "NSCursor", "NSButton", "NSButtonCell", "NSCell", "NSControl", "NSFont", "NSFontDescriptor", "NSMenu", "NSMenuItem", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSAccessibility", "NSAccessibilityProtocols", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication", "NSCursor", "NSButton", "NSButtonCell", "NSCell", "NSControl", "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSMenu", "NSMenuItem", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
 objc2 = "0.6.3"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSURLResponse", "NSObject", "NSValue", "NSRunLoop", "NSDate", "NSProcessInfo", "NSNotification", "NSOperation", "block2"] }

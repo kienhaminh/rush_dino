@@ -2,12 +2,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{AnyWindowHandle, AppContext as _, Entity, Pixels, VisualTestAppContext, px, size};
+use gpui::{
+    AnyView, AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
+    Pixels, Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop,
+    linear_gradient, px, size,
+};
 use rushdino_desktop::{
-    menu_bar::{PANEL_WIDTH, PanelView},
+    menu_bar::{PANEL_WIDTH, PanelView, SHEET_RADIUS},
     models::{AgentActivity, AgentMood, ChatRole},
     state::{AppState, ServerStatus},
-    theme::AppearancePreference,
+    theme::{ActiveRushTheme as _, AppearancePreference},
 };
 use serde_json::json;
 
@@ -49,6 +53,37 @@ const SCENES: [Shown; 18] = [
     ("no_model_team", no_model, ""),
 ];
 
+/// The states that say most about reading on glass.
+const ON_GLASS: [&str; 6] = ["resting", "working", "typing", "needs_you", "long", "table"];
+/// How much of the desktop shows around the sheet.
+const AROUND: Pixels = px(28.0);
+
+/// Stands in for the system's glass, which no capture has: what lies behind in strong colours,
+/// under as thin a veil as the system leaves over it.
+struct Sheet(Entity<PanelView>);
+
+impl Render for Sheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        let (veil, series) = (if rush.is_dark { 0.68 } else { 0.72 }, rush.series);
+        div()
+            .size_full()
+            .p(AROUND)
+            .bg(linear_gradient(
+                160.0,
+                linear_color_stop(series.indigo, 0.1),
+                linear_color_stop(series.amber, 0.9),
+            ))
+            .child(
+                div()
+                    .size_full()
+                    .rounded(SHEET_RADIUS)
+                    .bg(rush.canvas.alpha(veil))
+                    .child(self.0.clone()),
+            )
+    }
+}
+
 pub fn capture(
     cx: &mut VisualTestAppContext,
     app_state: &Entity<AppState>,
@@ -56,9 +91,15 @@ pub fn capture(
     mode: &str,
     dir: &Path,
 ) -> Vec<String> {
+    let on_glass = SCENES
+        .into_iter()
+        .filter(|(name, ..)| ON_GLASS.contains(name))
+        .map(|scene| (scene, true));
     SCENES
         .into_iter()
-        .map(|(name, setup, text)| {
+        .map(|scene| (scene, false))
+        .chain(on_glass)
+        .map(|((name, setup, text), glass)| {
             cx.update(|app| {
                 app.set_reduce_motion(true);
                 app_state.update(app, |state, cx| {
@@ -70,11 +111,12 @@ pub fn capture(
                 });
             });
             // The app gives the window its content's height; here it is measured in a tall one.
-            let (tall, view) = open(cx, app_state, TALL, text);
+            let (tall, view) = open(cx, app_state, TALL, text, glass);
             let height = cx.update(|app| view.read(app).height());
             close(cx, tall);
-            let (window, _) = open(cx, app_state, height, text);
-            let file = format!("{SCENE}_{name}_{mode}.png");
+            let (window, _) = open(cx, app_state, height, text, glass);
+            let kind = if glass { "glass_" } else { "" };
+            let file = format!("{SCENE}_{kind}{name}_{mode}.png");
             cx.capture_screenshot(window)
                 .expect("capture the menu bar panel")
                 .save(dir.join(&file))
@@ -90,15 +132,25 @@ fn open(
     app_state: &Entity<AppState>,
     height: Pixels,
     text: &str,
+    glass: bool,
 ) -> (AnyWindowHandle, Entity<PanelView>) {
     let mut view = None;
+    let around = if glass { AROUND * 2.0 } else { px(0.0) };
     let window: AnyWindowHandle = cx
-        .open_offscreen_window(size(PANEL_WIDTH, height), |window, app| {
-            let panel = app.new(|cx| PanelView::new(app_state.clone(), window, cx));
-            panel.update(app, |panel, cx| panel.focus(window, cx));
-            view = Some(panel.clone());
-            app.new(|cx| gpui_component::Root::new(panel, window, cx))
-        })
+        .open_offscreen_window(
+            size(PANEL_WIDTH + around, height + around),
+            |window, app| {
+                let panel = app.new(|cx| PanelView::new(app_state.clone(), glass, window, cx));
+                panel.update(app, |panel, cx| panel.focus(window, cx));
+                view = Some(panel.clone());
+                let sheet: AnyView = if glass {
+                    app.new(|_| Sheet(panel)).into()
+                } else {
+                    panel.into()
+                };
+                app.new(|cx| gpui_component::Root::new(sheet, window, cx))
+            },
+        )
         .expect("open the menu bar panel")
         .into();
     settle(cx);

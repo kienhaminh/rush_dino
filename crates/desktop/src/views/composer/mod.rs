@@ -549,6 +549,8 @@ pub struct Composer {
     picking_files: bool,
     /// The @ menu opens under the box, for a box at the top of its window.
     menu_below: bool,
+    /// The box lies on a sheet of the system's glass.
+    on_glass: bool,
     id: SharedString,
 
     pub(crate) dictation_phase: DictationPhase,
@@ -644,6 +646,7 @@ impl Composer {
             drag_label: "Drop to attach".to_owned(),
             picking_files: false,
             menu_below: false,
+            on_glass: false,
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
             dictation_error: None,
@@ -687,6 +690,11 @@ impl Composer {
     /// Open the @ menu under the box instead of over it.
     pub(crate) fn menu_below(mut self) -> Self {
         self.menu_below = true;
+        self
+    }
+
+    pub(crate) fn on_glass(mut self, on_glass: bool) -> Self {
+        self.on_glass = on_glass;
         self
     }
 
@@ -2099,7 +2107,10 @@ impl Drop for Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rush = *cx.rush_theme();
+        let mut rush = *cx.rush_theme();
+        if self.on_glass {
+            rush = rush.on_glass();
+        }
         if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
             self.dictation_started = Some(Instant::now());
         } else if !self.dictation_phase.is_active() {
@@ -2337,7 +2348,8 @@ impl Render for Composer {
             })
             .child(
                 EmbeddedField::new(field, self.input.clone())
-                    .floating(SharedString::from(format!("{}-focus", self.id))),
+                    .floating(SharedString::from(format!("{}-focus", self.id)))
+                    .on_glass(self.on_glass),
             )
     }
 }

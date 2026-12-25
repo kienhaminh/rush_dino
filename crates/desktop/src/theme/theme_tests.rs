@@ -495,6 +495,47 @@ fn over(top: Hsla, base: Hsla) -> Hsla {
     .into()
 }
 
+// Failure cases: something opaque covers the glass, or words sink into what shines through it.
+#[test]
+fn words_on_glass_read_over_what_shines_through_and_nothing_covers_it() {
+    // As dark and as bright as the system lets a light and a dark sheet become.
+    for (theme, grounds) in [
+        (
+            RushTheme::light(),
+            [super::hex(0xC0C0C4), super::hex(0xFFFFFF)],
+        ),
+        (
+            RushTheme::dark(),
+            [super::hex(0x000000), super::hex(0x4A4A50)],
+        ),
+    ] {
+        let rush = theme.on_glass();
+        assert_eq!((rush.canvas.a, rush.chrome.a), (0.0, 0.0));
+        for face in [rush.surface, rush.item, rush.fill, rush.selection] {
+            assert!(face.a > 0.0 && face.a < 1.0);
+        }
+        assert!(rush.item.a < rush.fill.a && rush.fill.a < rush.selection.a);
+        assert_eq!(rush.raised.a, 1.0, "a menu over the sheet hides it");
+        for ground in grounds {
+            for face in [ground, over(rush.surface, ground), over(rush.fill, ground)] {
+                for (name, color, least) in [
+                    ("text", rush.text, 4.5),
+                    ("text_muted", rush.text_muted, 4.5),
+                    ("text_subtle", rush.text_subtle, 4.5),
+                    ("icon", rush.icon, 3.0),
+                ] {
+                    let ratio = contrast_ratio(over(color, face), face);
+                    assert!(
+                        ratio >= least,
+                        "dark={} {name}: {ratio:.2} < {least}",
+                        rush.is_dark
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
     for theme in [RushTheme::light(), RushTheme::dark()] {

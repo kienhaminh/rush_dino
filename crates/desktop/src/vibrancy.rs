@@ -1,7 +1,8 @@
 //! macOS window vibrancy for the `chrome` frame: the header row, app sidebar and
 //! page sidebars show the blurred desktop through a `chrome` tint; the `canvas` work area,
 //! items and floating layers stay opaque. Falls back to opaque `chrome` when the system
-//! reduces transparency.
+//! reduces transparency. The menu bar's panel is another matter: a window of its own on a sheet of
+//! the system's glass (`menu_bar`, [`crate::theme::RushTheme::on_glass`]).
 
 use gpui::{App, Global, Window, WindowBackgroundAppearance};
 

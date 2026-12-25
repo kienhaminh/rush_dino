@@ -65,10 +65,8 @@ pub(crate) fn group_bubble(
     body: &str,
     is_user: bool,
     on_send: crate::native_ui::renderer::ActionHandler,
-    cx: &gpui::App,
+    rush: crate::theme::RushTheme,
 ) -> gpui::AnyElement {
-    use crate::theme::ActiveRushTheme as _;
-    let rush = *cx.rush_theme();
     if is_user {
         turn_cards::render_direct_operator_message(
             format!("group-user-msg-{id}").into(),

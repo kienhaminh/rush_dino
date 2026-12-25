@@ -262,6 +262,7 @@ pub(crate) fn render_row(
                     section_heading(div())
                         .text_color(rush.text)
                         .line_clamp(2)
+                        .text_ellipsis()
                         .child(title),
                 )
                 .when_some(line.filter(|line| !line.trim().is_empty()), |this, line| {
@@ -270,6 +271,7 @@ pub(crate) fn render_row(
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .line_clamp(3)
+                            .text_ellipsis()
                             .child(line),
                     )
                 }),
