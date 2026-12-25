@@ -176,6 +176,9 @@ pub(crate) fn look(state: &AppState, unread: bool) -> Look {
 /// The last thing the operator asked Dino and what Dino said since.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Exchange<'a> {
+    /// What Dino had said before that, until the answer is there: the talk does not go empty, nor
+    /// the panel small, for the moment in between.
+    pub before: Option<&'a ChatMessage>,
     pub asked: Option<&'a ChatMessage>,
     pub replies: Vec<&'a ChatMessage>,
 }
@@ -198,6 +201,9 @@ pub(crate) fn exchange(messages: &[ChatMessage]) -> Exchange<'_> {
         .collect();
     replies.reverse();
     Exchange {
+        before: asked
+            .filter(|_| replies.is_empty())
+            .and_then(|at| messages[..at].iter().rfind(|message| is_reply(message))),
         asked: asked.map(|at| &messages[at]),
         replies,
     }

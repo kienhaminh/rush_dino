@@ -31,6 +31,7 @@ use objc2_foundation::{
     NSObjectNSDelayedPerforming as _, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
     ns_string,
 };
+use objc2_quartz_core::kCACornerCurveContinuous;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{Event, Face, Glyph, Look, MENU, Rect, Spot};
@@ -489,6 +490,15 @@ fn lay_glass(window: &NSWindow, corners: f64) -> Retained<NSGlassEffectView> {
     if let Some(content) = window.contentView() {
         sheet.setFrame(content.bounds());
         content.addSubview_positioned_relativeTo(&sheet, NSWindowOrderingMode::Below, None);
+        // The sheet casts a shadow of its own, which the window would cut off square around the
+        // corners. The window casts one already, shaped like what is left.
+        content.setWantsLayer(true);
+        if let Some(layer) = content.layer() {
+            layer.setCornerRadius(corners);
+            // SAFETY: a constant of Core Animation.
+            layer.setCornerCurve(unsafe { kCACornerCurveContinuous });
+            layer.setMasksToBounds(true);
+        }
     }
     sheet
 }

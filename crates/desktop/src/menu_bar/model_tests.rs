@@ -158,12 +158,19 @@ fn the_exchange_is_the_last_question_and_the_newest_replies() {
     let last = exchange(&messages);
     assert_eq!(last.asked.unwrap().id, "2");
     assert_eq!(ids(&last), ["7", "8", "9"]);
+    assert!(last.before.is_none());
     assert_eq!(newest_reply(&messages), Some("9"));
 
     let nothing_asked = exchange(&messages[5..]);
     assert!(nothing_asked.asked.is_none());
     assert_eq!(ids(&nothing_asked), ["9"]);
     assert!(exchange(&[]).is_empty());
+
+    // Just asked: what Dino said last stays until the answer is there.
+    let waiting = exchange(&messages[..2]);
+    assert_eq!(waiting.before.unwrap().id, "1");
+    assert_eq!(waiting.asked.unwrap().id, "2");
+    assert!(exchange(&messages[1..2]).before.is_none());
 }
 
 // Failure cases: opening the app marks old replies as new, a reply that came unseen shows no

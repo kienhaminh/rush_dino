@@ -17,7 +17,7 @@ use crate::app_menu::{
     OpenSettings, Quit,
 };
 use crate::client::dictation::DictationPhase;
-use crate::models::{AgentSummary, ChatMessage};
+use crate::models::{AgentSummary, ChatMessage, ChatRole};
 use crate::state::{AppState, ServerStatus, SettingsSectionKind};
 use crate::theme::{
     self, ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
@@ -360,20 +360,24 @@ impl PanelView {
         if exchange.is_empty() && failed.is_none() {
             return None;
         }
-        let Exchange { asked, replies } = exchange;
-        let ids: Vec<String> = asked
-            .iter()
-            .chain(&replies)
-            .map(|message| message.id.clone())
-            .collect();
+        let Exchange {
+            before,
+            asked,
+            replies,
+        } = exchange;
+        let mut ids: Vec<String> = Vec::new();
         let mut said: Vec<AnyElement> = Vec::new();
-        let mut last_time = asked.and_then(|asked| message_clock_time(asked.created_at.as_deref()));
-        said.extend(asked.map(|asked| asked_bubble(asked, last_time.clone(), &rush)));
-        for message in replies {
-            // Said once, until the clock has moved on.
+        let mut last_time = None;
+        for message in before.into_iter().chain(asked).chain(replies) {
             let time = message_clock_time(message.created_at.as_deref());
+            // Said once, until the clock has moved on.
             let new_time = (time != last_time).then(|| time.clone()).flatten();
-            said.push(self.reply(message, new_time, &rush));
+            said.push(if message.role == ChatRole::User {
+                asked_bubble(message, new_time, &rush)
+            } else {
+                self.reply(message, new_time, &rush)
+            });
+            ids.push(message.id.clone());
             last_time = time;
         }
         said.extend(failed.map(|error| theme::error_line(&error, &rush).into_any_element()));
