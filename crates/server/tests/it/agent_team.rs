@@ -1380,7 +1380,7 @@ async fn a_split_card_reaches_the_operator_as_one_answer() {
         let bot = h
             .api
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({"name": name, "systemPrompt": format!("You are {name}."),
                     "inboxEnabled": true, "greet": false, "create": true}),
             )
@@ -1441,7 +1441,7 @@ async fn a_split_card_reaches_the_operator_as_one_answer() {
     let pool = h.state.pool();
     let updates = || async {
         sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM agent_messages m JOIN bots b ON b.id=m.to_agent \
+            "SELECT COUNT(*) FROM bot_messages m JOIN bots b ON b.id=m.to_agent \
              WHERE b.is_main=1 AND m.state='processed'",
         )
         .fetch_one(pool.as_ref())
@@ -1497,7 +1497,7 @@ async fn a_split_card_reaches_the_operator_as_one_answer() {
     }
     let overlaps: i64 = sqlx::query_scalar(
         "SELECT (SELECT COUNT(*) FROM bot_task_notes WHERE body LIKE '%may overlap%') \
-              + (SELECT COUNT(*) FROM agent_messages WHERE content LIKE 'Possible overlap%')",
+              + (SELECT COUNT(*) FROM bot_messages WHERE content LIKE 'Possible overlap%')",
     )
     .fetch_one(pool.as_ref())
     .await

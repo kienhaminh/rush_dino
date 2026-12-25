@@ -506,7 +506,7 @@ pub async fn comment_wake_brief(
     let holder = task.assigned_agent.as_deref() == Some(target);
     let at_work = holder
         && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE id=? AND to_agent=? \
+            "SELECT EXISTS(SELECT 1 FROM bot_messages WHERE id=? AND to_agent=? \
              AND state='processing')",
         )
         .bind(&task.last_message_id)

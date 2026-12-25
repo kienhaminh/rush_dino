@@ -148,7 +148,7 @@ fn render_running_now_group(
         }
     };
     settings_group(
-        Some("Running now"),
+        Some("Running Now"),
         None,
         Some("Live worker utilization and active background tasks."),
         rows,
@@ -292,7 +292,7 @@ fn render_limits_group(
         }
     };
     settings_group(
-        Some("Runtime limits"),
+        Some("Runtime Limits"),
         None,
         Some("Lowering a concurrency limit lets in-flight tasks finish before shrinking."),
         rows,
@@ -457,7 +457,7 @@ fn render_attention_guard_group(
                             count_noun(deferred_count, "notice is", "notices are")
                         )),
                         [secondary_button("bg-flush-deferred")
-                            .label("Deliver now")
+                            .label("Deliver Now")
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.flush_deferred_deliveries(cx);
@@ -472,7 +472,7 @@ fn render_attention_guard_group(
         }
     };
     settings_group(
-        Some("Quiet hours & attention guard"),
+        Some("Quiet Hours & Attention Guard"),
         None,
         Some(
             "Applies only to proactive background notices. Direct replies and input requests are never delayed.",

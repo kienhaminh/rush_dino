@@ -70,7 +70,7 @@ mod mac {
             {
                 let mut laid = self.0.borrow_mut();
                 let sheet = laid.get_or_insert_with(|| {
-                    let sheet = Through::new(page.mtm());
+                    let sheet = Through::sheet(page.mtm());
                     sheet.setStyle(NSGlassEffectViewStyle::Regular);
                     // Until it is told its new place in a page that takes another size.
                     sheet.setAutoresizingMask(
@@ -132,7 +132,7 @@ mod mac {
     );
 
     impl Through {
-        fn new(mtm: MainThreadMarker) -> Retained<NSGlassEffectView> {
+        fn sheet(mtm: MainThreadMarker) -> Retained<NSGlassEffectView> {
             // SAFETY: the way every view is made.
             let sheet: Retained<Self> = unsafe { msg_send![Self::alloc(mtm), init] };
             sheet.into_super()

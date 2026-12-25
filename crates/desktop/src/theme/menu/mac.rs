@@ -402,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_color_is_a_picture_appkit_can_read() {
-        let color = gpui::rgb(0x4f46e5).into();
+        let color = crate::theme::RushTheme::light().accent;
         assert!(picture(swatch(color).as_bytes(), false).is_some());
     }
 }

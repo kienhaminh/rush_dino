@@ -111,6 +111,13 @@ pub fn register_fonts(cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// macOS reports `.SFNS-Medium` (`kCTFontWeightMedium = 0.23`), which `zed-font-kit` maps to CSS
+/// weight 530; querying 500 falls back to Regular under CSS Fonts 4 matching.
+#[cfg(target_os = "macos")]
+const UI_MEDIUM_WEIGHT: FontWeight = FontWeight(530.0);
+#[cfg(not(target_os = "macos"))]
+const UI_MEDIUM_WEIGHT: FontWeight = FontWeight::MEDIUM;
+
 /// The UI `Font`, in one of the three weights RushDino uses: 400, 500 or 600.
 pub fn ui_font(weight: FontWeight) -> Font {
     let mut f = font(UI_FONT_FAMILY);
@@ -118,7 +125,7 @@ pub fn ui_font(weight: FontWeight) -> Font {
     f.weight = if weight.0 >= 550.0 {
         FontWeight::SEMIBOLD
     } else if weight.0 >= 450.0 {
-        FontWeight::MEDIUM
+        UI_MEDIUM_WEIGHT
     } else {
         FontWeight::NORMAL
     };
@@ -141,7 +148,7 @@ pub fn display_font(weight: FontWeight) -> Font {
     f.weight = if weight.0 >= 550.0 {
         FontWeight::SEMIBOLD
     } else {
-        FontWeight::MEDIUM
+        UI_MEDIUM_WEIGHT
     };
     f
 }
