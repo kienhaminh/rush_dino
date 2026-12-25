@@ -12,7 +12,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
     tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
@@ -41,6 +40,7 @@ use super::tools::{
 use super::{UsagePanel, bar, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, action_icon, menu_button, secondary_button, section_heading,
     segmented,
@@ -383,7 +383,7 @@ impl UsagePanel {
             let tool = tool.clone();
             move |menu, _, _| {
                 std::iter::once(String::new()).chain(options.clone()).fold(
-                    menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
+                    menu.min_w(px(200.0)).scrolls_past(px(320.0)),
                     |menu, name| {
                         let entity = entity.clone();
                         let shown = if name.is_empty() {
@@ -391,7 +391,7 @@ impl UsagePanel {
                         } else {
                             name.clone()
                         };
-                        menu.item(PopupMenuItem::new(shown).checked(name == tool).on_click(
+                        menu.item(MenuItem::new(shown).checked(name == tool).on_click(
                             move |_, _, cx| {
                                 let name = name.clone();
                                 entity.update(cx, |p, cx| {
@@ -547,7 +547,7 @@ impl UsagePanel {
                     .iter()
                     .fold(menu.min_w(px(220.0)), |menu, g| {
                         let (entity, g) = (entity.clone(), *g);
-                        menu.item(PopupMenuItem::new(g.label()).checked(g == group).on_click(
+                        menu.item(MenuItem::new(g.label()).checked(g == group).on_click(
                             move |_, _, cx| {
                                 entity.update(cx, |p, cx| {
                                     p.tabs.group = g;
@@ -563,25 +563,26 @@ impl UsagePanel {
             .iter()
             .find(|(v, _)| *v == min)
             .map_or("Min. 1 call", |(_, l)| *l);
-        let min_menu = menu_button("metrics-tool-min", least, rush).dropdown_menu({
-            let entity = entity.clone();
-            move |menu, _, _| {
-                MIN_CALLS
-                    .iter()
-                    .fold(menu.min_w(px(160.0)), |menu, (v, l)| {
-                        let (entity, v) = (entity.clone(), *v);
-                        menu.item(PopupMenuItem::new(*l).checked(v == min).on_click(
-                            move |_, _, cx| {
-                                entity.update(cx, |p, cx| {
-                                    p.tabs.min_calls = v;
-                                    p.tabs.selected_tool = None;
-                                    cx.notify();
-                                })
-                            },
-                        ))
-                    })
-            }
-        });
+        let min_menu =
+            menu_button("metrics-tool-min", least, rush).dropdown_menu({
+                let entity = entity.clone();
+                move |menu, _, _| {
+                    MIN_CALLS
+                        .iter()
+                        .fold(menu.min_w(px(160.0)), |menu, (v, l)| {
+                            let (entity, v) = (entity.clone(), *v);
+                            menu.item(MenuItem::new(*l).checked(v == min).on_click(
+                                move |_, _, cx| {
+                                    entity.update(cx, |p, cx| {
+                                        p.tabs.min_calls = v;
+                                        p.tabs.selected_tool = None;
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                        })
+                }
+            });
 
         // Quality buckets: the activity timeline's keys, else the overview's.
         let buckets: Vec<String> = data
@@ -866,11 +867,11 @@ impl UsagePanel {
                 menu_button("metrics-cache-conversation", title, rush).dropdown_menu(
                     move |menu, _, _| {
                         list.iter().fold(
-                            menu.min_w(px(240.0)).max_h(px(320.0)).scrollable(true),
+                            menu.min_w(px(240.0)).scrolls_past(px(320.0)),
                             |menu, c| {
                                 let (entity, id) = (entity.clone(), c.id.clone());
                                 menu.item(
-                                    PopupMenuItem::new(conversation_title(c))
+                                    MenuItem::new(conversation_title(c))
                                         .checked(c.id == chosen)
                                         .on_click(move |_, _, cx| {
                                             let id = id.clone();
@@ -1148,7 +1149,7 @@ impl UsagePanel {
                 let menu = menu_button(id, shown, rush).disabled(empty).dropdown_menu(
                     move |menu, _, _| {
                         std::iter::once(String::new()).chain(choices.clone()).fold(
-                            menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
+                            menu.min_w(px(200.0)).scrolls_past(px(320.0)),
                             |menu, choice| {
                                 let entity = entity.clone();
                                 let text = if choice.is_empty() {
@@ -1156,23 +1157,21 @@ impl UsagePanel {
                                 } else {
                                     d.value_label(&choice)
                                 };
-                                menu.item(
-                                    PopupMenuItem::new(text).checked(choice == value).on_click(
-                                        move |_, _, cx| {
-                                            let choice = choice.clone();
-                                            entity.update(cx, |p, cx| {
-                                                let f = if side == 0 {
-                                                    &mut p.tabs.a
-                                                } else {
-                                                    &mut p.tabs.b
-                                                };
-                                                f.set(d, choice);
-                                                p.ensure_tab(false, cx);
-                                                cx.notify();
-                                            })
-                                        },
-                                    ),
-                                )
+                                menu.item(MenuItem::new(text).checked(choice == value).on_click(
+                                    move |_, _, cx| {
+                                        let choice = choice.clone();
+                                        entity.update(cx, |p, cx| {
+                                            let f = if side == 0 {
+                                                &mut p.tabs.a
+                                            } else {
+                                                &mut p.tabs.b
+                                            };
+                                            f.set(d, choice);
+                                            p.ensure_tab(false, cx);
+                                            cx.notify();
+                                        })
+                                    },
+                                ))
                             },
                         )
                     },

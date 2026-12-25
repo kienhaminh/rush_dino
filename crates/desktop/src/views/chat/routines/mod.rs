@@ -41,7 +41,6 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -51,6 +50,7 @@ use serde_json::Value;
 use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
     detail_heading, detail_list, field_control, ghost_button, list_row, primary_button, toggle,
@@ -560,7 +560,7 @@ impl RoutinesDialog {
                             let entity = entity.clone();
                             let kind = *kind;
                             menu.item(
-                                PopupMenuItem::new(kind.label())
+                                MenuItem::new(kind.label())
                                     .checked(kind == selected)
                                     .on_click(move |_, _, cx| {
                                         entity.update(cx, |this, cx| {
@@ -593,7 +593,7 @@ impl RoutinesDialog {
                 move |menu, _, _| {
                     let entity_none = entity.clone();
                     let mut menu = menu.min_w(px(220.0)).item(
-                        PopupMenuItem::new("None (custom prompt)")
+                        MenuItem::new("None (custom prompt)")
                             .checked(selected.is_none())
                             .on_click(move |_, _, cx| {
                                 entity_none.update(cx, |this, cx| {
@@ -611,7 +611,7 @@ impl RoutinesDialog {
                         } else {
                             opt.name.clone()
                         };
-                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        menu = menu.item(MenuItem::new(label).checked(checked).on_click(
                             move |_, window, cx| {
                                 let opt = opt.clone();
                                 entity.update(cx, |this, cx| {
@@ -651,7 +651,7 @@ impl RoutinesDialog {
                                     let entity = entity.clone();
                                     let unit = *unit;
                                     menu.item(
-                                        PopupMenuItem::new(unit.label())
+                                        MenuItem::new(unit.label())
                                             .checked(unit == selected)
                                             .on_click(move |_, _, cx| {
                                                 entity.update(cx, |this, cx| {
@@ -678,7 +678,7 @@ impl RoutinesDialog {
                             let entity = entity.clone();
                             let cadence = *cadence;
                             menu.item(
-                                PopupMenuItem::new(cadence.label())
+                                MenuItem::new(cadence.label())
                                     .checked(cadence == selected)
                                     .on_click(move |_, _, cx| {
                                         entity.update(cx, |this, cx| {
@@ -722,7 +722,7 @@ impl RoutinesDialog {
                                         let entity = entity.clone();
                                         let unit = *unit;
                                         menu.item(
-                                            PopupMenuItem::new(unit.label())
+                                            MenuItem::new(unit.label())
                                                 .checked(unit == selected)
                                                 .on_click(move |_, _, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -916,7 +916,6 @@ impl RoutinesDialog {
 
         let trailing: AnyElement = {
             let entity = cx.entity();
-            let danger = rush.danger;
             h_flex()
                 .flex_shrink_0()
                 .gap_0p5()
@@ -956,45 +955,34 @@ impl RoutinesDialog {
                             let (runs_id, delete_id) = (id.clone(), id.clone());
                             menu.min_w(px(160.0))
                                 .item(
-                                    PopupMenuItem::new(if history {
-                                        "Hide runs"
-                                    } else {
-                                        "Show runs"
-                                    })
-                                    .on_click(
-                                        move |_, _, cx| {
+                                    MenuItem::new(if history { "Hide runs" } else { "Show runs" })
+                                        .on_click(move |_, _, cx| {
                                             show.update(cx, |this, cx| {
                                                 this.toggle_runs(runs_id.clone(), cx)
                                             });
-                                        },
-                                    ),
+                                        }),
                                 )
-                                .item(
-                                    PopupMenuItem::element(move |_, _| {
-                                        div().text_color(danger).child("Delete routine")
-                                    })
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            let (view, id) = (hide.clone(), delete_id.clone());
-                                            crate::theme::confirm_dialog(
-                                                crate::theme::Confirm {
-                                                    title: "Delete this routine?".into(),
-                                                    body: "It won't run again.".into(),
-                                                    action: "Delete routine".into(),
-                                                    destructive: true,
-                                                },
-                                                move |_, cx| {
-                                                    let id = id.clone();
-                                                    view.update(cx, |this, cx| {
-                                                        this.act(id, Method::DELETE, "", None, cx)
-                                                    });
-                                                },
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ),
-                                )
+                                .item(MenuItem::new("Delete routine").destructive().on_click(
+                                    move |_, window, cx| {
+                                        let (view, id) = (hide.clone(), delete_id.clone());
+                                        crate::theme::confirm_dialog(
+                                            crate::theme::Confirm {
+                                                title: "Delete this routine?".into(),
+                                                body: "It won't run again.".into(),
+                                                action: "Delete routine".into(),
+                                                destructive: true,
+                                            },
+                                            move |_, cx| {
+                                                let id = id.clone();
+                                                view.update(cx, |this, cx| {
+                                                    this.act(id, Method::DELETE, "", None, cx)
+                                                });
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
                         }
                     }),
                 )

@@ -7,9 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    scroll::ScrollableElement as _,
+    Disableable as _, Icon, IconName, Selectable as _, h_flex, scroll::ScrollableElement as _,
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -22,6 +20,7 @@ use crate::models::brain::{
     plain_text, plural, recent_change, record_scope_key, record_state, scope_audience,
     scope_counts, target_bot, uses_label,
 };
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
     ghost_button,
@@ -143,7 +142,7 @@ fn render_header(
             for kind in KindFilter::ALL {
                 let brain = brain.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(kind.label())
+                    MenuItem::new(kind.label())
                         .checked(filter.kind == kind)
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -154,7 +153,7 @@ fn render_header(
                 );
             }
             menu = menu.separator().label("Learned by").item(
-                PopupMenuItem::new("Anyone")
+                MenuItem::new("Anyone")
                     .checked(filter.actor.is_none())
                     .on_click(set(|view| view.filter.actor = None)),
             );
@@ -162,7 +161,7 @@ fn render_header(
                 let brain = brain.clone();
                 let actor = (*actor).to_owned();
                 menu = menu.item(
-                    PopupMenuItem::new(actor_label(&actor))
+                    MenuItem::new(actor_label(&actor))
                         .checked(filter.actor.as_deref() == Some(actor.as_str()))
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -178,24 +177,24 @@ fn render_header(
             menu.separator()
                 .label("Order")
                 .item(
-                    PopupMenuItem::new(Order::Recent.label())
+                    MenuItem::new(Order::Recent.label())
                         .checked(filter.order == Order::Recent)
                         .on_click(set(|view| view.filter.order = Order::Recent)),
                 )
                 .item(
-                    PopupMenuItem::new(Order::MostUsed.label())
+                    MenuItem::new(Order::MostUsed.label())
                         .checked(filter.order == Order::MostUsed)
                         .on_click(set(|view| view.filter.order = Order::MostUsed)),
                 )
                 .separator()
                 .label("Status")
                 .item(
-                    PopupMenuItem::new(StatusFilter::InUse.label())
+                    MenuItem::new(StatusFilter::InUse.label())
                         .checked(filter.status == StatusFilter::InUse)
                         .on_click(set(|view| view.filter.status = StatusFilter::InUse)),
                 )
                 .item(
-                    PopupMenuItem::new(StatusFilter::Retired.label())
+                    MenuItem::new(StatusFilter::Retired.label())
                         .checked(filter.status == StatusFilter::Retired)
                         .on_click(set(|view| view.filter.status = StatusFilter::Retired)),
                 )
@@ -267,7 +266,7 @@ fn scope_picker(
                 let brain = brain.clone();
                 let key = scope.key.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(format!("{}  {}", scope.label, scope.count))
+                    MenuItem::new(format!("{} ({})", scope.label, scope.count))
                         .checked(scope.key == current_key)
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -800,7 +799,7 @@ fn undo_menu(view: &BrainView, change: &BrainChange, place: &'static str) -> Any
                     let app_state = app_state.clone();
                     let change_id = change_id.clone();
                     let reason: &'static str = reason;
-                    menu.item(PopupMenuItem::new(*label).on_click(move |_, _, cx| {
+                    menu.item(MenuItem::new(*label).on_click(move |_, _, cx| {
                         let id = change_id.clone();
                         app_state.update(cx, |s, cx| s.undo_brain_change(id, reason, cx));
                     }))

@@ -7,10 +7,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
     ParentElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
-use gpui_component::{
-    input::{InputEvent, InputState},
-    menu::PopupMenu,
-};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
@@ -18,9 +15,10 @@ use super::{FilePage, Moves, Selection, TableState, Whole};
 use crate::models::sheet::{
     Block, Place, Results, Sheet, Summary, Value, formula::is_formula, without_accents,
 };
+use crate::theme::menu::{Menu, MenuItem};
 use crate::theme::{
     RushTheme, TYPE_MICRO, TypeScale as _, action_icon, dock, dock_gap, dock_number,
-    embedded_search, ghost_button, menu_item,
+    embedded_search, ghost_button,
 };
 
 /// The widest a formula or its fault is written in the dock.
@@ -532,7 +530,7 @@ impl FilePage {
 }
 
 /// The menu of the picked cells.
-pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App) -> PopupMenu {
+pub(super) fn table_menu(menu: Menu, page: &WeakEntity<FilePage>, cx: &App) -> Menu {
     let Some(page_now) = page.upgrade() else {
         return menu;
     };
@@ -542,12 +540,14 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
     };
     let with_keys = |label: String, keys: &'static str, act: Act| {
         let page = page.clone();
-        menu_item(label, None, keys).on_click(move |_, window, cx| {
-            let _ = page.update(cx, |this, cx| {
-                this.act_on_table(act, cx);
-                this.focus_table(window, cx);
-            });
-        })
+        MenuItem::new(label)
+            .keys(keys)
+            .on_click(move |_, window, cx| {
+                let _ = page.update(cx, |this, cx| {
+                    this.act_on_table(act, cx);
+                    this.focus_table(window, cx);
+                });
+            })
     };
     let item = |label: String, act: Act| with_keys(label, "", act);
     let can_edit = this.can_edit_table();

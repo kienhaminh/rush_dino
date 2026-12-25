@@ -17,7 +17,6 @@ use gpui::{
 use gpui_component::{
     Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -29,6 +28,7 @@ use crate::models::spaces::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
     TYPE_SECONDARY, field_control, menu_button, primary_button, secondary_button, toolbar_group,
@@ -316,7 +316,7 @@ impl SpacesView {
         let entity = cx.entity().downgrade();
         let header = format!("New in {}", display_local_path(&self.target_folder));
         let item = |label: &'static str, icon: KitIcon, keys: &'static str| {
-            crate::theme::menu_item(label, Some(icon), keys)
+            MenuItem::new(label).icon(icon).keys(keys)
         };
         primary_button("spaces-new")
             .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
@@ -394,7 +394,7 @@ impl SpacesView {
                     .fold(menu.label("File type"), |menu, &(filter, count)| {
                         let entity = entity.clone();
                         menu.item(
-                            PopupMenuItem::new(format!("{} ({count})", label(filter)))
+                            MenuItem::new(format!("{} ({count})", label(filter)))
                                 .checked(filter == selected)
                                 .on_click(move |_, _, cx| {
                                     let _ = entity.update(cx, |this, cx| {

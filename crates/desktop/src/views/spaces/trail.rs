@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
-use gpui_component::{Icon, IconName, h_flex, menu::DropdownMenu as _, menu::PopupMenuItem};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::{MY_SPACE, ROOT};
 use crate::models::spaces::{file_name, parent_path};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, TypeScale as _, action_icon, ghost_button};
 
 /// Side padding of a trail link, so its hover fill has room. The page's header gives it back
@@ -87,7 +88,7 @@ pub(crate) fn trail(
                             hidden.iter().fold(menu, |menu, (path, name)| {
                                 let (go, path) = (go.clone(), path.clone());
                                 menu.item(
-                                    PopupMenuItem::new(name.clone())
+                                    MenuItem::new(name.clone())
                                         .on_click(move |_, window, cx| go(&path, window, cx)),
                                 )
                             })

@@ -19,7 +19,6 @@ use gpui_base::motion::{Interpolate, TransitionId, transition};
 use gpui_component::{
     Colorize as _, Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
-    menu::DropdownMenu,
 };
 
 use super::{choice_slide, interaction_policy, motion_allowed, panel_slide, part_reveal};
@@ -736,6 +735,11 @@ impl ThemeButton {
         self
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
     pub fn into_raw(mut self) -> Button {
         if let Some(tip) = self.tooltip.take() {
             self.button = self.button.tooltip(tip);
@@ -818,7 +822,7 @@ impl InteractiveElement for ThemeButton {
     }
 }
 
-impl DropdownMenu for ThemeButton {}
+impl gpui_component::menu::DropdownMenu for ThemeButton {}
 
 impl From<ThemeButton> for AnyElement {
     fn from(button: ThemeButton) -> Self {

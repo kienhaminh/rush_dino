@@ -9,14 +9,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::{
-    Disableable as _, WindowExt as _,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{Disableable as _, WindowExt as _, v_flex};
 
 use crate::models::spaces::human_size;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     RushTheme, TYPE_SECONDARY, dialog_footer, error_line, form_field, ghost_button, loading_line,
     plain_reason, primary_button, secondary_button, segmented_control, select_button,
@@ -337,7 +334,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         .dropdown_menu(move |menu, _, _| {
             let all = entity.clone();
             let menu = menu.min_w(px(220.0)).item(
-                PopupMenuItem::new("All bots")
+                MenuItem::new("All bots")
                     .checked(picked.is_none())
                     .on_click(move |_, _, cx| {
                         all.update(cx, |this, cx| this.pick_export_bot(None, cx));
@@ -347,7 +344,7 @@ pub(in crate::views::settings) fn export_dialog_content(
                 let entity = entity.clone();
                 let id = id.clone();
                 menu.item(
-                    PopupMenuItem::new(name.clone())
+                    MenuItem::new(name.clone())
                         .checked(picked.as_ref() == Some(&id))
                         .on_click(move |_, _, cx| {
                             let id = id.clone();

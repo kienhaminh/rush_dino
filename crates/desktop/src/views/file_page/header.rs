@@ -6,10 +6,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, Selectable as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-};
+use gpui_component::{Icon, Selectable as _, h_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::canvas::Panel;
@@ -17,6 +14,7 @@ use super::{FileKind, FilePage, Leave};
 use crate::models::spaces::{ago, file_name, parent_path};
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding, toolbar_group};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -333,25 +331,23 @@ impl FilePage {
             .filter(|_| self.document.is_loaded())
             .map(|table| table.source);
         action_icon("file-more", KitIcon::Ellipsis, "More")
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
+            .dropdown_menu(move |menu: Menu, _, _| {
                 let on = |act: fn(&mut FilePage, &mut Context<FilePage>)| {
                     let page = page.clone();
                     move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
                         let _ = page.update(cx, act);
                     }
                 };
-                menu.item(
-                    PopupMenuItem::new("Show in Finder").on_click(on(|this, cx| {
-                        let (id, path) = (this.space_id.clone(), this.path.clone());
-                        this.app_state
-                            .update(cx, |state, cx| state.reveal_file(&id, &path, cx));
-                    })),
-                )
+                menu.item(MenuItem::new("Show in Finder").on_click(on(|this, cx| {
+                    let (id, path) = (this.space_id.clone(), this.path.clone());
+                    this.app_state
+                        .update(cx, |state, cx| state.reveal_file(&id, &path, cx));
+                })))
                 .item(
-                    PopupMenuItem::new("Open in default app")
+                    MenuItem::new("Open in default app")
                         .on_click(on(|this, cx| this.open_elsewhere(cx))),
                 )
-                .item(PopupMenuItem::new("Copy path").on_click(on(|this, cx| {
+                .item(MenuItem::new("Copy path").on_click(on(|this, cx| {
                     if let Some(file) = this.local_file(cx) {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                             file.to_string_lossy().into_owned(),
@@ -361,17 +357,17 @@ impl FilePage {
                 .when_some(source, |menu, source| {
                     let page = page.clone();
                     let label = if source { "Show table" } else { "Show source" };
-                    menu.separator().item(PopupMenuItem::new(label).on_click(
-                        move |_, window, cx| {
+                    menu.separator()
+                        .item(MenuItem::new(label).on_click(move |_, window, cx| {
                             let _ = page.update(cx, |this, cx| {
                                 this.switch_table_source(window, cx);
                             });
-                        },
-                    ))
+                        }))
                 })
                 .when(shortcuts, |menu| {
                     menu.separator().item(
-                        PopupMenuItem::new("Keyboard shortcuts  ⌘/")
+                        MenuItem::new("Keyboard shortcuts")
+                            .keys("⌘/")
                             .on_click(on(|this, cx| this.toggle_shortcuts(cx))),
                     )
                 })

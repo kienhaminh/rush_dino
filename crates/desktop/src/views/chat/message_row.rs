@@ -2,21 +2,18 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Local};
 use gpui::{
-    Anchor, AnyElement, App, ClipboardItem, Context, ElementId, FontWeight, ImageSource,
+    Anchor, AnyElement, App, ClipboardItem, ElementId, FontWeight, ImageSource,
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, img, prelude::FluentBuilder as _,
     px,
 };
 use gpui_base::motion::Interpolate as _;
-use gpui_component::{
-    Icon, h_flex,
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu},
-    v_flex,
-};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, Menu};
 use crate::theme::{
     ICON_LG, ICON_MD, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO,
     TYPE_SECONDARY, icon_button_xs, transition_f32,
@@ -33,8 +30,7 @@ pub(crate) const GROUP_WINDOW_SECS: i64 = 300;
 /// the gap between messages rather than the message's first line.
 const TOOLBAR_LIFT: f32 = 13.0;
 
-pub(crate) type MessageMenu =
-    Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+pub(crate) type MessageMenu = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
 
 /// Groups consecutive messages from the same sender when both carry valid RFC3339 timestamps
 /// on the same local calendar day and within [`GROUP_WINDOW_SECS`] (5 minutes).

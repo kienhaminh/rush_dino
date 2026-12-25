@@ -182,7 +182,7 @@ impl BoardView {
                 for group in [Group::None, Group::Status, Group::Assignee, Group::Priority] {
                     let board = board.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(group.label())
+                        MenuItem::new(group.label())
                             .checked(group == selected)
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {

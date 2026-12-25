@@ -106,13 +106,11 @@ impl SpacesView {
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
                 menu.map(|menu| {
                     let (entity, id, path) = (entity.clone(), id.clone(), path.clone());
-                    menu.item(
-                        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.start_rename(id.clone(), path.clone(), !folder, window, cx)
-                            });
-                        }),
-                    )
+                    menu.item(MenuItem::new("Rename…").on_click(move |_, window, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.start_rename(id.clone(), path.clone(), !folder, window, cx)
+                        });
+                    }))
                 })
                 .map(|menu| {
                     let app = app_state.clone();
@@ -121,21 +119,17 @@ impl SpacesView {
                     } else {
                         parent_path(&path).to_owned()
                     };
-                    menu.item(
-                        PopupMenuItem::new("Show in Finder").on_click(move |_, _, cx| {
-                            open_in_finder(&app, &directory, cx);
-                        }),
-                    )
+                    menu.item(MenuItem::new("Show in Finder").on_click(move |_, _, cx| {
+                        open_in_finder(&app, &directory, cx);
+                    }))
                     .separator()
                 })
                 .map(|menu| {
-                    menu.item(
-                        PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
-                            app_state.update(cx, |state, cx| {
-                                state.space_delete_entry(&id, path.clone(), cx)
-                            });
-                        }),
-                    )
+                    menu.item(MenuItem::new("Move to trash").on_click(move |_, _, cx| {
+                        app_state.update(cx, |state, cx| {
+                            state.space_delete_entry(&id, path.clone(), cx)
+                        });
+                    }))
                 })
             })
             .into_any_element()

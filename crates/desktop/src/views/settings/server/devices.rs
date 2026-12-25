@@ -11,7 +11,6 @@ use gpui::{
 use gpui_component::{
     Disableable as _, Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -22,6 +21,7 @@ use serde_json::{Value, json};
 use crate::client::{ApiClient, ServerKind, connect_code::ConnectCode};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::{AppState, NavSection};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     RushTheme, TYPE_MICRO, action_icon, field_control, ghost_button, secondary_button,
 };
@@ -561,7 +561,6 @@ fn render_device_row(
         // revoke itself here: it would lose the server at once.
         let view_entity = cx.entity();
         let (id, name, current) = (device.id.clone(), device.name.clone(), device.current);
-        let danger = rush.danger;
         trailing.push(
             action_icon(
                 ("device-more", idx),
@@ -574,20 +573,15 @@ fn render_device_row(
                     (view_entity.clone(), id.clone(), name.clone());
                 let mut menu = menu
                     .min_w(px(160.0))
-                    .item(
-                        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-                            let (id, name) = (rename_id.clone(), rename_name.clone());
-                            entity.update(cx, |this, cx| this.start_rename(id, name, window, cx));
-                        }),
-                    );
+                    .item(MenuItem::new("Rename…").on_click(move |_, window, cx| {
+                        let (id, name) = (rename_id.clone(), rename_name.clone());
+                        entity.update(cx, |this, cx| this.start_rename(id, name, window, cx));
+                    }));
                 if !current {
                     let (entity, revoke_id, revoke_name) =
                         (view_entity.clone(), id.clone(), name.clone());
-                    menu = menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            div().text_color(danger).child("Revoke…")
-                        })
-                        .on_click(move |_, window, cx| {
+                    menu = menu.item(MenuItem::new("Revoke…").destructive().on_click(
+                        move |_, window, cx| {
                             entity.update(cx, |this, cx| {
                                 this.devices.renaming = None;
                                 cx.notify();
@@ -608,8 +602,8 @@ fn render_device_row(
                                 window,
                                 cx,
                             );
-                        }),
-                    );
+                        },
+                    ));
                 }
                 menu
             })

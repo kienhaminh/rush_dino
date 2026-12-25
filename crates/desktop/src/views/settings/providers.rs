@@ -5,16 +5,13 @@ use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable, Icon,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{Disableable, Icon, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
 use crate::brand_logos::render_provider_logo;
 use crate::models::{CliProviderStatus, SubscriptionMetrics};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_SECONDARY, action_icon, secondary_button};
 
 pub(super) mod cli_install;
@@ -775,19 +772,18 @@ fn account_row(
     }
 
     // The rare actions wait in a ⋯ menu.
-    let mut menu_items: Vec<MenuItem> = Vec::new();
+    let mut menu_items: Vec<AccountAction> = Vec::new();
     if let Some((kind, name)) = sign_in_kind
         && !signed_out
     {
-        menu_items.push(MenuItem::SignInAgain(kind, name));
+        menu_items.push(AccountAction::SignInAgain(kind, name));
     }
     if let Some(field) = account.key_field {
-        menu_items.push(MenuItem::ReplaceKey(field));
-        menu_items.push(MenuItem::RemoveKey(field));
+        menu_items.push(AccountAction::ReplaceKey(field));
+        menu_items.push(AccountAction::RemoveKey(field));
     }
     if !menu_items.is_empty() {
         let view_entity = cx.entity();
-        let danger = rush.danger;
         let profile_id = account.key.clone();
         trailing.push(
             action_icon(
@@ -802,8 +798,8 @@ fn account_row(
                     let entity = view_entity.clone();
                     let profile = profile_id.clone();
                     menu = match *item {
-                        MenuItem::SignInAgain(kind, name) => menu.item(
-                            PopupMenuItem::new("Sign in again").on_click(move |_, window, cx| {
+                        AccountAction::SignInAgain(kind, name) => menu.item(
+                            MenuItem::new("Sign in again").on_click(move |_, window, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.start_subscription_sign_in(
                                         kind,
@@ -815,24 +811,23 @@ fn account_row(
                                 });
                             }),
                         ),
-                        MenuItem::ReplaceKey(field) => menu.item(
-                            PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                        AccountAction::ReplaceKey(field) => {
+                            menu.item(MenuItem::new("Replace key").on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.connectors.panel = Some(Panel::Key(field));
                                     cx.notify();
                                 });
-                            }),
-                        ),
-                        MenuItem::RemoveKey(field) => menu.item(
-                            PopupMenuItem::element(move |_, _| {
-                                div().text_color(danger).child("Remove key")
-                            })
-                            .on_click(move |_, window, cx| {
-                                entity.update(cx, |this, cx| {
-                                    this.save_credential_field(field, true, Some(window), cx);
-                                });
-                            }),
-                        ),
+                            }))
+                        }
+                        AccountAction::RemoveKey(field) => {
+                            menu.item(MenuItem::new("Remove key").destructive().on_click(
+                                move |_, window, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.save_credential_field(field, true, Some(window), cx);
+                                    });
+                                },
+                            ))
+                        }
                     };
                 }
                 menu
@@ -888,7 +883,7 @@ fn render_services(
         .enumerate()
         .filter(|(_, (field, ..))| view.key_saved(field))
         .map(|(idx, (field, title, service, _))| {
-            let menu = key_menu(("service-more", idx), field, title, busy, rush, cx);
+            let menu = key_menu(("service-more", idx), field, title, busy, cx);
             settings_row_with_leading(
                 render_provider_logo(field, 20.0, cx),
                 title.to_owned(),
@@ -916,39 +911,36 @@ fn key_menu(
     field: &'static str,
     name: &str,
     busy: bool,
-    rush: &RushTheme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let view_entity = cx.entity();
-    let danger = rush.danger;
     action_icon(id, KitIcon::Ellipsis, format!("More for {name}"))
         .disabled(busy)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let replace = view_entity.clone();
             let remove = view_entity.clone();
             menu.min_w(px(160.0))
-                .item(PopupMenuItem::new("Replace key").on_click(move |_, _, cx| {
+                .item(MenuItem::new("Replace key").on_click(move |_, _, cx| {
                     replace.update(cx, |this, cx| {
                         this.connectors.panel = Some(Panel::Key(field));
                         cx.notify();
                     });
                 }))
                 .item(
-                    PopupMenuItem::element(move |_, _| {
-                        div().text_color(danger).child("Remove key")
-                    })
-                    .on_click(move |_, window, cx| {
-                        remove.update(cx, |this, cx| {
-                            this.save_credential_field(field, true, Some(window), cx);
-                        });
-                    }),
+                    MenuItem::new("Remove key")
+                        .destructive()
+                        .on_click(move |_, window, cx| {
+                            remove.update(cx, |this, cx| {
+                                this.save_credential_field(field, true, Some(window), cx);
+                            });
+                        }),
                 )
         })
         .into_any_element()
 }
 
 #[derive(Clone, Copy)]
-enum MenuItem {
+enum AccountAction {
     SignInAgain(&'static str, &'static str),
     ReplaceKey(&'static str),
     RemoveKey(&'static str),

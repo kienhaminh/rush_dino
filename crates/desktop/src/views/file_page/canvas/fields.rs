@@ -13,7 +13,6 @@ use gpui_component::{
     color_picker::{ColorPickerEvent, ColorPickerState},
     h_flex,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -28,6 +27,7 @@ use crate::models::canvas::board::{Arrange, Field, Put};
 use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, index};
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, color_text, field_control,
     growing_field, secondary_button, section_heading, segmented_control, select_button,
@@ -717,7 +717,7 @@ fn render_control(
                         let menu = menu.min_w(px(160.0));
                         options.iter().fold(menu, |menu, (choice, name)| {
                             let (page, choice) = (page.clone(), *choice);
-                            let item = PopupMenuItem::new(*name).checked(choice == value);
+                            let item = MenuItem::new(*name).checked(choice == value);
                             menu.item(item.on_click(move |_, _, cx| {
                                 let _ = page.update(cx, |this, cx| {
                                     this.commit_field(field, choice.to_owned(), cx);

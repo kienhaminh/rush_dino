@@ -716,29 +716,6 @@ fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::
     form.read_with(cx, |form, cx| assert!(form.0.read(cx).is_open()));
 }
 
-// Failure case: the keys follow each label, so they start at a different place on every line.
-#[cfg(feature = "visual-snapshot")]
-#[gpui::test]
-fn the_keys_of_a_menu_stand_in_one_column(cx: &mut gpui::TestAppContext) {
-    use gpui_component::menu::PopupMenu;
-    cx.update(|cx| {
-        gpui_component::init(cx);
-        super::init_theme(cx);
-    });
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let menu = PopupMenu::build(window, cx, |menu, _, _| {
-            menu.min_w(px(200.0))
-                .item(super::menu_item("Cut", None, "⌘X"))
-                .item(super::menu_item("Copy files here…", None, "⌘O"))
-        });
-        gpui_component::Root::new(menu, window, cx)
-    });
-    cx.run_until_parked();
-    let [cut, copy] = ["keys-⌘X", "keys-⌘O"].map(|keys| cx.debug_bounds(keys).unwrap());
-    assert_eq!(cut.right(), copy.right());
-    assert!(cut.left() > px(140.0));
-}
-
 // Failure case: the palette writes #16a34a into the file while the field reads #16A349.
 #[test]
 fn a_color_reads_as_the_file_holds_it() {

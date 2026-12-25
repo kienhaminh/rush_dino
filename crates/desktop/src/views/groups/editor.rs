@@ -1,6 +1,7 @@
 //! A group draft belongs to the dialog. The underlying chat stays selected until save succeeds.
 use super::{Group, GroupsView};
 use crate::state::{AppState, NavSection};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, ActiveRushTheme as _, DialogWidth, TYPE_SECONDARY, TypeScale as _, ghost_button,
     primary_button,
@@ -16,7 +17,6 @@ use gpui_component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use serde_json::json;
@@ -262,7 +262,7 @@ impl Render for Editor {
                     .chain(spaces.iter().map(|s| (Some(s.id.clone()), s.name.clone())))
                 {
                     let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(name).checked(id == current).on_click(
+                    menu = menu.item(MenuItem::new(name).checked(id == current).on_click(
                         move |_, _, cx| {
                             owner.update(cx, |this, cx| {
                                 this.space = id.clone();

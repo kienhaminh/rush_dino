@@ -12,7 +12,6 @@ use gpui_component::{
     color_picker::{ColorPickerEvent, ColorPickerState},
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -25,6 +24,7 @@ use crate::models::canvas::board::{Field, Info};
 use crate::models::canvas::shared::{self, Class, Sheet, Token, resolved, token_of};
 use crate::models::spaces::file_name;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     DISCLOSURE_INSET, RushTheme, TYPE_MICRO, action_icon, color_select, color_text, disclosure_row,
     field_control, secondary_button, section_heading, section_label, select_button,
@@ -154,29 +154,21 @@ pub(super) fn color_control(
         return select.into_any_element();
     }
     let menu = {
-        let (named, rush) = (named.to_vec(), *rush);
+        let named = named.to_vec();
         let chosen = chosen.map(str::to_owned);
         let custom = state.read(cx).value().map(color_text);
-        move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-            let menu = menu
-                .min_w(px(180.0))
-                .max_h(px(MENU_HEIGHT))
-                .scrollable(true);
+        move |menu: Menu, _: &mut Window, _: &mut App| {
+            let menu = menu.min_w(px(180.0)).scrolls_past(px(MENU_HEIGHT));
             let menu = named.iter().fold(menu, |menu, one| {
                 let (color, name) = (one.color, SharedString::from(one.name.clone()));
                 let value = format!("var(--{name})");
                 let pick = pick.clone();
                 let checked = chosen.as_deref() == Some(name.as_ref());
                 menu.item(
-                    PopupMenuItem::element(move |_, _| {
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(swatch(color, &rush))
-                            .child(name.clone())
-                    })
-                    .checked(checked)
-                    .on_click(move |_, _, cx| pick(value.clone(), cx)),
+                    MenuItem::new(name.clone())
+                        .swatch(color)
+                        .checked(checked)
+                        .on_click(move |_, _, cx| pick(value.clone(), cx)),
                 )
             });
             let Some(custom) = custom.clone().filter(|_| chosen.is_some()) else {
@@ -184,7 +176,7 @@ pub(super) fn color_control(
             };
             let pick = pick.clone();
             menu.separator().item(
-                PopupMenuItem::new("A color of its own")
+                MenuItem::new("A color of its own")
                     .on_click(move |_, _, cx| pick(custom.clone(), cx)),
             )
         }
@@ -643,7 +635,7 @@ impl FilePage {
                     .fold(menu.min_w(px(160.0)), |menu, (name, reach)| {
                         let (page, reach) = (page.clone(), reach.clone());
                         let checked = reach == chosen;
-                        menu.item(PopupMenuItem::new(name.clone()).checked(checked).on_click(
+                        menu.item(MenuItem::new(name.clone()).checked(checked).on_click(
                             move |_, _, cx| {
                                 let _ = page.update(cx, |this, cx| {
                                     this.fields.reach = reach.clone();
@@ -697,16 +689,13 @@ impl FilePage {
             .w_full()
             .accessibility_label("Text style")
             .dropdown_menu(move |menu, _, _| {
-                let menu = menu
-                    .min_w(px(160.0))
-                    .max_h(px(MENU_HEIGHT))
-                    .scrollable(true);
+                let menu = menu.min_w(px(160.0)).scrolls_past(px(MENU_HEIGHT));
                 let none = std::iter::once(None);
                 none.chain(names.iter().cloned().map(Some))
                     .fold(menu, |menu, name| {
                         let page = page.clone();
                         let shown = name.clone().unwrap_or_else(|| "None".to_owned());
-                        menu.item(PopupMenuItem::new(shown).checked(name == worn).on_click(
+                        menu.item(MenuItem::new(shown).checked(name == worn).on_click(
                             move |_, _, cx| {
                                 let _ = page.update(cx, |this, cx| {
                                     this.wear_text_style(name.as_deref(), cx);

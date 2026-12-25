@@ -2,12 +2,7 @@ use gpui::{
     Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
     ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{
-    Disableable,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_component::{Disableable, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
@@ -15,6 +10,7 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
 use crate::updates::decide::{ServerPlacement, server_offer};
 
@@ -127,35 +123,29 @@ pub fn render_server_section(
     let server_menu = crate::theme::action_icon("settings-server-more", KitIcon::Ellipsis, "More")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let entity = view_entity.clone();
-            let mut menu =
-                menu.min_w(gpui::px(180.0))
-                    .item(PopupMenuItem::new("Reconnect").on_click(move |_, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.app_state.update(cx, |s, cx| s.retry_connect(cx));
-                        });
-                    }));
+            let mut menu = menu
+                .min_w(gpui::px(180.0))
+                .item(MenuItem::new("Reconnect").on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.app_state.update(cx, |s, cx| s.retry_connect(cx));
+                    });
+                }));
             if can_move_data {
                 let entity = view_entity.clone();
-                menu = menu.item(PopupMenuItem::new("Move data…").on_click(
-                    move |_, window, cx| {
-                        entity.update(cx, |this, cx| this.open_move_data(window, cx));
-                    },
-                ));
+                menu = menu.item(MenuItem::new("Move data…").on_click(move |_, window, cx| {
+                    entity.update(cx, |this, cx| this.open_move_data(window, cx));
+                }));
             }
             if can_export {
                 let entity = view_entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("Export chats…").on_click(move |_, _, cx| {
-                        entity.update(cx, |this, cx| this.open_export_chats(cx));
-                    }),
-                );
+                menu = menu.item(MenuItem::new("Export chats…").on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| this.open_export_chats(cx));
+                }));
             }
             if let Some(address) = address.clone() {
-                menu = menu.item(
-                    PopupMenuItem::new("Copy address").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
-                    }),
-                );
+                menu = menu.item(MenuItem::new("Copy address").on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                }));
             }
             menu
         });
@@ -451,7 +441,7 @@ fn render_update_rows(
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let state = app_state.clone();
                 let mut menu = menu.min_w(gpui::px(200.0)).item(
-                    PopupMenuItem::new("Check for updates")
+                    MenuItem::new("Check for updates")
                         .disabled(!can_check)
                         .on_click(move |_, _, cx| {
                             state.update(cx, |s, cx| s.check_for_updates(false, cx));
@@ -465,12 +455,11 @@ fn render_update_rows(
                         (UpdateMode::Off, "Off"),
                     ] {
                         let state = app_state.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(label).checked(mode == active).on_click(
-                                move |_, _, cx| {
-                                    state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
-                                },
-                            ));
+                        menu = menu.item(MenuItem::new(label).checked(mode == active).on_click(
+                            move |_, _, cx| {
+                                state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
+                            },
+                        ));
                     }
                 }
                 menu

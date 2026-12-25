@@ -8,7 +8,6 @@ use gpui::{
     px, rgb,
 };
 use gpui_base::motion::Interpolate as _;
-use gpui_component::menu::PopupMenuItem;
 use gpui_component::{
     Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     ThemeStyled as _,
@@ -18,7 +17,6 @@ use gpui_component::{
     select::{Select, SelectDelegate, SelectItem},
     v_flex,
 };
-use gpui_kit_assets::IconName as KitIcon;
 use serde::{Deserialize, Serialize};
 
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
@@ -28,6 +26,7 @@ mod animation;
 mod choices;
 mod dialogs;
 mod focus;
+pub mod menu;
 mod motion;
 mod sideways;
 mod sliders;
@@ -1348,31 +1347,6 @@ pub fn menu_label(choice: impl IntoElement, rush: &RushTheme) -> Div {
                 .size(ICON_SM)
                 .text_color(rush.icon),
         )
-}
-
-/// A line of a menu with the keys that do the same at its end.
-pub fn menu_item(
-    label: impl Into<SharedString>,
-    icon: Option<KitIcon>,
-    keys: &'static str,
-) -> PopupMenuItem {
-    let label = label.into();
-    PopupMenuItem::element(move |_, cx| {
-        let rush = *cx.rush_theme();
-        h_flex()
-            .w_full()
-            .gap_2()
-            .items_center()
-            .children(icon.map(|icon| Icon::new(icon).size(ICON_MD).text_color(rush.icon)))
-            .child(div().flex_1().child(label.clone()))
-            .child(
-                div()
-                    .debug_selector(|| format!("keys-{keys}"))
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(keys),
-            )
-    })
 }
 
 /// Marks a field whose value stopped a save: its edge turns `danger`, focused or not, until the

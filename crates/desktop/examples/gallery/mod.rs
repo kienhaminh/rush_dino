@@ -3,7 +3,6 @@ use gpui::{
     AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
-use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{
     Disableable,
     checkbox::Checkbox,
@@ -14,6 +13,7 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName;
+use rushdino_desktop::theme::menu::{DropdownMenu as _, MenuItem};
 use rushdino_desktop::theme::{
     self as t, ActiveRushTheme as _, AppearancePreference, DotTone, RushTheme, TagTone,
     TypeScale as _,
@@ -233,15 +233,14 @@ impl Gallery {
                     let mut menu = menu.min_w(px(220.));
                     for name in ["This computer", "Remote server"] {
                         let owner = owner.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(name).checked(name == region).on_click(
-                                move |_, _, cx| {
-                                    owner.update(cx, |g, cx| {
-                                        g.region = name;
-                                        cx.notify();
-                                    })
-                                },
-                            ));
+                        menu = menu.item(MenuItem::new(name).checked(name == region).on_click(
+                            move |_, _, cx| {
+                                owner.update(cx, |g, cx| {
+                                    g.region = name;
+                                    cx.notify();
+                                })
+                            },
+                        ));
                     }
                     menu
                 }),

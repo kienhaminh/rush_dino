@@ -168,7 +168,7 @@ impl BoardView {
                 for range in [Range::Today, Range::Last7, Range::Last30, Range::All] {
                     let board = board.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(range.label())
+                        MenuItem::new(range.label())
                             .checked(range == selected)
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {
@@ -330,33 +330,30 @@ impl BoardView {
             } else {
                 format!("Filters ({n})")
             })
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, window, cx| {
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
                 for (label, options) in &sections {
                     let options = options.clone();
                     let board = board.clone();
                     let filter = filter.clone();
-                    menu = menu.submenu(*label, window, cx, move |mut sub, _, _| {
-                        for (name, choice) in &options {
-                            let selected = choice.selected(&filter);
-                            let board = board.clone();
-                            let choice = choice.clone();
-                            sub = sub.item(
-                                PopupMenuItem::new(name.clone()).checked(selected).on_click(
-                                    move |_, _, cx| {
-                                        board.update(cx, |this, cx| {
-                                            choice.toggle(&mut this.filter);
-                                            cx.notify()
-                                        });
-                                    },
-                                ),
-                            );
-                        }
-                        sub
-                    });
+                    let mut sub = Menu::default();
+                    for (name, choice) in &options {
+                        let selected = choice.selected(&filter);
+                        let board = board.clone();
+                        let choice = choice.clone();
+                        sub = sub.item(MenuItem::new(name.clone()).checked(selected).on_click(
+                            move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    choice.toggle(&mut this.filter);
+                                    cx.notify()
+                                });
+                            },
+                        ));
+                    }
+                    menu = menu.submenu(*label, sub);
                 }
                 let board = board.clone();
                 menu.item(
-                    PopupMenuItem::new("Unassigned")
+                    MenuItem::new("Unassigned")
                         .checked(filter.unassigned)
                         .on_click(move |_, _, cx| {
                             board.update(cx, |this, cx| {

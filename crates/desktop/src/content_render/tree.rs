@@ -6,15 +6,12 @@ use gpui::{
     IntoElement, ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_EYEBROW, TYPE_MICRO,
     TYPE_SECONDARY, TagTone, action_icon, transition_f32, truncating_tag,
@@ -626,18 +623,17 @@ impl RenderOnce for TreeCardBubble {
         let hover_handle = state_handle;
         let show_raw = state.show_raw;
 
-        type TreeMenuBuilder =
-            Rc<dyn Fn(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu>;
+        type TreeMenuBuilder = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
         let menu_builder: TreeMenuBuilder = Rc::new(move |menu, _, _| {
             let raw_copy = raw_copy.clone();
             let toggle_handle = toggle_handle.clone();
             menu.min_w(px(164.0))
-                .item(PopupMenuItem::new("Copy text").on_click(move |_, _, cx| {
+                .item(MenuItem::new("Copy text").on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(raw_copy.clone()));
                 }))
                 .separator()
                 .item(
-                    PopupMenuItem::new(if show_raw {
+                    MenuItem::new(if show_raw {
                         "Show visual"
                     } else {
                         "View raw text"

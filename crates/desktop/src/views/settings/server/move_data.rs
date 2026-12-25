@@ -11,7 +11,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, WindowExt as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
     notification::{Notification, NotificationDelivery},
     v_flex,
 };
@@ -23,6 +22,7 @@ use crate::client::state_transfer::{
 use crate::models::spaces::human_size;
 use crate::state::{OpenedServer, TransferServer};
 use crate::theme::dialog_footer;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
     detail_list, ghost_button, menu_button, primary_button, secondary_button, segmented_control,
@@ -683,7 +683,7 @@ fn server_picker(
                 .fold(menu.min_w(px(200.0)), |menu, (index, name)| {
                     let entity = entity.clone();
                     menu.item(
-                        PopupMenuItem::new(name.clone())
+                        MenuItem::new(name.clone())
                             .checked(index == chosen)
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {

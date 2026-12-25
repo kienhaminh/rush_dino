@@ -13,7 +13,6 @@ use gpui::{
 use gpui_component::{
     Disableable as _, Selectable as _, h_flex,
     input::Input,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
     tab::{Tab, TabBar},
     v_flex,
@@ -32,6 +31,7 @@ use super::{
 };
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
     secondary_button, section_heading, toolbar_button, toolbar_primary,
@@ -436,7 +436,7 @@ impl FilePage {
         let page = cx.entity().downgrade();
         menu_button("video-frame", aspect_ratio(&shape), &rush)
             .accessibility_label(format!("Shape of the video, {}", aspect_ratio(&shape)))
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
+            .dropdown_menu(move |menu: Menu, _, _| {
                 let edit = |op: Edit| {
                     let page = page.clone();
                     move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -451,7 +451,7 @@ impl FilePage {
                 .into_iter()
                 .fold(menu, |menu, (aspect, label)| {
                     menu.item(
-                        PopupMenuItem::new(label)
+                        MenuItem::new(label)
                             .checked(aspect == shape)
                             .on_click(edit(Edit::SetAspect { aspect })),
                     )
@@ -460,7 +460,7 @@ impl FilePage {
                     .into_iter()
                     .fold(menu.separator(), |menu, (to, label)| {
                         menu.item(
-                            PopupMenuItem::new(label)
+                            MenuItem::new(label)
                                 .checked(to == fill)
                                 .on_click(edit(Edit::SetFillFrame { fill: to })),
                         )

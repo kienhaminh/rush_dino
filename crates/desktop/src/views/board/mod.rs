@@ -13,7 +13,6 @@ use gpui::{
 use gpui_component::{
     Disableable as _, Icon, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
     v_flex,
 };
@@ -32,6 +31,7 @@ use crate::models::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, KeyboardStop as _, RADIUS_MD,
     RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
@@ -338,7 +338,7 @@ impl BoardView {
                     }
                 };
                 let mut menu = menu.min_w(px(220.0)).item(
-                    PopupMenuItem::new(with_count("All tasks", all))
+                    MenuItem::new(with_count("All tasks", all))
                         .checked(all_bots)
                         .on_click({
                             let board = board.clone();
@@ -358,7 +358,7 @@ impl BoardView {
                     let board = board.clone();
                     let bot = id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(with_count(name, *n))
+                        MenuItem::new(with_count(name, *n))
                             .checked(scope.has_bot(id))
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {
@@ -1325,25 +1325,23 @@ impl BoardView {
                 ] {
                     let board = board.clone();
                     let task_id = task_id.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(current == value)
-                            .on_click(move |_, _, cx| {
-                                let task_id = task_id.clone();
-                                board.update(cx, |this, cx| {
-                                    this.app_state.update(cx, |s, cx| {
-                                        s.update_board_task(
-                                            task_id,
-                                            UpdateBotTaskPatch {
-                                                status: Some(value.to_owned()),
-                                                ..Default::default()
-                                            },
-                                            cx,
-                                        );
-                                    });
+                    menu = menu.item(MenuItem::new(label).checked(current == value).on_click(
+                        move |_, _, cx| {
+                            let task_id = task_id.clone();
+                            board.update(cx, |this, cx| {
+                                this.app_state.update(cx, |s, cx| {
+                                    s.update_board_task(
+                                        task_id,
+                                        UpdateBotTaskPatch {
+                                            status: Some(value.to_owned()),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    );
                                 });
-                            }),
-                    );
+                            });
+                        },
+                    ));
                 }
                 menu
             })
@@ -1429,7 +1427,7 @@ impl BoardView {
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                 let mut menu = menu.min_w(px(210.0)).item(
-                    PopupMenuItem::new("Unassigned")
+                    MenuItem::new("Unassigned")
                         .checked(current.is_none())
                         .on_click({
                             let board = board.clone();
@@ -1459,7 +1457,7 @@ impl BoardView {
                     let task_id = task_id.clone();
                     let target_id = bot_id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(short.clone())
+                        MenuItem::new(short.clone())
                             .checked(current.as_deref() == Some(bot_id.as_str()))
                             .on_click(move |_, _, cx| {
                                 let task_id = task_id.clone();
@@ -1541,7 +1539,7 @@ impl BoardView {
                     let board = board.clone();
                     let task_id = task_id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(label)
+                        MenuItem::new(label)
                             .checked(current == value || (current.is_empty() && value == "medium"))
                             .on_click(move |_, _, cx| {
                                 let task_id = task_id.clone();

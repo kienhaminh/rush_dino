@@ -5,11 +5,7 @@
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, PathPromptOptions, Styled, div, px,
 };
-use gpui_component::{
-    Disableable as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{Disableable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
@@ -19,6 +15,7 @@ use crate::models::evals::{
     EvalTemplateItem, StartEvalRunRequest,
 };
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, detail_list, error_line, form_field,
     ghost_button, meta_row, note, plain_reason, primary_button, removal_button, secondary_button,
@@ -753,7 +750,7 @@ fn render_model_picker(
         .dropdown_menu(move |mut menu, _, _| {
             let settings_def = settings.clone();
             menu = menu.min_w(px(280.0)).item(
-                PopupMenuItem::new(default_owned.clone())
+                MenuItem::new(default_owned.clone())
                     .checked(current_owned.is_none())
                     .on_click(move |_, _, cx| {
                         settings_def.update(cx, |this, cx| {
@@ -772,7 +769,7 @@ fn render_model_picker(
                 let is_sel = current_owned.as_deref() == Some(id_val.as_str());
                 let settings_item = settings.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(format_model_option_label(opt))
+                    MenuItem::new(format_model_option_label(opt))
                         .checked(is_sel)
                         .on_click(move |_, _, cx| {
                             settings_item.update(cx, |this, cx| {

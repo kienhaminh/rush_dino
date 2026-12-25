@@ -19,7 +19,6 @@ use gpui::{
 use gpui_component::{
     Disableable as _, h_flex,
     input::{InputEvent, InputState, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -30,6 +29,7 @@ use tokio::sync::oneshot;
 use crate::brand_logos::render_provider_logo;
 use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
     TYPE_MICRO, TYPE_SECONDARY, action_icon, search_field, secondary_button,
@@ -1232,7 +1232,6 @@ fn connector_row(
     let target = connector.name.clone();
     let can_sign_out = connector.oauth && connector.signed_in;
     let tools_changed = !connector.tools_changed.is_empty();
-    let danger = rush.danger;
     actions.push(
         action_icon(
             ("connector-more", idx),
@@ -1244,33 +1243,32 @@ fn connector_row(
             let mut menu = menu.min_w(px(160.0));
             if tools_changed {
                 let (entity, name) = (view_entity.clone(), target.clone());
-                menu = menu.item(PopupMenuItem::new("Mark tools reviewed").on_click(
-                    move |_, _, cx| {
+                menu = menu.item(
+                    MenuItem::new("Mark tools reviewed").on_click(move |_, _, cx| {
                         let name = name.clone();
                         entity.update(cx, |this, cx| this.mark_connector_tools_reviewed(name, cx));
-                    },
-                ));
+                    }),
+                );
             }
             if can_sign_out {
                 let (entity, name) = (view_entity.clone(), target.clone());
-                menu = menu.item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Sign out").on_click(move |_, _, cx| {
                     let name = name.clone();
                     entity.update(cx, |this, cx| this.sign_out_connector(name, cx));
                 }));
             }
             let (entity, name) = (view_entity.clone(), target.clone());
             menu.item(
-                PopupMenuItem::element(move |_, _| {
-                    div().text_color(danger).child("Remove connector")
-                })
-                .on_click(move |_, _, cx| {
-                    let name = name.clone();
-                    entity.update(cx, |this, cx| {
-                        this.connectors.panel = None;
-                        this.connectors.confirm_remove = Some(name);
-                        cx.notify();
-                    });
-                }),
+                MenuItem::new("Remove connector")
+                    .destructive()
+                    .on_click(move |_, _, cx| {
+                        let name = name.clone();
+                        entity.update(cx, |this, cx| {
+                            this.connectors.panel = None;
+                            this.connectors.confirm_remove = Some(name);
+                            cx.notify();
+                        });
+                    }),
             )
         })
         .into_any_element(),

@@ -14,7 +14,6 @@ use gpui::{
 use gpui_component::{
     Icon, h_flex,
     input::{InputEvent, Textarea, TextareaState},
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -26,6 +25,7 @@ use crate::models::canvas::deck::{self, Slide};
 use crate::models::canvas::{CanvasFrame, FrameDrawing, FrameImage, FrameSize, frame_key};
 use crate::models::spaces::{FileKind, file_name};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{ICON_SM, RushTheme, TYPE_MICRO, growing_field};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::web_page::LookAt;
@@ -805,15 +805,10 @@ impl FilePage {
     }
 }
 
-fn slide_menu(
-    menu: PopupMenu,
-    page: &gpui::WeakEntity<FilePage>,
-    path: &str,
-    skipped: bool,
-) -> PopupMenu {
+fn slide_menu(menu: Menu, page: &gpui::WeakEntity<FilePage>, path: &str, skipped: bool) -> Menu {
     let item = |label: &'static str, act: fn(&mut FilePage, &str, &mut Context<FilePage>)| {
         let (page, path) = (page.clone(), path.to_owned());
-        PopupMenuItem::new(label).on_click(move |_, _, cx| {
+        MenuItem::new(label).on_click(move |_, _, cx| {
             let _ = page.update(cx, |this, cx| act(this, &path, cx));
         })
     };

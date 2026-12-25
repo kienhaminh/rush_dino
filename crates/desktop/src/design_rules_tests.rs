@@ -26,11 +26,14 @@ const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &[
 /// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
 const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
 
-/// Calls the theme wraps, with what to use instead: on their own they let a mouse press take
-/// focus, so the next key draws a focus outline nobody asked for.
+/// Calls the theme wraps, with what to use instead. The first two let a mouse press take focus on
+/// their own, so the next key draws a focus outline nobody asked for. A menu of the library's is
+/// never the system's.
 const THEME_ONLY_CALLS: &[(&str, &str)] = &[
     ("Switch::new(", "theme::toggle"),
     (".tab_index(", "theme::KeyboardStop"),
+    ("gpui_component::menu", "theme::menu"),
+    ("PopupMenu", "theme::menu::Menu"),
 ];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);

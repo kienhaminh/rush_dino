@@ -44,7 +44,6 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, h_flex,
     input::{InputEvent, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -58,6 +57,7 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
     detail_heading, field_area, secondary_button,
@@ -1059,7 +1059,7 @@ impl ChannelsView {
                             let entity = entity.clone();
                             let state = *state;
                             menu.item(
-                                PopupMenuItem::new(state.label())
+                                MenuItem::new(state.label())
                                     .checked(state == current)
                                     .on_click(move |_, window, cx| {
                                         entity.update(cx, |this, cx| {
