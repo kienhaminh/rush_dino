@@ -552,7 +552,7 @@ impl TelegramDialog {
                 rush,
             ))
             .child(field_invalid(
-                field_control(Input::new(&self.token_input))
+                field_control(Input::new(&self.token_input), rush)
                     .mask_toggle()
                     .disabled(self.busy.is_some()),
                 self.validation_error.is_some(),

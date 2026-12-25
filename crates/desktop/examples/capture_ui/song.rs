@@ -102,9 +102,9 @@ pub fn capture(
         // If the layout changes, the state assertions identify stale hit targets.
         // The middle of the editor's tabs, and the top of the editor under them.
         let (tabs, editor) = if suffix.is_empty() {
-            (304.0, 337.0)
+            (320.0, 346.0)
         } else {
-            (291.0, 324.0)
+            (307.0, 333.0)
         };
         let before_notes = state(cx).1.expect("song before composing").notes.len();
         click(cx, window, 700.0, editor + 100.0);
@@ -113,7 +113,7 @@ pub fn capture(
             before_notes + 1,
             "piano click inserts a note"
         );
-        click(cx, window, 108.0, tabs);
+        click(cx, window, 127.0, tabs);
         assert_eq!(state(cx).0, "Beats", "beats tab is reachable");
         let beats = format!("{SCENE}_beats_{mode}{suffix}.png");
         cx.capture_screenshot(window)
@@ -145,7 +145,7 @@ pub fn capture(
             before_beat, after_beat,
             "beat cell toggles the drum pattern"
         );
-        click(cx, window, 218.0, tabs);
+        click(cx, window, 247.0, tabs);
         assert_eq!(
             state(cx).0,
             "Mixer",

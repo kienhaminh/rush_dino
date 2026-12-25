@@ -49,8 +49,8 @@ use crate::models::canvas::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    DOCK_CLEARANCE, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, dock, dock_gap, dock_number, secondary_button,
+    DOCK_CLEARANCE, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, action_icon, dock, dock_gap, dock_number, secondary_button,
 };
 use editor::Snapshot;
 use gpui::Window;
@@ -1544,7 +1544,7 @@ fn selection(
                 div()
                     .h(px(18.0))
                     .px_1p5()
-                    .rounded(RADIUS_SM)
+                    .rounded(RADIUS_PILL)
                     .bg(rush.accent)
                     .type_size(TYPE_MICRO)
                     .font_weight(FontWeight::MEDIUM)

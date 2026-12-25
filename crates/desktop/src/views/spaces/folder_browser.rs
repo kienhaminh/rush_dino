@@ -308,7 +308,7 @@ impl SpacesView {
             .child(
                 div()
                     .w(px(280.0))
-                    .child(field_control(Input::new(&draft.input))),
+                    .child(field_control(Input::new(&draft.input), &rush)),
             )
             .child(div().flex_1())
             .child(

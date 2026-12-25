@@ -1024,27 +1024,7 @@ impl Render for UsagePanel {
             (Some(data), err) => v_flex()
                 .gap_4()
                 .when_some(err, |this, e| this.child(error_block(e, false, cx)))
-                .child({
-                    let entity = cx.entity();
-                    segmented(
-                        "usage-section",
-                        &[(false, "Overview"), (true, "Dreaming")],
-                        self.show_dream,
-                        &rush,
-                        move |next, _, cx| {
-                            entity.update(cx, |panel, cx| {
-                                panel.show_dream = next;
-                                if next {
-                                    panel.load_dream(false, cx);
-                                }
-                                cx.notify();
-                            })
-                        },
-                    )
-                })
-                .when(developer && !self.show_dream, |this| {
-                    this.child(self.tab_bar(tab, cx))
-                })
+                .child(self.view_control(tab, developer, &rush, cx))
                 .child(if self.show_dream {
                     self.dream_view(&rush, cx)
                 } else if tab == analysis::UsageTab::Overview && self.log.agent.is_some() {

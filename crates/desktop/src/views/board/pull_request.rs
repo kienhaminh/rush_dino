@@ -874,7 +874,7 @@ impl Review {
                     rush,
                 ))
             })
-            .child(theme::field_area(&self.reply))
+            .child(theme::field_area(&self.reply, rush))
             .child(actions)
     }
 

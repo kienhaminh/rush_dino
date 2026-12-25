@@ -11,9 +11,9 @@ use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_SM, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, ThemeButton, destructive_button, dialog_entrance, dialog_surface,
-    primary_button, secondary_button, toolbar_title,
+    ActiveRushTheme as _, FIELD_INSET, RADIUS_CAPSULE, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, destructive_button, dialog_entrance, dialog_surface, field_look, primary_button,
+    secondary_button, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -132,24 +132,20 @@ pub(crate) fn choice_grid_rows(count: usize, columns: usize) -> Vec<Vec<Option<u
         .collect()
 }
 
-/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text in a
-/// field's frame, wrapping when long, with `copy` (an `action_icon`) at its end.
+/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text on a
+/// field's face, wrapping when long, with `copy` (an `action_icon`) at its end.
 pub fn command_field(
     command: impl Into<SharedString>,
     copy: impl IntoElement,
     rush: &RushTheme,
 ) -> Div {
-    h_flex()
-        .w_full()
-        .min_h(CONTROL_HEIGHT)
-        .py_1()
+    // Round about the button at its end, and still so when the command takes several lines.
+    field_look(h_flex().w_full(), rush)
+        .p(px(3.0))
         .pl(FIELD_INSET)
-        .pr_1()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_SM)
-        .border_1()
-        .border_color(rush.border)
+        .rounded(RADIUS_CAPSULE)
         .child(
             div()
                 .flex_1()

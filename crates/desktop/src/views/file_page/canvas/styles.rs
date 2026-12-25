@@ -327,7 +327,7 @@ impl FilePage {
         let shown = color.unwrap_or_else(|| if is_color { "" } else { value }.to_owned());
         let control = self.filled_control(&place, &shown, is_color, window, cx);
         let element = match control {
-            Control::Line(state) => field_control(Input::new(&state))
+            Control::Line(state) => field_control(Input::new(&state), rush)
                 .aria_label(label.to_owned())
                 .into_any_element(),
             Control::Color(state) => {

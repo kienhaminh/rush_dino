@@ -535,7 +535,7 @@ fn render_device_row(
                 div()
                     .flex_1()
                     .mr_1()
-                    .child(field_control(Input::new(input))),
+                    .child(field_control(Input::new(input), rush)),
             )
             .child(
                 action_icon(("device-rename-cancel", idx), KitIcon::X, "Cancel").on_click(

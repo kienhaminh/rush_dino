@@ -895,17 +895,17 @@ fn render_form_panel(
         .gap_3()
         .child(form_field(
             "Connect code",
-            field_control(Input::new(&view.code_input)),
+            field_control(Input::new(&view.code_input), rush),
             rush,
         ))
         .child(form_field(
             "Server address",
-            field_control(Input::new(&view.url_input)),
+            field_control(Input::new(&view.url_input), rush),
             rush,
         ))
         .child(form_field(
             "Device name",
-            field_control(Input::new(&view.device_name_input)),
+            field_control(Input::new(&view.device_name_input), rush),
             rush,
         ))
         .when_some(error, |this, msg| {

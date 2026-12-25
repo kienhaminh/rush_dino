@@ -462,9 +462,9 @@ fn render_agenda(
             .w_full()
             .gap_2()
             .child(section_label("Queue a gap for offline web research", &rush))
-            .child(field_control(Input::new(&view.agenda_scope)))
-            .child(field_control(Input::new(&view.agenda_query)))
-            .child(field_control(Input::new(&view.agenda_summary)))
+            .child(field_control(Input::new(&view.agenda_scope), &rush))
+            .child(field_control(Input::new(&view.agenda_query), &rush))
+            .child(field_control(Input::new(&view.agenda_summary), &rush))
             .when_some(err, |this, msg| {
                 this.child(
                     div()

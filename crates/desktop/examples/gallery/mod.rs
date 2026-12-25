@@ -5,7 +5,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable,
-    checkbox::Checkbox,
     color_picker::ColorPickerState,
     h_flex,
     input::{Input, InputState, TextareaState},
@@ -159,14 +158,14 @@ impl Gallery {
                 row("Default", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control(Input::new(&self.fields[0]))),
+                        .child(t::field_control(Input::new(&self.fields[0]), r)),
                 ),
             )
             .child(
                 row("Compact", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control(Input::new(&self.fields[1]))),
+                        .child(t::field_control(Input::new(&self.fields[1]), r)),
                 ),
             )
             .child(
@@ -175,7 +174,7 @@ impl Gallery {
                         .flex_1()
                         .gap_1p5()
                         .child(t::field_invalid(
-                            t::field_control(Input::new(&self.fields[2])),
+                            t::field_control(Input::new(&self.fields[2]), r),
                             true,
                             r,
                         ))
@@ -184,12 +183,12 @@ impl Gallery {
             )
             .child(
                 row("Disabled", r).child(div().flex_1().child(t::field_disabled(
-                    t::field_control(Input::new(&self.fields[3])),
+                    t::field_control(Input::new(&self.fields[3]), r),
                     true,
                     r,
                 ))),
             )
-            .child(row("Multiline", r).child(div().flex_1().child(t::field_area(&self.notes))))
+            .child(row("Multiline", r).child(div().flex_1().child(t::field_area(&self.notes, r))))
             .child(
                 row("Command", r).child(div().flex_1().child(t::command_field(
                     "rushdino start",
@@ -265,7 +264,7 @@ impl Gallery {
             .child(
                 row("Checkbox", r)
                     .child(
-                        Checkbox::new("checkbox")
+                        t::checkbox("checkbox")
                             .label("Include files")
                             .checked(self.checked)
                             .on_click(cx.listener(|this, v: &bool, _, cx| {
@@ -273,8 +272,8 @@ impl Gallery {
                                 cx.notify();
                             })),
                     )
-                    .child(Checkbox::new("partial").label("Mixed").indeterminate(true))
-                    .child(Checkbox::new("inactive").label("Disabled").disabled(true)),
+                    .child(t::checkbox("partial").label("Mixed").indeterminate(true))
+                    .child(t::checkbox("inactive").label("Disabled").disabled(true)),
             )
             .child(
                 row("Switch", r)
@@ -535,7 +534,7 @@ impl Gallery {
                 .child(
                     div()
                         .w(px(180.))
-                        .child(t::field_control(Input::new(&self.fields[0]))),
+                        .child(t::field_control(Input::new(&self.fields[0]), r)),
                 )
                 .child(t::ghost_button("done").label("Done").on_click(cx.listener(
                     |this, _, _, cx| {
@@ -658,7 +657,7 @@ impl Gallery {
             .child(
                 div()
                     .w(px(200.))
-                    .child(t::field_control(Input::new(&self.fields[0]))),
+                    .child(t::field_control(Input::new(&self.fields[0]), r)),
             )
             .child(
                 div()
@@ -670,7 +669,7 @@ impl Gallery {
             .child(t::toolbar_title(div()).child("Rename workspace"))
             .child(t::form_field(
                 "Name",
-                t::field_control(Input::new(&self.fields[0])),
+                t::field_control(Input::new(&self.fields[0]), r),
                 r,
             ))
             .child(

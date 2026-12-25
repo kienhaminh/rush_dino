@@ -653,7 +653,7 @@ fn render_control(
 ) -> AnyElement {
     match control {
         Control::Line(state) => {
-            let input = field_control(Input::new(state)).aria_label(field.label());
+            let input = field_control(Input::new(state), rush).aria_label(field.label());
             let pair = matches!(field, Field::X | Field::Y | Field::Width | Field::Height);
             if pair {
                 let short = match field {
@@ -673,7 +673,7 @@ fn render_control(
                 input.into_any_element()
             }
         }
-        Control::Lines(state) => growing_field(Textarea::new(state))
+        Control::Lines(state) => growing_field(Textarea::new(state), rush)
             .aria_label(field.label())
             .into_any_element(),
         Control::Color(state) => {

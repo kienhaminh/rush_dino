@@ -7,8 +7,8 @@ use super::{
     RADIUS_SM, ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW,
     TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _,
     capsule_surface, dialog_entrance, dialog_surface, field_control, field_disabled, field_invalid,
-    floating_surface, ghost_button, line_height, motion_tokens, primary_button, prose_line_height,
-    secondary_button, select_button, sheet_surface, style_field_area,
+    field_look, floating_surface, ghost_button, line_height, motion_tokens, primary_button,
+    prose_line_height, secondary_button, select_button, sheet_surface, style_field_area,
 };
 use super::{CONTROL_HEIGHT, accent, icon_button};
 use super::{
@@ -287,21 +287,46 @@ fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
 }
 
 #[test]
-fn a_field_is_as_tall_as_the_buttons_beside_it() {
-    let mut field = field_control(ProbeField::default());
+fn a_field_is_as_tall_and_as_round_as_the_buttons_beside_it() {
+    let mut field = field_control(ProbeField::default(), &RushTheme::light());
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
     assert_eq!(height_of(style), Some(px(28.0)));
-    assert_eq!(style.padding.left, Some(px(8.0).into()));
+    assert_eq!(style.padding.left, Some(px(10.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_SM));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_PILL));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_PILL));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 
     // The button beside it, in a dialog footer or a toolbar alike, is as tall.
     let mut action = primary_button("probe-save");
     assert_eq!(height_of(action.style()), height_of(field.style()));
+}
+
+// Failure cases: a field at rest wears an edge or a face of its own beside the buttons and choices
+// of its form, a box of several lines looks unlike one of a single line, or a placeholder sinks
+// into the face.
+#[test]
+fn every_field_wears_the_one_face_and_its_placeholder_reads_on_it() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut one = field_control(ProbeField::default(), &rush);
+        let mut lines = field_look(ProbeField::default(), &rush);
+        for style in [one.style(), lines.style()] {
+            assert_eq!(
+                style.background.as_ref().and_then(|fill| fill.color()),
+                Some(rush.tonal.into())
+            );
+            assert_eq!(style.border_color, Some(gpui::transparent_black()));
+        }
+        let mut colors = gpui_component::ThemeColor::default();
+        rush.apply_to_component_colors(&mut colors);
+        for ground in [rush.canvas, rush.raised, rush.item] {
+            let face = over(rush.field_face(), ground);
+            let ratio = contrast_ratio(over(colors.muted_foreground, face), face);
+            assert!(ratio >= 4.5, "dark={} {ratio:.2}", rush.is_dark);
+        }
+    }
 }
 
 #[test]
@@ -316,7 +341,7 @@ fn disabled_field_keeps_its_resting_face_and_fades_whole() {
             Some(rush.field_face().into())
         );
         assert_eq!(style.text.color, Some(rush.text));
-        assert_eq!(style.border_color, Some(rush.hair2));
+        assert_eq!(style.border_color, Some(gpui::transparent_black()));
 
         let mut field = field_disabled(ProbeField::default(), false, &rush);
         assert!(!field.disabled);
@@ -343,16 +368,21 @@ fn dialog_surface_is_raised() {
 
 #[test]
 fn multiline_field_aligns_with_single_line_text_and_keeps_its_height() {
-    let mut area = style_field_area(ProbeField::default());
+    let mut area = style_field_area(ProbeField::default(), &RushTheme::light());
     let size = area.size.expect("textarea size");
-    assert_eq!(size.input_px(), px(8.0));
+    let mut line = field_control(ProbeField::default(), &RushTheme::light());
     let style = area.style();
-    assert_eq!(style.padding.left, None);
-    assert_eq!(style.padding.right, None);
+    assert_eq!(
+        Some((size.input_px() + super::AREA_INSET).into()),
+        line.style().padding.left
+    );
+    assert_eq!(style.padding.left, Some(super::AREA_INSET.into()));
+    assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.padding.top, Some((px(8.0) - size.input_py()).into()));
     assert_eq!(style.padding.bottom, style.padding.top);
     assert_eq!(height_of(style), None);
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
+    assert_eq!(RADIUS_LG * 2.0, CONTROL_HEIGHT);
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
@@ -693,7 +723,7 @@ fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::
         ) -> impl gpui::IntoElement {
             let rush = RushTheme::light();
             let select = super::color_select(&self.0, Vec::new(), "Fill", &rush, window, cx);
-            let text = super::growing_field(Textarea::new(&self.1));
+            let text = super::growing_field(Textarea::new(&self.1), &rush);
             gpui::div()
                 .child(select.debug_selector(|| "color".to_owned()))
                 .child(gpui::div().child(text).debug_selector(|| "text".to_owned()))

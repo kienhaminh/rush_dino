@@ -43,7 +43,7 @@ use crate::models::markdown;
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _,
+    EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
     TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, capsule_surface, field_control,
     floating_surface, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
@@ -1527,7 +1527,7 @@ impl FilePage {
                                     }))
                                     .child(
                                         div().flex_1().child(
-                                            field_control(Input::new(&link_input))
+                                            field_control(Input::new(&link_input), &rush)
                                                 .aria_label("Link URL"),
                                         ),
                                     )
@@ -1707,7 +1707,7 @@ impl FilePage {
                                                                 "block-add-{id}"
                                                             )))
                                                             .p(px(3.0))
-                                                            .rounded(RADIUS_SM)
+                                                            .rounded(RADIUS_PILL)
                                                             .cursor_pointer()
                                                             .smooth()
                                                             .hover_bg(rush.fill)
@@ -1731,7 +1731,7 @@ impl FilePage {
                                                             )))
                                                             .px(px(3.0))
                                                             .py(px(1.0))
-                                                            .rounded(RADIUS_SM)
+                                                            .rounded(RADIUS_PILL)
                                                             .cursor_grab()
                                                             .bg(if menu_open {
                                                                 rush.fill
@@ -2086,7 +2086,7 @@ impl FilePage {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .rounded(RADIUS_SM)
+                                                .rounded(RADIUS_PILL)
                                                 .cursor_pointer()
                                                 .bg(if active {
                                                     rush.fill
@@ -2202,7 +2202,7 @@ impl FilePage {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .rounded(RADIUS_SM)
+                                                    .rounded(RADIUS_PILL)
                                                     .cursor_pointer()
                                                     .bg(if link_on {
                                                         rush.fill
@@ -2290,7 +2290,7 @@ impl FilePage {
                                     div()
                                         .id("doc-shortcuts-close")
                                         .p_1()
-                                        .rounded(RADIUS_SM)
+                                        .rounded(RADIUS_PILL)
                                         .cursor_pointer()
                                         .smooth()
                                         .hover_bg(rush.fill)

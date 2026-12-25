@@ -10,8 +10,8 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
 use super::{
-    RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    TypeScale as _, line_height, motion_allowed, secondary_button, skeleton_pulse,
+    RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, TypeScale as _,
+    line_height, motion_allowed, secondary_button, skeleton_pulse,
 };
 
 /// The label of every control that asks again after a failure.
@@ -77,16 +77,16 @@ impl TagTone {
     }
 }
 
-/// A short label beside a name: 18px tall, `RADIUS_SM` corners, 12px text on a tinted face.
+/// A short label beside a name: 18px tall, round at both ends, 12px text on a tinted face.
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
     let (face, ink) = tone.colors(rush);
     div()
         .flex_shrink_0()
         .h(TAG_HEIGHT)
-        .px(px(6.0))
+        .px(px(7.0))
         .flex()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .bg(face)
         .text_color(ink)
         .type_size(TYPE_MICRO)
@@ -101,10 +101,10 @@ pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &Rush
         .min_w_0()
         .overflow_hidden()
         .h(TAG_HEIGHT)
-        .px(px(6.0))
+        .px(px(7.0))
         .flex()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .bg(face)
         .text_color(ink)
         .type_size(TYPE_MICRO)

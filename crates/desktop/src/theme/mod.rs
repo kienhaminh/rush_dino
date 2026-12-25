@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_base::motion::Interpolate as _;
 use gpui_component::{
-    Colorize as _, Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
+    Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     ThemeStyled as _,
     color_picker::{ColorPickerState, ColorSelect},
     h_flex,
@@ -73,19 +73,20 @@ impl AppearancePreference {
 /// Corner radii: five for components, then one that is not a component's
 /// corner. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
-/// Fields and selects in a form, tags, chips, swatches, check marks.
+/// Chips, swatches, check marks.
 pub const RADIUS_SM: Pixels = px(6.0);
-/// Fields, rows, menus items and small cards.
+/// Rows, menu items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
 /// Half of a one-row box to write in ([`capsule_field`]), which keeps it as the text grows.
 pub const RADIUS_CAPSULE: Pixels = px(18.0);
-/// Lists, panels, menus, hover cards and notes that pass.
+/// Lists, panels, menus, hover cards and notes that pass; half of [`CONTROL_HEIGHT`], so a field
+/// of several lines turns its corners like a control of one.
 pub const RADIUS_LG: Pixels = px(14.0);
 /// A sheet of its own over the page: a popover, a dialog, the "Needs you" list. Its corner turns
 /// in step with the rows, fields and round buttons set into it.
 pub const RADIUS_SHEET: Pixels = px(20.0);
-/// What is round from end to end: buttons, segmented controls, search fields and the capsules of
-/// a header row, as macOS draws its controls of [`CONTROL_HEIGHT`]; dots and portraits.
+/// What is round from end to end: buttons, fields, segmented controls and the capsules of a header
+/// row, as macOS draws its controls of [`CONTROL_HEIGHT`]; tags, dots and portraits.
 pub const RADIUS_PILL: Pixels = px(999.0);
 /// The ends of thin data marks (chart bars, legend keys, meter fills, playheads), never a
 /// component.
@@ -113,7 +114,9 @@ const FIELD_TEXT: Pixels = TYPE_SECONDARY;
 
 /// The gap between a segmented track and the chips inside it.
 const SEGMENT_INSET: Pixels = px(2.0);
-const FIELD_INSET: Pixels = px(8.0);
+const FIELD_INSET: Pixels = px(10.0);
+/// What a small editor of several lines leaves of [`FIELD_INSET`].
+const AREA_INSET: Pixels = px(2.0);
 
 /// The window's rem: `gpui_component::Root` sets it from `theme.font_size`.
 const ROOT_REM: Pixels = px(16.0);
@@ -680,14 +683,10 @@ impl RushTheme {
         }
     }
 
-    /// Resting face of a field or select: `gpui_component`'s input background for this palette
-    /// (`canvas` in light, a `hairStrong` tint in dark).
+    /// The face of everything a form fills in: the tint of a button at rest, so a field, a choice
+    /// and a segmented control in one form are one family on any surface.
     pub fn field_face(&self) -> Hsla {
-        if self.is_dark {
-            self.hair2.mix_oklab(gpui::transparent_black(), 0.3)
-        } else {
-            self.canvas
-        }
+        self.tonal
     }
 
     /// The tint over the page behind the message under the pointer.
@@ -696,14 +695,10 @@ impl RushTheme {
     }
 
     /// Edge of whatever holds focus: a text field being typed in, or a control the keyboard is on.
-    /// A neutral just strong enough to read (3:1 on every surface), so typing in a field never
+    /// A neutral just strong enough to read (3:1 on every surface, light or dark), so typing in a field never
     /// looks like a selection or an alert.
     pub fn focus_edge(&self) -> Hsla {
-        if self.is_dark {
-            hex(0x787883)
-        } else {
-            hex(0x8B8B96)
-        }
+        hex(0x84848F)
     }
 
     /// Fill of the window frame (header row, app sidebar): `chrome`, its tint over the blurred
@@ -742,12 +737,12 @@ impl RushTheme {
         c.background = self.canvas;
         c.foreground = self.text;
         c.muted = self.fill;
-        // Soften light-mode input placeholders and muted component chrome while keeping >= 4.5:1
-        // contrast on both `canvas` and `item`.
+        // Placeholders and muted component chrome: softer than muted text, and still 4.5:1 on a
+        // field's face wherever the field stands.
         c.muted_foreground = if self.is_dark {
             self.text_muted
         } else {
-            hex(0x6C6C77)
+            self.text_subtle
         };
         c.border = self.border;
         // Field ring is `hairStrong` (web `border-hair-strong`).
@@ -1186,31 +1181,42 @@ pub fn capsule_field<T: Styled>(frame: T, rush: &RushTheme) -> T {
     frame.rounded(RADIUS_CAPSULE).bg(rush.fill)
 }
 
-/// Standard single-line field, the one control size: forms, dialogs and toolbars alike.
-pub fn field_control<T: Styled + Sizable>(control: T) -> T {
+/// Standard single-line field, the one control size: forms, dialogs and inspectors alike. A
+/// capsule like the controls beside it; an edge comes with focus only.
+pub fn field_control<T: Styled + Sizable>(control: T, rush: &RushTheme) -> T {
+    field_look(field_size(control), rush).rounded(RADIUS_PILL)
+}
+
+fn field_size<T: Styled + Sizable>(control: T) -> T {
     control
         .with_size(Size::Small)
         .h(CONTROL_HEIGHT)
         .px(FIELD_INSET)
         .gap_1p5()
-        .rounded(RADIUS_SM)
         .text_size(FIELD_TEXT)
 }
 
-/// A field for text of any length that sits among [`field_control`]s: it grows with its lines,
-/// and is as tall as they are while it holds one.
-pub fn growing_field(control: Textarea) -> Textarea {
+/// The face without a corner. The edge is there all the time, so the text stays in place when
+/// focus or an error colors it.
+fn field_look<T: Styled>(control: T, rush: &RushTheme) -> T {
     control
-        .small()
-        .py(px(1.0))
-        .rounded(RADIUS_SM)
+        .bg(rush.field_face())
+        .border_1()
+        .border_color(gpui::transparent_black())
+}
+
+/// A field for text of any length that sits among [`field_control`]s: it grows with its lines,
+/// and looks like them while it holds one.
+pub fn growing_field(control: Textarea, rush: &RushTheme) -> Textarea {
+    field_look(control.small().py(px(1.0)).px(AREA_INSET), rush)
+        .rounded(RADIUS_LG)
         .text_size(FIELD_TEXT)
 }
 
 /// The input owns the spacing on both sides of its search icon and clear button: a search that
 /// heads a list or popover.
 pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
-    field_control(Input::new(editor))
+    field_size(Input::new(editor))
         .appearance(false)
         .cleanable(true)
         .prefix(
@@ -1411,7 +1417,7 @@ pub fn field_disabled<T: FieldControl>(control: T, disabled: bool, rush: &RushTh
         control
             .bg(rush.field_face())
             .text_color(rush.text)
-            .border_color(rush.hair2)
+            .border_color(gpui::transparent_black())
             .opacity(DISABLED_OPACITY)
     } else {
         control
@@ -1427,15 +1433,15 @@ pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
 }
 
 /// A form textarea shares the single-line text inset and grows to fit its rows.
-pub fn field_area(editor: &Entity<TextareaState>) -> Div {
-    area_frame(editor, style_field_area(Textarea::new(editor)))
+pub fn field_area(editor: &Entity<TextareaState>, rush: &RushTheme) -> Div {
+    area_frame(editor, style_field_area(Textarea::new(editor), rush))
 }
 
 /// [`field_area`] whose edge turns `danger` while `invalid` (see [`field_invalid`]).
 pub fn field_area_invalid(editor: &Entity<TextareaState>, invalid: bool, rush: &RushTheme) -> Div {
     area_frame(
         editor,
-        field_invalid(style_field_area(Textarea::new(editor)), invalid, rush),
+        field_invalid(style_field_area(Textarea::new(editor), rush), invalid, rush),
     )
 }
 
@@ -1453,12 +1459,14 @@ fn area_frame(editor: &Entity<TextareaState>, field: Textarea) -> Div {
         })
 }
 
-fn style_field_area<T: Styled + Sizable>(control: T) -> T {
-    // The small editor already insets its text horizontally and adds part of the vertical padding.
-    control
+fn style_field_area<T: Styled + Sizable>(control: T, rush: &RushTheme) -> T {
+    // The small editor already adds part of the padding.
+    let frame = control
         .small()
-        .py(FIELD_INSET - Size::Small.input_py())
-        .rounded(RADIUS_MD)
+        .py(px(8.0) - Size::Small.input_py())
+        .px(AREA_INSET);
+    field_look(frame, rush)
+        .rounded(RADIUS_LG)
         .text_size(TYPE_SECONDARY)
 }
 

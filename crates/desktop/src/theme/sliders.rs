@@ -9,7 +9,9 @@ use gpui_component::{ThemeStyled as _, h_flex, slider::SliderState, v_flex};
 
 use super::{RADIUS_PILL, RushTheme, TYPE_MICRO, TypeScale as _};
 
-const THUMB: Pixels = px(14.0);
+/// The thumb is a capsule lying along its track, as macOS draws it.
+const THUMB: Pixels = px(22.0);
+const THUMB_HEIGHT: Pixels = px(14.0);
 const TRACK: Pixels = px(4.0);
 /// How tall the part that takes the pointer is.
 const REACH: Pixels = px(20.0);
@@ -55,33 +57,9 @@ pub struct SliderRow {
 }
 
 impl RenderOnce for SliderRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
-        let focus: FocusHandle = window
-            .use_keyed_state(("slider-row", self.state.entity_id()), cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
-        let marked = window.last_input_was_keyboard() && focus.is_focused(window);
-        let state = self.state.read(cx);
-        let value = state.value().end();
-        let (start, end) = filled(state.min_value(), state.max_value(), value);
-        let at = state.percentage().end;
-        let thumb = SliderThumb::new(&self.state)
-            .absolute()
-            .top((TRACK - THUMB) / 2.0)
-            .left(relative(at))
-            .ml(-THUMB / 2.0)
-            .size(THUMB)
-            .rounded(RADIUS_PILL)
-            .border_1()
-            .border_color(rush.border_strong)
-            .bg(rush.on_accent)
-            .shadow(rush.shadow_control())
-            .cursor_pointer()
-            .when(marked, |thumb| thumb.focus_ring_style(window, cx));
-        let line = || div().absolute().top_0().h_full().rounded(RADIUS_PILL);
+        let value = self.state.read(cx).value().end();
         v_flex()
             .w_full()
             .type_size(TYPE_MICRO)
@@ -103,46 +81,96 @@ impl RenderOnce for SliderRow {
                             .child(slider_amount(f64::from(value))),
                     ),
             )
+            .child(slider(self.name, &self.state, &rush))
+    }
+}
+
+/// The track alone, for a slider whose name and amount are shown beside it some other way. `name`
+/// is what assistive technology reads.
+pub fn slider(
+    name: impl Into<SharedString>,
+    state: &Entity<SliderState>,
+    rush: &RushTheme,
+) -> SliderLine {
+    SliderLine {
+        name: name.into(),
+        state: state.clone(),
+        rush: *rush,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct SliderLine {
+    name: SharedString,
+    state: Entity<SliderState>,
+    rush: RushTheme,
+}
+
+impl RenderOnce for SliderLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rush = self.rush;
+        let focus: FocusHandle = window
+            .use_keyed_state(("slider-row", self.state.entity_id()), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let marked = window.last_input_was_keyboard() && focus.is_focused(window);
+        let state = self.state.read(cx);
+        let value = state.value().end();
+        let (start, end) = filled(state.min_value(), state.max_value(), value);
+        let at = state.percentage().end;
+        let thumb = SliderThumb::new(&self.state)
+            .absolute()
+            .top((TRACK - THUMB_HEIGHT) / 2.0)
+            .left(relative(at))
+            .ml(-THUMB / 2.0)
+            .w(THUMB)
+            .h(THUMB_HEIGHT)
+            .rounded(RADIUS_PILL)
+            .border_1()
+            .border_color(rush.hair2)
+            .bg(gpui::white())
+            .shadow(rush.shadow_control())
+            .cursor_pointer()
+            .when(marked, |thumb| thumb.focus_ring_style(window, cx));
+        let line = || div().absolute().top_0().h_full().rounded(RADIUS_PILL);
+        BaseSlider::new(&self.state)
+            .accessibility_label(self.name)
+            .track_focus(&focus.tab_index(0).tab_stop(true))
+            .w_full()
+            // The thumb stays inside the row at both ends.
+            .px(THUMB / 2.0)
             .child(
-                BaseSlider::new(&self.state)
-                    .accessibility_label(self.name)
-                    .track_focus(&focus.tab_index(0).tab_stop(true))
+                SliderTrack::new(&self.state)
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .h(REACH)
                     .w_full()
-                    // The thumb stays inside the row at both ends.
-                    .px(THUMB / 2.0)
+                    .cursor_pointer()
                     .child(
-                        SliderTrack::new(&self.state)
-                            .on_any_mouse_down(|_, window, _| window.prevent_default())
+                        SliderIndicator::new(&self.state)
                             .relative()
-                            .flex()
-                            .items_center()
-                            .h(REACH)
                             .w_full()
-                            .cursor_pointer()
+                            .h(TRACK)
+                            // The line runs on under the thumb at both ends, so it is
+                            // as wide as the name and amount above it.
                             .child(
-                                SliderIndicator::new(&self.state)
-                                    .relative()
-                                    .w_full()
-                                    .h(TRACK)
-                                    // The line runs on under the thumb at both ends, so it is
-                                    // as wide as the name and amount above it.
-                                    .child(
-                                        line()
-                                            .left(-THUMB / 2.0)
-                                            .right(-THUMB / 2.0)
-                                            .bg(rush.border),
-                                    )
-                                    .child(
-                                        line()
-                                            .left(relative(start))
-                                            .right(relative(1.0 - end))
-                                            .when(start == 0.0 && end > 0.0, |fill| {
-                                                fill.ml(-THUMB / 2.0)
-                                            })
-                                            .bg(rush.accent),
-                                    )
-                                    .child(thumb),
-                            ),
+                                line()
+                                    .left(-THUMB / 2.0)
+                                    .right(-THUMB / 2.0)
+                                    .bg(rush.border),
+                            )
+                            .child(
+                                line()
+                                    .left(relative(start))
+                                    .right(relative(1.0 - end))
+                                    .when(start == 0.0 && end > 0.0, |fill| fill.ml(-THUMB / 2.0))
+                                    .bg(rush.accent),
+                            )
+                            .child(thumb),
                     ),
             )
     }
@@ -183,7 +211,7 @@ mod interaction_tests {
     impl Render for Panel {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
-                .w(px(114.0))
+                .w(px(100.0) + THUMB)
                 .child(slider_row("Smooth", &self.0, &RushTheme::light()))
         }
     }
@@ -201,7 +229,7 @@ mod interaction_tests {
     fn a_press_sets_the_amount_and_leaves_the_focus(cx: &mut TestAppContext) {
         let (cx, state) = panel(cx);
         let y = cx.update(|_, cx| state.read(cx).bounds().center().y);
-        cx.simulate_click(point(px(82.0), y), Modifiers::default());
+        cx.simulate_click(point(px(75.0) + THUMB / 2.0, y), Modifiers::default());
         cx.update(|window, cx| {
             assert_eq!(state.read(cx).value(), SliderValue::Single(25.0));
             assert!(window.focused(cx).is_none());

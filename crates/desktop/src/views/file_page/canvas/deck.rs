@@ -524,7 +524,7 @@ impl FilePage {
                 .border_color(rush.hair)
                 .bg(rush.surface)
                 .child(
-                    growing_field(Textarea::new(&field))
+                    growing_field(Textarea::new(&field), &rush)
                         .appearance(false)
                         .aria_label("Speaker notes"),
                 )

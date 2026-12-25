@@ -591,7 +591,7 @@ impl BoardView {
                             .px_1p5()
                             .gap_1()
                             .items_center()
-                            .rounded(RADIUS_SM)
+                            .rounded(RADIUS_PILL)
                             .bg(bg)
                             .type_size(TYPE_MICRO)
                             .font_weight(FontWeight::MEDIUM)
@@ -1191,7 +1191,12 @@ impl BoardView {
                     .gap_2()
                     .items_start()
                     .child(div().mt_1().child(operator_avatar_sized(24.0, rush, cx)))
-                    .child(div().flex_1().min_w_0().child(field_area(&self.note_input))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(field_area(&self.note_input, &rush)),
+                    ),
             )
             .child(
                 h_flex()
@@ -1282,7 +1287,7 @@ impl BoardView {
             .compact()
             .h(theme::CONTROL_HEIGHT)
             .px_2p5()
-            .rounded(RADIUS_SM)
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .min_w_0()
@@ -1371,7 +1376,7 @@ impl BoardView {
             .w_full()
             .h(px(32.0))
             .px_2()
-            .rounded(RADIUS_SM)
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .w_full()
@@ -1485,7 +1490,7 @@ impl BoardView {
             .w_full()
             .h(px(32.0))
             .px_2()
-            .rounded(RADIUS_SM)
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .w_full()

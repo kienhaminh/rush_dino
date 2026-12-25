@@ -186,7 +186,7 @@ impl BoardView {
                         .px_1p5()
                         .gap_1p5()
                         .items_center()
-                        .rounded(RADIUS_SM)
+                        .rounded(RADIUS_PILL)
                         .bg(rush.fill)
                         .cursor_pointer()
                         .hover(|s| s.bg(rush.tonal_hover))
@@ -258,7 +258,7 @@ impl BoardView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(field_control(Input::new(&self.evidence_input))),
+                                .child(field_control(Input::new(&self.evidence_input), &rush)),
                         )
                         .child(
                             theme::secondary_button("save-evidence")

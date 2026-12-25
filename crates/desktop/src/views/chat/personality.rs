@@ -48,7 +48,7 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         .child(
             v_flex()
                 .gap_2()
-                .child(field_area(&form.input))
+                .child(field_area(&form.input, &rush))
                 .when_some(form.error.clone(), |el, err| {
                     el.child(error_line(&err, &rush))
                 }),

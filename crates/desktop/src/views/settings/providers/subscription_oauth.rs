@@ -634,7 +634,7 @@ pub(super) fn render_sign_in_row(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(field_control(Input::new(input))),
+                                .child(field_control(Input::new(input), rush)),
                         )
                         .child(
                             secondary_button("subscription-complete")

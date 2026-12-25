@@ -23,7 +23,7 @@ use crate::models::song::changes::{changes, place};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, action_icon, ghost_button,
-    secondary_button, toolbar_button,
+    secondary_button, segmented_control, toolbar_button,
 };
 use transport::Transport;
 

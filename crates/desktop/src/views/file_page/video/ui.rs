@@ -11,11 +11,7 @@ use gpui::{
     relative,
 };
 use gpui_component::{
-    Disableable as _, Selectable as _, h_flex,
-    input::Input,
-    scroll::ScrollableElement as _,
-    tab::{Tab, TabBar},
-    v_flex,
+    Disableable as _, Selectable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 use rushdino_video::{Aspect, Edge, Edit, Project};
@@ -34,7 +30,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
-    secondary_button, section_heading, toolbar_button, toolbar_primary,
+    secondary_button, section_heading, segmented, toolbar_button, toolbar_primary,
 };
 use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
 use gpui_component::Icon;

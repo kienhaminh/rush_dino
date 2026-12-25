@@ -15,8 +15,8 @@ use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, Menu};
 use crate::theme::{
-    ICON_LG, ICON_MD, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO,
-    TYPE_SECONDARY, icon_button_xs, transition_f32,
+    ICON_LG, ICON_MD, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothColor, TYPE_MICRO, TYPE_SECONDARY,
+    icon_button_xs, transition_f32,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -332,16 +332,11 @@ impl RenderOnce for SlackMessageRow {
                                 .child(author.name),
                         )
                         .when_some(author.badge, |hdr, badge| {
-                            hdr.child(
-                                div()
-                                    .px_1p5()
-                                    .py(px(1.0))
-                                    .rounded(RADIUS_SM)
-                                    .bg(rush.fill)
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .child(badge),
-                            )
+                            hdr.child(crate::theme::tag(
+                                badge,
+                                crate::theme::TagTone::Neutral,
+                                &rush,
+                            ))
                         })
                         .when_some(timestamp, |hdr, ts| {
                             hdr.child(

@@ -48,7 +48,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                     .child(form_field(
                         "Name",
                         field_invalid(
-                            field_control(Input::new(&editor.name_input)).disabled(saving),
+                            field_control(Input::new(&editor.name_input), &rush).disabled(saving),
                             editor.name_invalid,
                             &rush,
                         ),

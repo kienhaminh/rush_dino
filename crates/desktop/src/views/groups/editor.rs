@@ -13,9 +13,7 @@ use gpui::{
     Render, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, WindowExt as _,
-    checkbox::Checkbox,
-    h_flex,
+    Disableable as _, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -284,9 +282,10 @@ impl Render for Editor {
                 .items_center()
                 .gap_2()
                 .child(
-                    Checkbox::new(format!("member-{id}"))
+                    theme::checkbox(format!("member-{id}"))
                         .flex_1()
                         .min_w_0()
+                        .items_center()
                         .accessibility_label(agent.name.clone())
                         .checked(selected)
                         .disabled(self.saving)
@@ -341,7 +340,7 @@ impl Render for Editor {
             .child(theme::form_field(
                 "Name",
                 theme::field_invalid(
-                    theme::field_control(Input::new(&self.title).disabled(self.saving)),
+                    theme::field_control(Input::new(&self.title).disabled(self.saving), &rush),
                     name_error,
                     &rush,
                 ),

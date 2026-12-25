@@ -1442,7 +1442,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(field_area(&self.notes_input))
+            .child(field_area(&self.notes_input, rush))
             .when(show_count || notes_changed, |this| {
                 this.child(
                     h_flex()

@@ -1693,12 +1693,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (446.0 + shift(w) / 2.0, 122.0)),
+            Some(|w, _| (755.0 + shift(w) / 2.0, 126.0)),
             &[],
             Some("left"),
         ),
         Scene {
-            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 203.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1708,7 +1708,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |w, _| (951.0 + shift(w) / 2.0, 251.0),
+            |w, _| (951.0 + shift(w) / 2.0, 203.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -5649,7 +5649,7 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 
 // Gmail's overflow button sits at the right edge of the full-width content row.
 const CONNECTORS_GMAIL_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 191.0);
 
 // 30d segment: 57 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_30D: ClickAt = |w, _| {

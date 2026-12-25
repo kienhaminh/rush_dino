@@ -1,7 +1,6 @@
 //! The arrangement of a song, and the editor of the part picked in it.
 use super::*;
 use crate::theme::{SmoothHoverExt as _, TYPE_HEADLINE, TypeScale as _};
-use gpui_component::tab::{Tab, TabBar};
 
 /// A line of verse stays readable however wide the page is.
 const LYRICS_WIDTH: f32 = 640.0;
@@ -15,25 +14,19 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tab = self.song.tab;
-        let tabs = TabBar::new("song-tabs")
-            .underline()
-            .children(SongTab::ALL.map(|item| {
-                Tab::new()
-                    .label(item.label())
-                    .debug_selector(move || format!("song-tab-{}", item.label()))
-            }))
-            .selected_index(
-                SongTab::ALL
-                    .iter()
-                    .position(|item| *item == tab)
-                    .unwrap_or_default(),
-            )
-            .on_click(cx.listener(|this, &index, _, cx| {
-                if let Some(tab) = SongTab::ALL.get(index) {
-                    this.song.tab = *tab;
+        let page = cx.entity();
+        let tabs = segmented_control(
+            "song-tab",
+            &SongTab::ALL.map(|item| (item, item.label())),
+            tab,
+            &rush,
+            move |tab, _, cx| {
+                page.update(cx, |this, cx| {
+                    this.song.tab = tab;
                     cx.notify();
-                }
-            }));
+                });
+            },
+        );
         let body = match tab {
             SongTab::Beats => self.render_beats(song, rush, editor_width, cx),
             SongTab::Lyrics => self.workbench_lyrics(song, rush, cx),
@@ -44,14 +37,7 @@ impl FilePage {
             .flex_1()
             .min_h_0()
             .child(self.render_arrangement(song, rush, editor_width, cx))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rush.hair)
-                    .child(tabs),
-            )
+            .child(div().flex().flex_shrink_0().px_3().pt_3().child(tabs))
             .child(div().flex_1().min_h_0().p_3().child(body))
             .into_any_element()
     }

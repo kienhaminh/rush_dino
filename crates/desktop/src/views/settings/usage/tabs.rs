@@ -10,12 +10,7 @@ use gpui::{
     PathBuilder, SharedString, StatefulInteractiveElement as _, Styled, canvas, div, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
-use gpui_component::{
-    Disableable, h_flex,
-    tab::{Tab, TabBar},
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_component::{Disableable, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::analysis::{
@@ -42,8 +37,8 @@ use crate::client::ApiClient;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, action_icon, menu_button, secondary_button, section_heading,
-    segmented,
+    RADIUS_SM, RushTheme, SegmentedControl, TYPE_MICRO, action_icon, menu_button, secondary_button,
+    section_heading, segmented,
 };
 
 const BAR_HEIGHT: f32 = 180.0;
@@ -306,17 +301,38 @@ impl UsagePanel {
         cx.notify();
     }
 
-    pub(super) fn tab_bar(&self, tab: UsageTab, cx: &mut Context<Self>) -> TabBar {
-        let tabs = UsageTab::ALL;
-        TabBar::new("metrics-tabs")
-            .underline()
-            .children(tabs.map(|item| Tab::new().label(item.label())))
-            .selected_index(
-                tabs.iter()
-                    .position(|item| *item == tab)
-                    .unwrap_or_default(),
-            )
-            .on_click(cx.listener(|this, &index, _, cx| this.set_tab(UsageTab::ALL[index], cx)))
+    /// What the page shows of its usage, on one control: the overview, in developer mode the
+    /// parts of its own too, and Dreaming.
+    pub(super) fn view_control(
+        &self,
+        tab: UsageTab,
+        developer: bool,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> SegmentedControl<Option<UsageTab>> {
+        let views: Vec<_> = UsageTab::ALL
+            .into_iter()
+            .filter(|item| developer || *item == UsageTab::Overview)
+            .map(|item| (Some(item), item.label()))
+            .chain([(None, "Dreaming")])
+            .collect();
+        let panel = cx.entity();
+        segmented(
+            "usage-view",
+            &views,
+            (!self.show_dream).then_some(tab),
+            rush,
+            move |view, _, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.show_dream = view.is_none();
+                    match view {
+                        Some(tab) => panel.set_tab(tab, cx),
+                        None => panel.load_dream(false, cx),
+                    }
+                    cx.notify();
+                });
+            },
+        )
     }
 
     pub(super) fn render_tab(

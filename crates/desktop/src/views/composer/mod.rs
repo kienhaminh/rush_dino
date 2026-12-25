@@ -42,7 +42,7 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SHEET,
     RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     floating_surface,
 };
@@ -1633,7 +1633,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(RADIUS_SM)
+                .rounded(RADIUS_PILL)
                 .cursor_pointer()
                 .text_color(rush.icon)
                 .smooth()
@@ -2164,7 +2164,8 @@ impl Render for Composer {
                 if self.one_row {
                     crate::theme::capsule_field(field, &rush).p_1()
                 } else {
-                    field.bg(rush.surface).rounded(RADIUS_LG).p_1p5()
+                    // Its corners turn around the centres of the round buttons in them.
+                    field.bg(rush.surface).rounded(RADIUS_SHEET).p_1p5()
                 }
             })
             .border_color(rush.hair2)
@@ -2336,7 +2337,7 @@ impl Render for Composer {
                             .py_0p5()
                             .gap_1()
                             .items_center()
-                            .rounded(RADIUS_SM)
+                            .rounded(RADIUS_PILL)
                             .bg(rush.item)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)

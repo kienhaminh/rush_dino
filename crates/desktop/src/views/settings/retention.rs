@@ -213,7 +213,7 @@ impl SettingsView {
             {
                 let issue = editor.invalid.filter(|(index, _)| *index == i);
                 let input = field_invalid(
-                    field_control(Input::new(&editor.fields[i])),
+                    field_control(Input::new(&editor.fields[i]), rush),
                     issue.is_some(),
                     rush,
                 )

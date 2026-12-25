@@ -1037,7 +1037,7 @@ impl GroupFeed {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().child(field_area(&self.task_input)))
+                    .child(div().flex_1().child(field_area(&self.task_input, &rush)))
                     .child(
                         secondary_button("group-add-task")
                             .label("Add Task")

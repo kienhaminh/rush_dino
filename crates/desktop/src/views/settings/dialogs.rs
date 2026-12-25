@@ -10,8 +10,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
     Disableable as _, IconName, WindowExt as _, h_flex,
@@ -21,10 +21,10 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RADIUS_MD, RushTheme, SmoothDiv,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
-    dialog_footer, dialog_frame, error_line, field_area, field_control, field_invalid, form_field,
-    form_label, ghost_button, primary_button, section_heading, segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, destructive_button, dialog_footer, dialog_frame, error_line, field_area,
+    field_control, field_invalid, form_field, form_label, ghost_button, primary_button,
+    section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -472,7 +472,7 @@ impl SettingsView {
         let busy = self.subscription_sign_in_busy;
         let ready = self.app_state.read(cx).server_status.is_ready();
         let field = field_invalid(
-            field_control(Input::new(&form.input)),
+            field_control(Input::new(&form.input), rush),
             form.name_error.is_some(),
             rush,
         )
@@ -527,7 +527,7 @@ impl SettingsView {
             .gap_1p5()
             .child(form_label(label, rush))
             .children(self.credential_inputs.get(field).map(|input| {
-                field_control(Input::new(input))
+                field_control(Input::new(input), rush)
                     .mask_toggle()
                     .disabled(saving)
             }))
@@ -604,12 +604,13 @@ impl SettingsView {
                 this.connectors.package_choice = idx;
                 cx.notify();
             }))
+            .into_any_element()
         });
         let body = v_flex()
             .w_full()
             .gap_2()
             .child(note_line("Choose what bots may do.".to_owned(), rush))
-            .children(options)
+            .child(crate::theme::grouped_rows(options, rush))
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let add_name = name.to_owned();
         let footer = h_flex()
@@ -681,7 +682,7 @@ impl SettingsView {
             .child(form_field(
                 "Name",
                 field_invalid(
-                    field_control(Input::new(&self.connectors.name_input)).disabled(busy),
+                    field_control(Input::new(&self.connectors.name_input), rush).disabled(busy),
                     name_missing,
                     rush,
                 ),
@@ -692,7 +693,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(form_label("Address", rush))
                     .child(field_invalid(
-                        field_control(Input::new(&self.connectors.url_input)).disabled(busy),
+                        field_control(Input::new(&self.connectors.url_input), rush).disabled(busy),
                         url_missing,
                         rush,
                     ))
@@ -708,7 +709,7 @@ impl SettingsView {
                     .child(auth_choice)
                     .when(auth == ServerAuth::Key, |this| {
                         this.child(
-                            field_control(Input::new(&self.connectors.key_input))
+                            field_control(Input::new(&self.connectors.key_input), rush)
                                 .mask_toggle()
                                 .disabled(busy),
                         )
@@ -759,7 +760,7 @@ impl SettingsView {
             v_flex()
                 .gap_1p5()
                 .child(form_label("Address", rush))
-                .child(field_control(Input::new(&self.connectors.url_input)).disabled(busy))
+                .child(field_control(Input::new(&self.connectors.url_input), rush).disabled(busy))
                 .child(note_line(address_note.to_owned(), rush)),
         );
         if !server.oauth {
@@ -768,7 +769,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(form_label("API key", rush))
                     .child(
-                        field_control(Input::new(&self.connectors.key_input))
+                        field_control(Input::new(&self.connectors.key_input), rush)
                             .mask_toggle()
                             .disabled(busy),
                     )
@@ -1163,7 +1164,7 @@ impl SettingsView {
             {
                 body = body.child(form_field(
                     "Code from that page",
-                    field_control(Input::new(&run.code_input)).disabled(busy),
+                    field_control(Input::new(&run.code_input), rush).disabled(busy),
                     rush,
                 ));
             }
@@ -1396,7 +1397,7 @@ impl SettingsView {
             .w_full()
             .gap_2()
             .child(note_line(explain.to_owned(), rush))
-            .child(field_area(&self.connectors.client_input))
+            .child(field_area(&self.connectors.client_input, rush))
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let footer = h_flex()
             .w_full()
@@ -1522,31 +1523,17 @@ fn option_row(
     detail: String,
     selected: bool,
     rush: &RushTheme,
-) -> SmoothDiv {
-    let focus_edge = rush.focus_edge();
+) -> Stateful<Div> {
+    let focused = rush.fill;
     h_flex()
         .id(("dialog-option", idx))
         .w_full()
-        .px_3()
         .py_2p5()
         .gap_3()
         .items_start()
-        .rounded(RADIUS_MD)
-        .border_1()
-        .border_color(if selected { rush.accent } else { rush.border })
-        .bg(if selected {
-            rush.selection
-        } else {
-            gpui::transparent_black()
-        })
-        .smooth()
-        .transition_bg()
-        .transition_border()
-        .when(!selected, |row| row.hover_bg(rush.fill))
-        .active_bg(rush.selection)
         .cursor_pointer()
         .keyboard_stop()
-        .focus_visible(move |s| s.border_color(focus_edge))
+        .focus_visible(move |s| s.bg(focused))
         .child(
             div()
                 .mt(px(1.0))

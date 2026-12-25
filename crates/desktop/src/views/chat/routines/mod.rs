@@ -37,9 +37,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, WindowExt as _,
-    checkbox::Checkbox,
-    h_flex,
+    Disableable, Icon, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
     v_flex,
 };
@@ -53,7 +51,7 @@ use crate::theme::error_line;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    detail_heading, detail_list, field_control, list_row, primary_button, toggle,
+    checkbox, detail_heading, detail_list, field_control, list_row, primary_button, toggle,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -634,7 +632,7 @@ impl RoutinesDialog {
             .gap_2()
             .items_center()
             .child(div().w(px(64.0)).child(field_invalid(
-                field_control(Input::new(&self.interval_input)),
+                field_control(Input::new(&self.interval_input), rush),
                 invalid == Some(Field::When),
                 rush,
             )))
@@ -701,7 +699,7 @@ impl RoutinesDialog {
                     .gap_2()
                     .items_center()
                     .child(div().w(px(64.0)).child(field_invalid(
-                        field_control(Input::new(&self.interval_input)),
+                        field_control(Input::new(&self.interval_input), rush),
                         invalid == Some(Field::When),
                         rush,
                     )))
@@ -745,7 +743,7 @@ impl RoutinesDialog {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(field_invalid(
-                        field_control(Input::new(&self.cron_input)),
+                        field_control(Input::new(&self.cron_input), rush),
                         invalid == Some(Field::When),
                         rush,
                     )))
@@ -757,7 +755,7 @@ impl RoutinesDialog {
             _ => None,
         };
 
-        let quiet = Checkbox::new("routine-quiet")
+        let quiet = checkbox("routine-quiet")
             .checked(self.draft.quiet_if_empty)
             .label("Stay quiet if nothing new")
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -781,7 +779,7 @@ impl RoutinesDialog {
             .child(form_field(
                 "Name",
                 field_invalid(
-                    field_control(Input::new(&self.name_input)),
+                    field_control(Input::new(&self.name_input), rush),
                     invalid == Some(Field::Name),
                     rush,
                 ),

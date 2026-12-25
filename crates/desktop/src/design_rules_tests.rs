@@ -31,6 +31,9 @@ const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loadin
 /// never the system's.
 const THEME_ONLY_CALLS: &[(&str, &str)] = &[
     ("Switch::new(", "theme::toggle"),
+    ("Checkbox::new(", "theme::checkbox"),
+    ("Slider::new(", "theme::slider_row"),
+    ("TabBar::new(", "theme::segmented_control"),
     (".tab_index(", "theme::KeyboardStop"),
     (".label(\"Cancel\")", "crate::theme::cancel_button"),
     ("gpui_component::menu", "theme::menu"),
@@ -225,8 +228,7 @@ fn plain_case_labels(text: &str) -> Vec<&str> {
             };
             let label = &text[from..from + end];
             let statement = text[..at].rfind([';', '}']).map_or(0, |start| start + 1);
-            let sentence =
-                text[statement..at].contains("Checkbox::new(") || label.ends_with(['?', '.']);
+            let sentence = text[statement..at].contains("checkbox(") || label.ends_with(['?', '.']);
             let plain = label.split_whitespace().enumerate().any(|(ix, word)| {
                 let letters = word.trim_matches(|c: char| !c.is_alphanumeric());
                 (ix == 0 || !SMALL_WORDS.contains(&letters))
@@ -627,7 +629,7 @@ fn a_control_is_named_as_macos_names_it() {
         "MenuItem::new(\"Sign In with OpenRouter\")",
         "b(\"a\").label(\"Đặt Lại\")",
         "dialog_title(\"Apply tuned prompt?\")",
-        "Checkbox::new(\"a\").checked(on).label(\"Stay quiet if nothing new\")",
+        "checkbox(\"a\").checked(on).label(\"Stay quiet if nothing new\")",
     ] {
         assert_eq!(plain_case_labels(fine), Vec::<&str>::new(), "{fine}");
     }
