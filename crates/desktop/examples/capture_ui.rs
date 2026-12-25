@@ -52,8 +52,8 @@ use rushdino_desktop::views::settings::snapshot::{
 };
 use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
-    chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
-    chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
+    chat::routines::snapshot as routines_snapshot, chat::telegram::snapshot as telegram_snapshot,
+    chat::trace::snapshot as dev_snapshot, connect::snapshot as connect_snapshot,
     github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
@@ -110,11 +110,6 @@ fn tab_x(w: f32, index: usize) -> f32 {
         221.0
     };
     first + [0.0, 72.0, 144.0][index]
-}
-
-/// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
-fn sub_x(w: f32, index: usize) -> f32 {
-    side_width(w) + 55.0 + [0.0, 60.0, 129.0][index]
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -914,13 +909,6 @@ fn scenes() -> Vec<Scene> {
             Some("cmd-\\"),
         ),
         steps_scene(
-            "brain_collapsed_learning",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 1), 66.0)],
-            Some("cmd-\\"),
-        ),
-        steps_scene(
             "brain_collapsed_history",
             setup_brain,
             Some(|w, _| (w - 56.0, 66.0)),
@@ -934,11 +922,6 @@ fn scenes() -> Vec<Scene> {
                 (472.0 + shift(w), 610.0)
             })
         },
-        // A staged Guidance item: its row's marker, then its inspector's title.
-        scene("brain_staged", setup_brain_learning, false),
-        click_scene("brain_staged_inspector", setup_brain_learning, |w, _| {
-            (472.0 + shift(w), 152.0)
-        }),
         click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
         click_scene(
             "brain_history_undo_failed",
@@ -2018,7 +2001,7 @@ fn capture_scene(
     settle(cx);
     if let Some(id) = dev_snapshot::initial_trace() {
         cx.update_window(window, |_, window, app| {
-            rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
+            rushdino_desktop::views::chat::trace::open_trace(app_state.clone(), id, window, app);
         })
         .expect("open trace browser");
         settle(cx);
@@ -6347,25 +6330,6 @@ fn setup_brain_error(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = BrainData::default();
     state.brain.records = BrainLoad::Failed("The server timed out.".to_owned());
-}
-
-fn learning_fixture() -> BrainData {
-    let mut data = brain_fixture();
-    if let BrainLoad::Ready(records) = &mut data.records {
-        let staged = DerivedRecord {
-            id: "rec-staged".to_owned(),
-            scope: "global".to_owned(),
-            kind: "guidance".to_owned(),
-            text: "Always paste failing test names before fixing.".to_owned(),
-            status: "staged".to_owned(),
-            evidence: vec!["msg-1".to_owned(), "msg-2".to_owned()],
-            created_at: "2026-12-03T06:00:00Z".to_owned(),
-            updated_at: "2026-12-03T06:00:00Z".to_owned(),
-            ..Default::default()
-        };
-        records.insert(0, staged);
-    }
-    data
 }
 
 // ---------------------------------------------------------------------------------------------
