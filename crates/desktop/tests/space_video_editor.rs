@@ -343,7 +343,7 @@ mod native {
                 && (24..300).any(|x| is_red(cx, narrow, x as f32, 481.0))
         });
         let compact = cx.capture_screenshot(narrow).unwrap();
-        click(&mut cx, narrow, 126.0, 62.0);
+        click(&mut cx, narrow, 190.0, 78.0);
         let inspector = cx.capture_screenshot(narrow).unwrap();
         assert!(compact.as_raw() != inspector.as_raw(), "clip tab must open");
         if let Some(path) = std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT") {
@@ -440,7 +440,7 @@ mod native {
         let at = |x: f32| point(px(x), px(613.0));
         cx.simulate_mouse_move(window, at(1158.0), None, Modifiers::default());
         cx.simulate_mouse_down(window, at(1158.0), MouseButton::Left, Modifiers::default());
-        for x in [1170.0, 1200.0, 1237.0] {
+        for x in [1170.0, 1200.0, 1234.0] {
             cx.simulate_mouse_move(window, at(x), MouseButton::Left, Modifiers::default());
             pump(cx, window);
         }
@@ -454,7 +454,7 @@ mod native {
             Some(Retouch::default()),
             "nothing is saved while it moves"
         );
-        cx.simulate_mouse_up(window, at(1237.0), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(window, at(1234.0), MouseButton::Left, Modifiers::default());
         wait_for(cx, window, "the retouch to be saved", |cx| {
             // The face never leaves the stage while the new preview is made.
             assert!(changed(&picture(cx), &dragged) < 2_000);
