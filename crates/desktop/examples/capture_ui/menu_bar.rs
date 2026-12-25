@@ -8,8 +8,7 @@ use super::{
 };
 use gpui::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels,
-    Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop, linear_gradient,
-    prelude::FluentBuilder as _, px,
+    Render, Styled as _, VisualTestAppContext, Window, div, prelude::FluentBuilder as _, px,
 };
 use rushdino_desktop::{
     menu_bar::{PANEL_WIDTH, PanelView, ground, window_size},
