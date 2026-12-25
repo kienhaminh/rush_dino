@@ -221,8 +221,8 @@ pub(super) async fn wake_bot(
     .await?;
     let created = now();
     sqlx::query(
-        "INSERT INTO group_wakes(message_id,group_id,group_message_id,bot_id,root_operator_id,phase,task_id,created_at) \
-         VALUES(?,?,?,?,?,'reply',NULL,?)",
+        "INSERT INTO group_wakes(message_id,group_id,group_message_id,bot_id,root_operator_id,created_at) \
+         VALUES(?,?,?,?,?,?)",
     )
     .bind(&id)
     .bind(group)
@@ -379,7 +379,7 @@ fn speaker(slug: Option<String>, author: &str) -> String {
 pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str) -> Result<()> {
     let queued = "SELECT w.message_id,p.body FROM group_wakes w \
          JOIN bot_messages a ON a.id=w.message_id JOIN group_messages p ON p.id=w.group_message_id \
-         WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.phase='reply' AND w.cancelled=0 \
+         WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.cancelled=0 \
            AND a.state='pending' AND p.author='operator' ORDER BY p.seq";
     // Read first: most rounds of a turn find nothing, and need no writer lock.
     let waiting: Vec<(String, String)> = sqlx::query_as(queued)

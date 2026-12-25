@@ -105,7 +105,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("operator", TableClass::Carry),
     ("operator_connect_codes", TableClass::ServerIdentity),
     ("operator_devices", TableClass::ServerIdentity),
-    ("operator_message_sources", TableClass::RuntimeOnly),
     ("operator_run_sources", TableClass::RuntimeOnly),
     ("pinned_instructions", TableClass::Carry),
     ("private_instruction_sources", TableClass::Carry),

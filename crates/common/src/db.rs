@@ -57,7 +57,6 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         .fetch_one(pool)
         .await?
     {
-        repair_migration_versions(pool).await?;
         MIGRATOR.run(pool).await?;
         return Ok(());
     }
@@ -76,38 +75,6 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             .await?;
     }
     tx.commit().await?;
-    Ok(())
-}
-
-/// Two dev builds used migration numbers later assigned to other SQL.
-/// Only repair rows matching the exact embedded migration that ran.
-async fn repair_migration_versions(pool: &SqlitePool) -> Result<()> {
-    const GRAPH: i64 = 20270103000000;
-    const CLEANUP: i64 = 20270104000000;
-    if !migrations_tracked(pool).await? {
-        return Ok(());
-    }
-    // The cleanup is an idempotent DELETE. Free the graph slot and let SQLx replay it.
-    if let Some(cleanup) = MIGRATOR.iter().find(|m| m.version == CLEANUP) {
-        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = ?1 AND checksum = ?2")
-            .bind(GRAPH)
-            .bind(cleanup.checksum.as_ref())
-            .execute(pool)
-            .await?;
-    }
-    // The early graph build used the event conditions slot. Its CREATE TABLEs
-    // cannot be replayed, so move the successful record with its checksum intact.
-    if let Some(graph) = MIGRATOR.iter().find(|m| m.version == GRAPH) {
-        sqlx::query(
-            "UPDATE _sqlx_migrations SET version = ?1
-             WHERE version = 20270101000000 AND success = 1 AND checksum = ?2
-             AND NOT EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version = ?1)",
-        )
-        .bind(GRAPH)
-        .bind(graph.checksum.as_ref())
-        .execute(pool)
-        .await?;
-    }
     Ok(())
 }
 

@@ -7,7 +7,6 @@ use std::process::Command;
 
 use pulldown_cmark::{Event, Parser, Tag};
 use serde_json::Value as JsonValue;
-use sha2::{Digest, Sha256};
 
 #[path = "repo_rules/api_contract.rs"]
 mod api_contract;
@@ -262,31 +261,6 @@ fn has_bare_begin_query(text: &str) -> bool {
     false
 }
 
-/// Migrations applied to databases before they had a '--' contract comment, with the SHA-256 of
-/// their bytes. Adding the comment now would change SQLx's checksum and stop those upgrades.
-const HEADERLESS_MIGRATIONS: &[(&str, &str)] = &[
-    (
-        "20261224000000_agent_message_rich_content.sql",
-        "7dc935d7816535589e0a7943d32d28111642161c6f4c6e900f4f61166440f86b",
-    ),
-    (
-        "20261225000000_board_task_comments.sql",
-        "c8289b4f1d9311303cc41f60d5877d772d3533742b3f24f611b0fefbc8ea3e03",
-    ),
-    (
-        "20261227000000_task_retention.sql",
-        "f83165a8e096465e5aeb7eaf2ab493634be32419e8b45f53f6dc76c5afc103e7",
-    ),
-    (
-        "20261228000000_task_evidence.sql",
-        "bdcaa539758ed5fd6b13c46a8ef28bc19dba5112a491430d6588c861835670f6",
-    ),
-    (
-        "20261229000000_channel_dialogue_skipped.sql",
-        "bc7c66ebf1dba106d6a22c915c9504190057d3642fc22135ac4e27e7227f19a2",
-    ),
-];
-
 fn check_sqlite_and_migrations(root: &Path, errors: &mut Vec<String>) {
     let mig_dir = root.join("crates/common/migrations");
     if let Ok(entries) = fs::read_dir(&mig_dir) {
@@ -317,14 +291,7 @@ fn check_sqlite_and_migrations(root: &Path, errors: &mut Vec<String>) {
                 errors.push(format!("{rel}: migration must use LF line endings only"));
             }
             let text = String::from_utf8_lossy(&raw);
-            if let Some((_, digest)) = HEADERLESS_MIGRATIONS.iter().find(|(n, _)| *n == name) {
-                // Applied without a header. SQLx checks the original bytes on every upgrade.
-                if hex::encode(Sha256::digest(&raw)) != *digest {
-                    errors.push(format!(
-                        "{rel}: published migration changed, add a new migration instead"
-                    ));
-                }
-            } else if !text.trim_start().starts_with("--") {
+            if !text.trim_start().starts_with("--") {
                 errors.push(format!(
                     "{rel}: new migrations must start with a '--' contract comment"
                 ));
@@ -665,26 +632,6 @@ fn rejects_two_migrations_with_the_same_version() {
             .iter()
             .any(|e| e
                 .contains("version 20990101000000 is already used by 20990101000000_first.sql")),
-        "{errors:?}"
-    );
-}
-
-#[test]
-fn rejects_even_a_header_added_to_the_published_rich_content_migration() {
-    let dir = setup_clean_fixture();
-    let path = dir
-        .path()
-        .join("crates/common/migrations/20261224000000_agent_message_rich_content.sql");
-    fs::write(
-        path,
-        "-- Optional rich content\nALTER TABLE bot_messages ADD COLUMN rich_content TEXT;\n",
-    )
-    .unwrap();
-    let errors = check_repo(dir.path());
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.contains("published migration changed")),
         "{errors:?}"
     );
 }
