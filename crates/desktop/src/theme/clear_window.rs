@@ -10,7 +10,7 @@ use gpui::{
     WindowOptions,
 };
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::sel;
+use objc2::{msg_send, sel};
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -23,26 +23,35 @@ pub(super) fn has_glass(cx: &App) -> bool {
     vibrancy::current(cx) == Backdrop::Glass && Glass::offered().is_some()
 }
 
-/// A popover takes the keys while its page stays the app's main window, as with AppKit's own.
-/// gpui lets its panels be the main window, and the page behind one then turns inactive: its
-/// window buttons go grey, and gpui no longer finds it as the active window.
-fn never_main() {
-    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
+/// A popover takes the keys while its page stays the app's main window, as with AppKit's own, and
+/// a window that lets every click through takes neither. gpui lets its panels be both. The page
+/// behind a main one turns inactive: its window buttons go grey, and gpui no longer finds it as
+/// the active window. And a page that comes back to the screen can lose the keys to the clear
+/// window in front of it.
+fn know_their_place() {
+    extern "C-unwind" fn main(_: &AnyObject, _: Sel) -> Bool {
         Bool::NO
     }
+    extern "C-unwind" fn key(panel: &AnyObject, _: Sel) -> Bool {
+        // SAFETY: a panel is a window, which answers this with a BOOL.
+        let through: bool = unsafe { msg_send![panel, ignoresMouseEvents] };
+        Bool::new(!through)
+    }
+    type Answer = extern "C-unwind" fn(&AnyObject, Sel) -> Bool;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let method = AnyClass::get(c"GPUIPanel")
-            .and_then(|panel| panel.instance_method(sel!(canBecomeMainWindow)));
-        let Some(method) = method else {
-            return log::warn!("gpui's panels have changed: a popover can take over from its page");
-        };
-        // SAFETY: the method takes nothing and answers a BOOL, as `no` does.
-        unsafe {
-            method.set_implementation(std::mem::transmute::<
-                extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
-                Imp,
-            >(no));
+        let answers = [
+            (sel!(canBecomeMainWindow), main as Answer),
+            (sel!(canBecomeKeyWindow), key as Answer),
+        ];
+        for (asked, answer) in answers {
+            let method = AnyClass::get(c"GPUIPanel").and_then(|panel| panel.instance_method(asked));
+            let Some(method) = method else {
+                log::warn!("gpui's panels have changed: one can take over from its page");
+                continue;
+            };
+            // SAFETY: both methods take nothing and answer a BOOL, as these do.
+            unsafe { method.set_implementation(std::mem::transmute::<Answer, Imp>(answer)) };
         }
     });
 }
@@ -71,7 +80,7 @@ pub(super) fn join(page: &NSWindow, native: &NSWindow) {
     native.setHidesOnDeactivate(false);
     native.setLevel(page.level());
     native.setCollectionBehavior(NSWindowCollectionBehavior::empty());
-    never_main();
+    know_their_place();
     // SAFETY: neither window is the other's parent yet.
     unsafe { page.addChildWindow_ordered(native, NSWindowOrderingMode::Above) };
 }

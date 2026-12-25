@@ -101,9 +101,13 @@ pub(super) fn popover(popover: Settled, window: &mut Window, cx: &mut App) -> An
         let Some(shown) = ask.shown.upgrade() else {
             return;
         };
-        let shown = shown.read(cx);
-        let just_closed = shown.closed_at.is_some_and(|at| at.elapsed() < SAME_PRESS);
-        if shown.sheet.is_none() && !just_closed {
+        // A click has closed it by now, for the page took the keys. A screen reader's press has not.
+        if shown.read(cx).sheet.is_some() {
+            shown.update(cx, |shown, cx| shown.take_away(cx));
+            return (ask.told)(&false, window, cx);
+        }
+        let closed = shown.read(cx).closed_at;
+        if closed.is_none_or(|at| at.elapsed() >= SAME_PRESS) {
             ask.show(true, window, cx);
         }
     });
