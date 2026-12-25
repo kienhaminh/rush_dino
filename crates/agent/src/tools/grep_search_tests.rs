@@ -99,3 +99,49 @@ async fn skips_credentials_env_and_runtime_db() {
         .unwrap()
         .ends_with("notes.txt"));
 }
+
+#[tokio::test]
+async fn fenced_grep_rejects_escape_outside_workspace_override() {
+    let outside = tempfile::tempdir().unwrap();
+    let space = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret.txt"), "NEEDLE").unwrap();
+    fs::write(space.path().join("inside.txt"), "NEEDLE").unwrap();
+
+    let tool = GrepSearchTool::new(outside.path().to_path_buf());
+    let ctx = ToolContext {
+        workspace_override: Some(space.path().to_path_buf()),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-grep", space.path()),
+        ..Default::default()
+    };
+    let escaped = TypedTool::call(
+        &tool,
+        &ctx,
+        GrepSearchArgs {
+            pattern: "NEEDLE".into(),
+            path: Some(outside.path().to_string_lossy().into_owned()),
+            glob: None,
+            case_insensitive: None,
+            output_mode: Some(GrepOutputMode::Content),
+            context_lines: None,
+            max_results: None,
+        },
+    )
+    .await;
+    assert!(escaped.is_err());
+
+    let parent_escape = TypedTool::call(
+        &tool,
+        &ctx,
+        GrepSearchArgs {
+            pattern: "NEEDLE".into(),
+            path: Some("..".into()),
+            glob: None,
+            case_insensitive: None,
+            output_mode: Some(GrepOutputMode::Content),
+            context_lines: None,
+            max_results: None,
+        },
+    )
+    .await;
+    assert!(parent_escape.is_err());
+}

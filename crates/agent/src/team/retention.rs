@@ -95,14 +95,9 @@ const ELIGIBLE: &str = "
           WHERE lower(value) IN ('dispute','disputed','verification','needs verification','needs_verification'))
       AND t.id NOT IN (SELECT parent_id FROM bot_tasks WHERE parent_id IS NOT NULL)
       AND t.id NOT IN (SELECT task_id FROM document_reviews)
-      AND NOT EXISTS (SELECT 1 FROM agent_messages
+      AND NOT EXISTS (SELECT 1 FROM bot_messages
           WHERE (id=t.last_message_id OR reply_to_message_id=t.last_message_id)
             AND state IN ('pending','processing'))
-      AND NOT EXISTS (SELECT 1 FROM task_waits w
-          WHERE (w.task_id=t.id OR w.dependency_id=t.id)
-            AND (w.state IN ('waiting','overdue') OR EXISTS (
-                SELECT 1 FROM agent_messages WHERE id IN (w.wake_id,w.reminder_id)
-                AND state IN ('pending','processing'))))
       AND NOT EXISTS (SELECT 1 FROM bot_task_notes n WHERE n.task_id=t.id
           AND (julianday(n.created_at)>julianday(?1)-?2 OR
             (n.mentions_json LIKE '%\"operator\"%' AND NOT EXISTS (

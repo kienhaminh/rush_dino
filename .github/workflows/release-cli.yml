@@ -157,7 +157,7 @@ jobs:
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${IMAGE_TAG}" \
             -t "haminhkien98/dinobot:${IMAGE_TAG}" \
-            -f deploy/railway/Dockerfile.prebuilt \
+            --target prebuilt -f deploy/railway/Dockerfile \
             docker-ctx
       - name: Smoke test Docker image
         env:
@@ -165,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           container="$(docker create --platform linux/amd64 --network none -v /data \
-            -e TAILSCALE_ENABLED=false "haminhkien98/dinobot:${IMAGE_TAG}")"
+            "haminhkien98/dinobot:${IMAGE_TAG}")"
           cleanup() {
             docker rm -fv "$container" >/dev/null 2>&1 || true
           }

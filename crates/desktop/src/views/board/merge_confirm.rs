@@ -43,7 +43,7 @@ impl Render for MergeConfirm {
         let methods = theme::segmented(
             "pr-method",
             &[
-                ("merge", "Merge commit"),
+                ("merge", "Merge Commit"),
                 ("squash", "Squash"),
                 ("rebase", "Rebase"),
             ],
@@ -74,8 +74,7 @@ impl Render for MergeConfirm {
             .child(
                 theme::dialog_footer()
                     .child(
-                        theme::ghost_button("pr-merge-cancel")
-                            .label("Cancel")
+                        theme::cancel_button("pr-merge-cancel")
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(

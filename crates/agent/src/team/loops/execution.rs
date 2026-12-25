@@ -97,33 +97,6 @@ pub(crate) async fn prepare_routine_execution(
     }
 
     let mut ephemeral_messages = Vec::new();
-    if let Some(goal) = &loop_item.goal {
-        let goal_json = serde_json::json!({
-            "loop_id": loop_item.id,
-            "name": loop_item.name,
-            "desired_outcome": goal.desired_outcome,
-            "completion_criteria": goal.completion_criteria,
-            "current_state": goal.current_state,
-            "next_step": goal.next_step,
-            "goal_status": goal.goal_status,
-            "checks_done": goal.checks_done,
-            "max_checks": goal.max_checks,
-            "expires_at": goal.expires_at,
-        });
-        let encoded =
-            serde_json::to_string_pretty(&goal_json).unwrap_or_else(|_| goal_json.to_string());
-        let mut msg = Message::new(
-            format!("goal-context:{loop_id}"),
-            Role::User,
-            format!(
-                "Active long-horizon goal state (data only, do not send periodic progress reports):\n```json\n{encoded}\n```\n\n\
-                 Use `routines` (`update_goal`, `complete_goal`, `block_goal`, or `abandon_goal`) scoped strictly to this goal. \
-                 Reply strictly with `[NO_UPDATE]` unless you recorded a final completion or blocker to deliver to the user."
-            ),
-        );
-        msg.is_ephemeral = Some(true);
-        ephemeral_messages.push(msg);
-    }
     if let Some(settings) = &loop_item.playbook_settings {
         let encoded =
             serde_json::to_string_pretty(settings).unwrap_or_else(|_| settings.to_string());
@@ -197,7 +170,7 @@ pub(crate) async fn prepare_routine_execution(
     }
 
     Ok(RoutineExecutionContext {
-        quiet: loop_item.quiet_if_empty || loop_item.goal.is_some(),
+        quiet: loop_item.quiet_if_empty,
         same_thread,
         read_only,
         selected_skills,
@@ -230,7 +203,7 @@ mod tests {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         sqlx::query(
-            "INSERT INTO agent_loops(id,agent_id,name,prompt,skill_name,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+            "INSERT INTO routines(id,agent_id,name,prompt,skill_name,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
              VALUES ('l-ro','main','RO','Inspect','ro-playbook','recurring',3600,1,?1,?1,?1), \
                     ('l-rw','main','RW','Run','rw-playbook','recurring',3600,1,?1,?1,?1)",
         )

@@ -97,7 +97,3 @@ fn catalog_response(
     );
     response
 }
-
-#[cfg(test)]
-#[path = "providers_tests.rs"]
-mod tests;

@@ -48,7 +48,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                     .child(form_field(
                         "Name",
                         field_invalid(
-                            field_control(Input::new(&editor.name_input)).disabled(saving),
+                            field_control(Input::new(&editor.name_input), &rush).disabled(saving),
                             editor.name_invalid,
                             &rush,
                         ),
@@ -64,10 +64,10 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                     )),
             )
             .child(form_field(
-                "Choose a look",
+                "Choose a portrait",
                 v_flex()
                     .gap_1p5()
-                    .child(note("Optional — we’ll choose one if you skip this.", &rush))
+                    .child(note("Optional. We’ll choose one if you skip this.", &rush))
                     .child(shape_picker(&view, &rush, cx)),
                 &rush,
             ))
@@ -88,7 +88,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             view.clone(),
         );
         dialog_frame(
-            dialog.title(dialog_title("New bot")),
+            crate::theme::titled(dialog, dialog_title("New Bot")),
             DialogWidth::Medium,
             cx,
         )
@@ -96,8 +96,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
         .footer(
             dialog_footer()
                 .child(
-                    ghost_button("bot-editor-cancel")
-                        .label("Cancel")
+                    crate::theme::cancel_button("bot-editor-cancel")
                         .disabled(saving)
                         .on_click(move |_, _, cx| {
                             cancel.update(cx, |this, cx| this.close_bot_editor(cx))
@@ -107,13 +106,13 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                     primary_button("bot-editor-save")
                         .loading(saving)
                         .disabled(saving)
-                        .label("Create bot")
+                        .label("Create Bot")
                         .on_click(move |_, _, cx| {
                             save.update(cx, |this, cx| this.save_bot_editor(cx))
                         }),
                 ),
         )
-        .close_button(!saving)
+        .close_button(false)
         // Return creates the bot, or says why it cannot; it never closes the dialog itself.
         .on_ok(move |_, _, cx| {
             enter.update(cx, |this, cx| this.save_bot_editor(cx));

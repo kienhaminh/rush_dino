@@ -5,7 +5,7 @@
 mod access;
 mod confirmation;
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -17,7 +17,8 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     bot_tasks::{
-        BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, UpdateBotTaskInput,
+        BotTask, BotTaskNote, BotTaskStatus, BotTaskStore, CreateBotTaskInput, Report,
+        UpdateBotTaskInput,
     },
     team_board,
     team_hierarchy::{BoardGrant, HierarchyStore, Org},
@@ -210,28 +211,11 @@ impl BoardTurn<'_> {
         }
     }
 
-    /// The team's reporting lines, as this turn read them.
-    pub(crate) fn org(&self) -> &Org {
-        &self.org
-    }
-
-    /// Failure pauses hold inbox delivery even if the bot's inbox is enabled.
-    /// Read once per roster request, separately from board auto-pull preferences.
-    pub(crate) async fn auto_paused_agents(&self) -> Result<HashSet<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT item_id FROM auto_pause WHERE item_kind = 'agent' AND paused_reason IS NOT NULL",
-        )
-        .fetch_all(self.work.pool.as_ref())
-        .await?
-        .into_iter()
-        .collect())
-    }
-
-    /// A task the actor may see; others' tasks read as unknown.
+    /// A task the actor may see, or that a comment asked it about; others' tasks read as unknown.
     async fn visible_task(&self, id: Option<String>) -> Result<BotTask> {
         let id = required(id, "id")?;
         let task = self.work.get_task(&id).await?;
-        if !self.access().can_see(&task) {
+        if !self.access().can_see(&task) && !self.work.tasks.is_named_on(&id, &self.actor).await? {
             return Err(AppError::NotFound(format!("unknown task: {id}")));
         }
         Ok(task)
@@ -328,6 +312,10 @@ impl BoardTurn<'_> {
                 access.check_assign(Some(&next).filter(|s| !s.is_empty()).map(|s| s.as_str()))?;
             }
         }
+        let status = change.status.as_deref().map(BotTaskStatus::parse);
+        if status.transpose()? == Some(BotTaskStatus::Completed) {
+            crate::task_evidence::ask_for_check(&self.work.pool, &id).await?;
+        }
         let task = self.work.tasks.update(&id, change).await?;
         self.request_review(&existing, &task).await?;
         self.work
@@ -389,10 +377,7 @@ impl BoardTurn<'_> {
             }
             _ => false,
         };
-        if open_brief
-            || (task.assigned_agent.as_deref() == Some(target_agent.as_str())
-                && self.work.tasks.has_active_wait(&id).await?)
-        {
+        if open_brief {
             return Ok(Dispatch::AlreadyDispatched { task });
         }
         let is_group = self.work.tasks.is_group_task(&id).await?;
@@ -514,32 +499,34 @@ impl BoardTurn<'_> {
             parent_author.as_deref(),
         );
         if !targets.is_empty() {
-            let waiting_owner =
-                crate::task_waits::note_resume_owner(&self.work.pool, &note).await?;
             let author_label = self
                 .work
                 .agent_manager
                 .get(&self.actor)
                 .map(|b| b.label())
                 .unwrap_or_else(|| self.actor.clone());
-            let brief = team_board::comment_wake_brief(&task, &author_label, &note.body);
             for target in targets {
-                if waiting_owner.as_ref() == Some(&target) {
-                    continue;
-                }
                 let Some(bot) = self.work.agent_manager.get(&target) else {
                     continue;
                 };
                 if !(bot.is_main || bot.inbox_enabled) {
                     continue;
                 }
+                let brief = team_board::comment_wake_brief(
+                    self.work.pool.as_ref(),
+                    &task,
+                    &bot.id,
+                    &author_label,
+                    &note.body,
+                )
+                .await?;
                 let _ = self
                     .work
                     .messages
                     .send_structured(crate::agent_message_store::SendMessageOptions {
                         from: team_board::BOARD_SENDER.to_owned(),
                         to: bot.id,
-                        content: brief.clone(),
+                        content: brief,
                         state: AgentMessageState::Pending,
                         kind: Some("handoff".to_owned()),
                         mission_id: self.ctx.mission_id.clone(),
@@ -605,6 +592,7 @@ impl BoardTurn<'_> {
         id: Option<String>,
         status: Option<&str>,
         note: Option<String>,
+        checked: Option<String>,
         evidence: Vec<String>,
     ) -> Result<(BotTask, Option<BotTask>)> {
         let id = required(id, "id")?;
@@ -619,15 +607,21 @@ impl BoardTurn<'_> {
             ));
         }
         let updated = if status == BotTaskStatus::Completed {
-            self.work
-                .tasks
-                .complete(&id, &self.actor, note.as_deref(), &evidence)
-                .await?
+            crate::task_evidence::validate(&evidence)?;
+            if checked.as_deref().is_none_or(|text| text.trim().is_empty()) {
+                crate::task_evidence::ask_for_check(&self.work.pool, &id).await?;
+            }
+            let report = Report {
+                summary: note.as_deref(),
+                checked: checked.as_deref(),
+                evidence: &evidence,
+            };
+            self.work.tasks.complete(&id, &self.actor, report).await?
         } else {
             let note = required(note, "note")?;
             if !evidence.is_empty() {
                 return Err(AppError::Validation(
-                    "Submit evidence when completing the task".into(),
+                    "Evidence goes with status completed. To report progress, leave it out.".into(),
                 ));
             }
             self.work
@@ -651,11 +645,6 @@ impl BoardTurn<'_> {
             _ => None,
         };
         Ok((updated, next))
-    }
-
-    /// What every bot is doing now, and requests waiting between bots.
-    pub(crate) async fn team_now(&self) -> Result<Vec<String>> {
-        team_board::team_now_lines(&self.work.tasks, &self.work.messages).await
     }
 
     /// Asks for work on another branch: the request goes to the target bot's manager.

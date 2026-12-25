@@ -45,11 +45,11 @@ pub(crate) async fn eligible(
     now: DateTime<Utc>,
     settings: &rushdino_common::config::AutoCompactionConfig,
 ) -> Result<bool> {
-    if !settings.enabled || crate::agent_message_store::is_inbox_conversation(conversation_id) {
+    if !settings.enabled {
         return Ok(false);
     }
     let pending = sqlx::query(
-        "SELECT queue_key,to_agent FROM agent_messages WHERE state IN ('pending','processing')",
+        "SELECT queue_key,to_agent FROM bot_messages WHERE state IN ('pending','processing')",
     )
     .fetch_all(&mut *connection)
     .await?;
@@ -77,4 +77,81 @@ pub(crate) async fn eligible(
     .bind(conversation_id).bind(provider).bind(model).bind(limit as i64)
     .bind((now-Duration::minutes(i64::from(settings.idle_minutes))).to_rfc3339())
     .bind(i64::from(settings.context_threshold_percent)).fetch_one(connection).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn idle_inbox_conversation_is_eligible_only_when_no_messages_are_pending() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let conv = "inbox-peer-1@desktop";
+        let old = (Utc::now() - Duration::minutes(90)).to_rfc3339();
+        sqlx::query(
+            "INSERT INTO conversations (id, title, kind, source, owner_id, context_model, created_at, updated_at) \
+             VALUES (?1, 'peer: inbox', 'agent', 'agent', 'local', 'openai/gpt-5', ?2, ?2)",
+        )
+        .bind(conv)
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO messages (id, conversation_id, role, content, created_at) \
+             VALUES ('m-old', ?1, 'user', 'Earlier context', ?2)",
+        )
+        .bind(conv)
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO usage_metrics (conversation_id, provider, model, prompt_tokens, completion_tokens, total_tokens, context_tokens, created_at) \
+             VALUES (?1, 'openai', 'gpt-5', 50000, 1000, 51000, 50000, ?2)",
+        )
+        .bind(conv)
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let settings = rushdino_common::config::AutoCompactionConfig {
+            enabled: true,
+            idle_minutes: 30,
+            context_threshold_percent: 40,
+        };
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(eligible(
+            &mut conn,
+            conv,
+            "openai",
+            "gpt-5",
+            100_000,
+            Utc::now(),
+            &settings
+        )
+        .await
+        .unwrap());
+
+        sqlx::query(
+            "INSERT INTO bot_messages (id, from_agent, to_agent, content, state, queue_key, created_at) \
+             VALUES ('m-pending', 'operator', 'peer-1', 'hi', 'pending', 'peer-1@desktop', ?1)",
+        )
+        .bind(&old)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+        assert!(!eligible(
+            &mut conn,
+            conv,
+            "openai",
+            "gpt-5",
+            100_000,
+            Utc::now(),
+            &settings
+        )
+        .await
+        .unwrap());
+    }
 }

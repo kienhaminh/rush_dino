@@ -21,7 +21,7 @@ parameters:
         - 'null'
     query:
       default: null
-      description: Find a literal, case-sensitive substring (at most 128 characters).
+      description: Find a literal, case-insensitive substring (at most 128 characters).
       type:
         - string
         - 'null'

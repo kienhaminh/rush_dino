@@ -53,14 +53,14 @@ mod tests {
     #[test]
     fn matches_the_server_format() {
         let code = ConnectCode {
-            url: Some("https://rushdino.tail1234.ts.net".to_owned()),
+            url: Some("https://rushdino.example.com".to_owned()),
             token: "abcdefghijklmnopqrstuvwxyz".to_owned(),
             cert_sha256: None,
         };
         let encoded = code.encode();
         assert_eq!(
             encoded,
-            "rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby50YWlsMTIzNC50cy5uZXQiLCJ0IjoiYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoifQ"
+            "rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby5leGFtcGxlLmNvbSIsInQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5eiJ9"
         );
         assert_eq!(ConnectCode::parse(&format!("  {encoded}\n")), Some(code));
         assert_eq!(

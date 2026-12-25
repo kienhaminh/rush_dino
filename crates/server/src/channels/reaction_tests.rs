@@ -1,5 +1,5 @@
 use super::*;
-use rushdino_agent::caller::Turn;
+use rushdino_agent::caller::TurnAuthority;
 
 #[test]
 fn validates_a_single_native_reaction() {
@@ -21,7 +21,7 @@ async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_messag
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('topic','00000000-0000-4000-8000-000000000016','member'),('topic','00000000-0000-4000-8000-000000000017','lead')",
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state)
          VALUES ('post','topic','in','102','43','hello','routed')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at)
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at)
          VALUES ('turn','channel:topic','00000000-0000-4000-8000-000000000016','hello','processing','now')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('post','00000000-0000-4000-8000-000000000016','turn')",
     ] {
@@ -51,7 +51,7 @@ async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_messag
             ..ctx.clone()
         },
         ToolContext {
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             ..ctx.clone()
         },
     ] {
@@ -61,7 +61,7 @@ async fn only_the_processing_speaking_seat_can_react_to_its_visible_human_messag
         ));
     }
     for mutation in [
-        "UPDATE agent_messages SET state='processed'",
+        "UPDATE bot_messages SET state='processed'",
         "UPDATE channel_seats SET role='observer' WHERE bot_id='00000000-0000-4000-8000-000000000016'",
         "UPDATE channels SET state='paused'",
         "UPDATE bot_telegram_connections SET enabled=0",

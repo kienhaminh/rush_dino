@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::{AdmissionOrigin, PendingMainRecovery};
 use crate::{
-    caller::{self, Caller, Turn},
+    caller::{self, Caller, TurnAuthority},
     engine::{AgentEngine, AssistantRunOverrides},
 };
 
@@ -15,7 +15,7 @@ impl AgentEngine {
         Box::pin(async move {
             let recovery_caller = Caller {
                 actor: "recovery".to_owned(),
-                turn: Turn::Agent,
+                turn: TurnAuthority::Agent,
                 mission_id: recovery.mission_id.clone(),
                 ..Default::default()
             };

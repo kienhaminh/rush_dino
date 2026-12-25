@@ -146,7 +146,7 @@ async fn personal_lessons_are_retained_without_leaking_into_home_or_group() {
     .fetch_one(pool.as_ref())
     .await
     .unwrap();
-    let identities = api.get("/api/agents/main/service-identities").await;
+    let identities = api.get("/api/bots/main/service-identities").await;
     assert_eq!(identities["accountId"], account_id);
     let telegram = service_id(&identities, "telegram");
     let desktop = service_id(&identities, "desktop");

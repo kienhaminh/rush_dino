@@ -340,7 +340,7 @@ async fn later_recipient_waits_briefly_for_an_earlier_published_reply() {
         "INSERT INTO bots(id,slug,display_name) VALUES ('00000000-0000-4000-8000-000000000002','member','Member')",
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group',(SELECT id FROM bots WHERE is_main=1),'lead'),('group','00000000-0000-4000-8000-000000000002','member')",
         "INSERT INTO bot_telegram_connections(agent_id,enabled,state) VALUES ((SELECT id FROM bots WHERE is_main=1),1,'pairing')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('first','channel:group',(SELECT id FROM bots WHERE is_main=1),'hello','processing','now'),('second','channel:group','00000000-0000-4000-8000-000000000002','hello','processing','now'),('other','channel:group','00000000-0000-4000-8000-000000000002','other','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('first','channel:group',(SELECT id FROM bots WHERE is_main=1),'hello','processing','now'),('second','channel:group','00000000-0000-4000-8000-000000000002','hello','processing','now'),('other','channel:group','00000000-0000-4000-8000-000000000002','other','processing','now')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('20',(SELECT id FROM bots WHERE is_main=1),'first'),('20','00000000-0000-4000-8000-000000000002','second'),('30','00000000-0000-4000-8000-000000000002','other')",
     ] { sqlx::query(sql).execute(&pool).await.unwrap(); }
     tokio::time::timeout(
@@ -351,7 +351,7 @@ async fn later_recipient_waits_briefly_for_an_earlier_published_reply() {
     .expect("independent receipt must not wait")
     .unwrap()
     .unwrap();
-    sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='first'")
+    sqlx::query("UPDATE bot_messages SET state='processed' WHERE id='first'")
         .execute(&pool)
         .await
         .unwrap();
@@ -363,7 +363,7 @@ async fn later_recipient_waits_briefly_for_an_earlier_published_reply() {
     .expect("finished turn without an answer must not wait")
     .unwrap()
     .unwrap();
-    sqlx::query("UPDATE agent_messages SET state='processing' WHERE id='first'")
+    sqlx::query("UPDATE bot_messages SET state='processing' WHERE id='first'")
         .execute(&pool)
         .await
         .unwrap();

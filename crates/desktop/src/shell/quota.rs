@@ -24,6 +24,7 @@ use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    floating_surface,
 };
 use crate::views::settings::usage::{
     QuotaTone, format_remaining_whole, format_reset_relative, format_reset_timestamp,
@@ -38,13 +39,13 @@ const QUOTA_MARK_SIZE: f32 = 13.0;
 
 /// One ring per available (or stale) subscription, in the order the server lists them, for
 /// the footer's left side. Clicking a ring opens Settings › Usage.
-pub fn quota_rings(app_state: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+pub fn quota_rings(app_state: &Entity<AppState>, rush: RushTheme, cx: &App) -> Vec<AnyElement> {
     app_state
         .read(cx)
         .subscriptions
         .iter()
         .filter(|sub| sub.is_available_or_stale())
-        .map(|sub| render_subscription_ring(app_state, sub, cx))
+        .map(|sub| render_subscription_ring(app_state, sub, rush, cx))
         .collect()
 }
 
@@ -168,16 +169,23 @@ impl ExhaustedQuota {
     /// `Claude Code limit reached, resets 20:02`, with the weekday or date when the reset is
     /// not today (the hover card's reset format, lower-cased to read mid-sentence).
     pub(crate) fn tooltip(&self, now: DateTime<Local>) -> String {
-        let reset = format_reset_relative(self.resets_at.as_deref(), now).map(|text| {
-            let mut chars = text.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_lowercase().chain(chars).collect()
-            })
-        });
-        match reset {
-            Some(reset) => format!("{} limit reached, {reset}", self.name),
-            None => format!("{} limit reached", self.name),
-        }
+        format!("{} limit reached{}", self.name, self.reset(now))
+    }
+
+    /// The same where the provider's name already stands: `Limit reached, resets 20:02`.
+    pub(crate) fn note(&self, now: DateTime<Local>) -> String {
+        format!("Limit reached{}", self.reset(now))
+    }
+
+    /// `, resets 20:02`, or nothing when the server did not say.
+    fn reset(&self, now: DateTime<Local>) -> String {
+        let Some(text) = format_reset_relative(self.resets_at.as_deref(), now) else {
+            return String::new();
+        };
+        let mut letters = text.chars();
+        let first = letters.next().map(char::to_lowercase);
+        let reset: String = first.into_iter().flatten().chain(letters).collect();
+        format!(", {reset}")
     }
 }
 
@@ -269,9 +277,9 @@ fn ring_look(sub: &SubscriptionMetrics, rush: &RushTheme) -> RingLook {
 fn render_subscription_ring(
     app_state: &Entity<AppState>,
     sub: &SubscriptionMetrics,
+    rush: RushTheme,
     cx: &App,
 ) -> AnyElement {
-    let rush = *cx.rush_theme();
     let using_credits = sub.is_using_credits();
     let look = ring_look(sub, &rush);
 
@@ -318,6 +326,7 @@ fn render_subscription_ring(
                 state.update(cx, |s, cx| {
                     s.navigate_settings(SettingsSectionKind::Providers, cx);
                 });
+                crate::menu_bar::show_app(cx);
             })
             .child(
                 div()
@@ -396,14 +405,11 @@ fn quota_card(
                 .child(sub.profile_name.clone()),
         );
 
-    let mut card = v_flex()
+    let mut card = floating_surface(v_flex(), &rush)
         .min_w(px(QUOTA_CARD_MIN_WIDTH))
         .max_w(px(QUOTA_CARD_MAX_WIDTH))
         .gap_3()
         .p_3()
-        .rounded(RADIUS_MD)
-        .bg(rush.raised)
-        .shadow(rush.shadow_float())
         .child(header)
         .when(using_credits || balance.is_some(), |this| {
             this.child(
@@ -906,5 +912,6 @@ mod tests {
             ..at(today)
         };
         assert_eq!(unknown.tooltip(local_now), "Codex limit reached");
+        assert_eq!(at(today).note(local_now), "Limit reached, resets 20:02");
     }
 }

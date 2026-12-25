@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-/// `GET/PUT/DELETE /api/agents/:id/telegram` and `POST …/telegram/pair` response.
+/// `GET/PUT/DELETE /api/bots/:id/telegram` and `POST …/telegram/pair` response.
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TelegramConnection {
@@ -86,7 +86,7 @@ pub fn paired_chat(status: &TelegramConnection) -> String {
 pub fn submit_label(token_configured: bool, pending: bool) -> &'static str {
     match (pending, token_configured) {
         (true, _) => "Connecting…",
-        (false, true) => "Save token",
+        (false, true) => "Save Token",
         (false, false) => "Connect",
     }
 }
@@ -94,8 +94,8 @@ pub fn submit_label(token_configured: bool, pending: bool) -> &'static str {
 pub fn pair_label(paired: bool, pending: bool) -> &'static str {
     match (pending, paired) {
         (true, _) => "Generating…",
-        (false, true) => "Pair another chat",
-        (false, false) => "Generate new code",
+        (false, true) => "Pair Another Chat",
+        (false, false) => "Generate New Code",
     }
 }
 

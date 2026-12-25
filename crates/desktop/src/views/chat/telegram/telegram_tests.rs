@@ -67,10 +67,10 @@ fn private_chat_identifies_only_the_paired_account() {
 #[test]
 fn labels_follow_the_connection_state() {
     assert_eq!(submit_label(false, false), "Connect");
-    assert_eq!(submit_label(true, false), "Save token");
+    assert_eq!(submit_label(true, false), "Save Token");
     assert_eq!(submit_label(true, true), "Connecting…");
-    assert_eq!(pair_label(true, false), "Pair another chat");
-    assert_eq!(pair_label(false, false), "Generate new code");
+    assert_eq!(pair_label(true, false), "Pair Another Chat");
+    assert_eq!(pair_label(false, false), "Generate New Code");
     assert_eq!(pair_label(false, true), "Generating…");
 }
 
@@ -99,10 +99,10 @@ fn routes_keep_the_token_in_the_body_and_escape_the_bot_id() {
     use crate::client::ApiClient;
     assert_eq!(
         ApiClient::telegram_path("main", ""),
-        "/api/agents/main/telegram"
+        "/api/bots/main/telegram"
     );
     assert_eq!(
         ApiClient::telegram_path("a/b", "/pair"),
-        "/api/agents/a%2Fb/telegram/pair"
+        "/api/bots/a%2Fb/telegram/pair"
     );
 }

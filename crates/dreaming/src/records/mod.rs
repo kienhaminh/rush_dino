@@ -31,10 +31,7 @@ pub(crate) use queries::{
 pub(crate) use store::{
     attach, insert_case, insert_change, insert_record, settle_waiting, NewRegressionCase,
 };
-pub(crate) use undo::{
-    admission, admission_subquery, blocked_evidence, canonical_attribute, last_admission_subquery,
-    rejection_of, revert, turned_down_edit,
-};
+pub(crate) use undo::{blocked_evidence, canonical_attribute, rejection_of, turned_down_edit};
 
 pub use rushdino_agent::memory::derived_records::{map_record, DerivedRecord, RECORD_COLUMNS};
 

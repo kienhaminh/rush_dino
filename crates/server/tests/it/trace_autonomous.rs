@@ -1,16 +1,9 @@
-//! P1-A2 traces for autonomous work and span retention.
-//!
-//! - Retention rolls seeded old spans into daily aggregates, deletes old
-//!   unpinned spans, keeps pinned ones, and a second run changes nothing.
-//!
-//! Failure modes this guards:
-//! - rollup double counts pinned spans or partially deleted days;
-//! - NULL agent keys defeat the aggregate primary key.
+//! P1-A2 traces for autonomous work.
 //!
 //! - A delegation is a child span of the delegating turn, with the
 //!   delegate's LLM call under it.
 //!
-//! Writes `trace_delegation.json` and `trace_retention.json` to `$CARGO_TARGET_TMPDIR`.
+//! Writes `trace_delegation.json` to `$CARGO_TARGET_TMPDIR`.
 use crate::support;
 use crate::support::{server::write_artifact, signed, signed::serve};
 
@@ -21,15 +14,12 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use chrono::{Duration as ChronoDuration, Utc};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
 };
 use serde_json::{json, Value};
-use sqlx::Row;
 
-const MODEL: &str = "gpt-6.2-astra";
 pub(crate) const SECRET: &str = "trace-autonomous-secret";
 
 pub(crate) use crate::support::text_of;
@@ -67,7 +57,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
     }
     if last_user.contains("message scout please") {
         return tool_call(
-            "message_agent",
+            "message_bot",
             json!({"to": "scout", "content": "Find three facts"}),
         );
     }
@@ -185,6 +175,39 @@ pub(crate) fn children_of(node: &Value) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
+/// These inbox turns produce a reply. The runtime can project a completed status
+/// before the trace writer persists the final excerpt and preceding child spans.
+pub(crate) async fn settled_inbox_trace(
+    client: &reqwest::Client,
+    base: &str,
+    agent_id: &str,
+) -> (Value, Value) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = get(
+                client,
+                format!("{base}/api/traces?agentId={agent_id}&limit=10"),
+            )
+            .await;
+            let items = list["items"].as_array().cloned().unwrap_or_default();
+            if let Some(root) = items.first() {
+                if root["status"] != "running" {
+                    assert_eq!(items.len(), 1, "one root: {list}");
+                    let trace_id = root["traceId"].as_str().expect("traceId");
+                    let tree = get(client, format!("{base}/api/traces/{trace_id}")).await;
+                    let span = &tree["root"]["span"];
+                    if span["status"] != "ok" || !span["outputExcerpt"].is_null() {
+                        return (list, tree);
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("inbox trace receives its final output")
+}
+
 #[tokio::test]
 async fn message_agent_links_main_turn_and_inbox_trace() {
     let home = tempfile::tempdir().expect("temp home");
@@ -192,7 +215,7 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
     let client = reqwest::Client::new();
     let scout = post_json(
         &client,
-        format!("{base}/api/agents"),
+        format!("{base}/api/bots"),
         json!({
             "name": "scout",
             "description": "Finds facts",
@@ -204,7 +227,7 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
     .await;
 
     let scout_id = scout["id"].as_str().expect("created bot UUID").to_owned();
-    let main = get(&client, format!("{base}/api/agents/main")).await;
+    let main = get(&client, format!("{base}/api/bots/main")).await;
     let main_id = main["id"].as_str().expect("Main UUID");
     turn(&base, "message scout please").await;
 
@@ -238,29 +261,11 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
         children
             .iter()
             .any(|child| child["span"]["kind"] == "tool_call"
-                && child["span"]["name"] == "message_agent"),
+                && child["span"]["name"] == "message_bot"),
         "{root}"
     );
 
-    let scout_tree = tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let list = get(
-                &client,
-                format!("{base}/api/traces?agentId={scout_id}&limit=5"),
-            )
-            .await;
-            if let Some(item) = list["items"].as_array().and_then(|items| items.first()) {
-                if item["status"] != "running" {
-                    let trace_id = item["traceId"].as_str().expect("traceId");
-                    return get(&client, format!("{base}/api/traces/{trace_id}")).await;
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .expect("scout inbox trace closes");
-
+    let (_, scout_tree) = settled_inbox_trace(&client, &base, &scout_id).await;
     let scout_root = &scout_tree["root"];
     assert_eq!(scout_root["span"]["name"], "inbox: scout", "{scout_root}");
     assert_eq!(scout_root["span"]["agentId"], scout_id, "{scout_root}");
@@ -278,235 +283,5 @@ async fn message_agent_links_main_turn_and_inbox_trace() {
     write_artifact(
         "trace_message_agent.json",
         &json!({"mainTrace": tree, "scoutTrace": scout_tree}),
-    );
-}
-
-struct Seed<'a> {
-    span_id: &'a str,
-    day: chrono::NaiveDate,
-    kind: &'a str,
-    status: &'a str,
-    failure_class: Option<&'a str>,
-    agent_id: Option<&'a str>,
-    tokens: (i64, i64, i64),
-    cost: i64,
-    duration_ms: i64,
-    pinned: bool,
-}
-
-async fn seed(pool: &sqlx::SqlitePool, seed: Seed<'_>) {
-    let started = format!("{}T12:00:00+00:00", seed.day);
-    sqlx::query(
-        "INSERT INTO trace_spans (span_id, trace_id, parent_span_id, kind, name, status, failure_class, \
-         agent_id, model, retention_pin, prompt_tokens, completion_tokens, cache_read_tokens, \
-         cost_micro_usd, duration_ms, started_at, ended_at, created_at) \
-         VALUES (?1, ?2, NULL, ?3, ?3, ?4, ?5, ?6, 'gpt-6.2-astra', ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13, ?13)",
-    )
-    .bind(seed.span_id)
-    .bind(format!("trace-{}", seed.span_id))
-    .bind(seed.kind)
-    .bind(seed.status)
-    .bind(seed.failure_class)
-    .bind(seed.agent_id)
-    .bind(i64::from(seed.pinned))
-    .bind(seed.tokens.0)
-    .bind(seed.tokens.1)
-    .bind(seed.tokens.2)
-    .bind(seed.cost)
-    .bind(seed.duration_ms)
-    .bind(started)
-    .execute(pool)
-    .await
-    .expect("seed span");
-}
-
-async fn aggregates(pool: &sqlx::SqlitePool) -> Vec<Value> {
-    sqlx::query("SELECT * FROM trace_daily_aggregates ORDER BY day, agent_id, kind")
-        .fetch_all(pool)
-        .await
-        .expect("aggregates")
-        .iter()
-        .map(|row| {
-            json!({
-                "day": row.get::<String, _>("day"),
-                "agentId": row.get::<String, _>("agent_id"),
-                "model": row.get::<String, _>("model"),
-                "kind": row.get::<String, _>("kind"),
-                "spanCount": row.get::<i64, _>("span_count"),
-                "failureCount": row.get::<i64, _>("failure_count"),
-                "failuresByClass": serde_json::from_str::<Value>(&row.get::<String, _>("failures_by_class_json")).unwrap(),
-                "promptTokens": row.get::<i64, _>("prompt_tokens"),
-                "completionTokens": row.get::<i64, _>("completion_tokens"),
-                "cacheReadTokens": row.get::<i64, _>("cache_read_tokens"),
-                "costMicroUsd": row.get::<i64, _>("cost_micro_usd"),
-                "p50": row.get::<Option<i64>, _>("latency_p50_ms"),
-                "p95": row.get::<Option<i64>, _>("latency_p95_ms"),
-                "p99": row.get::<Option<i64>, _>("latency_p99_ms"),
-            })
-        })
-        .collect()
-}
-
-async fn span_ids(pool: &sqlx::SqlitePool) -> Vec<String> {
-    sqlx::query_scalar("SELECT span_id FROM trace_spans ORDER BY span_id")
-        .fetch_all(pool)
-        .await
-        .expect("span ids")
-}
-
-#[tokio::test]
-async fn retention_rolls_up_old_spans_and_keeps_pinned_ones() {
-    let home = tempfile::tempdir().expect("temp home");
-    let pool = rushdino_common::test_db::file_pool(&home.path().join("trace.db"))
-        .await
-        .expect("pool");
-
-    let now = Utc::now();
-    let old = (now - ChronoDuration::days(40)).date_naive();
-    let recent = (now - ChronoDuration::days(2)).date_naive();
-    let today = now.date_naive();
-    let base = Seed {
-        span_id: "",
-        day: old,
-        kind: "llm_call",
-        status: "ok",
-        failure_class: None,
-        agent_id: None,
-        tokens: (0, 0, 0),
-        cost: 0,
-        duration_ms: 0,
-        pinned: false,
-    };
-    for (i, duration) in [100, 200, 300, 400].into_iter().enumerate() {
-        seed(
-            &pool,
-            Seed {
-                span_id: ["old-llm-1", "old-llm-2", "old-llm-3", "old-llm-4"][i],
-                tokens: (1_000, 100, 500),
-                cost: 250,
-                duration_ms: duration,
-                ..base
-            },
-        )
-        .await;
-    }
-    seed(
-        &pool,
-        Seed {
-            span_id: "old-llm-failed",
-            status: "error",
-            failure_class: Some("provider_error"),
-            duration_ms: 1_000,
-            ..base
-        },
-    )
-    .await;
-    seed(
-        &pool,
-        Seed {
-            span_id: "old-tool-pinned",
-            kind: "tool_call",
-            status: "error",
-            failure_class: Some("tool_error"),
-            agent_id: Some("researcher"),
-            duration_ms: 50,
-            pinned: true,
-            ..base
-        },
-    )
-    .await;
-    seed(
-        &pool,
-        Seed {
-            span_id: "recent-attempt",
-            day: recent,
-            kind: "node_attempt",
-            status: "error",
-            failure_class: Some("timeout"),
-            agent_id: Some("researcher"),
-            duration_ms: 60_000,
-            ..base
-        },
-    )
-    .await;
-    seed(
-        &pool,
-        Seed {
-            span_id: "today-llm",
-            day: today,
-            tokens: (10, 1, 0),
-            duration_ms: 5,
-            ..base
-        },
-    )
-    .await;
-
-    let first = rushdino_agent::tracing::retention::run(&pool, 30, now)
-        .await
-        .expect("retention");
-    let after_first = aggregates(&pool).await;
-    let remaining = span_ids(&pool).await;
-
-    assert_eq!(first.spans_deleted, 5, "{first:?}");
-    assert_eq!(
-        remaining,
-        vec!["old-tool-pinned", "recent-attempt", "today-llm"],
-        "old unpinned spans are gone, pinned and recent remain"
-    );
-    assert_eq!(after_first.len(), 3, "{after_first:#?}");
-
-    let old_llm = &after_first[0];
-    assert_eq!(old_llm["day"], old.to_string());
-    assert_eq!(old_llm["kind"], "llm_call");
-    assert_eq!(old_llm["agentId"], "");
-    assert_eq!(old_llm["model"], MODEL);
-    assert_eq!(old_llm["spanCount"], 5);
-    assert_eq!(old_llm["failureCount"], 1);
-    assert_eq!(old_llm["failuresByClass"], json!({"provider_error": 1}));
-    assert_eq!(old_llm["promptTokens"], 4_000);
-    assert_eq!(old_llm["completionTokens"], 400);
-    assert_eq!(old_llm["cacheReadTokens"], 2_000);
-    assert_eq!(old_llm["costMicroUsd"], 1_000);
-    assert_eq!(old_llm["p50"], 300);
-    assert_eq!(old_llm["p95"], 1_000);
-    assert_eq!(old_llm["p99"], 1_000);
-
-    let old_tool = &after_first[1];
-    assert_eq!(old_tool["day"], old.to_string());
-    assert_eq!(old_tool["agentId"], "researcher");
-    assert_eq!(old_tool["kind"], "tool_call");
-    assert_eq!(old_tool["failuresByClass"], json!({"tool_error": 1}));
-
-    let recent_attempt = &after_first[2];
-    assert_eq!(recent_attempt["day"], recent.to_string());
-    assert_eq!(recent_attempt["kind"], "node_attempt");
-    assert_eq!(recent_attempt["failuresByClass"], json!({"timeout": 1}));
-    assert!(
-        after_first
-            .iter()
-            .all(|row| row["day"] != today.to_string()),
-        "today is not complete and must not be rolled up"
-    );
-
-    let second = rushdino_agent::tracing::retention::run(&pool, 30, now)
-        .await
-        .expect("second retention");
-    assert_eq!(second.spans_deleted, 0, "{second:?}");
-    assert!(second.days_rolled_up.is_empty(), "{second:?}");
-    assert_eq!(
-        aggregates(&pool).await,
-        after_first,
-        "rerun must not double count"
-    );
-    assert_eq!(span_ids(&pool).await, remaining);
-
-    write_artifact(
-        "trace_retention.json",
-        &json!({
-            "now": now.to_rfc3339(),
-            "first": {"daysRolledUp": first.days_rolled_up, "spansDeleted": first.spans_deleted},
-            "aggregates": after_first,
-            "remainingSpans": remaining,
-        }),
     );
 }

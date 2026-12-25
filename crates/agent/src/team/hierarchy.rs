@@ -365,14 +365,17 @@ impl HierarchyStore {
         };
         org.check_reports_to(&bot, &manager)?;
         let stored = (manager != org.main_id()).then_some(manager);
+        let mut tx = self.pool.begin().await?;
         let res = sqlx::query("UPDATE bots SET reports_to = ?2 WHERE id = ?1")
             .bind(&bot)
             .bind(stored.as_deref())
-            .execute(self.pool.as_ref())
+            .execute(&mut *tx)
             .await?;
         if res.rows_affected() == 0 {
             return Err(AppError::NotFound(format!("unknown agent: {bot}")));
         }
+        rushdino_context::sync_bot_by_id_in(&mut tx, &bot).await?;
+        tx.commit().await?;
         Ok(())
     }
 

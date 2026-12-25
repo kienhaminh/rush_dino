@@ -1,30 +1,4 @@
-use super::{active_work, refuse_after_failed_update};
-
-#[tokio::test]
-async fn readiness_counts_running_dreams_and_ignores_completed_runs() {
-    let home = tempfile::tempdir().unwrap();
-    let pool = rushdino_common::test_db::file_pool(&home.path().join("data.db"))
-        .await
-        .unwrap();
-
-    assert!(active_work(&pool).await.unwrap().is_empty());
-
-    sqlx::query(
-        "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES ('dream', 'manual', 'running', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(active_work(&pool).await.unwrap(), ["dream_run"]);
-
-    sqlx::query(
-        "UPDATE dream_runs SET status = 'completed', finished_at = 'later' WHERE id = 'dream'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert!(active_work(&pool).await.unwrap().is_empty());
-}
+use super::refuse_after_failed_update;
 
 #[tokio::test]
 async fn durable_lease_refuses_new_work_but_expires_after_updater_disappears() {
@@ -98,6 +72,16 @@ async fn passive_readiness_check_acquires_no_maintenance_lease() {
     assert!(!busy.ready);
     assert_eq!(busy.busy, vec!["dream_run".to_owned()]);
     assert_eq!(busy.lease_seconds, 0);
+
+    sqlx::query(
+        "UPDATE dream_runs SET status = 'completed', finished_at = 'later' WHERE id = 'dream'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let completed = super::readiness_snapshot_with(&pool, &bg).await.unwrap();
+    assert!(completed.ready);
+    assert!(completed.busy.is_empty());
 }
 
 #[test]

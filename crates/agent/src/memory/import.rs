@@ -259,7 +259,10 @@ async fn import_general(
         .bind(&now)
         .execute(&mut **tx)
         .await?;
-        added += result.rows_affected() as usize;
+        if result.rows_affected() > 0 {
+            rushdino_context::sync_derived_record_by_id_in(tx, &id, None).await?;
+            added += result.rows_affected() as usize;
+        }
     }
     Ok(added)
 }
@@ -273,9 +276,9 @@ async fn import_seat_notes(
         return Ok(0);
     }
     let result = sqlx::query(
-        "INSERT INTO bot_seat_notes (bot_id, version, text, source, created_at) \
+        "INSERT INTO bot_notes (bot_id, version, text, source, created_at) \
          SELECT ?1, 1, ?2, 'import', ?3 \
-         WHERE NOT EXISTS (SELECT 1 FROM bot_seat_notes WHERE bot_id = ?1)",
+         WHERE NOT EXISTS (SELECT 1 FROM bot_notes WHERE bot_id = ?1)",
     )
     .bind(bot)
     .bind(content.trim())

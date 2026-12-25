@@ -103,14 +103,14 @@ pub(crate) async fn deliver_pending(
                     .map_err(|e| e.message)?;
                 let body = crate::views::composer::attached_source_text(&record.text, &refs);
                 let serialized = match &record.target {
-                    DraftTarget::Space {
-                        path, selection, ..
-                    } => serde_json::to_string(&crate::models::spaces::FileMessageRequest {
-                        path: path.clone(),
-                        message: body.clone(),
-                        selection: selection.clone(),
-                    })
-                    .map_err(|e| e.to_string())?,
+                    DraftTarget::Space { path, parent, .. } => {
+                        serde_json::to_string(&crate::models::spaces::FileMessageRequest {
+                            path: path.clone(),
+                            message: body.clone(),
+                            parent_id: parent.clone(),
+                        })
+                        .map_err(|e| e.to_string())?
+                    }
                     _ => body.clone(),
                 };
                 let prepared = PreparedDraft {
@@ -158,22 +158,16 @@ pub(crate) async fn deliver_pending(
                 DraftTarget::Space {
                     space_id,
                     path,
-                    run_id,
-                    selection,
+                    parent,
                     ..
                 } => {
                     let request = crate::models::spaces::FileMessageRequest {
                         path: path.clone(),
                         message: prepared.body.clone(),
-                        selection: selection.clone(),
+                        parent_id: parent.clone(),
                     };
                     retry(|| {
-                        api.space_file_message_with_id(
-                            space_id,
-                            request.clone(),
-                            run_id.as_deref(),
-                            &prepared.request_id,
-                        )
+                        api.space_file_message(space_id, request.clone(), &prepared.request_id)
                     })
                     .await
                     .map_err(|e| e.message)?;
@@ -258,7 +252,7 @@ impl ApiClient {
             let digest = hex::encode(hash.finalize());
             let body = json!({"conversationId": conversation, "name": name, "size": size, "sha256": digest});
             let source: Source =
-                retry(|| self.post_json("/api/context-hub/sources", Some(&body))).await?;
+                retry(|| self.post_json("/api/context/sources", Some(&body))).await?;
             if !valid_id(&source.id) || !source.matches_upload(conversation, &name, size, &digest) {
                 return Err(error("Invalid source upload response"));
             }
@@ -271,11 +265,11 @@ impl ApiClient {
                 file.read_exact(&mut buf[..length])
                     .await
                     .map_err(|_| error("File changed while being sent; select it again"))?;
-                let route = format!("/api/context-hub/sources/{}/pieces/{offset}", source.id);
+                let route = format!("/api/context/sources/{}/pieces/{offset}", source.id);
                 retry(|| self.put_bytes(&route, buf[..length].to_vec())).await?;
                 offset += length as u64;
             }
-            let route = format!("/api/context-hub/sources/{}/finish", source.id);
+            let route = format!("/api/context/sources/{}/finish", source.id);
             let receipt: Source = retry(|| self.post_json(&route, None)).await?;
             if !receipt.ready
                 || receipt.id != source.id
@@ -295,7 +289,7 @@ impl ApiClient {
         if !valid_id(id) {
             return Err(error("Invalid source link"));
         }
-        let route = format!("/api/context-hub/sources/{id}");
+        let route = format!("/api/context/sources/{id}");
         let source: Source = retry(|| self.get(&route)).await?;
         if source.id != id
             || !source.ready
@@ -437,11 +431,11 @@ mod tests {
                 let metadata = json!({"id":server_id,"conversationId":"desktop-peer:bot","name":"original.txt","size":expected.len(),"written":if step == 0 {0} else {expected.len()},"ready":step >= 3,"sha256":server_digest}).to_string();
                 let (status, body) = match step {
                     0 => {
-                        assert!(header.starts_with("POST /api/context-hub/sources "));
+                        assert!(header.starts_with("POST /api/context/sources "));
                         ("200 OK", metadata.into_bytes())
                     }
                     1 | 2 => {
-                        assert!(header.starts_with("PUT /api/context-hub/sources/"));
+                        assert!(header.starts_with("PUT /api/context/sources/"));
                         assert_eq!(&data[header_end..], expected);
                         if step == 1 {
                             ("503 Service Unavailable", b"temporary".to_vec())
@@ -454,7 +448,7 @@ mod tests {
                         ("200 OK", metadata.into_bytes())
                     }
                     4 | 5 => {
-                        assert!(header.starts_with("POST /api/agents/bot/assign "));
+                        assert!(header.starts_with("POST /api/bots/bot/assign "));
                         if step == 4 {
                             first_admission = data[header_end..].to_vec();
                             ("409 Conflict", b"retry later".to_vec())
@@ -631,7 +625,7 @@ mod tests {
                     json!({ "written": data.len() - header_end }).to_string()
                 } else if first_line.starts_with("POST /api/uploads/up-1/finish ") {
                     json!({ "paths": [server_uploaded_path] }).to_string()
-                } else if first_line.starts_with("POST /api/context-hub/sources ") {
+                } else if first_line.starts_with("POST /api/context/sources ") {
                     json!({
                         "id": server_source_id,
                         "conversationId": "chat",
@@ -642,7 +636,7 @@ mod tests {
                         "sha256": server_digest,
                     })
                     .to_string()
-                } else if first_line.starts_with("PUT /api/context-hub/sources/") {
+                } else if first_line.starts_with("PUT /api/context/sources/") {
                     json!({
                         "id": server_source_id,
                         "conversationId": "chat",
@@ -694,12 +688,12 @@ mod tests {
         assert!(
             routes
                 .iter()
-                .any(|r| r.starts_with("POST /api/context-hub/sources "))
+                .any(|r| r.starts_with("POST /api/context/sources "))
         );
         assert_eq!(
             routes
                 .iter()
-                .filter(|r| r.starts_with("POST /api/context-hub/sources "))
+                .filter(|r| r.starts_with("POST /api/context/sources "))
                 .count(),
             1
         );

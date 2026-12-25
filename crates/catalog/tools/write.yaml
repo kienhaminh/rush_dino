@@ -1,6 +1,7 @@
 name: write
 description: >-
-  Create a file or replace a whole text file after reading it. Prefer edit for partial changes.
+  Create a file, or replace a whole text file after reading it with `read`; what `bash` printed does
+  not count. Prefer edit for partial changes.
   Server paths must be inside the workspace. Server overwrites reject stale reads, preserve line
   endings and final newline, and return a unified diff. Re-read after changes.
 parameters:

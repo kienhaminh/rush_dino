@@ -34,7 +34,7 @@ pub(crate) async fn prepare_prior_history(
     if !excluded_ids.is_empty() {
         messages.retain(|message| !excluded_ids.iter().any(|id| id == &message.id));
     }
-    messages = crate::context::completed_tool_history(&messages);
+    messages = crate::conversation::context_window::completed_tool_history(&messages);
     if let Some(last) = messages.last_mut() {
         last.cache_breakpoint = Some(true);
     }

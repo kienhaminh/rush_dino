@@ -48,6 +48,7 @@ pub enum SkillsAction {
         json: bool,
     },
     /// Remove a skill
+    #[command(alias = "delete")]
     Remove {
         name: String,
         #[arg(long)]

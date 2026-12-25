@@ -6,17 +6,14 @@ use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
 use rushdino_common::{AppError, Result};
 
 pub mod browser;
-pub mod capabilities;
 pub mod channel_history;
 mod channel_profile;
-mod channel_react;
-mod channel_schedule;
 mod channel_send;
 pub mod channels;
 mod context_source;
-mod knowledge;
 mod preview_render;
 pub mod spaces;
+pub mod video;
 mod vision;
 
 /// Server-owned core tools exposed to Main and teammates.
@@ -39,10 +36,6 @@ impl ToolContributor for ServerCoreToolContributor {
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = vec![
-            Arc::new(knowledge::KnowledgeTool::new(
-                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
-                self.pool.clone(),
-            )),
             Arc::new(context_source::ContextSource {
                 pool: self.pool.clone(),
                 audio_transcriber: self.audio_transcriber.clone(),
@@ -51,7 +44,10 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.pool.clone(),
                 self.data_dir.clone(),
             ))),
-            Arc::new(capabilities::CapabilitiesTool),
+            Arc::new(video::VideoTool::new(
+                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
+                self.audio_transcriber.clone(),
+            )),
             Arc::new(vision::ViewImage(self.data_dir.clone())),
             Arc::new(vision::RenderPreview(self.data_dir.clone())),
             Arc::new(channels::ChannelMemoryTool::new(
@@ -59,11 +55,6 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.channel_platforms.clone(),
             )),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
-            Arc::new(channel_schedule::ChannelScheduleTool::new(
-                self.pool.clone(),
-                self.channel_platforms.clone(),
-                self.channel_outbox.clone(),
-            )),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -75,10 +66,6 @@ impl ToolContributor for ServerCoreToolContributor {
                 home: self.data_dir.clone(),
                 platforms: self.channel_platforms.clone(),
             }),
-            Arc::new(channel_react::ChannelReactTool::new(
-                self.pool.clone(),
-                self.channel_platforms.clone(),
-            )),
             Arc::new(channels::ChannelRolesTool::new(
                 self.pool.clone(),
                 self.channel_platforms.clone(),
@@ -102,17 +89,14 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
 fn yaml_matches_tool_arguments() {
     use rushdino_agent::tool_catalog::check_schema;
     check_schema::<browser::BrowserTool>();
-    check_schema::<capabilities::CapabilitiesTool>();
     check_schema::<channel_history::ChannelHistoryTool>();
     check_schema::<channels::ChannelMemoryTool>();
     check_schema::<channel_profile::ChannelProfileTool>();
-    check_schema::<channel_react::ChannelReactTool>();
     check_schema::<channels::ChannelRolesTool>();
-    check_schema::<channel_schedule::ChannelScheduleTool>();
     check_schema::<channel_send::ChannelSendTool>();
     check_schema::<context_source::ContextSource>();
-    check_schema::<knowledge::KnowledgeTool>();
     check_schema::<vision::RenderPreview>();
     check_schema::<spaces::SpaceTool>();
+    check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();
 }

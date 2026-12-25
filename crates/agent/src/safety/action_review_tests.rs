@@ -45,6 +45,25 @@ fn telegram_memory_claims_need_the_matching_commit_in_this_turn() {
         ..Default::default()
     };
     assert!(unconfirmed_memory(&ordinary, "Đã lưu file.").is_none());
+    let reminder = ToolExecutionContext {
+        actor_id: "main".into(),
+        actor_is_main: true,
+        operator_chat_id: ctx.operator_chat_id.clone(),
+        action_request: Some(Arc::from(
+            "Nhớ kiểm tra file A và nhớ cập nhật báo cáo nhé.",
+        )),
+        ..Default::default()
+    };
+    assert!(unconfirmed_memory(&reminder, "Mình đã lưu file báo cáo.").is_none());
+    assert!(unconfirmed_memory(&reminder, "Mình đã cập nhật báo cáo.").is_none());
+    let mixed = ToolExecutionContext {
+        actor_id: "main".into(),
+        actor_is_main: true,
+        operator_chat_id: ctx.operator_chat_id.clone(),
+        action_request: Some(Arc::from("Nhớ kiểm tra file A và ghi nhớ mã là Cam.")),
+        ..Default::default()
+    };
+    assert!(unconfirmed_memory(&mixed, "Mình đã lưu mã dự án.").is_some());
 }
 
 #[test]
@@ -130,7 +149,7 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
         "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','43','hello','routed','11111111-1111-4111-8111-111111111111','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','11111111-1111-4111-8111-111111111111','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let ctx = ToolExecutionContext {
@@ -186,7 +205,7 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
         .execute(pool.as_ref())
         .await
         .unwrap();
-    for name in ["write", "edit", "glob", "grep", "background_process"] {
+    for name in ["write", "edit", "glob", "grep"] {
         let calls = Arc::new(AtomicUsize::new(0));
         let tool = CountedTool {
             name,
@@ -273,11 +292,7 @@ async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
     let send = Arc::new(AtomicUsize::new(0));
     for (name, scope, calls) in [
         ("private_workspace", ActionScope::Workspace, private.clone()),
-        (
-            "message_agent",
-            ActionScope::Conversation,
-            delegation.clone(),
-        ),
+        ("message_bot", ActionScope::Conversation, delegation.clone()),
         (
             "public_lookup",
             ActionScope::PublicOrCurrentChat,
@@ -300,7 +315,7 @@ async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
         telegram_card_dm_id: Some("telegram-dm:main:1:2".into()),
         ..Default::default()
     };
-    for name in ["private_workspace", "message_agent"] {
+    for name in ["private_workspace", "message_bot"] {
         let result = invoke(registry.clone(), &ctx, name, json!({})).await;
         assert!(result.is_error, "{name}: {}", result.output);
         assert_eq!(result.failure_kind.as_deref(), Some("action_blocked"));
@@ -320,6 +335,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
     let ctx = ToolContext {
         conversation_id: Some("chat".into()),
         mission_id: Some("space-file-test".into()),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
         ..Default::default()
     };
     ctx.operator_messages
@@ -405,6 +421,123 @@ async fn artifact_chat_uses_only_the_named_client_file() {
         for path in ["~/Downloads/my report.md", "/tmp/report.txt"] {
             invoke(client_registry.clone(), &ctx, name, json!({"path":path})).await;
         }
-        assert_eq!(calls.load(Ordering::SeqCst), before + 2);
+        let expected = if name == "read" { before + 2 } else { before };
+        assert_eq!(calls.load(Ordering::SeqCst), expected, "{name}");
+    }
+
+    // Even when explicitly mentioned by the user, sensitive paths stay blocked for read.
+    let sensitive_paths = [
+        "/home/me/.ssh/id_rsa",
+        "/home/me/.aws/config",
+        "/home/me/.gnupg/secring.gpg",
+        "/home/me/.env",
+        "/home/me/.rushdino/credentials.toml",
+        "/home/me/.zshrc",
+        "/home/me/.bashrc",
+        "/home/me/.profile",
+        "/home/me/credentials.json",
+        "/home/me/secrets.json",
+        "/home/me/server.pem",
+        "/home/me/private.key",
+        "~/.config/gh/hosts.yml",
+        "~/.codex/auth.json",
+        "~/.claude/.credentials.json",
+        "~/.gemini/oauth_creds.json",
+        "~/.netrc",
+        "~/.kube/config",
+        "~/.docker/config.json",
+        "~/Library/Cookies/Cookies.binarycookies",
+        "~/Library/Keychains/login.keychain-db",
+        "~/Library/Application Support/Google/Chrome/Default/Login Data",
+        "/etc/passwd",
+        "/tmp/report.txt\\..\\secret.md",
+    ];
+    let sensitive_ctx = ToolContext {
+        conversation_id: Some("chat".into()),
+        mission_id: Some("space-file-test".into()),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
+        ..Default::default()
+    };
+    sensitive_ctx.operator_messages.write().unwrap().push(
+        crate::runtime_context::OperatorMessage {
+            id: "orig-sensitive".into(),
+            text: sensitive_paths.join(" "),
+            conversation_id: "chat".into(),
+            said_at: chrono::Utc::now(),
+        },
+    );
+    let client_registry = Arc::new(ToolRegistry::new());
+    client_registry
+        .runtimes()
+        .register_device(rushdino_client_rpc::DeviceDescriptor {
+            device_id: "desktop-1".into(),
+            device_name: "Desktop".into(),
+            platform: "macos".into(),
+            arch: "aarch64".into(),
+            capabilities: vec!["fs".into()],
+            tools: vec![],
+            connected_at_unix: 1,
+        });
+    client_registry.register(ClientCountedTool("read", calls.clone()));
+    let before = calls.load(Ordering::SeqCst);
+    for path in sensitive_paths {
+        let outcome = invoke(
+            client_registry.clone(),
+            &sensitive_ctx,
+            "read",
+            json!({"path": path}),
+        )
+        .await;
+        assert!(outcome.is_error, "sensitive path must be blocked: {path}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), before);
+
+    // `~` and `$HOME` equivalents match the same supplied non-sensitive file,
+    // while sensitive paths stay blocked in both forms.
+    if let Some(home) = std::env::var_os("HOME")
+        .and_then(|h| h.to_str().map(|s| s.trim_end_matches('/').to_owned()))
+        .filter(|s| !s.is_empty())
+    {
+        let tilde_doc = "~/Desktop/rushdino-supplied-test.md";
+        let abs_doc = format!("{home}/Desktop/rushdino-supplied-test.md");
+        let abs_secret = format!("{home}/.ssh/id_rsa");
+        let home_ctx = ToolContext {
+            conversation_id: Some("chat-home".into()),
+            mission_id: Some("space-file-test".into()),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
+            ..Default::default()
+        };
+        home_ctx
+            .operator_messages
+            .write()
+            .unwrap()
+            .push(crate::runtime_context::OperatorMessage {
+                id: "orig-home".into(),
+                text: format!("Read {tilde_doc} and ~/.ssh/id_rsa"),
+                conversation_id: "chat-home".into(),
+                said_at: chrono::Utc::now(),
+            });
+        let before = calls.load(Ordering::SeqCst);
+        let ok = invoke(
+            client_registry.clone(),
+            &home_ctx,
+            "read",
+            json!({"path": abs_doc}),
+        )
+        .await;
+        assert!(
+            !ok.is_error,
+            "expected $HOME equivalent to pass: {}",
+            ok.output
+        );
+        let blocked = invoke(
+            client_registry.clone(),
+            &home_ctx,
+            "read",
+            json!({"path": abs_secret}),
+        )
+        .await;
+        assert!(blocked.is_error, "sensitive $HOME path must remain blocked");
+        assert_eq!(calls.load(Ordering::SeqCst), before + 1);
     }
 }

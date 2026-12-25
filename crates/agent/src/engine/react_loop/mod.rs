@@ -504,7 +504,8 @@ async fn drive(
         }
 
         if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed = crate::context::completed_tool_history(&messages);
+            let mut completed =
+                crate::conversation::context_window::completed_tool_history(&messages);
             mark_rolling_cache_breakpoint(&mut completed);
             *snap = Some(Arc::new(completed));
         }
@@ -617,14 +618,16 @@ async fn drive_cli_headless(
     tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let active_tools = session_ctx.offered_definitions(exec_ctx);
+    let active_tools =
+        crate::tool_search::without_search(session_ctx.offered_definitions(exec_ctx));
     let mut all_timing = Vec::new();
     let mut ui_widgets = Vec::new();
     let mut round = 0;
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
         if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed = crate::context::completed_tool_history(&messages);
+            let mut completed =
+                crate::conversation::context_window::completed_tool_history(&messages);
             mark_rolling_cache_breakpoint(&mut completed);
             *snap = Some(Arc::new(completed));
         }
@@ -683,6 +686,7 @@ async fn drive_cli_headless(
             let response = turns
                 .conclude(response, outcome.presented, ui_widgets, &mut messages)
                 .await?;
+            let messages = completion_transcript(messages, Vec::new());
             return Ok((response, messages, all_timing));
         }
         // As in the native loop, the answer written before these messages is not shown.
@@ -714,7 +718,10 @@ async fn drive_cli_headless(
 fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
     if crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
-        || crate::mission_folders::desktop_mission(exec_ctx.mission_id.as_deref())
+        || matches!(
+            exec_ctx.space_binding,
+            crate::space_binding::SpaceBinding::DesktopSpace { .. }
+        )
     {
         return CliSandbox::ChannelRestricted;
     }
@@ -722,7 +729,7 @@ fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
         return CliSandbox::Scratch;
     }
     match &exec_ctx.workspace_override {
-        Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
+        Some(root) if exec_ctx.turn != crate::caller::TurnAuthority::Background => {
             CliSandbox::Workspace { root: root.clone() }
         }
         _ => CliSandbox::Scratch,

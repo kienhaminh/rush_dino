@@ -324,27 +324,30 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
 
 pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
     matches!(tool.metadata().source, ToolSource::BuiltIn)
-        && matches!(
-            tool.name(),
-            "write" | "edit" | "glob" | "grep" | "background_process"
-        )
+        && matches!(tool.name(), "write" | "edit" | "glob" | "grep")
 }
 
-/// File chats must never fall back to a bot's backend working directory.
-pub(crate) fn unavailable_in_space(mission: Option<&str>, name: &str) -> bool {
-    crate::mission_folders::desktop_mission(mission)
-        && matches!(
+/// File chats must never fall back to a bot's backend working directory. `bash` runs there in a
+/// folder of its own ([`crate::tools::bash`]), for checks.
+pub(crate) fn unavailable_in_space(space: &crate::space_binding::SpaceBinding, name: &str) -> bool {
+    match space {
+        crate::space_binding::SpaceBinding::DesktopSpace { .. } => matches!(
             name,
-            "bash"
-                | "background_process"
+            "background_process"
                 | "glob"
                 | "grep"
                 | "git_remote"
                 | "github"
                 | "build"
-                | "capabilities"
+                | "codex_request_guide"
                 | "generate_image"
-        )
+                | "view_image"
+                | "preview_html"
+                | "runtime"
+        ),
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. }
+        | crate::space_binding::SpaceBinding::None => false,
+    }
 }
 
 pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
@@ -362,6 +365,7 @@ pub struct SessionToolContext {
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
     workspace_catalog: bool,
     group_operator: bool,
+    at_hand: Vec<&'static str>,
 }
 
 impl SessionToolContext {
@@ -373,6 +377,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -385,6 +390,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -401,7 +407,18 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: true,
             group_operator: false,
+            at_hand: Vec::new(),
         }
+    }
+
+    /// Pre-loads specific deferred tools for this turn so the model skips a `tool_search` hop.
+    pub fn with_at_hand(mut self, names: &[&'static str]) -> Self {
+        for &name in names {
+            if !self.at_hand.contains(&name) {
+                self.at_hand.push(name);
+            }
+        }
+        self
     }
 
     /// Creates a context with only the named built-in tools and no external tools or tool
@@ -419,6 +436,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -436,16 +454,8 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
-    }
-
-    /// Appends `extra` tools, replacing any existing tool with the same name.
-    pub fn with_added_tools(mut self, extra: Vec<Arc<dyn Tool>>) -> Self {
-        let mut combined = self.tools;
-        combined.extend(extra);
-        self.tools = dedup_tools(combined);
-        self.cached_base_defs = OnceLock::new();
-        self
     }
 
     pub fn with_tool_metrics(
@@ -546,10 +556,10 @@ impl SessionToolContext {
         scoped.repo_context = registry.repo_context.clone();
         scoped.runtimes = registry.runtimes.clone();
         scoped.background_process_available = self.tools.iter().any(|tool| {
-            tool.name() == "background_process"
+            tool.name() == "bash"
                 && matches!(tool.metadata().source, ToolSource::BuiltIn)
-                && !registry.is_disabled(tool.name())
-        });
+                && !registry.is_disabled("bash")
+        }) && !registry.is_disabled("background_process");
         let external = self
             .external
             .as_ref()
@@ -570,6 +580,7 @@ impl SessionToolContext {
                 cached_base_defs: OnceLock::new(),
                 workspace_catalog: self.workspace_catalog,
                 group_operator: false,
+                at_hand: self.at_hand.clone(),
             },
         )
     }
@@ -597,16 +608,18 @@ impl SessionToolContext {
 
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
-    pub fn active_prompt_guides(&self, mission: Option<&str>) -> Vec<String> {
+    pub fn active_prompt_guides(&self, space: &crate::space_binding::SpaceBinding) -> Vec<String> {
         let mut tools = dedup_tools(
             self.visible_tools()
-                .filter(|tool| !unavailable_in_space(mission, tool.name()))
+                .filter(|tool| !unavailable_in_space(space, tool.name()))
                 .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
                 .cloned(),
         );
         tools.sort_by(|a, b| a.name().cmp(b.name()));
         tools
             .iter()
+            // There bash is only for checks ([`crate::tools::bash::for_file_chat`]).
+            .filter(|tool| !(space.is_desktop_space() && tool.name() == "bash"))
             .filter_map(|tool| tool.prompt_guide().map(str::to_owned))
             .collect()
     }
@@ -649,7 +662,23 @@ impl SessionToolContext {
         let discover = self.workspace_catalog
             && ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(ctx).is_none();
-        crate::tool_search::TurnTools::new(self.offered_definitions(ctx), registry, discover)
+        let mut at_hand = self.at_hand.clone();
+        if ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
+        {
+            at_hand.push("group_chat");
+        }
+        if ctx.is_desktop_space() {
+            at_hand.push("space");
+        }
+        crate::tool_search::TurnTools::new(
+            self.offered_definitions(ctx),
+            registry,
+            discover,
+            &at_hand,
+        )
     }
 
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
@@ -658,7 +687,7 @@ impl SessionToolContext {
         let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
             .into_iter()
             .filter(|tool| {
-                !tool.offered(ctx) || unavailable_in_space(ctx.mission_id.as_deref(), tool.name())
+                !tool.offered(ctx) || unavailable_in_space(&ctx.space_binding, tool.name())
             })
             .map(|tool| tool.name().to_owned())
             .collect();
@@ -669,6 +698,15 @@ impl SessionToolContext {
         if crate::team_ops::is_peer_operator_turn(ctx) {
             if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
                 crate::tools::manage_bots::peer_actions(bots);
+            }
+        } else if !crate::team_ops::is_main_operator_turn(ctx) {
+            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
+                crate::tools::manage_bots::roster_actions(bots);
+            }
+        }
+        if ctx.is_desktop_space() {
+            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
+                crate::tools::bash::for_file_chat(shell);
             }
         }
         let outside = ctx.telegram_card_dm_id.is_some()
@@ -704,6 +742,10 @@ impl SessionToolContext {
                 }
                 if !direct || !ctx.channel_group || ctx.channel_receipt_id.is_none() {
                     fields.remove("poll_options");
+                    fields.remove("react_emoji");
+                }
+                if !direct || !outside || ctx.channel_receipt_id.is_none() {
+                    fields.remove("next_bot_id");
                 }
                 if !direct || !(outside || paired_dm) {
                     fields.remove("deliver_now");

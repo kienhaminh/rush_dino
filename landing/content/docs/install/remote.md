@@ -1,6 +1,6 @@
 ---
 title: "Remote Server"
-description: "Host RushDino 24/7 on a Linux VPS, Tailscale, Docker Compose, or Railway."
+description: "Run RushDino around the clock on a Linux VPS, with Docker Compose, or on Railway."
 ---
 
 Run the RushDino server on an always-on host if you want routines, Dreaming, and Telegram channels to continue while your laptop is asleep.
@@ -13,30 +13,28 @@ On a Linux host with `systemd`, run the server installer. It installs the servic
 curl -fsSL https://raw.githubusercontent.com/kienhaminh/rush_dino/main/scripts/install.sh | sudo bash -s -- --server
 ```
 
-Useful flags:
+Allow TCP `28843` from your computer in your cloud firewall. Keep the local API port `28847` private. The installer configures the HTTPS port each time you run it with `--server`.
 
-- `--tailscale` — configure private access over Tailscale instead of exposing a public port.
-- `--url https://your-host.example:28843` — specify the exact HTTPS address Desktop should reach.
-
-Bots read video, voice notes and PDFs a model can't take directly with `ffmpeg` and `poppler-utils`. The Docker and Railway images include both; on a VPS, install them with your package manager, for example `sudo apt-get install ffmpeg poppler-utils`.
-
-## Tailscale
-
-Use **Tailscale** in Desktop to request approval over your private network. If you already have a one-time connect code from the installer, you can use **Remote server** instead.
-
-1. **On the server**, set up RushDino with Tailscale Serve. For a new Linux VPS, add `--tailscale` after `--server` in the installer command above. Follow the sign-in and HTTPS prompts.
-2. **On this computer**, [install Tailscale](https://tailscale.com/download), sign in and connect to the same Tailscale network as the server.
-3. In RushDino Desktop, choose **Tailscale → Find servers** and select your server. If it isn't listed, choose **Enter address manually** and paste the HTTPS address printed by the installer, such as `https://studio.example.ts.net`.
-4. Check the server address and your device name. Use **Back to search** to choose a different server, or click **Request pairing**. Desktop displays a six-character approval code.
-5. **On the server**, run the command shown in Desktop, replacing `CODE` with the displayed code.
+The server creates its own certificate. Desktop uses the certificate pin in the connect code to verify the server. If the installer shows an address your computer can't reach, generate a new code with the public IP or hostname of your VPS.
 
 ```bash
-rushdino pair approve CODE
+rushdino connect-code --url https://your-host.example:28843
 ```
 
-You can also approve the matching device and code in **Settings → Server** on a desktop already connected to that server. The new desktop connects automatically after approval.
+To use that address for future codes, append `--url https://your-host.example:28843` to the installer command. Then [pair RushDino Desktop](#pair-rushdino-desktop).
 
-If a saved server disconnects, check that Tailscale is connected on both devices and click **Reconnect**. Choose **Other connections** to switch servers or pair again. If the server requires a connect code, follow [Pair RushDino Desktop](#pair-rushdino-desktop).
+If you already have the CLI and a running service, enable HTTPS on the server and check the connection settings.
+
+```bash
+rushdino init --remote --url https://your-host.example:28843
+rushdino restart
+rushdino doctor --remote
+rushdino connect-code
+```
+
+Replace `your-host.example` with your server's hostname or public IP. Open TCP `28843` in the host firewall for this manual setup. If you use a reverse proxy, point it at the remote listener and keep the local API private. Forwarded requests require a registered device key to access private data.
+
+Bots read video, voice notes and PDFs a model can't take directly with `ffmpeg` and `poppler-utils`. The Docker and Railway images include both; on a VPS, install them with your package manager, for example `sudo apt-get install ffmpeg poppler-utils`.
 
 ## Docker Compose
 
@@ -47,12 +45,17 @@ docker compose -f deploy/docker/compose.yml up -d
 docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
 ```
 
+Desktop connects over HTTPS on port `28843` and signs requests with its own device key. To store media uploads and generated images in S3-compatible object storage (Railway Bucket, Cloudflare R2, AWS S3, GCS S3 interop, or MinIO), set `RUSHDINO_STORAGE__BACKEND=s3`, `RUSHDINO_STORAGE__BUCKET`, `RUSHDINO_STORAGE__ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. You can also set `LITESTREAM_REPLICA_URL` for continuous SQLite backups to the same bucket.
+
 ## Railway
+
+For automatic upgrades, use the `haminhkien98/dinobot:latest` image with **Image Auto Updates** enabled. On Linux x86-64, set `RUSHDINO_INSTALL_CLIS=1` to download Codex, Claude Code, Antigravity and OpenCode outside the volume at startup. Set `RUSHDINO_DAILY_BACKUP=1` to keep three daily SQLite copies on the volume. Use separate storage for recovery if the volume is lost.
 
 1. Deploy from the repository's [Railway guide](https://github.com/kienhaminh/rush_dino/blob/main/deploy/railway/README.md).
 2. Mount a persistent volume at `/data`.
 3. Generate a public domain for the service.
-4. Generate a one-time connect code:
+4. Optionally attach a Railway Bucket (or Cloudflare R2) and set `RUSHDINO_STORAGE__BACKEND=s3` / `LITESTREAM_REPLICA_URL`.
+5. Generate a one-time connect code:
 
 ```bash
 railway ssh -- rushdino connect-code
@@ -61,5 +64,7 @@ railway ssh -- rushdino connect-code
 ## Pair RushDino Desktop
 
 1. Choose **Remote server** on the RushDino Desktop connection screen. If already connected, choose **Settings → Server → Switch server**.
-2. Paste the one-time connect code, check the server address and device name, and click **Connect**.
-3. Treat the connect code as a secret. To pair another computer later, generate a fresh code with `rushdino connect-code` on the server.
+2. Paste the one-time connect code, check the server address and computer name, and click **Connect**.
+3. Keep the code private. It works once within 15 minutes. To pair another computer later, generate a fresh code with `rushdino connect-code` on the server.
+
+If a saved server disconnects, check that the server is running and its address is reachable, then click **Reconnect**. Choose **Other connections** to switch servers or pair again.

@@ -192,8 +192,8 @@ impl TypedTool for FileWriteTool {
         let expanded = expand_user_path(&args.path);
         let raw_path = Path::new(&expanded);
 
-        let target = if self.allow_absolute_paths && !ctx.workspace_fenced && raw_path.is_absolute()
-        {
+        let fenced = ctx.is_workspace_fenced();
+        let target = if self.allow_absolute_paths && !fenced && raw_path.is_absolute() {
             let mut normalized = PathBuf::new();
             for component in raw_path.components() {
                 match component {
@@ -223,9 +223,9 @@ impl TypedTool for FileWriteTool {
             crate::checkpoint::before_tool_change(ctx, folder).await;
         }
         // Check again at write time, after any approval or checkpoint wait.
-        if ctx.workspace_fenced {
-            crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
-            crate::mission_folders::check_write(&effective_workspace, &target)?;
+        if fenced {
+            crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
+            crate::space_binding::check_write(&effective_workspace, &target)?;
         }
         let changed = file_edit_ops::write_file(
             &self.states,

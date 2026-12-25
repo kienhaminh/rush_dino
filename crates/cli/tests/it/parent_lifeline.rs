@@ -38,8 +38,6 @@ fn launch(lifeline: bool) -> Launched {
         .env("RUSHDINO_HOME", home.path())
         .env("RUSHDINO_HOST", "127.0.0.1")
         .env("RUSHDINO_PORT", port.to_string())
-        .env("RUSHDINO_WEB__HOST", "127.0.0.1")
-        .env("RUSHDINO_WEB__PORT", support::free_port().to_string())
         .env_remove(LIFELINE_ENV)
         .args(["start", "--foreground"])
         .stdout(Stdio::null())

@@ -274,7 +274,7 @@ async fn peer_inbox_attribution_requires_a_matching_operator_receipt() {
             false,
         ),
     ] {
-        sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,queue_key,root_chat_conversation_id,kind,reply_to_message_id) VALUES (?1,?2,?3,'original words','now',?4,?5,?6,?7)")
+        sqlx::query("INSERT INTO bot_messages (id,from_agent,to_agent,content,created_at,queue_key,root_chat_conversation_id,kind,reply_to_message_id) VALUES (?1,?2,?3,'original words','now',?4,?5,?6,?7)")
             .bind(id).bind(sender).bind(target).bind(queue).bind(root).bind(kind).bind(reply).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO messages (id,conversation_id,role,content,created_at) VALUES (?1,?2,'user','original words plus appended task material','now')")
             .bind(format!("inbox-user:{id}")).bind(lane).execute(&pool).await.unwrap();

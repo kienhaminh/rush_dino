@@ -312,7 +312,7 @@ async fn resync(h: &ToolHarness, path: &str) {
 }
 
 #[tokio::test]
-async fn creating_a_conversation_refuses_the_legacy_source() {
+async fn cursors_are_owned_expire_and_reset_even_without_messages() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let (status, body) = h
@@ -328,13 +328,6 @@ async fn creating_a_conversation_refuses_the_legacy_source() {
         body["error"],
         "validation error: operator conversations must use the desktop or session source"
     );
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn cursors_are_owned_expire_and_reset_even_without_messages() {
-    let home = tempfile::tempdir().unwrap();
-    let h = ToolHarness::start(home.path(), |_| {}).await;
     let first = snapshot(&h).await;
     let cursor = first["cursor"].as_str().unwrap();
     let (body, _) = cursor.rsplit_once('.').unwrap();
@@ -383,7 +376,7 @@ async fn cursors_are_owned_expire_and_reset_even_without_messages() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = h
         .api
-        .call(Method::POST, "/api/sessions/desktop/reset", None)
+        .call(Method::POST, "/api/conversations/desktop/reset", None)
         .await;
     assert!(status.is_success());
     resync(
@@ -629,7 +622,7 @@ async fn events_follow_commits_not_rollbacks_and_reconnect_uses_last_applied_cur
 
     let (status, _) = h
         .api
-        .call(Method::POST, "/api/sessions/desktop/reset", None)
+        .call(Method::POST, "/api/conversations/desktop/reset", None)
         .await;
     assert!(status.is_success());
     events.changed().await;
@@ -978,11 +971,11 @@ async fn space_chat_cannot_request_arbitrary_client_commands() {
             json!({"path":"notes.txt","message":prompt.to_string()}),
         )
         .await;
-    let terminal = h
+    let chat = h
         .api
-        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(terminal["state"], "completed", "{terminal}");
+    assert!(chat["round"].is_null(), "{chat}");
     let requests = h.api.get("/api/input-requests").await;
     assert_eq!(requests["items"], json!([]), "{requests}");
     assert!(h

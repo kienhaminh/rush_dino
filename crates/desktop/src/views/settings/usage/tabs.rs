@@ -10,13 +10,7 @@ use gpui::{
     PathBuilder, SharedString, StatefulInteractiveElement as _, Styled, canvas, div, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
-use gpui_component::{
-    Disableable, IconName, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    tab::{Tab, TabBar},
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_component::{Disableable, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::analysis::{
@@ -38,11 +32,13 @@ use super::tools::{
     bubble_card, bucket_covered, cell_available, cell_card, error_rate, filter_tools, heatmap_cell,
     heatmap_dates, intensity, no_calls_line, quality, quality_label, rate_tone, tool_options,
 };
-use super::{UsagePanel, grid, heading, legend, muted, series_color, x_axis};
+use super::{UsagePanel, bar, grid, heading, legend, muted, series_color, x_axis};
 use crate::client::ApiClient;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, action_icon, secondary_button, section_heading, segmented,
+    RADIUS_SM, RushTheme, SegmentedControl, TYPE_MICRO, action_icon, menu_button, secondary_button,
+    section_heading, segmented,
 };
 
 const BAR_HEIGHT: f32 = 180.0;
@@ -305,17 +301,38 @@ impl UsagePanel {
         cx.notify();
     }
 
-    pub(super) fn tab_bar(&self, tab: UsageTab, cx: &mut Context<Self>) -> TabBar {
-        let tabs = UsageTab::ALL;
-        TabBar::new("metrics-tabs")
-            .underline()
-            .children(tabs.map(|item| Tab::new().label(item.label())))
-            .selected_index(
-                tabs.iter()
-                    .position(|item| *item == tab)
-                    .unwrap_or_default(),
-            )
-            .on_click(cx.listener(|this, &index, _, cx| this.set_tab(UsageTab::ALL[index], cx)))
+    /// What the page shows of its usage, on one control: the overview, in developer mode the
+    /// parts of its own too, and Dreaming.
+    pub(super) fn view_control(
+        &self,
+        tab: UsageTab,
+        developer: bool,
+        rush: &RushTheme,
+        cx: &mut Context<Self>,
+    ) -> SegmentedControl<Option<UsageTab>> {
+        let views: Vec<_> = UsageTab::ALL
+            .into_iter()
+            .filter(|item| developer || *item == UsageTab::Overview)
+            .map(|item| (Some(item), item.label()))
+            .chain([(None, "Dreaming")])
+            .collect();
+        let panel = cx.entity();
+        segmented(
+            "usage-view",
+            &views,
+            (!self.show_dream).then_some(tab),
+            rush,
+            move |view, _, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.show_dream = view.is_none();
+                    match view {
+                        Some(tab) => panel.set_tab(tab, cx),
+                        None => panel.load_dream(false, cx),
+                    }
+                    cx.notify();
+                });
+            },
+        )
     }
 
     pub(super) fn render_tab(
@@ -372,40 +389,38 @@ impl UsagePanel {
         let tool = self.tabs.tool.clone();
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
-        let picker = secondary_button("metrics-tool-picker")
-            .label(if tool.is_empty() {
-                "All tools".to_owned()
-            } else {
-                tool.clone()
-            })
-            .icon(IconName::ChevronDown)
-            .dropdown_menu({
-                let entity = entity.clone();
-                let tool = tool.clone();
-                move |menu, _, _| {
-                    std::iter::once(String::new()).chain(options.clone()).fold(
-                        menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
-                        |menu, name| {
-                            let entity = entity.clone();
-                            let shown = if name.is_empty() {
-                                "All tools".to_owned()
-                            } else {
-                                name.clone()
-                            };
-                            menu.item(PopupMenuItem::new(shown).checked(name == tool).on_click(
-                                move |_, _, cx| {
-                                    let name = name.clone();
-                                    entity.update(cx, |p, cx| {
-                                        p.tabs.tool = name;
-                                        p.ensure_tab(false, cx);
-                                        cx.notify();
-                                    })
-                                },
-                            ))
-                        },
-                    )
-                }
-            });
+        let chosen = if tool.is_empty() {
+            "All Tools".to_owned()
+        } else {
+            tool.clone()
+        };
+        let picker = menu_button("metrics-tool-picker", chosen, rush).dropdown_menu({
+            let entity = entity.clone();
+            let tool = tool.clone();
+            move |menu, _, _| {
+                std::iter::once(String::new()).chain(options.clone()).fold(
+                    menu.min_w(px(200.0)).scrolls_past(px(320.0)),
+                    |menu, name| {
+                        let entity = entity.clone();
+                        let shown = if name.is_empty() {
+                            "All Tools".to_owned()
+                        } else {
+                            name.clone()
+                        };
+                        menu.item(MenuItem::new(shown).checked(name == tool).on_click(
+                            move |_, _, cx| {
+                                let name = name.clone();
+                                entity.update(cx, |p, cx| {
+                                    p.tabs.tool = name;
+                                    p.ensure_tab(false, cx);
+                                    cx.notify();
+                                })
+                            },
+                        ))
+                    },
+                )
+            }
+        });
 
         let activity: Result<Option<ToolActivity>, AnyElement> = if tool.is_empty() {
             Ok(data.tool_activity.clone())
@@ -429,7 +444,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Tool call activity", rush))
+                    .child(heading("Tool Call Activity", rush))
                     .child(
                         h_flex()
                             .gap_2()
@@ -457,9 +472,10 @@ impl UsagePanel {
         let tz = tz();
         let kpis = activity_kpis(a);
         let calls: f64 = a.timeline.iter().map(|b| b.counts.total()).sum();
-        // Succeeded, failed, blocked, running.
+        // Succeeded, failed, blocked, running. Most calls succeed, so success stays quiet and
+        // the ones that did not stand out.
         let colors = [
-            rush.success,
+            rush.series.mist,
             rush.danger,
             rush.series.amber,
             rush.series.indigo,
@@ -512,7 +528,7 @@ impl UsagePanel {
             .when(calls == 0.0, |this| {
                 this.child(muted(no_calls_line(tool), rush))
             })
-            .child(heading("Calls over time", rush))
+            .child(heading("Calls over Time", rush))
             .child(stacked_bars(
                 "metrics-tool-calls",
                 &labels,
@@ -522,7 +538,7 @@ impl UsagePanel {
                 &cards,
                 rush,
             ))
-            .child(heading("Activity by day and hour", rush))
+            .child(heading("Activity by Day and Hour", rush))
             .child(heatmap(a, tz, rush))
             .into_any_element()
     }
@@ -540,44 +556,38 @@ impl UsagePanel {
         let group = self.tabs.group;
         let min = self.tabs.min_calls.max(1.0);
         let filtered = filter_tools(&opt.tools, group, min);
-        let group_menu = secondary_button("metrics-tool-group")
-            .label(group.label())
-            .icon(IconName::ChevronDown)
-            .dropdown_menu({
-                let entity = entity.clone();
-                move |menu, _, _| {
-                    ToolGroup::ALL
-                        .iter()
-                        .fold(menu.min_w(px(220.0)), |menu, g| {
-                            let (entity, g) = (entity.clone(), *g);
-                            menu.item(PopupMenuItem::new(g.label()).checked(g == group).on_click(
-                                move |_, _, cx| {
-                                    entity.update(cx, |p, cx| {
-                                        p.tabs.group = g;
-                                        p.tabs.selected_tool = None;
-                                        cx.notify();
-                                    })
-                                },
-                            ))
-                        })
-                }
-            });
-        let min_menu = secondary_button("metrics-tool-min")
-            .label(
-                MIN_CALLS
+        let group_menu = menu_button("metrics-tool-group", group.label(), rush).dropdown_menu({
+            let entity = entity.clone();
+            move |menu, _, _| {
+                ToolGroup::ALL
                     .iter()
-                    .find(|(v, _)| *v == min)
-                    .map_or("Min. 1 call", |(_, l)| *l),
-            )
-            .icon(IconName::ChevronDown)
-            .dropdown_menu({
+                    .fold(menu.min_w(px(220.0)), |menu, g| {
+                        let (entity, g) = (entity.clone(), *g);
+                        menu.item(MenuItem::new(g.label()).checked(g == group).on_click(
+                            move |_, _, cx| {
+                                entity.update(cx, |p, cx| {
+                                    p.tabs.group = g;
+                                    p.tabs.selected_tool = None;
+                                    cx.notify();
+                                })
+                            },
+                        ))
+                    })
+            }
+        });
+        let least = MIN_CALLS
+            .iter()
+            .find(|(v, _)| *v == min)
+            .map_or("Min. 1 call", |(_, l)| *l);
+        let min_menu =
+            menu_button("metrics-tool-min", least, rush).dropdown_menu({
                 let entity = entity.clone();
                 move |menu, _, _| {
                     MIN_CALLS
                         .iter()
                         .fold(menu.min_w(px(160.0)), |menu, (v, l)| {
                             let (entity, v) = (entity.clone(), *v);
-                            menu.item(PopupMenuItem::new(*l).checked(v == min).on_click(
+                            menu.item(MenuItem::new(*l).checked(v == min).on_click(
                                 move |_, _, cx| {
                                     entity.update(cx, |p, cx| {
                                         p.tabs.min_calls = v;
@@ -695,14 +705,14 @@ impl UsagePanel {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(heading("Execution efficiency", rush))
+                    .child(heading("Execution Efficiency", rush))
                     .child(muted(EFFICIENCY_NOTE, rush))
                     .child(self.bubbles(&opt.tools, &filtered, rush, cx)),
             )
             .child(
                 v_flex()
                     .gap_2()
-                    .child(heading("Quality over time", rush))
+                    .child(heading("Quality over Time", rush))
                     .child(muted(QUALITY_NOTE, rush))
                     .child(muted(assessed, rush))
                     .child(toggles)
@@ -868,18 +878,16 @@ impl UsagePanel {
                     .iter()
                     .find(|c| c.id == chosen)
                     .map(conversation_title)
-                    .unwrap_or_else(|| "Select conversation".to_owned());
+                    .unwrap_or_else(|| "Select Conversation".to_owned());
                 let list = r.conversations.clone();
-                secondary_button("metrics-cache-conversation")
-                    .label(title)
-                    .icon(IconName::ChevronDown)
-                    .dropdown_menu(move |menu, _, _| {
+                menu_button("metrics-cache-conversation", title, rush).dropdown_menu(
+                    move |menu, _, _| {
                         list.iter().fold(
-                            menu.min_w(px(240.0)).max_h(px(320.0)).scrollable(true),
+                            menu.min_w(px(240.0)).scrolls_past(px(320.0)),
                             |menu, c| {
                                 let (entity, id) = (entity.clone(), c.id.clone());
                                 menu.item(
-                                    PopupMenuItem::new(conversation_title(c))
+                                    MenuItem::new(conversation_title(c))
                                         .checked(c.id == chosen)
                                         .on_click(move |_, _, cx| {
                                             let id = id.clone();
@@ -891,7 +899,8 @@ impl UsagePanel {
                                 )
                             },
                         )
-                    })
+                    },
+                )
             });
         let body = match (status, report) {
             (Some(s), _) => s,
@@ -965,7 +974,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Prompt cache effectiveness", rush))
+                    .child(heading("Prompt Cache Effectiveness", rush))
                     .children(picker),
             )
             .child(muted(CACHE_INTRO, rush))
@@ -1106,7 +1115,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Prompt breakdown", rush))
+                    .child(heading("Prompt Breakdown", rush))
                     .child(control),
             )
             .child(body)
@@ -1152,41 +1161,37 @@ impl UsagePanel {
                     (true, true) => "Loading…".to_owned(),
                 };
                 let entity = entity.clone();
-                let menu = secondary_button(SharedString::from(format!(
-                    "metrics-cohort-{side}-{}",
-                    d.as_str()
-                )))
-                .label(shown)
-                .icon(IconName::ChevronDown)
-                .disabled(empty)
-                .dropdown_menu(move |menu, _, _| {
-                    std::iter::once(String::new()).chain(choices.clone()).fold(
-                        menu.min_w(px(200.0)).max_h(px(320.0)).scrollable(true),
-                        |menu, choice| {
-                            let entity = entity.clone();
-                            let text = if choice.is_empty() {
-                                "Any".to_owned()
-                            } else {
-                                d.value_label(&choice)
-                            };
-                            menu.item(PopupMenuItem::new(text).checked(choice == value).on_click(
-                                move |_, _, cx| {
-                                    let choice = choice.clone();
-                                    entity.update(cx, |p, cx| {
-                                        let f = if side == 0 {
-                                            &mut p.tabs.a
-                                        } else {
-                                            &mut p.tabs.b
-                                        };
-                                        f.set(d, choice);
-                                        p.ensure_tab(false, cx);
-                                        cx.notify();
-                                    })
-                                },
-                            ))
-                        },
-                    )
-                });
+                let id = SharedString::from(format!("metrics-cohort-{side}-{}", d.as_str()));
+                let menu = menu_button(id, shown, rush).disabled(empty).dropdown_menu(
+                    move |menu, _, _| {
+                        std::iter::once(String::new()).chain(choices.clone()).fold(
+                            menu.min_w(px(200.0)).scrolls_past(px(320.0)),
+                            |menu, choice| {
+                                let entity = entity.clone();
+                                let text = if choice.is_empty() {
+                                    "Any".to_owned()
+                                } else {
+                                    d.value_label(&choice)
+                                };
+                                menu.item(MenuItem::new(text).checked(choice == value).on_click(
+                                    move |_, _, cx| {
+                                        let choice = choice.clone();
+                                        entity.update(cx, |p, cx| {
+                                            let f = if side == 0 {
+                                                &mut p.tabs.a
+                                            } else {
+                                                &mut p.tabs.b
+                                            };
+                                            f.set(d, choice);
+                                            p.ensure_tab(false, cx);
+                                            cx.notify();
+                                        })
+                                    },
+                                ))
+                            },
+                        )
+                    },
+                );
                 // One line per dimension in both cohorts, so rows stay aligned; why a picker is
                 // empty is said once under both cohorts.
                 h_flex()
@@ -1209,7 +1214,7 @@ impl UsagePanel {
                 ))
                 .child(
                     secondary_button("metrics-catalog-retry")
-                        .label("Retry options")
+                        .label("Retry Options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
                 .into_any_element()
@@ -1356,11 +1361,11 @@ impl UsagePanel {
                                                     s.title
                                                 )),
                                                 KitIcon::Search,
-                                                "Open trace",
+                                                "Open Trace",
                                             )
                                             .on_click(
                                                 move |_, window, cx| {
-                                                    crate::views::chat::dev::open_trace(
+                                                    crate::views::chat::trace::open_trace(
                                                         app_state.clone(),
                                                         id.clone(),
                                                         window,
@@ -1448,24 +1453,7 @@ fn stacked_bars(
                 .tooltip(move |window, cx| Tooltip::new(card.clone()).build(window, cx))
                 .when(total > 0.0, |this| {
                     let stack = stack.clone().unwrap_or_default();
-                    this.child(
-                        v_flex()
-                            .w_full()
-                            .h(relative((total / top) as f32))
-                            .children(
-                                stack
-                                    .into_iter()
-                                    .enumerate()
-                                    .rev()
-                                    .filter(|(_, v)| *v > 0.0)
-                                    .map(|(k, v)| {
-                                        div()
-                                            .w_full()
-                                            .h(relative((v / total) as f32))
-                                            .bg(colors[k % colors.len()])
-                                    }),
-                            ),
-                    )
+                    this.child(bar(&stack, colors, total / top))
                 })
         }));
     v_flex()

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::{
-    context_hub,
+    context_sources,
     media_extract::{
         self, MediaKind, MAX_AUDIO_FILE, MAX_IMAGE_FILE, MAX_OFFICE_FILE, MAX_PDF_FILE,
         MAX_VIDEO_FILE,
@@ -48,7 +48,7 @@ impl ContextSource {
     /// reference in a task brief alone does not grant access to another conversation.
     async fn can_read(&self, ctx: &ToolContext, owner: &str) -> Result<bool> {
         Ok(
-            rushdino_agent::context_handoff::trusted_chat(&self.pool, ctx)
+            rushdino_agent::conversation::source_access::trusted_chat(&self.pool, ctx)
                 .await?
                 .as_deref()
                 == Some(owner),
@@ -58,11 +58,11 @@ impl ContextSource {
     async fn read_raw_page(
         &self,
         ctx: &ToolContext,
-        source: &context_hub::Source,
+        source: &context_sources::Source,
         offset: u64,
         length: usize,
     ) -> Result<Value> {
-        let bytes = context_hub::read_range(&self.pool, source, offset, length).await?;
+        let bytes = context_sources::read_range(&self.pool, source, offset, length).await?;
         let (content, encoding, consumed) =
             page_content(&bytes, offset + (bytes.len() as u64) < source.size);
         let end = offset + consumed as u64;
@@ -95,14 +95,8 @@ impl TypedTool for ContextSource {
     }
 
     async fn call(&self, ctx: &ToolContext, args: SourceArgs) -> Result<Value> {
-        let source = context_hub::metadata(&self.pool, &args.source_id).await?;
-        if !source.ready
-            || !(self.can_read(ctx, &source.conversation_id).await?
-                || rushdino_agent::context_handoff::can_read_granted_source(
-                    &self.pool, ctx, &source.id,
-                )
-                .await?)
-        {
+        let source = context_sources::metadata(&self.pool, &args.source_id).await?;
+        if !source.ready || !self.can_read(ctx, &source.conversation_id).await? {
             return Err(AppError::NotFound("context hub source".into()));
         }
         let offset = args.offset.unwrap_or(0);
@@ -121,7 +115,8 @@ impl TypedTool for ContextSource {
         }
 
         let head =
-            context_hub::read_range(&self.pool, &source, 0, source.size.min(8192) as usize).await?;
+            context_sources::read_range(&self.pool, &source, 0, source.size.min(8192) as usize)
+                .await?;
         let kind = media_extract::classify_bytes_and_name(&head, None, Some(&source.name));
         let url = format!("rushdino://source/{}", source.id);
         let ext = source
@@ -139,7 +134,7 @@ impl TypedTool for ContextSource {
             }
             MediaKind::Image => {
                 let bytes =
-                    context_hub::read_all_bounded(&self.pool, &source, MAX_IMAGE_FILE as u64)
+                    context_sources::read_all_bounded(&self.pool, &source, MAX_IMAGE_FILE as u64)
                         .await?;
                 ctx.source_reads.record(&source.id, &source.name);
                 if let Some(slot) = ctx.tool_image.as_ref() {
@@ -167,7 +162,8 @@ impl TypedTool for ContextSource {
             }
             MediaKind::Pdf => {
                 let bytes =
-                    context_hub::read_all_bounded(&self.pool, &source, MAX_PDF_FILE as u64).await?;
+                    context_sources::read_all_bounded(&self.pool, &source, MAX_PDF_FILE as u64)
+                        .await?;
                 ctx.source_reads.record(&source.id, &source.name);
                 if let Some(page) = args.page {
                     let page_text = media_extract::extract_pdf_text(&bytes, Some(page))
@@ -264,7 +260,7 @@ impl TypedTool for ContextSource {
             }
             MediaKind::Docx | MediaKind::Xlsx | MediaKind::Pptx => {
                 let bytes =
-                    context_hub::read_all_bounded(&self.pool, &source, MAX_OFFICE_FILE as u64)
+                    context_sources::read_all_bounded(&self.pool, &source, MAX_OFFICE_FILE as u64)
                         .await?;
                 let text =
                     media_extract::extract_office_text(kind, bytes, MAX_EXTRACTED_OFFICE_BYTES)
@@ -281,7 +277,7 @@ impl TypedTool for ContextSource {
             }
             MediaKind::Audio => {
                 let bytes =
-                    context_hub::read_all_bounded(&self.pool, &source, MAX_AUDIO_FILE as u64)
+                    context_sources::read_all_bounded(&self.pool, &source, MAX_AUDIO_FILE as u64)
                         .await?;
                 ctx.source_reads.record(&source.id, &source.name);
                 let metadata = media_extract::probe_media(&bytes, &ext).await;
@@ -306,7 +302,7 @@ impl TypedTool for ContextSource {
             }
             MediaKind::Video => {
                 let bytes =
-                    context_hub::read_all_bounded(&self.pool, &source, MAX_VIDEO_FILE as u64)
+                    context_sources::read_all_bounded(&self.pool, &source, MAX_VIDEO_FILE as u64)
                         .await?;
                 ctx.source_reads.record(&source.id, &source.name);
                 let metadata = media_extract::probe_media(&bytes, &ext).await;

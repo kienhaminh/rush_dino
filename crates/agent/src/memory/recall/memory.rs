@@ -8,14 +8,17 @@ use rushdino_common::{AppError, Result};
 
 use crate::{
     agent_task_memory::AgentTaskMemory,
-    caller::Turn,
+    caller::TurnAuthority,
     memory_scope::RecallScopes,
     observations::ObservationStore,
     pinned_instructions::{PinnedInstructions, DEFAULT_BUDGET_CHARS},
     runtime_context::ToolExecutionContext,
 };
 
-const DEFAULT_MAX_RESULTS: usize = 10;
+const DEFAULT_MAX_RESULTS: usize = 6;
+const SEARCH_MEMORY_SOFT_BUDGET_CHARS: usize = 6_000;
+const SELF_NOTES_EXCERPT_CHARS: usize = 900;
+const SELF_RULES_EXCERPT_CHARS: usize = 600;
 
 pub struct MemoryRecall {
     observations: ObservationStore,
@@ -97,10 +100,16 @@ impl MemoryRecall {
             .clamp(1, 50);
         let pool = self.observations.pool();
         let actor = context.actor_or_main();
-        let scopes = RecallScopes::for_turn(pool, actor, context.mission_id.as_deref()).await;
+        let scopes = RecallScopes::for_turn_with_conversation(
+            pool,
+            actor,
+            context.mission_id.as_deref(),
+            context.conversation_id.as_deref(),
+        )
+        .await;
         let personal = crate::channel_turn::channel_of_context(context).is_none()
             && context.telegram_card_dm_id.is_none();
-        let self_allowed = personal && context.turn != Turn::Background;
+        let self_allowed = personal && context.turn != TurnAuthority::Background;
         let mut errors = Vec::new();
         // Outside-channel turns may use portable lessons and shared guidance, but not
         // workspace Memory or the private sources that produced those lessons.
@@ -170,18 +179,53 @@ impl MemoryRecall {
                     Ok(AgentTaskMemory::new(pool.clone())
                         .current_seat_note(actor)
                         .await?
-                        .filter(|note| matches_query(query, &note.text)))
+                        .filter(|note| matches_query(query, &note.text))
+                        .map(|note| {
+                            let (text, truncated) =
+                                clip_matching_excerpt(&note.text, query, SELF_NOTES_EXCERPT_CHARS);
+                            let mut obj = json!({
+                                "version": note.version,
+                                "text": text,
+                                "source": note.source,
+                                "createdAt": note.created_at
+                            });
+                            if truncated {
+                                obj["truncated"] = json!(true);
+                            }
+                            obj
+                        }))
                 }
                 .await,
                 &mut errors,
             );
-            let rules = part("self_rules", async {
-                let row: Option<(String, String)> = sqlx::query_as(
-                    "SELECT text, updated_at FROM bot_self_rules WHERE bot_id=?1")
-                    .bind(actor).fetch_optional(pool.as_ref()).await?;
-                Ok(row.filter(|(text, _)| matches_query(query, text))
-                    .map(|(text, updated_at)| json!({"text": text, "source": "self", "updatedAt": updated_at})))
-            }.await, &mut errors);
+            let rules = part(
+                "self_rules",
+                async {
+                    let row: Option<(String, String)> = sqlx::query_as(
+                        "SELECT text, updated_at FROM bot_self_rules WHERE bot_id=?1",
+                    )
+                    .bind(actor)
+                    .fetch_optional(pool.as_ref())
+                    .await?;
+                    Ok(row.filter(|(text, _)| matches_query(query, text)).map(
+                        |(text, updated_at)| {
+                            let (excerpt, truncated) =
+                                clip_matching_excerpt(&text, query, SELF_RULES_EXCERPT_CHARS);
+                            let mut obj = json!({
+                                "text": excerpt,
+                                "source": "self",
+                                "updatedAt": updated_at
+                            });
+                            if truncated {
+                                obj["truncated"] = json!(true);
+                            }
+                            obj
+                        },
+                    ))
+                }
+                .await,
+                &mut errors,
+            );
             let tasks = part("tasks", self.tasks(actor, query, limit).await, &mut errors);
             (notes, rules, tasks)
         } else {
@@ -192,12 +236,19 @@ impl MemoryRecall {
         } else {
             Value::Null
         };
-        Ok(
-            json!({"query": query, "memory": memory, "observations": observations,
-            "guidance": guidance, "lessons": lessons, "instructions": pins,
-            "self": self_state, "tasks": tasks, "errors": errors})
-            .to_string(),
-        )
+        let mut payload = json!({
+            "query": query,
+            "memory": memory,
+            "observations": observations,
+            "guidance": guidance,
+            "lessons": lessons,
+            "instructions": pins,
+            "self": self_state,
+            "tasks": tasks,
+            "errors": errors
+        });
+        enforce_soft_budget(&mut payload, SEARCH_MEMORY_SOFT_BUDGET_CHARS);
+        Ok(payload.to_string())
     }
 
     async fn lessons(
@@ -271,6 +322,67 @@ fn matches_query(query: &str, text: &str) -> bool {
         .filter(|term| term.chars().count() >= 2)
         .take(8)
         .any(|term| text.contains(&term.to_lowercase()))
+}
+
+fn clip_matching_excerpt(text: &str, query: &str, max_chars: usize) -> (String, bool) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars || max_chars == 0 {
+        return (text.to_owned(), false);
+    }
+    let lower_text = text.to_lowercase();
+    let hit_byte = query
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|term| term.chars().count() >= 2)
+        .take(8)
+        .filter_map(|term| lower_text.find(&term.to_lowercase()))
+        .min();
+    let center_char = hit_byte
+        .map(|byte| {
+            let clamped = byte.min(lower_text.len());
+            lower_text[..clamped].chars().count()
+        })
+        .unwrap_or(0);
+    let half = max_chars / 2;
+    let start = center_char.saturating_sub(half);
+    let end = (start + max_chars).min(chars.len());
+    let start = end.saturating_sub(max_chars);
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < chars.len() {
+        out.push('…');
+    }
+    (out, true)
+}
+
+fn enforce_soft_budget(payload: &mut Value, max_chars: usize) {
+    let trim_order = [
+        "tasks",
+        "instructions",
+        "lessons",
+        "observations",
+        "guidance",
+        "memory",
+    ];
+    while payload.to_string().len() > max_chars {
+        let mut trimmed_any = false;
+        for key in trim_order {
+            if payload.to_string().len() <= max_chars {
+                break;
+            }
+            if let Some(arr) = payload.get_mut(key).and_then(Value::as_array_mut) {
+                if arr.len() > 1 {
+                    arr.pop();
+                    trimmed_any = true;
+                }
+            }
+        }
+        if !trimmed_any {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]

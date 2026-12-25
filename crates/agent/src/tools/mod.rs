@@ -2,14 +2,10 @@ pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
-pub mod channel_delivery;
-pub mod computer;
-pub mod context_handoff;
 pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
-pub mod follow_up;
 pub mod generate_image;
 pub mod git_remote;
 pub mod glob_search;
@@ -17,18 +13,17 @@ pub mod grep_search;
 pub mod group_chat;
 pub mod manage_bots;
 pub mod memory;
-pub mod message_agent;
+pub mod message_bot;
 pub mod render_ui;
 pub mod request_user_input;
 pub mod routines;
 pub mod runtime;
-pub mod send_message;
+pub mod send_user;
 pub mod skill_load;
 pub mod skill_search;
 pub mod subagent;
 pub mod team_tasks;
 pub mod update_plan;
-pub mod update_status;
 pub mod web_fetch;
 pub mod web_search;
 
@@ -51,10 +46,7 @@ use crate::{
 };
 
 use app_guide::AppGuideTool;
-use background_process::BackgroundProcessTool;
 use bash::ShellExecTool;
-use channel_delivery::ChannelDeliveryTool;
-use context_handoff::{ContextHandoffReadTool, ContextHandoffTool};
 use context_map::ContextMapTool;
 use file_edit::FileEditTool;
 use file_read::FileReadTool;
@@ -65,17 +57,16 @@ use glob_search::GlobSearchTool;
 use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
 use memory::MemoryTool;
-use message_agent::MessageAgentTool;
+use message_bot::MessageBotTool;
 use render_ui::RenderUiTool;
 use request_user_input::RequestUserInputTool;
 use routines::RoutinesTool;
 use runtime::RuntimeTool;
-use send_message::SendUserTool;
+use send_user::SendUserTool;
 use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
 use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
-use update_status::UpdateStatusTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
@@ -161,18 +152,8 @@ impl ToolContributor for BuiltinToolContributor {
                 UpdatePlanTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
-            Arc::new(
-                UpdateStatusTool::new(self.pool.clone())
-                    .with_commit_notifier(self.commit_notifier.clone()),
-            ),
-            Arc::new(ChannelDeliveryTool::new(self.pool.clone())),
-            Arc::new(ContextHandoffTool::new(
-                self.pool.clone(),
-                self.agent_manager.clone(),
-            )),
-            Arc::new(ContextHandoffReadTool::new(self.pool.clone())),
             Arc::new(ContextMapTool::new(self.pool.clone())),
-            Arc::new(MessageAgentTool::new(
+            Arc::new(MessageBotTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
@@ -212,8 +193,6 @@ impl ToolContributor for BuiltinToolContributor {
                     tool
                 }
             }),
-            Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
-            Arc::new(BackgroundProcessTool::new(self.process_launcher.clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
             Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
@@ -255,14 +234,9 @@ where
 fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
     check_schema::<app_guide::AppGuideTool>();
-    check_schema::<background_process::BackgroundProcessTool>();
     check_schema::<bash::ShellExecTool>();
-    check_schema::<channel_delivery::ChannelDeliveryTool>();
-    check_schema::<context_handoff::ContextHandoffTool>();
-    check_schema::<context_handoff::ContextHandoffReadTool>();
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
-    check_schema::<follow_up::FollowUpTool>();
     check_schema::<generate_image::GenerateImageTool>();
     check_schema::<git_remote::GitRemoteTool>();
     check_schema::<git_remote::GithubTool>();
@@ -271,18 +245,17 @@ fn yaml_matches_tool_arguments() {
     check_schema::<group_chat::GroupChatTool>();
     check_schema::<manage_bots::ManageBotsTool>();
     check_schema::<memory::MemoryTool>();
-    check_schema::<message_agent::MessageAgentTool>();
+    check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();
     check_schema::<render_ui::RenderUiTool>();
     check_schema::<request_user_input::RequestUserInputTool>();
     check_schema::<routines::RoutinesTool>();
-    check_schema::<send_message::SendUserTool>();
+    check_schema::<send_user::SendUserTool>();
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
     check_schema::<subagent::SubagentTool>();
     check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
-    check_schema::<update_status::UpdateStatusTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();
     check_schema::<file_write::FileWriteTool>();

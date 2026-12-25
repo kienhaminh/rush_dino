@@ -149,91 +149,6 @@ async fn malformed_edit_arguments_are_refused() {
 }
 
 #[tokio::test]
-async fn remote_client_tool_dispatches_for_teammates_and_blocks_channels() {
-    use std::{sync::Mutex, time::Duration};
-
-    use crate::{
-        caller::Turn,
-        client_gateway::{ClientGateway, RemoteClientTool},
-        tool_contract::ToolContext,
-    };
-    use rushdino_client_rpc::RemoteToolSpec;
-
-    struct MockGateway(Mutex<Vec<(String, String, serde_json::Value)>>);
-
-    #[async_trait::async_trait]
-    impl ClientGateway for MockGateway {
-        async fn invoke_tool(
-            &self,
-            client_id: &str,
-            tool_name: &str,
-            arguments: serde_json::Value,
-            _timeout: Option<Duration>,
-        ) -> rushdino_common::Result<serde_json::Value> {
-            self.0
-                .lock()
-                .unwrap()
-                .push((client_id.to_owned(), tool_name.to_owned(), arguments));
-            Ok(json!("Edited ~/Code/app.rs (1 edit, 1 replacement)."))
-        }
-    }
-
-    let gateway = Arc::new(MockGateway(Mutex::new(Vec::new())));
-    let tool = RemoteClientTool::new(
-        "desktop-1",
-        RemoteToolSpec {
-            name: "edit".into(),
-            description: "Edit local file".into(),
-            parameters: json!({"type": "object"}),
-            category: Some("files".into()),
-            concurrency_safe: false,
-            timeout_secs: Some(30),
-        },
-        gateway.clone(),
-    );
-
-    let teammate_ctx = ToolContext {
-        turn: Turn::Agent,
-        delegation_depth: 1,
-        actor_id: "pm".into(),
-        ..Default::default()
-    };
-    let out = tool
-        .execute_with_context(
-            &teammate_ctx,
-            json!({
-                "path": "~/Code/app.rs",
-                "expected_revision": "rev",
-                "old_text": "foo",
-                "new_text": "bar"
-            }),
-        )
-        .await
-        .unwrap();
-    assert!(out.contains("Edited ~/Code/app.rs"));
-    assert_eq!(gateway.0.lock().unwrap().len(), 1);
-
-    let channel_ctx = ToolContext {
-        channel_group: true,
-        ..Default::default()
-    };
-    let err = tool
-        .execute_with_context(
-            &channel_ctx,
-            json!({
-                "path": "~/Code/app.rs",
-                "expected_revision": "rev",
-                "old_text": "foo",
-                "new_text": "bar"
-            }),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("external channels"), "{err}");
-}
-
-#[tokio::test]
 async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_blocks_sensitive_or_fenced(
 ) {
     let home = tempfile::tempdir().unwrap();
@@ -274,7 +189,7 @@ async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_block
     assert!(env_err.contains("Access denied"), "{env_err}");
 
     let fenced_ctx = ToolContext {
-        workspace_fenced: true,
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-edit", home.path()),
         workspace_override: Some(home.path().to_path_buf()),
         ..Default::default()
     };

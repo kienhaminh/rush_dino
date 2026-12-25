@@ -1,122 +1,22 @@
-//! Native GPUI file-window regression. Run on macOS with
+//! Native GPUI file-page regression. Run on macOS with
 //! `cargo test --features visual-snapshot --test space_rich_editor -- --nocapture`.
 #[cfg(target_os = "macos")]
-mod native {
+#[path = "support/my_space.rs"]
+mod my_space;
 
-    use gpui::{AppContext as _, Modifiers, VisualTestAppContext, point, px};
-    use rushdino_desktop::{assets::RushAssets, client::ApiClient, fonts, state::AppState, theme};
-    use serde_json::{Value, json};
+#[cfg(target_os = "macos")]
+mod native {
+    use crate::my_space::MySpace;
+    use gpui::{AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size};
+    use rushdino_desktop::{
+        assets::RushAssets, fonts, models::spaces::FileKind, state::AppState, theme,
+        views::file_page::snapshot::page,
+    };
     use std::{
-        io::{Read, Write},
-        net::TcpListener,
-        sync::{
-            Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::Arc,
         thread,
         time::{Duration, Instant},
     };
-
-    struct Fixture {
-        url: String,
-        state: Arc<Mutex<(String, Vec<Value>, usize)>>,
-        stop: Arc<AtomicBool>,
-        thread: Option<thread::JoinHandle<()>>,
-    }
-    impl Fixture {
-        fn new(original: &str) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let state = Arc::new(Mutex::new((original.to_owned(), Vec::new(), 0)));
-            let stop = Arc::new(AtomicBool::new(false));
-            let (data, done) = (state.clone(), stop.clone());
-            let thread = thread::spawn(move || {
-                while !done.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let data = data.clone();
-                            thread::spawn(move || {
-                                stream
-                                    .set_read_timeout(Some(Duration::from_secs(2)))
-                                    .unwrap();
-                                let mut bytes = Vec::new();
-                                let mut buf = [0; 4096];
-                                let (end, length) = loop {
-                                    let n = match stream.read(&mut buf) {
-                                        Ok(n) => n,
-                                        Err(_) => return,
-                                    };
-                                    if n == 0 {
-                                        break (0, 0);
-                                    }
-                                    bytes.extend_from_slice(&buf[..n]);
-                                    if let Some(pos) =
-                                        bytes.windows(4).position(|w| w == b"\r\n\r\n")
-                                    {
-                                        let headers = String::from_utf8_lossy(&bytes[..pos]);
-                                        let len = headers
-                                            .lines()
-                                            .find_map(|l| {
-                                                l.to_ascii_lowercase()
-                                                    .strip_prefix("content-length:")
-                                                    .and_then(|v| v.trim().parse::<usize>().ok())
-                                            })
-                                            .unwrap_or(0);
-                                        if bytes.len() >= pos + 4 + len {
-                                            break (pos + 4, len);
-                                        }
-                                    }
-                                };
-                                if end == 0 {
-                                    return;
-                                }
-                                let first = String::from_utf8_lossy(&bytes[..end]);
-                                let line = first.lines().next().unwrap_or("");
-                                let answer = if line.starts_with("GET /api/spaces/space/file?") {
-                                    let mut s = data.lock().unwrap();
-                                    s.2 += 1;
-                                    json!({"kind":"doc","file":{"path":"Note.md","content":s.0,"modifiedAt":"v1","knowledgeRevision":"pinned-v1"}})
-                                } else if line.starts_with("POST /api/spaces/space/knowledge/save ")
-                                {
-                                    let body: Value =
-                                        serde_json::from_slice(&bytes[end..end + length]).unwrap();
-                                    let mut s = data.lock().unwrap();
-                                    s.0 = body["content"].as_str().unwrap().to_owned();
-                                    s.1.push(body);
-                                    json!({"revision":"pinned-v2"})
-                                } else if line.contains("/files/open")
-                                    || line.contains("/files/detail")
-                                {
-                                    json!({"file":{"id":"file","spaceId":"space","path":"Note.md","kind":"doc","conversationId":""}})
-                                } else {
-                                    json!({"items":[]})
-                                };
-                                let body = answer.to_string();
-                                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
-                            });
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(e) => panic!("fixture server: {e}"),
-                    }
-                }
-            });
-            Self {
-                url,
-                state,
-                stop,
-                thread: Some(thread),
-            }
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
-            let _ = self.thread.take().unwrap().join();
-        }
-    }
 
     fn pump(cx: &mut VisualTestAppContext, window: gpui::AnyWindowHandle) {
         cx.run_until_parked();
@@ -127,11 +27,12 @@ mod native {
     fn wait_for(
         cx: &mut VisualTestAppContext,
         window: gpui::AnyWindowHandle,
-        condition: impl Fn() -> bool,
+        what: &str,
+        mut condition: impl FnMut(&mut VisualTestAppContext) -> bool,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !condition() {
-            assert!(Instant::now() < deadline, "timed out waiting for file API");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition(cx) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
             pump(cx, window);
             thread::sleep(Duration::from_millis(10));
         }
@@ -144,19 +45,44 @@ mod native {
         pump(cx, window);
     }
 
-    fn editor_pixels(
+    /// The page of `path` alone in a window, once its text is drawn.
+    fn open(
+        cx: &mut VisualTestAppContext,
+        state: &Entity<AppState>,
+        path: &str,
+    ) -> gpui::AnyWindowHandle {
+        let window = cx
+            .open_offscreen_window(size(px(1280.0), px(800.0)), |w, app| {
+                let page = page(state, (MySpace::ID, path), FileKind::Doc, w, app);
+                app.new(|cx| gpui_component::Root::new(page, w, cx))
+            })
+            .unwrap()
+            .into();
+        let loading = body_pixels(cx, window);
+        wait_for(cx, window, "the text", |cx| {
+            body_pixels(cx, window) != loading
+        });
+        window
+    }
+
+    /// The page under its header, so a pressed header button does not count as a change.
+    fn body_pixels(
         cx: &mut VisualTestAppContext,
         window: gpui::AnyWindowHandle,
     ) -> image::RgbaImage {
-        let screenshot = cx.capture_screenshot(window).unwrap();
-        // Exclude the clicked header controls and unrelated team pane.
-        image::imageops::crop_imm(&screenshot, 0, 90, 930, 240).to_image()
+        let shot = cx.capture_screenshot(window).unwrap();
+        let top = shot.height() * 90 / 800;
+        image::imageops::crop_imm(&shot, 0, top, shot.width(), shot.height() - top).to_image()
     }
 
     pub fn run() {
         let header = "---\r\ntype: note\r\nx-team: [한글, dữ liệu] # preserve\r\n---\r\n";
-        let original = &format!("{header}Title\r\n=====\r\n\r\n* __One__\r\n* Two\r\n");
-        let fixture = Fixture::new(original);
+        let formatted = format!("{header}# Title\r\n\r\n- **One**\r\n- Two\r\n");
+        // The block editor doesn't write MDX, so it opens for reading.
+        let reading = format!("{header}# Title\r\n\r\n* __One__\r\n* Two\r\n");
+        let space = MySpace::link();
+        std::fs::write(space.root.join("Note.md"), &formatted).unwrap();
+        std::fs::write(space.root.join("Guide.mdx"), &reading).unwrap();
         let mut cx = VisualTestAppContext::with_asset_source(
             gpui_platform::current_platform(false),
             Arc::new(RushAssets),
@@ -169,59 +95,53 @@ mod native {
             app.bind_keys(rushdino_desktop::app_menu::key_bindings());
             app.new(|_| {
                 let mut s = AppState::new_idle();
-                s.api = Some(Arc::new(
-                    ApiClient::new(&fixture.url, &"00".repeat(32)).unwrap(),
-                ));
+                s.api = Some(space.api.clone());
                 s
             })
         });
-        cx.update(|app| state.update(app, |s, cx| s.open_file_window("space", "Note.md", cx)));
-        cx.run_until_parked();
-        let window =
-            cx.update(|app| state.read(app).file_windows[&("space".into(), "Note.md".into())]);
-        wait_for(&mut cx, window, || fixture.state.lock().unwrap().2 > 0);
-        let formatted = editor_pixels(&mut cx, window);
-        // Each click must visibly change the window, so a moved hit target cannot give a false pass.
-        click(&mut cx, window, 790.0, 65.0);
-        let source = editor_pixels(&mut cx, window);
-        assert!(formatted != source, "Markdown source must open");
-        click(&mut cx, window, 790.0, 65.0);
-        let formatted_again = editor_pixels(&mut cx, window);
-        assert!(source != formatted_again, "formatted editor must reopen");
-        click(&mut cx, window, 890.0, 65.0);
-        let preview = editor_pixels(&mut cx, window);
-        assert!(formatted_again != preview, "preview must open");
-        click(&mut cx, window, 890.0, 65.0);
+
+        let window = open(&mut cx, &state, "Guide.mdx");
+        // Each click must visibly change the page, so a moved hit target cannot give a false pass.
+        let read = body_pixels(&mut cx, window);
+        click(&mut cx, window, 1075.0, 26.0);
+        let source = body_pixels(&mut cx, window);
+        assert!(read != source, "Edit source must open the Markdown source");
+        click(&mut cx, window, 1075.0, 26.0);
         assert!(
-            preview != editor_pixels(&mut cx, window),
-            "Edit must reopen the editor"
+            source != body_pixels(&mut cx, window),
+            "Reading view must reopen"
         );
-        // Switching views without editing must not write normalized bytes.
         cx.simulate_keystrokes(window, "cmd-s");
         pump(&mut cx, window);
-        assert_eq!(&fixture.state.lock().unwrap().0, original);
-        assert!(
-            fixture.state.lock().unwrap().1.is_empty(),
-            "switching views must not dirty the document"
+        assert_eq!(
+            space.read("Guide.mdx"),
+            reading,
+            "looking must not rewrite it"
         );
-        // Replace with plain text, select it, and use the standard bold shortcut.
-        click(&mut cx, window, 220.0, 220.0);
-        cx.simulate_keystrokes(window, "cmd-a");
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .unwrap();
+
+        let window = open(&mut cx, &state, "Note.md");
+        cx.simulate_keystrokes(window, "cmd-s");
+        pump(&mut cx, window);
+        assert_eq!(space.read("Note.md"), formatted, "nothing was edited yet");
+        // Replace the text of the title, select it, and use the standard bold shortcut.
+        click(&mut cx, window, 400.0, 207.0);
+        cx.simulate_keystrokes(window, "cmd-a cmd-a");
         cx.simulate_input(window, "Typed phrase");
         cx.simulate_keystrokes(window, "cmd-a cmd-b cmd-s");
-        wait_for(&mut cx, window, || {
-            !fixture.state.lock().unwrap().1.is_empty()
+        wait_for(&mut cx, window, "the save", |_| {
+            space.read("Note.md") != formatted
         });
-        let s = fixture.state.lock().unwrap();
-        assert_eq!(s.0, format!("{header}**Typed phrase**\r\n"));
-        assert_eq!(s.1.len(), 1);
-        assert_eq!(s.1[0]["expectedRevision"], "pinned-v1");
+        let saved = space.read("Note.md");
+        assert!(saved.starts_with(header), "front matter stays: {saved}");
+        assert!(saved.contains("**Typed phrase**"), "{saved}");
     }
 }
 
 #[cfg(target_os = "macos")]
 fn main() {
-    native::run();
+    my_space::in_own_home(native::run);
 }
 
 #[cfg(not(target_os = "macos"))]

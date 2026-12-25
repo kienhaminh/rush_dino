@@ -956,7 +956,7 @@ mod tests {
 
         // desktop-peer must land in agent_messages as deliverable from peer -> operator.
         let (from, to, kind): (String, String, String) = sqlx::query_as(
-            "SELECT from_agent, to_agent, kind FROM agent_messages WHERE content LIKE '%Peer update%'",
+            "SELECT from_agent, to_agent, kind FROM bot_messages WHERE content LIKE '%Peer update%'",
         )
         .fetch_one(&pool)
         .await
@@ -972,7 +972,7 @@ mod tests {
                 .unwrap();
         assert_eq!(peer_msgs, 0);
 
-        // telegram_dm must insert into messages AND enqueue a due pending row in telegram_scheduled_messages (ms).
+        // telegram_dm must insert into messages.
         let tg_msgs: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id = ?1")
                 .bind(&tg_conv)
@@ -980,16 +980,6 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(tg_msgs, 1);
-        let (tg_state, tg_due_ms, tg_chat): (String, i64, i64) = sqlx::query_as(
-            "SELECT state, due_at, chat_id FROM telegram_scheduled_messages WHERE bot_id = ?1",
-        )
-        .bind(&peer_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(tg_state, "pending");
-        assert_eq!(tg_due_ms, morning.timestamp_millis());
-        assert_eq!(tg_chat, 987654);
 
         // channel-chan-1 must keep each bot's digest attributed separately and drop unseated bots.
         let chan_rows: Vec<(String, String)> = sqlx::query_as(

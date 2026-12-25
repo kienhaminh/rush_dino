@@ -24,9 +24,9 @@ impl Range {
     fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
-            Self::Last7 => "Last 7 days",
-            Self::Last30 => "Last 30 days",
-            Self::All => "All time",
+            Self::Last7 => "Last 7 Days",
+            Self::Last30 => "Last 30 Days",
+            Self::All => "All Time",
         }
     }
 
@@ -81,10 +81,6 @@ impl Progress {
         result.total = result.counts.iter().sum();
         result
     }
-
-    pub fn active(&self) -> usize {
-        self.total - self.counts[3]
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -128,72 +124,51 @@ impl BoardView {
         self.page = page;
         cx.notify();
     }
-    pub(super) fn tabs(
+    /// Board, List and Archived, beside the page's title.
+    pub(super) fn page_switch(
         &self,
         progress: &Progress,
         ready: bool,
-        padding: gpui::Pixels,
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        h_flex()
-            .flex_shrink_0()
-            .px(padding)
-            .gap_4()
-            .border_b_1()
-            .border_color(rush.hair)
-            .children(
-                [
-                    (Page::Board, "Board", KitIcon::Columns3),
-                    (Page::List, "List", KitIcon::List),
-                    (Page::Archived, "Archived", KitIcon::Archive),
-                ]
-                .into_iter()
-                .map(|(page, label, icon)| {
-                    let active = self.page == page;
-                    div()
-                        .pb_1()
-                        .border_b_2()
-                        .border_color(if active {
-                            rush.accent
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .child(
-                            ghost_button(("board-tab", page as usize))
-                                .icon(icon)
-                                .label(if page == Page::Archived && ready {
-                                    format!("Archived  {}", progress.archived)
-                                } else {
-                                    label.to_string()
-                                })
-                                .on_click(
-                                    cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
-                                ),
-                        )
-                }),
-            )
-            .child(div().flex_1())
-            .child(self.range_picker(rush, cx))
-            .into_any_element()
+        let board = cx.entity();
+        let archived = if ready && progress.archived > 0 {
+            format!("Archived ({})", progress.archived)
+        } else {
+            "Archived".to_owned()
+        };
+        theme::segmented_labeled(
+            "board-page",
+            vec![
+                (Page::Board, "Board".into()),
+                (Page::List, "List".into()),
+                (Page::Archived, archived.into()),
+            ],
+            self.page,
+            &rush,
+            move |page, _, cx| board.update(cx, |this, cx| this.switch_page(page, cx)),
+        )
+        .toolbar()
+        .into_any_element()
     }
 
-    fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let board = cx.entity();
         let selected = self.range;
-        ghost_button("board-created-range")
-            .child(
+        theme::toolbar_button("board-created-range", &rush)
+            .child(theme::menu_label(
                 h_flex()
                     .gap_1p5()
                     .child(div().text_color(rush.text_muted).child("Created"))
-                    .child(selected.label())
-                    .child(Icon::new(IconName::ChevronDown).size(ICON_SM)),
-            )
+                    .child(selected.label()),
+                &rush,
+            ))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for range in [Range::Today, Range::Last7, Range::Last30, Range::All] {
                     let board = board.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(range.label())
+                        MenuItem::new(range.label())
                             .checked(range == selected)
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {
@@ -215,13 +190,8 @@ impl BoardView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = [
-            rush.icon,
-            rush.accent,
-            rush.attention_fill,
-            rush.success_fill,
-        ];
-        let mut bar = h_flex().w_full().gap(px(3.)).h(px(6.));
+        let colors = [rush.icon, rush.live, rush.attention_fill, rush.success_fill];
+        let mut bar = h_flex().w_full().gap(px(2.)).h(px(4.));
         let mut legend = h_flex().w_full().gap_1().flex_wrap().items_center();
         for (i, column) in BOARD_COLUMNS.iter().enumerate() {
             let status = column.statuses[0];
@@ -257,11 +227,11 @@ impl BoardView {
                             } else {
                                 rush.text_muted
                             })
-                            .child(div().size(px(8.)).rounded(RADIUS_PILL).bg(color))
+                            .child(div().size(px(6.)).rounded(RADIUS_PILL).bg(color))
                             .child(label)
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .tabular_nums()
                                     .text_color(rush.text)
                                     .child(n.to_string()),
                             )
@@ -279,7 +249,7 @@ impl BoardView {
         v_flex()
             .flex_shrink_0()
             .px(padding)
-            .pt_3()
+            .pt_2()
             .gap_1p5()
             .child(bar)
             .child(
@@ -355,33 +325,30 @@ impl BoardView {
             } else {
                 format!("Filters ({n})")
             })
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, window, cx| {
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
                 for (label, options) in &sections {
                     let options = options.clone();
                     let board = board.clone();
                     let filter = filter.clone();
-                    menu = menu.submenu(*label, window, cx, move |mut sub, _, _| {
-                        for (name, choice) in &options {
-                            let selected = choice.selected(&filter);
-                            let board = board.clone();
-                            let choice = choice.clone();
-                            sub = sub.item(
-                                PopupMenuItem::new(name.clone()).checked(selected).on_click(
-                                    move |_, _, cx| {
-                                        board.update(cx, |this, cx| {
-                                            choice.toggle(&mut this.filter);
-                                            cx.notify()
-                                        });
-                                    },
-                                ),
-                            );
-                        }
-                        sub
-                    });
+                    let mut sub = Menu::default();
+                    for (name, choice) in &options {
+                        let selected = choice.selected(&filter);
+                        let board = board.clone();
+                        let choice = choice.clone();
+                        sub = sub.item(MenuItem::new(name.clone()).checked(selected).on_click(
+                            move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    choice.toggle(&mut this.filter);
+                                    cx.notify()
+                                });
+                            },
+                        ));
+                    }
+                    menu = menu.submenu(*label, sub);
                 }
                 let board = board.clone();
                 menu.item(
-                    PopupMenuItem::new("Unassigned")
+                    MenuItem::new("Unassigned")
                         .checked(filter.unassigned)
                         .on_click(move |_, _, cx| {
                             board.update(cx, |this, cx| {
@@ -414,7 +381,7 @@ impl BoardView {
                 .child(
                     div()
                         .w(px(SEARCH_WIDTH).min(available * 0.30))
-                        .child(field_control(Input::new(&self.search)).cleanable(true)),
+                        .child(search_field(&self.search, &rush)),
                 )
                 .child(self.filters_menu(tasks, cx))
                 .child(picker)
@@ -444,8 +411,8 @@ impl BoardView {
                             gpui::transparent_black()
                         })
                         .cursor_pointer()
-                        .tab_index(0)
-                        .focus_visible(|s| s.border_color(rush.accent))
+                        .keyboard_stop_on(&self.focus_handle)
+                        .focus_visible(|s| s.border_color(rush.focus_edge()))
                         .hover(|s| s.bg(rush.fill))
                         .flex()
                         .items_center()
@@ -494,7 +461,7 @@ mod tests {
         let progress = Progress::new(&tasks, purged, Range::All);
         assert_eq!(progress.counts, [1, 1, 1, 9]);
         assert_eq!(progress.archived, 1);
-        assert_eq!(progress.active(), 3);
+        assert_eq!(progress.total - progress.counts[3], 3);
         assert_eq!(progress.total, 12);
         assert_eq!(Progress::new(&tasks, purged, Range::Today).total, 1);
     }

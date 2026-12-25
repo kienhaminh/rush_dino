@@ -4,20 +4,28 @@
 //! Frame markup is written by bots, so it is read by a small tokenizer that never runs it, never
 //! recurses on the input, and stops at fixed bounds.
 
+pub mod board;
 pub mod cursors;
+pub mod deck;
 pub mod edit;
+pub mod index;
+pub mod markup;
+pub mod parts;
+pub mod shared;
 pub mod vector;
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::spaces::file_name;
+
 /// A frame without a declared size.
 pub const DEFAULT_FRAME_SIZE: FrameSize = FrameSize {
     width: 1440.0,
     height: 900.0,
 };
-/// Canvas units between two frames stacked on a page.
+/// Canvas units between two frames that have no place of their own.
 pub const FRAME_GAP: f64 = 120.0;
 /// The zoom levels the zoom chip steps through.
 pub const ZOOM_LEVELS: [f64; 10] = [0.1, 0.25, 0.4, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
@@ -25,9 +33,9 @@ pub const DEFAULT_ZOOM: f64 = 0.4;
 /// Frames over this size are listed but never drawn.
 pub const MAX_FRAME_BYTES: u64 = 1024 * 1024;
 /// Layers below this depth are not listed.
-pub const MAX_DEPTH: usize = 6;
+pub const MAX_DEPTH: usize = 24;
 /// At most this many layers are listed per frame.
-pub const MAX_LAYERS: usize = 400;
+pub const MAX_LAYERS: usize = 4000;
 /// The tokenizer keeps at most this many elements, whatever the markup holds.
 const MAX_ELEMENTS: usize = 20_000;
 
@@ -68,13 +76,59 @@ pub struct CanvasPage {
     pub frames: Vec<CanvasFrame>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CanvasDetail {
-    #[serde(default)]
     pub path: String,
-    #[serde(default)]
     pub pages: Vec<CanvasPage>,
+    /// Where the frames lie on the board.
+    pub index: index::CanvasIndex,
+    /// The order and the notes of its slides, when it is a deck.
+    pub deck: Option<deck::Deck>,
+}
+
+impl CanvasDetail {
+    /// The frames of `page` where they lie, or the slides of a deck in their order. `sizes` are
+    /// those their files say, by path.
+    pub fn placed(
+        &self,
+        page: &CanvasPage,
+        sizes: &HashMap<String, FrameSize>,
+    ) -> Vec<PlacedFrame> {
+        let Some(deck) = &self.deck else {
+            return index::layout_frames(&self.path, &page.frames, sizes, &self.index);
+        };
+        let slides = page.frames.iter().map(|frame| {
+            // A drawing is as large as it says.
+            let drawing = sizes
+                .get(&frame.path)
+                .filter(|_| frame.kind == FrameKind::Svg);
+            PlacedFrame {
+                frame: frame.clone(),
+                x: 0.0,
+                y: 0.0,
+                size: drawing.copied().unwrap_or(deck.size),
+            }
+        });
+        slides.collect()
+    }
+
+    /// Puts the slides of a deck in their order. One its list does not name, as it is about to
+    /// go, stays behind the slide it followed.
+    pub fn sort_slides(&mut self) {
+        let Some(deck) = &self.deck else { return };
+        for page in &mut self.pages {
+            let mut before = None;
+            let slides = std::mem::take(&mut page.frames).into_iter();
+            let mut placed: Vec<_> = slides
+                .map(|frame| {
+                    before = deck.place(file_name(&frame.path)).or(before);
+                    (before, frame)
+                })
+                .collect();
+            placed.sort_by_key(|(place, _)| *place);
+            page.frames = placed.into_iter().map(|(_, frame)| frame).collect();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,6 +159,8 @@ pub struct LayerProps {
 pub struct Layer {
     /// Child indexes from the frame root, joined by dots: "0.2.1".
     pub id: String,
+    /// The element's place among all of the frame's, which names it to the running board.
+    pub node: usize,
     pub name: String,
     pub tag: String,
     /// The literal markup ID, when present, independent of the layer display name.
@@ -131,6 +187,8 @@ pub struct Span {
 pub struct ParsedFrame {
     pub size: FrameSize,
     pub layers: Vec<Layer>,
+    /// The stylesheets and scripts it links.
+    pub links: Vec<shared::Link>,
 }
 
 const SKIPPED: &[&str] = &[
@@ -175,17 +233,17 @@ const VOID: &[&str] = &[
 
 /// One element, in document order; its descendants are the elements `index+1..end`.
 #[derive(Debug, Default)]
-struct Element {
-    tag: String,
+pub(super) struct Element {
+    pub(super) tag: String,
     attrs: Vec<(String, String)>,
     end: usize,
     in_svg: bool,
-    span: Span,
+    pub(super) span: Span,
 }
 
 #[derive(Debug, Default)]
-struct Doc {
-    elements: Vec<Element>,
+pub(super) struct Doc {
+    pub(super) elements: Vec<Element>,
     /// Text in document order, with the element holding it (`None` at the top).
     text: Vec<(Option<usize>, String)>,
     /// The markup broke an XML rule (unclosed tag or element, mismatched end tag).
@@ -193,7 +251,7 @@ struct Doc {
 }
 
 impl Doc {
-    fn attr(&self, ix: usize, name: &str) -> Option<&str> {
+    pub(super) fn attr(&self, ix: usize, name: &str) -> Option<&str> {
         self.elements[ix]
             .attrs
             .iter()
@@ -258,7 +316,7 @@ fn find_close(s: &str, from: usize, tag: &str) -> Option<usize> {
     None
 }
 
-fn decode_entities(raw: &str) -> String {
+pub(super) fn decode_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_owned();
     }
@@ -372,7 +430,7 @@ fn tag_end(s: &str, from: usize) -> Option<usize> {
 }
 
 /// Tokenizes markup into a flat element list with an explicit stack: no recursion on the input.
-fn tokenize(src: &str, xml: bool) -> Doc {
+pub(super) fn tokenize(src: &str, xml: bool) -> Doc {
     let mut doc = Doc::default();
     let mut stack: Vec<usize> = Vec::new();
     // Elements past `MAX_ELEMENTS` are not kept; their end tags are matched by this count.
@@ -477,6 +535,14 @@ fn tokenize(src: &str, xml: bool) -> Doc {
             }
             continue;
         }
+        while !xml
+            && let Some(&open) = stack.last()
+            && !doc.elements[open].in_svg
+            && ends_before(&doc.elements[open].tag, &tag)
+        {
+            stack.pop();
+            close(&mut doc, open, lt);
+        }
         let parent = stack.last().copied();
         let in_svg = tag == "svg" || xml || parent.is_some_and(|p| doc.elements[p].in_svg);
         let ix = doc.elements.len();
@@ -511,6 +577,44 @@ fn tokenize(src: &str, xml: bool) -> Doc {
         close(&mut doc, e, src.len());
     }
     doc
+}
+
+/// Whether HTML ends the open `open` element when `next` starts.
+fn ends_before(open: &str, next: &str) -> bool {
+    match open {
+        "li" => next == "li",
+        "dt" | "dd" => matches!(next, "dt" | "dd"),
+        "td" | "th" => matches!(next, "td" | "th" | "tr" | "tbody" | "tfoot"),
+        "tr" => matches!(next, "tr" | "tbody" | "tfoot"),
+        "option" => matches!(next, "option" | "optgroup"),
+        "p" => matches!(
+            next,
+            "p" | "div"
+                | "ul"
+                | "ol"
+                | "dl"
+                | "table"
+                | "section"
+                | "article"
+                | "header"
+                | "footer"
+                | "main"
+                | "nav"
+                | "aside"
+                | "form"
+                | "figure"
+                | "blockquote"
+                | "pre"
+                | "hr"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+        ),
+        _ => false,
+    }
 }
 
 // ---- Frame model -----------------------------------------------------------------------------
@@ -724,6 +828,7 @@ fn walk(
             Vec::new()
         };
         layers.push(Layer {
+            node: ix,
             name: layer_name(doc, ix),
             element_id: doc
                 .attr(ix, "id")
@@ -746,6 +851,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
     let empty = ParsedFrame {
         size: DEFAULT_FRAME_SIZE,
         layers: Vec::new(),
+        links: Vec::new(),
     };
     match kind {
         FrameKind::Svg => {
@@ -757,6 +863,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
             ParsedFrame {
                 size: frame_size(&doc, Some(root)),
                 layers: walk(&doc, Some(root), "", 0, &mut budget),
+                links: Vec::new(),
             }
         }
         FrameKind::Html => {
@@ -766,6 +873,7 @@ pub fn parse_frame(content: &str, kind: FrameKind) -> ParsedFrame {
             ParsedFrame {
                 size: frame_size(&doc, None),
                 layers: walk(&doc, root, "", 0, &mut budget),
+                links: shared::links(content, &doc),
             }
         }
     }
@@ -785,6 +893,21 @@ pub fn find_layer<'a>(layers: &'a [Layer], id: &str) -> Option<&'a Layer> {
     None
 }
 
+/// The layer of an element, given as its place in the frame and those of what it is in, from
+/// the inside out: the first of them that is listed.
+pub fn layer_at<'a>(layers: &'a [Layer], chain: &[usize]) -> Option<&'a Layer> {
+    fn find(layers: &[Layer], node: usize) -> Option<&Layer> {
+        let at = layers.partition_point(|layer| layer.node <= node);
+        let layer = &layers[at.checked_sub(1)?];
+        if layer.node == node {
+            Some(layer)
+        } else {
+            find(&layer.children, node)
+        }
+    }
+    chain.iter().find_map(|&node| find(layers, node))
+}
+
 fn layer_with_element_id<'a>(layers: &'a [Layer], element_id: &str) -> Option<&'a Layer> {
     layers.iter().find_map(|layer| {
         if layer.element_id.as_deref() == Some(element_id) {
@@ -801,31 +924,6 @@ pub struct PlacedFrame {
     pub x: f64,
     pub y: f64,
     pub size: FrameSize,
-}
-
-/// Frames of one page stacked top to bottom, in canvas units.
-pub fn layout_frames(
-    frames: &[CanvasFrame],
-    sizes: &HashMap<String, FrameSize>,
-) -> Vec<PlacedFrame> {
-    let mut y = 0.0;
-    frames
-        .iter()
-        .map(|frame| {
-            let size = sizes
-                .get(&frame.path)
-                .copied()
-                .unwrap_or(DEFAULT_FRAME_SIZE);
-            let placed = PlacedFrame {
-                frame: frame.clone(),
-                x: 0.0,
-                y,
-                size,
-            };
-            y += size.height + FRAME_GAP;
-            placed
-        })
-        .collect()
 }
 
 // ---- Page state ------------------------------------------------------------------------------
@@ -883,7 +981,11 @@ pub struct CanvasState {
     /// A frame is being drawn; frames are drawn one at a time.
     pub drawing: bool,
     pub selected_page: Option<String>,
+    /// The slide of a deck on the screen. The others wait for their turn.
+    pub slide: Option<String>,
     pub selected_frame: Option<String>,
+    /// Frames picked beside that one.
+    pub more_frames: Vec<String>,
     pub selected_layer: Option<String>,
     pub zoom: f64,
 }
@@ -945,9 +1047,42 @@ impl CanvasState {
             }
             None => Vec::new(),
         };
+        let was = self.slide_number();
         self.detail = Some(detail);
         self.error = None;
+        self.stay_on_a_slide(was);
         added
+    }
+
+    pub fn deck(&self) -> Option<&deck::Deck> {
+        self.detail.as_ref()?.deck.as_ref()
+    }
+
+    /// The slides of the deck, in their order.
+    pub fn slides(&self) -> &[CanvasFrame] {
+        match self.page() {
+            Some(page) if self.deck().is_some() => &page.frames,
+            _ => &[],
+        }
+    }
+
+    /// The place of the slide on the screen, from 0.
+    pub fn slide_number(&self) -> Option<usize> {
+        let slide = self.slide.as_ref()?;
+        self.slides().iter().position(|one| one.path == *slide)
+    }
+
+    /// When the slide on the screen is gone, the one that has its place now is shown.
+    pub fn stay_on_a_slide(&mut self, was: Option<usize>) {
+        if self.slide_number().is_some() {
+            return;
+        }
+        let slides = self.slides();
+        let at = was.unwrap_or(0).min(slides.len().saturating_sub(1));
+        self.slide = slides.get(at).map(|slide| slide.path.clone());
+        if self.deck().is_some() {
+            self.select_frame(self.slide.clone());
+        }
     }
 
     pub fn zoom(&self) -> f64 {
@@ -1016,9 +1151,18 @@ impl CanvasState {
         Some((b.x?, b.y?, b.width?, b.height?))
     }
 
-    /// The page's frames placed on the canvas.
+    /// The frames the board shows: of a deck the slide on the screen.
+    pub fn on_board(&self) -> Vec<PlacedFrame> {
+        let mut placed = self.placed();
+        if self.deck().is_some() {
+            placed.retain(|placed| self.slide.as_ref() == Some(&placed.frame.path));
+        }
+        placed
+    }
+
+    /// The page's frames placed on the canvas. Slides all lie at the same place.
     pub fn placed(&self) -> Vec<PlacedFrame> {
-        let Some(page) = self.page() else {
+        let (Some(detail), Some(page)) = (&self.detail, self.page()) else {
             return Vec::new();
         };
         let sizes = page
@@ -1026,28 +1170,53 @@ impl CanvasState {
             .iter()
             .filter_map(|f| Some((f.path.clone(), self.parsed(f)?.size)))
             .collect();
-        layout_frames(&page.frames, &sizes)
+        detail.placed(page, &sizes)
     }
 
     pub fn select_page(&mut self, folder: Option<String>) {
         self.selected_page = folder;
-        self.selected_frame = None;
-        self.selected_layer = None;
+        self.select_frame(None);
     }
 
+    /// Of a deck, the picked slide is the one on the screen.
     pub fn select_frame(&mut self, path: Option<String>) {
+        if path.is_some() && self.deck().is_some() {
+            self.slide.clone_from(&path);
+        }
         self.selected_frame = path;
         self.selected_layer = None;
+        self.more_frames.clear();
+    }
+
+    pub fn select_frames(&mut self, paths: Vec<String>) {
+        let mut paths = paths.into_iter();
+        self.select_frame(paths.next());
+        self.more_frames = paths.collect();
     }
 
     pub fn select_layer(&mut self, path: &str, layer: &str) {
-        self.selected_frame = Some(path.to_owned());
+        self.select_frame(Some(path.to_owned()));
         self.selected_layer = Some(layer.to_owned());
+    }
+
+    /// Every picked frame of the shown page.
+    pub fn picked_frames(&self) -> Vec<PlacedFrame> {
+        let mut placed = self.placed();
+        placed.retain(|placed| self.is_picked(&placed.frame.path));
+        placed
+    }
+
+    pub fn is_picked(&self, path: &str) -> bool {
+        self.selected_frame.as_deref() == Some(path)
+            || self.more_frames.iter().any(|more| more == path)
     }
 
     /// The selection the team chat attaches: the picked layer, else the picked frame, by name.
     pub fn selection_label(&self) -> Option<String> {
         let path = self.selected_frame.as_ref()?;
+        if !self.more_frames.is_empty() {
+            return Some(format!("{} frames", self.more_frames.len() + 1));
+        }
         let placed = self.placed().into_iter().find(|p| &p.frame.path == path)?;
         if let Some(layer) = self
             .selected_layer

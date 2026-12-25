@@ -336,15 +336,8 @@ pub fn summary_of(message: &Message) -> Option<&str> {
 }
 
 fn format_history_entry(msg: &Message) -> Option<String> {
-    // Excerpts and chat memory are rebuilt from their source records. Summarizing them here would duplicate them.
-    if msg.is_ephemeral == Some(true)
-        && matches!(
-            msg.id.as_str(),
-            crate::operator_chat::EXCERPTS_ID
-                | crate::channel_discussion::EXCERPTS_ID
-                | crate::channel_memory::MEMORY_ID
-        )
-    {
+    // Ephemeral messages are rebuilt from live state each turn; summarizing them duplicates them.
+    if msg.is_ephemeral == Some(true) {
         return None;
     }
     let label = match msg.role {

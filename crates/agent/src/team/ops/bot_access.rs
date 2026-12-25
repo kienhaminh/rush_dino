@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::PersistTeammateInput;
 use crate::{
     agent_manager::{AgentManager, PeerIdentity, MAIN_BOT_SLUG},
-    caller::Turn,
+    caller::TurnAuthority,
     runtime_context::{OperatorMessage, ToolExecutionContext},
     tracing::Purpose,
 };
@@ -31,7 +31,7 @@ fn direct_desktop(ctx: &ToolExecutionContext) -> bool {
         && ctx.hop_count == 0
         && ctx.root_chat.is_none()
         && ctx.root_run_id.is_none()
-        && !ctx.workspace_fenced
+        && !ctx.is_workspace_fenced()
         && ctx.channel_receipt_id.is_none()
         && !ctx.channel_group
         && ctx.telegram_card_dm_id.is_none()
@@ -46,7 +46,7 @@ fn direct_desktop(ctx: &ToolExecutionContext) -> bool {
 pub fn is_main_operator_turn(ctx: &ToolExecutionContext) -> bool {
     direct_desktop(ctx)
         && ctx.is_main()
-        && ctx.turn == Turn::Main
+        && ctx.turn == TurnAuthority::Main
         && ctx
             .operator_chat_id
             .as_deref()
@@ -65,7 +65,7 @@ pub fn ensure_main_operator_turn_to(ctx: &ToolExecutionContext, action: &str) ->
 
 pub(crate) fn is_peer_operator_turn(ctx: &ToolExecutionContext) -> bool {
     direct_desktop(ctx)
-        && ctx.turn == Turn::Agent
+        && ctx.turn == TurnAuthority::Agent
         && !ctx.actor_id.is_empty()
         && !ctx.is_main()
         && ctx
@@ -207,8 +207,7 @@ pub(super) async fn authorize_existing(
         || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
     {
         return Err(AppError::Validation(
-            "Provide distinct, exact peer IDs from team_tasks list_agents. Main is protected."
-                .into(),
+            "Provide distinct, exact peer IDs from manage_bots list. Main is protected.".into(),
         ));
     }
     let mut proposal = json!({"action": action, "agent_ids": ids});

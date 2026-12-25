@@ -2,14 +2,13 @@ pub(crate) mod avatar;
 mod avatar_picker;
 mod bot_editor;
 mod bot_form;
+mod bot_name;
 mod bubbles;
 mod cli_intent;
 pub(crate) mod client_request;
-pub mod dev;
 mod helpers;
 mod input_requests;
 mod inspector;
-mod main_name;
 pub(crate) mod message_row;
 mod model_picker;
 mod motion;
@@ -20,6 +19,7 @@ pub(crate) mod roster;
 pub mod routines;
 mod team_line;
 pub mod telegram;
+pub mod trace;
 mod transcript;
 mod turn_cards;
 mod view;
@@ -29,7 +29,7 @@ mod chat_tests;
 
 pub(crate) use helpers::{
     format_day_label_with_today, is_human, is_visible_peer_chat_item,
-    legacy_operator_board_wake_ids,
+    legacy_operator_board_wake_ids, renderable_message_markdown,
 };
 pub(crate) use transcript::render_day_divider;
 pub(crate) use turn_cards::{build_markdown_style, parse_operator_message};
@@ -58,16 +58,15 @@ pub fn fixture_reply_markdown(message: &crate::models::ChatMessage) -> String {
 }
 
 /// Present a group message with the same bubble, alignment and Markdown behavior as a direct chat.
-/// `on_send` posts a widget's send button text to the group.
+/// `on_send` posts a widget's send button text to the group. The menu bar shows Dino's replies
+/// the same way.
 pub(crate) fn group_bubble(
     id: &str,
     body: &str,
     is_user: bool,
     on_send: crate::native_ui::renderer::ActionHandler,
-    cx: &gpui::App,
+    rush: crate::theme::RushTheme,
 ) -> gpui::AnyElement {
-    use crate::theme::ActiveRushTheme as _;
-    let rush = *cx.rush_theme();
     if is_user {
         turn_cards::render_direct_operator_message(
             format!("group-user-msg-{id}").into(),

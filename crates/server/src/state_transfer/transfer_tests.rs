@@ -146,14 +146,14 @@ async fn source() -> Server {
         format!(
             "INSERT INTO spaces (id, name, path, managed) VALUES ('s1', 'Notes', '{space}', 1)"
         ),
-        format!("INSERT INTO mission_folders (mission_id, folder) VALUES ('m1', '{space}')"),
+        format!("INSERT INTO space_bindings (mission_id, folder) VALUES ('m1', '{space}')"),
         "INSERT INTO operator_devices (id, name, public_key, created_at) \
          VALUES ('dev_source', 'Mac', 'pk-source', 1)"
             .to_owned(),
         "INSERT INTO bot_telegram_connections (agent_id, enabled, state) \
          VALUES ('22222222-2222-4222-8222-222222222222', 1, 'connected')"
             .to_owned(),
-        "INSERT INTO agent_loops (id, agent_id, name, prompt, created_at, updated_at) \
+        "INSERT INTO routines (id, agent_id, name, prompt, created_at, updated_at) \
          VALUES ('r1', '22222222-2222-4222-8222-222222222222', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
             .to_owned(),
         "INSERT INTO trace_spans (span_id, trace_id, kind, name, status, started_at, created_at) \
@@ -263,14 +263,6 @@ async fn export(source: &Server, key: &[u8; 32], options: ExportOptions) -> Path
 async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     let source = source().await;
     let target = target().await;
-    for (server, goal_id) in [(&source, "source-watch"), (&target, "target-watch")] {
-        let pool = server.pool().await;
-        sqlx::query("INSERT INTO heartbeat_goals
-            (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
-            VALUES (?1, ?1, 'desktop','board-task','Check','once','unassigned','2026-12-01','2026-12-01','active','now','now')")
-            .bind(goal_id).execute(&pool).await.unwrap();
-        pool.close().await;
-    }
     let pool = target.pool().await;
     for sql in [
         "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout here')",
@@ -326,10 +318,6 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
         target.read("skills/custom/SKILL.md").as_deref(),
         Some("the target's own skill")
     );
-    assert_eq!(
-        target.read("space-files/s1/a.txt").as_deref(),
-        Some("space file")
-    );
     let pool = target.pool().await;
     assert_eq!(
         scalar(
@@ -360,26 +348,10 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
         count(&pool, "SELECT enabled FROM bot_telegram_connections").await,
         0
     );
-    assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(count(&pool, "SELECT enabled FROM routines").await, 0);
     assert_eq!(
         count(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
-    );
-    assert_eq!(
-        scalar(
-            &pool,
-            "SELECT status FROM heartbeat_goals WHERE id='source-watch'"
-        )
-        .await,
-        "paused"
-    );
-    assert_eq!(
-        scalar(
-            &pool,
-            "SELECT status FROM heartbeat_goals WHERE id='target-watch'"
-        )
-        .await,
-        "active"
     );
     pool.close().await;
     let config = target.read("config.toml").unwrap();
@@ -405,7 +377,6 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
         "{outcome:?}"
     );
     assert_eq!(target.read("work/notes.md"), None);
-    assert_eq!(target.read("space-files/s1/a.txt"), None);
     assert_eq!(target.read("work/old.txt").as_deref(), Some("target's own"));
     assert_eq!(
         target.read("skills/custom/SKILL.md").as_deref(),
@@ -493,10 +464,6 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
         Some("from the source")
     );
     assert_eq!(target.read("work/old.txt"), None);
-    assert_eq!(
-        target.read("space-files/s1/a.txt").as_deref(),
-        Some("space file")
-    );
     assert!(target.home.join("skills/custom/SKILL.md").is_file());
     // Folders `init` makes are there even when the source had none of them.
     assert!(target.home.join("documents").is_dir());
@@ -509,14 +476,14 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     let moved = format!("{}/space-files/s1", target.real_home());
     assert_eq!(scalar(&pool, "SELECT path FROM spaces").await, moved);
     assert_eq!(
-        scalar(&pool, "SELECT folder FROM mission_folders").await,
+        scalar(&pool, "SELECT folder FROM space_bindings").await,
         moved
     );
     assert_eq!(
         count(&pool, "SELECT enabled FROM bot_telegram_connections").await,
         0
     );
-    assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(count(&pool, "SELECT enabled FROM routines").await, 0);
     assert_eq!(
         count(&pool, "SELECT enabled FROM heartbeat_settings").await,
         0
@@ -781,9 +748,9 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     let target = target().await;
     let key = random_key();
     let enabled = "SELECT (SELECT COUNT(*) FROM bot_telegram_connections WHERE enabled = 1) \
-                   + (SELECT COUNT(*) FROM agent_loops WHERE enabled = 1)";
+                   + (SELECT COUNT(*) FROM routines WHERE enabled = 1)";
     let pool = source.pool().await;
-    sqlx::query("UPDATE agent_loops SET enabled = 1")
+    sqlx::query("UPDATE routines SET enabled = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -881,152 +848,16 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     pool.close().await;
 }
 
-fn git_in(repo: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
-
-#[tokio::test]
-async fn linked_spaces_are_copied_without_ignored_files_or_left_out() {
-    // Legacy repository transfers pass `--no-lazy-fetch`, which git learned in 2.44.
-    let modern_git = std::process::Command::new("git")
-        .args(["--no-lazy-fetch", "version"])
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !modern_git {
-        eprintln!("skipped: this git is older than 2.44");
-        return;
-    }
-    let source = source().await;
-    let target = target().await;
-    let key = random_key();
-    let outside = tempfile::tempdir().unwrap();
-    let outside_path = outside.path().canonicalize().unwrap();
-    let plain = outside_path.join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    std::fs::write(plain.join("a.txt"), "plain file").unwrap();
-    let repo = outside_path.join("repo");
-    std::fs::create_dir_all(repo.join("build")).unwrap();
-    git_in(&repo, &["init", "-q"]);
-    std::fs::write(repo.join(".gitignore"), "build/\n").unwrap();
-    std::fs::write(repo.join("main.rs"), "fn main() {}").unwrap();
-    std::fs::write(repo.join("build/out.bin"), "ignored").unwrap();
-    let gone = outside_path.join("gone");
-    let pool = source.pool().await;
-    for (id, name, path) in [
-        ("l1", "Plain", &plain),
-        ("l2", "Repo", &repo),
-        ("l3", "Gone", &gone),
-    ] {
-        sqlx::query("INSERT INTO spaces (id, name, path, managed) VALUES (?1, ?2, ?3, 0)")
-            .bind(id)
-            .bind(name)
-            .bind(path.to_string_lossy().into_owned())
-            .execute(&pool)
-            .await
-            .unwrap();
-    }
-    sqlx::query("INSERT INTO mission_folders (mission_id, folder) VALUES ('m2', ?1)")
-        .bind(plain.join("docs").to_string_lossy().into_owned())
-        .execute(&pool)
-        .await
-        .unwrap();
-
-    let listed = linked_spaces(&source.home, &pool).await.unwrap();
-    let by_id = |id: &str| listed.iter().find(|space| space.id == id).unwrap();
-    assert_eq!(listed.len(), 3, "the managed Space is not linked");
-    assert_eq!(by_id("l1").suggested, LinkedMode::Copy);
-    assert_eq!(by_id("l3").suggested, LinkedMode::Leave);
-    let repo_space = by_id("l2");
-    assert_eq!(
-        (repo_space.suggested, repo_space.remote.as_deref()),
-        (LinkedMode::Copy, None)
-    );
-    // .gitignore, main.rs and the repository's history; not build/out.bin.
-    assert!(repo_space.files >= 3, "{repo_space:?}");
-
-    // Cloning needs a remote.
-    let refused = export_bundle(
-        &source.home,
-        &pool,
-        &source.home.join("refused.rdstate"),
-        BundleKey::Raw(key),
-        ExportOptions {
-            linked: [("l2".to_owned(), LinkedMode::Clone)].into(),
-            ..ExportOptions::default()
-        },
-        "mac".into(),
-    )
-    .await;
-    assert!(refused.is_err());
-    pool.close().await;
-
-    let bundle = export(&source, &key, ExportOptions::default()).await;
-    let parent = tempfile::tempdir().unwrap();
-    let parent_path = parent.path().canonicalize().unwrap();
-    // Taken: the copy gets another name.
-    std::fs::create_dir_all(parent_path.join("plain")).unwrap();
-    let staged = import::stage_import_with(
-        target.import(ImportMode::Replace),
-        &bundle,
-        BundleKey::Raw(key),
-        Some(&parent_path),
-    )
-    .await
-    .unwrap();
-    let placed_plain = parent_path.join("plain 2");
-    assert_eq!(
-        std::fs::read_to_string(placed_plain.join("a.txt")).unwrap(),
-        "plain file",
-        "{:?}",
-        staged.notes
-    );
-    let placed_repo = parent_path.join("repo");
-    assert!(placed_repo.join("main.rs").is_file());
-    assert!(placed_repo.join(".git/HEAD").is_file());
-    assert!(!placed_repo.join("build/out.bin").exists());
-    assert!(
-        staged.notes.iter().any(|note| note.contains("\"Gone\"")),
-        "{:?}",
-        staged.notes
-    );
-
-    apply_pending(&target.home, &target.db()).await.unwrap();
-    let pool = target.pool().await;
-    assert_eq!(
-        scalar(&pool, "SELECT path FROM spaces WHERE id = 'l1'").await,
-        placed_plain.to_string_lossy()
-    );
-    assert_eq!(
-        scalar(
-            &pool,
-            "SELECT folder FROM mission_folders WHERE mission_id = 'm2'"
-        )
-        .await,
-        placed_plain.join("docs").to_string_lossy()
-    );
-    assert_eq!(
-        scalar(&pool, "SELECT path FROM spaces WHERE id = 'l3'").await,
-        gone.to_string_lossy()
-    );
-    pool.close().await;
-}
-
 #[tokio::test]
 async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals() {
-    use crate::context_hub;
+    use crate::context_sources;
     let home = source().await;
     let pool = home.pool().await;
     let bytes = b"the original mix";
     let digest = rushdino_common::digest::sha256_hex(bytes);
-    let file = context_hub::start(
+    let file = context_sources::start(
         &pool,
-        context_hub::StartRequest {
+        context_sources::StartRequest {
             conversation_id: "c1".into(),
             name: "mix.bin".into(),
             size: bytes.len() as u64,
@@ -1035,21 +866,15 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     )
     .await
     .unwrap();
-    context_hub::write_piece(&pool, &file.id, 0, bytes)
+    context_sources::write_piece(&pool, &file.id, 0, bytes)
         .await
         .unwrap();
-    context_hub::finish(&pool, &file.id).await.unwrap();
-    sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'22222222-2222-4222-8222-222222222222','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
+    context_sources::finish(&pool, &file.id).await.unwrap();
     let page = "---\ntype: note\n---\nReview the mix";
     let revision = rushdino_common::digest::sha256_hex(page);
-    sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
+    sqlx::query("INSERT INTO policy_revisions VALUES ('s1','notes.md',?,?)")
         .bind(&revision)
         .bind(page)
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO knowledge_shares VALUES ('s1','notes.md',?)")
-        .bind(&revision)
         .execute(&pool)
         .await
         .unwrap();
@@ -1068,57 +893,20 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     apply_pending(&dest.home, &dest.db()).await.unwrap();
     let pool = dest.pool().await;
     assert_eq!(
-        context_hub::read_piece(&pool, &file.id, 0).await.unwrap(),
+        context_sources::read_piece(&pool, &file.id, 0)
+            .await
+            .unwrap(),
         bytes
     );
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
-        1
-    );
-    pool.close().await;
-    // On the same server a later withdrawal must survive restoring the older bundle.
-    stage_import(
-        dest.import(ImportMode::Replace),
-        &bundle,
-        BundleKey::Raw(key),
-    )
-    .await
-    .unwrap();
-    let pool = dest.pool().await;
-    sqlx::query(
-        "UPDATE context_handoff_source_grants SET revoked_at=CURRENT_TIMESTAMP WHERE id='review'",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query("DELETE FROM knowledge_shares")
-        .execute(&pool)
-        .await
-        .unwrap();
-    pool.close().await;
-    apply_pending(&dest.home, &dest.db()).await.unwrap();
-    let pool = dest.pool().await;
-    assert_eq!(
-        count(
-            &pool,
-            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
-        )
-        .await,
-        0
-    );
-    assert_eq!(
-        count(&pool, "SELECT count(*) FROM knowledge_shares").await,
-        0
-    );
-    assert_eq!(
-        count(&pool, "SELECT count(*) FROM knowledge_revisions").await,
+        count(&pool, "SELECT count(*) FROM policy_revisions").await,
         1
     );
     pool.close().await;
 
     // Encrypting a backup does not make pre-existing damage in its database valid.
     let pool = home.pool().await;
-    sqlx::query("DELETE FROM context_hub_pieces")
+    sqlx::query("DELETE FROM context_source_pieces")
         .execute(&pool)
         .await
         .unwrap();
@@ -1154,7 +942,7 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
     let source = source().await;
     let target = target().await;
     let key = random_key();
-    let path = "space-files/s1/already-here.bin";
+    let path = "work/already-here.bin";
     source.write(path, &"A".repeat(65536));
     // Measure the exact saving independently of how many bundled skills ship with each home.
     let before = export(
@@ -1231,13 +1019,13 @@ async fn merge_hints_require_live_regular_files_and_cannot_replace() {
     ));
     assert_eq!(target.read(path).as_deref(), Some("updated"));
     assert_eq!(
-        target.read("space-files/s1/a.txt").as_deref(),
-        Some("space file")
+        target.read("work/notes.md").as_deref(),
+        Some("from the source")
     );
     stage_undo(&target.home).unwrap();
     apply_pending(&target.home, &target.database).await.unwrap();
     assert_eq!(target.read(path).as_deref(), Some("updated"));
-    assert!(target.read("space-files/s1/a.txt").is_none());
+    assert!(target.read("work/notes.md").is_none());
 }
 
 /// A catalog travels, while its device token belongs to the server that created it.
@@ -1372,4 +1160,99 @@ async fn local_catalog_transfer_preserves_destination_on_merge_and_revokes_on_re
         }
         pool.close().await;
     }
+}
+
+#[tokio::test]
+async fn non_hand_over_export_disables_dreaming_schedule() {
+    let source = source().await;
+    source.write(
+        "config.toml",
+        "host = \"127.0.0.1\"\nport = 1111\n\n[dreaming]\nscheduled = true\n",
+    );
+
+    let key = random_key();
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+    let target = target().await;
+    stage_import(
+        target.import(ImportMode::Replace),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    apply_pending(&target.home, &target.db()).await.unwrap();
+
+    let config = target.read("config.toml").unwrap();
+    assert!(config.contains("scheduled = false"), "{config}");
+}
+
+#[tokio::test]
+async fn undo_rejects_dot_and_dotdot_and_fresh_merge_strips_non_portable_rows() {
+    let target = target().await;
+    for bad in [".", ".."] {
+        let pending = target.home.join(DIR).join("pending");
+        std::fs::create_dir_all(&pending).unwrap();
+        std::fs::write(
+            pending.join("undo.json"),
+            format!(r#"{{"backup":"{bad}"}}"#),
+        )
+        .unwrap();
+        let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+        assert!(
+            matches!(outcome, ApplyOutcome::Failed(_)),
+            "{bad}: {outcome:?}"
+        );
+    }
+
+    // Fresh merge (no live database file) must still clear ServerIdentity and RuntimeOnly tables.
+    let fresh = Server::new();
+    let incoming_db = fresh.home.join("incoming.db");
+    let pool = db::open_and_migrate(&incoming_db).await.unwrap();
+    sqlx::query("INSERT INTO operator_devices (id, name, public_key, created_at) VALUES ('dev_x', 'X', 'pk', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO spaces (id, name, path, managed) VALUES ('00000000-0000-4000-8000-000000000001', 'My Space', '', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_grants (space_id, token_hash) VALUES ('00000000-0000-4000-8000-000000000001', 'tok')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO space_local_jobs (id, space_id, operation_id, local_id, path, size, modified_at, grant_hash, kind) VALUES ('j1', '00000000-0000-4000-8000-000000000001', 'op1', 'loc1', 'a.md', 1, 'm', 'tok', 'check')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    import::keep_server_identity(&incoming_db, &fresh.home.join("nonexistent.db"))
+        .await
+        .unwrap();
+    let pool = db::open_and_migrate(&incoming_db).await.unwrap();
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) FROM operator_devices").await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) FROM space_local_grants").await,
+        0
+    );
+    assert_eq!(
+        count(&pool, "SELECT COUNT(*) FROM space_local_jobs").await,
+        0
+    );
+    pool.close().await;
+}
+
+#[test]
+fn remove_export_rejects_running_job() {
+    let dir = tempfile::tempdir().unwrap();
+    let jobs = TransferJobs::default();
+    let job = jobs.begin_for_tests("export", "exp").unwrap();
+    let err = jobs.remove_export(dir.path(), &job.id);
+    assert!(
+        matches!(err, Err(rushdino_common::AppError::Conflict(_))),
+        "{err:?}"
+    );
+    assert_eq!(jobs.get(&job.id).unwrap().status, JobStatus::Running);
 }

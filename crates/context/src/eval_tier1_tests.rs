@@ -8,10 +8,10 @@ use crate::{
     store::{
         delete_node_in, recompute_degrees, sync_agent_message_in, sync_bot_in, sync_bot_task_in,
         sync_derived_record_in, sync_document_review_in, sync_group_message_in,
-        sync_handoff_revision_in, sync_observation_in, sync_task_evidence_in, sync_task_note_in,
-        sync_task_wait_in, AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
-        DocumentReviewGraphRecord, GroupMessageGraphRecord, HandoffGraphRecord,
-        ObservationGraphRecord, TaskGraphRecord, TaskNoteGraphRecord, TaskWaitGraphRecord,
+        sync_observation_in, sync_task_evidence_in, sync_task_note_in, sync_task_wait_in,
+        AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
+        DocumentReviewGraphRecord, GroupMessageGraphRecord, ObservationGraphRecord,
+        TaskGraphRecord, TaskNoteGraphRecord, TaskWaitGraphRecord,
     },
     types::{
         anchor_file_id, anchor_pr_id, anchor_subject_id, anchor_sym_id, mem_node_id, msg_node_id,
@@ -406,37 +406,6 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
             created_at: now.into(),
         },
         &extractor,
-    )
-    .await
-    .unwrap();
-
-    sync_handoff_revision_in(
-        &mut tx,
-        &HandoffGraphRecord {
-            revision_id: "h1".into(),
-            parent_revision: None,
-            recipient: "coder".into(),
-            author: "main".into(),
-            scope_kind: "team".into(),
-            scope_id: "".into(),
-            content: "Initial handoff".into(),
-            created_at: now.into(),
-        },
-    )
-    .await
-    .unwrap();
-    sync_handoff_revision_in(
-        &mut tx,
-        &HandoffGraphRecord {
-            revision_id: "h2".into(),
-            parent_revision: Some("h1".into()),
-            recipient: "coder".into(),
-            author: "main".into(),
-            scope_kind: "team".into(),
-            scope_id: "".into(),
-            content: "Updated handoff".into(),
-            created_at: now.into(),
-        },
     )
     .await
     .unwrap();

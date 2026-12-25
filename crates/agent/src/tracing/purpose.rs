@@ -14,6 +14,8 @@ pub enum Purpose {
     Dreaming,
     /// Whether one event meets an event trigger's plain-words condition.
     TriggerCheck,
+    /// A question a page of My Space asks.
+    Page,
 }
 
 impl Purpose {
@@ -29,6 +31,7 @@ impl Purpose {
             Self::BotAdmin => "bot_admin",
             Self::Dreaming => "dreaming",
             Self::TriggerCheck => "trigger_check",
+            Self::Page => "page",
         }
     }
 
@@ -42,6 +45,7 @@ impl Purpose {
                 | Self::Heartbeat
                 | Self::BotAdmin
                 | Self::TriggerCheck
+                | Self::Page
         )
     }
 }

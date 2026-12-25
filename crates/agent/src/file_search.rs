@@ -33,13 +33,39 @@ const BINARY_SNIFF_BYTES: usize = 512;
 
 /// The folder a search runs in. A turn with its own workspace searches there; otherwise the
 /// runtime home, or its `work` folder for bots without a workspace of their own. A relative
-/// `path` is joined to that folder, an absolute one is used as given.
-pub(crate) fn search_root(
+/// `path` is joined to that folder, an absolute one is used as given. When `workspace_fenced`
+/// is `true`, searching outside `turn_workspace` is forbidden (no fallback to `runtime_home`,
+/// rejects escaping absolute paths and `..`).
+pub(crate) fn search_root_fenced(
     runtime_home: &Path,
     start_in_work: bool,
     turn_workspace: Option<&Path>,
+    workspace_fenced: bool,
     path: Option<&str>,
 ) -> Result<PathBuf> {
+    if workspace_fenced {
+        let workspace = turn_workspace
+            .ok_or_else(|| AppError::Validation("Missing pinned Space workspace".into()))?;
+        let candidate = match path.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
+            Some(p) => workspace.join(p),
+            None => workspace.to_path_buf(),
+        };
+        let resolved = rushdino_security::validation::validate_path(
+            &candidate,
+            std::slice::from_ref(&workspace.to_path_buf()),
+        )
+        .map_err(|e| {
+            AppError::Validation(format!("search path is outside the pinned Space: {e}"))
+        })?;
+        if !resolved.is_dir() {
+            return Err(AppError::Validation(format!(
+                "search path '{}' is not a directory",
+                resolved.display()
+            )));
+        }
+        return Ok(resolved);
+    }
     let base = match turn_workspace {
         Some(workspace) => workspace.to_path_buf(),
         None if start_in_work => rushdino_common::init::work_dir(runtime_home),
@@ -215,4 +241,36 @@ fn search_file(
         }
     }
     matches
+}
+
+#[cfg(test)]
+mod fenced_tests {
+    use super::*;
+
+    #[test]
+    fn search_root_fenced_blocks_escape_and_home_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let space = dir.path().join("space");
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(home.join("docs")).unwrap();
+        fs::create_dir_all(space.join("sub")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let space = space.canonicalize().unwrap();
+
+        let inside = search_root_fenced(&home, true, Some(&space), true, Some("sub")).unwrap();
+        assert_eq!(inside, space.join("sub"));
+
+        assert!(search_root_fenced(&home, true, None, true, None).is_err());
+        assert!(search_root_fenced(&home, true, Some(&space), true, Some("../outside")).is_err());
+        assert!(search_root_fenced(
+            &home,
+            true,
+            Some(&space),
+            true,
+            Some(outside.to_str().unwrap())
+        )
+        .is_err());
+        assert!(search_root_fenced(&home, false, Some(&space), true, Some("docs")).is_err());
+    }
 }

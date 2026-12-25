@@ -170,34 +170,6 @@ pub fn init(app_state: WeakEntity<AppState>, cx: &mut App) {
 
 /// Opens a link clicked in a message.
 pub fn open_message_link(href: &str, cx: &mut App) {
-    if let Some(rest) = href.strip_prefix("rushdino://knowledge/") {
-        let Some((identity, query)) = rest.split_once("?path=") else {
-            return;
-        };
-        let Some((space_id, revision)) = identity.split_once('/') else {
-            return;
-        };
-        let Some(path) = crate::models::spaces::percent_decode(query) else {
-            return;
-        };
-        if space_id.is_empty()
-            || revision.len() != 64
-            || !revision
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return;
-        }
-        let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
-            return;
-        };
-        let id = space_id.to_owned();
-        let revision = revision.to_owned();
-        let _ = target.update(cx, |state, cx| {
-            state.open_knowledge_revision(id, path, revision, cx)
-        });
-        return;
-    }
     if let Some(id) = href.strip_prefix("rushdino://source/") {
         if id.len() != 64
             || !id
@@ -220,7 +192,7 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
                 return;
             };
-            let _ = target.update(cx, |state, cx| state.open_file_window(&space_id, &path, cx));
+            let _ = target.update(cx, |state, cx| state.open_file(&space_id, &path, cx));
         }
         MessageLink::External => {
             let _ = open::that(href);
@@ -259,7 +231,7 @@ pub(crate) fn read_space_text(
             async move { api.space_read_file(&space_id, &path).await },
             move |_, result, cx| {
                 let text = match result {
-                    Ok(content) if content.file.truncated => Err("is larger than 1 MB".to_owned()),
+                    Ok(content) if content.file.truncated => Err("it is too large".to_owned()),
                     Ok(content) => content
                         .file
                         .content
@@ -299,7 +271,7 @@ fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<
                             .and_then(|n| n.to_str())
                             .unwrap_or("Document.md")
                             .to_owned();
-                        super::file_window::document::revision::open_markdown(
+                        super::file_page::document::readonly::open_markdown(
                             title,
                             content,
                             Some(path),
@@ -316,59 +288,6 @@ fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<
             cx.notify();
         },
     );
-}
-
-pub(crate) fn historical_reference(
-    space: String,
-    page: String,
-    revision: String,
-    target: String,
-    release: Option<String>,
-    cx: &mut App,
-) {
-    let Some(app) = cx.try_global::<LinkTarget>().map(|x| x.0.clone()) else {
-        return;
-    };
-    let _ = app.update(cx, |state, cx| {
-        let Some(api) = state.api.clone() else { return };
-        let scope = space.clone();
-        state.spawn_tokio(
-            cx,
-            async move {
-                api.knowledge_reference(&space, &page, &revision, &target, release.as_deref())
-                    .await
-            },
-            move |state, result, cx| {
-                match result {
-                    Ok(found) => {
-                        if let (Some(path), Some(rev), Some(id)) = (
-                            found["path"].as_str(),
-                            found["revision"].as_str(),
-                            found["release"].as_str(),
-                        ) {
-                            state.open_knowledge_in_release(
-                                scope,
-                                path.into(),
-                                rev.into(),
-                                Some(id.into()),
-                                cx,
-                            );
-                        } else if let Some(url) = found["url"]
-                            .as_str()
-                            .and_then(|url| url.strip_prefix("rushdino://source/"))
-                        {
-                            open_context_source(state, url.to_owned(), cx);
-                        }
-                    }
-                    Err(e) => {
-                        state.last_error = Some(e.message.clone());
-                        state.spaces.action_error = Some(e.message);
-                    }
-                }
-                cx.notify();
-            },
-        );
-    });
 }
 
 /// Reveal an untrusted download without asking the OS to execute it.

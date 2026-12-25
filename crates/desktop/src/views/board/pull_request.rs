@@ -245,8 +245,8 @@ pub(super) fn open(
             .auto_grow(2, 8)
     });
     let title = match pull_repo_and_number(&url) {
-        Some((_, number)) => format!("Pull request #{number}"),
-        None => "Pull request".to_owned(),
+        Some((_, number)) => format!("Pull Request #{number}"),
+        None => "Pull Request".to_owned(),
     };
     let review = cx.new(|cx| {
         cx.observe(&app, |_: &mut Review, _, cx| cx.notify())
@@ -280,12 +280,12 @@ pub(super) fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         let busy = review.read(cx).busy() && review.read(cx).connected(cx);
         theme::dialog_frame(
-            dialog.title(theme::dialog_title(title.clone())),
+            theme::titled(dialog, theme::dialog_title(title.clone())),
             theme::DialogWidth::Large,
             cx,
         )
         .overlay_closable(false)
-        .close_button(!busy)
+        .close_button(false)
         .keyboard(!busy)
         .child(review.clone())
     });
@@ -490,10 +490,11 @@ impl Review {
         };
         window.open_dialog(cx, move |dialog, _, cx| {
             theme::dialog_frame(
-                dialog.title(theme::dialog_title(title.clone())),
+                theme::titled(dialog, theme::dialog_title(title.clone())),
                 theme::DialogWidth::Medium,
                 cx,
             )
+            .close_button(false)
             .child(confirm.clone())
         });
     }
@@ -587,9 +588,9 @@ impl Review {
         let fix = if !open || !pr.supports_review() {
             None
         } else if pr.draft {
-            Some(("pr-ready", "Ready for review", Action::Ready))
+            Some(("pr-ready", "Ready for Review", Action::Ready))
         } else if pr.mergeable_state == "behind" {
-            Some(("pr-update", "Update branch", Action::UpdateBranch))
+            Some(("pr-update", "Update Branch", Action::UpdateBranch))
         } else {
             None
         };
@@ -675,9 +676,9 @@ impl Review {
                             .text_color(rush.accent_text)
                             .hover(|s| s.underline())
                             .child(if open {
-                                "Show less"
+                                "Show Less"
                             } else {
-                                "Show full description"
+                                "Show Full Description"
                             })
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.toggle(Part::Description, cx)),
@@ -690,10 +691,14 @@ impl Review {
 
     /// Checks, changes and conversation as rows that sum each up and open on demand.
     fn parts(&self, pr: &PullDetail, rush: &RushTheme, cx: &mut Context<Self>) -> gpui::Div {
+        // A row and what it opens, in one column so the opening part pushes only what follows.
+        let part = |row: theme::SmoothDiv, opened: theme::Reveal| {
+            v_flex().w_full().child(row).child(opened)
+        };
         let mut parts = v_flex().w_full().gap_0p5();
         if let Some((summary, look)) = pr.checks_summary() {
             let open = self.is_open(Part::Checks);
-            parts = parts.child(
+            parts = parts.child(part(
                 theme::disclosure_row(
                     "pr-part-checks",
                     "Checks",
@@ -706,15 +711,13 @@ impl Review {
                     rush,
                 )
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Checks, cx))),
-            );
-            if open {
-                parts = parts.child(self.checks(pr, rush, cx));
-            }
+                theme::reveal("pr-checks", open, self.checks(pr, rush, cx)),
+            ));
         }
         if pr.changed_files > 0 || !pr.files.is_empty() {
             let open = self.is_open(Part::Changes);
             let files = pr.changed_files.max(pr.files.len() as u64);
-            parts = parts.child(
+            parts = parts.child(part(
                 theme::disclosure_row(
                     "pr-part-changes",
                     "Changes",
@@ -738,19 +741,17 @@ impl Review {
                     rush,
                 )
                 .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Changes, cx))),
-            );
-            if open {
-                parts = parts.child(files_list(pr, rush));
-            }
+                theme::reveal("pr-changes", open, files_list(pr, rush)),
+            ));
         }
         if let Some(summary) = pr.conversation_summary() {
             let open = self.is_open(Part::Conversation);
-            parts = parts.child(
+            parts = parts.child(part(
                 theme::disclosure_row("pr-part-conversation", "Conversation", summary, open, rush)
                     .on_click(cx.listener(|view, _, _, cx| view.toggle(Part::Conversation, cx))),
-            );
-            if open {
-                parts = parts.child(
+                theme::reveal(
+                    "pr-conversation",
+                    open,
                     v_flex()
                         .w_full()
                         .pl(theme::DISCLOSURE_INSET)
@@ -762,8 +763,8 @@ impl Review {
                                 .into_iter()
                                 .map(|event| event_row(event, rush)),
                         ),
-                );
-            }
+                ),
+            ));
         }
         parts
     }
@@ -838,8 +839,7 @@ impl Review {
             .items_center()
             .justify_end()
             .child(
-                theme::ghost_button("pr-review-cancel")
-                    .label("Cancel")
+                theme::cancel_button("pr-review-cancel")
                     .disabled(busy)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.composing = false;
@@ -851,7 +851,7 @@ impl Review {
             actions = actions
                 .child(button(
                     "pr-changes",
-                    "Request changes",
+                    "Request Changes",
                     Action::RequestChanges,
                 ))
                 .child(button("pr-approve", "Approve", Action::Approve));
@@ -874,7 +874,7 @@ impl Review {
                     rush,
                 ))
             })
-            .child(theme::field_area(&self.reply))
+            .child(theme::field_area(&self.reply, rush))
             .child(actions)
     }
 
@@ -996,7 +996,7 @@ impl Render for Review {
             .type_size(theme::TYPE_SECONDARY)
             .text_color(rush.text);
         let mut footer = theme::dialog_footer().child(
-            theme::ghost_button("pr-cancel")
+            theme::secondary_button("pr-cancel")
                 .label("Close")
                 .disabled(busy)
                 .on_click(|_, window, cx| window.close_dialog(cx)),

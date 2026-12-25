@@ -17,7 +17,7 @@ pub struct RoutinesArgs {
 pub enum RoutinesAction {
     /// List recurring routines
     List {
-        #[arg(long)]
+        #[arg(long, alias = "bot")]
         agent: Option<String>,
         #[arg(long)]
         json: bool,
@@ -30,7 +30,7 @@ pub enum RoutinesAction {
     },
     /// Create a recurring routine
     Create {
-        #[arg(long = "agent", alias = "agent-id")]
+        #[arg(long = "agent", aliases = ["agent-id", "bot"])]
         agent_id: String,
         #[arg(long)]
         name: String,
@@ -103,7 +103,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
             if let Some(agent) = agent {
                 query.push(("agentId", agent));
             }
-            let data = client.get(&with_query("/api/agent-loops", &query)).await?;
+            let data = client.get(&with_query("/api/routines", &query)).await?;
             if json {
                 return print_json(&data);
             }
@@ -118,7 +118,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
         }
         RoutinesAction::Get { id, json } => {
             let data = client
-                .get(&format!("/api/agent-loops/{}", segment(&id)))
+                .get(&format!("/api/routines/{}", segment(&id)))
                 .await?;
             if json {
                 return print_json(&data);
@@ -150,7 +150,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
                 timezone,
                 quiet_if_empty,
             );
-            let data = client.post("/api/agent-loops", Value::Object(body)).await?;
+            let data = client.post("/api/routines", Value::Object(body)).await?;
             if json {
                 return print_json(&data);
             }
@@ -189,7 +189,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
             }
             let data = client
                 .patch(
-                    &format!("/api/agent-loops/{}", segment(&id)),
+                    &format!("/api/routines/{}", segment(&id)),
                     Value::Object(body),
                 )
                 .await?;
@@ -200,7 +200,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
         }
         RoutinesAction::Delete { id, json } => {
             let data = client
-                .delete(&format!("/api/agent-loops/{}", segment(&id)))
+                .delete(&format!("/api/routines/{}", segment(&id)))
                 .await?;
             if json {
                 return print_json(&data);
@@ -213,7 +213,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
         }
         RoutinesAction::Run { id, json } => {
             let data = client
-                .post(&format!("/api/agent-loops/{}/run", segment(&id)), json!({}))
+                .post(&format!("/api/routines/{}/run", segment(&id)), json!({}))
                 .await?;
             if json {
                 return print_json(&data);
@@ -228,7 +228,7 @@ pub async fn run(args: RoutinesArgs) -> Result<()> {
         }
         RoutinesAction::Runs { id, limit, json } => {
             let path = with_query(
-                &format!("/api/agent-loops/{}/runs", segment(&id)),
+                &format!("/api/routines/{}/runs", segment(&id)),
                 &[("limit", limit.to_string())],
             );
             let data = client.get(&path).await?;

@@ -8,7 +8,7 @@ use chrono::{DateTime, Duration, Utc};
 use rushdino_common::{AppError, Result};
 use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
-use super::{checks, records, sim};
+use super::{checks, records};
 
 const TEAM_SCOPE: &str = "\0team";
 
@@ -112,7 +112,7 @@ pub(crate) async fn bot_ready_for_silent_commit(
     }
 
     let inbox_busy: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE to_agent = ?1 AND state IN ('pending', 'processing'))",
+        "SELECT EXISTS(SELECT 1 FROM bot_messages WHERE to_agent = ?1 AND state IN ('pending', 'processing'))",
     )
     .bind(bot_id)
     .fetch_one(pool)
@@ -157,7 +157,6 @@ pub(crate) async fn flush_staged_for_idle_bots(
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         match records::apply_auto(&mut tx, &id).await {
             Ok(()) => {
-                sim::update_status_by_change_in(&mut tx, &id, "applied", None).await?;
                 flushed += 1;
             }
             Err(AppError::Conflict(reason)) => {

@@ -1,6 +1,5 @@
 //! Settings › Background: live runtime status, dynamic concurrency limits, quiet hours &
-//! attention guard policy, heartbeat watchdog controls, unified long-horizon goals (from
-//! `/api/agent-loops`), and Board assignment follow-ups (from `/api/heartbeat/goals`).
+//! attention guard policy, and heartbeat wake & crash watchdog controls.
 
 mod model;
 mod render;
@@ -10,7 +9,7 @@ pub use render::render_background_section;
 
 use gpui::Context;
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::client::ApiClient;
 use crate::models::keep_loaded;
@@ -32,12 +31,10 @@ impl SettingsView {
                 tokio::join!(
                     api.get_json("/api/background/status"),
                     api.get_json("/api/config"),
-                    api.get_json("/api/heartbeat/settings"),
-                    api.get_json("/api/agent-loops"),
-                    api.get_json("/api/heartbeat/goals")
+                    api.get_json("/api/heartbeat/settings")
                 )
             },
-            |view, (status, config, settings, loops, follow_ups), cx| {
+            |view, (status, config, settings), cx| {
                 view.background.loading = false;
                 let next_status = status
                     .map_err(|err| err.message)
@@ -71,21 +68,11 @@ impl SettingsView {
                 let next_settings = settings
                     .map_err(|err| err.message)
                     .and_then(|value| parse_settings(&value));
-                let next_loops = loops
-                    .map_err(|err| err.message)
-                    .and_then(|value| parse_goal_loops(&value));
-                let next_follow_ups = follow_ups
-                    .map_err(|err| err.message)
-                    .and_then(|value| parse_follow_ups(&value));
 
                 view.background.status = keep_loaded(view.background.status.take(), next_status);
                 view.background.policy = keep_loaded(view.background.policy.take(), next_policy);
                 view.background.settings =
                     keep_loaded(view.background.settings.take(), next_settings);
-                view.background.goal_loops =
-                    keep_loaded(view.background.goal_loops.take(), next_loops);
-                view.background.follow_ups =
-                    keep_loaded(view.background.follow_ups.take(), next_follow_ups);
             },
         );
     }
@@ -224,126 +211,12 @@ impl SettingsView {
             },
         );
     }
-
-    pub(super) fn set_goal_loop_enabled(
-        &mut self,
-        id: String,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.background.busy {
-            return;
-        }
-        self.background.busy = true;
-        self.background.feedback = None;
-        let path = format!("/api/agent-loops/{}", ApiClient::path_segment(&id));
-        let payload = json!({ "enabled": enabled });
-        self.spawn_api(
-            cx,
-            async move {
-                api.send_json::<Value>(Method::PATCH, &path, Some(&payload))
-                    .await
-            },
-            move |view, result, cx| {
-                view.background.busy = false;
-                let msg = if enabled {
-                    "Goal resumed."
-                } else {
-                    "Goal paused."
-                };
-                view.background.feedback = Some(match result {
-                    Ok(_) => (msg.to_owned(), false),
-                    Err(err) => (err.message, true),
-                });
-                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
-                view.refresh_background(cx);
-            },
-        );
-    }
-
-    pub(super) fn set_follow_up_status(
-        &mut self,
-        id: String,
-        status: &'static str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.background.busy {
-            return;
-        }
-        self.background.busy = true;
-        self.background.feedback = None;
-        let path = format!("/api/heartbeat/goals/{}", ApiClient::path_segment(&id));
-        let payload = json!({ "status": status });
-        self.spawn_api(
-            cx,
-            async move {
-                api.send_json::<Value>(Method::PATCH, &path, Some(&payload))
-                    .await
-            },
-            move |view, result, cx| {
-                view.background.busy = false;
-                view.background.feedback = Some(match result {
-                    Ok(_) => (format!("Follow-up updated to {status}."), false),
-                    Err(err) => (err.message, true),
-                });
-                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
-                view.refresh_background(cx);
-            },
-        );
-    }
-
-    pub(super) fn delete_background_target(
-        &mut self,
-        target: ConfirmDeleteTarget,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            return;
-        };
-        if self.background.busy {
-            return;
-        }
-        self.background.busy = true;
-        self.background.confirm_delete = None;
-        self.background.feedback = None;
-        let (path, done_msg) = match &target {
-            ConfirmDeleteTarget::GoalLoop(id) => (
-                format!("/api/agent-loops/{}", ApiClient::path_segment(id)),
-                "Goal deleted.",
-            ),
-            ConfirmDeleteTarget::FollowUp(id) => (
-                format!("/api/heartbeat/goals/{}", ApiClient::path_segment(id)),
-                "Follow-up deleted.",
-            ),
-        };
-        self.spawn_api(
-            cx,
-            async move {
-                api.send_json::<Value>(Method::DELETE, &path, None::<&Value>)
-                    .await
-            },
-            move |view, result, cx| {
-                view.background.busy = false;
-                view.background.feedback = Some(match result {
-                    Ok(_) => (done_msg.to_owned(), false),
-                    Err(err) => (err.message, true),
-                });
-                view.hide_note_later(|v| Some(&mut v.background.feedback), cx);
-                view.refresh_background(cx);
-            },
-        );
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parses_settings_status_policy_goals_and_follow_ups() {
@@ -431,48 +304,6 @@ mod tests {
         assert!(s.enabled);
         assert!(!s.self_heal_enabled);
         assert_eq!(s.reconcile_interval_secs, 300);
-
-        let goals = parse_goal_loops(&json!({
-            "items": [
-                {
-                    "id": "plain",
-                    "name": "Morning digest",
-                    "enabled": true
-                },
-                {
-                    "id": "g1",
-                    "name": "Keep CI green",
-                    "enabled": true,
-                    "goal": {
-                        "desiredOutcome": "All checks pass",
-                        "goalStatus": "active",
-                        "checksDone": 2,
-                        "maxChecks": 10,
-                        "updatedAt": "2026-12-21T00:00:00Z"
-                    }
-                }
-            ]
-        }))
-        .unwrap();
-        assert_eq!(goals.len(), 1);
-        assert_eq!(goals[0].id, "g1");
-
-        let fus = parse_follow_ups(&json!({
-            "goals": [{
-                "id": "f1",
-                "chatId": "c1",
-                "taskId": "task-1",
-                "taskTitle": "Ship release checklist",
-                "request": "Watch task",
-                "mode": "once",
-                "condition": "assigned",
-                "wakeAt": "2026-12-21T00:00:00Z",
-                "status": "active"
-            }]
-        }))
-        .unwrap();
-        assert_eq!(fus.len(), 1);
-        assert_eq!(fus[0].display_title(), "Ship release checklist");
     }
 
     #[test]

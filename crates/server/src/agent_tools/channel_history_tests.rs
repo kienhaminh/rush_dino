@@ -1,5 +1,5 @@
 use super::*;
-use rushdino_agent::{caller::Turn, runtime_context::RootChat, tool_registry::Tool};
+use rushdino_agent::{caller::TurnAuthority, runtime_context::RootChat, tool_registry::Tool};
 use rushdino_common::AppError;
 
 fn context(channel: &str, actor: &str) -> ToolContext {
@@ -28,7 +28,7 @@ async fn setup() -> (tempfile::TempDir, Arc<SqlitePool>) {
     ] { sqlx::query(statement).execute(pool.as_ref()).await.unwrap(); }
     for id in 1..=12 {
         sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES (?1,'group','in',?2,'42','Alice',?3,'routed')")
-            .bind(format!("m{id}")).bind(id.to_string()).bind(if id == 2 { "needle % literal".to_owned() } else if id == 3 { "x".repeat(800) } else { format!("message {id}") }).execute(pool.as_ref()).await.unwrap();
+            .bind(format!("m{id}")).bind(id.to_string()).bind(if id == 2 { "needle % literal".to_owned() } else if id == 3 { "x".repeat(800) } else if id == 4 { "Gửi báo giá mới".to_owned() } else { format!("message {id}") }).execute(pool.as_ref()).await.unwrap();
     }
     for statement in [
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,sender_name,text,state) VALUES ('other-topic','topic','in','13','42','Alice','private topic','routed')",
@@ -68,6 +68,12 @@ async fn history_pages_only_published_current_channel_and_reads_exact_or_literal
     let search = call(&tool, &ctx, json!({"query":"%"})).await;
     assert_eq!(search["messages"].as_array().unwrap().len(), 1);
     assert_eq!(search["messages"][0]["message_id"], "2");
+    let ascii_ci = call(&tool, &ctx, json!({"query":"NEEDLE %"})).await;
+    assert_eq!(ascii_ci["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(ascii_ci["messages"][0]["message_id"], "2");
+    let vn_ci = call(&tool, &ctx, json!({"query":"BÁO GIÁ"})).await;
+    assert_eq!(vn_ci["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(vn_ci["messages"][0]["message_id"], "4");
     for id in ["13", "14", "15", "16", "17"] {
         assert!(
             call(&tool, &ctx, json!({"message_id":id})).await["messages"]
@@ -94,7 +100,7 @@ async fn history_requires_current_active_group_seat_and_channel_turn() {
     let (_dir, pool) = setup().await;
     let tool = ChannelHistoryTool::new(pool);
     let mut background = context("group", "00000000-0000-4000-8000-000000000011");
-    background.turn = Turn::Background;
+    background.turn = TurnAuthority::Background;
     for ctx in [
         context("group", "other"),
         context("dm", "00000000-0000-4000-8000-000000000011"),

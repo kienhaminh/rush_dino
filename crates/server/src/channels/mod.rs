@@ -2,7 +2,7 @@
 //! the outbox (docs/features/channels.md).
 
 pub(crate) mod attachment;
-mod card;
+mod channel_header;
 pub(crate) mod history;
 mod managed;
 pub(crate) mod media;
@@ -19,7 +19,6 @@ mod records;
 mod reply_gate;
 mod review;
 mod routing;
-pub(crate) mod schedule;
 pub(crate) mod telegram;
 
 use std::sync::{Arc, OnceLock};
@@ -258,7 +257,7 @@ async fn ingest_inner(
         sqlx::query("INSERT OR IGNORE INTO context_channel_accounts(inbound_id,recipient,connection_id) VALUES (?,?,?)")
             .bind(&message_row_id).bind(&chosen.seat.bot_id).bind(connection_id).execute(pool).await?;
     }
-    let card = card::build(&card::CardInput {
+    let card = channel_header::build(&channel_header::CardInput {
         platform,
         channel: &channel,
         seats: &seats,
@@ -267,7 +266,7 @@ async fn ingest_inner(
         sender_username: inbound.sender_username.as_deref(),
         sender_role: &role,
         attention: (inbound.kind != ChannelKind::Dm).then_some(chosen.attention),
-        telegram_group: telegram_group.then_some(card::TelegramGroupMessage {
+        telegram_group: telegram_group.then_some(channel_header::TelegramGroupMessage {
             message_id: &inbound.message_id,
             reply_to_message_id: inbound.reply_to_message_id.as_deref(),
             sender_user_id: &inbound.sender_user_id,

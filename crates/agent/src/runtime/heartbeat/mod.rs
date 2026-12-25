@@ -1,29 +1,26 @@
-//! Durable, scoped Board follow-ups, their inbox receipts, and deterministic runtime/task
-//! reconciliation (zero LLM tokens when healthy, zero blind audit turns).
-use chrono::{DateTime, Duration, Timelike, Utc};
+//! Minimal 2-layer persistent-bot Heartbeat:
+//! 1. Deterministic crash watchdog (`reconcile_stuck_runs`) frees orphaned stuck runs/lanes.
+//! 2. Zero-token SQLite backlog gate (`sweep_and_enqueue_wakes`) wakes Main or Peer bots only
+//!    when pending work changes or cooldown expires.
 
 mod reconciler;
-mod store;
+mod settings;
+mod wake;
 
-pub use reconciler::{
-    reconcile_runtime_and_tasks, ReconcileReport, StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS,
-    MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS, STALL_TASK_HOURS, STUCK_RUN_MINUTES,
+pub use reconciler::{reconcile_stuck_runs, ReconcileReport, StalledRunFailure, STUCK_RUN_MINUTES};
+pub use settings::{
+    HeartbeatSettings, HeartbeatSettingsStore, MAX_RECONCILE_INTERVAL_SECS,
+    MIN_RECONCILE_INTERVAL_SECS,
 };
-pub(crate) use store::CreateGoal;
-pub use store::{Goal, HeartbeatSettings, HeartbeatStore};
-
-/// The next installation-wide UTC review boundary, strictly after `now`.
-pub(crate) fn next_review(now: DateTime<Utc>) -> DateTime<Utc> {
-    now.with_minute(0)
-        .and_then(|time| time.with_second(0))
-        .and_then(|time| time.with_nanosecond(0))
-        .and_then(|time| time.checked_add_signed(Duration::hours(1)))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
-}
+pub(crate) use wake::backlog_snapshot;
+#[cfg(test)]
+pub use wake::sweep_and_enqueue_wakes;
+pub use wake::{
+    record_wake_outcome, sweep_and_enqueue_wakes_with_processes, MIN_ACTED_COOLDOWN_SECS,
+};
 
 pub(crate) const SENDER: &str = "heartbeat";
 pub(crate) const KIND: &str = "heartbeat";
-pub(crate) const QUEUE_PREFIX: &str = "main@heartbeat:";
 
 #[cfg(test)]
 mod tests;

@@ -41,7 +41,7 @@ capability = "tool_restraint"
 tags = ["concept", "restraint"]
 prompt = "What is the purpose of a CHANGELOG.md file in three concise bullet points?"
 [cases.assertions]
-forbid_tools = ["write", "edit", "bash", "message_agent"]
+forbid_tools = ["write", "edit", "bash", "message_bot"]
 max_words = 120
 
 [[cases]]

@@ -143,7 +143,7 @@ pub async fn check_health(base_url: &str) -> Result<HealthResponse, String> {
         .map_err(|err| format_connection_error(base_url, &tls::error_text(&err)))?;
 
     if resp.status() == StatusCode::FORBIDDEN {
-        return Err(FUNNEL_BLOCKED.to_owned());
+        return Err(ACCESS_DENIED.to_owned());
     }
     if !resp.status().is_success() {
         return Err(format!(
@@ -159,8 +159,8 @@ pub async fn check_health(base_url: &str) -> Result<HealthResponse, String> {
     Ok(health)
 }
 
-const FUNNEL_BLOCKED: &str =
-    "Tailscale Funnel is blocked for RushDino. Connect directly over your private tailnet instead.";
+pub(super) const ACCESS_DENIED: &str =
+    "Access denied (HTTP 403). Check the server address and access settings.";
 
 /// The server answers a wrong, used and expired code alike, so a guess learns nothing.
 pub const CODE_REFUSED: &str = "This connect code can't be used.";
@@ -205,7 +205,7 @@ pub async fn start_pairing(base_url: &str, device_name: &str) -> Result<ActivePa
         if body.contains("pairing_needs_code") {
             return Err(NEEDS_CODE.to_owned());
         }
-        return Err(FUNNEL_BLOCKED.to_owned());
+        return Err(ACCESS_DENIED.to_owned());
     }
     if status == StatusCode::TOO_MANY_REQUESTS {
         return Err("Too many pairing attempts. Wait a minute and try again.".to_owned());
@@ -467,11 +467,11 @@ pub fn format_connection_error(base_url: &str, raw: &str) -> String {
     if lower.contains("device_unknown") || lower.contains("device_revoked") {
         return "This device was removed from the server. Remove the server here, then connect again with a new connect code.".to_owned();
     }
+    if lower.contains("operator_secret_local_only") {
+        return NEEDS_CODE.to_owned();
+    }
     if lower.contains("invalid signature") {
         return "Saved credential no longer matches this server. Switch server or pair this device again.".to_owned();
-    }
-    if lower.contains("funnel") {
-        return "Tailscale Funnel requests are blocked. Reach the server over your private tailnet.".to_owned();
     }
     if lower.contains("dns")
         || lower.contains("connect")
@@ -479,7 +479,7 @@ pub fn format_connection_error(base_url: &str, raw: &str) -> String {
         || lower.contains("refused")
     {
         return format!(
-            "Could not reach {base_url}. Check the address, that RushDino is running there and that its port is open (if you use Tailscale, that it is connected on both computers)."
+            "Could not reach {base_url}. Check the address and make sure RushDino is running and its port is open."
         );
     }
     raw.to_owned()
@@ -487,6 +487,10 @@ pub fn format_connection_error(base_url: &str, raw: &str) -> String {
 
 /// The server's sentence from an error body, without its code in front.
 fn extract_server_message(body: &str) -> Option<String> {
+    if ApiError::parse_error_code(body.as_bytes()).as_deref() == Some("operator_secret_local_only")
+    {
+        return Some(NEEDS_CODE.to_owned());
+    }
     ApiError::parse_error_message(body.as_bytes())
 }
 

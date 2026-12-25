@@ -1,4 +1,4 @@
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
@@ -8,9 +8,9 @@ use crate::{
     extractor::{normalize_file_path, AnchorExtractor, AnchorKind, ExtractedAnchor},
     types::{
         anchor_area_id, anchor_file_id, anchor_pr_id, anchor_subject_id, bot_node_id, gmsg_node_id,
-        handoff_node_id, mem_node_id, msg_node_id, note_node_id, obs_node_id, review_node_id,
-        task_node_id, truncate_summary, wait_node_id, EdgeClass, EdgeProvenance, MapManifest,
-        NodeKind, NodeLayer, ScopeKind, TelemetrySignal, UpsertEdge, UpsertNode, SUMMARY_MAX_CHARS,
+        mem_node_id, msg_node_id, note_node_id, obs_node_id, review_node_id, task_node_id,
+        truncate_summary, wait_node_id, EdgeClass, EdgeProvenance, MapManifest, NodeKind,
+        NodeLayer, ScopeKind, TelemetrySignal, UpsertEdge, UpsertNode, SUMMARY_MAX_CHARS,
     },
 };
 
@@ -1450,88 +1450,6 @@ pub async fn link_wake_origin_in(
 }
 
 #[derive(Debug, Clone)]
-pub struct HandoffGraphRecord {
-    pub revision_id: String,
-    pub parent_revision: Option<String>,
-    pub recipient: String,
-    pub author: String,
-    pub scope_kind: String,
-    pub scope_id: String,
-    pub content: String,
-    pub created_at: String,
-}
-
-pub async fn sync_handoff_revision_in(
-    conn: &mut SqliteConnection,
-    rec: &HandoffGraphRecord,
-) -> Result<()> {
-    let id = handoff_node_id(&rec.revision_id);
-    let (scope_kind, scope_id) = match rec.scope_kind.as_str() {
-        "mission" | "space" => (ScopeKind::Space, rec.scope_id.clone()),
-        "group" => (ScopeKind::Group, rec.scope_id.clone()),
-        "channel" => (ScopeKind::Channel, rec.scope_id.clone()),
-        "bot" => (ScopeKind::Bot, rec.recipient.clone()),
-        _ => (ScopeKind::Team, String::new()),
-    };
-
-    upsert_node_in(
-        conn,
-        &UpsertNode {
-            id: id.clone(),
-            kind: NodeKind::Handoff,
-            layer: NodeLayer::Operational,
-            summary: format!("@{}: {}", rec.author, rec.content),
-            status: Some("active".to_owned()),
-            owner_bot: Some(rec.recipient.clone()),
-            scope_kind,
-            scope_id: scope_id.clone(),
-            mission_id: (rec.scope_kind == "mission").then(|| rec.scope_id.clone()),
-            event_at: rec.created_at.clone(),
-            updated_at: rec.created_at.clone(),
-        },
-    )
-    .await?;
-
-    if let Some(parent) = rec
-        .parent_revision
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let parent_id = handoff_node_id(parent);
-        ensure_stub_node_in(
-            conn,
-            &parent_id,
-            NodeKind::Handoff,
-            NodeLayer::Operational,
-            scope_kind,
-            &scope_id,
-            &format!("Handoff {parent}"),
-            &rec.created_at,
-        )
-        .await?;
-        sqlx::query("UPDATE kg_nodes SET status = 'superseded' WHERE id = ?1")
-            .bind(&parent_id)
-            .execute(&mut *conn)
-            .await?;
-        upsert_edge_in(
-            conn,
-            &UpsertEdge {
-                src: id,
-                dst: parent_id,
-                rel: "supersedes".to_owned(),
-                edge_class: EdgeClass::Causal,
-                weight: 1.00,
-                provenance: EdgeProvenance::DbFk,
-                created_at: rec.created_at.clone(),
-            },
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone)]
 pub struct ObservationGraphRecord {
     pub id: String,
     pub provenance: String,
@@ -1654,7 +1572,7 @@ pub async fn sync_derived_record_in(
     let id = mem_node_id(&rec.id);
     let (scope_kind, scope_id) = if rec.team_delivery_eligible && rec.memory_scope == "general" {
         (ScopeKind::Global, String::new())
-    } else if let Some(space) = rec.memory_scope.strip_prefix("project:") {
+    } else if let Some(space) = rec.memory_scope.strip_prefix("space:") {
         (ScopeKind::Space, space.to_owned())
     } else if let Some(bot) = rec.memory_scope.strip_prefix("bot:") {
         (ScopeKind::Bot, bot.to_owned())
@@ -1878,4 +1796,83 @@ pub async fn record_telemetry(pool: &SqlitePool, rec: &TelemetryRecord) -> Resul
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Reads a single `bots` row on `conn` and synchronizes it into `kg_nodes` and `kg_edges`.
+pub async fn sync_bot_by_id_in(conn: &mut SqliteConnection, id: &str) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT id, slug, display_name, description, reports_to, updated_at FROM bots WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let rec = BotGraphRecord {
+        id: row.try_get("id")?,
+        slug: row.try_get("slug")?,
+        display_name: row.try_get("display_name")?,
+        description: row.try_get("description")?,
+        reports_to: row.try_get("reports_to")?,
+        updated_at: row.try_get("updated_at")?,
+    };
+    sync_bot_in(conn, &rec).await
+}
+
+/// Reads a single `derived_records` row on `conn` and synchronizes it into `kg_nodes` and
+/// `kg_edges`, optionally linking a `supersedes` edge to `supersedes_id`.
+pub async fn sync_derived_record_by_id_in(
+    conn: &mut SqliteConnection,
+    id: &str,
+    supersedes_id: Option<&str>,
+) -> Result<()> {
+    let row = sqlx::query(
+        "SELECT id, kind, subject, memory_scope, tier, text, status, evidence_json, \
+                team_delivery_eligible, created_at, updated_at \
+         FROM derived_records WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let ev_raw: String = row.try_get("evidence_json")?;
+    let evidence: Vec<String> = serde_json::from_str(&ev_raw).unwrap_or_default();
+    let rec = DerivedRecordGraphRecord {
+        id: row.try_get("id")?,
+        kind: row.try_get("kind")?,
+        subject: row.try_get("subject")?,
+        memory_scope: row.try_get("memory_scope")?,
+        tier: row.try_get("tier")?,
+        text: row.try_get("text")?,
+        status: row.try_get("status")?,
+        evidence,
+        team_delivery_eligible: row.try_get::<i64, _>("team_delivery_eligible")? == 1,
+        supersedes_id: supersedes_id.map(str::to_owned),
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    };
+    sync_derived_record_in(conn, &rec, &AnchorExtractor::default()).await
+}
+
+/// Deletes `kg_map_snapshots` and `kg_map_telemetry` rows older than `retention_days`.
+pub async fn prune_map_history(
+    pool: &SqlitePool,
+    retention_days: i64,
+    now: DateTime<Utc>,
+) -> Result<(u64, u64)> {
+    let cutoff = (now - Duration::days(retention_days.max(1))).to_rfc3339();
+    let snapshots = sqlx::query("DELETE FROM kg_map_snapshots WHERE created_at < ?1")
+        .bind(&cutoff)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    let telemetry = sqlx::query("DELETE FROM kg_map_telemetry WHERE created_at < ?1")
+        .bind(&cutoff)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    Ok((snapshots, telemetry))
 }

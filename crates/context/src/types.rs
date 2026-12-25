@@ -250,10 +250,6 @@ pub fn obs_node_id(id: &str) -> String {
     format!("obs:{id}")
 }
 
-pub fn handoff_node_id(id: &str) -> String {
-    format!("handoff:{id}")
-}
-
 pub fn bot_node_id(id: &str) -> String {
     format!("bot:{id}")
 }
@@ -301,7 +297,7 @@ pub(crate) fn build_fts5_match(query: &str, min_chars: usize) -> Option<String> 
     let mut seen = BTreeSet::new();
     let mut terms = Vec::new();
     for term in query
-        .to_ascii_lowercase()
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= min_chars)
     {

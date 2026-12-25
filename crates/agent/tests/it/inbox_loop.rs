@@ -24,9 +24,9 @@ fn context(actor: &str) -> ToolExecutionContext {
         conversation_id: None,
         run_id: None,
         delegation_depth: 0,
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: rushdino_agent::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -90,7 +90,7 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     };
     let states = || async {
         sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT state, failure_reason FROM agent_messages \
+            "SELECT state, failure_reason FROM bot_messages \
              WHERE reply_to_message_id IS NULL ORDER BY rowid",
         )
         .fetch_all(pool.as_ref())
@@ -123,6 +123,10 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
         (&bronto_id, &rex_id),
         (&rex_id, &bronto_id),
         (&bronto_id, &rex_id),
+        (&rex_id, &bronto_id),
+        (&bronto_id, &rex_id),
+        (&rex_id, &bronto_id),
+        (&bronto_id, &rex_id),
     ] {
         assert!(send(from, to).await.contains("queued"));
     }
@@ -131,9 +135,9 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     assert!(held.contains("automatically"), "{held}");
 
     let rows = states().await;
-    assert_eq!(rows.len(), 5);
-    assert!(rows[..4].iter().all(|(state, _)| state == "pending"));
-    let (state, reason) = &rows[4];
+    assert_eq!(rows.len(), 9);
+    assert!(rows[..8].iter().all(|(state, _)| state == "pending"));
+    let (state, reason) = &rows[8];
     assert_eq!(state, "failed");
     assert!(
         reason.as_deref().unwrap_or("").contains("loop"),
@@ -308,26 +312,27 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
                 .unwrap()
         }
     };
-    use rushdino_agent::caller::Turn;
+    use rushdino_agent::caller::TurnAuthority;
     // The operator's own turn starts it; Main then answers each new message from echo with a
     // new one of its own, each time in a turn echo's message woke.
-    assert!(send(&main_id, &echo_id, Turn::Main)
+    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
         .await
         .contains("queued"));
-    assert!(send(&echo_id, &main_id, Turn::Agent)
-        .await
-        .contains("queued"));
-    assert!(send(&main_id, &echo_id, Turn::Agent)
-        .await
-        .contains("queued"));
-    assert!(send(&echo_id, &main_id, Turn::Agent)
-        .await
-        .contains("queued"));
-    let held = send(&main_id, &echo_id, Turn::Agent).await;
+    for round in 0..7 {
+        let (from, to) = if round % 2 == 0 {
+            (&echo_id, &main_id)
+        } else {
+            (&main_id, &echo_id)
+        };
+        assert!(send(from, to, TurnAuthority::Agent)
+            .await
+            .contains("queued"));
+    }
+    let held = send(&main_id, &echo_id, TurnAuthority::Agent).await;
     assert!(held.contains("Not delivered"), "{held}");
     assert!(held.contains("tell the operator"), "{held}");
     // The operator asking Main directly is never held.
-    assert!(send(&main_id, &echo_id, Turn::Main)
+    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
         .await
         .contains("queued"));
 }
@@ -342,7 +347,7 @@ async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
         .await
         .unwrap();
     let inbox = Arc::new(inbox);
-    let sends = (0..8).map(|i| {
+    let sends = (0..12).map(|i| {
         let inbox = inbox.clone();
         let gamma = gamma.clone();
         let delta = delta.clone();
@@ -360,11 +365,11 @@ async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
         send.await.unwrap();
     }
     let delivered: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND state='pending'",
+        "SELECT COUNT(*) FROM bot_messages WHERE from_agent=? AND state='pending'",
     )
     .bind(&gamma)
     .fetch_one(pool.as_ref())
     .await
     .unwrap();
-    assert_eq!(delivered, 4, "only the streak limit gets through");
+    assert_eq!(delivered, 8, "only the streak limit gets through");
 }

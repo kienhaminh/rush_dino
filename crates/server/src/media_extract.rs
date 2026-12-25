@@ -279,8 +279,8 @@ fn read_bounded_file(path: &Path, limit: usize) -> std::result::Result<Vec<u8>, 
     Ok(bytes)
 }
 
-/// Extracts text from a PDF, trying `pdftotext` first and always falling back to pure-Rust
-/// `pdf-extract`. Returns `(text, page_count)` where `text` may be empty for scanned PDFs.
+/// Extracts text from a PDF, trying `pdftotext` first and always falling back to the pure-Rust
+/// reader. Returns `(text, page_count)` where `text` may be empty for scanned PDFs.
 pub async fn extract_pdf_text(
     bytes: &[u8],
     page: Option<u32>,

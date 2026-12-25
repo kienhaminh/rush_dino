@@ -42,9 +42,7 @@ pub async fn journal(
 ) -> Result<Json<Value>> {
     let limit = query.limit.unwrap_or(100).clamp(1, 500);
     let changes = dreaming::records::journal(state.pool().as_ref(), limit).await?;
-    let effects =
-        dreaming::measure::effects(state.pool().as_ref(), &state.config().dreaming).await?;
-    Ok(Json(json!({"changes": changes, "effects": effects})))
+    Ok(Json(json!({"changes": changes})))
 }
 
 /// Brain's changelog, newest first: what the Dreamer applied and the pins Main created.
@@ -60,19 +58,6 @@ pub async fn changes(
 /// Derived Memory records and Guidance items, oldest first.
 pub async fn records(State(state): State<AppState>) -> Result<Json<Value>> {
     let records = dreaming::records::list(state.pool().as_ref()).await?;
-    let effects =
-        dreaming::measure::effects(state.pool().as_ref(), &state.config().dreaming).await?;
-    let records: Vec<Value> = records
-        .into_iter()
-        .map(|record| {
-            let effect = effects.get(&record.id).cloned();
-            let mut value = json!(record);
-            if let Some(effect) = effect {
-                value["effect"] = json!(effect);
-            }
-            value
-        })
-        .collect();
     Ok(Json(json!({"records": records})))
 }
 
@@ -167,111 +152,4 @@ pub async fn list_pinned_instructions(State(state): State<AppState>) -> Result<J
     Ok(Json(
         json!({"pins": pins, "budgetChars": store.budget_chars()}),
     ))
-}
-
-// ---- Self-Improvement Memory (SIM) & Skill Proposals -----------------------------------------
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SimQuery {
-    target_scope: Option<String>,
-    limit: Option<i64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DecideSkillProposalRequest {
-    decision: String,
-}
-
-pub async fn list_sim(
-    State(state): State<AppState>,
-    Query(query): Query<SimQuery>,
-) -> Result<Json<Value>> {
-    let limit = query.limit.unwrap_or(100).clamp(1, 500);
-    let entries =
-        dreaming::sim::list(state.pool().as_ref(), query.target_scope.as_deref(), limit).await?;
-    Ok(Json(json!({"entries": entries})))
-}
-
-pub async fn list_skill_proposals(
-    State(state): State<AppState>,
-) -> Result<Json<dreaming::skill_proposals::SkillProposalList>> {
-    Ok(Json(
-        dreaming::skill_proposals::list(state.pool().as_ref()).await?,
-    ))
-}
-
-pub async fn decide_skill_proposal(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<DecideSkillProposalRequest>,
-) -> Result<Json<dreaming::skill_proposals::SkillProposal>> {
-    let home = state.config().data_dir.clone();
-    let decided =
-        dreaming::skill_proposals::decide(state.pool().as_ref(), &home, &id, &request.decision)
-            .await?;
-    Ok(Json(decided))
-}
-
-pub async fn apply_skill_proposal(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<dreaming::skill_proposals::SkillProposal>> {
-    let home = state.config().data_dir.clone();
-    let applied = dreaming::skill_proposals::apply(state.pool().as_ref(), &home, &id).await?;
-    Ok(Json(applied))
-}
-
-// ---- Health Digest, Learning Agenda & Quarantined Research Briefs ----------------------------
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgendaQuery {
-    status: Option<String>,
-    limit: Option<i64>,
-}
-
-pub async fn health_digest(
-    State(state): State<AppState>,
-) -> Result<Json<dreaming::measure::DreamHealthDigest>> {
-    let settings = state.config().dreaming.clone();
-    let digest = dreaming::measure::health_digest(state.pool().as_ref(), &settings).await?;
-    Ok(Json(digest))
-}
-
-pub async fn list_learning_agenda(
-    State(state): State<AppState>,
-    Query(query): Query<AgendaQuery>,
-) -> Result<Json<Value>> {
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    let items =
-        dreaming::research::list_agenda(state.pool().as_ref(), query.status.as_deref(), limit)
-            .await?;
-    Ok(Json(json!({"items": items})))
-}
-
-pub async fn enqueue_learning_agenda(
-    State(state): State<AppState>,
-    Json(input): Json<dreaming::research::NewAgendaItemInput>,
-) -> Result<Json<dreaming::research::LearningAgendaItem>> {
-    let item = dreaming::research::enqueue_agenda(state.pool().as_ref(), input).await?;
-    Ok(Json(item))
-}
-
-pub async fn dismiss_learning_agenda(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<dreaming::research::LearningAgendaItem>> {
-    let item = dreaming::research::dismiss_agenda(state.pool().as_ref(), &id).await?;
-    Ok(Json(item))
-}
-
-pub async fn list_research_briefs(
-    State(state): State<AppState>,
-    Query(query): Query<LimitQuery>,
-) -> Result<Json<Value>> {
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    let briefs = dreaming::research::list_briefs(state.pool().as_ref(), limit).await?;
-    Ok(Json(json!({"briefs": briefs})))
 }

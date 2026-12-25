@@ -257,4 +257,26 @@ impl Signed {
         .await
         .expect("run reaches a terminal state")
     }
+
+    /// The group chat once its newest message has been dealt with.
+    pub async fn wait_group(&self, group: &str) -> Value {
+        let path = format!("/api/groups/{group}");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let view = self.get(&path).await;
+            if view["round"].is_null()
+                || matches!(
+                    view["round"]["state"].as_str(),
+                    Some("done" | "paused" | "stopped")
+                )
+            {
+                return view;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the group is still working: {view}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 }

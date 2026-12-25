@@ -6,13 +6,13 @@ use sqlx::{Row, SqlitePool};
 use crate::runtime_state::RuntimeState;
 
 use super::{
-    card::{self, CardInput, TelegramGroupMessage},
+    channel_header::{self, CardInput, TelegramGroupMessage},
     records::{self, ChannelRow},
     routing::Attention,
     ChannelPlatformRegistry,
 };
 
-/// Models normally choose the next speaker with channel_delivery. Also recognize a
+/// Models normally choose the next speaker with channel_send (`next_bot_id`). Also recognize a
 /// question that explicitly addresses one bot by its name or Telegram handle.
 pub(super) async fn addressed_question(
     pool: &SqlitePool,
@@ -108,7 +108,7 @@ pub(super) async fn dispatch(
                     .iter()
                     .any(|s| s.bot_id == target && s.role != "observer")
             {
-                let card = card::build(&CardInput {
+                let card = channel_header::build(&CardInput {
                     platform: platforms.get(&channel.platform).map(|p| p.as_ref()),
                     channel: &channel,
                     seats: &seats,

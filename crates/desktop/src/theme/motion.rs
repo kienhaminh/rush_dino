@@ -10,18 +10,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, Interactivity,
-    IntoElement, MouseButton, ParentElement, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    AnyElement, App, ClickEvent, Div, ElementId, Empty, Hsla, InteractiveElement, Interactivity,
+    IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_base::motion::{Interpolate, TransitionId, transition};
 use gpui_component::{
-    Colorize as _, Disableable, Icon, Sizable, Size,
+    Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
-    menu::DropdownMenu,
 };
 
-use super::{interaction_policy, motion_allowed};
+use super::{
+    BUTTON_TEXT, at_once, choice_slide, interaction_policy, motion_allowed, panel_slide,
+    panel_text, panel_unfold, part_reveal,
+};
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
 /// saturated accents never sweep through unrelated hues, and transparent endpoints never fade
@@ -81,6 +84,146 @@ pub fn transition_f32(
         return target;
     }
     transition(id, target, interaction_policy(), window, cx)
+}
+
+/// Slides a position or width to `target` when the choice it marks changes ([`choice_slide`]).
+pub fn slide_value(
+    id: impl Into<TransitionId>,
+    target: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, choice_slide(), window, cx)
+}
+
+/// [`slide_value`] while `follows`; until then the value is at its target at once.
+pub fn follow_value(
+    id: impl Into<TransitionId>,
+    target: f32,
+    follows: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    if !motion_allowed(cx) {
+        return target;
+    }
+    let policy = if follows { choice_slide() } else { at_once() };
+    transition(id, target, policy, window, cx)
+}
+
+/// How far the menu bar panel has unfolded from its icon ([`panel_unfold`]), and how much of its
+/// text shows ([`panel_text`]): 0 folded, 1 open.
+pub fn unfold_shares(open: bool, window: &mut Window, cx: &mut App) -> (f32, f32) {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return (target, target);
+    }
+    (
+        transition("menu-bar-sheet", target, panel_unfold(open), window, cx),
+        transition("menu-bar-text", target, panel_text(open), window, cx),
+    )
+}
+
+/// How far something that comes and goes is in: 0 gone, 1 there, in between while it moves. What
+/// is there when its page first shows is simply there. For the part under a row, use [`reveal`].
+pub fn reveal_share(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, part_reveal(), window, cx)
+}
+
+/// The part under a disclosure row: its height grows from the row while it fades in, and it
+/// closes the same way. Nothing while closed, and the plain part once open, so nothing it holds
+/// is clipped. Hand it the part whether `open` or not. Keep the row and its part in one column
+/// without a gap, or the gap jumps when the part goes.
+pub fn reveal(id: impl Into<SharedString>, open: bool, part: impl IntoElement) -> Reveal {
+    Reveal {
+        id: id.into(),
+        open,
+        part: part.into_any_element(),
+    }
+}
+
+/// See [`reveal`].
+#[derive(IntoElement)]
+pub struct Reveal {
+    id: SharedString,
+    open: bool,
+    part: AnyElement,
+}
+
+impl RenderOnce for Reveal {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = ElementId::Name(self.id);
+        let share = reveal_share((id.clone(), "reveal"), self.open, window, cx);
+        if share <= 0.0 && !self.open {
+            return Empty.into_any_element();
+        }
+        // The part is measured at rest too, so closing starts from the height it has. Until it
+        // has been measured once, an opening part takes no room.
+        let height = window.use_keyed_state((id.clone(), "height"), cx, |_, _| px(0.0));
+        let moving = share < 1.0;
+        let shown = *height.read(cx) * share;
+        div()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(part) = bounds.first() {
+                    height.update(cx, |height, _| *height = part.size.height);
+                }
+            })
+            .id(id)
+            .w_full()
+            .when(moving, |this| {
+                this.flex_shrink_0().h(shown).overflow_hidden()
+            })
+            .child(div().w_full().opacity(share).child(self.part))
+            .into_any_element()
+    }
+}
+
+/// How much of a panel at the page's right edge is on screen: 0 closed, 1 open. Like the app
+/// sidebar it slides on [`panel_slide`]; a panel that is open when its page first shows is
+/// simply there.
+pub fn side_panel_share(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, panel_slide(), window, cx)
+}
+
+/// The width of a panel beside a page `page` wide: about a third of it, within what its rows
+/// need and what keeps the page the larger part.
+pub fn side_panel_width(page: Pixels) -> Pixels {
+    (page * 0.34).clamp(px(340.0), px(400.0))
+}
+
+/// A panel `width` wide at the page's right edge with `share` of it on screen (see
+/// [`side_panel_share`]). It keeps its width while it slides, so nothing inside it reflows.
+pub fn side_panel(share: f32, width: Pixels, panel: impl IntoElement) -> Option<Div> {
+    (share > 0.0).then(|| {
+        div()
+            .h_full()
+            .flex_shrink_0()
+            // At rest nothing is cut, so a panel over the page keeps its shadow.
+            .when(share < 1.0, |this| this.overflow_hidden())
+            .w(width * share.min(1.0))
+            .child(div().w(width).h_full().child(panel))
+    })
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -396,7 +539,6 @@ enum ThemeButtonKind {
     Ghost,
     Danger,
     DangerSolid,
-    Select,
     CustomSmooth {
         rest_bg: Hsla,
         hover_bg: Hsla,
@@ -428,6 +570,9 @@ pub struct ThemeButton {
     loading: bool,
     user_on_hover: Option<HoverCallback>,
     tooltip: Option<SharedString>,
+    /// What it says, for who cannot see it, unless it was given a name of its own.
+    words: Option<SharedString>,
+    named: bool,
 }
 
 impl ThemeButton {
@@ -443,6 +588,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -462,6 +609,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -477,6 +626,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -492,6 +643,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -507,6 +660,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -523,21 +678,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
-        }
-    }
-
-    pub(crate) fn select(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).border_1(),
-            id,
-            kind: ThemeButtonKind::Select,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -566,11 +708,22 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
+    /// The crate's own label comes in sizes of its own, none of them a control's of macOS.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.button = self.button.label(label);
+        let label = label.into();
+        self.words = Some(label.clone());
+        self.button = self.button.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(BUTTON_TEXT)
+                .child(label),
+        );
         self
     }
 
@@ -586,6 +739,8 @@ impl ThemeButton {
 
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.button = self.button.accessibility_label(label);
+        self.words = None;
+        self.named = true;
         self
     }
 
@@ -621,6 +776,11 @@ impl ThemeButton {
     pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.user_on_hover = Some(Rc::new(handler));
         self
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_disabled(&self) -> bool {
+        self.disabled
     }
 
     pub fn into_raw(mut self) -> Button {
@@ -705,7 +865,7 @@ impl InteractiveElement for ThemeButton {
     }
 }
 
-impl DropdownMenu for ThemeButton {}
+impl gpui_component::menu::DropdownMenu for ThemeButton {}
 
 impl From<ThemeButton> for AnyElement {
     fn from(button: ThemeButton) -> Self {
@@ -775,11 +935,8 @@ fn resolve_triples(
             },
         )),
         ThemeButtonKind::Ghost => {
-            let hover_bg = if theme.mode.is_dark() {
-                tokens.accent.opacity(0.5)
-            } else {
-                *tokens.accent
-            };
+            // Tints, not faces: a ghost also stands on glass, which nothing opaque may cover.
+            let rush = crate::theme::RushTheme::global(cx);
             Some((
                 ButtonTriple {
                     bg: gpui::transparent_black(),
@@ -787,12 +944,12 @@ fn resolve_triples(
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: hover_bg,
+                    bg: rush.tonal,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: *tokens.button_active,
+                    bg: rush.tonal_press,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },
@@ -836,23 +993,6 @@ fn resolve_triples(
                 },
             ))
         }
-        ThemeButtonKind::Select => Some((
-            ButtonTriple {
-                bg: theme.input_background(),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-            ButtonTriple {
-                bg: theme.input.mix_oklab(theme.transparent, 0.5),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-            ButtonTriple {
-                bg: theme.input.mix_oklab(theme.transparent, 0.7),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-        )),
         ThemeButtonKind::CustomSmooth {
             rest_bg,
             hover_bg,
@@ -882,6 +1022,9 @@ fn resolve_triples(
 
 impl RenderOnce for ThemeButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(words) = self.words.take().filter(|_| !self.named) {
+            self.button = self.button.accessibility_label(words);
+        }
         // Attach tooltips directly on GPUI interactivity so gpui_component::Button::render does not
         // register managed_tooltip_with's second `.on_hover(...)` alongside ThemeButton's own.
         if let Some(text) = self.tooltip.take() {
@@ -1009,8 +1152,8 @@ impl RenderOnce for ThemeButton {
 #[cfg(all(test, feature = "visual-snapshot"))]
 mod tests {
     use gpui::{
-        AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-        TestAppContext, VisualTestContext, Window, div,
+        AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        Styled as _, TestAppContext, VisualTestContext, Window, div,
     };
     use gpui_component::{
         Disableable as _, Root, button::ButtonCustomVariant, button::ButtonVariants as _,
@@ -1067,5 +1210,72 @@ mod tests {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
+    }
+
+    /// A disclosure as pages build it: a row, its part, and what sits under them.
+    struct RevealProbe {
+        open: bool,
+    }
+
+    impl Render for RevealProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(super::reveal(
+                    "part",
+                    self.open,
+                    div().h(gpui::px(100.0)).child("Part"),
+                ))
+                .child(div().debug_selector(|| "after".into()).h(gpui::px(10.0)))
+        }
+    }
+
+    // Failure cases: closing drops to no height for a frame before it shrinks, opening shows
+    // the whole part at once, or either ends somewhere else than its state.
+    #[gpui::test]
+    fn a_revealed_part_grows_and_shrinks_without_a_jump(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let (probe, cx) = cx.add_window_view(|_, _| RevealProbe { open: true });
+        let after = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            f32::from(cx.debug_bounds("after").expect("drawn").origin.y)
+        };
+        assert_eq!(
+            after(cx),
+            100.0,
+            "a part open from the start is simply there"
+        );
+
+        for open in [false, true] {
+            probe.update(cx, |probe, cx| {
+                probe.open = open;
+                cx.notify();
+            });
+            let mut heights = vec![after(cx)];
+            for _ in 0..30 {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(16));
+                heights.push(after(cx));
+            }
+            let end = if open { 100.0 } else { 0.0 };
+            assert_eq!(heights.last(), Some(&end), "{heights:?}");
+            assert!(
+                heights.iter().any(|y| *y > 0.0 && *y < 100.0),
+                "{heights:?}"
+            );
+            assert!(
+                heights.windows(2).all(|pair| if open {
+                    pair[0] <= pair[1]
+                } else {
+                    pair[0] >= pair[1]
+                }),
+                "{heights:?}"
+            );
+            assert!((heights[0] - (100.0 - end)).abs() < 1.0, "{heights:?}");
+        }
     }
 }

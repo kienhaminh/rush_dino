@@ -264,27 +264,6 @@ fn presence_says_where_a_bot_works() {
 }
 
 #[test]
-fn the_team_is_everyone_with_a_post_or_task() {
-    let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "f", "spaceId": "s", "path": "App.canvas", "kind": "canvas", "conversationId": "c" },
-        "tasks": [ { "id": "t", "title": "Draw", "status": "todo", "assignedAgent": "qa" } ],
-        // The server sends agent message store rows as they are: snake_case, every field.
-        "teamMessages": [ {
-            "id": "p", "from_agent": "main", "to_agent": "designer", "content": "go", "read": false,
-            "created_at": "2026-12-07T01:00:00Z", "state": "processed", "reply_to_message_id": null,
-            "failure_reason": null, "assignment_tier": null, "assignment_profile_id": null,
-            "assignment_model": null, "mission_id": "m", "root_chat_conversation_id": "c",
-            "root_run_id": null, "loop_id": null, "kind": "request", "expected_proof": null,
-            "boundaries": null, "artifact_refs": [], "hop_count": 1, "channel_card": null
-        } ],
-        "activeRun": { "id": "r1", "state": "running" }
-    }))
-    .unwrap();
-    assert_eq!(file_team(&detail), ["main", "designer", "qa"]);
-    assert_eq!(detail.active_run.map(|r| r.id), Some("r1".to_owned()));
-}
-
-#[test]
 fn recent_files_come_from_every_read_space_newest_first() {
     let mut data = SpacesData {
         list: vec![FolderSpace {
@@ -527,6 +506,19 @@ fn a_new_file_takes_the_first_free_name() {
     );
 }
 
+// Failure cases: the server refuses a kind it has no name for, or a table comes back from it as a
+// plain text.
+#[test]
+fn a_table_is_a_text_to_the_server_and_a_table_here() {
+    assert_eq!(FileKind::from_name("Sales.CSV"), FileKind::Table);
+    assert_eq!(serde_json::to_value(FileKind::Table).unwrap(), "text");
+    let back: FileKind = serde_json::from_value("text".into()).unwrap();
+    assert_eq!(back.of("reports/sales.tsv"), FileKind::Table);
+    assert_eq!(back.of("reports/notes.txt"), FileKind::Text);
+    assert_eq!(NewFileKind::Table.free_name(&[], ""), "Untitled.csv");
+    assert!(has_versions("reports/sales.csv") && !has_versions("reports/notes.txt"));
+}
+
 #[test]
 fn a_sent_tag_reads_as_its_label() {
     let link = space_file_link("s1", "art/Logo board.canvas");
@@ -564,9 +556,25 @@ fn source_files_and_legacy_catalog_entries_open_as_plain_text() {
         previous,
         FileKind::from_name("example.rs"),
         FileKind::from_name("page.HTML"),
+        FileKind::from_name("Dockerfile"),
+        FileKind::from_name("Makefile"),
+        FileKind::from_name("Justfile"),
+        FileKind::from_name("script.mjs"),
+        FileKind::from_name("app.svelte"),
+        FileKind::from_name("notes.rst"),
     ] {
         assert_eq!(kind, FileKind::Text);
-        assert!(kind.opens_in_window());
+        assert!(kind.opens_as_page());
         assert_eq!(json!(kind), "text");
     }
+    // A server knows no such kind, and one that is told of it refuses the whole list.
+    for name in ["Plan.PPTX", "letter.docx", "costs.xlsx", "old.doc"] {
+        let kind = FileKind::from_name(name);
+        assert_eq!(kind, FileKind::Office);
+        assert_eq!(kind.opens_as_page(), cfg!(target_os = "macos"));
+        assert_eq!(json!(kind), "other");
+    }
+    assert_eq!(FileKind::from_name("photo.heic"), FileKind::Image);
+    assert_eq!(FileKind::from_name("track.ogg"), FileKind::Audio);
+    assert_eq!(FileKind::from_name("song.midi"), FileKind::Audio);
 }

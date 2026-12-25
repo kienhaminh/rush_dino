@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FollowMode, InteractiveElement as _, IntoElement,
     ListAlignment, ListState, ParentElement as _, Pixels, Render, SharedString, StyleRefinement,
-    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::Presence;
 use gpui_component::{
@@ -20,7 +20,11 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
-use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button};
+use crate::theme::glass_box::GlassBox;
+use crate::theme::{
+    RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button, side_panel, side_panel_share,
+    side_panel_width,
+};
 use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
@@ -122,9 +126,7 @@ impl Render for ChatInspectorView {
         let Some(chat) = self.chat.upgrade() else {
             return div().size_full().into_any_element();
         };
-        chat.update(cx, |view, view_cx| {
-            render_inspector(view, view_cx).unwrap_or_else(|| div().size_full().into_any_element())
-        })
+        chat.update(cx, |view, view_cx| render_inspector(view, view_cx))
     }
 }
 
@@ -162,7 +164,7 @@ pub struct ChatView {
     bot_editor: Option<BotEditorState>,
     /// Whether the New bot dialog is open, so a render opens or closes it once.
     pub(crate) bot_editor_dialog_open: bool,
-    pub(crate) identity_edit: Option<super::main_name::IdentityEdit>,
+    pub(crate) identity_edit: Option<super::bot_name::IdentityEdit>,
 
     visible_turn_limit: usize,
     creating_chat: bool,
@@ -338,10 +340,6 @@ impl ChatView {
 
     pub(crate) fn search_open(&self) -> bool {
         self.search_open
-    }
-
-    pub(crate) fn inspector_open(&self) -> bool {
-        self.inspector_open
     }
 
     pub(crate) fn model_picker(&self) -> &Entity<ModelPicker> {
@@ -1062,21 +1060,21 @@ impl Render for ChatView {
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)
                             } else {
-                                self.composer.clone().into_any_element()
+                                let field = self.composer.read(cx).input.clone();
+                                GlassBox::new("chat-composer-glass", self.composer.clone(), &field)
+                                    .covered(self.drag_over)
+                                    .into_any_element()
                             },
                         )),
                 )
         });
-        let inspector = self.inspector_open.then(|| {
-            self.inspector_view.clone().cached(
-                StyleRefinement::default()
-                    .w(relative(0.34))
-                    .min_w(px(340.0))
-                    .max_w(px(400.0))
-                    .h_full()
-                    .flex_shrink_0(),
-            )
-        });
+        let inspector = side_panel(
+            side_panel_share("chat-inspector-share", self.inspector_open, window, cx),
+            side_panel_width(crate::shell::page_width(self.app_state.read(cx), window)),
+            self.inspector_view
+                .clone()
+                .cached(StyleRefinement::default().size_full()),
+        );
         self.sync_bot_editor_dialog(window, cx);
         let rush = *RushTheme::global(cx);
         if self.drag_over && !cx.has_active_drag() {
@@ -1157,8 +1155,6 @@ impl Render for ChatView {
                         })
                         .into_any_element(),
                     rush,
-                    self.app_state.read(cx),
-                    window,
                 ))
                 .children(inspector),
         )
@@ -1252,7 +1248,7 @@ fn render_subagent_strip(
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {
     primary_button("chat-connect-provider-open")
-        .label("Connect provider")
+        .label("Connect Provider")
         .on_click(move |_, _, cx| {
             app_state.update(cx, |s, cx| {
                 s.navigate_settings(SettingsSectionKind::Providers, cx)

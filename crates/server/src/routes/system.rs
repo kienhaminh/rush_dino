@@ -153,6 +153,7 @@ pub async fn healthz(
         "automatic_updates_supported": std::env::var("RUSHDINO_UPDATES_INSTALLABLE").is_ok_and(|v| v=="1"),
         "managed_service": std::env::var("RUSHDINO_MANAGED_SERVICE").is_ok_and(|v| v=="1"),
         "version": env!("CARGO_PKG_VERSION"),
+        "storage_backend": state.blob_store().backend_name(),
         "maintenance": crate::update_maintenance::maintenance(&state),
         "chat_ready": runtime.chat_ready,
         "connection_required": !runtime.chat_ready,

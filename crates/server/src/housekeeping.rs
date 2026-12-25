@@ -89,7 +89,7 @@ async fn run_once_with_now(
     now: SystemTime,
     max_log_bytes: u64,
 ) -> HousekeepingReport {
-    let uploads_removed = uploads.sweep_home(home).await;
+    let uploads_removed = uploads.sweep_home_at(home, now).await;
     let home = home.to_path_buf();
     let db_path = db_path.to_path_buf();
     let export_running = transfers.has_running_kind("export");
@@ -253,6 +253,36 @@ fn is_legacy_root_db_backup(name: &str, active_db_name: &str) -> bool {
         || (base.starts_with("data-before-folder-spaces-") && base.ends_with(".db"))
 }
 
+/// Expires abandoned `waiting_for_device` / `running` jobs whose deadline has passed,
+/// then deletes terminal (`expired`, `completed`, `cancelled`, `invalidated`) `space_local_jobs`
+/// rows older than 7 days using a sargable `created_at` comparison.
+pub(crate) async fn prune_stale_local_jobs(
+    pool: &sqlx::SqlitePool,
+) -> rushdino_common::Result<u64> {
+    let expired: Vec<String> = sqlx::query_scalar(
+        "UPDATE space_local_jobs \
+         SET state = 'expired', lease_id = NULL \
+         WHERE state IN ('waiting_for_device', 'running') \
+           AND expires_at <= datetime('now') \
+         RETURNING id",
+    )
+    .fetch_all(pool)
+    .await?;
+    crate::spaces::local_jobs::forget_many(&expired);
+    if !expired.is_empty() {
+        crate::spaces::local_jobs::notify_change();
+    }
+
+    let result = sqlx::query(
+        "DELETE FROM space_local_jobs \
+         WHERE state IN ('expired', 'completed', 'cancelled', 'invalidated') \
+           AND created_at <= datetime('now', '-7 days')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
     let mut removed = 0usize;
     let active_db_name = db_path
@@ -270,7 +300,7 @@ fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
     }
 
     // 2. Clean `backups/db/`: remove entries older than TTL, then cap remaining migration copies.
-    let mut live_migration_copies: Vec<(String, PathBuf)> = Vec::new();
+    let mut live_migration_copies: Vec<(u64, PathBuf)> = Vec::new();
     let migration_prefix = format!("{active_db_name}.pre-migrate-");
     for root in &roots {
         let backups_dir = root.join("backups/db");
@@ -295,8 +325,9 @@ fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
             if let Some(stamp) = name
                 .strip_prefix(&migration_prefix)
                 .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|s| s.parse::<u64>().ok())
             {
-                live_migration_copies.push((stamp.to_owned(), path));
+                live_migration_copies.push((stamp, path));
             }
         }
     }

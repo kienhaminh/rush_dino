@@ -1,13 +1,13 @@
 pub mod memory;
 pub(crate) use memory::channel as channel_memory;
 pub use memory::import as memory_import;
-pub use memory::mission_folders;
 pub use memory::observations;
 pub use memory::pinned_instructions;
 pub use memory::recall;
 pub(crate) use memory::repo_context;
 pub use memory::scope as memory_scope;
 pub use memory::task_memory as agent_task_memory;
+pub use sandbox::space_binding::{self, SpaceBinding};
 pub mod safety;
 pub use safety::action_origin;
 pub(crate) use safety::action_review;
@@ -46,8 +46,6 @@ pub use conversation::checkpoint;
 pub(crate) use conversation::compaction;
 pub(crate) use conversation::completion as conversation_completion;
 pub use conversation::context_policy;
-pub(crate) use conversation::context_window as context;
-pub use conversation::handoff as context_handoff;
 pub(crate) use conversation::idle_compaction;
 pub use conversation::idle_compaction::ContextMeasurement;
 pub(crate) use conversation::mapper as conversation_mapper;
@@ -61,10 +59,6 @@ pub mod engine;
 pub use engine::background_model;
 pub use engine::background_processes as engine_background_processes;
 pub use engine::deps as engine_deps;
-pub use engine::eval_turn::{
-    EvalBudgetTracker, EvalCostRole, EvalCostSnapshot, EvalDelegationHop, IsolatedEvalTurnOutput,
-    IsolatedEvalTurnRequest,
-};
 pub use engine::fresh_bootstrap;
 pub use engine::model_choice;
 pub(crate) use engine::prompt_cache;
@@ -86,14 +80,11 @@ pub(crate) use runtime::background_process_output;
 pub use runtime::background_processes;
 pub(crate) use runtime::background_scope;
 pub use runtime::context as runtime_context;
-pub(crate) use runtime::event_triggers;
 pub(crate) use runtime::heartbeat;
 pub use runtime::process_wake;
 pub(crate) use runtime::registry as runtime_registry;
 pub use runtime::sessions;
 pub use runtime::system_broker;
-pub use runtime::task_waits;
-pub(crate) use runtime::trigger_condition;
 pub mod skills;
 #[path = "team/evidence.rs"]
 pub mod task_evidence;
@@ -108,7 +99,7 @@ pub mod tool_registry;
 mod tool_router;
 mod tool_search;
 pub mod tools;
-pub use tools::computer::ClientTask;
+pub use system_broker::ClientTask;
 pub mod tracing;
 pub(crate) use tracing::usage_accounting;
 pub(crate) use tracing::usage_metrics_store;
@@ -116,8 +107,7 @@ mod web_page;
 mod web_search_client;
 
 pub use agent_loops::{
-    AgentLoop, AgentLoopGoal, AgentLoopRun, AgentLoopStore, CreateAgentLoopGoalInput,
-    CreateAgentLoopInput, UpdateAgentLoopInput,
+    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
     validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
@@ -141,17 +131,10 @@ pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
-pub use event_triggers::{
-    ConditionTestResult, CreateEventTriggerInput, EventTrigger, EventTriggerDelivery,
-    EventTriggerStore, FireEventTriggerInput, FireEventTriggerOutcome, TestEventTriggerInput,
-    TestEventTriggerOutcome, UpdateEventTriggerInput,
-};
 pub use runtime::heartbeat::{
-    reconcile_runtime_and_tasks, Goal, HeartbeatSettings, HeartbeatStore, ReconcileReport,
-    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS,
-    STALL_TASK_HOURS, STUCK_RUN_MINUTES,
+    reconcile_stuck_runs, HeartbeatSettings, HeartbeatSettingsStore, ReconcileReport,
+    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MIN_RECONCILE_INTERVAL_SECS, STUCK_RUN_MINUTES,
 };
-pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

@@ -3,12 +3,12 @@ use super::*;
 #[test]
 fn normalize_server_url_enforces_https_for_remote_and_allows_loopback_http() {
     assert_eq!(
-        normalize_server_url("rushdino.tail123.ts.net/"),
-        Ok("https://rushdino.tail123.ts.net".to_owned())
+        normalize_server_url("rushdino.example.com/"),
+        Ok("https://rushdino.example.com".to_owned())
     );
     assert_eq!(
-        normalize_server_url("HTTPS://Box.Tailnet.ts.net:8443/"),
-        Ok("https://box.tailnet.ts.net:8443".to_owned())
+        normalize_server_url("HTTPS://Box.Example.com:8443/"),
+        Ok("https://box.example.com:8443".to_owned())
     );
     assert_eq!(
         normalize_server_url("127.0.0.1:28847"),
@@ -24,10 +24,10 @@ fn normalize_server_url_enforces_https_for_remote_and_allows_loopback_http() {
     );
 
     assert!(normalize_server_url("").is_err());
-    assert!(normalize_server_url("http://rushdino.tail123.ts.net").is_err());
-    assert!(normalize_server_url("https://user:pass@rushdino.ts.net").is_err());
-    assert!(normalize_server_url("https://rushdino.ts.net/api").is_err());
-    assert!(normalize_server_url("https://rushdino.ts.net:0").is_err());
+    assert!(normalize_server_url("http://rushdino.example.com").is_err());
+    assert!(normalize_server_url("https://user:pass@rushdino.example.com").is_err());
+    assert!(normalize_server_url("https://rushdino.example.com/api").is_err());
+    assert!(normalize_server_url("https://rushdino.example.com:0").is_err());
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
     let mut servers = SavedServers::default();
     let first = servers.upsert_remote(
         "My Railway".to_owned(),
-        "https://rushdino.tail.ts.net".to_owned(),
+        "https://rushdino.example.com".to_owned(),
         None,
     );
     assert_eq!(
@@ -52,7 +52,7 @@ fn saved_servers_round_trip_deduplicates_remote_and_reuses_local() {
     let pin = "WNKUWbITCi4VElLUCLlebaxCTFZAYuuRHMdkQMuSbKA".to_owned();
     let updated = servers.upsert_remote(
         "Railway Prod".to_owned(),
-        "https://rushdino.tail.ts.net".to_owned(),
+        "https://rushdino.example.com".to_owned(),
         Some(pin.clone()),
     );
     assert_eq!(updated.id, first.id);

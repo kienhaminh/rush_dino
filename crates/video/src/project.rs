@@ -1,4 +1,5 @@
 use crate::captions::{parse_captions, timestamp};
+use crate::retouch::Retouch;
 use crate::types::{
     id, Aspect, CaptionStyle, Clip, Cue, Edge, Edit, Overlay, Project, Title, Transcript,
     TranscriptSegment, FPS,
@@ -74,6 +75,7 @@ impl Project {
                 || ![c.exposure, c.saturation, c.contrast]
                     .iter()
                     .all(|v| v.is_finite() && (-100.0..=100.0).contains(v))
+                || !c.retouch.is_valid()
             {
                 return Err("invalid clip".into());
             }
@@ -131,6 +133,83 @@ impl Project {
         next.validate()?;
         *self = next;
         Ok(())
+    }
+    /// The clip on screen at a frame of the timeline, with the frame it starts at.
+    pub fn clip_at(&self, frame: u64) -> Option<(usize, u64)> {
+        let mut start = 0u64;
+        self.clips.iter().enumerate().find_map(|(index, clip)| {
+            let from = start;
+            start = start.saturating_add(clip.frames);
+            (frame < start).then_some((index, from))
+        })
+    }
+    /// The pictures at these frames of the timeline and nothing else: a silent project that
+    /// shows each of them for one frame, in the given order. A moving overlay shows its start.
+    pub fn stills(&self, frames: &[u64]) -> Result<Self, String> {
+        let mut stills = Self {
+            clips: vec![],
+            captions: vec![],
+            overlays: vec![],
+            titles: vec![],
+            transcripts: vec![],
+            ..self.clone()
+        };
+        for (at, &frame) in frames.iter().enumerate() {
+            let (start, end) = (at as u64, at as u64 + 1);
+            let shown = |from: u64, to: u64| (from..to).contains(&frame);
+            let (index, from) = self
+                .clip_at(frame)
+                .ok_or("the timeline is shorter than that")?;
+            let clip = &self.clips[index];
+            let last = clip
+                .source_duration_us
+                .saturating_sub(source_frames(1, clip.speed)?);
+            stills.clips.push(Clip {
+                id: id(),
+                source_us: (clip.source_us + source_frames(frame - from, clip.speed)?).min(last),
+                source_span_us: None,
+                frames: 1,
+                volume: 0.0,
+                fade_ms: 0,
+                denoise: false,
+                ..clip.clone()
+            });
+            stills.captions.extend(
+                self.captions
+                    .iter()
+                    .filter(|cue| shown(cue.start, cue.end))
+                    .map(|cue| Cue {
+                        id: id(),
+                        start,
+                        end,
+                        ..cue.clone()
+                    }),
+            );
+            stills.overlays.extend(
+                self.overlays
+                    .iter()
+                    .filter(|overlay| shown(overlay.start, overlay.end))
+                    .map(|overlay| Overlay {
+                        id: id(),
+                        start,
+                        end,
+                        ..overlay.clone()
+                    }),
+            );
+            stills.titles.extend(
+                self.titles
+                    .iter()
+                    .filter(|title| shown(title.start, title.end))
+                    .map(|title| Title {
+                        id: id(),
+                        start,
+                        end,
+                        ..title.clone()
+                    }),
+            );
+        }
+        stills.validate()?;
+        Ok(stills)
     }
     pub fn clip_start(&self, index: usize) -> Result<u64, String> {
         if index >= self.clips.len() {
@@ -275,6 +354,7 @@ impl Project {
                     exposure: 0.0,
                     saturation: 0.0,
                     contrast: 0.0,
+                    retouch: Retouch::default(),
                 });
             }
             Edit::Split { at } => {
@@ -524,6 +604,22 @@ impl Project {
                 c.exposure = exposure;
                 c.saturation = saturation;
                 c.contrast = contrast;
+            }
+            Edit::SetRetouch { index, retouch } => {
+                self.clips
+                    .get_mut(index)
+                    .ok_or("clip index out of bounds")?
+                    .retouch = retouch;
+            }
+            Edit::RetouchAll { from } => {
+                let retouch = self
+                    .clips
+                    .get(from)
+                    .ok_or("clip index out of bounds")?
+                    .retouch;
+                for clip in &mut self.clips {
+                    clip.retouch = retouch;
+                }
             }
         }
         Ok(())

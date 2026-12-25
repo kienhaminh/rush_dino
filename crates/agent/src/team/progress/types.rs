@@ -32,14 +32,13 @@ impl AgentActivity {
             Some("glob" | "grep" | "web_search" | "skill_search") => Self::Searching,
             Some(
                 "read" | "web_fetch" | "skill_load" | "view_image" | "context_source"
-                | "channel_history",
+                | "channel_history" | "video",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
-            Some("bash" | "background_process") => Self::Running,
-            Some(
-                "message_agent" | "agent_inbox" | "send_user" | "channel_send" | "group_chat"
-                | "context_handoff" | "channel_react",
-            ) => Self::Talking,
+            Some("bash") => Self::Running,
+            Some("message_bot" | "agent_inbox" | "send_user" | "channel_send" | "group_chat") => {
+                Self::Talking
+            }
             _ => Self::Thinking,
         }
     }

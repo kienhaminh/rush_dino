@@ -7,7 +7,7 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, runtime_context::ToolExecutionContext,
+    caller::TurnAuthority, channel_turn::channel_of_context, runtime_context::ToolExecutionContext,
     team_ops::ensure_main_operator_turn_to,
 };
 use rushdino_common::{error::RefusalKind, AppError, Result};
@@ -92,7 +92,7 @@ fn is_invisible_format(c: char) -> bool {
 
 /// The channel whose memory a turn may touch: only a turn that came from that channel.
 pub(super) fn own_channel(ctx: &ToolExecutionContext) -> Result<String> {
-    if ctx.turn == Turn::Background {
+    if ctx.turn == TurnAuthority::Background {
         return Err(refused(
             "background_turn_read_only",
             "a background session cannot read or write a channel's memory",

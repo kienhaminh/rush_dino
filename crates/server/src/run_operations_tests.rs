@@ -242,7 +242,7 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
             .await
             .unwrap(),
         actor_is_main: true,
-        turn: rushdino_agent::caller::Turn::Main,
+        turn: rushdino_agent::caller::TurnAuthority::Main,
         ..Default::default()
     };
     let direct = super::wait(

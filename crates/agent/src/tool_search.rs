@@ -17,7 +17,15 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_status"];
+const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_plan"];
+/// Tools no turn starts with, not even one that cannot search: a bot has to look for them.
+const ON_DEMAND: &[&str] = &["video"];
+
+/// What a turn that cannot search for tools is offered.
+pub(crate) fn without_search(mut tools: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
+    tools.retain(|def| !ON_DEMAND.contains(&def.name.as_str()));
+    tools
+}
 
 pub(crate) struct TurnTools {
     initial: Vec<ToolDefinition>,
@@ -25,17 +33,24 @@ pub(crate) struct TurnTools {
 }
 
 impl TurnTools {
-    pub fn new(initial: Vec<ToolDefinition>, registry: &ToolRegistry, discover: bool) -> Self {
+    /// `at_hand` names tools this turn is sure to need, offered without a search.
+    pub fn new(
+        initial: Vec<ToolDefinition>,
+        registry: &ToolRegistry,
+        discover: bool,
+        at_hand: &[&str],
+    ) -> Self {
         let name = crate::tool_catalog::TOOL_SEARCH.name;
         if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
-                initial,
+                initial: without_search(initial),
                 search: None,
             };
         }
-        let (mut core, catalog): (Vec<_>, Vec<_>) = initial
-            .into_iter()
-            .partition(|def| CORE.contains(&def.name.as_str()));
+        let (mut core, catalog): (Vec<_>, Vec<_>) = initial.into_iter().partition(|def| {
+            let name = def.name.as_str();
+            CORE.contains(&name) || at_hand.contains(&name)
+        });
         if catalog.is_empty() {
             return Self {
                 initial: core,
@@ -75,28 +90,28 @@ impl TurnTools {
                 include_str!("../../catalog/prompts/tools/find-view-image.md"),
             ),
             (
+                "video",
+                include_str!("../../catalog/prompts/tools/find-video.md"),
+            ),
+            (
                 "context_source",
                 include_str!("../../catalog/prompts/tools/find-context-source.md"),
             ),
             (
-                "render_preview",
-                include_str!("../../catalog/prompts/tools/find-render-preview.md"),
+                "preview_html",
+                include_str!("../../catalog/prompts/tools/find-preview-html.md"),
             ),
             (
-                "message_agent",
-                include_str!("../../catalog/prompts/tools/find-message-agent.md"),
+                "message_bot",
+                include_str!("../../catalog/prompts/tools/find-message-bot.md"),
             ),
             (
-                "context_handoff",
-                include_str!("../../catalog/prompts/tools/find-context-handoff.md"),
+                "context_map",
+                include_str!("../../catalog/prompts/tools/find-context-map.md"),
             ),
             (
                 "routines",
                 include_str!("../../catalog/prompts/tools/find-routines.md"),
-            ),
-            (
-                "follow_up",
-                include_str!("../../catalog/prompts/tools/find-follow-up.md"),
             ),
             (
                 "request_user_input",

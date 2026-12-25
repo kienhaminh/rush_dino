@@ -13,21 +13,23 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
+    AnyView, AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px,
+    size,
 };
 use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
 use serde_json::json;
 
+use rushdino_desktop::client::connect_code::ConnectCode;
 use rushdino_desktop::client::state_transfer::{
     HandOver, HandOverState, Manifest, MoveFailure, MoveReport, Progress, Step,
 };
 use rushdino_desktop::client::{SavedServers, ServerKind, ServerProfile};
 use rushdino_desktop::models::brain::{
-    BrainChange, BrainData, BrainLoad, CalibrationSummary, DerivedRecord, DreamHealthDigest,
-    GuidanceEffect, LearningAgendaItem, PinnedInstruction, ResearchBrief, ResearchSource, SimEntry,
-    SkillProposal, SkillRecord, SkillUser, UndoState,
+    BrainChange, BrainData, BrainLoad, DerivedRecord, PinnedInstruction, SkillRecord, SkillUser,
+    UndoState,
 };
+use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
     AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
     CliModelEntry, CliProviderStatus, CliSignInSession, ConversationRun, ConversationState,
@@ -40,6 +42,10 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
+use rushdino_desktop::vibrancy::{self, Backdrop};
+use rushdino_desktop::views::file_page::snapshot::{
+    self as page_snapshot, Contents as FileContents,
+};
 use rushdino_desktop::views::settings::snapshot::{
     self as settings_snapshot, ConnectorPanel, ExportChatsShown, MoveDataFixture, MoveDataShown,
     ServerAuth, SettingsFixture,
@@ -48,31 +54,46 @@ use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
     chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
     chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
-    github_sign_in::snapshot as github_sign_in_snapshot,
+    github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
 #[path = "capture_ui/canvas/mod.rs"]
 mod canvas;
+#[path = "capture_ui/file_page.rs"]
+mod file_page;
 mod gallery;
+#[path = "capture_ui/glass.rs"]
+mod glass;
+#[path = "capture_ui/media.rs"]
+mod media;
+#[path = "capture_ui/menu_bar.rs"]
+mod menu_bar;
 #[path = "capture_ui/song.rs"]
 mod song;
+#[path = "capture_ui/team.rs"]
+mod team;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
+
+/// Scenes captured on a plain frame too, as Windows, Linux, full screen and Reduce transparency
+/// draw it.
+const ON_OPAQUE: [&str; 2] = ["home", "board"];
+const OPAQUE: &str = "_opaque";
 
 /// A click point in window coordinates, given the window's width and height, so
 /// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
 type ClickAt = fn(f32, f32) -> (f32, f32);
 
 /// The app sidebar header's Hide sidebar, Search and New chat buttons (centres; header row 46 px).
-const HIDE_SIDEBAR: f32 = 174.0;
+const HIDE_SIDEBAR: f32 = 214.0;
 const SIDEBAR_SEARCH: f32 = 204.0;
 
 /// The width the app sidebar takes at window width `w`: 256 px, but none below 1000 px, where it
 /// hides itself.
 fn side_width(w: f32) -> f32 {
-    if w < 1000.0 { 0.0 } else { 256.0 }
+    if w < 1000.0 { 0.0 } else { 296.0 }
 }
 
 /// Where Settings' work area starts: right after the app sidebar (it has no sidebar of its own).
@@ -84,16 +105,16 @@ fn page_x0(w: f32) -> f32 {
 /// sidebar, or after the notch when it is hidden.
 fn tab_x(w: f32, index: usize) -> f32 {
     let first = if side_width(w) > 0.0 {
-        side_width(w) + 66.0
+        side_width(w) + 112.0
     } else {
-        174.0
+        221.0
     };
-    first + [0.0, 74.0, 151.0][index]
+    first + [0.0, 72.0, 144.0][index]
 }
 
 /// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
 fn sub_x(w: f32, index: usize) -> f32 {
-    side_width(w) + 52.0 + [0.0, 58.0, 124.0][index]
+    side_width(w) + 55.0 + [0.0, 60.0, 129.0][index]
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -115,6 +136,9 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
 ];
+
+/// The inspector's "Model" row.
+const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
 
 /// The composer's text area, above the window's bottom edge.
 const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
@@ -151,6 +175,84 @@ const fn scene(name: &'static str, setup: fn(&mut AppState), small: bool) -> Sce
         text: None,
     }
 }
+
+/// A page a bot wrote, for the scenes of its history.
+const REVENUE_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Revenue</title>
+<style>
+  body { font: 15px/1.5 system-ui; margin: 40px }
+  .card { border-radius: 14px; padding: 20px; background: #f5f5f8 }
+</style>
+<h1>Revenue, Q4</h1>
+<div class="card" id="total"></div>
+<script>
+  const months = { Oct: 412, Nov: 398, Dec: 430 };
+  const total = Object.values(months).reduce((a, b) => a + b);
+  document.getElementById("total").textContent = `$${total}k`;
+</script>
+"#;
+
+/// What the page held after each save, newest first.
+fn page_versions() -> Vec<rushdino_desktop::models::spaces::PageVersion> {
+    use rushdino_desktop::models::spaces::{PageVersion, SavedBy};
+    let bot = |id: &str| SavedBy::Bot(id.to_owned());
+    [
+        (bot("architect"), 4),
+        (SavedBy::You, 26),
+        (bot("architect"), 60 * 3),
+        (bot("main"), 60 * 30),
+        (SavedBy::Elsewhere, 60 * 24 * 6),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(ix, (by, minutes))| PageVersion {
+        id: ix.to_string(),
+        saved_at: (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339(),
+        by,
+        size: 640,
+    })
+    .collect()
+}
+
+/// A document long enough to show an outline, with the blocks a team's notes use.
+const LAUNCH_NOTES: &str = "# Launch notes
+
+The team will publish the new workspace on Friday. Everything below is agreed; **open questions** are at the end.
+
+## Review checklist
+
+- [x] Review the desktop layout
+- [x] Confirm the publishing date
+- [ ] Record the short tour
+
+## Schedule
+
+| Day | What | Who |
+| --- | --- | --- |
+| Wednesday | Freeze the copy | Architect |
+| Thursday | Render the film | Build Lead |
+| Friday | Publish | Dino |
+
+## How it ships
+
+Run the release from a clean checkout:
+
+```sh
+scripts/release.sh --dmg
+```
+
+> The old build stays up until the new one has answered for an hour.
+
+### If something goes wrong
+
+Roll back first, then look for the cause.
+
+## Open questions
+
+1. Who writes the reply to early users?
+2. Does the tour need captions?";
 
 const fn click_scene(name: &'static str, setup: fn(&mut AppState), click: ClickAt) -> Scene {
     Scene {
@@ -199,7 +301,7 @@ fn scenes() -> Vec<Scene> {
             ..scene("home_routine_hover", setup_home, false)
         },
         Scene {
-            final_hover: Some(|w, _| (w - 195.0, 325.0)),
+            final_hover: Some(|w, _| (w - 195.0, 460.0)),
             ..scene("home_routine_label", setup_home, false)
         },
         // Keep all 16 peers visible even on displays that cap offscreen window height.
@@ -249,6 +351,19 @@ fn scenes() -> Vec<Scene> {
         scene("updates_two", setup_updates_two, false),
         scene("updates_app_bound", setup_updates_app_bound, false),
         scene("updates_hosted", setup_updates_hosted, false),
+        scene("updates_hosted_deploy", setup_updates_hosted_deploy, false),
+        scene(
+            "updates_hosted_deploy_new",
+            setup_updates_hosted_deploy_new,
+            false,
+        ),
+        scene("updates_hosted_only", setup_updates_hosted_only, false),
+        scene("updates_hosted_busy", setup_updates_hosted_busy, false),
+        scene(
+            "updates_uptodate_hosted",
+            setup_updates_uptodate_hosted,
+            false,
+        ),
         scene("updates_mismatch", setup_updates_mismatch, false),
         scene("updates_server_behind", setup_updates_server_behind, false),
         scene(
@@ -286,6 +401,24 @@ fn scenes() -> Vec<Scene> {
             ..click_scene("composer_long", setup_home, COMPOSER)
         },
         scene("home_table", setup_home_table, false),
+        scene("home_table_wide", setup_home_table_wide, false),
+        Scene {
+            final_hover: Some(|w, _| (w / 2.0, 420.0)),
+            ..scene("home_table_wide_hover", setup_home_table_wide, false)
+        },
+        // The button at the end of the cut-off table's header opens it whole.
+        Scene {
+            small: true,
+            ..click_scene("home_table_whole", setup_home_table_wide, |w, _| {
+                if w < 1000.0 {
+                    (w - 376.0, 249.0)
+                } else {
+                    (w - 384.0, 257.0)
+                }
+            })
+        },
+        scene("home_table_long", setup_home_table_long, false),
+        scene("home_data", setup_home_data, false),
         // A research reply: a two-column table, then sources as links on lines of their own.
         scene("home_sources", setup_home_sources, false),
         // Web images are never fetched: a standalone one is a card, an inline one a link.
@@ -305,7 +438,7 @@ fn scenes() -> Vec<Scene> {
         scene("home_computer", setup_home_computer, false),
         scene("home_bot", setup_home_bot, false),
         click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 30.0, 475.0)
+            (w - 40.0, 547.0)
         }),
         click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
             (w - 170.0, 133.0)
@@ -331,39 +464,6 @@ fn scenes() -> Vec<Scene> {
                     Some("error sending request for url (http://127.0.0.1:28848/healthz)".into());
             },
             true,
-        ),
-        click_scene("server_connect_tailscale", setup_server_connect, |w, _| {
-            (w / 2.0 + 160.0, 290.0)
-        }),
-        steps_scene(
-            "server_connect_tailscale_manual",
-            setup_server_connect,
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
-            &[|w, _| (w / 2.0 - 190.0, 502.0)],
-            None,
-        ),
-        steps_scene(
-            "server_connect_tailscale_found",
-            |state| {
-                setup_server_connect(state);
-                connect_snapshot::set_mock_discovery(true);
-            },
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
-            &[|w, _| (w / 2.0 + 210.0, 546.0)],
-            None,
-        ),
-        steps_scene(
-            "server_connect_tailscale_selected",
-            |state| {
-                setup_server_connect(state);
-                connect_snapshot::set_mock_discovery(true);
-            },
-            Some(|w, _| (w / 2.0 + 160.0, 290.0)),
-            &[
-                |w, _| (w / 2.0 + 210.0, 546.0),
-                |w, _| (w / 2.0 + 210.0, 493.0),
-            ],
-            None,
         ),
         click_scene(
             "server_connect_local_ready",
@@ -420,7 +520,7 @@ fn scenes() -> Vec<Scene> {
                     false,
                     Some((
                         "remote-1",
-                        "error sending request for url (https://rushdino-cloud.tailnet.ts.net/healthz)",
+                        "error sending request for url (https://rushdino.example.com/healthz)",
                     )),
                 );
             },
@@ -435,7 +535,7 @@ fn scenes() -> Vec<Scene> {
                     profile_id: Some("remote-1".to_owned()),
                     name: "Railway Studio".to_owned(),
                     kind: ServerKind::Remote,
-                    api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                    api_url: Some("https://rushdino.example.com".to_owned()),
                     from_env: false,
                 });
                 state.server_status = ServerStatus::Starting;
@@ -489,6 +589,8 @@ fn scenes() -> Vec<Scene> {
             small: true,
             ..click_scene("groups_new", setup_home, NEW_GROUP)
         },
+        scene("groups_chat", setup_groups, true),
+        scene("groups_details", setup_groups_details, false),
         steps_scene(
             "groups_new_invalid",
             setup_home,
@@ -534,46 +636,65 @@ fn scenes() -> Vec<Scene> {
         // Inspector close button (top right).
         click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
         // Inspector Work button opens that task's dialog on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 30.0, 221.0)),
+        click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 431.0)),
+        click_scene("home_setup_model", setup_home, SETUP_MODEL),
+        // The picker with many providers: what bots use first, one of them out of quota, a long
+        // catalog folded. Then a search over all of them, the arrow keys, and what did not load.
+        click_scene("home_models", setup_home_models, SETUP_MODEL),
+        Scene {
+            text: Some("opus 5"),
+            ..click_scene("home_models_search", setup_home_models, SETUP_MODEL)
+        },
+        Scene {
+            text: Some("sonata"),
+            ..click_scene("home_models_none", setup_home_models, SETUP_MODEL)
+        },
+        steps_scene(
+            "home_models_all",
+            setup_home_models,
+            Some(SETUP_MODEL),
+            &[],
+            Some(
+                "down down down down down down down down down down down down down down down down enter",
+            ),
+        ),
+        click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
         // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
         Scene {
             small: true,
-            ..click_scene("board_list", setup_board, |w, _| {
-                (board_start(w) + 132., 61.)
-            })
+            ..click_scene("board_list", setup_board, |w, _| (board_page_x(w, 1), 23.))
         },
         Scene {
             small: true,
             ..click_scene("board_archived", setup_board, |w, _| {
-                (board_start(w) + 217., 61.)
+                (board_page_x(w, 2), 23.)
             })
         },
         click_scene("board_filters", setup_board, |w, _| {
-            (board_start(w) + 252., 153.)
+            (board_start(w) + 252., 114.)
         }),
         click_scene("board_needs_you", setup_board, |w, _| {
-            (board_start(w) + 260., 113.)
+            (board_start(w) + 222., 78.)
         }),
-        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 320.)),
+        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 277.)),
         click_scene("board_card_dialog", setup_board, |w, _| {
-            (board_start(w) + 90., 248.)
+            (board_start(w) + 90., 209.)
         }),
         steps_scene(
             "board_list_dialog",
             setup_board,
-            Some(|w, _| (board_start(w) + 132., 61.)),
-            &[|w, _| (board_start(w) + 166., 223.)],
+            Some(|w, _| (board_page_x(w, 1), 23.)),
+            &[|w, _| (board_start(w) + 166., 184.)],
             None,
         ),
         steps_scene(
             "board_archive_dialog",
             setup_board,
-            Some(|w, _| (board_start(w) + 217., 61.)),
-            &[|w, _| (board_start(w) + 166., 175.)],
+            Some(|w, _| (board_page_x(w, 2), 23.)),
+            &[|w, _| (board_start(w) + 166., 136.)],
             None,
         ),
         scene("board_task", setup_board_task, true),
@@ -672,27 +793,27 @@ fn scenes() -> Vec<Scene> {
         }),
         // The view picker's menu (All tasks, then each bot with its count).
         click_scene("board_view_menu", setup_board, |w, _| {
-            (board_start(w) + 330., 153.)
+            (board_start(w) + 330., 114.)
         }),
         // A bot view: open the picker, choose the first bot (Dino).
         steps_scene(
             "board_view_bot",
             setup_board,
-            Some(|w, _| (board_start(w) + 330., 153.)),
-            &[|w, _| (board_start(w) + 330., 244.)],
+            Some(|w, _| (board_start(w) + 330., 114.)),
+            &[|w, _| (board_start(w) + 330., 205.)],
             None,
         ),
         // Walk the open picker with the arrow keys and confirm the focused view.
         steps_scene(
             "board_keyboard_view",
             setup_board,
-            Some(|w, _| (board_start(w) + 330., 153.)),
+            Some(|w, _| (board_start(w) + 330., 114.)),
             &[],
             Some("down down enter"),
         ),
         // Many bots: the picker's menu lists them all.
         click_scene("board_many_bots", setup_board_many_bots, |w, _| {
-            (board_start(w) + 330., 153.)
+            (board_start(w) + 330., 114.)
         }),
         // A click on the scrim closes the modal without opening the card under it.
         click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
@@ -708,7 +829,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_filter_none",
             setup_board,
-            Some(|w, _| (board_start(w) + 90., 153.)),
+            Some(|w, _| (board_start(w) + 90., 114.)),
             &[],
             Some("z z z"),
         ),
@@ -716,7 +837,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "board_search_escape",
             setup_board,
-            Some(|w, _| (board_start(w) + 90., 153.)),
+            Some(|w, _| (board_start(w) + 90., 114.)),
             &[],
             Some("z z z escape"),
         ),
@@ -855,46 +976,6 @@ fn scenes() -> Vec<Scene> {
             None,
             &[],
             Some("tab tab tab tab tab tab tab down"),
-        ),
-        steps_scene(
-            "brain_skill_proposals",
-            setup_brain_skill_proposals,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
-            &[|w, _| (536.0 + shift(w), 152.0)],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_health",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (536.0 + shift(w), 286.0)],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_agenda",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 1), 66.0), |_, _| (536.0, 134.0)],
-            None,
-        ),
-        // Add gap opens the queue form on the page surface, not inside a card.
-        steps_scene(
-            "brain_learning_add_gap",
-            setup_brain_learning,
-            Some(|_, _| (140.0, 125.0)),
-            &[
-                |_, _| (458.0, 23.0),
-                |_, _| (536.0, 134.0),
-                |_, _| (854.0, 22.0),
-            ],
-            None,
-        ),
-        steps_scene(
-            "brain_learning_research",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 2), 66.0), |_, _| (536.0, 164.0)],
-            None,
         ),
         // My Space shows the files and the bots working on them.
         Scene {
@@ -1470,7 +1551,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_connectors_github_sign_in",
             setup_settings_connectors_github_signed_out,
-            |w, _| (w - 220., 217.),
+            |w, _| (w - 215., 183.),
         ),
         scene(
             "settings_connectors_add_supabase",
@@ -1595,12 +1676,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (446.0 + shift(w) / 2.0, 122.0)),
+            Some(|w, _| (755.0 + shift(w) / 2.0, 126.0)),
             &[],
             Some("left"),
         ),
         Scene {
-            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 203.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1610,7 +1691,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |w, _| (951.0 + shift(w) / 2.0, 251.0),
+            |w, _| (951.0 + shift(w) / 2.0, 203.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -1657,6 +1738,8 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
+        // The window as current macOS draws it: on glass (`glass` paints what stands in for it).
+        vibrancy::pretend(Backdrop::Glass, app);
         // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
         // macOS window on every OS (a Linux capture would add its own title bar).
         rushdino_desktop::shell::use_macos_chrome();
@@ -1665,6 +1748,8 @@ fn main() {
         ));
         // The app's shortcuts (⌘\ toggles the app sidebar), as the menu bar binds them.
         app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+        // Settings › App offers the menu bar icon as it does on macOS.
+        app.set_global(rushdino_desktop::menu_bar::MenuBarPrefs::default());
         app.new(|_| {
             let mut state = AppState::new_idle();
             apply_base_fixture(&mut state);
@@ -1698,8 +1783,17 @@ fn main() {
             if scene.name == "board_task" {
                 sizes.push(((780., 680.), "_narrow"));
             }
+            if ON_OPAQUE.contains(&scene.name) {
+                sizes.push((LARGE, OPAQUE));
+            }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
+                let backdrop = if suffix == OPAQUE {
+                    Backdrop::Opaque
+                } else {
+                    Backdrop::Glass
+                };
+                cx.update(|app| vibrancy::pretend(backdrop, app));
                 let effective = capture_scene(
                     &mut cx,
                     &app_state,
@@ -1716,10 +1810,13 @@ fn main() {
         }
         for (scene, path, kind) in [
             ("file_document_markdown", "Launch.md", "doc"),
+            ("file_document_cursors", "Launch.md", "doc"),
             ("file_document_plain_text", "notes.txt", "text"),
             ("file_document_revision", "Launch.md", "doc"),
-            ("file_video_empty", "Launch.video", "video"),
-            ("file_video_error", "Launch.video", "video"),
+            ("file_page_history", "Revenue.html", "text"),
+            ("file_page_earlier", "Revenue.html", "text"),
+            ("file_video_empty", "Launch.rdvideo", "video"),
+            ("file_video_error", "Launch.rdvideo", "video"),
         ] {
             if std::env::args().nth(2).is_some_and(|prefix| {
                 let key = match prefix.as_str() {
@@ -1731,7 +1828,11 @@ fn main() {
             }) {
                 continue;
             }
-            let body = "# Launch notes\n\nThe team will publish the new workspace on Friday.\n\n## Review checklist\n\n- Review the desktop layout\n- Confirm the publishing date";
+            let body = if path.ends_with(".html") {
+                REVENUE_PAGE
+            } else {
+                LAUNCH_NOTES
+            };
             cx.update(|app| {
                 app_state.update(app, |s, cx| {
                     apply_base_fixture(s);
@@ -1740,29 +1841,63 @@ fn main() {
                 })
             });
             let detail = json!({
-                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"},
-                "teamMessages":[]
+                "file": {"id":"preview", "spaceId":"studio", "path":path, "kind":kind, "conversationId":"studio-chat"}
             });
-            let handle: AnyWindowHandle = cx
-                .open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
-                    if scene == "file_document_revision" {
-                        return rushdino_desktop::views::file_window::document::revision::preview(
-                            body, window, app,
-                        );
-                    }
-                    let detail = serde_json::from_value(detail).expect("file detail");
-                    let view = rushdino_desktop::views::file_window::snapshot::gallery_window(
-                        app_state.clone(),
-                        detail,
-                        body,
-                        scene == "file_video_error",
-                        window,
-                        app,
-                    );
-                    app.new(|cx| Root::new(view, window, cx))
+            let handle: AnyWindowHandle = if scene == "file_document_revision" {
+                cx.open_offscreen_window(size(px(1240.), px(820.)), |window, app| {
+                    rushdino_desktop::views::file_page::document::readonly::preview(
+                        body, window, app,
+                    )
                 })
                 .expect("open file preview")
-                .into();
+                .into()
+            } else {
+                let contents = if kind == "video" {
+                    FileContents::Video {
+                        failed: scene == "file_video_error",
+                    }
+                } else {
+                    FileContents::Document(body.to_owned())
+                };
+                let detail = serde_json::from_value(detail).expect("file detail");
+                let (window, page) = file_page::open(
+                    &mut cx,
+                    &app_state,
+                    ("studio", path),
+                    (1240.0, 820.0),
+                    Some(detail),
+                    contents,
+                );
+                if scene == "file_document_cursors" {
+                    let ticked = Change {
+                        verb: ChangeVerb::Editing,
+                        what: Some("“Review checklist”".into()),
+                        about: "Review checklist".into(),
+                        spots: vec!["block-3".into()],
+                    };
+                    let bots = [("architect", "review checklist"), ("main", "schedule")];
+                    let cursors = file_page::at_work(path, &bots, vec![ticked]);
+                    cx.update(|app| page_snapshot::cursors(&page, cursors, app));
+                }
+                if scene.starts_with("file_page_") {
+                    let earlier = (scene == "file_page_earlier").then(|| body.to_owned());
+                    let menu = earlier.is_none();
+                    let versions = page_versions();
+                    cx.update(|app| page_snapshot::versions(&page, versions, earlier, app));
+                    settle(&mut cx);
+                    if menu {
+                        // The control before the page's own group; on macOS another one follows
+                        // it there, since only macOS runs pages and so offers their source.
+                        let x = if cfg!(target_os = "macos") {
+                            1071.
+                        } else {
+                            1101.
+                        };
+                        click(&mut cx, window, x, 26.);
+                    }
+                }
+                window
+            };
             settle(&mut cx);
             let file = format!("{scene}_{mode}.png");
             cx.capture_screenshot(handle)
@@ -1770,9 +1905,7 @@ fn main() {
                 .save(out_dir.join(&file))
                 .unwrap();
             saved.push(file);
-            cx.update_window(handle, |_, w, _| w.remove_window())
-                .unwrap();
-            cx.run_until_parked();
+            file_page::close(&mut cx, &app_state, handle);
         }
         let only = std::env::args().nth(2);
         saved.extend(canvas::capture(
@@ -1789,6 +1922,26 @@ fn main() {
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
+        if only
+            .as_deref()
+            .is_none_or(|only| only.starts_with(menu_bar::SCENE))
+        {
+            saved.extend(menu_bar::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
+        if only
+            .as_deref()
+            .is_none_or(|only| team::SCENE.starts_with(only))
+        {
+            saved.extend(team::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
+        saved.extend(media::capture(
+            &mut cx,
+            &app_state,
+            pref,
+            mode,
+            &out_dir,
+            only.as_deref(),
+        ));
     }
 
     // Keep the comparison page portable: each link is relative to this capture directory.
@@ -1849,7 +2002,12 @@ fn capture_scene(
     let window: AnyWindowHandle = cx
         .open_offscreen_window(size(px(width), px(height)), |window, app| {
             let shell = app.new(|cx| RootShell::new(app_state.clone(), window, cx));
-            app.new(|cx| Root::new(shell, window, cx))
+            let shown: AnyView = if vibrancy::current(app) == Backdrop::Glass {
+                app.new(|_| glass::OnGlass(shell.into())).into()
+            } else {
+                shell.into()
+            };
+            app.new(|cx| Root::new(shown, window, cx))
         })
         .expect("open offscreen RushDino window")
         .into();
@@ -2014,6 +2172,98 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// Four providers as people have them: two sign-ins, a CLI, and a router with hundreds of models.
+fn setup_home_models(state: &mut AppState) {
+    let profile = |id: &str, name: &str, kind: &str, model: &str| ProviderProfileSummary {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        provider_kind: kind.to_owned(),
+        auth_method: None,
+        base_url: None,
+        default_model: model.to_owned(),
+    };
+    state.provider_profiles.extend([
+        profile("cli:opencode", "OpenCode", "opencode", "big-pickle"),
+        profile(
+            "openrouter",
+            "OpenRouter",
+            "openrouter",
+            "deepseek/deepseek-v4",
+        ),
+    ]);
+    let efforts = ["low", "medium", "high"];
+    let models = |list: serde_json::Value| -> Vec<AvailableModel> {
+        serde_json::from_value(list).expect("models")
+    };
+    state.provider_models.insert(
+        "codex-prolite".to_owned(),
+        models(json!([
+            { "id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "reasoning_efforts": efforts,
+              "description": "Flagship for complex coding, design and research" },
+            { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "reasoning_efforts": efforts },
+            { "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "reasoning_efforts": efforts },
+        ])),
+    );
+    state.provider_models.insert(
+        "claude-max".to_owned(),
+        models(json!([
+            { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "reasoning_efforts": [] },
+        ])),
+    );
+    state.provider_models.insert(
+        "cli:opencode".to_owned(),
+        models(json!([
+            { "id": "big-pickle", "name": "Big Pickle", "is_free": true },
+            { "id": "kimi-k3", "name": "Kimi K3" },
+        ])),
+    );
+    let mut router = vec![
+        json!({ "id": "anthropic/claude-opus-5.5", "name": "Anthropic: Claude Opus 5.5", "released_at": 90 }),
+        json!({ "id": "anthropic/claude-opus-4.6", "name": "Anthropic: Claude Opus 4.6", "released_at": 40 }),
+        json!({ "id": "deepseek/deepseek-v4", "name": "DeepSeek: DeepSeek V4", "released_at": 80 }),
+        json!({ "id": "google/gemini-3.5-pro", "name": "Google: Gemini 3.5 Pro", "released_at": 95 }),
+        json!({ "id": "qwen/qwen3.5-coder-480b:free", "name": "Qwen: Qwen3.5 Coder 480B (free)", "is_free": true, "released_at": 92 }),
+    ];
+    router.extend((0..340).map(|n| {
+        json!({ "id": format!("meta/llama-{n}b"), "name": format!("Meta: Llama 3.{} {n}B", n % 4) })
+    }));
+    state
+        .provider_models
+        .insert("openrouter".to_owned(), models(router.into()));
+    for (bot, profile, model) in [
+        ("main", "codex-prolite", "gpt-6.2-sol"),
+        ("architect", "claude-max", "claude-opus-5-5"),
+        ("builder", "claude-max", "claude-opus-5-5"),
+        ("reviewer", "claude-max", "claude-opus-5-5"),
+        ("build-lead", "openrouter", "google/gemini-3.5-pro"),
+    ] {
+        if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == bot) {
+            agent.profile_id = Some(profile.to_owned());
+            agent.model = Some(model.to_owned());
+        }
+    }
+    if let Some(usage) = state
+        .subscriptions
+        .iter_mut()
+        .find(|usage| usage.profile_id == "claude-max")
+    {
+        usage.windows[0].used_percent = 100.0;
+        usage.windows[0].resets_at =
+            Some((chrono::Utc::now() + chrono::Duration::minutes(95)).to_rfc3339());
+    }
+}
+
+/// One provider did not answer, and one has not yet.
+fn setup_home_models_failed(state: &mut AppState) {
+    setup_home_models(state);
+    state.provider_models.remove("claude-max");
+    state.provider_models.remove("cli:opencode");
+    state.failed_provider_models.insert("claude-max".to_owned());
+    state.subscriptions.clear();
+}
 
 /// A widget with a tone alias (`warning`), an unknown tone, a misspelt name in an
 /// expression and a node type the desktop does not have, then a ```ui fence with a tone alias.
@@ -2455,6 +2705,94 @@ Các bot đang chạy:\n\n\
 | Builder | gpt-5.5-codex | 7 | 05:20 | 96,118 | 30,552 | $1.87 |",
             "2026-12-13T05:40:20Z",
         ),
+    ]);
+}
+
+/// A table with more text than the chat is wide: it scrolls sideways instead of squeezing its
+/// columns, and the same records as JSON in their data card.
+fn setup_home_table_wide(state: &mut AppState) {
+    state.messages = Arc::new(vec![
+        message(
+            "tw1",
+            ChatRole::User,
+            "so sánh giúp anh các gói triển khai server",
+            "2026-12-22T03:10:00Z",
+        ),
+        message(
+            "tw2",
+            ChatRole::Assistant,
+            "Đây là bốn cách chạy server, kèm việc phải làm và rủi ro chính:\n\n\
+| Cách chạy | Phù hợp khi | Cần chuẩn bị | Rủi ro chính | Chi phí tháng | Độ trễ |\n\
+| --- | --- | --- | --- | ---: | ---: |\n\
+| Máy cá nhân | Chỉ một người dùng, máy luôn bật | Không cần gì thêm, app tự chạy server | Tắt máy là bot dừng, việc theo lịch bị lỡ | $0 | 2 ms |\n\
+| Railway | Muốn chạy liên tục mà không tự quản máy | Token deploy, volume cho `data.db`, tên miền | Quên gắn volume thì mất dữ liệu sau mỗi lần deploy | $5.20 | 48 ms |\n\
+| VPS riêng | Cần toàn quyền với máy và mạng | Docker, HTTPS, sao lưu hằng ngày | Tự cập nhật bản vá, tự theo dõi ổ đĩa | $12.00 | 31 ms |\n\
+| Mac mini ở nhà | Có sẵn máy, cần chạy công cụ macOS | Mở cổng HTTPS, chống ngủ | Mất điện hoặc mất mạng ở nhà | $3.10 | 9 ms |\n\n\
+Dữ liệu gốc:\n\n\
+```json\n\
+[{\"name\":\"Railway\",\"region\":\"asia-southeast1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":\"/data\",\"cpu\":2,\"memory_mb\":1024,\"last_deploy\":\"2026-12-22T02:41:09Z\"},\n\
+{\"name\":\"VPS\",\"region\":\"sgp1\",\"image\":\"ghcr.io/kienhaminh/dinobot:latest\",\"volume\":null,\"cpu\":4,\"memory_mb\":8192,\"last_deploy\":\"2026-12-20T11:05:44Z\"}]\n\
+```",
+            "2026-12-22T03:10:20Z",
+        ),
+    ]);
+}
+
+/// Data and a diagram in a reply: a CSV, one YAML record and a flowchart.
+fn setup_home_data(state: &mut AppState) {
+    state.messages = Arc::new(vec![message(
+        "da1",
+        ChatRole::Assistant,
+        "Chi phí ba tháng qua:\n\n\
+```csv\n\
+month,runs,cost\n\
+October,182,$41.20\n\
+November,240,$58.75\n\
+December,96,$22.10\n\
+```\n\n\
+Cấu hình đang chạy:\n\n\
+```yaml\n\
+service: dinobot\n\
+region: asia-southeast1\n\
+replicas: 1\n\
+volume:\n  mount: /data\n  size_gb: 5\n\
+```\n\n\
+Luồng triển khai:\n\n\
+```mermaid\n\
+flowchart LR\n  A[Push] --> B[Build image] --> C{Checks pass?}\n  C -->|yes| D[Deploy]\n  C -->|no| E[Tell Dino]\n\
+```",
+        "2026-12-22T04:10:00Z",
+    )]);
+}
+
+/// A table both longer and wider than any window.
+fn setup_home_table_long(state: &mut AppState) {
+    let mut table = String::from(
+        "Bốn mươi lần chạy gần nhất:\n\n\
+| # | Bot | Việc đang làm | Model | Bắt đầu | Thời gian | Token vào | Token ra | Chi phí | Kết quả |\n\
+| ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |\n",
+    );
+    for run in 1..=40 {
+        table.push_str(&format!(
+            "| {run} | {} | Kiểm tra lại các bài test của phần giao diện sau lần sửa thứ {run} | claude-opus-5-5 | 2026-12-22 {:02}:{:02} | {} phút | {},340 | {},904 | ${}.21 | {} |\n",
+            if run % 2 == 0 { "Architect" } else { "Builder" },
+            run / 4,
+            run % 60,
+            run % 9 + 1,
+            100 + run,
+            10 + run,
+            run % 7,
+            if run % 5 == 0 { "Lỗi ở bước cài đặt, đã tự chạy lại một lần" } else { "Xong" },
+        ));
+    }
+    state.messages = Arc::new(vec![
+        message(
+            "tl1",
+            ChatRole::User,
+            "liệt kê các lần chạy gần đây",
+            "2026-12-22T03:20:00Z",
+        ),
+        message("tl2", ChatRole::Assistant, &table, "2026-12-22T03:20:20Z"),
     ]);
 }
 
@@ -2976,9 +3314,9 @@ fn setup_member_queue(state: &mut AppState) {
     setup_home_bot(state);
     for (id, title, status, priority) in [
         ("w1", "Verify migration rollback", "in_progress", "high"),
-        ("w2", "Document the schema changes", "backlog", "medium"),
-        ("w3", "Check index coverage", "backlog", "high"),
-        ("w4", "Confirm the lock order", "blocked", "high"),
+        ("w2", "Document the schema changes", "todo", "medium"),
+        ("w3", "Check index coverage", "todo", "high"),
+        ("w4", "Confirm the lock order", "needs_you", "high"),
     ] {
         state.bot_tasks.push(BotTask {
             id: id.into(),
@@ -3115,7 +3453,7 @@ fn setup_server_connect(state: &mut AppState) {
                 id: "remote-1".to_owned(),
                 name: "Railway Studio".to_owned(),
                 kind: ServerKind::Remote,
-                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                api_url: Some("https://rushdino.example.com".to_owned()),
                 last_connected_at: None,
                 cert_sha256: None,
             },
@@ -3156,7 +3494,7 @@ fn setup_switch_server(state: &mut AppState) {
 fn setup_server_connect_waiting(state: &mut AppState) {
     setup_server_connect(state);
     connect_snapshot::set_waiting(Some((
-        "https://rushdino-cloud.tailnet.ts.net".to_owned(),
+        "https://rushdino.example.com".to_owned(),
         "K7M-9P2".to_owned(),
     )));
 }
@@ -3173,6 +3511,13 @@ fn setup_board_many_bots(state: &mut AppState) {
     ] {
         state.agents.push(fixture_agent(id, name, "", None, None));
     }
+}
+
+/// Centre of the Board header's page `index` (Board, List, Archived); in a small window the row
+/// starts past the window controls.
+fn board_page_x(w: f32, index: usize) -> f32 {
+    let first = if w < 1000. { 226. } else { 402. };
+    first + [0., 48., 110.][index]
 }
 
 fn board_start(w: f32) -> f32 {
@@ -3584,7 +3929,7 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
                 id: "remote-1".to_owned(),
                 name: "Railway Studio".to_owned(),
                 kind: ServerKind::Remote,
-                api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+                api_url: Some("https://rushdino.example.com".to_owned()),
                 last_connected_at: None,
                 cert_sha256: None,
             },
@@ -3595,29 +3940,9 @@ fn move_servers(state: &mut AppState) -> Vec<TransferServer> {
 
 fn move_fixture(state: &mut AppState, hand_over: bool, merge: bool, shown: MoveDataShown) {
     let servers = move_servers(state);
-    let linked = serde_json::from_value(json!([
-        {
-            "id": "sp1", "name": "rush_dino", "path": "/Users/operator/Code/rush_dino",
-            "exists": true, "remote": "git@github.com:operator/rush_dino.git",
-            "branch": "dev", "dirty": true, "files": 2412, "bytes": 48_234_496u64,
-            "suggested": "clone"
-        },
-        {
-            "id": "sp2", "name": "Album notes", "path": "/Users/operator/Documents/Album notes",
-            "exists": true, "remote": null, "branch": null, "dirty": false,
-            "files": 38, "bytes": 3_407_872u64, "suggested": "copy"
-        },
-        {
-            "id": "sp3", "name": "Old site", "path": "/Users/operator/Sites/old",
-            "exists": false, "remote": null, "branch": null, "dirty": false,
-            "files": 0, "bytes": 0, "suggested": "leave"
-        }
-    ]))
-    .expect("linked Spaces fixture");
     settings_snapshot::set(Some(SettingsFixture {
         move_data: Some(MoveDataFixture {
             servers,
-            linked,
             hand_over,
             merge,
             shown,
@@ -3959,11 +4284,11 @@ fn setup_settings_add_account(state: &mut AppState) {
 }
 
 /// The Bot Info panel's Telegram and "Create a routine" buttons (right-anchored).
-const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 30.0, 555.0);
-const NEW_GROUP: ClickAt = |_, _| (236., 244.);
+const TELEGRAM_CONNECT: ClickAt = |w, _| (w - 50.0, 628.0);
+const NEW_GROUP: ClickAt = |_, _| (274., 243.);
 /// The + beside "Bots" in the app sidebar.
-const NEW_BOT: ClickAt = |_, _| (236.0, 280.0);
-const CREATE_ROUTINE: ClickAt = |w, _| (w - 30.0, 325.0);
+const NEW_BOT: ClickAt = |_, _| (274.0, 279.0);
+const CREATE_ROUTINE: ClickAt = |w, _| (w - 40.0, 460.0);
 
 fn setup_telegram_disconnected(_: &mut AppState) {
     telegram_snapshot::set(Some(json!({
@@ -4047,7 +4372,7 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row of the list column, under its 46 px header and the 28 px "To review" label.
+/// The first list row of the list column, under its 46 px header and the 28 px "To Review" label.
 const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 140.0, 100.0);
 /// The "My Space" crumb at the left of an open Space's trail, and the overview's search field.
 const SPACES_CRUMB_HOME: ClickAt = |w, _| (side_width(w) + 56.0, 23.0);
@@ -4147,7 +4472,7 @@ fn channels_fixture() -> serde_json::Value {
         "tasks": [
             work("task:t1", "task", "Confirm the A-1042 ship date with the warehouse", Some(builder), "in_progress", Some("t1")),
             work("input:req-1", "question", "Ana asks for 10% off her next order", Some(dino), "needs_you", None),
-            work("task:t2", "task", "Resend the November invoice", None, "backlog", Some("t2")),
+            work("task:t2", "task", "Resend the November invoice", None, "todo", Some("t2")),
         ],
         "people": [
             person("777", "Kien", None, "operator"),
@@ -4167,6 +4492,17 @@ fn channels_fixture() -> serde_json::Value {
               "text": "<b>not bold</b> **not bold either**", "state": "held", "createdAt": "2026-12-04T09:14:00Z" },
         ],
     })
+}
+
+/// A group's chat while its bots work.
+fn setup_groups(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(false)));
+}
+
+fn setup_groups_details(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(true)));
 }
 
 /// The pending chat (first in the list): its held messages, nothing done yet.
@@ -4451,6 +4787,47 @@ fn setup_updates_hosted(state: &mut AppState) {
     updates_fixture(state, false, None, true, true);
     // The server's latest release is newer than what runs there.
     state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+/// An app update while a Railway server with a deploy token already runs the latest release:
+/// only the app row, no Update now for the server.
+fn setup_updates_hosted_deploy(state: &mut AppState) {
+    setup_home(state);
+    state.updates.server_host = Some(host_fixture("web", Some("Railway")));
+    updates_fixture(state, false, None, true, true);
+    if let Some(status) = state.updates.server_status.as_mut() {
+        status.hosted_update = Some(rushdino_desktop::models::chat::HostedUpdateInfo {
+            deployment_id: "example-deployment".to_owned(),
+            pending: false,
+        });
+    }
+}
+
+/// The same with a newer server release out: Update both.
+fn setup_updates_hosted_deploy_new(state: &mut AppState) {
+    setup_updates_hosted_deploy(state);
+    state.updates.latest_server = Some(semver::Version::parse("0.1.4").unwrap());
+}
+
+/// Only the server has a newer release: Update server.
+fn setup_updates_hosted_only(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.desktop_release = None;
+}
+
+/// The server declined Update both because its bots are at work.
+fn setup_updates_hosted_busy(state: &mut AppState) {
+    setup_updates_hosted_deploy_new(state);
+    state.updates.feedback = Some((
+        "The server is busy. Try again when active work has finished.".to_owned(),
+        true,
+    ));
+}
+
+/// Check for Updates… with everything current on a Railway server with a deploy token.
+fn setup_updates_uptodate_hosted(state: &mut AppState) {
+    setup_updates_hosted_deploy(state);
+    state.updates.desktop_release = None;
 }
 
 fn setup_updates_mismatch(state: &mut AppState) {
@@ -5045,7 +5422,7 @@ fn setup_settings_computers(state: &mut AppState) {
         profile_id: Some("remote-1".to_owned()),
         name: "Railway Studio".to_owned(),
         kind: ServerKind::Remote,
-        api_url: Some("https://rushdino-cloud.tailnet.ts.net".to_owned()),
+        api_url: Some("https://rushdino.example.com".to_owned()),
         from_env: false,
     });
     let now = chrono::Utc::now().timestamp();
@@ -5067,9 +5444,17 @@ fn setup_settings_computers(state: &mut AppState) {
 
 fn setup_settings_computers_code(state: &mut AppState) {
     setup_settings_computers(state);
+    let code = ConnectCode {
+        url: state
+            .active_server
+            .as_ref()
+            .and_then(|server| server.api_url.clone()),
+        token: "k3j4h5g6f7d8s9a0q1w2e3r4t5".to_owned(),
+        cert_sha256: None,
+    };
     settings_snapshot::set(Some(SettingsFixture {
         devices: Some(serde_json::json!({ "devices": [] })),
-        connect_code: Some("rdc1-eyJ1IjoiaHR0cHM6Ly9ydXNoZGluby1jbG91ZC50YWlsbmV0LnRzLm5ldCIsInQiOiJrM2o0aDVnNmY3ZDhzOWEwcTF3MmUzcjR0NSJ9".to_owned()),
+        connect_code: Some(code.encode()),
         ..Default::default()
     }));
 }
@@ -5339,7 +5724,7 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 
 // Gmail's overflow button sits at the right edge of the full-width content row.
 const CONNECTORS_GMAIL_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 191.0);
 
 // 30d segment: 57 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_30D: ClickAt = |w, _| {
@@ -5701,12 +6086,6 @@ fn brain_fixture() -> BrainData {
     );
     guidance.target = Some("main".to_owned());
     guidance.conditions = "a test fails".to_owned();
-    guidance.effect = Some(GuidanceEffect {
-        opportunities: 31,
-        complied: 28,
-        verdict: "measured".to_owned(),
-        ..Default::default()
-    });
     let mut retired = record(
         "rec-old",
         "memory",
@@ -5723,7 +6102,7 @@ fn brain_fixture() -> BrainData {
         .expect("03:10 today exists locally")
         .to_rfc3339();
     let in_project = |mut record: DerivedRecord| {
-        record.memory_scope = "project:repo-rushdino".to_owned();
+        record.memory_scope = "space:repo-rushdino".to_owned();
         record
     };
     let mut builder_only = record(
@@ -5759,7 +6138,7 @@ fn brain_fixture() -> BrainData {
         in_project(record(
             "rec-schema",
             "memory",
-            "Schema changes go in new migrations only, such as `crates/common/migrations/20261216000000_initial.sql`.",
+            "Schema changes go in new migrations only, such as `crates/common/migrations/20270121000000_initial.sql`.",
             1,
             "2026-11-18T09:00:00Z",
         )),
@@ -5986,144 +6365,7 @@ fn learning_fixture() -> BrainData {
         };
         records.insert(0, staged);
     }
-    data.skill_proposals = BrainLoad::Ready(vec![SkillProposal {
-        id: "prop-review-tests".to_owned(),
-        dream_id: "dream-9".to_owned(),
-        skill: "code-review".to_owned(),
-        base_hash: "sha256:abc".to_owned(),
-        candidate: "# code-review\n\nReviews a branch against standards and verifies tests pass."
-            .to_owned(),
-        diff: "- 2. Do the work.\n+ 2. Run cargo clippy and targeted tests before approving."
-            .to_owned(),
-        rationale: "Two recent reviews missed compilation failures before sign-off.".to_owned(),
-        evidence: vec!["run-42: missed cargo test regression".to_owned()],
-        status: "proposed".to_owned(),
-        created_at: "2026-12-03T05:30:00Z".to_owned(),
-        decided_at: None,
-        applied_at: None,
-    }]);
-    data.health = BrainLoad::Ready(DreamHealthDigest {
-        calibration: CalibrationSummary {
-            labeled: 12,
-            opportunity_agreement: Some(0.92),
-            compliance_agreement: Some(0.83),
-        },
-        calibration_circuit_breaker_tripped: false,
-        guidance_active: 5,
-        guidance_staged: 1,
-        guidance_reverted: 1,
-        guidance_retired: 2,
-        operator_undos: 1,
-        sim_stale_model: 0,
-        sim_rejected: 1,
-        tool_errors_7d: 3,
-        corrections_7d: 2,
-        pending_skill_proposals: 1,
-        queued_learning_agenda: 1,
-        flagged_research_briefs: 1,
-    });
-    data.sim = BrainLoad::Ready(vec![
-        SimEntry {
-            id: "sim-1".to_owned(),
-            dream_id: Some("dream-9".to_owned()),
-            change_id: Some("chg-guid".to_owned()),
-            proposal_id: None,
-            record_id: Some("rec-staged".to_owned()),
-            issue_key: "missed-test-output".to_owned(),
-            target_scope: "global".to_owned(),
-            target_model: "claude-sonnet-4".to_owned(),
-            edit_diff: "+ Always paste failing test names before fixing.".to_owned(),
-            rationale: "Avoids hiding test assertions during debugging.".to_owned(),
-            predicted_effect: "Fewer back-and-forth turns when diagnosing failures.".to_owned(),
-            observed_effect: Some("Followed in 2 of 2 recent runs.".to_owned()),
-            status: "staged".to_owned(),
-            created_at: "2026-12-03T06:00:00Z".to_owned(),
-            updated_at: "2026-12-03T06:00:00Z".to_owned(),
-        },
-        SimEntry {
-            id: "sim-2".to_owned(),
-            dream_id: Some("dream-7".to_owned()),
-            change_id: Some("chg-merge".to_owned()),
-            proposal_id: None,
-            record_id: Some("rec-bun".to_owned()),
-            issue_key: "wrong-package-manager".to_owned(),
-            target_scope: "project:rushdino".to_owned(),
-            target_model: "claude-sonnet-4".to_owned(),
-            edit_diff: "+ The web app uses bun, not npm.".to_owned(),
-            rationale: "Corrected repeated npm usage.".to_owned(),
-            predicted_effect: "Zero npm invocations in web/.".to_owned(),
-            observed_effect: Some("Verified across 6 runs.".to_owned()),
-            status: "applied".to_owned(),
-            created_at: "2026-11-30T03:10:00Z".to_owned(),
-            updated_at: "2026-12-01T08:00:00Z".to_owned(),
-        },
-    ]);
-    data.agenda = BrainLoad::Ready(vec![
-        LearningAgendaItem {
-            id: "ag-1".to_owned(),
-            gap_key: "gpui-dialog-focus".to_owned(),
-            target_scope: "skill:desktop-ui".to_owned(),
-            query: "GPUI gpui_component Dialog focus management keyboard escape".to_owned(),
-            summary: "Verify focus traps inside nested GPUI dialogs.".to_owned(),
-            evidence: vec!["tool_error: escape handled twice".to_owned()],
-            occurrence_count: 3,
-            priority: 80,
-            status: "queued".to_owned(),
-            brief_id: None,
-            last_error: None,
-            created_at: "2026-12-03T07:00:00Z".to_owned(),
-            updated_at: "2026-12-03T07:00:00Z".to_owned(),
-        },
-        LearningAgendaItem {
-            id: "ag-2".to_owned(),
-            gap_key: "sqlite-wal-checkpoint".to_owned(),
-            target_scope: "global".to_owned(),
-            query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
-            summary: "Researched SQLite lock contention under concurrent triggers.".to_owned(),
-            evidence: vec!["database is locked in dream writeback".to_owned()],
-            occurrence_count: 2,
-            priority: 65,
-            status: "researched".to_owned(),
-            brief_id: Some("brief-1".to_owned()),
-            last_error: None,
-            created_at: "2026-12-02T04:00:00Z".to_owned(),
-            updated_at: "2026-12-02T05:00:00Z".to_owned(),
-        },
-    ]);
-    data.briefs = BrainLoad::Ready(vec![ResearchBrief {
-        id: "brief-1".to_owned(),
-        agenda_id: "ag-2".to_owned(),
-        dream_id: "dream-8".to_owned(),
-        provenance: "third_party".to_owned(),
-        target_scope: "global".to_owned(),
-        query: "sqlx sqlite WAL checkpoint busy timeout best practices".to_owned(),
-        summary: "Set busy_timeout >= 5000ms and serialize write transactions through one pool."
-            .to_owned(),
-        sources: vec![ResearchSource {
-            title: "SQLite PRAGMA busy_timeout docs".to_owned(),
-            url: "https://sqlite.org/pragma.html#pragma_busy_timeout".to_owned(),
-            snippet: "Sets a sleep handler when another connection holds the write lock."
-                .to_owned(),
-        }],
-        lint_status: "flagged".to_owned(),
-        lint_findings: vec!["Matched imperative phrasing in external snippet".to_owned()],
-        proposal_id: Some("prop-review-tests".to_owned()),
-        freshness_at: "2026-12-02T05:00:00Z".to_owned(),
-        created_at: "2026-12-02T05:00:00Z".to_owned(),
-    }]);
     data
-}
-
-fn setup_brain_skill_proposals(state: &mut AppState) {
-    state.active_section = NavSection::Brain;
-    state.brain = learning_fixture();
-}
-
-fn setup_brain_learning(state: &mut AppState) {
-    state.active_section = NavSection::Brain;
-    state.brain = learning_fixture();
-    // Learning is a Developer mode tab.
-    state.developer_mode = true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -6201,12 +6443,12 @@ fn set_requests(state: &mut AppState, request: serde_json::Value) {
 fn apply_base_fixture(state: &mut AppState) {
     // Reset everything a scene may have changed.
     settings_snapshot::set(None);
-    connect_snapshot::set_mock_discovery(false);
     connect_snapshot::set_waiting(None);
     connect_snapshot::set_error(None);
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
+    groups_snapshot::set(None);
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
     pull_request_snapshot::set(None);
@@ -6390,32 +6632,32 @@ fn apply_base_fixture(state: &mut AppState) {
         task(
             "t3",
             "Fix SSE reconnect cursor",
-            "done",
+            "completed",
             Some("builder"),
             Some("2026-11-29T17:40:00Z"),
         ),
         task(
             "t4",
             "Review PR #482",
-            "done",
+            "completed",
             Some("reviewer"),
             Some("2026-11-29T17:20:00Z"),
         ),
         task(
             "t5",
             "Remove legacy icon rail",
-            "done",
+            "completed",
             Some("architect"),
             Some("2026-11-29T16:00:00Z"),
         ),
         task(
             "t6",
             "Migrate bots to SQLite",
-            "done",
+            "completed",
             Some("build-lead"),
             Some("2026-11-29T15:00:00Z"),
         ),
-        task("t7", "Plan Q1 roadmap", "backlog", Some("main"), None),
+        task("t7", "Plan Q1 roadmap", "todo", Some("main"), None),
     ];
     state.work_loaded = true;
     state.work_error = None;
@@ -6441,7 +6683,7 @@ fn apply_base_fixture(state: &mut AppState) {
                 .map(str::to_owned)
                 .to_vec(),
         ),
-        is_free: None,
+        ..AvailableModel::default()
     };
     state.provider_models.insert(
         "codex-prolite".to_owned(),

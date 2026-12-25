@@ -8,10 +8,9 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Icon, h_flex,
-    input::{Input, InputEvent, InputState},
-    slider::{Slider, SliderEvent, SliderState, SliderValue},
-    switch::Switch,
+    Icon, Selectable as _, h_flex,
+    input::{InputEvent, InputState},
+    slider::{SliderEvent, SliderState, SliderValue},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -27,9 +26,9 @@ use super::spec::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    data_table, ghost_button, primary_button, secondary_button, table_columns,
+    data_table, ghost_button, primary_button, secondary_button, table_columns, table_text, toggle,
 };
 
 /// Sends a text as the user's next message: what a `send` button does.
@@ -373,6 +372,46 @@ fn run_action(
     }
 }
 
+/// One of a few choices a bot wrote: a segmented control while its names fit a narrow chat on one
+/// line, else a button each, which wrap.
+fn choice_bar(
+    id: String,
+    names: Vec<SharedString>,
+    chosen: Option<usize>,
+    rush: &RushTheme,
+    on_pick: impl Fn(usize, &mut App) + Clone + 'static,
+) -> AnyElement {
+    let letters: usize = names.iter().map(|name| name.chars().count()).sum();
+    if let (true, Some(chosen)) = (letters + names.len() * 4 <= ONE_LINE_LETTERS, chosen) {
+        let options = names.into_iter().enumerate().collect();
+        return h_flex()
+            .child(crate::theme::segmented_labeled(
+                id,
+                options,
+                chosen,
+                rush,
+                move |picked, _, cx| on_pick(picked, cx),
+            ))
+            .into_any_element();
+    }
+    h_flex()
+        .flex_wrap()
+        .gap_1()
+        .children(names.into_iter().enumerate().map(|(index, name)| {
+            let on_pick = on_pick.clone();
+            crate::theme::ghost_button(SharedString::from(format!("{id}-{index}")))
+                .label(name)
+                .selected(chosen == Some(index))
+                .toggled(chosen == Some(index))
+                .on_click(move |_, _, cx| on_pick(index, cx))
+        }))
+        .into_any_element()
+}
+
+/// How many letters a segmented control holds in a narrow chat, counting four for the room
+/// around each name.
+const ONE_LINE_LETTERS: usize = 56;
+
 fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
     let rush = ctx.rush;
     match node {
@@ -677,49 +716,26 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .copied()
                 .unwrap_or(0)
                 .min(tabs.len() - 1);
-            let bar = h_flex()
-                .flex_wrap()
-                .gap_1()
-                .p_0p5()
-                .rounded(RADIUS_MD)
-                .bg(rush.sunken)
-                .border_1()
-                .border_color(rush.border)
-                .children(tabs.iter().enumerate().map(|(t_idx, tab)| {
-                    let selected = t_idx == active;
-                    let se = ctx.state_entity.clone();
-                    let key = path.to_owned();
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-tab-{t_idx}",
-                            ctx.root_id
-                        )))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .smooth()
-                        .when(selected, |d| {
-                            d.bg(rush.surface).shadow(rush.shadow_control())
-                        })
-                        .when(!selected, |d| d.hover_bg(rush.fill))
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if selected { rush.text } else { rush.text_muted })
-                        .child(tab.label.clone())
-                        .on_click(move |_, _, cx| {
-                            se.update(cx, |s, cx| {
-                                s.active_tabs.insert(key.clone(), t_idx);
-                                cx.notify();
-                            });
-                        })
-                }));
+            let se = ctx.state_entity.clone();
+            let key = path.to_owned();
+            let bar = choice_bar(
+                format!("{}-{path}-tab", ctx.root_id),
+                tabs.iter().map(|tab| tab.label.clone().into()).collect(),
+                Some(active),
+                &rush,
+                move |picked, cx| {
+                    se.update(cx, |s, cx| {
+                        s.active_tabs.insert(key.clone(), picked);
+                        cx.notify();
+                    });
+                },
+            );
 
             let active_children = &tabs[active].children;
             v_flex()
                 .w_full()
                 .gap_2p5()
-                .child(div().flex().child(bar))
+                .child(bar)
                 .children(
                     active_children
                         .iter()
@@ -739,46 +755,24 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .map(StateVal::display_string)
                 .or_else(|| options.first().cloned())
                 .unwrap_or_default();
-            let bar = h_flex()
-                .flex_wrap()
-                .gap_0p5()
-                .p_0p5()
-                .rounded(RADIUS_MD)
-                .bg(rush.sunken)
-                .border_1()
-                .border_color(rush.border)
-                .children(options.iter().enumerate().map(|(o_idx, opt)| {
-                    let selected = *opt == current;
-                    let se = ctx.state_entity.clone();
-                    let sk = state_key.clone();
-                    let val = opt.clone();
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-seg-{o_idx}",
-                            ctx.root_id
-                        )))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .smooth()
-                        .when(selected, |d| d.bg(rush.accent))
-                        .when(!selected, |d| d.hover_bg(rush.fill))
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if selected {
-                            rush.on_accent
-                        } else {
-                            rush.text_muted
-                        })
-                        .child(opt.clone())
-                        .on_click(move |_, _, cx| {
-                            se.update(cx, |s, cx| {
-                                s.values.insert(sk.clone(), StateVal::String(val.clone()));
-                                cx.notify();
-                            });
-                        })
-                }));
+            let se = ctx.state_entity.clone();
+            let sk = state_key.clone();
+            let values = options.clone();
+            let bar = choice_bar(
+                format!("{}-{path}-seg", ctx.root_id),
+                options.iter().map(|option| option.clone().into()).collect(),
+                options.iter().position(|option| *option == current),
+                &rush,
+                move |picked, cx| {
+                    let Some(value) = values.get(picked).cloned() else {
+                        return;
+                    };
+                    se.update(cx, |s, cx| {
+                        s.values.insert(sk.clone(), StateVal::String(value));
+                        cx.notify();
+                    });
+                },
+            );
             v_flex()
                 .gap_1()
                 .when_some(label.as_ref(), |col, lbl| {
@@ -790,7 +784,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                             .child(lbl.clone()),
                     )
                 })
-                .child(div().flex().child(bar))
+                .child(bar)
                 .into_any_element()
         }
         UiNode::Slider {
@@ -821,20 +815,14 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(RADIUS_SM)
-                                .bg(rush.sunken)
-                                .border_1()
-                                .border_color(rush.border)
-                                .font(crate::fonts::mono_font(FontWeight::MEDIUM))
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text)
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
                                 .child(display_val),
                         ),
                 )
                 .when_some(ctx.sliders.get(state_key), |col, slider_state| {
-                    col.child(Slider::new(slider_state))
+                    let name = label.clone().unwrap_or_else(|| state_key.clone());
+                    col.child(crate::theme::slider(name, slider_state, &rush))
                 })
                 .into_any_element()
         }
@@ -873,15 +861,18 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         }),
                 )
                 .child(
-                    Switch::new(SharedString::from(format!("{}-{path}-sw", ctx.root_id)))
-                        .checked(checked)
-                        .on_click(move |next, _, cx| {
-                            let val = *next;
-                            se.update(cx, |s, cx| {
-                                s.values.insert(sk.clone(), StateVal::Bool(val));
-                                cx.notify();
-                            });
-                        }),
+                    toggle(
+                        SharedString::from(format!("{}-{path}-sw", ctx.root_id)),
+                        &rush,
+                    )
+                    .checked(checked)
+                    .on_change(move |next, _, cx| {
+                        let val = *next;
+                        se.update(cx, |s, cx| {
+                            s.values.insert(sk.clone(), StateVal::Bool(val));
+                            cx.notify();
+                        });
+                    }),
                 )
                 .into_any_element()
         }
@@ -1074,7 +1065,6 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 input,
                 rush,
                 Some(ctx.on_action.clone()),
-                true,
             )
             .into_any_element()
         }
@@ -1130,8 +1120,7 @@ fn render_table(
         format!("{matched} / {total} rows")
     };
     // Drawing thousands of rows at once would stall the chat; a search reaches the rest.
-    row_strings.truncate(MAX_SHOWN_ROWS);
-    let shown = row_strings.len();
+    let shown = matched.min(MAX_SHOWN_ROWS);
     let cut_note = (shown < matched || dropped_rows > 0)
         .then(|| format!("Showing {shown} of {} rows.", matched + dropped_rows));
 
@@ -1146,16 +1135,14 @@ fn render_table(
                     .justify_between()
                     .gap_2()
                     .when_some(ctx.table_inputs.get(path), |row, input| {
-                        row.child(div().w(px(220.0)).child(Input::new(input)))
+                        row.child(
+                            div()
+                                .w(px(220.0))
+                                .child(crate::theme::search_field(input, &rush)),
+                        )
                     })
                     .child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.sunken)
-                            .border_1()
-                            .border_color(rush.border)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(count_text),
@@ -1163,7 +1150,15 @@ fn render_table(
             )
         })
         .child({
-            let column_sizes = table_columns(columns, &row_strings);
+            // A sortable header keeps room for its arrow, so sorting never moves a column.
+            let sized: Vec<String> = columns
+                .iter()
+                .map(|name| match sortable {
+                    true => format!("{name} ▲"),
+                    false => name.to_string(),
+                })
+                .collect();
+            let column_sizes = table_columns(&sized, &row_strings[..shown]);
             let header = columns
                 .iter()
                 .enumerate()
@@ -1198,21 +1193,36 @@ fn render_table(
                         .into_any_element()
                 })
                 .collect();
-            let body = row_strings
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|cell| div().tabular_nums().child(cell).into_any_element())
-                        .collect()
-                })
-                .collect();
+            let names = columns.to_vec();
+            let contents = Rc::new((names.clone(), row_strings));
+            let all = contents.clone();
+            let body = move || -> Vec<Vec<AnyElement>> {
+                all.1[..shown]
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| div().tabular_nums().child(cell.clone()).into_any_element())
+                            .collect()
+                    })
+                    .collect()
+            };
             data_table(
                 SharedString::from(format!("{}-{path}-tbl-scroll", ctx.root_id)),
                 &column_sizes,
                 header,
-                body,
+                body(),
                 &rush,
             )
+            // The whole table keeps the order it was sorted in; sorting stays in the widget.
+            .viewable(move || {
+                let header = names
+                    .iter()
+                    .map(|name| div().child(name.clone()).into_any_element())
+                    .collect();
+                (header, body())
+            })
+            // Every row the search leaves, also those past the ones drawn.
+            .copyable(move || table_text(&contents.0, &contents.1))
         })
         .when_some(cut_note, |col, note| col.child(muted_note(note, rush)))
         .into_any_element()

@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 13] = [
+const BUNDLED_SKILLS: [&str; 14] = [
     "art-direction",
     "cli-delegation",
     "design-handoff",
@@ -33,6 +33,7 @@ const BUNDLED_SKILLS: [&str; 13] = [
     "interactive-ui",
     "modern-web-guidance",
     "product-marketing",
+    "verify-work",
     "visual-critique",
     "visual-design",
     "visual-research",
@@ -264,7 +265,7 @@ async fn bundled_skills_install_and_survive_restarts() {
         .api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({"name": "note taker", "description": "Takes notes",
                         "systemPrompt": "You take notes.", "skills": "standup, cli-delegation"})),
         )

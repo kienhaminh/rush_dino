@@ -29,7 +29,7 @@ impl InboxDispatcher {
             std::collections::HashMap::new();
         for message in interrupted {
             let queue_key: Option<String> = match sqlx::query_scalar(
-                "SELECT queue_key FROM agent_messages WHERE id=?1",
+                "SELECT queue_key FROM bot_messages WHERE id=?1",
             )
             .bind(&message.id)
             .fetch_optional(pool.as_ref())
@@ -93,7 +93,7 @@ impl InboxDispatcher {
 
     pub(super) async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
         let messages: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM agent_messages WHERE queue_key=? AND state='processing'",
+            "SELECT id FROM bot_messages WHERE queue_key=? AND state='processing'",
         )
         .bind(queue_key)
         .fetch_all(self.turn.conversation.pool().as_ref())
@@ -155,8 +155,10 @@ impl InboxDispatcher {
 
     pub(super) async fn pending_agents(&self) -> Result<Vec<String>> {
         let pending = sqlx::query(
-            "SELECT DISTINCT queue_key, to_agent FROM agent_messages WHERE state='pending'",
+            "SELECT DISTINCT queue_key, to_agent FROM bot_messages \
+             WHERE state='pending' AND (not_before IS NULL OR not_before <= ?)",
         )
+        .bind(chrono::Utc::now().to_rfc3339())
         .fetch_all(self.turn.conversation.pool().as_ref())
         .await?;
         let enabled: HashSet<String> = self
@@ -190,8 +192,7 @@ impl InboxDispatcher {
             if message.from_agent == crate::heartbeat::SENDER
                 && message.kind == crate::heartbeat::KIND
             {
-                if let Err(error) = self.process_follow_up(&message.id).await {
-                    // A transient failure saving an outcome must leave this occurrence retryable.
+                if let Err(error) = self.process_heartbeat_wake(&message).await {
                     self.store
                         .mark_failed(&message.id, &error.to_string())
                         .await?;
@@ -309,8 +310,7 @@ impl InboxDispatcher {
         let is_coalescible = first.kind == "deliverable"
             && first.loop_id.is_none()
             && first.mission_id.is_some()
-            && crate::channel_turn::channel_of_sender(&first.from_agent).is_none()
-            && crate::event_triggers::trigger_of_sender(&first.from_agent).is_none();
+            && crate::channel_turn::channel_of_sender(&first.from_agent).is_none();
         if !is_coalescible {
             return vec![first];
         }

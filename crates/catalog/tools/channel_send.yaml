@@ -1,11 +1,14 @@
 name: channel_send
 description: >-
-  Send a message, a card of buttons or one native media item from your own Telegram account, into a
-  channel where you hold a speaking seat or into your operator's paired DM. When you need someone to
-  choose, state a preference or review a proposal, offer concrete options as one clearly labeled button
-  each in the same post, with a short reason for your recommendation when useful; each choice comes
-  back to you as a new message, while link buttons only open their URL. Keep conversation, explanations
-  and open questions in plain text. A turn from an outside channel posts only into that channel. Use only the operations present in this turn’s parameters.
+  Send a message, a card of buttons, one native media item, or a reaction from your own Telegram
+  account, into a channel where you hold a speaking seat or into your operator's paired DM, or set
+  final-reply delivery choices (`next_bot_id`, `reply_to_message_id` alone) for the current group or
+  topic turn. When you need someone to choose, state a preference or review a proposal, offer
+  concrete options as one clearly labeled button each in the same post, with a short reason for your
+  recommendation when useful; each choice comes back to you as a new message, while link buttons only
+  open their URL. Keep conversation, explanations and open questions in plain text. A turn from an
+  outside channel posts only into that channel. Use only the operations present in this turn’s
+  parameters.
 parameters:
   additionalProperties: false
   properties:
@@ -110,6 +113,14 @@ parameters:
           type: object
         - type: 'null'
       description: One native Telegram attachment, using exactly one of path, url or file_id.
+    next_bot_id:
+      default: null
+      description: >-
+        Bot ID to invite to speak next after your final reply in this Telegram group or topic (set
+        without posting fields to configure final-reply delivery).
+      type:
+        - string
+        - 'null'
     pin_message_id:
       default: null
       description: Pin a visible message in the current group or topic when the paired operator requests
@@ -124,6 +135,14 @@ parameters:
         type: string
       type:
         - array
+        - 'null'
+    react_emoji:
+      default: null
+      description: >-
+        Set alone with one standard Telegram emoji (such as 👍, ❤, 🎉, 🤔 or 👏) to react to the
+        human message that triggered this group or topic turn.
+      type:
+        - string
         - 'null'
     reply_to_message_id:
       default: null
@@ -152,7 +171,7 @@ discovery:
   aliases:
     - send telegram
     - channel message
-  keywords: telegram message photo media buttons poll post group chat paired dm send
+  keywords: telegram message photo media buttons poll post group chat paired dm send react emoji delivery handoff
   examples:
     - send a photo to the Telegram channel
     - post a poll to a group

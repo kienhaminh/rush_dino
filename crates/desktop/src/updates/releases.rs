@@ -19,14 +19,6 @@ pub type FetchFuture = Pin<Box<dyn Future<Output = Result<Option<Version>, Strin
 /// Looks up the newest stable server version. Cloneable and cheap; the default asks GitHub.
 pub type ServerFetcher = Arc<dyn Fn() -> FetchFuture + Send + Sync>;
 
-/// A fetcher that answers with `version` and never touches the network.
-pub fn fixed_fetcher(version: Option<Version>) -> ServerFetcher {
-    Arc::new(move || {
-        let version = version.clone();
-        Box::pin(async move { Ok(version) })
-    })
-}
-
 /// The unauthenticated GitHub lookup.
 pub fn github_fetcher() -> ServerFetcher {
     Arc::new(|| Box::pin(fetch_github()))
@@ -111,12 +103,5 @@ mod tests {
     #[test]
     fn no_releases_is_none() {
         assert_eq!(latest_server_from_tags([]), None);
-    }
-
-    #[test]
-    fn the_fixed_fetcher_answers_without_a_network() {
-        let fetch = fixed_fetcher(Some(Version::new(1, 0, 0)));
-        let got = futures::executor::block_on(fetch()).unwrap();
-        assert_eq!(got, Some(Version::new(1, 0, 0)));
     }
 }

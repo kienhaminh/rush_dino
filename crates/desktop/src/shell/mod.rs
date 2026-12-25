@@ -16,24 +16,24 @@ pub use notch::work_area;
 pub use root::RootShell;
 pub use sidebar_state::{
     APP_SIDEBAR_WIDTH, SidebarState, app_sidebar_width, header_inset, header_inset_for,
-    notch_shows, notch_width, row_start, sidebar_width_for,
+    notch_shows, notch_width, page_width, row_start, sidebar_width_for,
 };
 
 /// Height of the header rows at the window's top edge (the app sidebar's header, page titles,
 /// transcript pill, inspector close), which drag the window and share the macOS traffic
-/// lights' centre line. There is no separate window header row.
-pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(46.0);
+/// lights' centre line, as tall as a macOS toolbar. There is no separate window header row.
+pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(52.0);
 
 /// Where the macOS traffic lights sit: the close light's top-left corner in the window,
 /// centred in the top header band.
 pub const TRAFFIC_LIGHTS_ORIGIN: gpui::Point<gpui::Pixels> = gpui::Point {
-    x: px(17.0),
-    y: px(16.0),
+    x: px(19.0),
+    y: px(19.0),
 };
 
 /// How far the three traffic lights reach into the window, measured on macOS 26 (the
-/// zoom light ends at about 77pt).
-pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(78.0);
+/// zoom light ends 60pt after the close light starts).
+pub const TRAFFIC_LIGHTS_REACH: gpui::Pixels = px(80.0);
 
 /// Where top-left content starts, from the window's left edge, so it clears the lights.
 pub const TRAFFIC_LIGHTS_CLEARANCE: gpui::Pixels = px(92.0);
@@ -355,21 +355,38 @@ mod native_window {
     }
 }
 
-/// A 28px header icon button: the app sidebar header's, the notch's and the page header rows'
-/// actions.
+/// An icon button of a header row: bare in the app sidebar's, on a `theme::toolbar_group` in a
+/// page's.
 pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
     tooltip: impl Into<gpui::SharedString>,
 ) -> crate::theme::ThemeButton {
-    use gpui::{ParentElement as _, Styled as _};
+    use gpui::ParentElement as _;
+    let tooltip = tooltip.into();
     crate::theme::icon_button(id)
-        .w(sidebar_state::NOTCH_BUTTON)
-        .h(sidebar_state::NOTCH_BUTTON)
         .p_0()
-        .rounded(crate::theme::RADIUS_SM)
-        .tooltip(tooltip)
+        .tooltip(tooltip.clone())
+        .accessibility_label(tooltip)
         .child(gpui_component::Icon::new(icon).size(crate::theme::ICON_LG))
+}
+
+/// Closes a panel that has no header row of its own: it floats over the panel as that scrolls, on
+/// the line of the page's header row.
+pub fn panel_close(
+    id: impl Into<gpui::ElementId>,
+    rush: &crate::theme::RushTheme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::Div {
+    use crate::theme::{TOOLBAR_HEIGHT, action_icon, toolbar_group};
+    use gpui::{ParentElement as _, Styled as _};
+    let around = (WINDOW_HEADER_HEIGHT - TOOLBAR_HEIGHT) / 2.0;
+    let close = action_icon(id, gpui_kit_assets::IconName::X, "Close panel").on_click(on_click);
+    gpui::div()
+        .absolute()
+        .top(around)
+        .right(around)
+        .child(toolbar_group([close], rush))
 }
 
 #[cfg(test)]

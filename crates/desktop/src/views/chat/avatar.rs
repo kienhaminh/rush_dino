@@ -366,11 +366,11 @@ pub fn render_stacked_bot_avatar(
 ) -> AnyElement {
     let resolved = resolve_shown_avatar(agent, id_hint);
     let gap = size_px * STACK_GAP_SHARE;
-    let cutout = AvatarCutout::new(gap, size_px, surface);
-    avatar_image(resolved, size_px, cx.rush_theme().is_dark, Some(cutout))
-        .m(px(
-            -(avatar_canvas_px(size_px, cutout.width()) - size_px) / 2.0
-        ))
+    // Glass has no colour a gap could be painted in: there the portraits only overlap.
+    let cutout = (surface.a == 1.0).then(|| AvatarCutout::new(gap, size_px, surface));
+    let band = cutout.map_or(0.0, AvatarCutout::width);
+    avatar_image(resolved, size_px, cx.rush_theme().is_dark, cutout)
+        .m(px(-(avatar_canvas_px(size_px, band) - size_px) / 2.0))
         .flex_shrink_0()
         .into_any_element()
 }
@@ -415,12 +415,6 @@ mod tests {
         assert_eq!(resolved.shape, BotAvatarShape::Triceratops);
         assert_eq!(resolved.expression, BotAvatarExpression::Happy);
         assert_eq!(resolved.color.id, "red");
-    }
-
-    #[test]
-    fn main_uses_lavender_blue_in_both_appearances() {
-        assert_eq!(bot_accent(None, "main", false).fill, hex(0x5E6AD2));
-        assert_eq!(bot_accent(None, "main", true).fill, hex(0x5F6BD3));
     }
 
     #[test]

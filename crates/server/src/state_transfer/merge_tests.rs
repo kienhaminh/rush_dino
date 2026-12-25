@@ -218,8 +218,6 @@ const SOURCE: &[&str] = &[
     "INSERT INTO observations (id, source_id, provenance, kind, content, created_at) VALUES \
      ('o-source', 'msg-9', 'user', 'feedback', 'Shorter, please', '2026-12-01'), \
      ('o-new', 'msg-10', 'user', 'feedback', 'Use tables', '2026-12-02')",
-    "INSERT INTO dream_skill_skipped_observations (skill, observation_id, reason, created_at) \
-     VALUES ('cli-delegation', 'o-source', 'off topic', '2026-12-02')",
     // Its own Dream was running too: only one may, so the target's stays and this one's
     // change, which points at it, is left out.
     "INSERT INTO dream_runs (id, trigger, status, started_at) VALUES \
@@ -253,14 +251,12 @@ async fn merge(target: &[&str], source: &[&str]) -> (tempfile::TempDir, SqlitePo
 }
 
 #[tokio::test]
-async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
+async fn telegram_merge_preserves_receipts() {
     let (_dir, pool, _) = merge(&[], &[
         "INSERT INTO telegram_inbound_messages(bot_id,account_id,chat_id,thread_id,message_id)
          VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','17')",
         "INSERT INTO telegram_interactive_messages(bot_id,account_id,chat_id,thread_id,message_id)
          VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','18')",
-        "INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at)
-         VALUES ('scheduled','00000000-0000-4000-8000-000000000001','123',42,'request','test reminder',1893456000000,'2030-01-01T00:00:00Z','now','now')",
     ]).await;
     assert_eq!(
         text(&pool, "SELECT message_id FROM telegram_inbound_messages").await,
@@ -273,10 +269,6 @@ async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
         )
         .await,
         "18"
-    );
-    assert_eq!(
-        number(&pool, "SELECT COUNT(*) FROM telegram_scheduled_messages").await,
-        0
     );
 }
 
@@ -444,14 +436,6 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
     // Numbered rows get new numbers; one both had is not repeated.
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM bot_task_log").await, 2);
     assert_eq!(number(&pool, "SELECT COUNT(*) FROM observations").await, 2);
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT observation_id FROM dream_skill_skipped_observations"
-        )
-        .await,
-        "o-target"
-    );
 
     // A change of a Dream that could not come along is left out.
     assert_eq!(
@@ -485,9 +469,7 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
-async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming_watches() {
-    let goal = "INSERT INTO heartbeat_goals (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
-        VALUES ('goal', 'request', 'desktop', 'task', 'Check', 'once', 'unassigned', '2026-12-01', '2026-12-01', 'active', '2026-12-01', '2026-12-01')";
+async fn merging_a_copy_preserves_instruction_audiences_and_keeps_heartbeat_on() {
     let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
         VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
     let personal =
@@ -495,16 +477,12 @@ async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming
         VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
     let (_dir, pool, _) = merge(
         &[team],
-        &["UPDATE heartbeat_settings SET enabled=0", goal, personal],
+        &["UPDATE heartbeat_settings SET enabled=0", personal],
     )
     .await;
     assert_eq!(
         number(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
-    );
-    assert_eq!(
-        text(&pool, "SELECT status FROM heartbeat_goals WHERE id='goal'").await,
-        "paused"
     );
     assert_eq!(
         number(
@@ -630,36 +608,6 @@ fn the_notes_name_what_came_in_and_what_stayed() {
 }
 
 #[tokio::test]
-async fn hub_merge_preserves_withdrawals_from_both_servers() {
-    let live = [
-        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator','withdrawn')",
-        "INSERT INTO knowledge_share_withdrawals VALUES ('space','note.md','rev')",
-    ];
-    let incoming = [
-        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','bot','chat','operator',NULL)",
-        "INSERT INTO context_handoff_source_grants VALUES ('new','other','bot','chat','operator','withdrawn')",
-        "INSERT INTO knowledge_shares VALUES ('space','note.md','rev')",
-    ];
-    let (_dir, pool, _) = merge(&live, &incoming).await;
-    assert_eq!(
-        number(
-            &pool,
-            "SELECT count(*) FROM context_handoff_source_grants WHERE revoked_at IS NULL"
-        )
-        .await,
-        0
-    );
-    assert_eq!(
-        number(&pool, "SELECT count(*) FROM knowledge_shares").await,
-        0
-    );
-    assert_eq!(
-        number(&pool, "SELECT count(*) FROM knowledge_share_withdrawals").await,
-        1
-    );
-}
-
-#[tokio::test]
 async fn hub_merge_rejects_conflicting_frozen_session_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("main.db");
@@ -691,37 +639,10 @@ async fn hub_merge_rejects_conflicting_frozen_session_evidence() {
 async fn hub_scope_references_follow_matched_spaces_and_conversations() {
     let mut incoming = SOURCE.to_vec();
     incoming.extend([
-        "INSERT INTO context_handoffs VALUES ('handoff','writer','space','s-space','rev')",
-        "INSERT INTO context_handoff_snapshots VALUES ('event','writer','tg-source',NULL)",
-        "INSERT INTO context_handoff_source_grants VALUES ('grant','file','writer','tg-source','operator',NULL)",
-        "INSERT INTO knowledge_revisions VALUES ('s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','x')",
+        "INSERT INTO policy_revisions VALUES ('s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','x')",
         "INSERT INTO context_policy_bindings VALUES ('policy','bot','writer','channel','ch-source','topic',0,'s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','operator',NULL)",
     ]);
     let (_dir, pool, _) = merge(TARGET, &incoming).await;
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT scope_id FROM context_handoffs WHERE id='handoff'"
-        )
-        .await,
-        "t-space"
-    );
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT scope_chat FROM context_handoff_snapshots WHERE event_id='event'"
-        )
-        .await,
-        "tg-target"
-    );
-    assert_eq!(
-        text(
-            &pool,
-            "SELECT target_conversation FROM context_handoff_source_grants WHERE id='grant'"
-        )
-        .await,
-        "tg-target"
-    );
     assert_eq!(
         text(
             &pool,
@@ -815,4 +736,127 @@ async fn merge_rejects_divergent_service_identity_for_the_same_bot() {
         error.contains("conflicting bot service identities"),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_file_chats() {
+    let target = [
+        "INSERT INTO spaces (id, name, path, managed) VALUES \
+         ('t-empty', 'Empty T', '', 0), \
+         ('t-space', 'Notes T', '/x/notes', 1)",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
+         ('c-file-t', 'File chat T', 'desktop', '2026-12-01', '2026-12-01')",
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
+         ('sf-t', 't-space', 'shared.md', 'c-file-t', 'm-t')",
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
+         ('r-t', 'memory', 'proj', 'stack', 'project', 'space:t-space', 'positive', 'Uses Rust', 'active', '2026-12-01', '2026-12-01')",
+        "INSERT INTO policy_revisions VALUES ('t-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
+    ];
+    let source = [
+        "INSERT INTO spaces (id, name, path, managed) VALUES \
+         ('s-empty', 'Empty S', '', 0), \
+         ('s-space', 'Notes S', '/x/notes', 1)",
+        "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES \
+         ('c-file-s', 'File chat S', 'desktop', '2026-12-02', '2026-12-02')",
+        "INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES \
+         ('m-file-s', 'c-file-s', 'user', 'merged into target file chat', '2026-12-02T01:00:00Z')",
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
+         ('sf-s', 's-space', 'shared.md', 'c-file-s', 'm-s')",
+        "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
+         ('r-s-dup', 'memory', 'proj', 'stack', 'project', 'space:s-space', 'positive', 'Uses Rust', 'active', '2026-12-02', '2026-12-02'), \
+         ('r-s-new', 'memory', 'proj', 'lang', 'project', 'space:s-space', 'positive', 'Edition 2021', 'active', '2026-12-02', '2026-12-02')",
+        "INSERT INTO context_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
+         ('src-okf', 'okf-resource:s-space', 'doc.pdf', 0, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 1, 1)",
+        "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
+         ('s-empty', 'orphan.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
+    ];
+    let (_dir, pool, _) = merge(&target, &source).await;
+
+    // Empty-path space is NOT matched to t-empty (and UNIQUE(spaces.path) keeps only target's row).
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM spaces WHERE path = ''").await,
+        1
+    );
+    assert_eq!(
+        text(&pool, "SELECT id FROM spaces WHERE path = ''").await,
+        "t-empty"
+    );
+    assert_eq!(
+        number(&pool, "SELECT COUNT(*) FROM policy_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
+        0
+    );
+    // Project memory scope remaps and deduplicates.
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM derived_records WHERE id = 'r-s-dup'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT memory_scope FROM derived_records WHERE id = 'r-s-new'"
+        )
+        .await,
+        "space:t-space"
+    );
+    // okf-resource conversation_id remaps to target space.
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT conversation_id FROM context_sources WHERE id = 'src-okf'"
+        )
+        .await,
+        "okf-resource:t-space"
+    );
+    // Colliding space_files chat remaps messages onto target file chat without orphans.
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM conversations WHERE id = 'c-file-s'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT conversation_id FROM messages WHERE id = 'm-file-s'"
+        )
+        .await,
+        "c-file-t"
+    );
+}
+
+#[tokio::test]
+async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.db");
+    let src = dir.path().join("src.db");
+    database(
+        &main,
+        &[
+            "INSERT INTO spaces (id, name, path, managed) VALUES ('t-space', 'Notes', '/x/notes', 1)",
+            "INSERT INTO policy_revisions VALUES ('t-space', 'page.md', 'rev1', 'local body')",
+        ],
+    )
+    .await;
+    database(
+        &src,
+        &[
+            "INSERT INTO spaces (id, name, path, managed) VALUES ('s-space', 'Notes', '/x/notes', 1)",
+            "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', 'rev1', 'other body')",
+        ],
+    )
+    .await;
+    let mut conn = open_copy(&main).await.unwrap();
+    sqlx::query("ATTACH DATABASE ?1 AS src")
+        .bind(src.to_string_lossy().into_owned())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let error = merge_database(&mut conn).await.unwrap_err().to_string();
+    assert!(error.contains("policy_revisions"), "{error}");
 }

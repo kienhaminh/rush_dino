@@ -172,16 +172,15 @@ pub const NOT_CONFIGURED: &str = "not_configured";
 /// Failure kinds that will not clear within the turn, so the tool is refused
 /// for the rest of it.
 pub(crate) fn shuts_out_for_turn(kind: &str) -> bool {
-    matches!(kind, "rate_limited" | "auth_failed" | NOT_CONFIGURED)
+    matches!(kind, "auth_failed" | NOT_CONFIGURED)
 }
 
 /// What the model should do after a tool call fails with `kind`.
 pub(crate) fn next_step(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "rate_limited" => {
-            "The service is rate-limiting this tool, so it is refused for the rest of this \
-             turn. Use another tool, or answer with what you have and say the results may \
-             be incomplete."
+            "The service rate-limited this call. Pause briefly or use a narrower request before \
+             retrying, switch to another tool, or answer with what you have."
         }
         "auth_failed" => {
             "The service rejected RushDino's credentials, so the tool is refused for the \

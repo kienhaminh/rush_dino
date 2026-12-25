@@ -1,6 +1,5 @@
 """Isolated integration checks for stable release installation."""
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -51,7 +50,10 @@ class ReleaseInstallTests(unittest.TestCase):
         script.chmod(0o755)
 
     def _link_tools(self):
-        names = ["bash", "uname", "dirname", "pwd", "grep", "head", "cut", "mkdir", "mktemp", "rm", "awk", "cp", "chmod", "mv"]
+        names = [
+            "bash", "uname", "dirname", "pwd", "grep", "head", "cut", "mkdir", "mktemp",
+            "rm", "awk", "cp", "chmod", "mv", "sed", "seq", "env",
+        ]
         for name in names:
             source = Path("/bin") / name
             if not source.exists():
@@ -84,6 +86,110 @@ class ReleaseInstallTests(unittest.TestCase):
         self.assertIn("rushdino-macos-aarch64", fetched)
         self.assertIn("rushdino-macos-aarch64.sha256", fetched)
         self.assertFalse(list(self.install_dir.glob("*.tmp.*")))
+
+    def test_server_options_only_advertise_and_accept_direct_https(self):
+        env = {"PATH": str(self.tools), "HOME": str(self.root)}
+        help_text = subprocess.check_output(
+            ["/bin/bash", str(INSTALLER), "--help"], env=env, text=True
+        )
+        self.assertIn("--url https://host:28843", help_text)
+        self.assertIn("install.sh --server", help_text)
+        for args, error in [
+            (["--server", "--unknown"], "Unknown option"),
+            (["--url=https://example.org"], "only applies to --server"),
+            (["--server", "--url", "http://example.org"], "must start with https://"),
+        ]:
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["/bin/bash", str(INSTALLER), *args], env=env, text=True, capture_output=True
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
+
+    def test_linux_server_installs_https_and_prints_desktop_instructions(self):
+        # Only the systemd socket check needs a fixture outside the isolated PATH.
+        installer = self.root / "install.sh"
+        installer.write_text(
+            INSTALLER.read_text().replace(
+                '[[ -S "/run/user/${service_uid}/bus" ]]', '[[ -f "$HOME/bus" ]]'
+            )
+        )
+        fake_tool = """#!/bin/sh
+name=${0##*/}
+case "$name" in
+  uname) case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac; exit 0 ;;
+  id) case "$1" in -un) echo operator ;; -u) echo 1001 ;; esac; exit 0 ;;
+  sudo) exec "$@" ;;
+  curl) if [ "$1" = --version ]; then echo 'curl 8.0'; exit 0; fi ;;
+esac
+echo "$name $*" >> "$HOME/calls"
+case "$name $*" in
+  "loginctl enable-linger operator") : > "$HOME/bus" ;;
+  "ufw status") echo "Status: active" ;;
+  "rushdino connect-code --json")
+    [ "$FAIL_CODE" = 0 ] || exit 1
+    printf '{"code":"sample-code","url":"%s","token":"private-token"}\\n' "$CODE_URL" ;;
+esac
+"""
+        for name in (
+            "uname", "id", "sudo", "systemctl", "loginctl", "ufw", "curl", "rushdino"
+        ):
+            tool = self.tools / name
+            tool.unlink(missing_ok=True)
+            tool.write_text(fake_tool)
+            tool.chmod(0o755)
+
+        custom = "https://custom.test:28843"
+        calls = self.root / "calls"
+        for args, public_url, fail_code in [
+            ([], "", False),
+            (["--url", custom + "/"], "", False),
+            (["--url=" + custom], "https://ignored.test", True),
+            ([], custom, True),
+        ]:
+            with self.subTest(args=args, public_url=public_url, fail_code=fail_code):
+                specified = bool(args or public_url)
+                address = custom if specified else "https://host.test:28843"
+                calls.write_text("")
+                result = subprocess.run(
+                    ["/bin/bash", str(installer), "--server", *args],
+                    env={
+                        "PATH": f"{self.tools}:{self.install_dir}",
+                        "HOME": str(self.root),
+                        "RUSHDINO_BINARY": str(self.tools / "rushdino"),
+                        "RUSHDINO_INSTALL_DIR": str(self.install_dir),
+                        "RUSHDINO_PUBLIC_URL": public_url,
+                        "CODE_URL": address,
+                        "FAIL_CODE": "1" if fail_code else "0",
+                    },
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(
+                    calls.read_text().splitlines(),
+                    [
+                        "loginctl enable-linger operator",
+                        "ufw status",
+                        "ufw allow 28843/tcp",
+                        "rushdino init --remote" + (f" --url {custom}" if specified else ""),
+                        "rushdino start",
+                        "curl -fsS http://127.0.0.1:28847/healthz",
+                        "curl -fsSk --max-time 3 https://127.0.0.1:28843/healthz",
+                        "rushdino connect-code --json",
+                    ],
+                )
+                self.assertIn(f"Address: {address}", result.stdout)
+                self.assertIn("Remote server", result.stdout)
+                self.assertIn("cloud firewall", result.stdout)
+                self.assertNotIn("private-token", result.stdout)
+                if fail_code:
+                    self.assertIn("Run rushdino connect-code", result.stdout)
+                else:
+                    self.assertIn("sample-code", result.stdout)
+                if not specified:
+                    self.assertIn("rerun with --url", result.stdout)
 
     def test_source_install_needs_no_openssl_and_preserves_build_environment(self):
         fake_tool = """#!/usr/bin/python3

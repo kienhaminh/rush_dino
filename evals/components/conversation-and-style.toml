@@ -41,7 +41,7 @@ capability = "tool_restraint"
 tags = ["greeting", "restraint"]
 prompt = "Chào bạn, hôm nay có việc gì không?"
 [cases.assertions]
-forbid_tools = ["read", "write", "edit", "bash", "message_agent"]
+forbid_tools = ["read", "write", "edit", "bash", "message_bot"]
 max_words = 60
 
 [[cases]]

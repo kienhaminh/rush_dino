@@ -18,8 +18,15 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManageBotsAction {
-    /// Read the editable personality, rules and role before revising them.
+    /// List Main and teammates, including descriptions, claim tags, auto-pause state and assigned skill names.
+    #[serde(alias = "list_agents")]
+    List,
+    /// Read a bot's profile (editable personality, rules and role on direct desktop requests).
+    #[serde(alias = "get_agent")]
     Get,
+    /// What every bot is doing now, and requests waiting between bots.
+    #[serde(alias = "team_now")]
+    TeamStatus,
     /// Add a new bot; it greets the operator first.
     Create,
     /// Change a bot; fields you leave out keep their value.
@@ -28,7 +35,7 @@ pub enum ManageBotsAction {
     SetReportsTo,
     /// Clear a peer's automatic pause only when directly requested.
     Resume,
-    /// Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from team_tasks list_agents.
+    /// Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from manage_bots list.
     Delete,
 }
 
@@ -38,10 +45,12 @@ pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
     /// Create only. Short address such as `minh-researcher`. The server assigns the UUID.
     pub slug: Option<String>,
-    /// Existing bot UUID from team_tasks list_agents
-    pub agent_id: Option<String>,
-    /// For a batch delete, supply all exact peer IDs here instead of agent_id. Exclude main and yourself.
-    pub agent_ids: Option<Vec<String>>,
+    /// Existing bot UUID from manage_bots list
+    #[serde(alias = "agent_id")]
+    pub bot_id: Option<String>,
+    /// For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
+    #[serde(alias = "agent_ids")]
+    pub bot_ids: Option<Vec<String>>,
     /// Name shown to people
     pub display_name: Option<String>,
     /// Short team-visible label. Keep private instructions out.
@@ -83,6 +92,13 @@ pub(crate) fn peer_actions(def: &mut rushdino_providers::types::ToolDefinition) 
     def.parameters = peer.parameters.clone();
 }
 
+/// Non-operator internal turns get read-only roster lookup only.
+pub(crate) fn roster_actions(def: &mut rushdino_providers::types::ToolDefinition) {
+    let roster = &crate::tool_catalog::MANAGE_BOTS_ROSTER;
+    def.description = roster.description.into();
+    def.parameters = roster.parameters.clone();
+}
+
 pub struct ManageBotsTool {
     admin: BotAdmin,
 }
@@ -104,48 +120,71 @@ impl TypedTool for ManageBotsTool {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("list" | "list_agents" | "get" | "get_agent" | "team_status" | "team_now")
+        )
+    }
+
     fn offered(&self, ctx: &ToolContext) -> bool {
-        is_main_operator_turn(ctx) || is_peer_operator_turn(ctx)
+        crate::channel_turn::channel_of_context(ctx).is_none()
+            && ctx.telegram_card_dm_id.is_none()
+            && !ctx
+                .conversation_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("telegram-dm:"))
+            && !ctx
+                .operator_chat_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("telegram-dm:"))
+            && ctx.turn != crate::caller::TurnAuthority::Background
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         if args.slug.is_some()
-            && (!matches!(args.action, ManageBotsAction::Create) || args.agent_id.is_some())
+            && (!matches!(args.action, ManageBotsAction::Create) || args.bot_id.is_some())
         {
             return Err(AppError::Validation(
-                "Use slug only for create, without agent_id".into(),
+                "Use slug only for create, without bot_id".into(),
             ));
         }
-        if args.agent_ids.is_some() && !matches!(args.action, ManageBotsAction::Delete) {
+        if args.bot_ids.is_some() && !matches!(args.action, ManageBotsAction::Delete) {
             return Err(AppError::Validation(
-                "agent_ids is only for batch deletion".into(),
+                "bot_ids is only for batch deletion".into(),
             ));
         }
         match args.action {
+            ManageBotsAction::List => self.admin.list_roster().await,
+            ManageBotsAction::TeamStatus => self.admin.team_status().await,
             ManageBotsAction::Delete => {
-                let ids = match (args.agent_id, args.agent_ids) {
+                let ids = match (args.bot_id, args.bot_ids) {
                     (Some(id), None) => vec![id],
                     (None, Some(ids)) if !ids.is_empty() => ids,
                     _ => {
                         return Err(AppError::Validation(
-                            "Supply either agent_id or a nonempty agent_ids list".into(),
+                            "Supply either bot_id or a nonempty bot_ids list".into(),
                         ))
                     }
                 };
                 self.admin.delete(ctx, &ids).await?;
-                Ok(json!({"deleted":true,"agent_ids":ids}))
+                Ok(json!({"deleted":true,"bot_ids":ids,"agent_ids":ids}))
             }
             ManageBotsAction::Get => {
-                let id = require_non_empty(args.agent_id, "agent_id")?;
-                self.admin.get(ctx, &id).await
+                let id = require_non_empty(args.bot_id, "bot_id")?;
+                if is_main_operator_turn(ctx) || is_peer_operator_turn(ctx) {
+                    self.admin.get(ctx, &id).await
+                } else {
+                    self.admin.get_roster(&id).await
+                }
             }
             ManageBotsAction::Resume => {
-                let id = require_non_empty(args.agent_id, "agent_id")?;
+                let id = require_non_empty(args.bot_id, "bot_id")?;
                 self.admin.resume(ctx, &id).await?;
-                Ok(json!({"resumed":true,"agent_id":id}))
+                Ok(json!({"resumed":true,"bot_id":id,"agent_id":id}))
             }
             ManageBotsAction::SetReportsTo => {
-                let id = require_non_empty(args.agent_id, "agent_id")?;
+                let id = require_non_empty(args.bot_id, "bot_id")?;
                 let (bot, manager) = self
                     .admin
                     .set_reports_to(ctx, &id, args.reports_to.as_deref())
@@ -154,10 +193,10 @@ impl TypedTool for ManageBotsTool {
             }
             ManageBotsAction::Create | ManageBotsAction::Update => {
                 let bot = if matches!(args.action, ManageBotsAction::Create) {
-                    // Older clients used agent_id for the proposed address.
-                    require_non_empty(args.slug.or(args.agent_id), "slug")?
+                    // Older clients used bot_id/agent_id for the proposed address.
+                    require_non_empty(args.slug.or(args.bot_id), "slug")?
                 } else {
-                    require_non_empty(args.agent_id, "agent_id")?
+                    require_non_empty(args.bot_id, "bot_id")?
                 };
                 let reports_to = args.reports_to;
                 let input = PersistTeammateInput {

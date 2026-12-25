@@ -241,7 +241,7 @@ async fn startup_reconciles_processing_inbox_messages_without_pausing_bot() {
         Some("server restarted before inbox message finished")
     );
     let blockers: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages \
+        "SELECT COUNT(*) FROM bot_messages \
          WHERE from_agent = ? AND to_agent = ? AND kind = 'blocker'",
     )
     .bind(&architect)

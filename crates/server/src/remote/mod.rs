@@ -1,11 +1,8 @@
-//! The remote port (docs/features/operations.md, *Remote hosting and pairing*): how other
-//! computers reach the server without Tailscale. It serves the same API as the API port, but
-//! every request on it is [`Ingress::Remote`], and so is a request that reaches the API port
-//! from another computer.
-//! Remote requests are signed by a registered desktop's own key, or register one with a connect
-//! code; the operator secret and pairing without a code stay with the server's own computer
-//! (and Tailscale Serve, which reaches the API port from there); an address that keeps sending
-//! bad signatures is shut out for a while.
+//! The remote port serves the same API as the local port. All requests on the remote port
+//! and forwarded or non-loopback requests on the API port are [`Ingress::Remote`].
+//! Remote desktops register a key with a connect code and sign requests with that key.
+//! Only direct local requests can use the operator secret or pair without a connect code.
+//! Repeated signature failures temporarily block the source address.
 
 mod cert;
 mod listener;
@@ -35,9 +32,7 @@ use sqlx::SqlitePool;
 pub(crate) use listener::serve;
 pub(crate) use lockout::Lockout;
 
-/// Where a request came in. The API port marks a request from this computer `Local` and any
-/// other `Remote`; the remote port marks every request `Remote`. A request without a mark is
-/// handled as `Remote`.
+/// Only direct local API requests are `Local`. A missing mark is handled as `Remote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ingress {
     Local,
@@ -205,10 +200,9 @@ fn bind_address(host: &str, port: u16) -> String {
     }
 }
 
-/// On the API port: a request from this computer is `Local`, any other is `Remote`. Tailscale
-/// Serve reaches the API port from this computer. A server built without a listener (tests that
-/// call the router directly) has no peer address and is `Local`. A request the remote port
-/// already marked keeps its mark (both marks are on one router only in tests).
+/// The API port sees a local reverse proxy as a loopback peer. Forwarding headers can only
+/// reduce privileges, regardless of the address they claim. In-process tests without a peer
+/// are local by default. The remote port's mark always takes precedence.
 pub(crate) async fn mark_api_port(mut request: Request, next: Next) -> Response {
     if request.extensions().get::<Ingress>().is_some() {
         return next.run(request).await;
@@ -217,9 +211,14 @@ pub(crate) async fn mark_api_port(mut request: Request, next: Next) -> Response 
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0.ip());
-    let ingress = match peer {
-        Some(ip) if !ip.is_loopback() => Ingress::Remote,
-        _ => Ingress::Local,
+    let forwarded = request.headers().keys().any(|name| {
+        matches!(name.as_str(), "forwarded" | "x-real-ip" | "via")
+            || name.as_str().starts_with("x-forwarded-")
+    });
+    let ingress = if forwarded || peer.is_some_and(|ip| !ip.is_loopback()) {
+        Ingress::Remote
+    } else {
+        Ingress::Local
     };
     request.extensions_mut().insert(ingress);
     next.run(request).await

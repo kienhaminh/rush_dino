@@ -37,9 +37,9 @@ pub struct Caller {
     /// `workspace` is a Space folder the mission is pinned to (`crate::mission_folders`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_fenced: bool,
-    /// Which turn the command ran in; only `Turn::Main` can make the caller Main.
-    #[serde(default, skip_serializing_if = "Turn::is_agent")]
-    pub turn: Turn,
+    /// Which turn the command ran in; only `TurnAuthority::Main` can make the caller Main.
+    #[serde(default, skip_serializing_if = "TurnAuthority::is_agent")]
+    pub turn: TurnAuthority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission_id: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero_u8")]
@@ -54,7 +54,7 @@ fn is_zero_u8(value: &u8) -> bool {
 /// (ADR 0064, 0013).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Turn {
+pub enum TurnAuthority {
     /// Any agent's turn: a teammate, a delegate, or an inbox turn.
     #[default]
     Agent,
@@ -65,7 +65,7 @@ pub enum Turn {
     Background,
 }
 
-impl Turn {
+impl TurnAuthority {
     fn is_agent(&self) -> bool {
         *self == Self::Agent
     }
@@ -100,7 +100,7 @@ impl Caller {
             trace: turn.as_ref().map(|turn| turn.trace_id.clone()),
             span: turn.map(|turn| turn.span_id.clone()),
             workspace,
-            workspace_fenced: context.workspace_fenced,
+            workspace_fenced: context.is_workspace_fenced(),
             turn: context.turn,
             mission_id: context.mission_id.clone(),
             hop_count: context.hop_count,
@@ -113,20 +113,33 @@ impl Caller {
     }
 
     /// The server-identified primary bot at delegation depth 0 in a turn started as Main's in one of the
-    /// operator's chats (`Turn::Main`). Only Main reaches the routes marked `Main` and starts turns
+    /// operator's chats (`TurnAuthority::Main`). Only Main reaches the routes marked `Main` and starts turns
     /// (ADR 0064); a teammate, a delegate, an inbox turn, a
     /// background session, and a Background process another agent started never
     /// are Main.
     pub fn is_main(&self) -> bool {
-        self.actor_is_main && self.depth == 0 && self.turn == Turn::Main
+        self.actor_is_main && self.depth == 0 && self.turn == TurnAuthority::Main
     }
 
     /// A general background session's call (ADR 0013): it may only read.
     pub fn reads_only(&self) -> bool {
-        self.turn == Turn::Background
+        self.turn == TurnAuthority::Background
     }
 
     pub fn context(&self) -> ToolExecutionContext {
+        let (workspace_override, space_binding) = if self.workspace_fenced {
+            let root = self.workspace.as_ref().map(std::path::PathBuf::from);
+            let binding = crate::space_binding::SpaceBinding::legacy_pinned(
+                self.mission_id.clone().unwrap_or_default(),
+                root.clone().unwrap_or_default(),
+            );
+            (root, binding)
+        } else {
+            (
+                None,
+                crate::space_binding::SpaceBinding::from_mission_prefix(self.mission_id.as_deref()),
+            )
+        };
         ToolExecutionContext {
             actor_id: self.actor.clone(),
             actor_is_main: self.actor_is_main,
@@ -134,12 +147,8 @@ impl Caller {
             conversation_id: self.conversation.clone(),
             run_id: self.run.clone(),
             delegation_depth: self.depth,
-            workspace_override: self
-                .workspace
-                .as_ref()
-                .filter(|_| self.workspace_fenced)
-                .map(std::path::PathBuf::from),
-            workspace_fenced: self.workspace_fenced,
+            workspace_override,
+            space_binding,
             root_run_id: self.root_run.clone(),
             root_chat: self
                 .root_conversation
@@ -215,7 +224,7 @@ pub fn may_start_turn(caller: Option<&Caller>) -> Result<()> {
             kind: RefusalKind::Forbidden,
             code: TURN_FORBIDDEN,
             message: "only Main starts a turn: agents cannot start one in the operator's \
-                      conversations; message Main with `message_agent` (to: \"main\")"
+                      conversations; message Main with `message_bot` (to: \"main\")"
                 .into(),
         });
     }

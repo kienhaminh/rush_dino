@@ -116,7 +116,7 @@ impl AttachmentArgs {
             let channel_turn = channel_of_context(ctx).is_some();
             let home = home.to_path_buf();
             let workspace = ctx.workspace_override.clone();
-            let fenced = ctx.workspace_fenced;
+            let fenced = ctx.is_workspace_fenced();
             let actor = ctx.actor_id.clone();
             let is_main = ctx.is_main();
             let path = path.to_owned();
@@ -547,8 +547,8 @@ mod tests {
         fs::create_dir(&space).unwrap();
         fs::write(space.join("local.png"), b"space").unwrap();
         let fenced = ToolContext {
-            workspace_override: Some(space),
-            workspace_fenced: true,
+            workspace_override: Some(space.clone()),
+            space_binding: rushdino_agent::SpaceBinding::legacy_pinned("m-attach", space),
             ..ctx
         };
         assert!(args("documents/images/generated.png")
@@ -580,7 +580,11 @@ mod tests {
         for (root, fenced) in [(&teammate, false), (&actor_work, false), (&managed, true)] {
             let ctx = ToolContext {
                 workspace_override: Some(root.to_path_buf()),
-                workspace_fenced: fenced,
+                space_binding: if fenced {
+                    rushdino_agent::SpaceBinding::legacy_pinned("m-attach", root)
+                } else {
+                    rushdino_agent::SpaceBinding::None
+                },
                 ..ToolContext::default()
             };
             assert!(args("output.png").prepare(&home, &ctx, "").await.is_ok());

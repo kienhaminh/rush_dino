@@ -17,12 +17,12 @@
 - id: brain
   name: Brain
   where: Sidebar › Brain (⌘2).
-  summary: What the bots remember and learn, in the Memory, Skills and Learning tabs.
+  summary: What the bots remember and learn, in the Memory, Skills, and (in Developer mode) Learning tabs.
   docs:
     - guides/memory.md
     - guides/skills.md
     - guides/dreaming.md
-  tools: [memory, knowledge]
+  tools: [memory]
 - id: board
   name: Board
   where: Sidebar › Board (⌘3).
@@ -41,11 +41,11 @@
 - id: my_space
   name: My Space
   where: Sidebar › My Space (⌘5).
-  summary: The files you and the bots work on, in My Space and linked folders; each file opens in its own window with a team chat.
+  summary: The files you and the bots work on in My Space; each file opens in the same app window with a team chat.
   docs:
     - guides/spaces.md
     - guides/music.md
-  tools: [space]
+  tools: [space, video]
 - id: groups
   name: Groups
   where: Sidebar › Groups, under the bots. The + beside Groups starts a new group.
@@ -89,20 +89,13 @@
   docs:
     - ops/safety.md
   tools: []
-- id: evals
-  name: Settings › Evals
-  where: Settings (⌘,) › Evals.
-  summary: Evaluate the whole setup through Dino and improve weak spots with hill-climbing.
-  docs:
-    - guides/evals.md
-  tools: []
 - id: background
   name: Settings › Background
   where: Settings (⌘,) › Background.
-  summary: Configure heartbeat scheduling and the deterministic self-healing watchdog, and pause or delete long-horizon goals and Board assignment follow-ups.
+  summary: Configure heartbeat scheduling, the crash watchdog, live worker limits, and quiet hours.
   docs:
     - guides/routines.md
-  tools: [routines, follow_up]
+  tools: [routines]
 - id: server
   name: Settings › Server
   where: Settings (⌘,) › Server.

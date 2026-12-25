@@ -49,7 +49,7 @@ pub async fn derive_agent_statuses(
             sqlx::query(
                 "SELECT from_agent, to_agent, content, state, kind, \
                  reply_to_message_id IS NOT NULL AS is_reply \
-                 FROM agent_messages \
+                 FROM bot_messages \
                  WHERE state IN ('pending', 'processing') \
                  ORDER BY created_at DESC",
             )
@@ -70,7 +70,7 @@ pub async fn derive_agent_statuses(
         },
         async {
             sqlx::query(
-                "SELECT from_agent, to_agent, created_at FROM agent_messages \
+                "SELECT from_agent, to_agent, created_at FROM bot_messages \
                  WHERE state = 'processed' \
                  ORDER BY created_at DESC LIMIT 200",
             )
@@ -465,7 +465,7 @@ fn is_research_tool(tool_name: &str) -> bool {
 }
 
 fn is_collaboration_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "message_agent" | "agent_inbox")
+    matches!(tool_name, "message_bot" | "agent_inbox")
 }
 
 fn is_collaborating_message(

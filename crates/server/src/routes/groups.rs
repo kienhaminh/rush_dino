@@ -1,5 +1,8 @@
 //! Signed operator endpoints. A bot's identity only comes from its own tool context.
-use crate::{agent_workspace_service::validate_assigned_agent, state::AppState};
+use crate::{
+    state::AppState,
+    workspace_services::{dispatch_board_task, validate_assigned_agent},
+};
 use axum::{
     extract::{Path, Query, State},
     Json,
@@ -14,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-fn groups(state: &AppState) -> Groups {
+pub(super) fn groups(state: &AppState) -> Groups {
     state.engine_opt().map_or_else(
         || Groups::new(Arc::new(AgentMessageStore::new(state.pool()))),
         |engine| engine.groups(),
@@ -77,7 +80,8 @@ pub async fn create_task(
         Some(agent) => Some(validate_assigned_agent(&state, &agent).await?),
         None => None,
     };
-    let task = BotTaskStore::new(state.pool())
+    let store = BotTaskStore::new(state.pool());
+    let task = store
         .create_in_group(
             CreateBotTaskInput {
                 title: req.title,
@@ -88,6 +92,24 @@ pub async fn create_task(
             Some(&id),
         )
         .await?;
-    super::bot_tasks::operator_touched(&state, task.assigned_agent.as_deref()).await?;
+    if task.assigned_agent.is_none() {
+        super::bot_tasks::operator_touched(&state, None).await?;
+        return Ok(Json(task));
+    }
+    // A card with an owner starts at once.
+    dispatch_board_task(&state, &task.id, None).await?;
+    let task = store.get(&task.id).await?.unwrap_or(task);
     Ok(Json(task))
+}
+
+/// Stops every bot working in the group.
+pub async fn stop(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>> {
+    let runs = groups(&state).stop(&id).await?;
+    for run in &runs {
+        // A run that ended meanwhile needs no stopping.
+        if let Err(error) = crate::run_operations::abort_http_run(&state.runtime, run).await {
+            tracing::debug!(%error, %run, "group run was already over");
+        }
+    }
+    Ok(Json(json!({ "stopped": runs.len() })))
 }

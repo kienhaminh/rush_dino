@@ -1,5 +1,5 @@
 use super::{
-    card::{build, CardInput, TelegramGroupMessage},
+    channel_header::{build, CardInput, TelegramGroupMessage},
     mentioned_usernames,
     records::{ChannelRow, SeatAccount},
     routing::{choose, Attention},

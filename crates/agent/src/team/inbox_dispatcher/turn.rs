@@ -14,7 +14,7 @@ use crate::{
     background_processes::DelegationProcessGuard,
     engine::{
         assistant_runs::forward_runtime_events_with_live_stream,
-        bootstrap::{title_from, Audience, TurnContext, TurnScope},
+        bootstrap::{title_from, Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
             TurnExecutionInput,
@@ -184,7 +184,18 @@ impl InboxDispatcher {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
-        let scoped_ctx = session_ctx.workspace();
+        let mut scoped_ctx = session_ctx.workspace();
+        if message.from_agent == crate::team_board::BOARD_SENDER
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE last_message_id = ?1)",
+            )
+            .bind(&message.id)
+            .fetch_one(self.store.pool().as_ref())
+            .await
+            .unwrap_or(false)
+        {
+            scoped_ctx = scoped_ctx.with_at_hand(&["team_tasks"]);
+        }
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;
@@ -207,8 +218,8 @@ impl InboxDispatcher {
         } else {
             None
         };
-        let conv_id = if let Some((id, _)) = &group_input {
-            id.clone()
+        let conv_id = if let Some(input) = &group_input {
+            input.conversation_id.clone()
         } else if message.loop_id.is_some() {
             format!("routine:{}", message.id)
         } else {
@@ -225,8 +236,6 @@ impl InboxDispatcher {
         let from_channel = channel.is_some();
         let outside =
             from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
-        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
-            || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
         let scoped_ctx = Arc::new(scoped_ctx);
 
         let provider_label = provider.label().to_owned();
@@ -261,8 +270,15 @@ impl InboxDispatcher {
             direct_peer_desktop(&pool, agent_name, &message, operator_chat_id.as_deref()).await?;
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (folder_res, prior_res, other_channel) = tokio::join!(
-            crate::mission_folders::folder_for(&pool, message.mission_id.as_deref()),
+        let (space_binding_res, prior_res, other_channel) = tokio::join!(
+            crate::space_binding::SpaceBinding::resolve(
+                &pool,
+                message.mission_id.as_deref(),
+                message
+                    .root_chat_conversation_id
+                    .as_deref()
+                    .or(Some(&conv_id)),
+            ),
             async {
                 self.turn
                     .conversation
@@ -279,13 +295,15 @@ impl InboxDispatcher {
             crate::operator_chat::recent_context(&pool, agent_name, operator_chat_id.as_deref()),
         );
         // A turn on a Space file's mission works in, and writes only to, the Space folder.
-        let (agent_workspace, workspace_fenced) = match folder_res? {
-            Some(folder) => (folder, true),
-            None => (agent_workspace, false),
+        let space_binding = space_binding_res?;
+        let agent_workspace = match &space_binding {
+            crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } => root.clone(),
+            crate::space_binding::SpaceBinding::DesktopSpace { .. }
+            | crate::space_binding::SpaceBinding::None => agent_workspace,
         };
         let child_config = AgentConfig {
-            max_iterations: crate::mission_folders::iteration_limit(
-                workspace_fenced,
+            max_iterations: crate::space_binding::iteration_limit(
+                space_binding.is_space(),
                 child_config.max_iterations,
             ),
             ..child_config
@@ -336,6 +354,9 @@ impl InboxDispatcher {
         if let Some(ctx) = &routine_ctx {
             prior_history.extend(ctx.ephemeral_messages.iter().cloned());
         }
+        if let Some(input) = &group_input {
+            prior_history.push(input.ephemeral_context.clone());
+        }
         // Channel inbox receipts identify their own public conversation. Never inherit an
         // unrelated root chat for an outside-channel delivery.
         let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
@@ -346,19 +367,57 @@ impl InboxDispatcher {
             .or(message.root_chat_conversation_id.as_deref())
             .unwrap_or(&conv_id);
         let delivery_key = format!("inbox:{}", message.id);
+        let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
+        let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
+        let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
+        let mut user_content = if is_operator_direct {
+            message.content.clone()
+        } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
+            crate::bot_greeting::turn_input()
+        } else if let Some(input) = &group_input {
+            input.prompt.clone()
+        } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
+            crate::agent_message_store::telegram_card_input(&message.content)
+        } else {
+            peer_turn_input(&message, channel, provisional, same_thread)
+        };
+        let group_task = !outside
+            && group_input.is_none()
+            && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
+        let internal_peer_assignment = !group_task
+            && group_input.is_none()
+            && !outside
+            && message.loop_id.is_none()
+            && message.outside_sources.is_empty()
+            && message.reply_to_message_id.is_none()
+            && matches!(message.kind.as_str(), "request" | "handoff")
+            && self
+                .turn
+                .agent_manager
+                .get_by_id(&message.from_agent)
+                .is_some();
+        let trigger_node_id = rushdino_context::msg_node_id(&message.id);
+        let trigger_text = group_input
+            .as_ref()
+            .map(|input| input.trigger_body.as_str())
+            .unwrap_or(message.content.as_str());
         let system_msg = TurnContext {
             bot: &template,
             tools: &scoped_ctx,
-            scope: TurnScope {
+            scope: TurnEnvelope {
                 event: &delivery_key,
                 policy_key: &delivery_key,
                 chat: handoff_chat,
                 mission: message.mission_id.as_deref(),
+                space: &space_binding,
                 receipt: (message.loop_id.is_none() && channel_chat.is_some())
                     .then_some(message.id.as_str()),
-                audience: if outside {
+                trigger_text: Some(trigger_text),
+                trigger_node_id: Some(&trigger_node_id),
+                // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
+                audience: if outside || !message.outside_sources.is_empty() {
                     Audience::Outside
-                } else if from_trigger {
+                } else if group_task || internal_peer_assignment {
                     Audience::Team
                 } else {
                     Audience::Personal
@@ -374,7 +433,6 @@ impl InboxDispatcher {
                 None
             },
             selected: &routine_skills,
-            project: workspace_fenced.then_some(agent_workspace.as_path()),
         }
         .prepare(
             &pool,
@@ -385,36 +443,7 @@ impl InboxDispatcher {
             &mut prior_history,
         )
         .await?;
-
-        let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
-        let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
-        let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let mut user_content = if is_operator_direct {
-            message.content.clone()
-        } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
-            crate::bot_greeting::turn_input()
-        } else if let Some((_, input)) = &group_input {
-            input.to_owned()
-        } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
-            crate::agent_message_store::telegram_card_input(&message.content)
-        } else if from_trigger && channel.is_none() {
-            crate::event_triggers::trigger_turn_input(
-                message.channel_card.as_deref(),
-                &message.content,
-            )
-        } else {
-            peer_turn_input(&message, channel, provisional, same_thread)
-        };
-        let group_task = !outside
-            && group_input.is_none()
-            && !from_trigger
-            && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
-        if !outside
-            && !is_operator_direct
-            && group_input.is_none()
-            && !from_trigger
-            && message.loop_id.is_none()
-        {
+        if !outside && !is_operator_direct && group_input.is_none() && message.loop_id.is_none() {
             match crate::team_board::board_context(pool.clone(), agent_name, &message.id).await {
                 Ok(Some(board)) => {
                     let mut notes =
@@ -572,8 +601,6 @@ impl InboxDispatcher {
         let effective_run_id = tracked_run_id
             .clone()
             .unwrap_or_else(|| format!("inbox:{}", message.id));
-        sqlx::query("INSERT INTO context_handoff_run_events(run_id,event_id) VALUES(?,?) ON CONFLICT(run_id) DO UPDATE SET event_id=excluded.event_id")
-            .bind(&effective_run_id).bind(&delivery_key).execute(pool.as_ref()).await?;
         let run_pool = tracked_run_id
             .as_ref()
             .and(self.runtime.as_ref())
@@ -594,6 +621,8 @@ impl InboxDispatcher {
                 conversation_id: conversation_id.clone(),
                 said_at,
             }]
+        } else if group_input.is_some() {
+            crate::groups::wakes::operator_words(pool.as_ref(), &conv_id, &message.id).await?
         } else {
             Vec::new()
         };
@@ -603,10 +632,7 @@ impl InboxDispatcher {
         for source in &message.outside_sources {
             source_reads.record_outside(source);
         }
-        if from_channel
-            || from_trigger
-            || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
-        {
+        if from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             source_reads.record_outside(&message.from_agent);
         }
         let mut child_ctx = ToolExecutionContext {
@@ -617,21 +643,15 @@ impl InboxDispatcher {
             actor_id: agent_name.to_owned(),
             action_request: operator_chat_id
                 .as_ref()
-                .map(|_| Arc::from(message.content.as_str())),
+                .map(|_| Arc::from(message.content.as_str()))
+                .or_else(|| {
+                    (internal_peer_assignment
+                        && !from_channel
+                        && message.outside_sources.is_empty())
+                    .then(|| Arc::from(message.content.as_str()))
+                }),
             generated_channel_images: None,
-            internal_peer_assignment: !group_task
-                && group_input.is_none()
-                && !outside
-                && !from_trigger
-                && message.loop_id.is_none()
-                && message.outside_sources.is_empty()
-                && message.reply_to_message_id.is_none()
-                && matches!(message.kind.as_str(), "request" | "handoff")
-                && self
-                    .turn
-                    .agent_manager
-                    .get_by_id(&message.from_agent)
-                    .is_some(),
+            internal_peer_assignment,
             group_task_receipt: group_task.then(|| message.id.clone()),
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
@@ -648,9 +668,9 @@ impl InboxDispatcher {
             conversation_id: Some(conv_id.clone()),
             run_id: Some(effective_run_id.clone()),
             delegation_depth: 0,
-            turn: crate::caller::Turn::Agent,
+            turn: crate::caller::TurnAuthority::Agent,
             workspace_override: Some(agent_workspace),
-            workspace_fenced,
+            space_binding,
             root_run_id: message.root_run_id.clone(),
             root_chat,
             operator_chat_id,
@@ -670,6 +690,7 @@ impl InboxDispatcher {
                 .then(|| self.turn.operator.clone())
                 .flatten(),
             loop_id: message.loop_id.clone(),
+            context_map_event_key: Some(delivery_key.clone()),
             ..Default::default()
         };
         child_ctx.channel_group = crate::channel_turn::serves_channel_group(
@@ -702,7 +723,7 @@ impl InboxDispatcher {
             usage_metrics: &usage_metrics,
             metrics_identity: &metrics_identity,
             // Preserve the exact inbox receipt and reply for later, owner-scoped attribution.
-            tracer: (!outside && !from_trigger && message.outside_sources.is_empty())
+            tracer: (!outside && message.outside_sources.is_empty())
                 .then_some(trace.store.as_ref()),
             trace: &trace,
             trace_purpose: Some(crate::tracing::Purpose::Inbox),
@@ -865,7 +886,7 @@ impl InboxDispatcher {
 
     /// Appends a finished inbox turn to the bot's task log.
     async fn log_task(&self, agent_name: &str, message: &AgentMessage, task: &str, outcome: &str) {
-        let space = crate::memory_scope::project_for(
+        let space = crate::memory_scope::space_for_mission(
             self.store.pool().as_ref(),
             message.mission_id.as_deref(),
         )
@@ -1029,10 +1050,12 @@ impl InboxDispatcher {
                     )
                     .await?;
             }
+            // A group settles its own parts.
             if crate::groups::wakes::is_group_sender(&message.from_agent) {
                 crate::groups::wakes::after_turn(&self.store, &message.id, &reply).await?;
+                continue;
             }
-            if !from_channel && !crate::groups::wakes::is_group_sender(&message.from_agent) {
+            if !from_channel {
                 self.store.mark_processed(&message.id).await?;
             }
             self.settle_board_task(&self.turn.agent_manager.get_main().id, message)
@@ -1086,18 +1109,7 @@ impl InboxDispatcher {
         let policy = self.safety.notifications();
         let now = chrono::Utc::now();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let is_goal = match loop_id {
-            Some(id) => {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM agent_loop_goals WHERE loop_id = ?1)",
-                )
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?
-            }
-            None => false,
-        };
-        let source_kind = if is_goal { "goal" } else { "routine" };
+        let source_kind = "routine";
         let source_id = loop_id.unwrap_or(receipt);
         let target =
             crate::safety::destination_target_in(&mut tx, destination, Some(bot_id)).await?;

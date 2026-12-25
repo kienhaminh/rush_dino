@@ -24,7 +24,8 @@ fn a_frames_size_comes_from_svg_attributes_its_viewbox_html_meta_or_the_default(
         parse_frame("<svg", FrameKind::Svg),
         ParsedFrame {
             size: DEFAULT_FRAME_SIZE,
-            layers: vec![]
+            layers: vec![],
+            links: vec![]
         }
     );
 }
@@ -145,26 +146,6 @@ fn hostile_markup_is_read_within_bounds() {
 }
 
 #[test]
-fn frames_stack_down_the_page() {
-    let frame = |path: &str| CanvasFrame {
-        path: path.into(),
-        page: "P".into(),
-        name: path.into(),
-        kind: FrameKind::Svg,
-        bytes: 1,
-        modified_at: None,
-    };
-    let frames = [frame("a.svg"), frame("b.svg")];
-    let sizes = HashMap::from([("a.svg".to_owned(), size(10.0, 300.0))]);
-    let placed = layout_frames(&frames, &sizes);
-    assert_eq!(
-        placed.iter().map(|p| p.y).collect::<Vec<_>>(),
-        [0.0, 300.0 + FRAME_GAP]
-    );
-    assert_eq!(placed[1].size, DEFAULT_FRAME_SIZE);
-}
-
-#[test]
 fn layers_know_where_their_element_sits_in_the_markup() {
     let svg = r#"<svg width="100" height="100"><g id="Card"><rect x="1" y="2" width="3" height="4"/><text x="5" y="6">Hi</text></g></svg>"#;
     let layers = parse_frame(svg, FrameKind::Svg).layers;
@@ -188,14 +169,14 @@ fn layers_know_where_their_element_sits_in_the_markup() {
         "a self-closed element ends with its tag"
     );
 
-    // An HTML element closed by its parent's end tag ends where that tag starts.
+    // An HTML element without an end tag ends where HTML ends it: at the next one, or at its
+    // parent's end tag.
     let html = "<html><body><ul><li>One<li>Two</ul></body></html>";
     let parsed = parse_frame(html, FrameKind::Html);
-    // This tokenizer nests the second `<li>` in the first; both end at `</ul>`.
-    let second = find_layer(&parsed.layers, "0.0.0").unwrap();
-    assert_eq!(&html[second.span.start..second.span.stop], "<li>Two");
     let first = find_layer(&parsed.layers, "0.0").unwrap();
-    assert_eq!(&html[first.span.start..first.span.stop], "<li>One<li>Two");
+    assert_eq!(&html[first.span.start..first.span.stop], "<li>One");
+    let second = find_layer(&parsed.layers, "0.1").unwrap();
+    assert_eq!(&html[second.span.start..second.span.stop], "<li>Two");
 }
 
 #[test]
@@ -215,6 +196,7 @@ fn a_new_read_keeps_a_changed_frames_old_text_and_lists_new_frames() {
             name: "Frames".into(),
             frames,
         }],
+        ..CanvasDetail::default()
     };
     let mut state = CanvasState::default();
     let first = detail(vec![

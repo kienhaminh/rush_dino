@@ -71,6 +71,28 @@ pub fn is_transient_provider_error(error: &AppError) -> bool {
     }
 }
 
+fn is_final_agent_error(msg: &str) -> bool {
+    const NON_RECOVERABLE: &[&str] = &[
+        "aborted",
+        "canceled",
+        "cancelled",
+        "session reset",
+        "outcome unknown",
+        "not run again",
+        "invalid approval",
+        "approval",
+        "unauthorized",
+        "authentication",
+        "api key",
+        "invalid_api_key",
+        "no provider",
+        "not configured",
+        "missing provider",
+    ];
+    let lower = msg.to_ascii_lowercase();
+    NON_RECOVERABLE.iter().any(|marker| lower.contains(marker))
+}
+
 pub fn humanize_error_summary(error: &AppError) -> String {
     match error {
         AppError::ProviderFailed(failure) => {
@@ -149,27 +171,10 @@ pub fn classify_main_failure(
             }
         }
         AppError::Agent(msg) => {
-            let lower = msg.to_ascii_lowercase();
-            const NON_RECOVERABLE: &[&str] = &[
-                "aborted",
-                "canceled",
-                "cancelled",
-                "session reset",
-                "outcome unknown",
-                "not run again",
-                "invalid approval",
-                "approval",
-                "unauthorized",
-                "authentication",
-                "api key",
-                "invalid_api_key",
-                "no provider",
-                "not configured",
-                "missing provider",
-            ];
-            if NON_RECOVERABLE.iter().any(|marker| lower.contains(marker)) {
+            if is_final_agent_error(msg) {
                 return RecoveryDecision::Skip;
             }
+            let lower = msg.to_ascii_lowercase();
             let kind = if lower.contains("tool-call limit") {
                 RecoveryKind::IterationLimit
             } else if lower.contains("repeated tool calls") {

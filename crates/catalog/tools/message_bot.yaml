@@ -1,0 +1,57 @@
+name: message_bot
+description: >-
+  Send a structured message to a teammate (or `main`) in their inbox. This call is asynchronous: it
+  queues the message and returns immediately with a queued status. The teammate executes in its own
+  workspace and replies in a later turn; end your turn or continue independent work instead of polling.
+  Give clear scope and expected proof, then combine the replies into one answer.
+parameters:
+  additionalProperties: false
+  properties:
+    artifact_refs:
+      default: []
+      description: Optional artifact paths or shared record IDs relevant to this message
+      items:
+        type: string
+      type: array
+    boundaries:
+      description: Additional task-specific boundaries or scope limits
+      type:
+        - string
+        - 'null'
+    content:
+      description: Clear task brief, handoff note, question, or deliverable
+      type: string
+    expected_proof:
+      description: Concrete proof of work the recipient must include before reporting done
+      type:
+        - string
+        - 'null'
+    kind:
+      anyOf:
+        - enum:
+            - request
+            - handoff
+            - question
+            - deliverable
+            - review_request
+            - blocker
+          type: string
+        - type: 'null'
+      description: >-
+        Message intent: request (default), handoff, question, deliverable, review_request, or blocker
+    to:
+      description: Bot UUID from team_tasks list_agents. The address 'main' also selects Main.
+      type: string
+  required:
+    - to
+    - content
+  type: object
+discovery:
+  summary: Send a structured message to a teammate and wake them.
+  aliases:
+    - message teammate
+    - delegate to bot
+  keywords: agent inbox direct assignment delegate work deliverable send message reply
+  examples:
+    - assign work to a teammate
+    - ask one teammate to review work and return findings

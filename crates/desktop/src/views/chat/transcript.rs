@@ -19,11 +19,13 @@ use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
     UiWidgetData, turn_senders,
 };
+use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, hover_scope,
+    ActiveRushTheme as _, CONTROL_HEIGHT, POPOVER_TRAVEL, RADIUS_PILL, RushTheme,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura,
+    reveal_share,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
@@ -36,8 +38,8 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
-    MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar,
-    copy_action_button, message_clock_time, message_divider, operator_avatar,
+    MESSAGE_AVATAR_SIZE, MESSAGE_GROUP_GAP, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow,
+    bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
     should_group_consecutive,
 };
 use crate::views::chat::motion::{EnterMotion, animate_enter};
@@ -56,8 +58,6 @@ use crate::views::chat::view::ChatView;
 const SAME_SENDER_GAP: Pixels = px(2.0);
 /// Extra top space on a non-compact row (sender change or >5m gap), reaching `8px` total.
 const SENDER_CHANGE_EXTRA: Pixels = px(6.0);
-/// Symmetric vertical padding above and below a message-group divider (`5px` each side + `1px` hair).
-const MESSAGE_DIVIDER_GAP: Pixels = px(5.0);
 /// Extra top space before a team line on a row of its own, so it sits `12px` from the bubble
 /// above.
 const NOTE_EXTRA: Pixels = px(8.0);
@@ -237,10 +237,9 @@ impl TranscriptRow {
     }
 }
 
-pub(crate) fn should_show_message_divider(
-    prev: Option<&TranscriptRow>,
-    curr: &TranscriptRow,
-) -> bool {
+/// Whether a message opens a new group after another message, so it takes [`MESSAGE_GROUP_GAP`]
+/// above it: another sender, or the same one minutes later.
+pub(crate) fn starts_message_group(prev: Option<&TranscriptRow>, curr: &TranscriptRow) -> bool {
     prev.is_some_and(TranscriptRow::is_message) && curr.is_message() && !curr.is_compact_message()
 }
 
@@ -990,7 +989,7 @@ fn render_reply_team(
 #[allow(clippy::too_many_arguments)]
 fn render_transcript_row(
     row: &TranscriptRow,
-    show_divider: bool,
+    starts_group: bool,
     padding: Pixels,
     ix: usize,
     agents: &[AgentSummary],
@@ -1003,9 +1002,9 @@ fn render_transcript_row(
     let inner = match row {
         TranscriptRow::LoadOlder { hidden_turns } => {
             let label = if *hidden_turns > 0 {
-                format!("Show earlier turns ({hidden_turns})")
+                format!("Show Earlier Turns ({hidden_turns})")
             } else {
-                "Show earlier turns".to_owned()
+                "Show Earlier Turns".to_owned()
             };
             h_flex()
                 .w_full()
@@ -1261,9 +1260,9 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP) + padding
-    } else if show_divider {
-        MESSAGE_DIVIDER_GAP
+        WINDOW_HEADER_HEIGHT + padding
+    } else if starts_group {
+        MESSAGE_GROUP_GAP
     } else {
         SAME_SENDER_GAP + row.extra_top()
     };
@@ -1272,14 +1271,6 @@ fn render_transcript_row(
         .w_full()
         .px(padding)
         .pt(top_pad)
-        .when(show_divider, |col| {
-            col.child(
-                div()
-                    .w_full()
-                    .pb(MESSAGE_DIVIDER_GAP)
-                    .child(message_divider(rush)),
-            )
-        })
         .child(v_flex().w_full().min_w_0().child(inner))
         .into_any_element();
 
@@ -1348,17 +1339,22 @@ pub(crate) fn should_show_active_run_bubble(
 }
 
 pub(crate) fn render_day_divider(label: SharedString, rush: RushTheme) -> AnyElement {
+    let rule = || div().flex_1().h(px(1.0)).bg(rush.hair);
     h_flex()
         .w_full()
-        .justify_center()
+        .items_center()
+        .gap_3()
+        .px_2p5()
         .pt_3()
-        .pb_1()
+        .pb_2()
+        .child(rule())
         .child(
             div()
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(label),
         )
+        .child(rule())
         .into_any_element()
 }
 
@@ -1674,6 +1670,9 @@ pub fn render_transcript_area(
     let scrolled_up =
         !list_state.is_following_tail() && max_y > px(40.0) && (max_y - cur_y) > px(48.0);
 
+    // The pill rises out of the chat box when the reader scrolls away, and sinks back.
+    let jump_share = reveal_share("chat-jump-latest-share", scrolled_up, window, cx);
+
     let rows_arc = Arc::clone(&view.transcript_rows);
     let agents_arc = Arc::clone(&view.transcript_agents);
     let md_style = view.markdown_style(&rush);
@@ -1695,13 +1694,13 @@ pub fn render_transcript_area(
                             return div().into_any_element();
                         };
                         let prev = ix.checked_sub(1).and_then(|i| rows_arc.get(i));
-                        let show_divider = should_show_message_divider(prev, row);
+                        let starts_group = starts_message_group(prev, row);
                         let agents_ref = agents_arc.clone();
                         let style = md_style.clone();
                         view_entity.update(cx, |this, cx| {
                             render_transcript_row(
                                 row,
-                                show_divider,
+                                starts_group,
                                 padding,
                                 ix,
                                 &agents_ref,
@@ -1716,18 +1715,21 @@ pub fn render_transcript_area(
                     .size_full()
                     .pb(composer_inset + px(16.0)),
                 )
+                // What scrolls under the chat box fades out below it, as under the header.
+                .child(crate::theme::fade_below(composer_inset + px(16.0), &rush))
                 .vertical_scrollbar(&list_state)
-                .when(scrolled_up, |this| {
+                .when(jump_share > 0.0, |this| {
                     this.child(
                         div()
                             .absolute()
-                            .bottom(composer_inset + px(12.0))
+                            .bottom(composer_inset + px(12.0) - POPOVER_TRAVEL * (1.0 - jump_share))
+                            .opacity(jump_share)
                             .left_0()
                             .right_0()
                             .flex()
                             .justify_center()
                             .child(
-                                // Same frosted pill as the bot header pill, so the two
+                                // Same lifted pill as the bot header pill, so the two
                                 // floating controls over the transcript read as one family.
                                 h_flex()
                                     .id("chat-jump-latest")
@@ -1737,13 +1739,13 @@ pub fn render_transcript_area(
                                     .pl(px(10.0))
                                     .pr(px(14.0))
                                     .rounded(RADIUS_PILL)
-                                    .bg(rush.surface.opacity(0.86))
+                                    .bg(rush.raised)
                                     .border_1()
                                     .border_color(rush.hair)
-                                    .shadow(rush.shadow_control())
+                                    .shadow(rush.shadow_lift())
                                     .cursor_pointer()
                                     .smooth()
-                                    .hover_bg(rush.surface)
+                                    .hover_bg(rush.fill)
                                     .active_bg(rush.selection)
                                     .child(
                                         Icon::new(IconName::ArrowDown)
@@ -1755,7 +1757,7 @@ pub fn render_transcript_area(
                                             .type_size(TYPE_SECONDARY)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rush.text)
-                                            .child("Jump to latest"),
+                                            .child("Jump to Latest"),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll_to_bottom(cx);
@@ -1779,9 +1781,7 @@ pub fn render_transcript_area(
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(HEADER_FADE_HEIGHT))
-                        // Keeps the work area's rounded top-left corner.
-                        .rounded_tl(crate::theme::RADIUS_WORK)
+                        .h(HEADER_FADE_HEIGHT)
                         .bg({
                             #[allow(clippy::disallowed_methods)]
                             // Floating chat header fade exception.
@@ -1799,11 +1799,7 @@ pub fn render_transcript_area(
 }
 
 /// Height of the fade behind the floating header: the header row plus a short tail.
-const HEADER_FADE_HEIGHT: f32 = 76.0;
-/// Inner height of the floating header row housing the 44px avatar bot pill.
-const HEADER_ROW_HEIGHT: f32 = 50.0;
-/// Room above the bot pill so it does not sit against the window's top edge.
-pub(super) const HEADER_PILL_TOP: f32 = 10.0;
+const HEADER_FADE_HEIGHT: Pixels = px(68.0);
 
 /// The bot pill toggles the inspector.
 #[allow(clippy::too_many_arguments)]
@@ -1823,9 +1819,8 @@ fn render_transcript_header(
     // centre line.
     window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP))
+        .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pt(px(HEADER_PILL_TOP))
         .pl(lead)
         .pr_4()
         .items_center()
@@ -1840,7 +1835,12 @@ fn render_transcript_header(
                 state.awaiting_first_answer(state.agents_loaded)
             };
             let avatar_el = if loading {
-                crate::theme::skeleton_circle("chat-header-avatar-skeleton", px(36.0), &rush, cx)
+                crate::theme::skeleton_circle(
+                    "chat-header-avatar-skeleton",
+                    CONTROL_HEIGHT,
+                    &rush,
+                    cx,
+                )
             } else {
                 let app = view.app_state().read(cx);
                 let presence = if bot_id == "main" {
@@ -1848,7 +1848,8 @@ fn render_transcript_header(
                 } else {
                     agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                 };
-                static_presence_avatar(agent, bot_id, 36.0, presence, cx).into_any_element()
+                static_presence_avatar(agent, bot_id, f32::from(CONTROL_HEIGHT), presence, cx)
+                    .into_any_element()
             };
             let (display_name, _) = super::roster::split_bot_name_and_role(
                 bot_name,
@@ -1881,7 +1882,7 @@ fn render_transcript_header(
                 let dot_color = if waiting {
                     rush.attention_fill
                 } else {
-                    rush.accent
+                    rush.live
                 };
                 h_flex()
                     .ml_2()
@@ -1904,51 +1905,42 @@ fn render_transcript_header(
                     .max_w_full()
                     .min_w_0()
                     .child(
-                        crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
-                            .h(px(44.0))
-                            .max_w_full()
-                            .min_w_0()
-                            .items_center()
-                            .pl(px(5.0))
-                            .pr(px(14.0 - 6.0 * progress))
-                            .rounded(RADIUS_PILL)
-                            // Solid opaque `surface` pill with an accent border ring so scrolled text stays cleanly hidden.
-                            .bg(rush.surface)
-                            .border_1()
-                            // The ring carries the bot's color, like its avatar and the send button;
-                            // neutral until the bot list says which colour that is.
-                            .border_color(if loading {
-                                rush.border
-                            } else {
-                                accent.fill.opacity(0.75)
-                            })
-                            .shadow(rush.shadow_control())
-                            .cursor_pointer()
-                            .smooth()
-                            .hover_bg(rush.surface)
-                            .hover_border(accent.fill)
-                            .active_bg(rush.selection)
-                            .on_click(on_click)
-                            .child(avatar_el)
-                            .child(name_el)
-                            .children(run_dot)
-                            .child(
-                                div()
-                                    .w(px(16.0 * progress))
-                                    .ml(px(4.0 * progress))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .overflow_hidden()
-                                    .opacity(progress)
-                                    .when(progress <= 0.01, |s| s.invisible())
-                                    .child(
-                                        Icon::new(IconName::ChevronRight)
-                                            .size(crate::theme::ICON_LG)
-                                            .text_color(rush.text_muted),
-                                    ),
-                            ),
+                        crate::theme::toolbar_face(
+                            crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
+                            &rush,
+                        )
+                        .flex_shrink_1()
+                        .max_w_full()
+                        .min_w_0()
+                        .items_center()
+                        .pl(px(3.0))
+                        .pr(px(14.0 - 6.0 * progress))
+                        .cursor_pointer()
+                        .smooth()
+                        .hover_bg(rush.raised)
+                        .hover_border(accent.fill.opacity(0.45))
+                        .active_bg(rush.selection)
+                        .on_click(on_click)
+                        .child(avatar_el)
+                        .child(name_el)
+                        .children(run_dot)
+                        .child(
+                            div()
+                                .w(px(16.0 * progress))
+                                .ml(px(4.0 * progress))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .opacity(progress)
+                                .when(progress <= 0.01, |s| s.invisible())
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .size(crate::theme::ICON_LG)
+                                        .text_color(rush.text_muted),
+                                ),
+                        ),
                     )
             })
         })
@@ -2044,7 +2036,12 @@ fn render_empty_state(
                 .justify_center()
                 .px(padding)
                 .gap_4()
-                .child(super::avatar::render_bot_avatar(agent, &bot.id, 104., cx))
+                .child(portrait_aura(
+                    super::avatar::render_bot_avatar(agent, &bot.id, 104., cx),
+                    px(104.),
+                    bot_accent(agent, &bot.id, rush.is_dark).fill,
+                    &rush,
+                ))
                 .child(
                     v_flex()
                         .max_w(px(360.))

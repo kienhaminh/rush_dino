@@ -1,4 +1,4 @@
-//! Desktop file chats queue work on the owner and never run in server folders.
+//! Desktop file chats queue work on the owner. The only server folder their shell writes is for checks.
 use crate::support::{eventually, tool_llm::ToolHarness};
 use reqwest::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -45,11 +45,11 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
             json!({"path":"brief.txt","message":task.to_string()}),
         )
         .await;
-    let finished = h
+    let chat = h
         .api
-        .wait_terminal(sent["run"]["id"].as_str().unwrap())
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
         .await;
-    assert_eq!(finished["state"], "completed", "{finished}");
+    assert!(chat["round"].is_null(), "{chat}");
     let job: String = sqlx::query_scalar(
         "SELECT state FROM space_local_jobs WHERE space_id=? AND path='offline.md'",
     )
@@ -63,13 +63,14 @@ async fn a_bot_queues_a_write_without_a_server_folder() {
 }
 
 #[tokio::test]
-async fn file_turns_never_use_a_server_folder() {
-    let base = tempfile::tempdir().unwrap();
+async fn file_turns_check_their_work_without_writing_a_server_folder() {
+    // Outside the temp folders, which every check may write.
+    let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": "scout",
                 "description": "Runs shell commands",
@@ -83,13 +84,12 @@ async fn file_turns_never_use_a_server_folder() {
     let space_id = crate::personal_space::local_space(&h.api, &[("notes.md", "doc")]).await;
     let path = "notes.md";
     let shell = |name: &str| {
-        step(
-            "bash",
-            json!({"command":format!("printf x > '{}'",base.path().join(name).display())}),
-        )
+        let outside = base.path().join(name).display().to_string();
+        let command = format!("echo $((6*7)) > sum && cat sum && printf x > '{outside}'");
+        step("bash", json!({ "command": command }))
     };
     let scout_task = json!({"steps":[shell("scout.txt")]}).to_string();
-    let main_task = json!({"steps":[shell("main.txt"),step("message_agent",json!({"to":"scout","content":scout_task}))]});
+    let main_task = json!({"steps":[shell("main.txt"),step("message_bot",json!({"to":"scout","content":scout_task}))]});
     let (status, sent) = h
         .api
         .call(
@@ -99,13 +99,11 @@ async fn file_turns_never_use_a_server_folder() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{sent}");
-    let run_id = sent["run"]["id"].as_str().unwrap().to_owned();
-    let finished = eventually(
-        || async { h.api.get(&format!("/api/runs/{run_id}")).await },
-        |run| run["snapshot"]["state"] == "completed" || run["snapshot"]["state"] == "failed",
-    )
-    .await;
-    assert_eq!(finished["snapshot"]["state"], "completed", "{finished}");
+    let chat = h
+        .api
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
+        .await;
+    assert!(chat["round"].is_null(), "{chat}");
     let scout = eventually(
         || async { tool_results(&h, true) },
         |results| !results.is_empty(),
@@ -114,9 +112,9 @@ async fn file_turns_never_use_a_server_folder() {
     let main = tool_results(&h, false);
     for (bot, results) in [("scout", scout), ("main", main)] {
         assert!(
-            results
-                .iter()
-                .any(|result| result.contains("disabled in a Space chat")),
+            results.iter().any(|result| {
+                result.contains("stdout:\n42") && result.contains("Checks write only in their own")
+            }),
             "{bot}: {results:?}"
         );
         assert!(!base.path().join(format!("{bot}.txt")).exists());
@@ -124,14 +122,14 @@ async fn file_turns_never_use_a_server_folder() {
     let mission = sent["file"]["missionId"].as_str().unwrap();
     let pool = h.state.pool();
     assert!(!sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id=?)"
+        "SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id=?)"
     )
     .bind(mission)
     .fetch_one(pool.as_ref())
     .await
     .unwrap());
     // An existing legacy pin cannot be repurposed as a new local chat.
-    sqlx::query("INSERT INTO mission_folders(mission_id,folder) VALUES (?,?)")
+    sqlx::query("INSERT INTO space_bindings(mission_id,folder) VALUES (?,?)")
         .bind(mission)
         .bind(base.path().to_str().unwrap())
         .execute(pool.as_ref())

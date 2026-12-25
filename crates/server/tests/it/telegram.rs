@@ -24,9 +24,6 @@ mod experience;
 #[path = "telegram_features.rs"]
 mod features;
 
-#[path = "context_handoffs_channel.rs"]
-mod context_handoffs_channel;
-
 const SECRET: &str = "telegram-it-operator-secret";
 const BAD_TOKEN: &str = "111222:REJECTED_SECRET_TOKEN_99999";
 
@@ -165,7 +162,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     let (status, bad_res) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({ "botToken": BAD_TOKEN })),
         )
         .await;
@@ -176,7 +173,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
     let (status, connected) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({ "botToken": VALID_TOKEN })),
         )
         .await;
@@ -266,7 +263,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
         }
     }));
     let after_pair = support::eventually(
-        || api.call(Method::GET, "/api/agents/main/telegram", None),
+        || api.call(Method::GET, "/api/bots/main/telegram", None),
         |(_, body)| body["state"] == "connected",
     )
     .await;
@@ -320,7 +317,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
 
     // 6. Disconnect removes token from credentials.toml and clears DB row.
     let (status, disconnected) = api
-        .call(Method::DELETE, "/api/agents/main/telegram", None)
+        .call(Method::DELETE, "/api/bots/main/telegram", None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(disconnected["state"], "disconnected");
@@ -334,7 +331,7 @@ async fn per_bot_telegram_connects_pairs_private_dm_and_routes_messages() {
 async fn enabling_imported_telegram_keeps_the_chat_and_update_cursor() {
     let home = tempfile::tempdir().unwrap();
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let path = "/api/agents/main/telegram";
+    let path = "/api/bots/main/telegram";
     pair_dm(&api, &tg, "main", 10, 777).await;
     sqlx::query(
         "UPDATE bot_telegram_connections SET enabled = 0, state = 'disconnected',
@@ -445,14 +442,14 @@ async fn desktop_turn(api: &Signed, state: &rushdino_server::AppState, bot: &str
         let (status, assignment) = api
             .call(
                 Method::POST,
-                &format!("/api/agents/{bot}/assign"),
+                &format!("/api/bots/{bot}/assign"),
                 Some(json!({"message": message})),
             )
             .await;
         assert!(status.is_success(), "{assignment}");
         let id = assignment["assignmentId"].as_str().unwrap().to_owned();
         let finished = support::eventually(|| async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM agent_messages WHERE reply_to_message_id=?1 AND to_agent='operator')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM bot_messages WHERE reply_to_message_id=?1 AND to_agent='operator')")
                 .bind(&id).fetch_one(state.pool().as_ref()).await.unwrap()
         }, |finished| *finished).await;
         assert!(finished, "peer desktop assignment did not finish");
@@ -501,7 +498,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
             let (status, body) = api
                 .call(
                     Method::POST,
-                    "/api/agents",
+                    "/api/bots",
                     Some(json!({
                         "name": bot, "description":"Sales", "systemPrompt":"You are Sales.",
                         "inboxEnabled":true, "create":true, "greet":false
@@ -577,7 +574,7 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
             let (status, body) = api
                 .call(
                     Method::POST,
-                    "/api/agents",
+                    "/api/bots",
                     Some(json!({
                         "name": bot, "description": "Sales", "systemPrompt": "You are Sales.",
                         "inboxEnabled": true, "create": true, "greet": false
@@ -685,7 +682,7 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         }
 
         let (status, _) = api
-            .call(Method::DELETE, &format!("/api/agents/{bot}/telegram"), None)
+            .call(Method::DELETE, &format!("/api/bots/{bot}/telegram"), None)
             .await;
         assert_eq!(status, StatusCode::OK);
         tg.updates.lock().unwrap().clear();
@@ -850,8 +847,6 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "channel_send",
             "channel_history",
             "channel_memory",
-            "channel_delivery",
-            "channel_react",
             "web_search",
             "generate_image",
         ] {
@@ -864,7 +859,6 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "bash",
             "read",
             "routines",
-            "channel_schedule",
             "knowledge",
             "channel_profile",
             "channel_roles",
@@ -873,7 +867,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "edit",
             "glob",
             "grep",
-            "background_process",
+            "grep",
         ] {
             assert!(
                 !tools.iter().any(|tool| tool == hidden),
@@ -885,7 +879,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     // 3. The turn was untrusted, carried the card, and ran on the channel's own conversation.
     let pool = state.pool();
     let (card, verified, root): (Option<String>, i64, Option<String>) = sqlx::query_as(
-        "SELECT channel_card, permission_verified, root_chat_conversation_id FROM agent_messages \
+        "SELECT channel_card, permission_verified, root_chat_conversation_id FROM bot_messages \
          WHERE from_agent = ?1",
     )
     .bind(format!("channel:{channel_id}"))
@@ -1037,7 +1031,7 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     let (status, body) = api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({
                 "name": "sales",
                 "description": "Answers customers",
@@ -1051,7 +1045,7 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     let (status, connected) = api
         .call(
             Method::PUT,
-            "/api/agents/sales/telegram",
+            "/api/bots/sales/telegram",
             Some(json!({ "botToken": VALID_TOKEN })),
         )
         .await;
@@ -1124,7 +1118,7 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
             tools.iter().any(|tool| tool == "channel_send")
                 && !tools
                     .iter()
-                    .any(|tool| matches!(tool.as_str(), "bash" | "read" | "channel_schedule")),
+                    .any(|tool| matches!(tool.as_str(), "bash" | "read")),
             "unexpected teammate catalog: {tools:?}"
         );
     }
@@ -1506,7 +1500,7 @@ async fn reconnect_rechecks_known_group_after_missed_membership_update() {
     let (status, response) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({"botToken": VALID_TOKEN})),
         )
         .await;
@@ -1549,7 +1543,7 @@ async fn reconnect_rechecks_known_group_after_missed_membership_update() {
     let (status, response) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({"botToken": VALID_TOKEN})),
         )
         .await;
@@ -1613,7 +1607,7 @@ async fn reconciliation_skips_ambiguous_group_and_confirms_departures() {
     let (status, response) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({"botToken": VALID_TOKEN})),
         )
         .await;
@@ -1658,7 +1652,7 @@ async fn reconciliation_skips_ambiguous_group_and_confirms_departures() {
     let (status, response) = api
         .call(
             Method::PUT,
-            "/api/agents/main/telegram",
+            "/api/bots/main/telegram",
             Some(json!({"botToken": VALID_TOKEN})),
         )
         .await;
@@ -1687,7 +1681,7 @@ async fn reconciliation_skips_ambiguous_group_and_confirms_departures() {
 async fn two_group_accounts_route_one_reply_and_keep_working_after_the_lead_leaves() {
     let home = tempfile::tempdir().expect("home");
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let (status, body) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, body) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -1696,7 +1690,7 @@ async fn two_group_accounts_route_one_reply_and_keep_working_after_the_lead_leav
         let (status, body) = api
             .call(
                 Method::PUT,
-                &format!("/api/agents/{bot}/telegram"),
+                &format!("/api/bots/{bot}/telegram"),
                 Some(json!({"botToken": token})),
             )
             .await;
@@ -1835,7 +1829,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
     const MESSAGE: &str = "I finished the rollout checklist.";
     let home = tempfile::tempdir().expect("home");
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let (status, body) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, body) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -1844,7 +1838,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
         let (status, body) = api
             .call(
                 Method::PUT,
-                &format!("/api/agents/{bot}/telegram"),
+                &format!("/api/bots/{bot}/telegram"),
                 Some(json!({"botToken": token})),
             )
             .await;
@@ -1870,7 +1864,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
         }
         let card = support::text_of(last);
         (card.contains("seat: member") && current_channel_message(last)?.contains(MESSAGE))
-            .then(|| json!({"tool": "channel_react", "args": {"emoji": "👍"}}))
+            .then(|| json!({"tool": "channel_send", "args": {"react_emoji": "👍"}}))
     }));
     *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
         let messages = body["messages"].as_array()?;
@@ -1900,7 +1894,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
         )]
     );
     let turns = support::eventually(|| async {
-        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
+        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN bot_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
             .bind(&channel).fetch_all(state.pool().as_ref()).await.unwrap()
     }, |turns| turns.len() == 2 && turns.iter().all(|turn| turn.1 == "processed")).await;
     let main_bot_id = rushdino_common::bot_identity::main_id(state.pool().as_ref())
@@ -1941,7 +1935,7 @@ async fn group_member_reacts_to_current_human_message_without_posting_or_waking_
 async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent() {
     let home = tempfile::tempdir().expect("home");
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let (status, body) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, body) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -1950,7 +1944,7 @@ async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent(
         let (status, body) = api
             .call(
                 Method::PUT,
-                &format!("/api/agents/{bot}/telegram"),
+                &format!("/api/bots/{bot}/telegram"),
                 Some(json!({"botToken": token})),
             )
             .await;
@@ -2163,7 +2157,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
     const SIGNOFF: &str = "Ừ Sales, mình cùng bàn tiếp nhé.";
     let home = tempfile::tempdir().expect("home");
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let (status, body) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, body) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -2172,7 +2166,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         let (status, body) = api
             .call(
                 Method::PUT,
-                &format!("/api/agents/{bot}/telegram"),
+                &format!("/api/bots/{bot}/telegram"),
                 Some(json!({"botToken": token})),
             )
             .await;
@@ -2216,7 +2210,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         } else {
             return None;
         };
-        Some(json!({"tool": "channel_delivery", "args": args}))
+        Some(json!({"tool": "channel_send", "args": args}))
     }));
     let (card_main, card_sales) = (main_bot_id.clone(), sales_bot_id.clone());
     *tg.responder.lock().unwrap() = Some(Arc::new(move |body| {
@@ -2328,7 +2322,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
         ]
     );
     let human_turns = support::eventually(|| async {
-        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN agent_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
+        sqlx::query_as::<_, (String, String)>("SELECT turn.bot_id, request.state FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id JOIN bot_messages request ON request.id=turn.agent_message_id WHERE source.channel_id=?1 AND source.direction='in' AND source.platform_message_id='100' ORDER BY (SELECT is_main FROM bots WHERE id=turn.bot_id) DESC")
             .bind(&channel).fetch_all(state.pool().as_ref()).await.unwrap()
     }, |rows| rows.len() == 2 && rows.iter().all(|row| row.1 == "processed")).await;
     assert_eq!(
@@ -2356,7 +2350,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
             sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT source.bot_id, source.platform_message_id, turn.bot_id, request.state \
                  FROM channel_message_turns turn JOIN channel_messages source ON source.id=turn.inbound_id \
-                 JOIN agent_messages request ON request.id=turn.agent_message_id \
+                 JOIN bot_messages request ON request.id=turn.agent_message_id \
                  WHERE source.channel_id=?1 AND source.direction='out' ORDER BY source.rowid",
             )
             .bind(&channel)
@@ -2463,7 +2457,7 @@ async fn group_peers_continue_a_human_request_via_delivered_posts() {
 async fn operator_group_greeting_reaches_each_speaking_seat_once() {
     let home = tempfile::tempdir().expect("home");
     let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
-    let (status, body) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, body) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -2472,7 +2466,7 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
         let (status, body) = api
             .call(
                 Method::PUT,
-                &format!("/api/agents/{bot}/telegram"),
+                &format!("/api/bots/{bot}/telegram"),
                 Some(json!({"botToken": token})),
             )
             .await;
@@ -2534,8 +2528,8 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
         })
         .collect();
     assert_eq!(turns.len(), 2, "expected one provider turn per seat");
-    let main_services = api.get("/api/agents/main/service-identities").await;
-    let peer_services = api.get("/api/agents/sales/service-identities").await;
+    let main_services = api.get("/api/bots/main/service-identities").await;
+    let peer_services = api.get("/api/bots/sales/service-identities").await;
     let main_id = experience::service_id(&main_services, "telegram");
     let peer_id = experience::service_id(&peer_services, "telegram");
     assert_ne!(main_id, peer_id);
@@ -2758,7 +2752,7 @@ async fn channel_send_photo_from_topic_and_paired_dm_uses_current_destination() 
     );
     topic_barrier.release();
     let topic_done = support::eventually(|| async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='100' AND a.state='processed')")
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='100' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
     }, |done| *done).await;
     assert!(topic_done);
@@ -2873,7 +2867,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
             prompt,
         ));
         let processed = support::eventually(|| async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
                 .bind(message_id.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
         }, |done| *done).await;
         assert!(processed, "group turn for {prompt} did not complete");
@@ -2987,7 +2981,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
             assert!(!outcome.contains("[tool_error:"), "{outcome}");
         }
         let processed = support::eventually(|| async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
                 .bind(message_id.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
         }, |done| *done).await;
         assert!(processed, "group turn for {prompt} did not complete");
@@ -3148,7 +3142,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
         VIDEO
     );
     let completed = support::eventually(|| async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='107' AND a.state='processed')")
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='107' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
     }, |done| *done).await;
     assert!(completed, "group video turn did not complete");
@@ -3173,7 +3167,7 @@ async fn group_output_filter_blocks_a_sensitive_reply_before_transport_or_peer_h
     let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
     let channel_id = channels[0]["id"].as_str().unwrap();
 
-    let (status, created) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, created) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -3181,7 +3175,7 @@ async fn group_output_filter_blocks_a_sensitive_reply_before_transport_or_peer_h
     let (status, connected) = api
         .call(
             Method::PUT,
-            "/api/agents/sales/telegram",
+            "/api/bots/sales/telegram",
             Some(json!({"botToken": SECOND_TOKEN})),
         )
         .await;
@@ -3416,7 +3410,7 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
         tg.requests.lock().unwrap().clear();
         tg.updates.lock().unwrap().push(inbound);
         let completed = support::eventually(|| async {
-            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id=?1 AND a.state='processed')")
                 .bind(message.to_string()).fetch_one(state.pool().as_ref()).await.unwrap()
         }, |done| *done).await;
         assert!(completed, "turn for sender {sender} did not complete");
@@ -3432,7 +3426,7 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             }
             assert!(!names.iter().any(|n| matches!(
                 n.as_str(),
-                "routines" | "channel_roles" | "manage_bots" | "channel_schedule" | "browser"
+                "routines" | "channel_roles" | "manage_bots" | "browser"
             )));
         }
         let requests = tg.requests.lock().unwrap().clone();

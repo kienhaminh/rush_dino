@@ -212,34 +212,30 @@ mod desktop_service_tests {
     }
 
     #[test]
-    fn registration_worker() {
-        let Some(home) = std::env::var_os("RUSHDINO_TEST_REGISTRATION_HOME") else {
-            return;
-        };
-        let home = std::path::PathBuf::from(home);
-        let _guard = lock_desktop_service(&home).unwrap();
-        let marker = home.join("fake-running-service");
-        if !marker.exists() {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            std::fs::write(&marker, b"first installation").unwrap();
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(home.join("registrations"))
-                .unwrap();
-            use std::io::Write as _;
-            writeln!(file, "registered").unwrap();
-        }
-    }
-
-    #[test]
     fn simultaneous_registrations_and_upgrade_reuse_running_service() {
+        if let Some(home) = std::env::var_os("RUSHDINO_TEST_REGISTRATION_HOME") {
+            let home = std::path::PathBuf::from(home);
+            let _guard = lock_desktop_service(&home).unwrap();
+            let marker = home.join("fake-running-service");
+            if !marker.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                std::fs::write(&marker, b"first installation").unwrap();
+                let mut file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(home.join("registrations"))
+                    .unwrap();
+                use std::io::Write as _;
+                writeln!(file, "registered").unwrap();
+            }
+            return;
+        }
         let home = tempfile::tempdir().unwrap();
         let launch = || {
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "commands::start::desktop_service_tests::registration_worker",
+                    "commands::start::desktop_service_tests::simultaneous_registrations_and_upgrade_reuse_running_service",
                 ])
                 .env("RUSHDINO_TEST_REGISTRATION_HOME", home.path())
                 .stdout(std::process::Stdio::null())

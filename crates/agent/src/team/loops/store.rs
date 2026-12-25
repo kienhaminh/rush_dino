@@ -10,11 +10,6 @@ use crate::{
 };
 
 use super::{
-    goals::{
-        insert_goal_in, load_goal, load_goals_map, transition_goal_terminal, update_goal_progress,
-        validate_goal_input, AgentLoopGoal, DEFAULT_GOAL_INTERVAL_SECS, GOAL_STATUS_ABANDONED,
-        GOAL_STATUS_ACTIVE, GOAL_STATUS_BLOCKED, GOAL_STATUS_COMPLETED,
-    },
     schedule::{
         format_utc, normalize_timezone, stored_schedule, validate_once_run_at,
         validate_playbook_settings, validate_schedule, CHANNEL_MAX_ACTIVE_ONE_SHOTS,
@@ -74,7 +69,7 @@ impl AgentLoopStore {
         let rows = match agent_id.map(normalize_agent_name).filter(|s| !s.is_empty()) {
             Some(agent_id) => {
                 sqlx::query(&format!(
-                    "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC"
+                    "SELECT {LOOP_COLUMNS} FROM routines WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC"
                 ))
                 .bind(agent_id)
                 .fetch_all(self.pool.as_ref())
@@ -82,35 +77,23 @@ impl AgentLoopStore {
             }
             None => {
                 sqlx::query(&format!(
-                    "SELECT {LOOP_COLUMNS} FROM agent_loops ORDER BY created_at DESC, name ASC"
+                    "SELECT {LOOP_COLUMNS} FROM routines ORDER BY created_at DESC, name ASC"
                 ))
                 .fetch_all(self.pool.as_ref())
                 .await?
             }
         };
-        let mut items: Vec<AgentLoop> = rows
-            .into_iter()
-            .map(Self::map_row)
-            .collect::<Result<Vec<_>>>()?;
-        let mut goals = load_goals_map(self.pool.as_ref()).await?;
-        for item in &mut items {
-            item.goal = goals.remove(&item.id);
-        }
-        Ok(items)
+        rows.into_iter().map(Self::map_row).collect()
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
         let row = sqlx::query(&format!(
-            "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE id = ?1"
+            "SELECT {LOOP_COLUMNS} FROM routines WHERE id = ?1"
         ))
         .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?;
-        let Some(mut item) = row.map(Self::map_row).transpose()? else {
-            return Ok(None);
-        };
-        item.goal = load_goal(self.pool.as_ref(), &item.id).await?;
-        Ok(Some(item))
+        row.map(Self::map_row).transpose()
     }
 
     /// Whether `chat_id` is a live desktop chat, paired Telegram DM, or active channel a routine
@@ -165,27 +148,11 @@ impl AgentLoopStore {
         if name.is_empty() {
             return Err(AppError::Validation("loop name is required".to_owned()));
         }
-        let validated_goal = input
-            .goal
-            .as_ref()
-            .map(|g| validate_goal_input(g, now))
-            .transpose()?;
         let skill_name = normalize_skill_name(input.skill_name.as_deref())?;
-        let prompt = {
-            let trimmed = input.prompt.trim().to_owned();
-            if trimmed.is_empty() {
-                if let Some(goal) = &validated_goal {
-                    goal.desired_outcome.clone()
-                } else {
-                    trimmed
-                }
-            } else {
-                trimmed
-            }
-        };
+        let prompt = input.prompt.trim().to_owned();
         if prompt.is_empty() && skill_name.is_none() {
             return Err(AppError::Validation(
-                "loop prompt, skillName, or goal is required".to_owned(),
+                "loop prompt or skillName is required".to_owned(),
             ));
         }
         let playbook_settings_json = validate_playbook_settings(input.playbook_settings.as_ref())?;
@@ -207,12 +174,6 @@ impl AgentLoopStore {
             has_once_time,
             has_recurring_time,
         )?;
-        if validated_goal.is_some() && schedule_kind != SCHEDULE_KIND_RECURRING {
-            return Err(AppError::Validation(
-                "goals must use scheduleKind `recurring` with bounded maxChecks or expiresAt"
-                    .to_owned(),
-            ));
-        }
         if channel_bounded && schedule_kind != SCHEDULE_KIND_ONCE {
             return Err(AppError::Validation(
                 "outside channels may only schedule one-shot check-ins".to_owned(),
@@ -231,7 +192,7 @@ impl AgentLoopStore {
             .map(validate_model_tier)
             .transpose()?;
         let timezone = normalize_timezone(input.timezone.as_deref())?;
-        let quiet_if_empty = if channel_bounded || validated_goal.is_some() {
+        let quiet_if_empty = if channel_bounded {
             true
         } else {
             input
@@ -239,12 +200,7 @@ impl AgentLoopStore {
                 .unwrap_or(schedule_kind == SCHEDULE_KIND_ONCE)
         };
         let enabled = input.enabled.unwrap_or(true);
-        let effective_interval_secs =
-            if validated_goal.is_some() && input.interval_secs.is_none() && cron_expr.is_none() {
-                Some(DEFAULT_GOAL_INTERVAL_SECS)
-            } else {
-                input.interval_secs
-            };
+        let effective_interval_secs = input.interval_secs;
 
         let (
             interval_secs,
@@ -358,7 +314,7 @@ impl AgentLoopStore {
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
-            "INSERT INTO agent_loops \
+            "INSERT INTO routines \
              (id, agent_id, name, prompt, schedule_kind, run_at, delivery_mode, skill_name, \
               playbook_settings_json, parent_loop_id, rearm_count, max_rearms, \
               interval_secs, cron_expr, enabled, model_tier, \
@@ -388,9 +344,6 @@ impl AgentLoopStore {
         .bind(origin_chat_id)
         .execute(&mut *tx)
         .await?;
-        if let Some(goal) = &validated_goal {
-            insert_goal_in(&mut tx, &id, goal, &now_str).await?;
-        }
         tx.commit().await?;
 
         self.get(&id)
@@ -468,27 +421,8 @@ impl AgentLoopStore {
             Some(val) => normalize_timezone(val.as_deref())?,
             None => current.timezone,
         };
-        let quiet_if_empty = if current.goal.is_some() {
-            if input.quiet_if_empty == Some(false) {
-                return Err(AppError::Validation(
-                    "goal loops must keep quietIfEmpty enabled".to_owned(),
-                ));
-            }
-            true
-        } else {
-            input.quiet_if_empty.unwrap_or(current.quiet_if_empty)
-        };
+        let quiet_if_empty = input.quiet_if_empty.unwrap_or(current.quiet_if_empty);
         let enabled = input.enabled.unwrap_or(current.enabled);
-        if enabled && !current.enabled {
-            if let Some(goal) = &current.goal {
-                if goal.goal_status != GOAL_STATUS_ACTIVE {
-                    return Err(AppError::Conflict(format!(
-                        "cannot re-enable a {} goal",
-                        goal.goal_status
-                    )));
-                }
-            }
-        }
 
         let (interval_secs, cron_expr, run_at, next_run_at) =
             if current.schedule_kind == SCHEDULE_KIND_ONCE {
@@ -558,7 +492,7 @@ impl AgentLoopStore {
         let now_str = format_utc(now);
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET name = ?2, prompt = ?3, run_at = ?4, delivery_mode = ?5, skill_name = ?6, \
                  playbook_settings_json = ?7, max_rearms = ?8, \
                  interval_secs = ?9, cron_expr = ?10, enabled = ?11, \
@@ -593,7 +527,7 @@ impl AgentLoopStore {
     async fn ensure_room_for_enabled(&self) -> Result<()> {
         let max_routines = self.max_enabled_routines();
         let enabled: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'recurring'",
+            "SELECT COUNT(*) FROM routines WHERE enabled = 1 AND schedule_kind = 'recurring'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
@@ -614,7 +548,7 @@ impl AgentLoopStore {
     ) -> Result<()> {
         let max_one_shots = self.max_active_one_shots();
         let total: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'once'",
+            "SELECT COUNT(*) FROM routines WHERE enabled = 1 AND schedule_kind = 'once'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
@@ -627,7 +561,7 @@ impl AgentLoopStore {
             let active_in_chat: i64 = match scoped_agent_id {
                 Some(agent_id) => {
                     sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM agent_loops \
+                        "SELECT COUNT(*) FROM routines \
                          WHERE enabled = 1 AND schedule_kind = 'once' \
                            AND origin_chat_id = ?1 AND agent_id = ?2",
                     )
@@ -638,7 +572,7 @@ impl AgentLoopStore {
                 }
                 None => {
                     sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM agent_loops \
+                        "SELECT COUNT(*) FROM routines \
                          WHERE enabled = 1 AND schedule_kind = 'once' \
                            AND origin_chat_id = ?1",
                     )
@@ -656,66 +590,8 @@ impl AgentLoopStore {
         Ok(())
     }
 
-    pub async fn update_goal_progress(
-        &self,
-        loop_id: &str,
-        current_state: Option<&str>,
-        next_step: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        update_goal_progress(self.pool.as_ref(), loop_id, current_state, next_step, now).await
-    }
-
-    pub async fn complete_goal(
-        &self,
-        loop_id: &str,
-        summary: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_COMPLETED,
-            summary,
-            now,
-        )
-        .await
-    }
-
-    pub async fn block_goal(
-        &self,
-        loop_id: &str,
-        reason: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_BLOCKED,
-            reason,
-            now,
-        )
-        .await
-    }
-
-    pub async fn abandon_goal(
-        &self,
-        loop_id: &str,
-        reason: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_ABANDONED,
-            reason,
-            now,
-        )
-        .await
-    }
-
     pub async fn delete(&self, id: &str) -> Result<()> {
-        let result = sqlx::query("DELETE FROM agent_loops WHERE id = ?1")
+        let result = sqlx::query("DELETE FROM routines WHERE id = ?1")
             .bind(id)
             .execute(self.pool.as_ref())
             .await?;
@@ -751,7 +627,7 @@ impl AgentLoopStore {
     ) -> Result<()> {
         let now_str = format_utc(now);
         sqlx::query(
-            "UPDATE agent_loop_runs \
+            "UPDATE routine_runs \
              SET status = ?2, summary = ?3, error = ?4, finished_at = ?5 \
              WHERE message_id = ?1",
         )
@@ -764,7 +640,7 @@ impl AgentLoopStore {
         .await?;
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET last_status = ?2, last_error = ?3, updated_at = ?4 \
              WHERE id = ?1",
         )
@@ -785,7 +661,7 @@ impl AgentLoopStore {
         let rows = sqlx::query(
             "WITH history AS ( \
                  SELECT id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at \
-                 FROM agent_loop_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2 \
+                 FROM routine_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2 \
              ) \
              SELECT h.*, r.id AS run_id, t.trace_id AS trace_id, \
                  u.prompt_tokens, u.completion_tokens, u.total_tokens \
@@ -880,7 +756,7 @@ impl AgentLoopStore {
         let now_str = format_utc(now);
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET enabled = ?20, next_run_at = ?2, last_run_at = ?3, last_message_id = ?4, \
                  last_status = ?5, last_error = ?6, updated_at = ?7 \
              WHERE id = ?1 AND next_run_at IS ?8 AND enabled = ?9 AND updated_at = ?10 \

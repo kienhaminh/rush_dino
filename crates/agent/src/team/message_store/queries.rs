@@ -9,7 +9,7 @@ use crate::team_inbox::MAX_MISSION_HOPS;
 
 impl AgentMessageStore {
     pub async fn get(&self, message_id: &str) -> Result<Option<AgentMessage>> {
-        let sql = format!("SELECT {SELECT_COLUMNS} FROM agent_messages WHERE id = ?1");
+        let sql = format!("SELECT {SELECT_COLUMNS} FROM bot_messages WHERE id = ?1");
         let row = sqlx::query(&sql)
             .bind(message_id)
             .fetch_optional(self.pool.as_ref())
@@ -21,12 +21,12 @@ impl AgentMessageStore {
     pub async fn inbox(&self, agent_name: &str, unread_only: bool) -> Result<Vec<AgentMessage>> {
         let query = if unread_only {
             format!(
-                "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE to_agent = ?1 AND read = 0 \
+                "SELECT {SELECT_COLUMNS} FROM bot_messages WHERE to_agent = ?1 AND read = 0 \
                  ORDER BY created_at DESC LIMIT 20"
             )
         } else {
             format!(
-                "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE to_agent = ?1 \
+                "SELECT {SELECT_COLUMNS} FROM bot_messages WHERE to_agent = ?1 \
                  ORDER BY created_at DESC LIMIT 20"
             )
         };
@@ -40,9 +40,8 @@ impl AgentMessageStore {
     }
 
     pub async fn list_all(&self, limit: i64) -> Result<Vec<AgentMessage>> {
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages ORDER BY created_at DESC LIMIT ?1"
-        );
+        let sql =
+            format!("SELECT {SELECT_COLUMNS} FROM bot_messages ORDER BY created_at DESC LIMIT ?1");
         let rows = sqlx::query(&sql)
             .bind(limit)
             .fetch_all(self.pool.as_ref())
@@ -77,7 +76,7 @@ impl AgentMessageStore {
         exclude_root_source: Option<&str>,
     ) -> Result<Vec<AgentMessage>> {
         let mut qb = sqlx::QueryBuilder::<sqlx::Sqlite>::new(format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE 1=1"
+            "SELECT {SELECT_COLUMNS} FROM bot_messages WHERE 1=1"
         ));
         if let Some((created_at, id)) = before {
             qb.push(" AND (created_at < ")
@@ -111,7 +110,7 @@ impl AgentMessageStore {
             qb.push(" AND mission_id = ").push_bind(mission_id);
         }
         if let Some(source) = exclude_root_source {
-            qb.push(" AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = agent_messages.root_chat_conversation_id AND c.source = ")
+            qb.push(" AND NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id = bot_messages.root_chat_conversation_id AND c.source = ")
                 .push_bind(source)
                 .push(")");
         }
@@ -122,30 +121,10 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
-    pub async fn list_for_chat_or_mission(
-        &self,
-        conversation_id: &str,
-        mission_id: &str,
-        limit: i64,
-    ) -> Result<Vec<AgentMessage>> {
-        let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages \
-             WHERE mission_id = ?1 OR root_chat_conversation_id = ?2 \
-             ORDER BY created_at ASC, id ASC LIMIT ?3"
-        );
-        let rows = sqlx::query(&sql)
-            .bind(mission_id)
-            .bind(conversation_id)
-            .bind(limit)
-            .fetch_all(self.pool.as_ref())
-            .await?;
-        rows.into_iter().map(Self::map_row).collect()
-    }
-
     pub async fn replies(&self, message_id: &str) -> Result<(Vec<AgentMessage>, bool)> {
         const REPLY_LIMIT: i64 = 100;
         let sql = format!(
-            "SELECT {SELECT_COLUMNS} FROM agent_messages WHERE reply_to_message_id = ?1 \
+            "SELECT {SELECT_COLUMNS} FROM bot_messages WHERE reply_to_message_id = ?1 \
              ORDER BY created_at ASC, id ASC LIMIT ?2"
         );
         let rows = sqlx::query(&sql)
@@ -165,16 +144,18 @@ impl AgentMessageStore {
 
     pub async fn claim_next_pending(&self, agent_name: &str) -> Result<Option<AgentMessage>> {
         let sql = format!(
-            "UPDATE agent_messages SET state = 'processing' \
+            "UPDATE bot_messages SET state = 'processing' \
              WHERE id = ( \
-                 SELECT id FROM agent_messages \
+                 SELECT id FROM bot_messages \
                  WHERE queue_key = ?1 AND state = 'pending' \
+                   AND (not_before IS NULL OR not_before <= ?2) \
                  ORDER BY created_at ASC, rowid ASC LIMIT 1 \
              ) AND state = 'pending' \
              RETURNING {SELECT_COLUMNS}"
         );
         let row = sqlx::query(&sql)
             .bind(agent_name)
+            .bind(chrono::Utc::now().to_rfc3339())
             .fetch_optional(self.pool.as_ref())
             .await?;
 
@@ -185,7 +166,7 @@ impl AgentMessageStore {
     pub(crate) async fn has_active_siblings_for_mission(&self, mission_id: &str) -> Result<bool> {
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS( \
-                 SELECT 1 FROM agent_messages \
+                 SELECT 1 FROM bot_messages \
                  WHERE mission_id = ?1 \
                    AND to_agent != (SELECT id FROM bots WHERE is_main=1) \
                    AND state IN ('pending', 'processing') \
@@ -205,7 +186,7 @@ impl AgentMessageStore {
     ) -> Result<Vec<(String, String, String)>> {
         let rows = sqlx::query(
             "SELECT b.slug, m.state, m.kind \
-             FROM agent_messages m \
+             FROM bot_messages m \
              JOIN bots b ON b.id = m.to_agent \
              WHERE m.mission_id = ?1 \
                AND b.is_main = 0 \
@@ -235,7 +216,7 @@ impl AgentMessageStore {
         mission_id: &str,
     ) -> Result<Vec<AgentMessage>> {
         let sql = format!(
-            "UPDATE agent_messages SET state = 'processing' \
+            "UPDATE bot_messages SET state = 'processing' \
              WHERE queue_key = ?1 \
                AND mission_id = ?2 \
                AND state = 'pending' \
@@ -260,7 +241,7 @@ impl AgentMessageStore {
 
     pub async fn mark_processed(&self, message_id: &str) -> Result<()> {
         sqlx::query(
-            "UPDATE agent_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",
+            "UPDATE bot_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",
         )
         .bind(message_id)
         .execute(self.pool.as_ref())
@@ -270,7 +251,7 @@ impl AgentMessageStore {
 
     pub async fn requeue(&self, message_id: &str) -> Result<()> {
         sqlx::query(
-            "UPDATE agent_messages SET state = 'pending' WHERE id = ? AND state = 'processing'",
+            "UPDATE bot_messages SET state = 'pending' WHERE id = ? AND state = 'processing'",
         )
         .bind(message_id)
         .execute(self.pool.as_ref())
@@ -280,7 +261,7 @@ impl AgentMessageStore {
 
     /// Legacy scheduler notifications never consumed the direct-message hop budget.
     pub async fn mission_hop_count(&self, mission_id: &str) -> Result<i64> {
-        let count = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE mission_id = ?1 AND from_agent <> 'system:room'")
+        let count = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE mission_id = ?1 AND from_agent <> 'system:room'")
             .bind(mission_id)
             .fetch_one(self.pool.as_ref())
             .await?;
@@ -292,11 +273,11 @@ impl AgentMessageStore {
     /// from either of them.
     pub async fn pair_streak(&self, a: &str, b: &str, since: &str) -> Result<i64> {
         let count = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_messages \
+            "SELECT COUNT(*) FROM bot_messages \
              WHERE reply_to_message_id IS NULL \
                AND ((from_agent = ?1 AND to_agent = ?2) OR (from_agent = ?2 AND to_agent = ?1)) \
                AND created_at > ?3 \
-               AND created_at > COALESCE((SELECT MAX(created_at) FROM agent_messages \
+               AND created_at > COALESCE((SELECT MAX(created_at) FROM bot_messages \
                    WHERE (from_agent IN (?1, ?2)) <> (to_agent IN (?1, ?2))), '')",
         )
         .bind(a)
@@ -308,18 +289,16 @@ impl AgentMessageStore {
     }
 
     pub async fn mark_failed(&self, message_id: &str, reason: &str) -> Result<()> {
-        sqlx::query(
-            "UPDATE agent_messages SET state = 'failed', failure_reason = ?2 WHERE id = ?1",
-        )
-        .bind(message_id)
-        .bind(reason)
-        .execute(self.pool.as_ref())
-        .await?;
+        sqlx::query("UPDATE bot_messages SET state = 'failed', failure_reason = ?2 WHERE id = ?1")
+            .bind(message_id)
+            .bind(reason)
+            .execute(self.pool.as_ref())
+            .await?;
         Ok(())
     }
 
     pub async fn mark_read(&self, message_id: &str) -> Result<()> {
-        sqlx::query("UPDATE agent_messages SET read = 1 WHERE id = ?1")
+        sqlx::query("UPDATE bot_messages SET read = 1 WHERE id = ?1")
             .bind(message_id)
             .execute(self.pool.as_ref())
             .await?;
@@ -340,7 +319,7 @@ impl AgentMessageStore {
         let main_id = rushdino_common::bot_identity::main_id(&self.pool).await?;
         // A completed runtime result is durable even if the server stopped before inbox delivery.
         let completed = sqlx::query(
-            "SELECT m.id, m.queue_key, r.output_text FROM agent_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
+            "SELECT m.id, m.queue_key, r.output_text FROM bot_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
              JOIN runtime_runs r ON r.id=p.run_id WHERE m.state='processing' AND r.state='completed' AND r.output_text IS NOT NULL",
         ).fetch_all(self.pool.as_ref()).await?;
         for row in completed {
@@ -393,10 +372,9 @@ impl AgentMessageStore {
                 .await?;
             }
         }
-        let rows =
-            sqlx::query("SELECT id, queue_key FROM agent_messages WHERE state = 'processing'")
-                .fetch_all(self.pool.as_ref())
-                .await?;
+        let rows = sqlx::query("SELECT id, queue_key FROM bot_messages WHERE state = 'processing'")
+            .fetch_all(self.pool.as_ref())
+            .await?;
         let mut candidates = Vec::new();
         for row in rows {
             let id: String = row.try_get("id")?;
@@ -426,7 +404,7 @@ impl AgentMessageStore {
             } else {
                 reason
             };
-            let changed = sqlx::query("UPDATE agent_messages SET state='failed', failure_reason=?2 WHERE id=?1 AND state='processing'")
+            let changed = sqlx::query("UPDATE bot_messages SET state='failed', failure_reason=?2 WHERE id=?1 AND state='processing'")
                 .bind(&message.id).bind(failure).execute(&mut *tx).await?.rows_affected();
             if changed > 0 {
                 if let Some(loop_id) = message.loop_id.as_deref() {
@@ -466,7 +444,7 @@ impl AgentMessageStore {
                 // A routine may have handed work to another bot. Do not forward that
                 // work to Main if its routine's originating chat is no longer available.
                 let unavailable_routine_origin: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE loop_id IS NOT NULL AND root_chat_conversation_id=?1) \
+                    "SELECT EXISTS(SELECT 1 FROM bot_messages WHERE loop_id IS NOT NULL AND root_chat_conversation_id=?1) \
                      AND NOT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND owner_id='local' \
                        AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL)",
                 ).bind(destination).fetch_one(&mut *tx).await?;
@@ -577,7 +555,7 @@ impl AgentMessageStore {
         reason: &str,
     ) -> Result<usize> {
         let rows = sqlx::query(
-            "SELECT id, loop_id FROM agent_messages \
+            "SELECT id, loop_id FROM bot_messages \
              WHERE to_agent = ?1 AND state IN ('pending', 'processing')",
         )
         .bind(agent_name)
@@ -594,7 +572,7 @@ impl AgentMessageStore {
         allowed_states_sql: &str,
     ) -> Result<usize> {
         let update_sql = format!(
-            "UPDATE agent_messages SET state = 'failed', failure_reason = ?2 \
+            "UPDATE bot_messages SET state = 'failed', failure_reason = ?2 \
              WHERE id = ?1 AND {allowed_states_sql}"
         );
         let mut updated = 0usize;

@@ -12,7 +12,8 @@ use rushdino_common::{
 
 use super::{accepts_new_work, AdmissionOrigin, RunStart};
 use crate::{
-    caller::{self, Caller, Turn},
+    caller::{self, Caller, TurnAuthority},
+    channel_turn::NO_REPLY,
     engine::{
         bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
         AssistantRunOverrides,
@@ -45,14 +46,44 @@ impl AgentEngine {
             mut overrides,
         } = start;
         if let Some(caller) = caller {
-            if caller.workspace_fenced {
-                let mission = caller.mission_id.clone().ok_or_else(|| {
-                    AppError::Validation(
-                        "a fenced turn without a mission cannot start another turn".into(),
-                    )
-                })?;
-                overrides.mission_id = Some(mission);
+            match &caller.context().space_binding {
+                crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
+                    let mission = caller
+                        .mission_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .ok_or_else(|| {
+                            AppError::Validation(
+                                "a fenced turn without a mission cannot start another turn".into(),
+                            )
+                        })?;
+                    overrides.mission_id = Some(mission);
+                }
+                crate::space_binding::SpaceBinding::DesktopSpace { mission_id, .. } => {
+                    overrides.mission_id = Some(mission_id.clone());
+                }
+                crate::space_binding::SpaceBinding::None => {}
             }
+        }
+        let space_mission: Option<String> = sqlx::query_scalar(
+            "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+        )
+        .bind(conversation_id)
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+            if overrides
+                .mission_id
+                .as_deref()
+                .is_some_and(|m| m != bound_mission)
+            {
+                return Err(AppError::Validation(
+                    "conversation belongs to a different Space mission".into(),
+                ));
+            }
+            overrides.mission_id = Some(bound_mission);
         }
         let conversation = self
             .conversation
@@ -60,13 +91,6 @@ impl AgentEngine {
             .await?;
         caller::may_start_turn(caller)?;
         let user_input = caller::turn_input(caller, message);
-        if let Some(source) = &overrides.operator_source {
-            if caller.is_some() || source.trim().is_empty() || !message.contains(source) {
-                return Err(AppError::Validation(
-                    "invalid operator message source".into(),
-                ));
-            }
-        }
         if !accepts_new_work(
             &conversation.source,
             &conversation.id,
@@ -160,15 +184,6 @@ impl AgentEngine {
                 parent_run_id: None,
                 selected_skills: &overrides.selected_skills,
             };
-            if origin == AdmissionOrigin::DirectOperator {
-                if let Some(source) = overrides.operator_source.as_deref() {
-                    sqlx::query("INSERT INTO operator_run_sources(run_id,content) VALUES(?,?)")
-                        .bind(&run_id)
-                        .bind(source)
-                        .execute(&mut *tx)
-                        .await?;
-                }
-            }
             let job = AssistantRunJob {
                 run_id: run_id.clone(),
                 session_id: session_id.to_owned(),
@@ -233,6 +248,20 @@ impl AgentEngine {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
             .unwrap_or(DESKTOP_CONVERSATION_ID);
+        let mut resolved_mission_id = message.mission_id.clone().filter(|s| !s.trim().is_empty());
+        if resolved_mission_id.is_none() {
+            if let Some(bound) = sqlx::query_scalar::<_, String>(
+                "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+            )
+            .bind(destination_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            {
+                if !bound.trim().is_empty() {
+                    resolved_mission_id = Some(bound);
+                }
+            }
+        }
         let group_input = if crate::groups::wakes::is_group_sender(&message.from_agent) {
             Some(
                 crate::groups::wakes::turn_input(&self.pool, &message.id)
@@ -242,11 +271,11 @@ impl AgentEngine {
         } else {
             None
         };
-        let routine_conversation = if let Some((id, _)) = &group_input {
+        let routine_conversation = if let Some(input) = &group_input {
             self.conversation
-                .create_agent_conversation_with_id(id, "Group turn")
+                .create_agent_conversation_with_id(&input.conversation_id, "Group turn")
                 .await?;
-            Some(id.clone())
+            Some(input.conversation_id.clone())
         } else if message.loop_id.is_some() {
             let id = format!("routine:{}", message.id);
             self.conversation
@@ -271,8 +300,8 @@ impl AgentEngine {
             } else {
                 message.from_agent.clone()
             },
-            turn: Turn::Agent,
-            mission_id: message.mission_id.clone(),
+            turn: TurnAuthority::Agent,
+            mission_id: resolved_mission_id.clone(),
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
         };
@@ -295,7 +324,6 @@ impl AgentEngine {
         let is_team_update = group_input.is_none()
             && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
             && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
-            && crate::event_triggers::trigger_of_sender(&message.from_agent).is_none()
             && !crate::process_wake::is_process_sender(&message.from_agent)
             && message.loop_id.is_none();
         let active_siblings_summary = if is_team_update {
@@ -366,17 +394,12 @@ impl AgentEngine {
             if let Some(note) = outside_note(message) {
                 details.push(note);
             }
-            if let Some((_, input)) = &group_input {
-                input.clone()
+            if let Some(input) = &group_input {
+                input.prompt.clone()
             } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
                 crate::agent_message_store::telegram_card_input(&message.content)
             } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
                 crate::channel_turn::channel_turn_input(
-                    message.channel_card.as_deref(),
-                    &message.content,
-                )
-            } else if crate::event_triggers::trigger_of_sender(&message.from_agent).is_some() {
-                crate::event_triggers::trigger_turn_input(
                     message.channel_card.as_deref(),
                     &message.content,
                 )
@@ -409,7 +432,6 @@ impl AgentEngine {
         for item in messages {
             let woken_by_outside_words = crate::channel_turn::channel_of_sender(&item.from_agent)
                 .is_some()
-                || crate::event_triggers::trigger_of_sender(&item.from_agent).is_some()
                 || item.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
             let sources = item
                 .outside_sources
@@ -422,16 +444,18 @@ impl AgentEngine {
                 }
             }
         }
+        let (routine_ctx_skills, mut ephemeral_context) = match routine_ctx {
+            Some(ctx) => (ctx.selected_skills, ctx.ephemeral_messages),
+            None => (Vec::new(), Vec::new()),
+        };
+        if let Some(ref input) = group_input {
+            ephemeral_context.push(input.ephemeral_context.clone());
+        }
         let mut overrides = AssistantRunOverrides {
-            mission_id: message.mission_id.clone(),
+            mission_id: resolved_mission_id.clone(),
             thinking_level: main_bot.effort,
-            selected_skills: routine_ctx
-                .as_ref()
-                .map(|ctx| ctx.selected_skills.clone())
-                .unwrap_or_default(),
-            ephemeral_context: routine_ctx
-                .map(|ctx| ctx.ephemeral_messages)
-                .unwrap_or_default(),
+            selected_skills: routine_ctx_skills,
+            ephemeral_context,
             outside_sources,
             ..Default::default()
         };
@@ -548,7 +572,33 @@ impl AgentEngine {
     )> {
         self.safety.check_spend_budget().await?;
         let (completion_tx, result_rx) = oneshot::channel();
-        let mission_id = overrides.mission_id.clone();
+        let mut mission_id = overrides.mission_id.clone();
+        let space_conv_id = if let Some(msg_id) = conversation_id.strip_prefix("routine:") {
+            sqlx::query_scalar::<_, Option<String>>(
+                "SELECT root_chat_conversation_id FROM bot_messages WHERE id = ?1",
+            )
+            .bind(msg_id)
+            .fetch_optional(self.pool.as_ref())
+            .await?
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+        let space_mission: Option<String> = sqlx::query_scalar(
+            "SELECT mission_id FROM space_files WHERE conversation_id = ?1 LIMIT 1",
+        )
+        .bind(space_conv_id.as_deref().unwrap_or(conversation_id))
+        .fetch_optional(self.pool.as_ref())
+        .await?;
+        if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
+            if mission_id.as_deref().is_some_and(|m| m != bound_mission) {
+                return Err(AppError::Validation(
+                    "conversation belongs to a different Space mission".into(),
+                ));
+            }
+            mission_id = Some(bound_mission);
+        }
         let group_conversation =
             crate::groups::wakes::group_of_conversation(conversation_id).is_some();
         let conversation = if matches!(origin, AdmissionOrigin::Routine(_)) || group_conversation {
@@ -815,21 +865,20 @@ impl AgentEngine {
 /// Closing synthesis guidance for Main's team wake, avoiding premature final synthesis while
 /// sibling teammates still have active work on the same mission.
 fn team_wake_synthesis_instruction(targets: &str, has_active_siblings: bool) -> String {
-    if has_active_siblings {
-        format!(
-            "Verify any required proof against concrete evidence and continue coordinating if needed. \
-             Other teammates are still working on this mission, so avoid synthesizing a premature final \
-             answer yet (give only a brief progress check-in or wait cleanly unless an urgent blocker \
-             requires operator input). Do not forward raw logs unless asked, and do not re-message {targets} \
-             just to acknowledge."
-        )
+    let now = if has_active_siblings {
+        "Verify any required proof against concrete evidence and continue coordinating if needed. \
+         Other teammates are still working on this mission, so avoid synthesizing a premature final \
+         answer yet: the operator hears from you now only about an urgent blocker that needs them."
     } else {
-        format!(
-            "Verify any required proof against concrete evidence and synthesize one concise response \
-             for the operator (or continue coordinating if more work remains). Do not forward raw logs \
-             unless asked, and do not re-message {targets} just to acknowledge."
-        )
-    }
+        "Verify any required proof against concrete evidence and synthesize one concise response \
+         for the operator (or continue coordinating if more work remains)."
+    };
+    format!(
+        "{now} Do not forward raw logs unless asked, and do not re-message {targets} just to \
+         acknowledge. Your answer is posted to the operator as a new message: if it would tell them \
+         nothing they need beyond what you already told them, answer exactly {NO_REPLY}, which posts \
+         nothing."
+    )
 }
 
 /// The line that tells Main a teammate's message carries content written outside the workspace.
@@ -860,5 +909,8 @@ mod team_wake_tests {
         assert!(without_siblings.contains("synthesize one concise response for the operator"));
         assert!(!without_siblings.contains("avoid synthesizing a premature final answer yet"));
         assert!(without_siblings.contains("do not re-message `alice` just to acknowledge"));
+        for text in [with_siblings, without_siblings] {
+            assert!(text.contains("answer exactly [NO_REPLY]"), "{text}");
+        }
     }
 }

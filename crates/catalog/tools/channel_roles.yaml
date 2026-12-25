@@ -17,7 +17,7 @@ parameters:
           description: Set `bot_id`'s seat in `channel_id` to `role`; a new lead replaces the old one.
           type: string
         - const: set_person
-          description: Set the platform-wide `role` of the person `platform` and `user_id` name.
+          description: Set the platform-wide `role` of the person `platform` and `platform_user_id` name.
           type: string
     bot_id:
       default: null
@@ -50,9 +50,9 @@ parameters:
         - type: 'null'
       description: >-
         `lead`, `member` or `observer` (`set_seat`); `staff`, `customer` or `blocked` (`set_person`)
-    user_id:
+    platform_user_id:
       default: null
-      description: The person's user id, as `people` lists it (`set_person`)
+      description: The person's platform user id, as `people` lists it (`set_person`)
       type:
         - string
         - 'null'

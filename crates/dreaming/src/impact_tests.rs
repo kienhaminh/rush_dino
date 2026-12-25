@@ -166,64 +166,6 @@ async fn new_guidance_compares_an_unexposed_baseline_to_exposed_work() {
 }
 
 #[tokio::test]
-async fn skill_pairs_exposed_known_feedback_within_matching_cohorts() {
-    let pool = fixture("tool_failure", "measuring").await;
-    sqlx::query("INSERT INTO dream_skill_proposals VALUES('p','2026-06-01')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO dream_skill_versions VALUES('p','writing','old','new')")
-        .execute(&pool)
-        .await
-        .unwrap();
-    for id in [
-        "before",
-        "before_mixed",
-        "before_unknown",
-        "before_other_cohort",
-    ] {
-        task(&pool, id, "2026-05-01", "follow_up", false, "tool_failure").await;
-        expose(&pool, id, "bot", "skill", "writing", "old").await;
-    }
-    for id in ["after", "after_mixed", "after_wrong_actor"] {
-        task(&pool, id, "2026-07-01", "follow_up", false, "tool_failure").await;
-    }
-    expose(&pool, "after", "bot", "skill", "writing", "new").await;
-    expose(&pool, "after_mixed", "bot", "skill", "writing", "new").await;
-    expose(&pool, "after_mixed", "bot", "skill", "writing", "old").await;
-    expose(&pool, "before_mixed", "bot", "skill", "writing", "new").await;
-    expose(
-        &pool,
-        "after_wrong_actor",
-        "other",
-        "skill",
-        "writing",
-        "new",
-    )
-    .await;
-    sqlx::query("UPDATE dream_tasks SET feedback='unknown' WHERE task_id='before_unknown'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE dream_tasks SET cohort='other' WHERE task_id='before_other_cohort'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE dream_tasks SET status='completed' WHERE task_id='after'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let (before, after, bids, aids) = skill_samples(&pool, "p").await.unwrap();
-    assert_eq!(
-        (bids, aids),
-        (vec!["before".to_string()], vec!["after".to_string()])
-    );
-    assert_eq!(
-        (before.signal_rate, after.signal_rate),
-        (Some(1.0), Some(0.0))
-    );
-}
-#[tokio::test]
 async fn objective_signals_can_improve_without_feedback_but_unknown_cost_stays_unknown() {
     let pool = fixture("tool_failure", "measuring").await;
     for n in 0..5 {

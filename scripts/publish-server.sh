@@ -56,7 +56,7 @@ if [[ "${RUSHDINO_DOCKER_BUILD:-0}" != 1 ]] &&
   docker buildx build --platform linux/amd64 --load \
     --provenance=false --iidfile "$scratch/image-id" \
     --label "org.opencontainers.image.revision=$revision" \
-    -f deploy/railway/Dockerfile.prebuilt "$scratch/docker-ctx"
+    --target prebuilt -f deploy/railway/Dockerfile "$scratch/docker-ctx"
 else
   git archive "$revision" | docker buildx build --platform linux/amd64 --load \
     --provenance=false --iidfile "$scratch/image-id" \
@@ -68,10 +68,10 @@ image_id=$(cat "$scratch/image-id")
 if [[ $publish == true ]]; then
   # Docker rejects a duplicate name, serializing releases of this version on this daemon.
   container=$(docker create --name "dinobot-release-$version" --platform linux/amd64 --network none -v /data \
-    -e TAILSCALE_ENABLED=false "$image_id")
+    "$image_id")
 else
   container=$(docker create --platform linux/amd64 --network none -v /data \
-    -e TAILSCALE_ENABLED=false "$image_id")
+    "$image_id")
 fi
 
 wait_for_server() {

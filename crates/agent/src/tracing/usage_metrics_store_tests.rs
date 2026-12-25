@@ -65,8 +65,8 @@ async fn latest_usage_for_conversation_returns_the_latest_sample() {
             "gpt-4o",
             "apikey",
             &apikey_usage,
-            None,
-            None,
+            Some(312),
+            Some(1850),
         )
         .await
         .expect("insert apikey usage");
@@ -81,55 +81,13 @@ async fn latest_usage_for_conversation_returns_the_latest_sample() {
     assert_eq!(latest.provider, "openai");
     assert_eq!(latest.model, "gpt-4o");
     assert_eq!(latest.total_tokens, 30);
-}
 
-#[tokio::test]
-async fn insert_usage_records_timing() {
-    use sqlx::Row;
-
-    let pool = test_pool().await;
-
-    let store = UsageMetricsStore::new(Arc::new(pool.clone()));
-
-    // Insert a conversation first (FK requirement)
-    let conversation_id = "test-conv-timing";
-    let now = Utc::now().to_rfc3339();
-    sqlx::query(
-        "INSERT INTO conversations (id, title, source, created_at, updated_at) VALUES (?1, ?2, 'desktop', ?3, ?4)",
+    let timing: (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT ttft_ms, total_ms FROM usage_metrics WHERE conversation_id = ?1 AND provider = 'openai'",
     )
     .bind(conversation_id)
-    .bind("timing test")
-    .bind(&now)
-    .bind(&now)
-    .execute(&pool)
+    .fetch_one(store.pool.as_ref())
     .await
-    .expect("insert conversation");
-
-    let usage = rushdino_providers::types::Usage {
-        prompt_tokens: 50,
-        completion_tokens: 20,
-        total_tokens: 70,
-        ..Default::default()
-    };
-    store
-        .insert_usage(
-            conversation_id,
-            "anthropic",
-            "claude-sonnet-4-6",
-            "apikey",
-            &usage,
-            Some(312),  // ttft_ms
-            Some(1850), // total_ms
-        )
-        .await
-        .expect("insert usage with timing");
-
-    let row = sqlx::query("SELECT ttft_ms, total_ms FROM usage_metrics WHERE conversation_id = ?1")
-        .bind(conversation_id)
-        .fetch_one(&pool)
-        .await
-        .expect("fetch usage row");
-
-    assert_eq!(row.get::<Option<i64>, _>("ttft_ms"), Some(312));
-    assert_eq!(row.get::<Option<i64>, _>("total_ms"), Some(1850));
+    .expect("timing row");
+    assert_eq!(timing, (Some(312), Some(1850)));
 }

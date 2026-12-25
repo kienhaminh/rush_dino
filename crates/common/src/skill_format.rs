@@ -27,16 +27,6 @@ pub struct Frontmatter {
     pub allowed_tools: Option<String>,
 }
 
-/// Frontmatter `metadata` keys that define Phase 1 playbook behavior and must be preserved
-/// when Dreaming updates an existing playbook skill.
-pub const PLAYBOOK_METADATA_KEYS: [&str; 5] = [
-    "playbook",
-    "default_schedule",
-    "needs",
-    "preferences",
-    "read_only",
-];
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybookMeta {

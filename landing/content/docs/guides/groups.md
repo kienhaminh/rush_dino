@@ -1,9 +1,9 @@
 ---
 title: "Groups"
-description: "Collaborate with multiple bots in one shared conversation thread."
+description: "Talk with multiple bots in one shared conversation."
 ---
 
-While [Direct chats](bots.md) are best for one-on-one tasks, **Groups** let multiple teammates see the same thread, quote earlier messages, and coordinate around shared work.
+[Direct chats](bots.md) are best for one-on-one tasks. In a **Group** you keep several bots in one shared conversation, mention teammates with `@`, reply in context, and link longer work to the Board. The [chat beside a file](spaces.md) works the same way.
 
 ## Create or edit a group
 
@@ -13,13 +13,26 @@ To update a group, click its name above the conversation and choose **Edit group
 
 ## When to use a group
 
-- Brainstorming or reviewing a deliverable from multiple angles (for example, an engineer bot and a reviewer bot).
-- Keeping a shared record of decisions around a set of linked Kanban cards.
-- Running multi-bot follow-ups where each teammate contributes its part.
+- Coordinating several specialists in one thread, such as an engineer bot and a reviewer bot.
+- Discussing or editing a shared Space file with multiple bots.
+- Keeping one record of what was decided and which Board cards were created.
 
-## How group conversations work
+## How messages are routed
 
-- **Roster membership:** Only bots added to the group can read its history and reply. Removing a member cancels its pending deliveries in that group.
-- **Lead coordination & selective participation:** The group lead frames open discussions, `@`-mentions specific specialists when helpful, and synthesizes decisions. Other members receive the initiating message, quoted parent when available, and recent group context — if they have nothing domain-specific to add, they acknowledge silently without cluttering the thread.
-- **Linked Board cards:** Groups display linked Kanban cards so you can track which teammate owns each piece of work, consult teammates in the thread, and complete the card cleanly alongside the discussion.
-- **Focused turns:** Inside a group turn, a bot replies directly in that group and keeps its own separate execution history per group, without mixing in private direct-chat context.
+1. **Mention a bot with `@`** to wake only the teammate(s) you name.
+2. **Reply to a message** (without an `@mention`) to wake the bot who wrote that message.
+3. **Send an unmentioned message** to wake the group **Lead** (or the first available member if the lead is paused).
+4. **Bot-to-bot mentions** wake the named teammate directly, up to a small safety cap per message chain so bots cannot loop endlessly.
+5. **Unmentioned bot replies** stay in the thread without bouncing back to the asker.
+
+## Controls
+
+- **Write while they work.** New messages you send to a working bot are absorbed into its active turn.
+- **Stop** cancels pending and running turns for every bot in the group.
+- **Notes (silent messages):** silent posts stay in history without waking anyone.
+
+## Good to know
+
+- **Members:** only bots in the group can read it and answer. Removing a bot cancels what was waiting for it there.
+- **The Board:** use `group_chat create_task` (or **Add task** in the group's board view) to create Kanban cards linked to the group. A card with an owner starts right away.
+- **Private context:** a bot keeps its direct chats with you out of the group.

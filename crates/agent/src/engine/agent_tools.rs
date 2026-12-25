@@ -22,7 +22,7 @@ impl AgentEngine {
             actor: self.agent_manager.get_main().id,
             actor_is_main: true,
             conversation: Some(DESKTOP_CONVERSATION_ID.to_owned()),
-            turn: crate::caller::Turn::Main,
+            turn: crate::caller::TurnAuthority::Main,
             ..Caller::default()
         };
         let context = caller.context();

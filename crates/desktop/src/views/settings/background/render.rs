@@ -1,18 +1,10 @@
 //! Rendering for Settings › Background.
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div,
-    px,
-};
-use gpui_component::{Disableable as _, Sizable as _, h_flex, switch::Switch, v_flex};
-use gpui_kit_assets::IconName as KitIcon;
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div};
+use gpui_component::{Disableable as _, v_flex};
 use serde_json::json;
 
-use crate::theme::TypeScale as _;
-use crate::theme::{
-    RushTheme, TYPE_MICRO, TagTone, action_icon, disclosure_row, loading_line, secondary_button,
-    segmented, tag,
-};
+use crate::theme::{RushTheme, TagTone, loading_line, secondary_button, segmented, tag, toggle};
 
 use super::super::components::{
     GROUP_GAP, inline_feedback, page_header, settings_group, settings_row, status_line,
@@ -36,14 +28,6 @@ pub fn render_background_section(
         .child(render_limits_group(view, rush, cx))
         .child(render_attention_guard_group(view, rush, cx))
         .child(render_heartbeat_controls(view, rush, cx))
-        .child(render_goal_loops_group(view, rush, cx))
-        .child(render_follow_ups_group(view, rush, cx))
-        .into_any_element()
-}
-
-fn note(text: &str, rush: &RushTheme) -> AnyElement {
-    crate::theme::note(text.to_owned(), rush)
-        .py_4()
         .into_any_element()
 }
 
@@ -164,7 +148,7 @@ fn render_running_now_group(
         }
     };
     settings_group(
-        Some("Running now"),
+        Some("Running Now"),
         None,
         Some("Live worker utilization and active background tasks."),
         rows,
@@ -308,7 +292,7 @@ fn render_limits_group(
         }
     };
     settings_group(
-        Some("Runtime limits"),
+        Some("Runtime Limits"),
         None,
         Some("Lowering a concurrency limit lets in-flight tasks finish before shrinking."),
         rows,
@@ -400,11 +384,9 @@ fn render_attention_guard_group(
                     "Batch into digest",
                     None,
                     Some("Deliver quiet-hours notices together when the window ends.".to_owned()),
-                    [Switch::new("settings-batch-digest")
+                    [toggle("settings-batch-digest", rush)
                         .checked(policy.batch_digest_during_quiet_hours)
-                        .small()
                         .disabled(busy)
-                        .color(rush.accent)
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
                             this.patch_runtime_config(
                                 json!({ "notifications": { "batch_digest_during_quiet_hours": *checked } }),
@@ -475,7 +457,7 @@ fn render_attention_guard_group(
                             count_noun(deferred_count, "notice is", "notices are")
                         )),
                         [secondary_button("bg-flush-deferred")
-                            .label("Deliver now")
+                            .label("Deliver Now")
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.flush_deferred_deliveries(cx);
@@ -490,7 +472,7 @@ fn render_attention_guard_group(
         }
     };
     settings_group(
-        Some("Quiet hours & attention guard"),
+        Some("Quiet Hours & Attention Guard"),
         None,
         Some(
             "Applies only to proactive background notices. Direct replies and input requests are never delayed.",
@@ -519,11 +501,9 @@ fn render_heartbeat_controls(
                      No progress reports are sent."
                         .to_owned(),
                 ),
-                [Switch::new("settings-heartbeat-enabled")
+                [toggle("settings-heartbeat-enabled", rush)
                     .checked(settings.enabled)
-                    .small()
                     .disabled(busy)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "enabled": *checked }), cx);
                     }))
@@ -540,11 +520,9 @@ fn render_heartbeat_controls(
                      Uses zero model tokens when healthy."
                         .to_owned(),
                 ),
-                [Switch::new("settings-self-heal-enabled")
+                [toggle("settings-self-heal-enabled", rush)
                     .checked(settings.self_heal_enabled)
-                    .small()
                     .disabled(busy || !settings.enabled)
-                    .color(rush.accent)
                     .on_change(cx.listener(|this, checked: &bool, _, cx| {
                         this.update_heartbeat_settings(json!({ "selfHealEnabled": *checked }), cx);
                     }))
@@ -589,260 +567,6 @@ fn render_heartbeat_controls(
         Some(
             "Background recovery stays quiet and never wakes an LLM for clean infrastructure checks.",
         ),
-        rows,
-        rush,
-    )
-    .into_any_element()
-}
-
-fn render_goal_loops_group(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let busy = view.background.busy;
-    let rows: Vec<AnyElement> = match view.background.goal_loops.as_ref() {
-        None => vec![loading_row("Loading goals", rush)],
-        Some(Err(err)) => vec![load_error(err, rush)],
-        Some(Ok(list)) if list.is_empty() => {
-            vec![note("No long-horizon goals scheduled yet.", rush)]
-        }
-        Some(Ok(list)) => list
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, loop_item)| {
-                let goal = loop_item.goal.as_ref()?;
-                let key = format!("goal:{}", loop_item.id);
-                let open = view.background.expanded.contains(&key);
-                let display_status = if goal.goal_status == "active" && !loop_item.enabled {
-                    "paused"
-                } else {
-                    goal.goal_status.as_str()
-                };
-                let status_el = status_line(
-                    status_tone(display_status),
-                    status_label(display_status),
-                    None,
-                    false,
-                    rush,
-                );
-                let meta = format!("{}/{} checks", goal.checks_done, goal.max_checks);
-                let toggle_key = key.clone();
-                let header = disclosure_row(
-                    ("bg-goal-toggle", idx),
-                    loop_item.name.clone(),
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(tag(meta, TagTone::Neutral, rush))
-                        .child(status_el),
-                    open,
-                    rush,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.background.expanded.insert(toggle_key.clone()) {
-                        this.background.expanded.remove(&toggle_key);
-                    }
-                    cx.notify();
-                }));
-
-                let mut container = v_flex().w_full().py_2().gap(px(6.0)).child(header);
-                if open {
-                    let mut trailing: Vec<AnyElement> = Vec::new();
-                    if goal.goal_status == "active" {
-                        let id = loop_item.id.clone();
-                        if loop_item.enabled {
-                            trailing.push(
-                                action_icon(("goal-pause", idx), KitIcon::Pause, "Pause")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_goal_loop_enabled(id.clone(), false, cx);
-                                    }))
-                                    .into_any_element(),
-                            );
-                        } else {
-                            trailing.push(
-                                action_icon(("goal-resume", idx), KitIcon::Play, "Resume")
-                                    .disabled(busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.set_goal_loop_enabled(id.clone(), true, cx);
-                                    }))
-                                    .into_any_element(),
-                            );
-                        }
-                    }
-                    let id_del = loop_item.id.clone();
-                    trailing.push(
-                        action_icon(("goal-delete", idx), KitIcon::Trash, "Delete")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.background.confirm_delete =
-                                    Some(ConfirmDeleteTarget::GoalLoop(id_del.clone()));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-
-                    let detail_text = goal
-                        .current_state
-                        .as_deref()
-                        .unwrap_or(&goal.desired_outcome)
-                        .to_owned();
-                    let mut details = v_flex().pl(px(22.0)).gap(px(4.0)).child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(detail_text),
-                    );
-                    if let Some(next_step) = goal.next_step.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_subtle)
-                                .child(format!("Next: {next_step}")),
-                        );
-                    }
-                    if let Some(blocker) = goal.blocker.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(format!("Blocker: {blocker}")),
-                        );
-                    }
-                    details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
-                    container = container.child(details);
-                }
-                Some(container.into_any_element())
-            })
-            .collect(),
-    };
-    settings_group(
-        Some("Goals"),
-        None,
-        Some("Bounded long-horizon goals managed on the unified routines scheduler."),
-        rows,
-        rush,
-    )
-    .into_any_element()
-}
-
-fn render_follow_ups_group(
-    view: &SettingsView,
-    rush: &RushTheme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let busy = view.background.busy;
-    let rows: Vec<AnyElement> = match view.background.follow_ups.as_ref() {
-        None => vec![loading_row("Loading Board follow-ups", rush)],
-        Some(Err(err)) => vec![load_error(err, rush)],
-        Some(Ok(list)) if list.is_empty() => {
-            vec![note("No Board follow-ups scheduled yet.", rush)]
-        }
-        Some(Ok(list)) => list
-            .iter()
-            .enumerate()
-            .map(|(idx, item)| {
-                let key = format!("fu:{}", item.id);
-                let open = view.background.expanded.contains(&key);
-                let status_el = status_line(
-                    status_tone(&item.status),
-                    status_label(&item.status),
-                    None,
-                    false,
-                    rush,
-                );
-                let toggle_key = key.clone();
-                let header = disclosure_row(
-                    ("bg-fu-toggle", idx),
-                    item.display_title(),
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(tag(item.condition.clone(), TagTone::Neutral, rush))
-                        .child(status_el),
-                    open,
-                    rush,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.background.expanded.insert(toggle_key.clone()) {
-                        this.background.expanded.remove(&toggle_key);
-                    }
-                    cx.notify();
-                }));
-
-                let mut container = v_flex().w_full().py_2().gap(px(6.0)).child(header);
-                if open {
-                    let mut trailing: Vec<AnyElement> = Vec::new();
-                    if item.status == "active" {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-pause", idx), KitIcon::Pause, "Pause")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "paused", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    } else if matches!(item.status.as_str(), "paused" | "waiting_input") {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-resume", idx), KitIcon::Play, "Resume")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "active", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    if matches!(item.status.as_str(), "active" | "paused" | "waiting_input") {
-                        let id = item.id.clone();
-                        trailing.push(
-                            action_icon(("fu-cancel", idx), KitIcon::Ban, "Cancel")
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_follow_up_status(id.clone(), "cancelled", cx);
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    let id_del = item.id.clone();
-                    trailing.push(
-                        action_icon(("fu-delete", idx), KitIcon::Trash, "Delete")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.background.confirm_delete =
-                                    Some(ConfirmDeleteTarget::FollowUp(id_del.clone()));
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-
-                    let mut details = v_flex().pl(px(22.0)).gap(px(4.0)).child(
-                        div()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_muted)
-                            .child(item.request.clone()),
-                    );
-                    if let Some(blocker) = item.blocker.as_deref().filter(|s| !s.is_empty()) {
-                        details = details.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.danger)
-                                .child(format!("Blocker: {blocker}")),
-                        );
-                    }
-                    details = details.child(h_flex().gap(px(4.0)).pt_1().children(trailing));
-                    container = container.child(details);
-                }
-                container.into_any_element()
-            })
-            .collect(),
-    };
-    settings_group(
-        Some("Board follow-ups"),
-        None,
-        Some("Verified one-time or recurring checks on Board task assignment."),
         rows,
         rush,
     )

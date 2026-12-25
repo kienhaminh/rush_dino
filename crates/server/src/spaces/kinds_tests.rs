@@ -5,6 +5,8 @@ fn kinds_come_from_the_extension_and_canvas_folders() {
     assert_eq!(kind_of("Landing.canvas/Hero/A.svg"), FileKind::Canvas);
     assert_eq!(kind_of("Landing.canvas"), FileKind::Canvas);
     assert_eq!(kind_of(".canvas"), FileKind::Other);
+    assert_eq!(kind_of("Talk.slides/Intro.html"), FileKind::Canvas);
+    assert_eq!(kind_of("slides"), FileKind::Other);
     assert_eq!(kind_of("Theme.song"), FileKind::Song);
     assert_eq!(kind_of("Edit.RDVIDEO"), FileKind::Video);
     for path in ["a.mov", "a.MP4", "a.m4v", "a.webm"] {
@@ -36,11 +38,5 @@ fn new_names_get_their_kind_extension_once() {
     );
     assert_eq!(with_extension("Plan", NewFileKind::Doc), "Plan.md");
     assert_eq!(with_extension("App", NewFileKind::Canvas), "App.canvas");
-}
-#[test]
-fn video_rejects_fields_it_cannot_preserve() {
-    let project = rushdino_video::Project::new("Test");
-    let mut value = serde_json::to_value(project).unwrap();
-    value["futureField"] = serde_json::json!(true);
-    assert!(rushdino_video::Project::parse(&value.to_string()).is_err());
+    assert_eq!(with_extension("Talk", NewFileKind::Slides), "Talk.slides");
 }

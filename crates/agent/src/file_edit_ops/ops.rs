@@ -36,37 +36,33 @@ pub async fn read_file(
     let name = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
     if let Some(kind) = crate::media::documents::detect_document(&bytes, name.as_deref()) {
         let doc_bytes = bytes;
-        let extracted = tokio::task::spawn_blocking(move || match kind {
+        let (text, page_count) = tokio::task::spawn_blocking(move || match kind {
             crate::media::documents::DocumentKind::Pdf => {
                 crate::media::documents::extract_pdf_pure(&doc_bytes)
+                    .map(|document| (document.text, document.page_count))
             }
             other => crate::media::documents::extract_office(
                 other,
                 &doc_bytes,
                 crate::media::documents::MAX_EXTRACTED_TEXT_BYTES,
             )
-            .map(|text| crate::media::documents::ExtractedDocument {
-                kind: other,
-                text,
-                page_count: None,
-            }),
+            .map(|text| (text, None)),
         })
         .await
         .map_err(|err| AppError::Agent(format!("document worker failed: {err}")))?
         .map_err(|err| refusal(path, err, "use bash or view_image to inspect it"))?;
-        if extracted.text.trim().is_empty() && kind == crate::media::documents::DocumentKind::Pdf {
+        if text.trim().is_empty() && kind == crate::media::documents::DocumentKind::Pdf {
             let display_name = name.as_deref().unwrap_or("document.pdf");
-            let pages = extracted
-                .page_count
+            let pages = page_count
                 .map(|n| format!(" ({n} pages)"))
                 .unwrap_or_default();
             return Ok(format!(
                 "[PDF file: {display_name}{pages} contains no selectable text (likely scanned). Use view_image with path and page=1 to inspect it visually.]"
             ));
         }
-        let page = paginate(&extracted.text, offset, limit);
+        let page = paginate(&text, offset, limit);
         if offset == 0 {
-            let meta = match (kind, extracted.page_count) {
+            let meta = match (kind, page_count) {
                 (crate::media::documents::DocumentKind::Pdf, Some(n)) => {
                     format!("[Extracted from PDF ({n} pages)]\n")
                 }

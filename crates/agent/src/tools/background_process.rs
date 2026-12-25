@@ -1,18 +1,14 @@
-use std::sync::Arc;
-
-use async_trait::async_trait;
+use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
-
-use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::{
     background_processes::{LogQuery, Stream, WaitQuery},
     caller::Caller,
     engine::background_processes::{ProcessLauncher, StartProcess},
-    tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_contract::{snake_case_keys, ToolContext},
 };
 
 #[derive(Deserialize, JsonSchema)]
@@ -76,127 +72,92 @@ pub struct ProcessOptions {
     pub timeout_secs: Option<u64>,
 }
 
-/// In-process manager for server-owned background processes (`start`, `list`, `status`,
-/// `logs`, `wait`, `stop`).
-pub struct BackgroundProcessTool {
-    launcher: Arc<ProcessLauncher>,
-}
-
-impl BackgroundProcessTool {
-    pub(crate) fn new(launcher: Arc<ProcessLauncher>) -> Self {
-        Self { launcher }
+/// Helper for server-owned background processes (`start`, `list`, `status`,
+/// `logs`, `wait`, `stop`), invoked through `bash.process`.
+pub(crate) async fn run_process(
+    launcher: &ProcessLauncher,
+    ctx: &ToolContext,
+    args: BackgroundProcessArgs,
+) -> Result<Value> {
+    if ctx.actor_id.is_empty() {
+        return Err(AppError::Validation(
+            "background process tools require an identified bot".into(),
+        ));
     }
-}
+    let caller = Caller::from_context(ctx);
+    let caller_ref = caller.as_ref();
 
-#[async_trait]
-impl TypedTool for BackgroundProcessTool {
-    type Args = BackgroundProcessArgs;
-    type Output = Value;
-
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::BACKGROUND_PROCESS;
-
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
-    }
-
-    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if ctx.actor_id.is_empty() {
-            return Err(AppError::Validation(
-                "background process tools require an identified bot".into(),
-            ));
+    let BackgroundProcessArgs {
+        command,
+        cwd,
+        process: args,
+    } = args;
+    match args.action {
+        BackgroundProcessAction::Start => {
+            let command = command
+                .ok_or_else(|| AppError::Validation("command is required for start".into()))?;
+            crate::shell_runner::check_server_coding_cli(&command)?;
+            let view = launcher
+                .start(
+                    caller_ref,
+                    StartProcess {
+                        operation_id: None,
+                        command,
+                        cwd,
+                        name: args.name,
+                        max_lifetime_secs: args.max_lifetime_secs,
+                        idle_timeout_secs: None,
+                    },
+                )
+                .await?;
+            Ok(json!(view))
         }
-        // Process records are the HTTP records, serialized in camelCase.
-        self.run(ctx, args).await.map(snake_case_keys)
-    }
-}
-
-impl BackgroundProcessTool {
-    pub(crate) async fn run(
-        &self,
-        ctx: &ToolContext,
-        args: BackgroundProcessArgs,
-    ) -> Result<Value> {
-        let caller = Caller::from_context(ctx);
-        let caller_ref = caller.as_ref();
-
-        let BackgroundProcessArgs {
-            command,
-            cwd,
-            process: args,
-        } = args;
-        match args.action {
-            BackgroundProcessAction::Start => {
-                let command = command
-                    .ok_or_else(|| AppError::Validation("command is required for start".into()))?;
-                crate::shell_runner::check_server_coding_cli(&command)?;
-                let view = self
-                    .launcher
-                    .start(
-                        caller_ref,
-                        StartProcess {
-                            operation_id: None,
-                            command,
-                            cwd,
-                            name: args.name,
-                            max_lifetime_secs: args.max_lifetime_secs,
-                            idle_timeout_secs: None,
-                        },
-                    )
-                    .await?;
-                Ok(json!(view))
-            }
-            BackgroundProcessAction::List => {
-                Ok(json!({ "items": self.launcher.processes.list(caller_ref) }))
-            }
-            BackgroundProcessAction::Status => {
-                let id = require_non_empty(args.id, "id")?;
-                Ok(json!(
-                    self.launcher
-                        .processes
-                        .get_observed(caller_ref, &id)
-                        .await?
-                ))
-            }
-            BackgroundProcessAction::Logs => {
-                let id = require_non_empty(args.id, "id")?;
-                let page = self
-                    .launcher
-                    .processes
-                    .logs(
-                        caller_ref,
-                        &id,
-                        LogQuery {
-                            tail: args.tail.map(|n| n as usize),
-                            since: args.since,
-                            grep: args.grep,
-                            stream: args.stream.map(Stream::from),
-                            follow_for_secs: args.follow_for_secs,
-                        },
-                    )
-                    .await?;
-                Ok(json!(page))
-            }
-            BackgroundProcessAction::Wait => {
-                let id = require_non_empty(args.id, "id")?;
-                let outcome = self
-                    .launcher
-                    .processes
-                    .wait(
-                        caller_ref,
-                        &id,
-                        WaitQuery {
-                            for_output: args.for_output,
-                            since: args.since,
-                            timeout_secs: args.timeout_secs,
-                        },
-                    )
-                    .await?;
-                Ok(json!(outcome))
-            }
-            BackgroundProcessAction::Stop => {
-                let id = require_non_empty(args.id, "id")?;
-                Ok(json!(self.launcher.processes.stop(caller_ref, &id).await?))
-            }
+        BackgroundProcessAction::List => {
+            Ok(json!({ "items": launcher.processes.list(caller_ref) }))
+        }
+        BackgroundProcessAction::Status => {
+            let id = require_non_empty(args.id, "id")?;
+            Ok(json!(
+                launcher.processes.get_observed(caller_ref, &id).await?
+            ))
+        }
+        BackgroundProcessAction::Logs => {
+            let id = require_non_empty(args.id, "id")?;
+            let page = launcher
+                .processes
+                .logs(
+                    caller_ref,
+                    &id,
+                    LogQuery {
+                        tail: args.tail.map(|n| n as usize),
+                        since: args.since,
+                        grep: args.grep,
+                        stream: args.stream.map(Stream::from),
+                        follow_for_secs: args.follow_for_secs,
+                    },
+                )
+                .await?;
+            Ok(json!(page))
+        }
+        BackgroundProcessAction::Wait => {
+            let id = require_non_empty(args.id, "id")?;
+            let outcome = launcher
+                .processes
+                .wait(
+                    caller_ref,
+                    &id,
+                    WaitQuery {
+                        for_output: args.for_output,
+                        since: args.since,
+                        timeout_secs: args.timeout_secs,
+                    },
+                )
+                .await?;
+            Ok(json!(outcome))
+        }
+        BackgroundProcessAction::Stop => {
+            let id = require_non_empty(args.id, "id")?;
+            Ok(json!(launcher.processes.stop(caller_ref, &id).await?))
         }
     }
 }

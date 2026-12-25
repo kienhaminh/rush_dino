@@ -56,7 +56,7 @@ pub async fn open_file(
 ) -> Result<Json<FileDetail>> {
     Ok(Json(
         store(&state)
-            .open(state.runtime.agent_runtime().as_ref(), &id, &payload.path)
+            .open(&super::groups::groups(&state), &id, &payload.path)
             .await?,
     ))
 }
@@ -66,11 +66,7 @@ pub async fn file_detail(
     Query(query): Query<PathQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<FileDetail>> {
-    Ok(Json(
-        store(&state)
-            .detail(state.runtime.agent_runtime().as_ref(), &id, &query.path)
-            .await?,
-    ))
+    Ok(Json(store(&state).detail(&id, &query.path).await?))
 }
 
 pub async fn send_message(
@@ -80,7 +76,7 @@ pub async fn send_message(
 ) -> Result<Json<Value>> {
     Ok(Json(
         store(&state)
-            .send_message(&state.runtime, &state.operator.principal().id, &id, payload)
+            .send_message(&super::groups::groups(&state), &id, payload)
             .await?,
     ))
 }
@@ -89,11 +85,7 @@ pub async fn presence(
     AxumPath(id): AxumPath<String>,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Presence>>> {
-    Ok(Json(
-        store(&state)
-            .presence(state.runtime.agent_runtime().as_ref(), &id)
-            .await?,
-    ))
+    Ok(Json(store(&state).presence(&id).await?))
 }
 
 /// Each bot's cursor in an opened file: where its latest tool calls there work, and what they do.
@@ -106,7 +98,6 @@ pub async fn cursors(
     Ok(Json(
         store(&state)
             .cursors(
-                state.runtime.agent_runtime().as_ref(),
                 engine
                     .as_ref()
                     .map(|e| e.tool_registry().activity().as_ref()),
@@ -123,6 +114,6 @@ pub async fn local(
     State(state): State<AppState>,
     Json(payload): Json<crate::spaces::hybrid::LocalRequest>,
 ) -> Result<Json<Value>> {
-    crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
-    Ok(Json(json!({"ok": true})))
+    let buffered = crate::spaces::hybrid::apply(&state.pool(), &id, payload).await?;
+    Ok(Json(json!({"ok": true, "buffered": buffered})))
 }

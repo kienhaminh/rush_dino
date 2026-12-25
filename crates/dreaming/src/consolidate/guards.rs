@@ -113,9 +113,7 @@ impl Consolidator<'_> {
     }
 
     pub(super) async fn team_sources(&self, ids: &[String]) -> Checked<Vec<String>> {
-        super::super::team_nominations::sources(self.pool, ids)
-            .await?
-            .ok_or_else(|| Stop::Defer("team evidence awaits approved nominations".into()))
+        Ok(self.sources(ids).await?)
     }
 
     pub(super) async fn observations(&self, ids: &[String]) -> Result<Vec<Observation>> {

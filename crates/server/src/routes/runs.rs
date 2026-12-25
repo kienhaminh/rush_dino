@@ -124,7 +124,6 @@ pub async fn steer_run(
     Json(payload): Json<SteerRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     crate::input_guard::validate_inbound_text(&payload.message)?;
-    let engine = state.engine()?;
     let run = state.runtime.agent_runtime().get_run(&run_id).await?;
     if let Some(conv_id) = run.conversation_id.as_deref() {
         if answer_waiting_request(&state, conv_id, &payload.message)
@@ -135,8 +134,7 @@ pub async fn steer_run(
         }
     }
     Ok(Json(
-        engine
-            .steer_run(&run_id, &payload.request_id, &payload.message)
+        run_operations::steer_http_run(&state, &run_id, &payload.request_id, &payload.message)
             .await?,
     ))
 }
@@ -363,8 +361,7 @@ pub async fn export_sessions(
     };
     use futures::StreamExt as _;
 
-    let bot =
-        crate::agent_workspace_service::optional_bot_filter(&state, query.bot.as_deref()).await?;
+    let bot = crate::workspace_services::optional_bot_filter(&state, query.bot.as_deref()).await?;
     let filter =
         crate::chat_export::Filter::new(bot, query.since.as_deref(), query.until.as_deref())?;
     let pool = state.pool();

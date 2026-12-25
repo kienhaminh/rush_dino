@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Canvas</title>
+<style>
+  :root { --ground: #eee; --dots: #ccc; --accent: #4f46e5; --on-accent: #fff; --label: #777; --guide: #e5484d; --paper: #fff; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); cursor: default; }
+  body { font: 11px -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+  #dots { position: absolute; inset: 0; background: radial-gradient(circle at 1px 1px, var(--dots) 1px, transparent 1.2px) 0 0 / 24px 24px; }
+  .stage #dots, .show #dots { display: none; }
+  .show { background: #000; }
+  .show .frame { box-shadow: none; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .frame { position: absolute; background: var(--paper); box-shadow: 0 0 0 var(--px, 1px) var(--dots); }
+  .frame iframe, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  .frame.open iframe { pointer-events: auto; }
+  .frame .note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--label); font-size: 28px; }
+  #glass { position: absolute; inset: 0; outline: none; }
+  #glass.open { pointer-events: none; }
+  #over { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  #over > div { position: absolute; box-sizing: border-box; }
+  .label { max-width: 100%; height: 16px; line-height: 16px; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
+  .label.on { color: var(--accent); }
+  .ring { border: 2px solid var(--accent); }
+  .hover { border: 1px solid var(--accent); opacity: .7; }
+  .size { height: 18px; line-height: 18px; padding: 0 6px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 500; white-space: nowrap; transform: translateX(-50%); }
+  .handle { width: 9px; height: 9px; margin: -4.5px; background: #fff; border: 1.5px solid var(--accent); border-radius: 2px; pointer-events: auto; }
+  .edge { pointer-events: auto; }
+  .guide { background: var(--guide); }
+  .line { background: var(--accent); border-radius: 2px; }
+  .sweep { border: 1px solid var(--accent); }
+  .sweep::before { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: .08; }
+</style>
+<div id="dots"></div><div id="world"></div><div id="glass" tabindex="0"></div><div id="over"></div>

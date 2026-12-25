@@ -51,7 +51,7 @@ async fn wait_for_earlier_reply(pool: &SqlitePool, channel_id: &str, receipt: &s
                 JOIN bots bot ON bot.id=earlier.bot_id AND (bot.is_main=1 OR bot.inbox_enabled=1)
                 JOIN bot_telegram_connections conn ON conn.agent_id=earlier.bot_id
                     AND conn.enabled=1
-                JOIN agent_messages request ON request.id=earlier.agent_message_id
+                JOIN bot_messages request ON request.id=earlier.agent_message_id
                 WHERE current.agent_message_id=?2
                   AND NOT EXISTS (SELECT 1 FROM channel_messages sent
                     WHERE sent.channel_id=inbound.channel_id AND sent.direction='out'
@@ -59,7 +59,7 @@ async fn wait_for_earlier_reply(pool: &SqlitePool, channel_id: &str, receipt: &s
                       AND sent.reply_to_platform_message_id=inbound.platform_message_id)
                   AND (request.state IN ('pending','processing') OR
                     (request.state='processed' AND EXISTS (
-                       SELECT 1 FROM agent_messages answer
+                       SELECT 1 FROM bot_messages answer
                        LEFT JOIN channel_messages posted ON posted.source_ref='agent_message:' || answer.id
                        WHERE answer.reply_to_message_id=request.id AND answer.from_agent=earlier.bot_id
                          AND trim(answer.content)<>'' AND upper(trim(answer.content))<>'[NO_REPLY]'

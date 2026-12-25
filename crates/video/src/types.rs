@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::retouch::Retouch;
+
 pub(crate) const FPS: f64 = 30.0;
 pub(crate) fn id() -> String {
     Uuid::new_v4().to_string()
@@ -80,6 +82,8 @@ pub struct Clip {
     pub saturation: f64,
     #[serde(default)]
     pub contrast: f64,
+    #[serde(default, skip_serializing_if = "Retouch::is_off")]
+    pub retouch: Retouch,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -232,5 +236,13 @@ pub enum Edit {
         exposure: f64,
         saturation: f64,
         contrast: f64,
+    },
+    SetRetouch {
+        index: usize,
+        retouch: Retouch,
+    },
+    /// Puts the retouch of one clip on every clip.
+    RetouchAll {
+        from: usize,
     },
 }

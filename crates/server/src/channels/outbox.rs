@@ -52,9 +52,6 @@ pub(crate) async fn run_outbox_worker(
     if let Err(error) = recover_interrupted_sends(rt.pool().as_ref()).await {
         tracing::warn!(%error, "failed to recover interrupted channel sends");
     }
-    if let Err(error) = super::schedule::recover_interrupted(rt.pool().as_ref()).await {
-        tracing::warn!(%error, "failed to recover interrupted scheduled messages");
-    }
     let mut commit_rx = rt.conversation_commit_notifier().subscribe();
     drop(rt);
     let mut pending_recheck: Option<Duration> = None;
@@ -114,9 +111,6 @@ async fn tick(
     platforms: &ChannelPlatformRegistry,
 ) -> Result<Option<Duration>> {
     let pool = runtime.pool();
-    if let Err(error) = super::schedule::send_due(pool.as_ref(), platforms).await {
-        tracing::warn!(%error, "failed to process scheduled Telegram messages");
-    }
     let has_channels: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels LIMIT 1)")
         .fetch_one(pool.as_ref())
         .await?;
@@ -191,7 +185,7 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
                 CASE WHEN c.platform='telegram' AND c.kind IN ('group','topic')
                      THEN CASE trigger.direction WHEN 'in' THEN trigger.id ELSE trigger.discussion_root_id END END AS root_id,
                 choice.receipt_id, choice.next_bot_id, choice.reply_to_message_id AS telegram_reply_to
-         FROM agent_messages am JOIN channels c ON am.to_agent = 'channel:' || c.id
+         FROM bot_messages am JOIN channels c ON am.to_agent = 'channel:' || c.id
          LEFT JOIN channel_message_turns turn ON turn.agent_message_id=am.reply_to_message_id AND turn.bot_id=am.from_agent
          LEFT JOIN channel_messages trigger ON trigger.channel_id=c.id AND trigger.id=COALESCE(turn.inbound_id,
              (SELECT legacy.id FROM channel_messages legacy WHERE legacy.channel_id=c.id AND legacy.direction='in'

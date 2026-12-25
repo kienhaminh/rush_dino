@@ -232,7 +232,7 @@ async fn active_targets(
     let rows: Vec<(String, String, i64, String, Option<String>, String)> = sqlx::query_as(
         "SELECT DISTINCT c.external_chat_id, c.external_thread_id, \
                 b.is_main, a.queue_key, a.root_chat_conversation_id, c.conversation_id \
-         FROM agent_messages a INDEXED BY idx_agent_messages_state_created \
+         FROM bot_messages a INDEXED BY idx_agent_messages_state_created \
          CROSS JOIN channel_message_turns t ON t.agent_message_id=a.id \
          JOIN bots b ON b.id=t.bot_id \
          JOIN channel_messages m ON m.id=t.inbound_id \
@@ -243,7 +243,7 @@ async fn active_targets(
          SELECT CAST(r.chat_id AS TEXT), '', \
                 b.is_main, a.queue_key, a.root_chat_conversation_id, 'desktop' \
          FROM telegram_card_replies r \
-         JOIN agent_messages a ON a.id=r.assignment_id AND a.state='processing' \
+         JOIN bot_messages a ON a.id=r.assignment_id AND a.state='processing' \
          JOIN bots b ON b.id=r.bot_id \
          JOIN bot_telegram_connections link ON link.agent_id=r.bot_id AND link.enabled=1 AND link.allowed_chat_id=r.chat_id \
          WHERE r.bot_id=?1 AND r.account_id=?2 AND r.state='pending'",

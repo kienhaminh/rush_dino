@@ -2,12 +2,7 @@ use gpui::{
     Anchor, AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement,
     ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _,
 };
-use gpui_component::{
-    Disableable,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    tooltip::Tooltip,
-    v_flex,
-};
+use gpui_component::{Disableable, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 use serde_json::Value;
 
@@ -15,7 +10,8 @@ use crate::client::ServerKind;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
-use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
+use crate::theme::{RushTheme, TYPE_MICRO, grouped_rows, kv_row, secondary_button};
 use crate::updates::decide::{ServerPlacement, server_offer};
 
 pub(super) mod devices;
@@ -28,12 +24,9 @@ use super::components::{
 };
 use crate::theme::TypeScale as _;
 
-/// How this desktop reaches a server elsewhere: its tailnet name, or HTTPS at its own address,
-/// `pinned` when the server serves a certificate it made itself (`client::tls`).
-pub(crate) fn network_label(api_url: Option<&str>, pinned: bool) -> &'static str {
-    if api_url.is_some_and(crate::client::discovery::is_tailnet_url) {
-        "Tailscale"
-    } else if pinned {
+/// The connection's certificate is pinned when the server made it itself (`client::tls`).
+pub(crate) fn network_label(pinned: bool) -> &'static str {
+    if pinned {
         "HTTPS, pinned certificate"
     } else {
         "HTTPS"
@@ -103,7 +96,6 @@ pub fn render_server_section(
             Some(info) if info.kind == ServerKind::Remote => format!(
                 "{address}, {}",
                 network_label(
-                    info.api_url.as_deref(),
                     info.api_url
                         .as_deref()
                         .and_then(crate::client::tls::pin_for)
@@ -122,7 +114,7 @@ pub fn render_server_section(
     };
 
     let switch_server_btn = secondary_button("settings-server-switch")
-        .label("Switch server")
+        .label("Switch Server")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
         }));
@@ -131,35 +123,29 @@ pub fn render_server_section(
     let server_menu = crate::theme::action_icon("settings-server-more", KitIcon::Ellipsis, "More")
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let entity = view_entity.clone();
-            let mut menu =
-                menu.min_w(gpui::px(180.0))
-                    .item(PopupMenuItem::new("Reconnect").on_click(move |_, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.app_state.update(cx, |s, cx| s.retry_connect(cx));
-                        });
-                    }));
+            let mut menu = menu
+                .min_w(gpui::px(180.0))
+                .item(MenuItem::new("Reconnect").on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.app_state.update(cx, |s, cx| s.retry_connect(cx));
+                    });
+                }));
             if can_move_data {
                 let entity = view_entity.clone();
-                menu = menu.item(PopupMenuItem::new("Move data…").on_click(
-                    move |_, window, cx| {
-                        entity.update(cx, |this, cx| this.open_move_data(window, cx));
-                    },
-                ));
+                menu = menu.item(MenuItem::new("Move Data…").on_click(move |_, window, cx| {
+                    entity.update(cx, |this, cx| this.open_move_data(window, cx));
+                }));
             }
             if can_export {
                 let entity = view_entity.clone();
-                menu = menu.item(
-                    PopupMenuItem::new("Export chats…").on_click(move |_, _, cx| {
-                        entity.update(cx, |this, cx| this.open_export_chats(cx));
-                    }),
-                );
+                menu = menu.item(MenuItem::new("Export Chats…").on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| this.open_export_chats(cx));
+                }));
             }
             if let Some(address) = address.clone() {
-                menu = menu.item(
-                    PopupMenuItem::new("Copy address").on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
-                    }),
-                );
+                menu = menu.item(MenuItem::new("Copy Address").on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                }));
             }
             menu
         });
@@ -193,7 +179,7 @@ pub fn render_server_section(
     {
         server_rows.push(
             settings_row(
-                "Move data",
+                "Move Data",
                 None,
                 Some(status),
                 [secondary_button("settings-move-data")
@@ -225,7 +211,7 @@ pub fn render_server_section(
 
     // The installed version and how it updates belong to the server it runs.
     server_rows.extend(update_rows);
-    let server_group = detail_list(server_rows, rush);
+    let server_group = grouped_rows(server_rows, rush);
 
     v_flex()
         .w_full()
@@ -320,7 +306,12 @@ fn render_update_rows(
         {
             (DotTone::Live, "Updating server")
         }
-        Some(s) if s.hosted_update.is_some() && offer.is_none() => (DotTone::Idle, "Hosted server"),
+        // A deploy integration offers Update now only for a newer release; otherwise the server
+        // already runs the latest one. Old failure receipts don't apply to a hosted deploy.
+        Some(s) if s.hosted_update.is_some() && offer.is_some() => {
+            (DotTone::Live, "Update available")
+        }
+        Some(s) if s.hosted_update.is_some() => (DotTone::Ok, "Up to date"),
         Some(s) if s.interrupted_install.is_some() => (DotTone::Bad, "Repair required"),
         Some(s) if s.failure.is_some() => (DotTone::Bad, "Update failed"),
         Some(s) if s.apply_requested => (DotTone::Live, "Installing update"),
@@ -372,14 +363,21 @@ fn render_update_rows(
 
     let can_install = managed && status.is_some_and(|s| s.hosted_update.is_none());
     let mut actions: Vec<AnyElement> = Vec::new();
-    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref()) {
+    if let Some(hosted) = status.and_then(|s| s.hosted_update.as_ref())
+        && offer.is_some()
+    {
         let app_state = view.app_state.clone();
         actions.push(
             secondary_button("settings-hosted-update")
-                .label("Update now")
+                .label("Update Now")
                 .disabled(update_busy || update_checking || !has_api || hosted.pending)
                 .on_click(move |_, window, cx| {
-                    crate::shell::updates::confirm_hosted_update(app_state.clone(), window, cx)
+                    crate::shell::updates::confirm_hosted_update(
+                        app_state.clone(),
+                        false,
+                        window,
+                        cx,
+                    )
                 })
                 .into_any_element(),
         );
@@ -391,7 +389,7 @@ fn render_update_rows(
         if s.failure.is_some() {
             actions.push(
                 secondary_button("settings-updates-retry")
-                    .label("Retry update")
+                    .label("Retry Update")
                     .disabled(update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |s, cx| s.retry_server_update(cx))
@@ -401,7 +399,7 @@ fn render_update_rows(
         } else if offer.is_some() && !s.apply_requested {
             actions.push(
                 secondary_button("settings-updates-install")
-                    .label("Update now")
+                    .label("Update Now")
                     .disabled(update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state
@@ -443,7 +441,7 @@ fn render_update_rows(
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let state = app_state.clone();
                 let mut menu = menu.min_w(gpui::px(200.0)).item(
-                    PopupMenuItem::new("Check for updates")
+                    MenuItem::new("Check for Updates")
                         .disabled(!can_check)
                         .on_click(move |_, _, cx| {
                             state.update(cx, |s, cx| s.check_for_updates(false, cx));
@@ -452,17 +450,16 @@ fn render_update_rows(
                 if let Some(active) = active_mode {
                     menu = menu.separator().label("Updates");
                     for (mode, label) in [
-                        (UpdateMode::Auto, "Install automatically"),
-                        (UpdateMode::Download, "Download only"),
+                        (UpdateMode::Auto, "Install Automatically"),
+                        (UpdateMode::Download, "Download Only"),
                         (UpdateMode::Off, "Off"),
                     ] {
                         let state = app_state.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(label).checked(mode == active).on_click(
-                                move |_, _, cx| {
-                                    state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
-                                },
-                            ));
+                        menu = menu.item(MenuItem::new(label).checked(mode == active).on_click(
+                            move |_, _, cx| {
+                                state.update(cx, |s, cx| s.set_server_update_mode(mode, cx));
+                            },
+                        ));
                     }
                 }
                 menu

@@ -4,7 +4,6 @@ mod components;
 pub use components::{settings_group, settings_row};
 mod connectors;
 mod dialogs;
-mod evals;
 mod providers;
 mod retention;
 mod sandbox;
@@ -97,7 +96,7 @@ pub(crate) fn should_reload_on_settings_observe(
 
 // A visit ends when Providers closes or the connection drops. Record it before
 // issuing requests so their AppState notifications cannot trigger a refresh loop.
-fn entered_models(previous: &mut Option<u64>, state: &AppState) -> bool {
+fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
     let current = (state.api.is_some()
         && state.server_status.is_ready()
         && state.active_section == NavSection::Settings
@@ -129,9 +128,6 @@ pub struct SettingsView {
 
     // Sandbox: undoing bots' runs and what bots were allowed beyond their turn
     pub(crate) sandbox: sandbox::SandboxState,
-
-    // Evals: golden eval suites, hill-climb optimization, and prompt version rollback
-    pub(crate) evals: evals::EvalsState,
 
     // Background: heartbeat, deterministic watchdog, goals, and Board follow-ups
     pub(crate) background: background::BackgroundState,
@@ -274,7 +270,6 @@ impl SettingsView {
             devices: Default::default(),
             retention: Default::default(),
             sandbox: Default::default(),
-            evals: Default::default(),
             background: Default::default(),
             move_data: None,
             export_chats: None,
@@ -514,7 +509,6 @@ impl SettingsView {
         self.connectors.reset();
         self.devices = Default::default();
         self.retention = Default::default();
-        self.evals = Default::default();
         self.background = Default::default();
         self.cli_providers = None;
         self.cli_providers_loading = false;
@@ -544,7 +538,6 @@ impl SettingsView {
             self.refresh_devices(cx);
         }
         self.refresh_sandbox(cx);
-        self.refresh_evals(cx);
         self.refresh_background(cx);
         self.load_retention(cx);
 
@@ -582,7 +575,7 @@ impl SettingsView {
     }
 
     fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
-        if entered_models(&mut self.models_visit, self.app_state.read(cx)) {
+        if entered_providers(&mut self.models_visit, self.app_state.read(cx)) {
             self.refresh_models(false, cx);
         }
     }
@@ -931,7 +924,6 @@ impl SettingsView {
                 self.refresh_devices(cx)
             }
             SettingsSectionKind::Sandbox => self.refresh_sandbox(cx),
-            SettingsSectionKind::Evals => self.refresh_evals(cx),
             SettingsSectionKind::Background => self.refresh_background(cx),
             _ => {}
         }
@@ -941,10 +933,10 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The app sidebar's body while Settings shows: "Back to app", then the settings pages, Providers
+    /// The app sidebar's body while Settings shows: "Back to App", then the settings pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rush = *cx.rush_theme();
+        let rush = cx.rush_theme().on_frame();
         let state = self.app_state.read(cx);
         let active = state.active_settings_section;
         let waiting_computers = if devices::devices_visible(state) {
@@ -952,7 +944,7 @@ impl SettingsView {
         } else {
             0
         };
-        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 8] = [
+        let pages: [(SettingsSectionKind, &str, &str, Icon, usize); 7] = [
             (
                 SettingsSectionKind::Providers,
                 "settings-nav-providers",
@@ -989,13 +981,6 @@ impl SettingsView {
                 0,
             ),
             (
-                SettingsSectionKind::Evals,
-                "settings-nav-evals",
-                "Evals",
-                Icon::new(IconName::CircleCheck),
-                0,
-            ),
-            (
                 SettingsSectionKind::Server,
                 "settings-nav-server",
                 "Server",
@@ -1016,18 +1001,14 @@ impl SettingsView {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
             .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
-            .child("Back to app");
+            .child("Back to App");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active
                 || (kind == SettingsSectionKind::Connectors
                     && active == SettingsSectionKind::McpServers);
             crate::theme::sidebar_row(id, selected, &rush)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
-                .child(
-                    icon.size(crate::theme::ICON_LG)
-                        .flex_shrink_0()
-                        .text_color(if selected { rush.text } else { rush.icon }),
-                )
+                .child(crate::theme::sidebar_icon(icon, &rush))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(count > 0, |row| {
                     row.child(
@@ -1095,7 +1076,6 @@ impl Render for SettingsView {
             SettingsSectionKind::Server => server::render_server_section(self, &rush, cx),
             SettingsSectionKind::App => app::render_app_section(self, &rush, cx),
             SettingsSectionKind::Sandbox => sandbox::render_sandbox_section(self, &rush, cx),
-            SettingsSectionKind::Evals => evals::render_evals_section(self, &rush, cx),
             SettingsSectionKind::Background => {
                 background::render_background_section(self, &rush, cx)
             }
@@ -1141,8 +1121,6 @@ impl Render for SettingsView {
                 .child(scroller)
                 .into_any_element(),
             rush,
-            self.app_state.read(cx),
-            window,
         );
 
         h_flex().size_full().relative().child(page)

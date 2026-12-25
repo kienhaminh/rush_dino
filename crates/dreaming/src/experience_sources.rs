@@ -30,9 +30,9 @@ WITH dm_ids AS (
     -- Home and paired DM peer inbox requests have explicit request/reply identities.
     SELECT b.id AS bot_id, 'inbox:' || q.id AS request_id, q.created_at AS at,
            substr(q.content,1,2000) AS question, substr(a.content,1,2000) AS answer
-    FROM bot_experience_queue queue CROSS JOIN agent_messages q ON q.id=queue.source_id
+    FROM bot_experience_queue queue CROSS JOIN bot_messages q ON q.id=queue.source_id
     JOIN bots b ON b.id=queue.bot_id AND b.id=q.to_agent AND b.is_main=0
-    JOIN agent_messages a ON a.id=(SELECT reply.id FROM agent_messages reply
+    JOIN bot_messages a ON a.id=(SELECT reply.id FROM bot_messages reply
         WHERE reply.reply_to_message_id=q.id AND reply.from_agent=q.to_agent
           AND reply.to_agent='operator' AND reply.kind='deliverable'
         ORDER BY reply.created_at,reply.id LIMIT 1)
@@ -57,12 +57,12 @@ WITH dm_ids AS (
     UNION ALL
     -- A peer's public delivery is tied to the exact admitted per-bot request.
     SELECT b.id, 'inbox:' || q.id, q.created_at, substr(m.text,1,2000), substr(o.text,1,2000)
-    FROM bot_experience_queue queue CROSS JOIN agent_messages q ON q.id=queue.source_id
+    FROM bot_experience_queue queue CROSS JOIN bot_messages q ON q.id=queue.source_id
     JOIN bots b ON b.id=queue.bot_id AND b.id=q.to_agent
     JOIN channel_message_turns t ON t.agent_message_id=q.id AND t.bot_id=b.id
     JOIN channel_messages m ON m.id=t.inbound_id
     JOIN channels c ON c.id=m.channel_id AND c.platform='telegram' AND c.kind IN ('group','topic','dm') AND c.state='active'
-    JOIN agent_messages a ON a.id=(SELECT reply.id FROM agent_messages reply
+    JOIN bot_messages a ON a.id=(SELECT reply.id FROM bot_messages reply
         JOIN channel_messages sent ON sent.source_ref='agent_message:' || reply.id
           AND sent.channel_id=c.id AND sent.bot_id=b.id AND sent.direction='out'
           AND sent.state='sent' AND sent.error IS NULL AND sent.platform_message_id IS NOT NULL

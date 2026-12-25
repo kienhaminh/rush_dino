@@ -207,7 +207,7 @@ async fn load_bot_self_context(
             .fetch_optional(pool)
             .await?;
     let seat_notes: Option<String> = sqlx::query_scalar(
-        "SELECT text FROM bot_seat_notes WHERE bot_id = ?1 ORDER BY version DESC LIMIT 1",
+        "SELECT text FROM bot_notes WHERE bot_id = ?1 ORDER BY version DESC LIMIT 1",
     )
     .bind(bot_id)
     .fetch_optional(pool)
@@ -239,7 +239,7 @@ async fn load_active_policies(
                     ELSE 4 END AS env_rank, \
                 CASE p.subject_kind WHEN 'team' THEN 0 ELSE 1 END AS subject_rank \
          FROM context_policy_bindings p \
-         JOIN knowledge_revisions k USING(space_id, path, revision) \
+         JOIN policy_revisions k USING(space_id, path, revision) \
          WHERE p.revoked_at IS NULL \
            AND EXISTS(SELECT 1 FROM spaces WHERE id = p.space_id) \
            AND (p.subject_kind = 'team' \
@@ -783,7 +783,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO bot_seat_notes (bot_id, version, text, source, created_at) \
+            "INSERT INTO bot_notes (bot_id, version, text, source, created_at) \
              VALUES (?1, 1, 'Design token palette v2 uses indigo accent for hover states.', 'self', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
@@ -823,7 +823,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO knowledge_revisions (space_id, path, revision, content) \
+            "INSERT INTO policy_revisions (space_id, path, revision, content) \
              VALUES ('sp-1', 'policies/telegram-group.md', 'rev-1', 'Use shared button hover tokens only; escalate pricing questions.')",
         )
         .execute(&pool)
@@ -1151,59 +1151,30 @@ mod tests {
             true
         );
 
-        *mode.lock().unwrap() = "skip_agreements";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Skip
-        );
-
-        *mode.lock().unwrap() = "skip_knowledge";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Skip
-        );
-
-        *mode.lock().unwrap() = "error";
-        assert_eq!(
-            evaluate(
-                &jev,
-                &pool,
-                &agent_manager,
-                &channel,
-                &seats,
-                &seats[1],
-                &inbound,
-                "customer",
-                "m-cur",
-                None,
-            )
-            .await,
-            GateDecision::Reply
-        );
+        for (scenario, expected) in [
+            ("skip_agreements", GateDecision::Skip),
+            ("skip_knowledge", GateDecision::Skip),
+            ("error", GateDecision::Reply),
+        ] {
+            *mode.lock().unwrap() = scenario;
+            assert_eq!(
+                evaluate(
+                    &jev,
+                    &pool,
+                    &agent_manager,
+                    &channel,
+                    &seats,
+                    &seats[1],
+                    &inbound,
+                    "customer",
+                    "m-cur",
+                    None,
+                )
+                .await,
+                expected,
+                "gate decision for {scenario}"
+            );
+        }
 
         server.abort();
     }

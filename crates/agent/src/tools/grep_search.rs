@@ -80,10 +80,11 @@ impl TypedTool for GrepSearchTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         let output_mode = args.output_mode.unwrap_or_default();
-        let root = file_search::search_root(
+        let root = file_search::search_root_fenced(
             &self.workspace,
             self.start_in_work,
             ctx.workspace_override.as_deref(),
+            ctx.is_workspace_fenced(),
             args.path.as_deref(),
         )?;
         let query = file_search::GrepQuery {

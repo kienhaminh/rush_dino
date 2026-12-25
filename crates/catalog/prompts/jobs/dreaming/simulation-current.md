@@ -1,1 +1,0 @@
-Task: preserve the current file text and append one newline followed by DONE with no trailing newline. You just read the current revision r2 and its content is 'Alpha Beta'. Nothing has changed since that read.

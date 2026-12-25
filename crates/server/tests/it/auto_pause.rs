@@ -73,7 +73,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     let app = support::build_test_app(home.path(), config, credentials).await;
     let api = Signed::new(serve(app).await, secret);
     api.post(
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "inbox-worker",
             "description": "Processes assignments",
@@ -84,7 +84,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     )
     .await;
     let health = || async {
-        api.get("/api/agents").await["items"]
+        api.get("/api/bots").await["items"]
             .as_array()
             .unwrap()
             .iter()
@@ -94,7 +94,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     };
     for attempt in 1..=3 {
         api.post(
-            "/api/agents/inbox-worker/assign",
+            "/api/bots/inbox-worker/assign",
             json!({"message":format!("assignment {attempt}")}),
         )
         .await;
@@ -108,7 +108,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     assert_eq!(paused["failingRunIds"].as_array().map(Vec::len), Some(3));
     let when_paused = calls.load(Ordering::SeqCst);
     api.post(
-        "/api/agents/inbox-worker/assign",
+        "/api/bots/inbox-worker/assign",
         json!({"message":"assignment while paused"}),
     )
     .await;
@@ -118,7 +118,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
         when_paused,
         "a paused agent reached the provider"
     );
-    let resumed = api.post("/api/agents/inbox-worker/resume", json!({})).await;
+    let resumed = api.post("/api/bots/inbox-worker/resume", json!({})).await;
     assert_eq!(resumed["pausedReason"], Value::Null);
     assert_eq!(resumed["consecutiveFailures"], 0);
     // Each failure is a transient provider error, which the server retries once, and each run

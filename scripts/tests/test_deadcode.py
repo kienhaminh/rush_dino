@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -192,3 +193,59 @@ class WorkspaceScan(unittest.TestCase):
         self.server.write_text("mod handler;\npub fn dispatched() {}\npub fn abandoned() {}\n")
         self.server.with_name("handler.rs").write_text("pub fn receive() { super::dispatched(); }\n")
         self.assertEqual(deadcode.unused_exports(), ["crates/server/src/lib.rs:3 fn abandoned"])
+
+
+class CliScanTests(unittest.TestCase):
+    def test_scan_handles_uncommitted_deletions_and_still_reports_existing_code(self):
+        with tempfile.TemporaryDirectory(prefix="deadcode deletions ") as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            shutil.copy(Path(__file__).resolve().parents[1] / "deadcode.py", root / "scripts/deadcode.py")
+            (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
+            source = root / "crates/example/src"
+            source.mkdir(parents=True)
+            (source / "lib.rs").write_text("pub fn genuinely_unused() {}\n")
+            removed = source / "removed.rs"
+            removed.write_text("pub fn retired() {}\n")
+            subprocess.run(["git", "init"], cwd=root, capture_output=True, check=True)
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            removed.unlink()
+            dep_info = root / "target/debug/deps/example.d"
+            dep_info.parent.mkdir(parents=True)
+            dep_info.write_text("example: crates/example/src/lib.rs crates/example/src/removed.rs\n")
+
+            result = subprocess.run([sys.executable, "scripts/deadcode.py"], cwd=root,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("crates/example/src/lib.rs:1 fn genuinely_unused", result.stdout)
+            self.assertIn("orphan-files: 0", result.stdout)
+            self.assertNotIn("removed.rs", result.stdout + result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
+
+class DependencyCheckTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cargo-machete"), "cargo-machete is not installed")
+    def test_renamed_dependencies_and_unused_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "Cargo.toml").write_text('''
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+webpki = { package = "rustls-webpki", version = "0.103" }
+markdown-editor = { package = "gpui-kit-markdown-editor", version = "0.4.1" }
+unused-fixture = "1"
+''')
+            (root / "src" / "lib.rs").write_text("use webpki::EndEntityCert;\nuse markdown_editor::init;\n")
+            with mock.patch.object(deadcode, "ROOT", root):
+                self.assertEqual(deadcode.unused_deps(), ["fixture: unused-fixture"])
+
+    def test_machete_failure_is_not_a_clean_result(self):
+        for code, output in ((2, ""), (0, "error when handling manifest")):
+            with self.subTest(code=code), mock.patch.object(deadcode.shutil, "which", return_value="cargo-machete"), \
+                    mock.patch.object(deadcode.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, "failure")):
+                with self.assertRaisesRegex(RuntimeError, "cargo machete failed"):
+                    deadcode.unused_deps()

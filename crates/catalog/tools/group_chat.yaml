@@ -4,9 +4,9 @@ description: >-
   message yourself. Use get for history, members and linked work. Use send_message for the group, @slug
   to address someone, or parent_id to reply to the author. Share only information appropriate for all
   members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
-  and @mention teammates. Only a lead can update the group. Use create_task for a Kanban card. Creating
-  a card does not dispatch it. Group messages natively render ```ui compact YAML cards, ```mermaid
-  diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
+  and @mention teammates. Only a lead can update the group. create_task adds a Kanban card linked to the
+  group; one with an owner starts by itself. Group messages natively render ```ui compact YAML cards,
+  ```mermaid diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
   skill for full YAML UI node specs.
 parameters:
   additionalProperties: false
@@ -19,10 +19,12 @@ parameters:
             - create
             - update
             - send_message
-            - create_task
+          type: string
+        - const: create_task
+          description: Add a Kanban card linked to the group; one with an owner starts right away.
           type: string
         - const: complete_task
-          description: Record the outcome of the currently dispatched group card only.
+          description: Record the outcome of the currently dispatched group card.
           type: string
     add:
       description: Members to invite on update.
@@ -31,8 +33,15 @@ parameters:
       type:
         - array
         - 'null'
+    area:
+      description: Optional place in a shared Space file this task works on (`create_task`).
+      type:
+        - string
+        - 'null'
     assignee:
-      description: A member's bot ID or slug, subject to normal board permissions.
+      description: >-
+        A member's bot ID or slug, subject to normal board permissions. Inside a group turn, defaults
+        to you when omitted.
       type:
         - string
         - 'null'
@@ -49,13 +58,22 @@ parameters:
       type:
         - string
         - 'null'
+    checked:
+      description: >-
+        What you tested in the result itself, what came out, and what you could not check
+        (`complete_task` with status completed).
+      type:
+        - string
+        - 'null'
     description:
       description: Task details.
       type:
         - string
         - 'null'
     evidence:
-      description: Links supporting the result (`complete_task`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete_task`). Name other files and
+        commits in `body`.
       items:
         type: string
       type:

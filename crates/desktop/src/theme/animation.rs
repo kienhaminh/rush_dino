@@ -22,10 +22,17 @@ pub const MOTION_SHEET: Duration = Duration::from_millis(300);
 pub const DIALOG_TRAVEL: Pixels = px(12.0);
 /// How far a popover built in a view (the model picker) drops while it fades in.
 pub const POPOVER_TRAVEL: Pixels = px(6.0);
-/// How long the app sidebar takes to slide in or out.
-pub const SIDEBAR_SLIDE: Duration = MOTION_PANEL;
+/// How long a panel at the window's edge (the app sidebar, a conversation's details) takes to
+/// slide in or out: a little over [`MOTION_PANEL`], since it moves a whole column of the page.
+pub const SIDEBAR_SLIDE: Duration = Duration::from_millis(240);
 
-/// A bot's cursor on a canvas glides to a new spot in this long, easing out
+/// How long the page has to be at rest around the chat box before the box stands on its glass
+/// again: past the end of what a dialog or a panel does as it goes.
+pub const GLASS_BOX_REST: Duration = Duration::from_millis(280);
+/// How long a caret shows, and then does not, as the text fields have it.
+pub const CARET_BLINK: Duration = Duration::from_millis(500);
+
+/// A bot's cursor on a file glides to a new spot in this long, easing out
 /// ([`ease_out_cubic`]).
 pub const CURSOR_GLIDE: Duration = Duration::from_millis(280);
 /// A finished bot's cursor fades out in this long.
@@ -87,6 +94,54 @@ pub fn interaction_policy() -> Transition {
     ease_out(MOTION_FAST)
 }
 
+/// A mark that moves to the new choice instead of jumping (a segmented control's thumb).
+pub fn choice_slide() -> Transition {
+    Transition::new(MOTION_PANEL).easing(motion_tokens().easing_move)
+}
+
+/// A part that opens under its row and closes back into it, over [`MOTION_PANEL`].
+pub fn part_reveal() -> Transition {
+    Transition::new(MOTION_PANEL).easing(motion_tokens().easing_enter)
+}
+
+/// A panel that slides in from the page's edge, on the sidebar's time and curve.
+pub fn panel_slide() -> Transition {
+    Transition::new(SIDEBAR_SLIDE).easing(motion_tokens().easing_move)
+}
+
+/// No motion: what has nothing to follow yet is in its place.
+pub fn at_once() -> Transition {
+    ease_out(Duration::ZERO)
+}
+
+/// How long the menu bar panel takes to unfold from its icon, and to fold back into it.
+const UNFOLD: Duration = Duration::from_millis(340);
+const FOLD: Duration = Duration::from_millis(200);
+/// Nothing of the folded panel is left on the screen: [`FOLD`] and the last frames on their way.
+pub const FOLDED: Duration = Duration::from_millis(300);
+/// How soon its text is gone, before the sheet closes over it.
+const FOLD_TEXT: Duration = Duration::from_millis(70);
+
+/// The menu bar panel comes out of its icon fast and settles softly. It leaves quicker than it
+/// came, slowly at first, while its text goes ([`panel_text`]).
+pub fn panel_unfold(open: bool) -> Transition {
+    if open {
+        Transition::new(UNFOLD).ease(ease_out_quart)
+    } else {
+        Transition::new(FOLD).easing(Easing::EaseIn)
+    }
+}
+
+/// The text on the menu bar panel comes in while the sheet still unfolds, so that the sheet is
+/// never seen empty.
+pub fn panel_text(open: bool) -> Transition {
+    if open {
+        ease_out(MOTION_PANEL)
+    } else {
+        ease_out(FOLD_TEXT)
+    }
+}
+
 /// A popover built in a view fades in and drops [`POPOVER_TRAVEL`] over [`MOTION_FAST`].
 pub fn popover_entrance() -> Animation {
     Animation::new(MOTION_FAST).with_easing(gpui::ease_out_quint())
@@ -132,9 +187,10 @@ pub fn sidebar_slide_eased(t: f32) -> f32 {
 }
 
 /// Whether decorative motion runs: never in screenshot builds (a capture must not catch a
-/// layer mid-way) and never while the system asks to reduce motion.
+/// layer mid-way) and never while the system asks to reduce motion. Unit tests that draw a
+/// window need the screenshot build too, and step through the motion on the test clock.
 pub fn motion_allowed(cx: &App) -> bool {
-    !cfg!(feature = "visual-snapshot") && !cx.reduce_motion()
+    (cfg!(test) || !cfg!(feature = "visual-snapshot")) && !cx.reduce_motion()
 }
 
 /// Follows the system's Reduce Motion setting: GPUI animations, dialogs and the sidebar read
@@ -158,7 +214,7 @@ fn system_reduces_motion() -> bool {
 /// settle, skipped under Reduce Motion; none in screenshot builds, so captures never catch a
 /// dialog mid-entrance.
 pub fn dialog_entrance() -> DialogEntrance {
-    if cfg!(feature = "visual-snapshot") {
+    if cfg!(all(feature = "visual-snapshot", not(test))) {
         DialogEntrance::None
     } else {
         DialogEntrance::FadeSlide

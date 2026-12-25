@@ -15,7 +15,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             .api
             .call(
                 Method::POST,
-                "/api/agents",
+                "/api/bots",
                 Some(json!({
                     "name": name, "description": "test", "systemPrompt": "Test bot",
                     "inboxEnabled": true, "greet": false, "create": true
@@ -27,7 +27,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             scout_id = result["id"].as_str().unwrap().to_owned();
         }
     }
-    let route = "/api/agents/receipt-scout/assign";
+    let route = "/api/bots/receipt-scout/assign";
     let request = json!({"requestId":"peer-admission-1", "message":"Read attachment rushdino://source/source-1"});
     lose_response(
         &h.api,
@@ -46,7 +46,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
     let id = first.1["assignmentId"].as_str().unwrap();
     let db = h.state.pool();
     let wake_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id=? AND to_agent=?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE id=? AND to_agent=?")
             .bind(id)
             .bind(&scout_id)
             .fetch_one(db.as_ref())
@@ -74,7 +74,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
         .api
         .call(
             Method::POST,
-            "/api/agents/receipt-other/assign",
+            "/api/bots/receipt-other/assign",
             Some(request),
         )
         .await;
@@ -83,7 +83,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
 }
 
 #[tokio::test]
-async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
+async fn space_file_message_survives_lost_ack_without_a_second_post() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let space = crate::personal_space::local_space(
@@ -111,31 +111,21 @@ async fn space_file_turn_survives_lost_ack_without_duplicate_run() {
         .call(Method::POST, &route, Some(request.clone()))
         .await;
     assert_eq!(status, StatusCode::OK, "{repeated}");
-    assert_eq!(sent["run"]["id"], repeated["run"]["id"]);
-    let conversation = sent["file"]["conversationId"].as_str().unwrap();
-    let db = h.state.pool();
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id=? AND kind='assistant'",
-    )
-    .bind(conversation)
-    .fetch_one(db.as_ref())
-    .await
-    .unwrap();
-    assert_eq!(count, 1);
-    let messages = crate::support::eventually(
-        || async {
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='user' AND content LIKE '%Read attachment rushdino://source/source-2%'")
-                .bind(conversation).fetch_one(db.as_ref()).await.unwrap()
-        },
-        |count| *count > 0,
-    ).await;
-    assert_eq!(messages, 1);
-    for changed in [
-        json!({"path":"source.txt", "requestId":"space-admission-1", "message":"different"}),
-        json!({"path":"other.txt", "requestId":"space-admission-1", "message":request["message"]}),
-    ] {
-        let (status, response) = h.api.call(Method::POST, &route, Some(changed)).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{response}");
-    }
+    assert_eq!(sent["message"]["id"], repeated["message"]["id"]);
+    let chat = h
+        .api
+        .wait_group(sent["file"]["groupId"].as_str().unwrap())
+        .await;
+    let authors: Vec<_> = chat["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["author"] == "operator")
+        .collect();
+    assert_eq!(authors, [true, false], "one post, one answer: {chat}");
+    let changed =
+        json!({"path":"source.txt", "requestId":"space-admission-1", "message":"different"});
+    let (status, response) = h.api.call(Method::POST, &route, Some(changed)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
     h.stop().await;
 }

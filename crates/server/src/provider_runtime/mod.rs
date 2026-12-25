@@ -34,6 +34,19 @@ pub(crate) use resolve::{
     resolve_selected_provider_with_deps, ProviderResolveDeps, DEFAULT_MAIN_MODEL,
 };
 
+struct BlobStoreImageSink(crate::blob_store::SharedBlobStore);
+
+#[async_trait::async_trait]
+impl rushdino_agent::images::ImageArtifactSink for BlobStoreImageSink {
+    async fn store_image(&self, key: &str, bytes: Vec<u8>) -> Result<()> {
+        let content_type = crate::blob_store::guess_content_type(key);
+        self.0
+            .put(key, bytes::Bytes::from(bytes), content_type)
+            .await?;
+        Ok(())
+    }
+}
+
 #[derive(Debug)]
 pub struct ResolvedRuntimeProvider {
     pub profile_id: String,
@@ -180,8 +193,13 @@ pub async fn refresh_runtime_from_disk(
                             pool.clone(),
                             config.data_dir.clone(),
                             audio_transcriber,
-                        ),
+                        )
+                        .with_blob_store(runtime.blob_store().clone()),
                     )),
+                    image_artifact_sink: runtime.blob_store().is_remote().then(|| {
+                        Arc::new(BlobStoreImageSink(runtime.blob_store().clone()))
+                            as Arc<dyn rushdino_agent::images::ImageArtifactSink>
+                    }),
                     thinking_level_override: Some(runtime.thinking_level_override.clone()),
                 },
                 provider_kind_label(&resolved.provider_kind).to_owned(),

@@ -4,14 +4,13 @@
 //! A bundle either replaces this server's state or is merged into it (`merge`, `merge_home`).
 
 use std::{
-    collections::HashSet,
     io::{self, BufReader},
     path::{Path, PathBuf},
 };
 
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use serde::{Deserialize, Serialize};
-use sqlx::{ConnectOptions, Connection};
+use sqlx::Connection;
 
 use super::{
     bundle::{self, BundleKey, Entry, EntryReader, OpeningReader, FORMAT},
@@ -20,7 +19,7 @@ use super::{
         open_copy, parse_table, portable_config, tables, Meta, BROWSER_MACHINE_KEYS, CONFIG_PATH,
         CREDENTIALS_PATH, DATABASE_PATH, HOME_PREFIX, MACHINE_KEYS, META_PATH,
     },
-    linked, merge,
+    merge,
     merge_home::{self, MoveLog},
     transfer_dir, Manifest, DIR,
 };
@@ -201,33 +200,28 @@ pub struct ImportTarget<'a> {
 /// migrates its database to this version's schema and moves its paths to that home. The server
 /// applies it (replacing its state, or merging the bundle into it) when it next starts; nothing
 /// it runs on changes before then. A bundle staged earlier and not yet applied is replaced.
-/// Linked Spaces the bundle copies or clones land in the user's home folder.
 pub async fn stage_import(
     target: ImportTarget<'_>,
     bundle_path: &Path,
     key: BundleKey,
 ) -> Result<StagedImport> {
-    let user_home = dirs::home_dir().and_then(|home| home.canonicalize().ok());
-    stage_import_with(target, bundle_path, key, user_home.as_deref()).await
-}
-
-/// [`stage_import`], putting linked Spaces in `linked_parent`.
-pub(super) async fn stage_import_with(
-    target: ImportTarget<'_>,
-    bundle_path: &Path,
-    key: BundleKey,
-    linked_parent: Option<&Path>,
-) -> Result<StagedImport> {
     let home = target.home;
     let pending_root = pending_dir(home)?;
     let incoming = pending_root.join(format!("incoming-{}", uuid::Uuid::new_v4().simple()));
-    let result = stage_into(target, bundle_path, key, &incoming, linked_parent).await;
+    let result = stage_into(target, bundle_path, key, &incoming).await;
     match result {
         Ok(staged) => {
             let ready = pending_root.join(READY);
-            remove_if_present(&ready)?;
-            remove_if_present(&pending_root.join(UNDO))?;
-            std::fs::rename(&incoming, &ready)?;
+            let commit = (|| -> io::Result<()> {
+                remove_if_present(&ready)?;
+                remove_if_present(&pending_root.join(UNDO))?;
+                std::fs::rename(&incoming, &ready)?;
+                Ok(())
+            })();
+            if let Err(error) = commit {
+                let _ = std::fs::remove_dir_all(&incoming);
+                return Err(error.into());
+            }
             remove_legacy_staging_dir(home);
             Ok(staged)
         }
@@ -243,7 +237,6 @@ async fn stage_into(
     bundle_path: &Path,
     key: BundleKey,
     incoming: &Path,
-    linked_parent: Option<&Path>,
 ) -> Result<StagedImport> {
     let home = target.home;
     let merging = target.mode == ImportMode::Merge;
@@ -275,12 +268,6 @@ async fn stage_into(
     if credentials.exists() {
         CredentialsConfig::load_from_path(&credentials)?;
     }
-    // Spaces this server already has keep their own row and folder in a merge.
-    let kept_spaces = if merging {
-        live_space_ids(target.database).await?
-    } else {
-        HashSet::new()
-    };
 
     let database = incoming.join(DATABASE_PATH);
     rushdino_common::db::migrate_copy(&database).await?;
@@ -305,33 +292,8 @@ async fn stage_into(
     )
     .await?;
     let mut notes = Vec::new();
-    let placed: Vec<_> = meta
-        .linked
-        .iter()
-        .filter(|record| {
-            let kept = kept_spaces.contains(&record.id);
-            if kept && record.mode != linked::LinkedMode::Leave {
-                notes.push(format!(
-                    "Space \"{}\" is already on this server; it keeps its own folder.",
-                    record.name
-                ));
-            }
-            !kept
-        })
-        .cloned()
-        .collect();
-    // Last, as it makes folders outside the staging: nothing after it refuses the bundle.
-    let (linked_notes, _made) =
-        linked::place(incoming, &placed, linked_parent, &target_home, &mut conn).await?;
-    let missing: Vec<(String, String)> = missing_linked_folders(&mut conn)
-        .await?
-        .into_iter()
-        .filter(|(id, _, _)| !kept_spaces.contains(id))
-        .map(|(_, name, path)| (name, path))
-        .collect();
     conn.close().await?;
 
-    notes.extend(linked_notes);
     if merging {
         notes.extend(merge_staged_notes(&manifest));
     } else if !manifest.hand_over {
@@ -359,12 +321,6 @@ async fn stage_into(
         notes.push(format!(
             "{} symbolic links or special files were left out.",
             meta.skipped_links
-        ));
-    }
-    for (name, path) in missing {
-        notes.push(format!(
-            "Space \"{name}\" links {path}, which this server does not have; add the folder or \
-             remove the Space."
         ));
     }
     notes.push("CLI sign-ins stay on each computer.".to_owned());
@@ -402,24 +358,6 @@ fn merge_staged_notes(manifest: &Manifest) -> Vec<String> {
     notes
 }
 
-/// The Spaces the database at `database` has, read without disturbing the server running on it.
-async fn live_space_ids(database: &Path) -> Result<HashSet<String>> {
-    if !database.is_file() {
-        return Ok(HashSet::new());
-    }
-    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(database)
-        .read_only(true)
-        .connect()
-        .await?;
-    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM spaces")
-        .fetch_all(&mut conn)
-        .await
-        .unwrap_or_default();
-    conn.close().await?;
-    Ok(ids.into_iter().collect())
-}
-
 /// Decrypts the bundle into `dest`, refusing paths outside what a bundle may carry.
 fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, Meta)> {
     let mut file = BufReader::new(std::fs::File::open(bundle_path)?);
@@ -443,6 +381,13 @@ fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, 
             return Err(AppError::Validation(format!(
                 "the bundle holds `{path}`, which a state bundle never carries"
             )));
+        }
+        // Legacy linked Space entries from older bundles are accepted and skipped cleanly.
+        if path.starts_with("linked/") {
+            if matches!(entry, Entry::File { .. }) {
+                entries.copy_file(&mut io::sink()).map_err(invalid)?;
+            }
+            continue;
         }
         let target = dest.join(&path);
         match entry {
@@ -490,7 +435,7 @@ fn unpack(bundle_path: &Path, key: BundleKey, dest: &Path) -> Result<(Manifest, 
 
 fn allowed_in_bundle(path: &str) -> bool {
     if [META_PATH, DATABASE_PATH, CONFIG_PATH, CREDENTIALS_PATH].contains(&path)
-        || linked::allowed(path)
+        || path.starts_with("linked/")
     {
         return true;
     }
@@ -530,33 +475,6 @@ async fn rewrite_paths(
         }
     }
     Ok(())
-}
-
-/// Moves every path at or under `old` to the same place under `new`.
-pub(super) async fn rewrite_prefix(
-    conn: &mut sqlx::SqliteConnection,
-    old: &str,
-    new: &str,
-) -> Result<()> {
-    rewrite_paths(conn, &[old.to_owned()], new).await
-}
-
-/// Linked Spaces whose folder this machine does not have: id, name and path.
-async fn missing_linked_folders(
-    conn: &mut sqlx::SqliteConnection,
-) -> Result<Vec<(String, String, String)>> {
-    if !tables(conn).await?.iter().any(|name| name == "spaces") {
-        return Ok(Vec::new());
-    }
-    let spaces: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, name, path FROM spaces WHERE managed = 0 AND id != '00000000-0000-4000-8000-000000000001' AND path != '' ORDER BY name",
-    )
-    .fetch_all(&mut *conn)
-    .await?;
-    Ok(spaces
-        .into_iter()
-        .filter(|(_, _, path)| !Path::new(path).is_dir())
-        .collect())
 }
 
 /// The bundle's portable settings with this server's machine settings.
@@ -664,7 +582,12 @@ pub async fn apply_pending(home: &Path, db_path: &Path) -> Result<ApplyOutcome> 
     } else if pending_root.join(UNDO).is_file() {
         let undo: UndoRequest = read_json(&pending_root.join(UNDO))?;
         let source = backups.join(&undo.backup);
-        if undo.backup.contains(['/', '\\']) || !source.is_dir() {
+        if undo.backup.is_empty()
+            || undo.backup == "."
+            || undo.backup == ".."
+            || undo.backup.contains(['/', '\\'])
+            || !source.is_dir()
+        {
             std::fs::remove_file(pending_root.join(UNDO))?;
             remove_legacy_staging_dir(home);
             return Ok(ApplyOutcome::Failed(format!(
@@ -963,6 +886,15 @@ async fn merge_state(
         merged
     } else {
         std::fs::rename(&incoming_db, &merged_db)?;
+        let mut conn = open_copy(&merged_db).await?;
+        strip_non_portable_rows(&mut conn).await?;
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&mut conn)
+            .await?;
+        sqlx::query("PRAGMA journal_mode = DELETE")
+            .execute(&mut conn)
+            .await?;
+        conn.close().await?;
         merge::DatabaseMerge::default()
     };
     let meta: Meta = read_json(&source.join(META_PATH))?;
@@ -1027,18 +959,29 @@ async fn merge_state(
     Ok(merge::notes(&database, files, &settings, &secrets))
 }
 
+/// Clears all server-identity and runtime-only tables from `main`.
+async fn strip_non_portable_rows(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let present = tables(conn).await?;
+    for (table, class) in classify::TABLES {
+        if matches!(class, TableClass::ServerIdentity | TableClass::RuntimeOnly)
+            && present.iter().any(|name| name == table)
+        {
+            sqlx::query(&format!("DELETE FROM main.\"{table}\""))
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies this server's identity rows (paired desktops, connect codes) from the live database
 /// into the incoming one, which carries none of its own, and leaves it as one file.
-async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
+pub(super) async fn keep_server_identity(incoming: &Path, live: &Path) -> Result<()> {
     let mut conn = open_copy(incoming).await?;
+    // Always clear server-identity and runtime-only rows, even on a fresh install without a live DB.
     // A grant is bound to this server's previous catalog. Never attach it to a
     // replacement catalog, even when both happen to use the same Space ID.
-    let present = tables(&mut conn).await?;
-    if present.iter().any(|name| name == "space_local_grants") {
-        sqlx::query("DELETE FROM space_local_grants")
-            .execute(&mut conn)
-            .await?;
-    }
+    strip_non_portable_rows(&mut conn).await?;
     let mut result = Ok(());
     if live.is_file() {
         sqlx::query("ATTACH DATABASE ?1 AS live")

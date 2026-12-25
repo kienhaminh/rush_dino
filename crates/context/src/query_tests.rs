@@ -2,17 +2,17 @@ use rushdino_common::test_db::memory_pool;
 
 use crate::{
     extractor::AnchorExtractor,
-    map_builder::build_context_map,
-    query::{expand_node, find_nodes, inspect_nodes, ExpandMode},
+    map_builder::{build_context_map, InMemoryGraph},
+    query::{expand_node, inspect_nodes, search_context_map, ExpandMode},
     store::{
-        save_snapshot, sync_bot_task_in, sync_derived_record_in, sync_task_evidence_in,
-        sync_task_note_in, sync_task_wait_in, upsert_edge_in, upsert_node_in,
-        DerivedRecordGraphRecord, MapSnapshotRecord, TaskGraphRecord, TaskNoteGraphRecord,
-        TaskWaitGraphRecord,
+        get_snapshot, save_snapshot, sync_bot_task_in, sync_derived_record_in,
+        sync_task_evidence_in, sync_task_note_in, sync_task_wait_in, upsert_edge_in,
+        upsert_node_in, DerivedRecordGraphRecord, MapSnapshotRecord, TaskGraphRecord,
+        TaskNoteGraphRecord, TaskWaitGraphRecord,
     },
     types::{
-        task_node_id, EdgeClass, EdgeProvenance, MapConfig, NodeKind, NodeLayer, ScopeKind,
-        UpsertEdge, UpsertNode, ViewerScope, WakeBuildInput, ALGO_VERSION,
+        task_node_id, EdgeClass, EdgeProvenance, MapConfig, MapManifest, NodeKind, NodeLayer,
+        ScopeKind, UpsertEdge, UpsertNode, ViewerScope, WakeBuildInput, ALGO_VERSION,
     },
 };
 
@@ -270,7 +270,7 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     assert!(effects.node_ids.contains(&"task:T-14".to_owned()));
 
     // 3. Find: finds T-14 & T-11, excludes secret reviewer nodes
-    let found = find_nodes(&pool, "bootstrap prefix", Some(5), &viewer, Some("ev:q1"))
+    let found = search_context_map(&pool, "bootstrap prefix", Some(5), &viewer, Some("ev:q1"))
         .await
         .unwrap();
     assert!(found.token_estimate <= 550);
@@ -289,4 +289,176 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     assert!(signals.contains(&"map_hit".to_owned()));
     assert!(signals.contains(&"expand".to_owned()));
     assert!(signals.contains(&"find".to_owned()));
+}
+
+#[tokio::test]
+async fn search_context_map_matches_vietnamese_uppercase_in_long_task_description() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let now = "2026-12-20T00:00:00Z";
+    let long_desc = format!(
+        "{} Đồng bộ ngữ cảnh cho các bot khi wake up.",
+        "x".repeat(200)
+    );
+    sqlx::query(
+        "INSERT INTO bot_tasks (id, title, description, status, priority, assigned_agent, created_by, created_at, updated_at)
+         VALUES ('T-vn', 'Short title', ?1, 'in_progress', 'high', 'coder', 'main', ?2, ?2)",
+    )
+    .bind(&long_desc)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    sync_bot_task_in(
+        &mut conn,
+        &TaskGraphRecord {
+            id: "T-vn".into(),
+            title: "Short title".into(),
+            description: long_desc,
+            status: "in_progress".into(),
+            assigned_agent: Some("coder".into()),
+            parent_id: None,
+            origin_group_id: None,
+            origin_channel_id: None,
+            last_message_id: None,
+            areas: vec![],
+            labels: vec![],
+            mission_id: None,
+            created_at: now.into(),
+            updated_at: now.into(),
+        },
+        &AnchorExtractor::default(),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let viewer = ViewerScope::team("coder");
+    let found = search_context_map(&pool, "ĐỒNG BỘ ngữ cảnh", Some(5), &viewer, None)
+        .await
+        .unwrap();
+    assert!(
+        found.node_ids.contains(&"task:T-vn".to_owned()),
+        "expected task:T-vn for Vietnamese uppercase query: {:?}",
+        found.node_ids
+    );
+
+    let single = search_context_map(&pool, "ĐỒNG", Some(5), &viewer, None)
+        .await
+        .unwrap();
+    assert!(
+        single.node_ids.contains(&"task:T-vn".to_owned()),
+        "expected task:T-vn for single-word Vietnamese uppercase query: {:?}",
+        single.node_ids
+    );
+
+    sqlx::query("UPDATE bot_tasks SET description = ?1 WHERE id = 'T-vn'")
+        .bind(format!("{} ĐỒNG BỘ", "x".repeat(200)))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let lower_against_upper = search_context_map(&pool, "đồng bộ", Some(5), &viewer, None)
+        .await
+        .unwrap();
+    assert!(
+        lower_against_upper
+            .node_ids
+            .contains(&"task:T-vn".to_owned()),
+        "expected task:T-vn for lowercase Vietnamese query against uppercase body: {:?}",
+        lower_against_upper.node_ids
+    );
+}
+
+#[tokio::test]
+async fn load_cached_refreshes_when_kg_meta_version_bumps() {
+    let dir = std::env::temp_dir().join(format!("rushdino-kg-cache-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("test.sqlite");
+    let pool = rushdino_common::test_db::file_pool(&db_path).await.unwrap();
+    let now = "2026-12-20T00:00:00Z";
+
+    let g1 = InMemoryGraph::load_cached(&pool).await.unwrap();
+    let g2 = InMemoryGraph::load_cached(&pool).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&g1, &g2), "expected cache hit");
+
+    let mut conn = pool.acquire().await.unwrap();
+    upsert_node_in(
+        &mut conn,
+        &UpsertNode {
+            id: "task:T-cache".into(),
+            kind: NodeKind::Task,
+            layer: NodeLayer::Operational,
+            summary: "Cache invalidation check".into(),
+            status: Some("in_progress".into()),
+            owner_bot: Some("coder".into()),
+            scope_kind: ScopeKind::Team,
+            scope_id: String::new(),
+            mission_id: None,
+            event_at: now.into(),
+            updated_at: now.into(),
+        },
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let g3 = InMemoryGraph::load_cached(&pool).await.unwrap();
+    assert!(
+        !std::sync::Arc::ptr_eq(&g1, &g3),
+        "expected cache invalidation after kg_nodes insert"
+    );
+    assert!(g3.node("task:T-cache").is_some());
+
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn prune_map_history_deletes_old_rows_and_keeps_recent() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-25T00:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let old = "2026-11-01T00:00:00Z";
+    let recent = "2026-12-24T00:00:00Z";
+
+    for (ev, ts) in [("ev:old", old), ("ev:new", recent)] {
+        save_snapshot(
+            &pool,
+            &MapSnapshotRecord {
+                event_key: ev.into(),
+                bot_id: "coder".into(),
+                algo_version: ALGO_VERSION.into(),
+                rendered_text: "## Context Map".into(),
+                manifest: MapManifest::default(),
+                token_estimate: 5,
+                build_us: 10,
+                created_at: ts.into(),
+            },
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO kg_map_telemetry (id, event_key, bot_id, signal_kind, created_at)
+             VALUES (?1, ?2, 'coder', 'map_hit', ?3)",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(ev)
+        .bind(ts)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (snaps_deleted, tel_deleted) = crate::prune_map_history(&pool, 14, now).await.unwrap();
+    assert_eq!((snaps_deleted, tel_deleted), (1, 1));
+    assert!(get_snapshot(&pool, "ev:old", "coder")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(get_snapshot(&pool, "ev:new", "coder")
+        .await
+        .unwrap()
+        .is_some());
 }

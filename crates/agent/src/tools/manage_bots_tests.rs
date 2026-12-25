@@ -7,7 +7,7 @@ use super::*;
 use crate::{
     agent_manager::{AgentManager, AgentTemplate},
     agent_message_store::AgentMessageStore,
-    caller::Turn,
+    caller::TurnAuthority,
     runtime_context::ToolExecutionContext,
     team_ops::BotAdmin,
     tool_contract::Tool,
@@ -59,7 +59,7 @@ fn main_operator_turn() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "main".to_owned(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         desktop_turn: true,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
@@ -261,52 +261,51 @@ async fn administration_refuses_peer_channel_and_background_callers() {
         },
         ToolExecutionContext {
             actor_id: "scout".to_owned(),
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             delegation_depth: 1,
             ..Default::default()
         },
     ];
 
     for ctx in disallowed {
-        assert!(!Tool::offered(&tool, &ctx));
+        // Non-operator internal turns may read the public roster, never mutate bots.
         for payload in [
-            json!({"action":"delete","agent_ids":["scout"]}),
-            json!({"action":"resume","agent_id":"scout"}),
-            json!({"action":"get","agent_id":"scout"}),
+            json!({"action":"delete","bot_ids":["scout"]}),
+            json!({"action":"resume","bot_id":"scout"}),
             json!({
                 "action": "create",
-                "agent_id": "new-bot",
+                "bot_id": "new-bot",
                 "display_name": "New Bot"
             }),
             json!({
                 "action": "update",
-                "agent_id": "scout",
+                "bot_id": "scout",
                 "display_name": "Hijacked"
             }),
         ] {
@@ -372,34 +371,40 @@ async fn only_main_in_operator_chat_sets_reporting_lines() {
 async fn only_direct_operator_chats_are_offered_the_tool() {
     let (_dir, _manager, tool) = setup().await;
     assert!(Tool::offered(&tool, &main_operator_turn()));
+    // External channels and background turns never see `manage_bots`.
     for ctx in [
-        ToolExecutionContext {
-            actor_id: "scout".to_owned(),
-            turn: Turn::Agent,
-            ..Default::default()
-        },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
+            ..Default::default()
+        },
+    ] {
+        assert!(!Tool::offered(&tool, &ctx), "{ctx:?}");
+    }
+    // Non-operator internal turns receive only the read-only roster variant (never mutations).
+    for ctx in [
+        ToolExecutionContext {
+            actor_id: "scout".to_owned(),
+            turn: TurnAuthority::Agent,
             ..Default::default()
         },
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             delegation_depth: 1,
             ..Default::default()
         },
     ] {
-        assert!(!Tool::offered(&tool, &ctx), "{ctx:?}");
+        assert!(Tool::offered(&tool, &ctx), "{ctx:?}");
     }
 }
 
@@ -408,7 +413,7 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
     let (_dir, manager, tool) = setup().await;
     let home = ToolExecutionContext {
         actor_id: "pm".into(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         desktop_turn: true,
         operator_chat_id: Some("desktop-peer:pm".into()),
         action_request: Some("Create a writer".into()),
@@ -490,10 +495,9 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
             ..home
         },
     ] {
-        assert!(!Tool::offered(&tool, &ctx));
-        for action in ["get", "create", "update", "delete"] {
+        for action in ["create", "update", "delete"] {
             let result = tool
-                .execute_with_context(&ctx, json!({"action":action,"agent_id":"writer"}))
+                .execute_with_context(&ctx, json!({"action":action,"bot_id":"writer"}))
                 .await;
             assert!(
                 matches!(result, Err(AppError::Refused { .. })),
@@ -517,7 +521,7 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
     let home = format!("desktop-peer:{pm}");
     let ctx = ToolExecutionContext {
         actor_id: pm.clone(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         desktop_turn: true,
         operator_chat_id: Some(home.clone()),
         conversation_id: Some("inbox:pm".into()),
@@ -700,4 +704,91 @@ async fn destructive_actions_require_matched_current_input_and_an_isolated_decis
         assert!(matches!(err, AppError::Validation(_)), "{err}");
     }
     assert!(manager.get("dev").is_some());
+}
+
+#[tokio::test]
+async fn roster_tracks_inbox_pauses_and_resume_without_exposing_failure_details() {
+    use crate::safety::{AutoPause, ItemKind};
+
+    let (_dir, manager, tool) = setup().await;
+    let mut peer = crate::agent_manager::default_main_template();
+    peer.id = "designer".into();
+    peer.inbox_enabled = true;
+    manager.save_bot(&peer).await.unwrap();
+    let id = manager.resolve("designer").unwrap();
+    let pauses = AutoPause::new(manager.pool.as_deref().unwrap().clone(), 2);
+    let internal = ToolExecutionContext {
+        actor_id: "writer".to_owned(),
+        turn: TurnAuthority::Agent,
+        ..Default::default()
+    };
+    let get = json!({"action":"get","bot_id":id});
+    for (failure, expected) in [("private-run-1", false), ("private-run-2", true)] {
+        pauses
+            .record_failure(ItemKind::Agent, &id, failure)
+            .await
+            .unwrap();
+        let raw = tool
+            .execute_with_context(&internal, json!({"action":"list"}))
+            .await
+            .unwrap();
+        let roster: Value = serde_json::from_str(&raw).unwrap();
+        let items = roster["items"].as_array().unwrap();
+        let agent = items.iter().find(|a| a["id"] == id).unwrap();
+        assert_eq!(agent["inbox_enabled"], true);
+        assert_eq!(agent["auto_paused"], expected);
+        assert_eq!(
+            items.iter().filter(|a| a["auto_paused"] == true).count(),
+            usize::from(expected)
+        );
+        let found: Value = serde_json::from_str(
+            &tool
+                .execute_with_context(&internal, get.clone())
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(*agent, found);
+        assert!(!roster.to_string().contains(failure));
+    }
+    pauses.reset(ItemKind::Agent, &id).await.unwrap();
+    let found: Value =
+        serde_json::from_str(&tool.execute_with_context(&internal, get).await.unwrap()).unwrap();
+    assert_eq!(found["auto_paused"], false);
+}
+
+#[tokio::test]
+async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
+    let (_dir, manager, tool) = setup().await;
+    let mut main = manager.get_main();
+    main.description = "Coordinates work".into();
+    main.skills = Some("writing".into());
+    manager.save_bot(&main).await.unwrap();
+    let mut peer = crate::agent_manager::default_main_template();
+    peer.id = "writer".into();
+    peer.description = "Writes documentation".into();
+    peer.claim_tags = Some("docs,copy".into());
+    peer.skills = Some("writing".into());
+    manager.save_bot(&peer).await.unwrap();
+
+    for actor in ["main", "writer"] {
+        let ctx = ToolExecutionContext {
+            actor_id: actor.to_owned(),
+            turn: TurnAuthority::Agent,
+            ..Default::default()
+        };
+        let raw = tool
+            .execute_with_context(&ctx, json!({"action": "list"}))
+            .await
+            .unwrap();
+        let roster: Value = serde_json::from_str(&raw).unwrap();
+        let items = roster["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let found_raw = tool
+            .execute_with_context(&ctx, json!({"action": "get", "bot_id": "main"}))
+            .await
+            .unwrap();
+        let found: Value = serde_json::from_str(&found_raw).unwrap();
+        assert_eq!(found["skills"], "writing");
+    }
 }

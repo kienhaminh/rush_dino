@@ -11,7 +11,7 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
     let result = h
         .api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": name, "description": "group test bot",
                 "systemPrompt": format!("You are {name}, a group test bot."),
@@ -101,10 +101,7 @@ async fn group_history_membership_tasks_and_retries() {
 
     let task = h
         .api
-        .post(
-            &format!("{path}/tasks"),
-            json!({"title":"Follow up", "assignee":peer}),
-        )
+        .post(&format!("{path}/tasks"), json!({"title":"Follow up"}))
         .await;
     let view = h.api.get(&path).await;
     assert!(view["tasks"]
@@ -155,7 +152,7 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
 
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let lead = h.api.get("/api/agents/main").await["id"]
+    let lead = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -198,11 +195,7 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
             .find(|m| m["id"] == id)
             .unwrap();
         let deliveries = post["deliveries"].as_array().unwrap();
-        assert_eq!(
-            deliveries.len(),
-            if id == plain_id { 2 } else { 1 },
-            "{post}"
-        );
+        assert_eq!(deliveries.len(), 1, "{post}");
         assert!(deliveries.iter().any(|d| d["botId"] == *target));
     }
     let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id NOT LIKE 'group:%' AND content LIKE '%group-only % marker%'")
@@ -218,7 +211,10 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
         let requests = h.requests.lock().unwrap();
         let group_requests: Vec<_> = requests
             .iter()
-            .filter(|r| r["messages"].to_string().contains("group-only"))
+            .filter(|r| {
+                r["tools"].as_array().is_some_and(|tools| !tools.is_empty())
+                    && r["messages"].to_string().contains("group-only")
+            })
             .collect();
         assert!(
             group_requests.len() >= 2,
@@ -265,7 +261,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
 
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let main = h.api.get("/api/agents/main").await["id"]
+    let main = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -293,7 +289,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         desktop_turn: true,
         conversation_id: Some(format!("desktop-peer:{actor}")),
         operator_chat_id: Some(format!("desktop-peer:{actor}")),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let member = tool
@@ -342,7 +338,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
     let group_ctx = ToolExecutionContext {
         actor_id: peer.clone(),
         conversation_id: Some(format!("group:{id}:{peer}")),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let denied = tool
@@ -433,7 +429,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
     let author = bot(&h, "card-author").await;
-    let author_marker = format!("Your member ID: {author}.");
+    let author_marker = format!("(member ID {author})");
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
         request["messages"]
             .to_string()
@@ -447,7 +443,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         .api
         .post(
             &format!("{path}/tasks"),
-            json!({"title":"card-consultation-trigger","assignee":author}),
+            json!({"title":"card-consultation-trigger"}),
         )
         .await;
     assert_eq!(h.api.get(&path).await["messages"], json!([]));
@@ -482,14 +478,14 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         )
         .await;
     assert!(!status.is_success());
-    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE to_agent=? AND content LIKE '%card-consultation-trigger%'")
+    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE to_agent=? AND content LIKE '%card-consultation-trigger%'")
         .bind(&outsider).fetch_one(h.state.pool().as_ref()).await.unwrap();
     assert_eq!(leaked, 0, "rejected dispatch must not queue a brief");
     let dispatched = h
         .api
         .post(
             &format!("/api/tasks/{}/dispatch", task["id"].as_str().unwrap()),
-            json!({}),
+            json!({"agentId":author}),
         )
         .await;
     let receipt = dispatched["messageId"].as_str().expect("inbox delivery");
@@ -503,7 +499,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
             break post.clone();
         }
         if Instant::now() >= deadline {
-            let status: String = sqlx::query_scalar("SELECT state FROM agent_messages WHERE id=?")
+            let status: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id=?")
                 .bind(receipt)
                 .fetch_one(h.state.pool().as_ref())
                 .await
@@ -552,13 +548,15 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: peer.clone(),
         conversation_id: Some(format!("group:{}:{peer}", g["id"].as_str().unwrap())),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
+    // A group turn speaks in its own group only.
+    let other = group(&h, &peer, &[&author, &peer]).await;
     assert!(tool
         .execute_with_context(
             &ctx,
-            json!({"action":"send_message","body":"@card-author restart"})
+            json!({"action":"send_message","group_id":other["id"],"body":"@card-author restart"})
         )
         .await
         .is_err());
@@ -582,7 +580,7 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .api
         .post(
             &format!("/api/groups/{}/tasks", g["id"].as_str().unwrap()),
-            json!({"title":"Check the result","assignee":worker}),
+            json!({"title":"Check the result"}),
         )
         .await;
     let id = card["id"].as_str().unwrap();
@@ -609,7 +607,7 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
     let ctx = |actor: &str| ToolExecutionContext {
         actor_id: actor.into(),
         group_task_receipt: Some(delivery.id.clone()),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let args = json!({"action":"complete_task","status":"done","body":"Checked the result"});
@@ -625,6 +623,12 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .is_err());
     let tasks = BotTaskStore::new(h.state.pool());
     assert!(tasks.notes(id).await.unwrap().is_empty());
+    // Nothing was said of what was checked: it comes back once, then the word is enough.
+    let back = tool.execute_with_context(&ctx(&worker), args.clone()).await;
+    assert!(back.unwrap_err().to_string().contains("`checked`"));
+    assert!(tasks.notes(id).await.unwrap().is_empty());
+    let mut args = args;
+    args["checked"] = json!("Added the column up again: 420, as in the source");
     tool.execute_with_context(&ctx(&worker), args.clone())
         .await
         .unwrap();
@@ -632,7 +636,11 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .execute_with_context(&ctx(&worker), args)
         .await
         .is_err());
-    assert_eq!(tasks.notes(id).await.unwrap().len(), 1);
+    let notes = tasks.notes(id).await.unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0]
+        .body
+        .ends_with("Checked: Added the column up again: 420, as in the source"));
     assert_eq!(
         tasks.get(id).await.unwrap().unwrap().status.as_str(),
         "completed"
@@ -649,10 +657,10 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let owner = bot(&h, "ops").await;
     let analyst = bot(&h, "stock").await;
     let writer = bot(&h, "comms").await;
-    let marker = format!("Your member ID: {analyst}.");
+    let marker = format!("(member ID {analyst})");
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
         let messages = request["messages"].to_string();
-        messages.contains("Your member ID:").then(|| {
+        messages.contains("(member ID ").then(|| {
             if messages.contains(&marker) {
                 "We have 12 available."
             } else {
@@ -690,7 +698,7 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
             .iter()
             .flat_map(|m| m["deliveries"].as_array().unwrap())
             .collect();
-        if deliveries.len() >= 3 && deliveries.iter().all(|d| d["state"] == "processed") {
+        if deliveries.len() >= 2 && deliveries.iter().all(|d| d["state"] == "processed") {
             break view;
         }
         assert!(Instant::now() < deadline, "incomplete deliveries: {view}");

@@ -56,14 +56,10 @@ fn decodes_server_payloads_leniently() {
         r#"{"records":[{"id":"r1","scope":"global","kind":"guidance","text":"Ask first",
         "status":"active","version":2,"createdAt":"2026-11-12T09:00:00Z",
         "updatedAt":"2026-11-13T09:00:00Z","evidence":["o1","o2"],"qualifiers":[],
-        "effect":{"opportunities":31,"complied":28,"harmed":0,"flagged":1,"verdict":"measured"},
         "somethingNew":true}]}"#,
     )
     .unwrap();
-    assert_eq!(
-        records.records[0].effect.as_ref().unwrap().opportunities,
-        31
-    );
+    assert_eq!(records.records[0].evidence.len(), 2);
 
     let pins: PinsResponse = serde_json::from_str(
         r#"{"pins":[{"id":"p1","text":"Ask before pushing","subject":"user","attribute":"git",
@@ -142,7 +138,7 @@ fn filter_by_kind_status_actor_scope_and_query() {
         "Tests run with bun",
         "2026-11-15T09:00:00Z",
     );
-    project.scope = "project:rushdino".to_owned();
+    project.scope = "space:rushdino".to_owned();
     let records = vec![
         record(
             "r1",
@@ -198,7 +194,7 @@ fn filter_by_kind_status_actor_scope_and_query() {
     );
     assert_eq!(
         ids(&MemoryFilter {
-            scope: Some("project:rushdino".to_owned()),
+            scope: Some("space:rushdino".to_owned()),
             ..all.clone()
         }),
         ["r4"]
@@ -220,12 +216,8 @@ fn filter_by_kind_status_actor_scope_and_query() {
 }
 
 #[test]
-fn most_used_puts_measured_guidance_first() {
-    let mut used = record("r2", "guidance", "active", "Ask", "2026-11-01T09:00:00Z");
-    used.effect = Some(GuidanceEffect {
-        opportunities: 9,
-        ..Default::default()
-    });
+fn most_used_puts_guidance_entries_consistently() {
+    let used = record("r2", "guidance", "active", "Ask", "2026-11-01T09:00:00Z");
     let records = vec![
         record("r1", "memory", "active", "New", "2026-11-20T09:00:00Z"),
         used,
@@ -241,13 +233,13 @@ fn most_used_puts_measured_guidance_first() {
     .into_iter()
     .map(|e| e.id.as_str())
     .collect();
-    assert_eq!(order, ["r2", "r1"]);
+    assert_eq!(order, ["r1", "r2"]);
 }
 
 #[test]
 fn scopes_count_shown_entries_general_first() {
     let mut project = record("r4", "memory", "active", "x", "2026-11-15T09:00:00Z");
-    project.scope = "project:rushdino".to_owned();
+    project.scope = "space:rushdino".to_owned();
     let records = vec![
         record("r1", "memory", "active", "a", "2026-11-13T09:00:00Z"),
         record("r2", "memory", "retired", "b", "2026-11-13T09:00:00Z"),
@@ -264,7 +256,7 @@ fn scopes_count_shown_entries_general_first() {
         [
             (None, "All", 3),
             (Some("general"), "General", 2),
-            (Some("project:rushdino"), "rushdino", 1)
+            (Some("space:rushdino"), "rushdino", 1)
         ]
     );
     let groups = group_by_scope(
@@ -285,18 +277,18 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
         r
     };
     let records = vec![
-        scoped("r1", "project:p-1"),
+        scoped("r1", "space:p-1"),
         scoped("r2", "bot:ankylo"),
-        scoped("r3", "project:p-gone"),
+        scoped("r3", "space:p-gone"),
         scoped("r4", "general"),
     ];
     let names = ScopeNames::new(
         [("p-1".to_owned(), "Zebra app".to_owned())],
         [("ankylo".to_owned(), "Ankylo".to_owned())],
     );
-    assert_eq!(names.label("project:p-1"), "Zebra app");
+    assert_eq!(names.label("space:p-1"), "Zebra app");
     assert_eq!(names.label("bot:ankylo"), "Ankylo");
-    assert_eq!(names.label("project:p-gone"), "p-gone");
+    assert_eq!(names.label("space:p-gone"), "p-gone");
     assert_eq!(names.label("global"), "General");
     let entries = memory_entries(&records, &[], &[]);
     let labels: Vec<String> = scope_counts(&entries, StatusFilter::InUse, &names)
@@ -327,7 +319,7 @@ fn who_can_use_it_follows_scope_and_target() {
     let general = scope_audience("general", &names, &bots);
     assert_eq!(general.bots, ["main", "ankylo"]);
     assert_eq!(general.label, "Whole team");
-    let project = scope_audience("project:p-1", &names, &bots);
+    let project = scope_audience("space:p-1", &names, &bots);
     assert!(project.bots.is_empty());
     assert_eq!(project.label, "Work in RushDino");
     let own = scope_audience("bot:ankylo", &names, &bots);
@@ -444,10 +436,6 @@ fn rows_name_their_source_and_uses() {
         "2026-11-14T09:00:00Z",
     );
     guidance.evidence = vec!["o1".to_owned(), "o2".to_owned()];
-    guidance.effect = Some(GuidanceEffect {
-        opportunities: 31,
-        ..Default::default()
-    });
     let mut memory = record("r2", "memory", "active", "Facts", "2026-11-14T09:00:00Z");
     memory.evidence = vec!["o1".to_owned()];
     let entries = memory_entries(&[guidance, memory], &[pin("p1", "Ask", None)], &[]);
@@ -455,7 +443,6 @@ fn rows_name_their_source_and_uses() {
     assert_eq!(entry_source(by_id("r1")), "Guidance (2 observations)");
     assert_eq!(entry_source(by_id("r2")), "1 observation");
     assert_eq!(entry_source(by_id("p1")), "Pinned (your words)");
-    assert_eq!(uses_label(by_id("r1")).as_deref(), Some("31×"));
     assert_eq!(uses_label(by_id("r2")), None);
 }
 
@@ -670,12 +657,11 @@ fn tab_counts_follow_loaded_data() {
     };
     assert_eq!(tab_count(&data, BrainTab::Memory), Some(2));
     assert_eq!(tab_count(&data, BrainTab::Skills), Some(1));
-    assert_eq!(tab_count(&data, BrainTab::Learning), None);
     assert_eq!(tab_count(&BrainData::default(), BrainTab::Memory), None);
 }
 
 #[test]
-fn staged_memory_and_learning_helpers_format_cleanly() {
+fn staged_memory_helpers_format_cleanly() {
     let mut staged = record(
         "r-staged",
         "memory",
@@ -695,90 +681,4 @@ fn staged_memory_and_learning_helpers_format_cleanly() {
         scope_display("skill:code-review", "Rex"),
         "Skill: code-review"
     );
-
-    let proposals = vec![
-        SkillProposal {
-            id: "sp-1".to_owned(),
-            skill: "code-review".to_owned(),
-            status: "proposed".to_owned(),
-            rationale: "Require running targeted tests".to_owned(),
-            created_at: "2026-12-03T08:00:00Z".to_owned(),
-            ..Default::default()
-        },
-        SkillProposal {
-            id: "sp-2".to_owned(),
-            skill: "handoff".to_owned(),
-            status: "dismissed".to_owned(),
-            rationale: "Already handled".to_owned(),
-            created_at: "2026-12-03T09:00:00Z".to_owned(),
-            ..Default::default()
-        },
-    ];
-    let pending = pending_skill_proposals(&proposals, "tests");
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].id, "sp-1");
-
-    // Exact flattened server payload from `GET /api/dreams/skill-proposals`.
-    let flattened: SkillProposalsResponse = serde_json::from_value(serde_json::json!({
-        "proposals": [{
-            "id": "prop-flat-1",
-            "dreamId": "dream-1",
-            "skill": "weekly-sync",
-            "baseHash": "",
-            "candidate": "---\nname: weekly-sync\ndescription: Sync.\n---\nSteps",
-            "diff": "+Steps",
-            "rationale": "Drafted passively",
-            "evidence": [],
-            "status": "proposed",
-            "createdAt": "2026-12-21T00:00:00Z",
-            "observations": []
-        }],
-        "skippedObservations": []
-    }))
-    .unwrap();
-    assert_eq!(flattened.proposals.len(), 1);
-    assert_eq!(flattened.proposals[0].proposal.id, "prop-flat-1");
-    assert_eq!(flattened.proposals[0].proposal.skill, "weekly-sync");
-    assert_eq!(flattened.proposals[0].proposal.base_hash, "");
-    assert_eq!(flattened.proposals[0].proposal.status, "proposed");
-
-    let agenda = vec![
-        LearningAgendaItem {
-            id: "ag-1".to_owned(),
-            status: "queued".to_owned(),
-            ..Default::default()
-        },
-        LearningAgendaItem {
-            id: "ag-2".to_owned(),
-            status: "researched".to_owned(),
-            ..Default::default()
-        },
-    ];
-    let data = BrainData {
-        skill_proposals: BrainLoad::Ready(proposals),
-        agenda: BrainLoad::Ready(agenda),
-        ..Default::default()
-    };
-    assert_eq!(tab_count(&data, BrainTab::Learning), Some(2));
-
-    assert_eq!(sim_status_label("stale_model"), "Stale model");
-    assert_eq!(agenda_status_label("researched"), "Researched");
-    assert_eq!(
-        agreement_label(&CalibrationSummary {
-            labeled: 8,
-            opportunity_agreement: Some(0.8),
-            compliance_agreement: Some(0.9),
-        }),
-        "85% (8)"
-    );
-    assert_eq!(
-        proposal_error(Some(409), "Server returned HTTP 409"),
-        "The skill changed since this proposal was drafted."
-    );
-}
-
-#[test]
-fn learning_tab_shows_only_in_developer_mode() {
-    assert_eq!(BrainTab::shown(false), [BrainTab::Memory, BrainTab::Skills]);
-    assert_eq!(BrainTab::shown(true), BrainTab::ALL);
 }

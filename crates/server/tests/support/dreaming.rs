@@ -270,57 +270,6 @@ impl DreamEnv {
             .unwrap_or_default()
     }
 
-    /// The Main turns measured for a Guidance item, oldest first.
-    pub async fn record_measurements(&self, record_id: &str) -> Vec<Value> {
-        let pool = open_db(&self.home).await;
-        let measurements = dreaming::measure::list(&pool, record_id)
-            .await
-            .expect("measurements");
-        serde_json::to_value(measurements)
-            .expect("serialize measurements")
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Records a hand label on a measured turn for calibration tests.
-    pub async fn label_measurement(&self, id: &str, opportunity: bool, complied: bool) -> Value {
-        let pool = open_db(&self.home).await;
-        let updated = dreaming::measure::label(&pool, id, opportunity, complied)
-            .await
-            .expect("label measurement");
-        serde_json::to_value(updated).expect("serialize measurement")
-    }
-
-    /// How Jev's Guidance judgments agree with hand labels.
-    pub async fn calibration(&self) -> Value {
-        let pool = open_db(&self.home).await;
-        let summary = dreaming::measure::calibration(&pool)
-            .await
-            .expect("calibration");
-        serde_json::to_value(summary).expect("serialize calibration")
-    }
-
-    /// Review-only skill proposals and skipped observation audit.
-    pub async fn skill_proposals(&self) -> Value {
-        let pool = open_db(&self.home).await;
-        let listed = dreaming::skill_proposals::list(&pool)
-            .await
-            .expect("skill proposals");
-        serde_json::to_value(listed).expect("serialize skill proposals")
-    }
-
-    /// Records a review decision on a skill proposal without changing the skill.
-    pub async fn decide_skill_proposal(
-        &self,
-        id: &str,
-        decision: &str,
-    ) -> rushdino_common::Result<Value> {
-        let pool = open_db(&self.home).await;
-        let proposal = dreaming::skill_proposals::decide(&pool, &self.home, id, decision).await?;
-        Ok(serde_json::to_value(proposal).expect("serialize proposal"))
-    }
-
     /// The global journal of dream changes, newest first.
     pub async fn journal(&self) -> Value {
         self.api().get("/api/dreams/journal?scope=global").await

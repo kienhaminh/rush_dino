@@ -1,11 +1,11 @@
 use serde_json::json;
 
 use super::model::{
-    Cadence, IntervalUnit, PlaybookMeta, PlaybookOption, RoutineDraft, RoutineLoop, ScheduleKind,
+    Cadence, IntervalUnit, PlaybookMeta, PlaybookOption, Routine, RoutineDraft, ScheduleKind,
     Timezone, detect_cadence, schedule_label, status_label,
 };
 
-fn routine(value: serde_json::Value) -> RoutineLoop {
+fn routine(value: serde_json::Value) -> Routine {
     serde_json::from_value(value).expect("routine parses")
 }
 

@@ -66,20 +66,20 @@ turns AS MATERIALIZED (
 ), tools AS MATERIALIZED (
     SELECT t.trace, t.id, s.name, CASE WHEN json_valid(s.output_excerpt) THEN s.output_excerpt END AS result
     FROM turns t CROSS JOIN spans s ON s.trace_id = t.trace AND s.usage_agent_id = ?2
-    WHERE s.kind = 'tool_call' AND s.status = 'ok' AND s.name IN ('channel_react', 'channel_send')
+    WHERE s.kind = 'tool_call' AND s.status = 'ok' AND s.name = 'channel_send'
 ), sources AS (
     SELECT t.trace, 'notification:' || n.id AS ref FROM turns t JOIN user_notifications n
         ON ?2 = COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') AND n.run_id = t.run AND n.conversation_id = t.conversation_id
         AND upper(trim(n.text, char(9,10,13,32))) <> ?3
     UNION ALL
-    SELECT t.trace, 'agent_message:' || a.id FROM turns t JOIN agent_messages a
+    SELECT t.trace, 'agent_message:' || a.id FROM turns t JOIN bot_messages a
         ON a.reply_to_message_id = t.receipt AND a.from_agent = ?2 AND a.to_agent = 'channel:' || t.id
         AND upper(trim(a.content, char(9,10,13,32))) <> ?3
     UNION ALL
     SELECT trace, 'tool:' || (result ->> 'message_id') FROM tools
         WHERE name = 'channel_send' AND result ->> 'channel_id' = id AND result ->> 'queued' = 1
 ), actions AS (
-    SELECT trace, 'reacted' AS action FROM tools WHERE name = 'channel_react'
+    SELECT trace, 'reacted' AS action FROM tools WHERE name = 'channel_send' AND result ->> 'reacted' = 1
     UNION ALL
     SELECT trace, 'sent' FROM tools WHERE name = 'channel_send' AND result ->> 'channel_id' = id
         AND result ->> 'sent' = 1 AND result ->> 'edited' = 0 AND result ->> 'message_id' <> ''

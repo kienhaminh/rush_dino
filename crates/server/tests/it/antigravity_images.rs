@@ -6,10 +6,7 @@ use rushdino_agent::{
     images::{GeneratedImage, ImageGenerator, ImageRequest},
     system_broker::{ImageGenerationRequest, ImageGenerator as ImageBackendBroker},
 };
-use rushdino_common::{
-    config::{AuthMethod, Provider, ProviderProfile},
-    init, AppConfig, CredentialsConfig, Result,
-};
+use rushdino_common::Result;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -237,61 +234,4 @@ async fn cancellation_stops_process_group_and_removes_credential_snapshot() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("image worker survived cancellation")
-}
-
-#[tokio::test]
-#[ignore = "live Google sign-in: consumes one image from the Antigravity account"]
-async fn live_image_generation_uses_antigravity_google_sign_in() {
-    assert_eq!(
-        std::env::var("RUSHDINO_ANTIGRAVITY_LIVE").as_deref(),
-        Ok("1")
-    );
-    let operator = dirs::home_dir().unwrap();
-    let cache = operator.join(".gemini/antigravity-cli/antigravity-oauth-token");
-    let settings = operator.join(".gemini/antigravity-cli/settings.json");
-    let cache_before = std::fs::read(&cache).unwrap();
-    let settings_before = std::fs::read(&settings).ok();
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("runtime");
-    init::ensure_rushdino_dir_at(&home).unwrap();
-    let mut config = AppConfig::load_from_path(&home.join("config.toml")).unwrap();
-    config.agent.tool_evaluation = false;
-    config.profiles = vec![ProviderProfile {
-        id: "offline".into(),
-        name: "Offline".into(),
-        provider_kind: Provider::OpenAI,
-        auth_method: AuthMethod::OAuth,
-        base_url: Some("http://127.0.0.1:1/v1".into()),
-    }];
-    config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
-        profile_id: "offline".into(),
-        model: "fixture".into(),
-    });
-    config.local_clis.bin_dirs = vec![operator.join(".local/bin")];
-    let mut credentials = CredentialsConfig::default();
-    credentials.profiles.insert(
-        "offline".into(),
-        rushdino_common::config::ProfileSecrets {
-            access_token: Some("fixture-key".into()),
-            ..Default::default()
-        },
-    );
-    let (_, state) = crate::support::build_test_app_with_state(&home, config, credentials).await;
-    let start = std::time::Instant::now();
-    let result = state.engine().unwrap().generate_image(request(json!({"provider":"antigravity","prompt":"A friendly orange dinosaur beside a blue gear, clean flat illustration, white background","name":"antigravity_dinosaur","resolution":"1K","aspectRatio":"1:1"})), None).await.unwrap();
-    let png = std::fs::read(saved(&result)).unwrap();
-    let decoded = image::load_from_memory(&png).unwrap();
-    assert!(decoded.width() >= 512 && decoded.height() >= 512);
-    assert_eq!(std::fs::read(&cache).unwrap(), cache_before);
-    assert_eq!(std::fs::read(&settings).ok(), settings_before);
-    let artifacts = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    std::fs::create_dir_all(artifacts).unwrap();
-    std::fs::write(artifacts.join("antigravity_image_live.png"), &png).unwrap();
-    let metadata = json!({"backend":"antigravity","source":"Google sign-in","geminiApiKey":false,"operatorSignInUntouched":true,"seconds":start.elapsed().as_secs_f64(),"bytes":png.len(),"width":decoded.width(),"height":decoded.height()});
-    std::fs::write(
-        artifacts.join("antigravity_image_live.json"),
-        serde_json::to_vec_pretty(&metadata).unwrap(),
-    )
-    .unwrap();
-    println!("{}", metadata);
 }

@@ -368,12 +368,12 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
 
     let space_turn = ToolExecutionContext {
         workspace_override: Some(space.clone()),
-        workspace_fenced: true,
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-mcp", space.clone()),
         ..test_exec_ctx()
     };
     let background_turn = ToolExecutionContext {
         workspace_override: Some(space.clone()),
-        turn: crate::caller::Turn::Background,
+        turn: crate::caller::TurnAuthority::Background,
         ..test_exec_ctx()
     };
     let space_arg = space.display().to_string();
@@ -491,7 +491,7 @@ async fn steered_main_turn() -> (Arc<sqlx::SqlitePool>, ToolExecutionContext) {
     let context = ToolExecutionContext {
         actor_id: "main".into(),
         actor_is_main: true,
-        turn: crate::caller::Turn::Main,
+        turn: crate::caller::TurnAuthority::Main,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),
         run_pool: Some(pool.clone()),
@@ -538,7 +538,7 @@ async fn a_message_sent_while_the_cli_works_reaches_it_in_its_next_tool_result()
 
     assert_eq!(
         read(temp.path(), "tool-1"),
-        "echoed:from-cli\n\n<system-reminder>\nThe user sent this in the chat while you were \
+        "echoed:from-cli\n\n<system-reminder>\nThe operator sent this in the chat while you were \
          working. Take it into account and keep going with the task unless it asks you to stop \
          or change course:\nUse Korean.\n</system-reminder>"
     );
@@ -612,7 +612,7 @@ async fn a_message_the_cli_never_saw_gets_one_more_call_before_the_run_ends() {
 }
 
 #[tokio::test]
-async fn mcp_bridge_emits_image_content_block_only_on_success() {
+async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
     struct ImageTool;
@@ -634,7 +634,9 @@ async fn mcp_bridge_emits_image_content_block_only_on_success() {
             crate::ActionScope::Conversation
         }
         async fn execute_with_context(&self, ctx: &ToolContext, args: Value) -> Result<String> {
-            let slot = ctx.tool_image.as_ref().expect("image slot allocated");
+            let Some(slot) = ctx.tool_image.as_ref() else {
+                return Ok("{\"attached\":false}".into());
+            };
             slot.set(rushdino_common::models::ToolImage {
                 mime_type: "image/png",
                 data: Arc::from([9u8, 8, 7]),
@@ -664,6 +666,48 @@ async fn mcp_bridge_emits_image_content_block_only_on_success() {
         description: "Returns a test image".into(),
         parameters: ImageTool.parameters(),
     };
+    // Antigravity would only give its model the path of a file it may not open.
+    let antigravity = ProviderConfig::CliHeadless {
+        backend: rushdino_providers::types::CliBackendKind::Antigravity,
+        binary: "agy".into(),
+        home: std::env::temp_dir(),
+        model: "test".to_owned(),
+    };
+    let blind = McpToolBridge::start(
+        registry.clone(),
+        test_exec_ctx(),
+        TaintLevel::Clean,
+        None,
+        None,
+        None,
+        Arc::new(Provider::from_config(&antigravity).unwrap()),
+        vec![def.clone()],
+        Default::default(),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let endpoint = blind.endpoint();
+    let answer: Value = reqwest::Client::new()
+        .post(&endpoint.url)
+        .bearer_auth(&endpoint.bearer_token)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "context_source", "arguments": {} }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let content = answer["result"]["content"].as_array().unwrap();
+    assert_eq!(content.len(), 1);
+    assert!(content[0]["text"].as_str().unwrap().contains("false"));
+    blind.close().await;
+
     let bridge = McpToolBridge::start(
         registry,
         test_exec_ctx(),
@@ -698,10 +742,11 @@ async fn mcp_bridge_emits_image_content_block_only_on_success() {
         .unwrap();
     let content = ok_resp["result"]["content"].as_array().unwrap();
     assert_eq!(content.len(), 2);
-    assert_eq!(content[0]["type"], "text");
-    assert_eq!(content[1]["type"], "image");
-    assert_eq!(content[1]["mimeType"], "image/png");
-    assert_eq!(content[1]["data"], STANDARD.encode([9u8, 8, 7]));
+    // The picture goes first: a CLI model that passes on only the first block still sees it.
+    assert_eq!(content[0]["type"], "image");
+    assert_eq!(content[0]["mimeType"], "image/png");
+    assert_eq!(content[0]["data"], STANDARD.encode([9u8, 8, 7]));
+    assert_eq!(content[1]["type"], "text");
 
     let err_resp: Value = client
         .post(&endpoint.url)

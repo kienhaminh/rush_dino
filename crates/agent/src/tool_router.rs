@@ -22,6 +22,17 @@ use crate::{
 
 pub(crate) const MAX_TOOL_IMAGES: usize = 4;
 
+/// Whether a call may put a picture in the model's view.
+pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
+    match tool {
+        "view_image" | "preview_html" | "context_source" => true,
+        "browser" => arguments["action"] == "screenshot",
+        "space" => arguments["action"] == "view_page",
+        "video" => arguments["action"] == "look",
+        _ => false,
+    }
+}
+
 /// Timing data for a single tool execution, returned from the react loop for persistence.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolTimingRecord {
@@ -94,7 +105,10 @@ pub(crate) async fn dispatch_tool_calls(
     for call in calls {
         let tool = registry.get(&call.name);
         let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
-        if let Some(refusal) = guard.refusal(&call, max_per_turn) {
+        let is_status_poll = tool
+            .as_ref()
+            .is_some_and(|tool| tool.is_status_poll(&call.arguments));
+        if let Some(refusal) = guard.refusal(&call, max_per_turn, is_status_poll) {
             refused.push((call, refusal));
             continue;
         }
@@ -132,11 +146,7 @@ pub(crate) async fn dispatch_tool_calls(
         if context.turn_provider.is_none() {
             context.turn_provider = provider.clone();
         }
-        let wants_image = matches!(
-            call.name.as_str(),
-            "view_image" | "render_preview" | "context_source"
-        ) || (call.name == "browser" && call.arguments["action"] == "screenshot");
-        context.tool_image = if wants_image
+        context.tool_image = if shows_picture(&call.name, &call.arguments)
             && image_slots > 0
             && context
                 .turn_provider

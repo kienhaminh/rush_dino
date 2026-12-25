@@ -25,9 +25,13 @@ actions!(
         GoSpaces,
         Hide,
         HideOthers,
-        ShowAll
+        ShowAll,
+        EndShow
     ]
 );
+
+/// The key context of the window that shows a deck.
+pub const SHOW: &str = "DeckShow";
 
 /// Window-independent shortcuts. Window actions are handled by the root shell.
 pub fn key_bindings() -> Vec<KeyBinding> {
@@ -94,11 +98,19 @@ pub fn app_menus() -> Vec<Menu> {
 }
 
 /// Installs the menu bar, the shortcuts and the app-level handlers. The app quits when its
-/// last window closes (single-window app).
+/// last window closes; with its icon in the menu bar, closing the window only hides it
+/// ([`crate::menu_bar`]).
 pub fn init(cx: &mut App) {
     cx.bind_keys(key_bindings());
+    // Ends a show of slides, whatever the slide does with its keys. No menu is in sight then.
+    cx.bind_keys([KeyBinding::new("escape", EndShow, Some(SHOW))]);
     cx.on_action(|_: &About, _| crate::macos_app::show_about_panel());
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| {
+        // Only without a window in front: the main window answers for itself.
+        if !crate::menu_bar::quit(cx) {
+            cx.quit();
+        }
+    });
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());

@@ -28,7 +28,7 @@ pub enum CursorAction {
     Create,
     /// Lists or searches files.
     Search,
-    /// Renders a video project on the desktop.
+    /// Renders a video project on the desktop, or takes the sound out of a video.
     Run,
     /// Messages a teammate.
     Message,
@@ -73,6 +73,8 @@ pub struct FileCursor {
     pub doing: Option<CursorStep>,
     /// The latest call on this file (a frame, a page, the canvas): where the cursor rests.
     pub at: Option<CursorStep>,
+    /// The place in the file the bot named for its part of the work.
+    pub area: Option<String>,
 }
 
 /// The cursors of `file` (a Space-relative path; a canvas's folder) from each bot's recent calls
@@ -83,6 +85,7 @@ pub(crate) fn file_cursors(
     file: &str,
     calls: HashMap<String, Vec<ToolActivity>>,
     working: &[String],
+    areas: &HashMap<String, String>,
     now: DateTime<Utc>,
 ) -> Vec<FileCursor> {
     let mut cursors: Vec<FileCursor> = Vec::new();
@@ -107,6 +110,7 @@ pub(crate) fn file_cursors(
             .max_by_key(|s| s.seq)
             .cloned();
         cursors.push(FileCursor {
+            area: areas.get(&bot).cloned(),
             bot_id: bot,
             active: present,
             doing,
@@ -120,6 +124,7 @@ pub(crate) fn file_cursors(
                 active: true,
                 doing: None,
                 at: None,
+                area: areas.get(bot).cloned(),
             });
         }
     }
@@ -141,17 +146,33 @@ fn stamp(at: DateTime<Utc>) -> String {
 
 /// A call as a cursor step: what it does and the Space-relative path it works on.
 fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
-    let path = |key: &str| call.arg(key).and_then(|raw| relative(folder, raw));
+    let path = |key: &str| {
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
+        call.arg(key).and_then(|raw| relative(folder, raw))
+    };
     let (action, path) = match call.tool.as_str() {
         "read" => (CursorAction::View, path("path")),
         "write" | "edit" => (CursorAction::Edit, path("path")),
         "glob" | "grep" => (CursorAction::Search, path("path")),
-        "message_agent" => (CursorAction::Message, None),
+        "message_bot" => (CursorAction::Message, None),
+        "group_chat" if call.arg("action") == Some("send_message") => (CursorAction::Message, None),
+        "group_chat" => (CursorAction::Plan, None),
         "update_plan" | "team_tasks" => (CursorAction::Plan, None),
         "web_search" | "web_fetch" => (CursorAction::Research, None),
         "send_user" => (CursorAction::Reply, None),
         "request_user_input" => (CursorAction::Ask, None),
         "space" => space_step(call, space_id),
+        "video" => (
+            match call.arg("action") {
+                Some("retouch") => CursorAction::Edit,
+                Some("extract_audio") => CursorAction::Run,
+                _ => CursorAction::View,
+            },
+            call.arg("path")
+                .and_then(|raw| relative(Path::new(""), raw)),
+        ),
         _ => (CursorAction::Other, None),
     };
     CursorStep {
@@ -171,18 +192,25 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
 
 /// A `space` tool call; its paths count only when it names this Space.
 fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<String>) {
-    // Omitted IDs default to My Space.
-    let here = call.arg("space_id").is_none_or(|id| id == space_id);
+    // Omitted or blank IDs default to My Space.
+    let here = call
+        .arg("space_id")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(|id| id == space_id);
     let path = |raw: Option<&str>| {
         raw.filter(|_| here)
             .and_then(|raw| relative(Path::new(""), raw))
     };
     match call.arg("action").unwrap_or_default() {
-        "read_file" | "enqueue_local_read" | "enqueue_local_check" => {
+        "read_file" | "view_page" | "enqueue_local_check" => {
             (CursorAction::View, path(call.arg("path")))
         }
         "enqueue_local_render" => (CursorAction::Run, path(call.arg("path"))),
-        "write_file" => (CursorAction::Edit, path(call.arg("path"))),
+        "write_file" | "edit_file" | "move_file" | "delete_file" => {
+            (CursorAction::Edit, path(call.arg("path")))
+        }
+        "copy_file" => (CursorAction::Create, path(call.arg("to"))),
         "create_folder" => (CursorAction::Create, path(created(call, None).as_deref())),
         "create_file" => {
             let kind = call

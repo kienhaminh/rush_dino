@@ -33,18 +33,6 @@ pub struct DerivedRecord {
     pub version: i64,
     pub created_at: String,
     pub updated_at: String,
-    /// How a Guidance item fared in measured Main turns; only Guidance has one.
-    pub effect: Option<GuidanceEffect>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct GuidanceEffect {
-    pub opportunities: i64,
-    pub complied: i64,
-    pub harmed: i64,
-    pub flagged: i64,
-    pub verdict: String,
 }
 
 /// A Pinned instruction (`GET /api/pinned-instructions`).
@@ -149,150 +137,6 @@ pub struct SkillsResponse {
     pub items: Vec<SkillRecord>,
 }
 
-/// A Dreamer skill or SOP delta proposal (`GET /api/dreams/skill-proposals`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SkillProposal {
-    pub id: String,
-    pub dream_id: String,
-    pub skill: String,
-    pub base_hash: String,
-    pub candidate: String,
-    pub diff: String,
-    pub rationale: String,
-    pub evidence: Vec<String>,
-    pub status: String,
-    pub created_at: String,
-    pub decided_at: Option<String>,
-    pub applied_at: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SkillProposalView {
-    #[serde(flatten)]
-    pub proposal: SkillProposal,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SkillProposalsResponse {
-    pub proposals: Vec<SkillProposalView>,
-}
-
-/// One Self-Improvement Memory (SIM) ledger row (`GET /api/dreams/sim`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct SimEntry {
-    pub id: String,
-    pub dream_id: Option<String>,
-    pub change_id: Option<String>,
-    pub proposal_id: Option<String>,
-    pub record_id: Option<String>,
-    pub issue_key: String,
-    pub target_scope: String,
-    pub target_model: String,
-    pub edit_diff: String,
-    pub rationale: String,
-    pub predicted_effect: String,
-    pub observed_effect: Option<String>,
-    pub status: String,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct SimResponse {
-    pub entries: Vec<SimEntry>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct CalibrationSummary {
-    pub labeled: i64,
-    pub opportunity_agreement: Option<f64>,
-    pub compliance_agreement: Option<f64>,
-}
-
-/// Operator health digest and calibration status (`GET /api/dreams/health`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct DreamHealthDigest {
-    pub calibration: CalibrationSummary,
-    pub calibration_circuit_breaker_tripped: bool,
-    pub guidance_active: i64,
-    pub guidance_staged: i64,
-    pub guidance_reverted: i64,
-    pub guidance_retired: i64,
-    pub operator_undos: i64,
-    pub sim_stale_model: i64,
-    pub sim_rejected: i64,
-    pub tool_errors_7d: i64,
-    pub corrections_7d: i64,
-    pub pending_skill_proposals: i64,
-    pub queued_learning_agenda: i64,
-    pub flagged_research_briefs: i64,
-}
-
-/// A recurring gap queued for offline research (`GET /api/dreams/learning-agenda`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct LearningAgendaItem {
-    pub id: String,
-    pub gap_key: String,
-    pub target_scope: String,
-    pub query: String,
-    pub summary: String,
-    pub evidence: Vec<String>,
-    pub occurrence_count: i64,
-    pub priority: i64,
-    pub status: String,
-    pub brief_id: Option<String>,
-    pub last_error: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct AgendaResponse {
-    pub items: Vec<LearningAgendaItem>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ResearchSource {
-    pub title: String,
-    pub url: String,
-    pub snippet: String,
-}
-
-/// A quarantined `third_party` web research brief (`GET /api/dreams/research-briefs`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ResearchBrief {
-    pub id: String,
-    pub agenda_id: String,
-    pub dream_id: String,
-    pub provenance: String,
-    pub target_scope: String,
-    pub query: String,
-    pub summary: String,
-    pub sources: Vec<ResearchSource>,
-    pub lint_status: String,
-    pub lint_findings: Vec<String>,
-    pub proposal_id: Option<String>,
-    pub freshness_at: String,
-    pub created_at: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct ResearchBriefsResponse {
-    pub briefs: Vec<ResearchBrief>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CollisionRecordView {
@@ -378,16 +222,8 @@ pub struct BrainData {
     pub pins: BrainLoad<Vec<PinnedInstruction>>,
     pub changes: BrainLoad<Vec<BrainChange>>,
     pub skills: BrainLoad<Vec<SkillRecord>>,
-    pub skill_proposals: BrainLoad<Vec<SkillProposal>>,
-    pub health: BrainLoad<DreamHealthDigest>,
-    pub sim: BrainLoad<Vec<SimEntry>>,
-    pub agenda: BrainLoad<Vec<LearningAgendaItem>>,
-    pub briefs: BrainLoad<Vec<ResearchBrief>>,
     pub undo: HashMap<String, UndoState>,
-    pub proposal_action: HashMap<String, UndoState>,
     pub collision_action: HashMap<String, UndoState>,
-    pub agenda_action: HashMap<String, UndoState>,
-    pub agenda_enqueue: Option<UndoState>,
     /// Bumped by each load; an answer from an older load is dropped.
     generation: u64,
 }
@@ -405,11 +241,6 @@ impl BrainData {
         self.pins.mark_loading();
         self.changes.mark_loading();
         self.skills.mark_loading();
-        self.skill_proposals.mark_loading();
-        self.health.mark_loading();
-        self.sim.mark_loading();
-        self.agenda.mark_loading();
-        self.briefs.mark_loading();
         self.generation
     }
 
@@ -429,37 +260,21 @@ pub enum BrainTab {
     #[default]
     Memory,
     Skills,
-    Learning,
 }
 
 impl BrainTab {
-    pub const ALL: [Self; 3] = [Self::Memory, Self::Skills, Self::Learning];
+    pub const ALL: [Self; 2] = [Self::Memory, Self::Skills];
 
-    /// The tabs in the sidebar: Learning shows Dreaming's own workings (judge scores, edit
-    /// deltas, raw gap scopes), so it is a Developer mode tab.
-    pub fn shown(developer_mode: bool) -> &'static [Self] {
-        if developer_mode {
-            &Self::ALL
-        } else {
-            &Self::ALL[..2]
-        }
+    pub fn shown(_developer_mode: bool) -> &'static [Self] {
+        &Self::ALL
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Memory => "Memory",
             Self::Skills => "Skills",
-            Self::Learning => "Learning",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum LearningSection {
-    #[default]
-    Health,
-    Agenda,
-    Research,
 }
 
 /// The tab's count, once its data is loaded.
@@ -476,24 +291,6 @@ pub fn tab_count(data: &BrainData, tab: BrainTab) -> Option<usize> {
             )
         }
         BrainTab::Skills => data.skills.ready().map(Vec::len),
-        BrainTab::Learning => {
-            let proposals = data.skill_proposals.ready();
-            let agenda = data.agenda.ready();
-            if proposals.is_none() && agenda.is_none() {
-                return None;
-            }
-            let pending = proposals.map_or(0, |items| {
-                items
-                    .iter()
-                    .filter(|p| matches!(p.status.as_str(), "proposed" | "acknowledged"))
-                    .count()
-            });
-            let queued = agenda.map_or(0, |items| {
-                items.iter().filter(|a| a.status == "queued").count()
-            });
-            let total = pending + queued;
-            (total > 0).then_some(total)
-        }
     }
 }
 
@@ -528,7 +325,7 @@ impl KindFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All kinds",
+            Self::All => "All Kinds",
             Self::Memory => "Memory",
             Self::Guidance => "Guidance",
             Self::Pinned => "Pinned",
@@ -564,7 +361,7 @@ pub enum StatusFilter {
 impl StatusFilter {
     pub fn label(self) -> &'static str {
         match self {
-            Self::InUse => "In use",
+            Self::InUse => "In Use",
             Self::Retired => "Retired",
         }
     }
@@ -581,7 +378,7 @@ impl Order {
     pub fn label(self) -> &'static str {
         match self {
             Self::Recent => "Recent",
-            Self::MostUsed => "Most used",
+            Self::MostUsed => "Most Used",
         }
     }
 }
@@ -608,7 +405,7 @@ pub struct MemoryEntry {
     /// The record id or pin id.
     pub id: String,
     pub kind: EntryKind,
-    /// `general`, or the server's scope (`project:<id>`, `bot:<id>`).
+    /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
     pub scope: String,
     pub text: String,
     pub status: StatusFilter,
@@ -683,7 +480,7 @@ impl ScopeNames {
     /// "General", a project's or bot's name, else its id.
     pub fn label(&self, key: &str) -> String {
         let named = match key.split_once(':') {
-            Some(("project", id)) => self.projects.get(id),
+            Some(("space", id)) => self.projects.get(id),
             Some(("bot", id)) => self.bots.get(id),
             _ => None,
         };
@@ -706,7 +503,7 @@ pub struct Audience {
 
 pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
     match key.split_once(':') {
-        Some(("project", _)) => Audience {
+        Some(("space", _)) => Audience {
             bots: Vec::new(),
             label: format!("Work in {}", names.label(key)),
         },
@@ -759,7 +556,7 @@ pub fn memory_entries(
             actor: learned_by(&record.id, changes),
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
-            uses: record.effect.as_ref().map(|e| e.opportunities),
+            uses: None,
             evidence: record.evidence.len(),
             staged: record.status == "staged",
             search: search.join("\n").to_lowercase(),
@@ -1151,9 +948,9 @@ pub fn can_undo(change: &BrainChange, state: Option<&UndoState>) -> bool {
 
 /// The three reasons the server takes for an undo, with their menu labels.
 pub const UNDO_REASONS: [(&str, &str); 3] = [
-    ("wrong", "Undo: it is wrong"),
-    ("unclear", "Undo: it is unclear"),
-    ("not_now", "Undo: not now"),
+    ("wrong", "Undo: It Is Wrong"),
+    ("unclear", "Undo: It Is Unclear"),
+    ("not_now", "Undo: Not Now"),
 ];
 
 /// A refused undo as one sentence: 409 means the change can no longer be undone.
@@ -1188,7 +985,7 @@ fn sentence_case(text: &str) -> String {
 pub fn actor_label(actor: &str) -> String {
     match actor {
         "dreamer" => "Dreamer".to_owned(),
-        "main" => "Main".to_owned(),
+        "main" => "Dino".to_owned(),
         "operator" => "Operator".to_owned(),
         other => sentence_case(other),
     }
@@ -1268,85 +1065,6 @@ pub fn group_skills<'a>(
         .collect();
     shown.sort_by(|left, right| left.name.cmp(&right.name));
     shown.into_iter().partition(|s| !s.is_built_in)
-}
-
-/// Pending or acknowledged skill proposals matching `query`, newest first.
-pub fn pending_skill_proposals<'a>(
-    proposals: &'a [SkillProposal],
-    query: &str,
-) -> Vec<&'a SkillProposal> {
-    let mut shown: Vec<&SkillProposal> = proposals
-        .iter()
-        .filter(|p| matches!(p.status.as_str(), "proposed" | "acknowledged"))
-        .filter(|p| {
-            matches_words(
-                query,
-                &format!("{}\n{}", p.skill, p.rationale).to_lowercase(),
-            )
-        })
-        .collect();
-    shown.sort_by(|left, right| right.created_at.cmp(&left.created_at));
-    shown
-}
-
-pub fn sim_status_label(status: &str) -> &'static str {
-    match status {
-        "staged" => "Staged",
-        "applied" => "Applied",
-        "reverted" => "Reverted",
-        "rejected" => "Rejected",
-        "stale_model" => "Stale model",
-        _ => "Unknown",
-    }
-}
-
-pub fn proposal_status_label(status: &str) -> &'static str {
-    match status {
-        "proposed" => "Proposed",
-        "acknowledged" => "Acknowledged",
-        "dismissed" => "Dismissed",
-        "applied" => "Applied",
-        _ => "Unknown",
-    }
-}
-
-pub fn agenda_status_label(status: &str) -> &'static str {
-    match status {
-        "queued" => "Queued",
-        "researched" => "Researched",
-        "dismissed" => "Dismissed",
-        "failed" => "Failed",
-        _ => "Unknown",
-    }
-}
-
-pub fn agreement_label(cal: &CalibrationSummary) -> String {
-    if cal.labeled == 0 {
-        return "Unlabeled".to_owned();
-    }
-    let avg = match (cal.opportunity_agreement, cal.compliance_agreement) {
-        (Some(a), Some(b)) => Some(((a + b) * 50.0).round()),
-        (Some(a), None) | (None, Some(a)) => Some((a * 100.0).round()),
-        (None, None) => None,
-    };
-    match avg {
-        Some(pct) => format!("{pct:.0}% ({})", cal.labeled),
-        None => format!("{} labeled", cal.labeled),
-    }
-}
-
-pub fn proposal_error(status: Option<u16>, message: &str) -> String {
-    let message = message.trim();
-    let generic = message.starts_with("Server returned HTTP");
-    match (status, message.is_empty() || generic) {
-        (Some(409), true) => "The skill changed since this proposal was drafted.".to_owned(),
-        (Some(409), false) => message.to_owned(),
-        (Some(code), true) if generic => {
-            format!("Couldn't complete action. The server returned an error (HTTP {code}).")
-        }
-        (_, true) => "Couldn't complete action. Try again.".to_owned(),
-        (_, false) => message.to_owned(),
-    }
 }
 
 pub fn scope_display(scope: &str, main_name: &str) -> String {

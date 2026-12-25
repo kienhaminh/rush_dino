@@ -215,7 +215,7 @@ pub(super) async fn observation_owner(
             }
             let row: Option<RoutineMessageRow> = sqlx::query_as(
                 "SELECT to_agent, from_agent, root_chat_conversation_id, outside_sources_json \
-                 FROM agent_messages WHERE id = ?1",
+                 FROM bot_messages WHERE id = ?1",
             )
             .bind(msg_id)
             .fetch_optional(pool)
@@ -316,7 +316,7 @@ mod observation_owner_tests {
         let now = chrono::Utc::now().to_rfc3339();
 
         sqlx::query(
-            "INSERT INTO agent_messages(id, from_agent, to_agent, content, kind, state, created_at, outside_sources_json) \
+            "INSERT INTO bot_messages(id, from_agent, to_agent, content, kind, state, created_at, outside_sources_json) \
              VALUES ('m-ok', 'scheduler', 'main', 'hi', 'request', 'processed', ?1, '[]'), \
                     ('m-taint', 'scheduler', 'main', 'hi', 'request', 'processed', ?1, '[\"web_fetch\"]')",
         )

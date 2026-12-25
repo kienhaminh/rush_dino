@@ -94,12 +94,9 @@ impl BridgeSteering {
 /// `payload` followed by each message the user sent while the CLI worked.
 fn with_steering(mut payload: String, messages: &[Message]) -> String {
     for message in messages {
+        let text = message.content.trim();
         payload.push_str("\n\n");
-        payload.push_str(
-            &STEERING_NOTE
-                .trim_end()
-                .replace("{message}", message.content.trim()),
-        );
+        payload.push_str(&STEERING_NOTE.trim_end().replace("{message}", text));
     }
     payload
 }
@@ -389,11 +386,12 @@ async fn handle_mcp_rpc(
             if context.turn_provider.is_none() {
                 context.turn_provider = Some(state.provider.clone());
             }
-            let wants_image = matches!(
-                tool_name,
-                "view_image" | "render_preview" | "context_source"
-            ) || (tool_name == "browser" && arguments["action"] == "screenshot");
-            context.tool_image = wants_image.then(Arc::default);
+            let sees = context
+                .turn_provider
+                .as_deref()
+                .is_some_and(Provider::supports_tool_images);
+            context.tool_image = (sees && crate::tool_router::shows_picture(tool_name, &arguments))
+                .then(Arc::default);
             let invocation = ToolInvocation {
                 call_id: format!("mcp-{}", Uuid::new_v4()),
                 tool_name: tool_name.to_owned(),
@@ -480,10 +478,9 @@ async fn handle_mcp_rpc(
                 None => payload,
             };
 
-            let mut content = vec![json!({
-                "type": "text",
-                "text": payload
-            })];
+            // The picture comes first: a Codex model calls tools from code and shows itself one
+            // block of the result, which is often the first.
+            let mut content = Vec::new();
             if let Some(image) = attached_image {
                 content.push(json!({
                     "type": "image",
@@ -491,6 +488,10 @@ async fn handle_mcp_rpc(
                     "mimeType": image.mime_type,
                 }));
             }
+            content.push(json!({
+                "type": "text",
+                "text": payload
+            }));
 
             Json(json!({
                 "jsonrpc": "2.0",

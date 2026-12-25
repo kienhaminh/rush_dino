@@ -194,30 +194,15 @@ pub(crate) async fn deliver_proactive_in(
             Ok(true)
         }
         DestinationTarget::TelegramDm {
-            bot_id: dm_bot,
-            account_id,
-            chat_id,
+            bot_id: _,
+            account_id: _,
+            chat_id: _,
         } => {
             let message = Message::new(msg_id.to_owned(), Role::Assistant, body.to_owned());
             let inserted = conversations
                 .insert_message(&mut *tx, destination, &message, notify_progress)
                 .await?;
             if inserted {
-                sqlx::query(
-                    "INSERT OR IGNORE INTO telegram_scheduled_messages \
-                     (id, bot_id, account_id, chat_id, request_id, text, due_at, due_time, state, created_at, updated_at) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?8, ?8)",
-                )
-                .bind(Uuid::new_v4().to_string())
-                .bind(dm_bot)
-                .bind(account_id)
-                .bind(*chat_id)
-                .bind(msg_id)
-                .bind(body)
-                .bind(now.timestamp_millis())
-                .bind(&now_str)
-                .execute(&mut *tx)
-                .await?;
                 sqlx::query("UPDATE conversations SET updated_at = ?2 WHERE id = ?1")
                     .bind(destination)
                     .bind(&now_str)

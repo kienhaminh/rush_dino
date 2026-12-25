@@ -1,15 +1,13 @@
 //! `rushdino connect-code` and `rushdino devices`: one-time codes for adding a desktop, and the
 //! desktops registered with their own key.
-use std::process::Command;
-
 use clap::{Args, Subcommand};
 use colored::Colorize;
 use rushdino_common::{connect_code::ConnectCode, Result};
-use serde_json::{json, Value};
+use serde_json::json;
 
 #[derive(Args, Debug)]
 pub struct ConnectCodeArgs {
-    /// Public address to embed in the code (defaults to the remote listener address, then Tailscale)
+    /// Public address to embed in the code (defaults to the remote listener address)
     #[arg(long)]
     pub url: Option<String>,
     /// Output raw JSON
@@ -43,9 +41,11 @@ pub enum DevicesCommand {
         /// Device id (dev_…), from `rushdino devices list`
         id: String,
         /// Skip the confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
+    /// Make a one-time code that connects one more RushDino Desktop to this server
+    ConnectCode(ConnectCodeArgs),
 }
 
 pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
@@ -59,8 +59,7 @@ pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
     let url = args
         .url
         .map(|url| url.trim().trim_end_matches('/').to_owned())
-        .or_else(|| remote_url.clone())
-        .or_else(tailnet_url);
+        .or_else(|| remote_url.clone());
     let cert_sha256 = remote_pin.filter(|_| {
         url.as_deref()
             .zip(remote_url.as_deref())
@@ -86,12 +85,11 @@ pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
         format!("Connect code (works once, for {minutes} minutes):").bold()
     );
     println!("\n  {}\n", encoded.yellow().bold());
-    println!("In RushDino Desktop: Add server, then paste this code.");
+    println!("In RushDino Desktop, choose Remote server and paste this code.");
     if url.is_none() {
         println!(
-            "{} This server has no remote port and this machine no tailnet name, so the desktop \
-             will also ask for the server's address (pass --url https://… here, or open the \
-             remote port with `rushdino init --remote`).",
+            "{} Desktop will also ask for the server address. To include it in the code, pass \
+             --url https://… or configure the remote port with `rushdino init --remote`.",
             "!".yellow()
         );
     }
@@ -108,21 +106,6 @@ fn same_port(url: &str, remote: &str) -> bool {
     url.scheme() == "https"
         && remote.scheme() == "https"
         && url.port_or_known_default() == remote.port_or_known_default()
-}
-
-/// `https://<this machine's MagicDNS name>` when Tailscale is up here.
-fn tailnet_url() -> Option<String> {
-    let output = Command::new("tailscale")
-        .args(["status", "--json", "--peers=false"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let status: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let name = status["Self"]["DNSName"]
-        .as_str()?
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    (!name.is_empty()).then(|| format!("https://{name}"))
 }
 
 pub async fn run(args: DevicesArgs) -> Result<()> {
@@ -176,6 +159,7 @@ pub async fn run(args: DevicesArgs) -> Result<()> {
                 device["name"].as_str().unwrap_or(&id).bold()
             );
         }
+        DevicesCommand::ConnectCode(args) => return connect_code(args).await,
     }
     Ok(())
 }
@@ -199,8 +183,8 @@ mod tests {
         let remote = "https://203.0.113.7:28843";
         assert!(same_port(remote, remote));
         assert!(same_port("https://rushdino.example.com:28843", remote));
-        // A tailnet name or a proxy on 443 serves another certificate.
-        assert!(!same_port("https://rushdino.tail1234.ts.net", remote));
+        // A proxy on 443 serves another certificate.
+        assert!(!same_port("https://rushdino.example.com", remote));
         assert!(!same_port("http://203.0.113.7:28843", remote));
         assert!(same_port("https://a.example", "https://b.example"));
     }

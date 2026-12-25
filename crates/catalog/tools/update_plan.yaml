@@ -1,24 +1,32 @@
 name: update_plan
 description: >-
-  Track meaningful milestones when a plan helps the user follow longer work. Send the full plan on each
-  update. Only the `in_progress` title is visible as status.
+  Share live progress: pass either `status` (single line) or `steps` (full milestone plan). Only
+  the `in_progress` title shows as status.
 parameters:
   additionalProperties: false
   properties:
+    status:
+      default: null
+      description: Short status label in the user's language, e.g. `Checking 3 files`.
+      maxLength: 80
+      minLength: 1
+      type:
+        - string
+        - 'null'
     steps:
-      description: The whole plan, every call, in order; at most one step `in_progress`.
+      description: Full ordered plan; at most one step `in_progress`.
       items:
         additionalProperties: false
         properties:
           status:
-            description: '`in_progress` marks the step you are on now.'
+            description: '`in_progress` marks the active step.'
             enum:
               - pending
               - in_progress
               - done
             type: string
           title:
-            description: Short action title in the user's language, such as `Read the presence code`.
+            description: Short title in the user's language.
             maxLength: 80
             minLength: 1
             type: string
@@ -28,16 +36,18 @@ parameters:
         type: object
       maxItems: 10
       minItems: 1
-      type: array
-  required:
-    - steps
+      type:
+        - array
+        - 'null'
   type: object
 discovery:
-  summary: Update the visible milestones of a work plan.
+  summary: Update your live status line or work plan milestones.
   aliases:
     - update plan
+    - update status
     - work milestones
-  keywords: plan progress steps status milestones checklist mark complete in progress
+  keywords: plan progress steps status milestones checklist mark complete in progress working line
   examples:
     - update the task plan
     - mark a milestone complete
+    - update the live status line

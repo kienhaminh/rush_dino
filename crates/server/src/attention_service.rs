@@ -54,7 +54,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     let mut items = Vec::new();
     let mut questions = 0usize;
     let mut paused = 0usize;
-    let mut blockers = 0usize;
+    let blockers = 0usize;
     let mut failed_routines = 0usize;
     let mut budget_alerts = 0usize;
     let mut pending_channels = 0usize;
@@ -119,75 +119,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     }
 
     let pool = state.pool();
-    // One blocker per Board follow-up awaiting restored access.
-    for row in sqlx::query(
-        "SELECT g.id, g.updated_at, c.id AS chat_id FROM heartbeat_goals g
-         LEFT JOIN conversations c ON c.id=g.chat_id AND c.kind='user' AND c.owner_id='local'
-           AND c.parent_id IS NULL AND c.archived_at IS NULL AND c.source IN ('desktop','session','desktop_peer')
-         WHERE g.status='waiting_input' ORDER BY g.updated_at DESC LIMIT 50",
-    )
-    .fetch_all(pool.as_ref())
-    .await?
-    {
-        let chat: Option<String> = row.get("chat_id");
-        blockers += 1;
-        items.push(AttentionItem {
-            id: format!("follow-up:{}", row.get::<String, _>("id")),
-            kind: "blocker".into(),
-            severity: "medium".into(),
-            title: "Board follow-up needs attention".into(),
-            detail: if chat.is_none() {
-                "The original chat is unavailable."
-            } else {
-                "The Board task is unavailable. Resume the check after restoring access."
-            }
-            .to_owned(),
-            agent_id: Some(rushdino_common::bot_identity::main_id(&pool).await?),
-            conversation_id: chat,
-            loop_id: None,
-            request_id: None,
-            timestamp: row.get("updated_at"),
-        });
-    }
-
-    // Blocked or expired long-horizon goal routines.
-    for row in sqlx::query(
-        "SELECT l.id, l.agent_id, l.name, l.origin_chat_id, g.goal_status, g.blocker, g.updated_at
-         FROM agent_loop_goals g
-         JOIN agent_loops l ON l.id = g.loop_id
-         WHERE g.goal_status IN ('blocked', 'expired')
-         ORDER BY g.updated_at DESC LIMIT 50",
-    )
-    .fetch_all(pool.as_ref())
-    .await?
-    {
-        let loop_id: String = row.get("id");
-        let agent_id: String = row.get("agent_id");
-        let name: String = row.get("name");
-        let origin_chat: Option<String> = row.get("origin_chat_id");
-        let goal_status: String = row.get("goal_status");
-        let blocker: Option<String> = row.get("blocker");
-        blockers += 1;
-        let detail = match (goal_status.as_str(), blocker.as_deref()) {
-            ("expired", _) => {
-                "This goal reached its check limit or expiry without completing.".to_owned()
-            }
-            (_, Some(reason)) if !reason.trim().is_empty() => reason.to_owned(),
-            _ => "This goal is blocked and needs your input before continuing.".to_owned(),
-        };
-        items.push(AttentionItem {
-            id: format!("goal:{loop_id}"),
-            kind: "blocker".into(),
-            severity: "medium".into(),
-            title: format!("Goal: {name}"),
-            detail,
-            agent_id: Some(agent_id),
-            conversation_id: origin_chat,
-            loop_id: Some(loop_id),
-            request_id: None,
-            timestamp: row.get("updated_at"),
-        });
-    }
+    // One blocker per Board follow-up removed in Wave 1.
 
     let board = board_questions(pool.clone(), None).await?;
     questions += board.len();
@@ -196,7 +128,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
         "SELECT id, agent_id, name, last_status, last_error, last_run_at, updated_at \
-         FROM agent_loops \
+         FROM routines \
          WHERE last_status IN ('failed', 'skipped_budget') \
          ORDER BY updated_at DESC LIMIT 20",
     )
@@ -328,10 +260,8 @@ pub(crate) async fn board_questions(
         .comment_summaries()
         .await?;
     let rows = sqlx::query(
-        "SELECT t.id, t.title, coalesce(w.owner,t.assigned_agent) AS owner, w.reason, coalesce(w.created_at,t.updated_at) AS created_at
-         FROM bot_tasks t LEFT JOIN task_waits w ON w.task_id=t.id
-           AND w.owner=t.assigned_agent AND t.status='needs_you'
-           AND w.waiting_for='operator' AND w.state IN ('waiting','overdue') AND w.note_id IS NULL
+        "SELECT t.id, t.title, t.assigned_agent AS owner, NULL AS reason, t.updated_at AS created_at
+         FROM bot_tasks t
          WHERE t.status='needs_you' AND (?1 IS NULL OR t.origin_channel_id=?1)",
     )
     .bind(channel)

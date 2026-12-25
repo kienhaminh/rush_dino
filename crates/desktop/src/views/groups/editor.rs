@@ -1,6 +1,7 @@
 //! A group draft belongs to the dialog. The underlying chat stays selected until save succeeds.
 use super::{Group, GroupsView};
 use crate::state::{AppState, NavSection};
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, ActiveRushTheme as _, DialogWidth, TYPE_SECONDARY, TypeScale as _, ghost_button,
     primary_button,
@@ -12,11 +13,8 @@ use gpui::{
     Render, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, WindowExt as _,
-    checkbox::Checkbox,
-    h_flex,
+    Disableable as _, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use serde_json::json;
@@ -96,11 +94,10 @@ impl GroupsView {
             let submit = editor.clone();
             let enter = editor.clone();
             theme::dialog_frame(
-                dialog.title(theme::dialog_title(if editing {
-                    "Edit group"
-                } else {
-                    "New group"
-                })),
+                theme::titled(
+                    dialog,
+                    theme::dialog_title(if editing { "Edit Group" } else { "New Group" }),
+                ),
                 DialogWidth::Medium,
                 cx,
             )
@@ -108,17 +105,16 @@ impl GroupsView {
             .footer(
                 theme::dialog_footer()
                     .child(
-                        ghost_button("group-cancel")
-                            .label("Cancel")
+                        crate::theme::cancel_button("group-cancel")
                             .disabled(saving)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         primary_button("group-save")
                             .label(if editing {
-                                "Save changes"
+                                "Save Changes"
                             } else {
-                                "Create group"
+                                "Create Group"
                             })
                             .loading(saving)
                             .disabled(saving)
@@ -131,7 +127,7 @@ impl GroupsView {
                 enter.update(cx, |form, cx| form.save(window, cx));
                 false
             })
-            .close_button(!saving)
+            .close_button(false)
             .overlay_closable(!saving)
             .on_cancel(move |_, _, _| !saving)
         });
@@ -252,18 +248,18 @@ impl Render for Editor {
                     .iter()
                     .find(|s| &s.id == id)
                     .map(|s| s.name.clone())
-                    .unwrap_or_else(|| "Unavailable space".into())
+                    .unwrap_or_else(|| "Unavailable Space".into())
             })
-            .unwrap_or_else(|| "No space".into());
+            .unwrap_or_else(|| "No Space".into());
         let owner = cx.entity();
         let space = theme::select_button("group-space", label, &rush)
             .disabled(self.saving)
             .dropdown_menu(move |mut menu, _, _| {
-                for (id, name) in std::iter::once((None, "No space".to_string()))
+                for (id, name) in std::iter::once((None, "No Space".to_string()))
                     .chain(spaces.iter().map(|s| (Some(s.id.clone()), s.name.clone())))
                 {
                     let owner = owner.clone();
-                    menu = menu.item(PopupMenuItem::new(name).checked(id == current).on_click(
+                    menu = menu.item(MenuItem::new(name).checked(id == current).on_click(
                         move |_, _, cx| {
                             owner.update(cx, |this, cx| {
                                 this.space = id.clone();
@@ -286,9 +282,10 @@ impl Render for Editor {
                 .items_center()
                 .gap_2()
                 .child(
-                    Checkbox::new(format!("member-{id}"))
+                    theme::checkbox(format!("member-{id}"))
                         .flex_1()
                         .min_w_0()
+                        .items_center()
                         .accessibility_label(agent.name.clone())
                         .checked(selected)
                         .disabled(self.saving)
@@ -325,7 +322,7 @@ impl Render for Editor {
                 .when(selected && !lead, |row| {
                     row.child(
                         ghost_button(format!("lead-{lead_id}"))
-                            .label("Make lead")
+                            .label("Make Lead")
                             .disabled(self.saving)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lead = Some(lead_id.clone());
@@ -343,7 +340,7 @@ impl Render for Editor {
             .child(theme::form_field(
                 "Name",
                 theme::field_invalid(
-                    theme::field_control(Input::new(&self.title).disabled(self.saving)),
+                    theme::field_control(Input::new(&self.title).disabled(self.saving), &rush),
                     name_error,
                     &rush,
                 ),

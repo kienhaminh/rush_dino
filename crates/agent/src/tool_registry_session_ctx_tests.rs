@@ -76,12 +76,12 @@ fn each_tool_brings_its_own_prompt_guide_in_name_order() {
     ];
     let ctx = SessionToolContext::new(tools);
     assert_eq!(
-        ctx.active_prompt_guides(None),
+        ctx.active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Bash guide.", "Write guide."]
     );
     assert_eq!(
         ctx.restricted_to(&["read", "write"])
-            .active_prompt_guides(None),
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Write guide."]
     );
 }
@@ -253,24 +253,29 @@ fn workspace_omits_legacy_tool_guides() {
     ];
     let session = SessionToolContext::new(tools);
     assert_eq!(
-        session.workspace().active_prompt_guides(None),
+        session
+            .workspace()
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Bash guide."]
     );
     assert!(session
         .workspace()
-        .active_prompt_guides(Some("space-file-demo"))
+        .active_prompt_guides(&crate::space_binding::SpaceBinding::desktop(
+            "space-file-demo"
+        ))
         .is_empty());
     assert_eq!(
-        session.restricted_to(&["write"]).active_prompt_guides(None),
+        session
+            .restricted_to(&["write"])
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Write guide."]
     );
 }
 
 #[test]
-fn artifact_chat_omits_command_tools_for_main_and_peers() {
+fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
     let tools = [
         "bash",
-        "background_process",
         "git_remote",
         "github",
         "build",
@@ -287,6 +292,7 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
         let ctx = ToolContext {
             actor_is_main,
             mission_id: Some("space-file-x".into()),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-x"),
             ..Default::default()
         };
         let names = session
@@ -294,10 +300,60 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
             .into_iter()
             .map(|t| t.name)
             .collect::<Vec<_>>();
-        assert_eq!(names, ["edit", "read", "space", "write"]);
+        assert_eq!(names, ["bash", "edit", "read", "space", "write"]);
     }
     assert_eq!(
         session.offered_definitions(&ToolContext::default()).len(),
-        9
+        8
+    );
+}
+
+#[tokio::test]
+async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_for() {
+    let registry = ToolRegistry::new();
+    let tools: Vec<Arc<dyn Tool>> = ["read", "space", "video"]
+        .into_iter()
+        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+        .collect();
+    let session = SessionToolContext::new(tools);
+    let ctx = crate::tool_contract::ToolContext::default();
+    let names = |menu: &crate::tool_search::TurnTools| {
+        let defs = menu.definitions();
+        defs.into_iter().map(|d| d.name).collect::<Vec<_>>()
+    };
+    // A turn that cannot search does not get it in any other way.
+    assert_eq!(
+        names(&session.turn_tools(&ctx, &registry)),
+        ["read", "space"]
+    );
+
+    let menu = session.workspace().turn_tools(&ctx, &registry);
+    assert_eq!(names(&menu), ["read", "tool_search"]);
+    assert!(menu.definitions()[1].description.contains("with video"));
+    let search = registry.get("tool_search").unwrap();
+    let found = search
+        .execute(json!({"query": "watch a video"}))
+        .await
+        .unwrap();
+    assert!(found.contains("video"), "{found}");
+    assert_eq!(names(&menu), ["read", "tool_search", "video"]);
+}
+
+#[test]
+fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
+    let tools: Vec<Arc<dyn Tool>> = ["read", "context_map", "team_tasks"]
+        .into_iter()
+        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+        .collect();
+    let session = SessionToolContext::new(tools).workspace();
+    let ctx = crate::tool_contract::ToolContext::default();
+    let fresh_registry = ToolRegistry::new();
+    let defs = session.turn_tools(&ctx, &fresh_registry).definitions();
+    let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["read", "tool_search"]);
+    assert!(
+        defs[1].description.contains("context_map"),
+        "tool_search should advertise context_map: {}",
+        defs[1].description
     );
 }

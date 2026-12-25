@@ -1,24 +1,18 @@
 //! Native Rust tests for desktop UI rules that Clippy cannot express directly
-//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, at most one
-//! `primary_button()` per view file, the shared error, retry, dialog and confirm patterns, and
-//! the type, corner, icon and button scales).
+//! (`FontWeight::BOLD+` prohibition, no generic `OK`/`Submit` labels, the shared error, retry,
+//! dialog and confirm patterns, and the type, corner, icon and button scales).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const PRIMARY_BUTTON_MULTI_ALLOWLIST: &[&str] = &[
-    "crates/desktop/src/views/settings/components.rs",
-    "crates/desktop/src/views/spaces/mod.rs",
-];
-
 /// Files that may still ask through a native alert (`window.prompt`): save/discard prompts of
-/// file windows, the desktop update restart and the copy/upload choices in Spaces follow the
+/// file pages, the desktop update restart and the copy/upload choices in Spaces follow the
 /// macOS alert convention. Every other confirmation is `theme::confirm_dialog`.
 const NATIVE_PROMPT_ALLOWLIST: &[&str] = &[
     "crates/desktop/src/state_updates.rs",
-    "crates/desktop/src/views/file_window/mod.rs",
-    "crates/desktop/src/views/file_window/video/ui.rs",
+    "crates/desktop/src/views/file_page/leave.rs",
+    "crates/desktop/src/views/file_page/video/ui.rs",
     "crates/desktop/src/views/spaces/mod.rs",
     "crates/desktop/src/views/spaces/folder_browser.rs",
 ];
@@ -31,6 +25,21 @@ const LEGACY_DOT_PARSE_ALLOWLIST: &[&str] = &[
 
 /// Helpers only the theme defines; a copy elsewhere drifts (GĐ2 removed 11 such copies).
 const THEME_ONLY_FNS: &[&str] = &["fn error_line(", "fn status_dot(", "fn loading_line("];
+
+/// Calls the theme wraps, with what to use instead. The first two let a mouse press take focus on
+/// their own, so the next key draws a focus outline nobody asked for. A menu of the library's is
+/// never the system's.
+const THEME_ONLY_CALLS: &[(&str, &str)] = &[
+    ("Switch::new(", "theme::toggle"),
+    ("Checkbox::new(", "theme::checkbox"),
+    ("Slider::new(", "theme::slider_row"),
+    ("TabBar::new(", "theme::segmented_control"),
+    (".tab_index(", "theme::KeyboardStop"),
+    (".label(\"Cancel\")", "crate::theme::cancel_button"),
+    ("gpui_component::menu", "theme::menu"),
+    ("PopupMenu", "theme::menu::Menu"),
+    ("gpui_component::popover", "theme::popover::Popover"),
+];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -65,23 +74,6 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-fn count_calls(text: &str, ident: &str) -> usize {
-    let mut count = 0;
-    let mut rest = text;
-    while let Some(idx) = rest.find(ident) {
-        let before_ok = idx == 0
-            || !rest.as_bytes()[idx - 1].is_ascii_alphanumeric()
-                && rest.as_bytes()[idx - 1] != b'_';
-        let after = &rest[idx + ident.len()..];
-        let trimmed = after.trim_start();
-        if before_ok && trimmed.starts_with('(') {
-            count += 1;
-        }
-        rest = &rest[idx + ident.len()..];
-    }
-    count
 }
 
 fn has_generic_button_label(text: &str) -> bool {
@@ -210,33 +202,45 @@ fn has_resized_button(text: &str) -> bool {
     .any(|call| ["small()", "xsmall()", "large()"].contains(&call.as_str()))
 }
 
-/// A `.label("Cancel")` whose nearest button constructor before it is not a ghost: Cancel is
-/// always the ghost button (DESIGN_RULES).
-fn has_non_ghost_cancel(text: &str) -> bool {
-    const KINDS: [&str; 7] = [
-        "ghost_button(",
-        "secondary_button(",
-        "primary_button(",
-        "destructive_button(",
-        "removal_button(",
-        "Button::new(",
-        "ThemeButton::",
-    ];
-    let needle = ".label(\"Cancel\")";
-    let mut from = 0;
-    while let Some(idx) = text[from..].find(needle) {
-        let at = from + idx;
-        let before = &text[..at];
-        let nearest = KINDS
-            .iter()
-            .filter_map(|kind| before.rfind(kind).map(|pos| (pos, *kind)))
-            .max_by_key(|(pos, _)| *pos);
-        if nearest.is_some_and(|(_, kind)| kind != "ghost_button(") {
-            return true;
+/// Words that stay small inside a control's name (`Save and Sign In`, `Move to Trash`).
+const SMALL_WORDS: [&str; 22] = [
+    "a", "an", "and", "as", "at", "but", "by", "for", "from", "if", "in", "into", "nor", "of",
+    "on", "or", "over", "per", "the", "to", "vs", "with",
+];
+
+/// Names of controls that are not written as macOS writes them, with a capital on the first word
+/// and on every one that is not a [`SMALL_WORDS`]. The label of a checkbox and a question are
+/// sentences, so those stay as they are.
+fn plain_case_labels(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    for needle in [
+        ".label(\"",
+        "MenuItem::new(\"",
+        "dialog_title(\"",
+        "heading(\"",
+    ] {
+        let mut from = 0;
+        while let Some(idx) = text[from..].find(needle) {
+            let at = from + idx;
+            from = at + needle.len();
+            let Some(end) = text[from..].find('"') else {
+                break;
+            };
+            let label = &text[from..from + end];
+            let statement = text[..at].rfind([';', '}']).map_or(0, |start| start + 1);
+            let sentence = text[statement..at].contains("checkbox(") || label.ends_with(['?', '.']);
+            let plain = label.split_whitespace().enumerate().any(|(ix, word)| {
+                let letters = word.trim_matches(|c: char| !c.is_alphanumeric());
+                (ix == 0 || !SMALL_WORDS.contains(&letters))
+                    && !word.contains('{')
+                    && letters.starts_with(|c: char| c.is_lowercase())
+            });
+            if plain && !sentence {
+                found.push(label);
+            }
         }
-        from = at + needle.len();
     }
-    false
+    found
 }
 
 /// Buttons a dialog footer never holds: a footer confirms a removal with the solid
@@ -266,7 +270,12 @@ fn is_container(calls: &[String]) -> bool {
     corner && face && !tile
 }
 
-const CONTAINER_HELPERS: [&str; 3] = ["detail_list(", "floating_surface(", "dialog_surface("];
+const CONTAINER_HELPERS: [&str; 4] = [
+    "detail_list(",
+    "floating_surface(",
+    "sheet_surface(",
+    "dialog_surface(",
+];
 
 fn holds_container(text: &str) -> bool {
     CONTAINER_HELPERS.iter().any(|helper| text.contains(helper))
@@ -440,10 +449,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             ));
         }
 
-        if !rel.ends_with("_tests.rs") && has_non_ghost_cancel(&text) {
-            errors.push(format!(
-                "{rel}: Cancel must be a ghost (ghost_button); secondary is for actions that do something"
-            ));
+        let shown = text.split("#[cfg(test)]").next().unwrap_or_default();
+        if !rel.ends_with("_tests.rs") {
+            for label in plain_case_labels(shown) {
+                errors.push(format!(
+                    "{rel}: write \"{label}\" as macOS writes a control's name, with a capital on each main word"
+                ));
+            }
         }
 
         if !rel.ends_with("_tests.rs") && has_row_button_in_footer(&text) {
@@ -456,6 +468,13 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
         let test_file = rel.ends_with("_tests.rs");
 
         if !theme_file {
+            for (call, instead) in THEME_ONLY_CALLS {
+                if text.contains(call) {
+                    errors.push(format!(
+                        "{rel}: `{call}` is for the theme alone; use {instead}"
+                    ));
+                }
+            }
             for helper in THEME_ONLY_FNS {
                 if text.contains(helper) {
                     errors.push(format!(
@@ -471,7 +490,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
                 .any(|label| text.contains(label))
         {
             errors.push(format!(
-                "{rel}: a failed load offers \"Try again\" (theme::retry_button / TRY_AGAIN)"
+                "{rel}: a failed load offers \"Try Again\" (theme::retry_button / TRY_AGAIN)"
             ));
         }
 
@@ -553,16 +572,6 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
                 "{rel}: inline separator punctuation ('·', ' • ', ' | ') is disallowed; follow DESIGN_RULES.md (left/right layout, kv_row(), meta_row(), or natural punctuation)"
             ));
         }
-
-        if rel.starts_with("crates/desktop/src/views/")
-            && !rel.ends_with("_tests.rs")
-            && !PRIMARY_BUTTON_MULTI_ALLOWLIST.contains(&rel.as_str())
-            && count_calls(&text, "primary_button") > 1
-        {
-            errors.push(format!(
-                "{rel}: at most one primary_button() call per view file"
-            ));
-        }
     }
 
     errors
@@ -580,13 +589,13 @@ fn desktop_crate_satisfies_non_clippy_design_rules() {
 }
 
 #[test]
-fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
+fn rejects_bold_and_generic_labels() {
     let tmp = TempDirGuard::new();
     let view = tmp.0.join("src/views/sample.rs");
     fs::create_dir_all(view.parent().unwrap()).unwrap();
     fs::write(
         &view,
-        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
+        "fn ui() {\n  div().font_weight(FontWeight::BOLD);\n  primary_button(\"a\").label(\"OK\");\n  primary_button(\"b\").label(\"Save changes\");\n  secondary_button(\"c\").label(\"Cancel\");\n}\n",
     )
     .unwrap();
 
@@ -600,32 +609,39 @@ fn rejects_bold_generic_labels_and_multiple_primary_buttons() {
         "{errors:?}"
     );
     assert!(
-        errors.iter().any(|e| e.contains("primary_button()")),
-        "{errors:?}"
-    );
-    assert!(
-        errors.iter().any(|e| e.contains("Cancel must be a ghost")),
+        errors
+            .iter()
+            .any(|e| e.contains("use crate::theme::cancel_button")),
         "{errors:?}"
     );
 }
 
 #[test]
-fn ghost_cancel_passes() {
-    assert!(!has_non_ghost_cancel(
-        "ghost_button(\"x\").label(\"Cancel\"); primary_button(\"y\").label(\"Save\");"
-    ));
-    assert!(has_non_ghost_cancel(
-        "secondary_button(\"x\").label(\"Cancel\");"
-    ));
+fn a_control_is_named_as_macos_names_it() {
+    assert_eq!(
+        plain_case_labels(
+            "b(\"a\").label(\"Save changes\"); MenuItem::new(\"copy\"); dialog_title(\"New bot\")"
+        ),
+        ["Save changes", "copy", "New bot"]
+    );
+    for fine in [
+        "b(\"a\").label(\"Save and Sign In\")",
+        "MenuItem::new(\"Sign In with OpenRouter\")",
+        "b(\"a\").label(\"Đặt Lại\")",
+        "dialog_title(\"Apply tuned prompt?\")",
+        "checkbox(\"a\").checked(on).label(\"Stay quiet if nothing new\")",
+    ] {
+        assert_eq!(plain_case_labels(fine), Vec::<&str>::new(), "{fine}");
+    }
 }
 
 #[test]
 fn a_dialog_footer_confirms_a_removal_with_the_solid_destructive() {
     assert!(!has_row_button_in_footer(
-        "dialog_footer().child(ghost_button(\"c\").label(\"Cancel\")).child(destructive_button(\"d\").label(\"Delete\"))"
+        "dialog_footer().child(cancel_button(\"c\")).child(destructive_button(\"d\").label(\"Delete\"))"
     ));
     assert!(has_row_button_in_footer(
-        "dialog_footer().child(ghost_button(\"c\").label(\"Cancel\")).child(removal_button(\"d\").label(\"Delete\"))"
+        "dialog_footer().child(cancel_button(\"c\")).child(removal_button(\"d\").label(\"Delete\"))"
     ));
     assert!(has_row_button_in_footer(
         "theme::dialog_footer().child(theme::icon_button_xs(\"c\"))"
@@ -677,7 +693,7 @@ fn rejects_copied_helpers_retry_labels_bare_dialogs_and_prompts() {
     let errors = check_desktop_design_rules(&tmp.0);
     for expected in [
         "defined once in the theme",
-        "Try again",
+        "Try Again",
         "dialog_frame",
         "confirm_dialog",
     ] {

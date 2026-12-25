@@ -58,6 +58,7 @@ pub(crate) async fn drop_change(
         .bind(Utc::now().to_rfc3339())
         .execute(&mut **tx)
         .await?;
+        rushdino_context::sync_derived_record_by_id_in(tx, &record, None).await?;
     }
     Ok(())
 }
@@ -179,6 +180,8 @@ async fn apply_in(tx: &mut Transaction<'_, Sqlite>, change: &DreamChange) -> Res
             // A new version, so an undo of the change that wrote an input sees it moved on.
             for input in &replaced {
                 set_record(tx, input, "superseded", None, None, &change.id).await?;
+                rushdino_context::sync_derived_record_by_id_in(tx, &record.id, Some(&input.id))
+                    .await?;
             }
         }
         "rephrase" => {
@@ -369,5 +372,6 @@ async fn set_record(
     .bind(&now)
     .execute(&mut **tx)
     .await?;
+    rushdino_context::sync_derived_record_by_id_in(tx, &record.id, None).await?;
     Ok(())
 }

@@ -2,8 +2,7 @@
 //
 // `rushdino doctor [--remote] [--json]` — aggregates diagnostic findings and recent incidents
 // from the running server and prints a structured report; `--remote` first checks, on this
-// machine, what a desktop on another computer needs (the remote port or Tailscale, linger,
-// clock, guard).
+// machine, the remote port and address, linger, clock and shell guard.
 
 use colored::Colorize;
 use serde_json::{json, Value};

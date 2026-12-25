@@ -25,16 +25,10 @@ pub(crate) fn unconfirmed_memory(
         .unwrap_or_default()
         .to_lowercase();
     let about_memory = receipt.is_some()
-        || [
-            "nhớ",
-            "ghi vào bộ nhớ",
-            "quên",
-            "remember",
-            "memory",
-            "forget",
-        ]
-        .iter()
-        .any(|word| request.contains(word));
+        || mentions_vietnamese_memory(&request)
+        || ["remember", "memory", "forget"]
+            .iter()
+            .any(|word| request.contains(word));
     let text = text
         .trim_start_matches(|c: char| !c.is_alphabetic())
         .to_lowercase();
@@ -77,6 +71,38 @@ pub(crate) fn unconfirmed_memory(
     } else {
         None
     }
+}
+
+/// Ordinary Vietnamese reminder phrases like "nhớ kiểm tra" or "nhớ cập nhật" ask the bot
+/// to perform a task, not to persist a fact to long-term memory.
+fn mentions_vietnamese_memory(request: &str) -> bool {
+    const REMINDER_VERBS: &[&str] = &[
+        "nhớ kiểm tra",
+        "nhớ check",
+        "nhớ gửi",
+        "nhớ xem",
+        "nhớ đọc",
+        "nhớ cập nhật",
+        "nhớ làm",
+        "nhớ lưu ý",
+        "nhớ chạy",
+        "nhớ mở",
+        "nhớ trả lời",
+        "nhớ báo",
+        "nhớ thêm",
+        "nhớ sửa",
+        "nhớ đưa",
+        "nhớ gọi",
+        "nhớ tạo",
+        "nhớ hỏi",
+        "nhớ viết",
+        "nhớ dùng",
+    ];
+    let mut rest = request.to_owned();
+    for phrase in REMINDER_VERBS {
+        rest = rest.replace(phrase, " ");
+    }
+    rest.contains("nhớ") || rest.contains("ghi vào bộ nhớ") || rest.contains("quên")
 }
 
 /// Only a direct operator request can trigger a second look. This hint never
@@ -179,27 +205,100 @@ pub(crate) fn screen_arguments(
     Ok(taint)
 }
 
+/// Reject paths pointing into credential stores, shell rc files, runtime state, or key files.
+fn is_sensitive_supplied_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let normalized = lower.replace('\\', "/");
+    for part in normalized.split('/') {
+        if matches!(
+            part,
+            ".ssh" | ".aws" | ".gnupg" | ".env" | ".rushdino" | ".zshrc" | ".bashrc" | ".profile"
+        ) || part.starts_with(".env.")
+            || part.contains("credentials")
+            || part.contains("secrets")
+        {
+            return true;
+        }
+    }
+    for store in rushdino_security::shell_guard::USER_CREDENTIAL_STORES
+        .iter()
+        .chain(std::iter::once(
+            &rushdino_security::shell_guard::DOCKER_CONFIG,
+        ))
+        .chain(["library/keychains", "etc/passwd", "etc/shadow"].iter())
+    {
+        let needle = store.to_ascii_lowercase();
+        if normalized == needle
+            || normalized.starts_with(&format!("{needle}/"))
+            || normalized.ends_with(&format!("/{needle}"))
+            || normalized.contains(&format!("/{needle}/"))
+        {
+            return true;
+        }
+    }
+    lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+}
+
+fn match_exact_path(text: &str, path: &str) -> bool {
+    text.match_indices(path).any(|(i, _)| {
+        let left = text[..i].chars().next_back();
+        let right = text[i + path.len()..].chars().next();
+        if let Some(quote @ ('"' | '\'' | '`')) = left {
+            return right == Some(quote);
+        }
+        left.is_none_or(|c| c.is_whitespace() || "([=".contains(c))
+            && right.is_none_or(|c| c.is_whitespace() || r#")"'`],;"#.contains(c))
+    })
+}
+
+fn home_equivalent_path(path: &str) -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let home = home.to_str()?.trim_end_matches('/');
+    if home.is_empty() {
+        return None;
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        Some(format!("{home}/{rest}"))
+    } else {
+        path.strip_prefix(home)
+            .and_then(|s| s.strip_prefix('/'))
+            .map(|rest| format!("~/{rest}"))
+    }
+}
+
+fn has_traversal_segment(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|part| matches!(part, "." | ".."))
+}
+
 /// An operator may supply another local file as input to an artifact chat.
-/// Compare the complete path against the original message, excluding generated context.
+/// Compare the complete path (or its `~` / `$HOME` equivalent) against the original message,
+/// excluding generated context. Both forms must pass traversal and sensitivity checks.
 fn supplied_file(ctx: &crate::tool_contract::ToolContext, path: &str) -> bool {
     if !(path.starts_with("~/") || path.starts_with('/'))
         || path.ends_with('/')
-        || path.split('/').any(|part| matches!(part, "." | ".."))
+        || has_traversal_segment(path)
+        || is_sensitive_supplied_path(path)
+    {
+        return false;
+    }
+    let alt = home_equivalent_path(path);
+    if alt
+        .as_deref()
+        .is_some_and(|p| has_traversal_segment(p) || is_sensitive_supplied_path(p))
     {
         return false;
     }
     ctx.operator_messages.read().is_ok_and(|messages| {
         messages.iter().any(|msg| {
             Some(&msg.conversation_id) == ctx.conversation_id.as_ref()
-                && msg.text.match_indices(path).any(|(i, _)| {
-                    let left = msg.text[..i].chars().next_back();
-                    let right = msg.text[i + path.len()..].chars().next();
-                    if let Some(quote @ ('"' | '\'' | '`')) = left {
-                        return right == Some(quote);
-                    }
-                    left.is_none_or(|c| c.is_whitespace() || "([=".contains(c))
-                        && right.is_none_or(|c| c.is_whitespace() || r#")"'`],;"#.contains(c))
-                })
+                && (match_exact_path(&msg.text, path)
+                    || alt
+                        .as_deref()
+                        .is_some_and(|a| match_exact_path(&msg.text, a)))
         })
     })
 }
@@ -208,22 +307,57 @@ pub(crate) async fn check_scope(
     tool: &dyn Tool,
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
-    if crate::mission_folders::desktop_mission(call.context.mission_id.as_deref())
-        && matches!(tool.name(), "read" | "write" | "edit")
-    {
-        if !tool.metadata().source.is_client() {
-            return Err(
-                "Use space for artifacts. Cloud file operations are disabled in a Space chat.",
-            );
+    match &call.context.space_binding {
+        crate::space_binding::SpaceBinding::DesktopSpace { .. } => {
+            if matches!(tool.name(), "read" | "write" | "edit") {
+                if !tool.metadata().source.is_client() {
+                    return Err(
+                        "Use space for artifacts. Cloud file operations are disabled in a Space chat.",
+                    );
+                }
+                if tool.name() != "read" {
+                    return Err("Use space to write or edit artifacts in a Space chat.");
+                }
+                if !call.arguments["path"]
+                    .as_str()
+                    .is_some_and(|path| supplied_file(&call.context, path))
+                {
+                    return Err("Use space for artifacts. Local desktop files require the exact non-sensitive path supplied by the user.");
+                }
+            }
         }
-        if !call.arguments["path"]
-            .as_str()
-            .is_some_and(|path| supplied_file(&call.context, path))
-        {
-            return Err("Use space for artifacts. Local desktop files require the exact path supplied by the user.");
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
+            if matches!(tool.name(), "glob" | "grep") {
+                let Some(workspace) = call.context.pinned_folder() else {
+                    return Err("Missing pinned Space workspace.");
+                };
+                if let Some(raw) = call.arguments["path"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let target = {
+                        let p = std::path::Path::new(raw);
+                        if p.is_absolute() {
+                            p.to_path_buf()
+                        } else {
+                            workspace.join(p)
+                        }
+                    };
+                    if rushdino_security::validation::validate_path(
+                        &target,
+                        std::slice::from_ref(&workspace.to_path_buf()),
+                    )
+                    .is_err()
+                    {
+                        return Err("Search path is outside the pinned Space.");
+                    }
+                }
+            }
         }
+        crate::space_binding::SpaceBinding::None => {}
     }
-    if crate::tool_registry::unavailable_in_space(call.context.mission_id.as_deref(), tool.name()) {
+    if crate::tool_registry::unavailable_in_space(&call.context.space_binding, tool.name()) {
         return Err("Use the space tool for files on the desktop. Backend file operations are disabled in a Space chat.");
     }
     if matches!(tool.name(), "send_user" | "channel_send") {

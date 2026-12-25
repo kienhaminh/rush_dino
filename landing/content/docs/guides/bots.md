@@ -19,11 +19,11 @@ flowchart LR
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
 - **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
 
-Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render in dedicated cards inside the message thread. When a bot needs a decision from you on Desktop, it asks one question with a few choices instead of a plain-text list. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table. When a bot needs a decision from you on Desktop, it asks one question with a few choices instead of a plain-text list. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the instructions. Click the row to read or edit the full text.
+Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. When work starts, the portrait switches back to the bot's activity.
 
@@ -35,12 +35,12 @@ The sidebar ends with **Configuration** (Personality, Telegram, and Model when a
 
 ## Creating a teammate
 
-Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. Each bot in your roster has four core settings:
+Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. In Desktop, **New bot** sets the bot's name and portrait; you then refine its role, personality, sources, rules, model tier, and assigned skills in chat or bot settings:
 
-1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*.
-2. **Instructions** — plain-language rules describing what the bot owns and how it should respond. Teammates can also maintain persistent self-rules learned from recurring lessons across turns.
-3. **Model tier** — assign a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
-4. **Tool permissions & assigned skills** — choose which tools and folders the bot can access, plus assigned skills it loads on demand when relevant.
+1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*, plus a portrait and color.
+2. **Personality & Bot Rules** — a concise personality alongside plain-language rules describing what the bot owns, what it may decide, and when it should escalate. Teammates also maintain private Bot Notes learned across turns.
+3. **Model tier & profile** — configure a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
+4. **Assigned skills** — attach installed skills the bot loads on demand when relevant.
 
 ## Connecting tools
 
@@ -58,7 +58,7 @@ You can ask Dino to hand work off between bots:
 
 In a bot's chat, the messages bots send each other between two replies show as one line in the header of the reply they led to, such as **Architect and Builder · 3 messages**. Select the line to see each message with its time and first line, and select a message to open the other bot's chat. Messages that no reply has followed yet show as one line of their own.
 
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. Open **Board** in the sidebar to check progress while bots work.
+For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. When Main splits a card over several bots, each result comes back to Main, and you hear from it once the last one is in or when a decision is yours. Open **Board** in the sidebar to check progress while bots work.
 
 ### Track work on the Board
 
@@ -71,13 +71,25 @@ The Board and List show four task statuses.
 
 Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a creation period in UTC. Totals include archived cards and counts of deleted completions. The main columns contain live, unarchived cards. Use **Archived** to find older results. Search by title, task ID, label or description. In List, select a column to sort or group by status, assignee or priority.
 
-Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
+Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. A bot that a comment names with `@` can read that card and answer on it, also when the card belongs to another bot. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
+
+### How bots check their work
+
+A bot tests a result before it says the work is done, in the way that fits the work:
+
+- **Code and data:** it runs the tests, or writes a small script that works the result out another way.
+- **An app or a web page:** it runs it and looks at pictures of it, at the size of a computer and of a phone. RushDino also tells the bot about script errors and about a page that runs past the edge of the screen. The bot opens it in a browser of its own, without your sign-ins. It needs a model that can see pictures, and bots on the Antigravity CLI can't see them yet.
+- **A document, research or a change in another service:** it opens the saved file, the source or the service again.
+
+To close a card, a bot says what it tested and what came out. A bot that leaves this out gets the card back once. If it still can't say, the card closes without it, so that work never gets stuck, and whoever reviews the result is told. The answer is in the card's comments, after **Checked:**.
+
+A bot picks its own checks, so ask for one when it matters: "Test it with an empty list too."
 
 ### Review and merge a pull request
 
 Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.
 
-Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
+Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. A link to a file in a Space opens that file. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
 
 The server works on GitHub.com pull requests as the GitHub account signed in on the server's computer, the one the GitHub CLI (`gh`) uses. Nothing is registered in RushDino. If that computer is not signed in, choose **Sign in to GitHub** under the task's pull requests, or **Sign in** on GitHub in **Settings → Connectors**, then enter the one-time code on GitHub and approve. You can also run `gh auth login` there. The environment variable `RUSHDINO_GITHUB_TOKEN`, when set on the server, takes precedence. The GitHub connector gives bots GitHub's tools as the same account. Limit that account to the intended repositories and keep branch protection in place.
 
@@ -109,9 +121,9 @@ Choose **Keep** to protect history from automatic cleanup. Kept cards still move
 
 Deleting a peer teammate permanently removes its profile, private workspace, and one-on-one chat history (its Desktop direct chat and any paired Telegram DMs). Shared group chats, channels, and inter-bot task history are preserved. Main (**Dino**) cannot be deleted.
 
-## Silent recovery and goals
+## Heartbeat & silent recovery
 
-Bots assigned to long-horizon goals run quietly on the unified routines scheduler, and stalled `in_progress` Board tasks receive bounded recovery wakes before escalating to `needs_you`. You can manage heartbeat scheduling, the deterministic watchdog, goals, and Board follow-ups in **Settings › Background**. See [Routines & Schedules](routines.md#deterministic-self-healing--long-horizon-goals) for details.
+Main and eligible peer bots wake periodically through **Heartbeat** when SQLite shows pending work or backlog changes (zero model tokens when idle or unchanged during cooldown). Bots inspect their current work and backlog using their normal tools and stay silent unless something needs your attention. Orphaned crashed runs are cleared automatically by the crash watchdog. Configure Heartbeat scheduling and watchdog intervals in **Settings › Background**. See [Routines & Schedules](routines.md#heartbeat--crash-watchdog) for details.
 
 ## Async subagents (`fresh` and `fork`)
 

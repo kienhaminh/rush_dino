@@ -26,10 +26,10 @@ pub mod bootstrap;
 pub mod conversations;
 pub mod decisions;
 pub mod deps;
-pub mod eval_turn;
 pub mod fresh_bootstrap;
 pub mod live_stream;
 pub mod model_choice;
+pub mod page_requests;
 pub(crate) mod present_message;
 pub(crate) mod prompt_cache;
 pub mod react_loop;
@@ -168,8 +168,6 @@ pub(crate) struct AssistantRunJob {
 
 #[derive(Default)]
 pub struct AssistantRunOverrides {
-    /// Original operator text for a prompt enriched by a trusted server adapter.
-    pub operator_source: Option<String>,
     pub mission_id: Option<String>,
     pub provider: Option<Arc<Provider>>,
     pub provider_name: Option<String>,

@@ -5,15 +5,14 @@ mod merge_confirm;
 mod overview;
 mod pull_request;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FocusHandle,
-    Focusable as _, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode},
     v_flex,
 };
@@ -32,12 +31,14 @@ use crate::models::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
-    self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TagTone,
-    ThemeButton, field_area, field_control, ghost_button,
+    self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, KeyboardStop as _, RADIUS_MD,
+    RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    TagTone, ThemeButton, field_area, field_control, ghost_button, search_field,
 };
 use crate::views::chat::avatar::render_bot_avatar;
+use crate::views::chat::message_row::operator_avatar_sized;
 use crate::views::chat::roster::split_bot_name_and_role;
 use crate::views::composer::mention::mention_query;
 
@@ -303,7 +304,7 @@ impl BoardView {
                     .size(crate::theme::ICON_LG)
                     .text_color(rush.icon)
                     .into_any_element(),
-                "All tasks".to_owned(),
+                "All Tasks".to_owned(),
             ),
         };
         let all = views.all;
@@ -322,11 +323,7 @@ impl BoardView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(leading)
                     .child(div().max_w(px(128.0)).truncate().child(label))
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(crate::theme::ICON_SM)
-                            .text_color(rush.icon),
-                    ),
+                    .child(crate::theme::choice_mark(&rush)),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                 let with_count = |label: &str, n: usize| {
@@ -337,7 +334,7 @@ impl BoardView {
                     }
                 };
                 let mut menu = menu.min_w(px(220.0)).item(
-                    PopupMenuItem::new(with_count("All tasks", all))
+                    MenuItem::new(with_count("All Tasks", all))
                         .checked(all_bots)
                         .on_click({
                             let board = board.clone();
@@ -357,7 +354,7 @@ impl BoardView {
                     let board = board.clone();
                     let bot = id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(with_count(name, *n))
+                        MenuItem::new(with_count(name, *n))
                             .checked(scope.has_bot(id))
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {
@@ -386,7 +383,7 @@ impl BoardView {
             let filtered = self.filter.is_active();
             let action = filtered.then(|| {
                 theme::secondary_button("board-clear-filters")
-                    .label("Clear filters")
+                    .label("Clear Filters")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.clear_filters(window, cx);
                     }))
@@ -545,12 +542,12 @@ impl BoardView {
             .bg(if selected {
                 rush.selection
             } else {
-                rush.item_raised
+                rush.surface
             })
             .border_1()
             .border_color(if selected { rush.accent } else { rush.hair })
-            .tab_index(0)
-            .focus_visible(move |s| s.border_color(rush.accent))
+            .keyboard_stop_on(&self.focus_handle)
+            .focus_visible(move |s| s.border_color(rush.focus_edge()))
             .cursor_pointer()
             .smooth()
             .when(!selected, |this| {
@@ -568,16 +565,11 @@ impl BoardView {
                     .items_center()
                     .gap_1p5()
                     .type_size(theme::TYPE_EYEBROW)
-                    .text_color(rush.text_muted)
-                    .child(
-                        Icon::new(KitIcon::SquareCheck)
-                            .size(ICON_SM)
-                            .text_color(rush.accent_text),
-                    )
+                    .text_color(rush.text_subtle)
                     .child(key)
                     .child(div().flex_1())
                     .when_some(label, |r, l| {
-                        r.child(theme::truncating_tag(l, TagTone::Accent, &rush).max_w(px(88.)))
+                        r.child(theme::truncating_tag(l, TagTone::Neutral, &rush).max_w(px(88.)))
                     }),
             )
             .child(
@@ -599,7 +591,7 @@ impl BoardView {
                             .px_1p5()
                             .gap_1()
                             .items_center()
-                            .rounded(RADIUS_SM)
+                            .rounded(RADIUS_PILL)
                             .bg(bg)
                             .type_size(TYPE_MICRO)
                             .font_weight(FontWeight::MEDIUM)
@@ -685,7 +677,7 @@ impl BoardView {
                             "“{title}” will be deleted for everyone. This can’t be undone."
                         )
                         .into(),
-                        action: "Delete task".into(),
+                        action: "Delete Task".into(),
                         destructive: true,
                     },
                     move |_, cx| {
@@ -873,13 +865,11 @@ impl BoardView {
             .pr_8()
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text_muted)
-            .child(Icon::new(KitIcon::Columns3).size(ICON_MD))
             .child("Board")
-            .child("/")
             .child(
-                Icon::new(KitIcon::SquareCheck)
-                    .size(ICON_MD)
-                    .text_color(rush.accent_text),
+                Icon::new(KitIcon::ChevronRight)
+                    .size(ICON_SM)
+                    .text_color(rush.icon),
             )
             .child(theme::dialog_title(task_key(task)).type_size(TYPE_SECONDARY))
             .child(div().flex_1())
@@ -888,18 +878,10 @@ impl BoardView {
                 header.child(self.delete_button(task, cx))
             });
 
-        let title = div()
-            .type_size(theme::TYPE_HEADING)
-            .font_weight(FontWeight::SEMIBOLD)
+        let title = theme::page_title(div())
             .text_color(rush.text)
             .child(task.title.clone());
-        let section = |label: &'static str| {
-            div()
-                .type_size(theme::TYPE_HEADLINE)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rush.text)
-                .child(label)
-        };
+        let section = |label: &'static str| theme::detail_heading(label, &rush);
         let reason = task
             .active_wait()
             .filter(|w| !w.answered)
@@ -935,9 +917,9 @@ impl BoardView {
                     v_flex()
                         .gap_1p5()
                         .child(if task.board_stage() == "needs_you" {
-                            section("Decision needed").text_color(rush.attention)
+                            section("Decision Needed").text_color(rush.attention)
                         } else {
-                            section("Waiting on")
+                            section("Waiting On")
                         })
                         .child(
                             div()
@@ -1025,16 +1007,18 @@ impl BoardView {
                 .child(
                     div()
                         .id(SharedString::from(format!("task-fields-{}", task.id)))
-                        .w(px(334.))
+                        // 8px of room on both sides, so hover fills reach past the column's
+                        // text without being cut while everything in it shares one left edge.
+                        .w(px(342.))
+                        .ml(px(-8.))
                         .flex_shrink_0()
                         .h_full()
                         .overflow_y_scrollbar()
                         .child(
                             v_flex()
-                                .items_start()
                                 .w_full()
                                 .gap_4()
-                                .pr_1()
+                                .px_2()
                                 .pb_2()
                                 .child(status)
                                 .child(details),
@@ -1112,10 +1096,8 @@ impl BoardView {
                         .bottom_full()
                         .mb_1()
                         .rounded(RADIUS_MD)
-                        .bg(rush.surface)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .shadow(rush.shadow_control())
+                        .bg(rush.raised)
+                        .shadow(rush.shadow_float())
                         .p_1()
                         .child(
                             v_flex()
@@ -1208,22 +1190,13 @@ impl BoardView {
                     .w_full()
                     .gap_2()
                     .items_start()
+                    .child(div().mt_1().child(operator_avatar_sized(24.0, rush, cx)))
                     .child(
                         div()
-                            .mt_1()
-                            .size(px(24.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.accent_surface)
-                            .type_size(TYPE_MICRO)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rush.accent_text)
-                            .child("Y"),
-                    )
-                    .child(div().flex_1().min_w_0().child(field_area(&self.note_input))),
+                            .flex_1()
+                            .min_w_0()
+                            .child(field_area(&self.note_input, &rush)),
+                    ),
             )
             .child(
                 h_flex()
@@ -1299,8 +1272,7 @@ impl BoardView {
         let current_assignee = board_assignee(task).map(str::to_owned);
         let current_priority = task.priority.clone();
 
-        let (status_bg, status_fg, status_border, status_dot_tone) =
-            status_colors(task.board_stage(), rush);
+        let (status_bg, status_fg, status_dot_tone) = status_colors(task.board_stage(), rush);
         let status_picker = {
             let task_id = task.id.clone();
             let board = board.clone();
@@ -1314,10 +1286,8 @@ impl BoardView {
             )
             .compact()
             .h(theme::CONTROL_HEIGHT)
-            .px_3()
-            .rounded(RADIUS_SM)
-            .border_1()
-            .border_color(status_border)
+            .px_2p5()
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .min_w_0()
@@ -1334,17 +1304,13 @@ impl BoardView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .type_size(TYPE_MICRO)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(status_fg)
                                     .child(task_status_detail_label(&current_status)),
                             ),
                     )
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(ICON_SM)
-                            .text_color(status_fg),
-                    ),
+                    .child(crate::theme::choice_mark(&rush).text_color(status_fg)),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                 let mut menu = menu.min_w(px(230.0));
@@ -1356,25 +1322,23 @@ impl BoardView {
                 ] {
                     let board = board.clone();
                     let task_id = task_id.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(current == value)
-                            .on_click(move |_, _, cx| {
-                                let task_id = task_id.clone();
-                                board.update(cx, |this, cx| {
-                                    this.app_state.update(cx, |s, cx| {
-                                        s.update_board_task(
-                                            task_id,
-                                            UpdateBotTaskPatch {
-                                                status: Some(value.to_owned()),
-                                                ..Default::default()
-                                            },
-                                            cx,
-                                        );
-                                    });
+                    menu = menu.item(MenuItem::new(label).checked(current == value).on_click(
+                        move |_, _, cx| {
+                            let task_id = task_id.clone();
+                            board.update(cx, |this, cx| {
+                                this.app_state.update(cx, |s, cx| {
+                                    s.update_board_task(
+                                        task_id,
+                                        UpdateBotTaskPatch {
+                                            status: Some(value.to_owned()),
+                                            ..Default::default()
+                                        },
+                                        cx,
+                                    );
                                 });
-                            }),
-                    );
+                            });
+                        },
+                    ));
                 }
                 menu
             })
@@ -1412,7 +1376,7 @@ impl BoardView {
             .w_full()
             .h(px(32.0))
             .px_2()
-            .rounded(RADIUS_SM)
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .w_full()
@@ -1452,15 +1416,11 @@ impl BoardView {
                             )
                             .into_any_element(),
                     })
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(ICON_SM)
-                            .text_color(rush.icon),
-                    ),
+                    .child(crate::theme::choice_mark(&rush)),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                 let mut menu = menu.min_w(px(210.0)).item(
-                    PopupMenuItem::new("Unassigned")
+                    MenuItem::new("Unassigned")
                         .checked(current.is_none())
                         .on_click({
                             let board = board.clone();
@@ -1490,7 +1450,7 @@ impl BoardView {
                     let task_id = task_id.clone();
                     let target_id = bot_id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(short.clone())
+                        MenuItem::new(short.clone())
                             .checked(current.as_deref() == Some(bot_id.as_str()))
                             .on_click(move |_, _, cx| {
                                 let task_id = task_id.clone();
@@ -1530,7 +1490,7 @@ impl BoardView {
             .w_full()
             .h(px(32.0))
             .px_2()
-            .rounded(RADIUS_SM)
+            .rounded(RADIUS_PILL)
             .child(
                 h_flex()
                     .w_full()
@@ -1555,11 +1515,7 @@ impl BoardView {
                                     .child(priority.label()),
                             ),
                     )
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(ICON_SM)
-                            .text_color(rush.icon),
-                    ),
+                    .child(crate::theme::choice_mark(&rush)),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                 let mut menu = menu.min_w(px(180.0));
@@ -1572,7 +1528,7 @@ impl BoardView {
                     let board = board.clone();
                     let task_id = task_id.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(label)
+                        MenuItem::new(label)
                             .checked(current == value || (current.is_empty() && value == "medium"))
                             .on_click(move |_, _, cx| {
                                 let task_id = task_id.clone();
@@ -1635,7 +1591,7 @@ impl BoardView {
                             } else {
                                 KitIcon::Play
                             })
-                            .label(if resume { "Resume task" } else { "Start task" })
+                            .label(if resume { "Resume Task" } else { "Start Task" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.app_state.update(cx, |s, cx| {
                                     s.dispatch_board_task_action(id.clone(), None, cx)
@@ -1652,7 +1608,7 @@ impl BoardView {
             ghost_button("board-details-message")
                 .icon(KitIcon::MessageSquareText)
                 .label(if is_group {
-                    "Back to chat".to_owned()
+                    "Back to Chat".to_owned()
                 } else {
                     format!("Message {assignee_display}")
                 })
@@ -1683,7 +1639,7 @@ impl BoardView {
                     .gap_1()
                     .px_2()
                     .children(labels.into_iter().map(|label| {
-                        theme::truncating_tag(label.to_owned(), TagTone::Accent, &rush)
+                        theme::truncating_tag(label.to_owned(), TagTone::Neutral, &rush)
                             .max_w(px(156.))
                     })),
                 rush,
@@ -1692,19 +1648,7 @@ impl BoardView {
         if !task.created_by.is_empty() {
             let reporter_name = format_note_author(&task.created_by, agents);
             let reporter_icon = if task.created_by == "operator" || task.created_by == "user" {
-                details_icon_slot(
-                    div()
-                        .size(px(20.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(RADIUS_PILL)
-                        .bg(rush.accent_surface)
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rush.accent_text)
-                        .child("Y"),
-                )
+                details_icon_slot(operator_avatar_sized(20.0, rush, cx))
             } else {
                 details_icon_slot(avatar(&task.created_by, agents, 20.0, cx))
             };
@@ -1765,8 +1709,8 @@ impl BoardView {
                             .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.accent_text)
-                            .tab_index(0)
-                            .focus_visible(move |s| s.shadow(focus_halo(rush)))
+                            .keyboard_stop()
+                            .focus_visible(|s| s.underline())
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1920,31 +1864,24 @@ impl BoardView {
             .child(
                 v_flex()
                     .w_full()
-                    .gap_1()
-                    .items_start()
                     .child(
-                        ghost_button("task-toggle-details")
-                            .icon(if self.details_collapsed {
-                                KitIcon::ChevronRight
-                            } else {
-                                KitIcon::ChevronDown
-                            })
-                            .label("Details")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.details_collapsed = !this.details_collapsed;
-                                cx.notify();
-                            })),
-                    )
-                    .when(!self.details_collapsed, |panel| {
-                        panel.child(
-                            v_flex()
-                                .px_2()
-                                .pb_1()
-                                .w_full()
-                                .gap_1()
-                                .children(detail_rows),
+                        theme::disclosure_row(
+                            "task-toggle-details",
+                            "Details",
+                            div(),
+                            !self.details_collapsed,
+                            &rush,
                         )
-                    }),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.details_collapsed = !this.details_collapsed;
+                            cx.notify();
+                        })),
+                    )
+                    .child(theme::reveal(
+                        "task-details",
+                        !self.details_collapsed,
+                        v_flex().pt_1().w_full().gap_0p5().children(detail_rows),
+                    )),
             )
             .when(
                 created_time.is_some() || updated_time.is_some() || completed_time.is_some(),
@@ -1952,7 +1889,6 @@ impl BoardView {
                     this.child(
                         v_flex()
                             .w_full()
-                            .px_1()
                             .gap_0p5()
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_subtle)
@@ -1965,7 +1901,7 @@ impl BoardView {
                 },
             )
             .when_some(message_btn, |panel, button| {
-                panel.child(h_flex().child(button))
+                panel.child(h_flex().ml(px(-8.0)).child(button))
             });
         let status = status.when(
             completed || task.status == "in_progress" || current_assignee.is_none(),
@@ -2004,28 +1940,14 @@ fn filter_activity_notes(notes: &[BotTaskNote], filter: ActivityFilter) -> Vec<&
         .collect()
 }
 
-fn status_colors(status: &str, rush: RushTheme) -> (Hsla, Hsla, Hsla, DotTone) {
+/// A status's tinted face, its ink and its dot.
+fn status_colors(status: &str, rush: RushTheme) -> (Hsla, Hsla, DotTone) {
     match status {
-        "todo" => (rush.fill, rush.text_muted, rush.hair2, DotTone::Idle),
-        "in_progress" => (
-            rush.accent_surface,
-            rush.accent_text,
-            rush.accent.opacity(0.32),
-            DotTone::Live,
-        ),
-        "needs_you" => (
-            rush.attention_surface,
-            rush.attention,
-            rush.attention.opacity(0.35),
-            DotTone::Attention,
-        ),
-        "completed" => (
-            rush.success_surface,
-            rush.success,
-            rush.success.opacity(0.35),
-            DotTone::Ok,
-        ),
-        _ => (rush.fill, rush.text_muted, rush.hair2, DotTone::Stopped),
+        "todo" => (rush.fill, rush.text_muted, DotTone::Idle),
+        "in_progress" => (rush.live_surface, rush.live_text, DotTone::Live),
+        "needs_you" => (rush.attention_surface, rush.attention, DotTone::Attention),
+        "completed" => (rush.success_surface, rush.success, DotTone::Ok),
+        _ => (rush.fill, rush.text_muted, DotTone::Stopped),
     }
 }
 
@@ -2033,7 +1955,7 @@ fn priority_style(priority: BoardPriority, rush: RushTheme) -> (Hsla, Hsla, KitI
     match priority {
         BoardPriority::Urgent => (rush.danger_surface, rush.danger, KitIcon::OctagonAlert),
         BoardPriority::High => (rush.attention_surface, rush.attention, KitIcon::ArrowUp),
-        BoardPriority::Medium => (rush.accent_surface, rush.accent_text, KitIcon::Minus),
+        BoardPriority::Medium => (rush.fill, rush.text_muted, KitIcon::Minus),
         BoardPriority::Low => (rush.fill, rush.text_muted, KitIcon::ArrowDown),
     }
 }
@@ -2205,18 +2127,7 @@ fn render_activity_timeline(
                 .items_start()
                 .py_2()
                 .child(div().pt_0p5().flex_shrink_0().child(if is_human_author {
-                    div()
-                        .size(px(24.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(RADIUS_PILL)
-                        .bg(rush.accent_surface)
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rush.accent_text)
-                        .child("Y")
-                        .into_any_element()
+                    operator_avatar_sized(24.0, rush, cx).into_any_element()
                 } else {
                     avatar(&note.author, agents, 24.0, cx)
                 }))
@@ -2239,7 +2150,7 @@ fn render_activity_timeline(
                                         .child(author),
                                 )
                                 .when(is_assignee_author, |row| {
-                                    row.child(theme::tag("Assignee", TagTone::Accent, &rush))
+                                    row.child(theme::tag("Assignee", TagTone::Neutral, &rush))
                                 })
                                 .when_some(stamp, |row, stamp| {
                                     row.child(
@@ -2251,19 +2162,7 @@ fn render_activity_timeline(
                                 })
                                 .when(highlighted, |row| {
                                     let badge = "Needs your reply";
-                                    row.child(
-                                        div()
-                                            .px_1p5()
-                                            .h(theme::TAG_HEIGHT)
-                                            .flex()
-                                            .items_center()
-                                            .rounded(RADIUS_SM)
-                                            .bg(rush.attention_surface)
-                                            .type_size(TYPE_MICRO)
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rush.attention)
-                                            .child(badge),
-                                    )
+                                    row.child(theme::tag(badge, TagTone::Attention, &rush))
                                 })
                                 .child(div().flex_1())
                                 .child(
@@ -2464,39 +2363,26 @@ impl Render for BoardView {
                         window,
                     ))
                     .pr(padding)
-                    .gap_3()
+                    .gap_2()
                     .items_center()
                     .child(
-                        div()
-                            .type_size(TYPE_TITLE)
-                            .font_weight(FontWeight::SEMIBOLD)
+                        theme::toolbar_title(div())
+                            .pr_1()
                             .text_color(rush.text)
                             .child("Board"),
                     )
-                    .when(show_counts, |r| {
-                        r.child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text_muted)
-                                .child(format!(
-                                    "{} total, {} active",
-                                    progress.total,
-                                    progress.active()
-                                )),
-                        )
-                    })
+                    .child(self.page_switch(&progress, show_counts, rush, cx))
                     .child(window_drag(div().id("board-header")).flex_1().h_full())
+                    .child(self.range_picker(rush, cx))
                     .child(
-                        theme::secondary_button("board-back-chat")
-                            .icon(KitIcon::MessageSquareText)
-                            .label("Back to chat")
+                        theme::toolbar_button("board-back-chat", &rush)
+                            .label("Back to Chat")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_state
                                     .update(cx, |s, cx| s.navigate(NavSection::Chat, cx))
                             })),
                     ),
             )
-            .child(self.tabs(&progress, show_counts, padding, rush, cx))
             .when(show_counts && !archived && progress.total > 0, |page| {
                 page.child(self.progress_row(&progress, padding, rush, cx))
             })
@@ -2518,16 +2404,12 @@ impl Render for BoardView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(crate::shell::work_area(
-                content,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(content, rush))
     }
 }
 
-/// One board column: its dot, label and (once loaded) count over its cards.
+/// One board column: its dot, label and (once loaded) count over its cards. The column is a
+/// shallow well (`sunken`), so the cards in it are what stands out.
 fn board_column(
     index: usize,
     column: &BoardColumn,
@@ -2540,7 +2422,7 @@ fn board_column(
         .min_w(px(COLUMN_MIN_WIDTH))
         .h_full()
         .min_h_0()
-        .bg(rush.item)
+        .bg(rush.sunken)
         .rounded(theme::RADIUS_LG)
         .overflow_hidden()
         .p_2()
@@ -2581,7 +2463,7 @@ fn skeleton_card(n: usize, rush: RushTheme, cx: &App) -> AnyElement {
         .gap_2()
         .p_3()
         .rounded(RADIUS_MD)
-        .bg(rush.item_raised)
+        .bg(rush.surface)
         .border_1()
         .border_color(rush.hair)
         .child(theme::skeleton_text(
@@ -2644,22 +2526,20 @@ fn open_task_dialog(board: Entity<BoardView>, window: &mut Window, cx: &mut App)
                 px(604.)
             },
         );
-        theme::dialog_frame(dialog.title(header), theme::DialogWidth::Viewer(width), cx)
-            .overlay_closable(true)
-            .on_close(move |_, _, cx| {
-                closed.update(cx, |this, cx| {
-                    this.task_dialog_open = false;
-                    this.close_task_dialog(cx);
-                });
-            })
-            .child(div().w_full().h(height).child(body))
+        theme::dialog_frame(
+            theme::titled(dialog, header),
+            theme::DialogWidth::Viewer(width),
+            cx,
+        )
+        .overlay_closable(true)
+        .on_close(move |_, _, cx| {
+            closed.update(cx, |this, cx| {
+                this.task_dialog_open = false;
+                this.close_task_dialog(cx);
+            });
+        })
+        .child(div().w_full().h(height).child(body))
     });
-}
-
-/// The soft accent keyboard-focus halo.
-#[allow(clippy::disallowed_methods)] // Soft accent focus halo exception.
-fn focus_halo(rush: RushTheme) -> Vec<BoxShadow> {
-    vec![BoxShadow::new(px(0.0), px(0.0), rush.accent.opacity(0.14)).spread_radius(px(4.0))]
 }
 
 fn avatar(id: &str, agents: &[AgentSummary], size: f32, cx: &App) -> AnyElement {

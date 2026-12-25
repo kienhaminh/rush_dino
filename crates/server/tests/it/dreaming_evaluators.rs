@@ -75,7 +75,7 @@ async fn dream_uses_the_bots_model_without_any_evaluator_credentials() {
     let env = setup(home.path(), false).await;
     env.api()
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({"name":"main","profileId":"recorded","model":"gpt-6.2-astra"}),
         )
         .await;

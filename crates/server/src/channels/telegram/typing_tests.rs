@@ -103,7 +103,7 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         "INSERT INTO channels(id,platform,external_chat_id,external_thread_id,kind,state,conversation_id) VALUES ('group','telegram','-1','','group','active','cg'),('topic','telegram','-1','17','topic','active','ct'),('paused','telegram','-2','','group','paused','cp')",
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group',(SELECT id FROM bots WHERE is_main=1),'lead'),('topic','00000000-0000-4000-8000-000000000020','member'),('paused',(SELECT id FROM bots WHERE is_main=1),'lead')",
         "INSERT INTO channel_messages(id,channel_id,direction,text,state) VALUES ('g','group','in','x','routed'),('t','topic','out','x','sent'),('p','paused','in','x','routed'),('held','group','in','x','held')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,queue_key) VALUES \
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at,queue_key) VALUES \
          ('a','channel:group',(SELECT id FROM bots WHERE is_main=1),'x','processing','now',''),\
          ('b','channel:topic','00000000-0000-4000-8000-000000000020','x','processing','now','00000000-0000-4000-8000-000000000020@channel-topic'),\
          ('c','channel:paused',(SELECT id FROM bots WHERE is_main=1),'x','processing','now',''),\
@@ -141,7 +141,7 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         .await
         .unwrap()
         .is_empty());
-    sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='a'")
+    sqlx::query("UPDATE bot_messages SET state='processed' WHERE id='a'")
         .execute(&pool)
         .await
         .unwrap();
@@ -151,7 +151,7 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         .is_empty());
     for sql in [
         "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ((SELECT id FROM bots WHERE is_main=1),1,777)",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('click','.telegram-card',(SELECT id FROM bots WHERE is_main=1),'Choice','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('click','.telegram-card',(SELECT id FROM bots WHERE is_main=1),'Choice','processing','now')",
         "INSERT INTO telegram_card_replies(assignment_id,bot_id,account_id,chat_id) VALUES ('click',(SELECT id FROM bots WHERE is_main=1),'42',777)",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
@@ -168,7 +168,7 @@ async fn only_processing_receipts_for_selected_bot_and_active_chat_are_targets()
         .await
         .unwrap()
         .is_empty());
-    sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='click'")
+    sqlx::query("UPDATE bot_messages SET state='processed' WHERE id='click'")
         .execute(&pool)
         .await
         .unwrap();

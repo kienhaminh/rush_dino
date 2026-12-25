@@ -6,11 +6,11 @@ use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, div, px,
 };
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::{Disableable as _, menu::DropdownMenu as _};
+use gpui_component::Disableable as _;
 use gpui_kit_assets::IconName as KitIcon;
 use reqwest::Url;
 
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{RushTheme, action_icon, secondary_button};
 
 use super::{
@@ -145,7 +145,7 @@ fn server_row(
         let target = server.name.clone();
         trailing.push(
             secondary_button(("mcp-server-sign-in", idx))
-                .label("Sign in")
+                .label("Sign In")
                 .disabled(state.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sign_in_connector(target.clone(), cx);
@@ -157,7 +157,6 @@ fn server_row(
     let name = server.name.clone();
     let can_sign_out = server.oauth && server.signed_in;
     let tools_changed = !server.tools_changed.is_empty();
-    let danger = rush.danger;
     trailing.push(
         action_icon(
             ("mcp-server-more", idx),
@@ -167,31 +166,32 @@ fn server_row(
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = menu.min_w(px(160.0));
             let (target, view) = (name.clone(), entity.clone());
-            menu = menu.item(PopupMenuItem::new("Edit…").on_click(move |_, window, cx| {
+            menu = menu.item(MenuItem::new("Edit…").on_click(move |_, window, cx| {
                 let target = target.clone();
                 view.update(cx, |this, cx| this.open_edit_server(target, window, cx));
             }));
             if tools_changed {
                 let (target, view) = (name.clone(), entity.clone());
-                menu = menu.item(PopupMenuItem::new("Mark tools reviewed").on_click(
-                    move |_, _, cx| {
+                menu = menu.item(
+                    MenuItem::new("Mark Tools Reviewed").on_click(move |_, _, cx| {
                         let target = target.clone();
                         view.update(cx, |this, cx| {
                             this.mark_connector_tools_reviewed(target, cx)
                         });
-                    },
-                ));
+                    }),
+                );
             }
             if can_sign_out {
                 let (target, view) = (name.clone(), entity.clone());
-                menu = menu.item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Sign Out").on_click(move |_, _, cx| {
                     let target = target.clone();
                     view.update(cx, |this, cx| this.sign_out_connector(target, cx));
                 }));
             }
             let (target, view) = (name.clone(), entity.clone());
             menu.item(
-                PopupMenuItem::element(move |_, _| div().text_color(danger).child("Remove server"))
+                MenuItem::new("Remove Server")
+                    .destructive()
                     .on_click(move |_, _, cx| {
                         let target = target.clone();
                         view.update(cx, |this, cx| {

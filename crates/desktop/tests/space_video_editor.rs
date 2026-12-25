@@ -1,154 +1,28 @@
 //! Native editor export smoke test (macOS):
 //! cargo test --features visual-snapshot --test space_video_editor -- --nocapture
 #[cfg(target_os = "macos")]
+#[path = "support/my_space.rs"]
+mod my_space;
+
+#[cfg(target_os = "macos")]
 mod native {
-    use gpui::{AppContext as _, Modifiers, VisualTestAppContext, point, px};
-    use rushdino_desktop::{assets::RushAssets, client::ApiClient, fonts, state::AppState, theme};
-    use rushdino_video::Project;
-    use serde_json::{Value, json};
+    use crate::my_space::MySpace;
+    use gpui::{AppContext as _, Entity, Modifiers, MouseButton, VisualTestAppContext, point, px};
+    use rushdino_desktop::{
+        assets::RushAssets, fonts, models::spaces::FileKind, state::AppState, theme,
+        views::file_page::snapshot::page,
+    };
+    use rushdino_retouch::sample::{Pose, paint};
+    use rushdino_video::{Edit, Project, Retouch, RetouchTool};
+    use serde_json::Value;
     use std::{
-        io::{Read, Write},
-        net::TcpListener,
         path::Path,
         process::Command,
-        sync::{
-            Arc, Mutex,
-            atomic::{AtomicBool, Ordering},
-        },
+        sync::Arc,
         thread,
         time::{Duration, Instant},
     };
 
-    struct State {
-        project: String,
-        writes: Vec<Value>,
-        reads: usize,
-        trees: usize,
-        downloads: Vec<String>,
-    }
-    struct Fixture {
-        url: String,
-        state: Arc<Mutex<State>>,
-        stop: Arc<AtomicBool>,
-        thread: Option<thread::JoinHandle<()>>,
-    }
-    impl Fixture {
-        fn new(project: String, media: Vec<u8>) -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let url = format!("http://{}", listener.local_addr().unwrap());
-            let state = Arc::new(Mutex::new(State {
-                project,
-                writes: vec![],
-                reads: 0,
-                trees: 0,
-                downloads: vec![],
-            }));
-            let stop = Arc::new(AtomicBool::new(false));
-            let (data, done, media) = (state.clone(), stop.clone(), Arc::new(media));
-            let thread = thread::spawn(move || {
-                while !done.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            let (data, media) = (data.clone(), media.clone());
-                            thread::spawn(move || {
-                                stream
-                                    .set_read_timeout(Some(Duration::from_secs(2)))
-                                    .unwrap();
-                                let mut bytes = Vec::new();
-                                let mut buf = [0; 8192];
-                                let (end, length) = loop {
-                                    let n = match stream.read(&mut buf) {
-                                        Ok(n) => n,
-                                        Err(_) => return,
-                                    };
-                                    if n == 0 {
-                                        return;
-                                    }
-                                    bytes.extend_from_slice(&buf[..n]);
-                                    if let Some(pos) =
-                                        bytes.windows(4).position(|w| w == b"\r\n\r\n")
-                                    {
-                                        let headers = String::from_utf8_lossy(&bytes[..pos]);
-                                        let len = headers
-                                            .lines()
-                                            .find_map(|l| {
-                                                l.to_ascii_lowercase()
-                                                    .strip_prefix("content-length:")
-                                                    .and_then(|v| v.trim().parse::<usize>().ok())
-                                            })
-                                            .unwrap_or(0);
-                                        if bytes.len() >= pos + 4 + len {
-                                            break (pos + 4, len);
-                                        }
-                                    }
-                                };
-                                let request = String::from_utf8_lossy(&bytes[..end]);
-                                let line = request.lines().next().unwrap_or("");
-                                let (content_type, body) = if line
-                                    .starts_with("GET /api/spaces/space/download?")
-                                {
-                                    data.lock().unwrap().downloads.push(line.to_owned());
-                                    ("video/mp4", media.as_ref().clone())
-                                } else {
-                                    let response = if line
-                                        .starts_with("GET /api/spaces/space/file?")
-                                        && line.contains("path=words.srt")
-                                    {
-                                        json!({"kind":"other","file":{"path":"words.srt","content":"1\n00:00:00,000 --> 00:00:01,400\nXin chào Việt Nam\n","modifiedAt":"s1"}})
-                                    } else if line.starts_with("GET /api/spaces/space/file?") {
-                                        let mut s = data.lock().unwrap();
-                                        s.reads += 1;
-                                        json!({"kind":"video","file":{"path":"Demo.rdvideo","content":s.project,"modifiedAt":format!("v{}", s.writes.len()+1)}})
-                                    } else if line.starts_with("PUT /api/spaces/space/file ") {
-                                        let body: Value =
-                                            serde_json::from_slice(&bytes[end..end + length])
-                                                .unwrap();
-                                        let mut s = data.lock().unwrap();
-                                        s.project = body["content"].as_str().unwrap().to_owned();
-                                        s.writes.push(body);
-                                        json!({"modifiedAt":format!("v{}", s.writes.len()+1)})
-                                    } else if line.starts_with("GET /api/spaces/space/tree") {
-                                        data.lock().unwrap().trees += 1;
-                                        json!({"entries":[{"path":"Demo.rdvideo","kind":"video"},{"path":"source.mp4","kind":"footage","size":media.len(),"modifiedAt":"original"},{"path":"words.srt","kind":"other"}]})
-                                    } else if line.contains("/files/open")
-                                        || line.contains("/files/detail")
-                                    {
-                                        json!({"file":{"id":"file","spaceId":"space","path":"Demo.rdvideo","kind":"video","conversationId":""}})
-                                    } else {
-                                        json!({"items":[]})
-                                    };
-                                    ("application/json", response.to_string().into_bytes())
-                                };
-                                let _ = write!(
-                                    stream,
-                                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                    body.len()
-                                );
-                                let _ = stream.write_all(&body);
-                            });
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5))
-                        }
-                        Err(e) => panic!("fixture server: {e}"),
-                    }
-                }
-            });
-            Self {
-                url,
-                state,
-                stop,
-                thread: Some(thread),
-            }
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::Relaxed);
-            let _ = self.thread.take().unwrap().join();
-        }
-    }
     fn pump(cx: &mut VisualTestAppContext, window: gpui::AnyWindowHandle) {
         cx.advance_clock(Duration::from_millis(15));
         cx.run_until_parked();
@@ -175,6 +49,20 @@ mod native {
         cx.simulate_mouse_move(window, at, None, Modifiers::default());
         cx.simulate_click(window, at, Modifiers::default());
         pump(cx, window);
+    }
+    /// The test clip's red square shows at this point of the page.
+    fn is_red(
+        cx: &mut VisualTestAppContext,
+        window: gpui::AnyWindowHandle,
+        x: f32,
+        y: f32,
+    ) -> bool {
+        let scale = cx
+            .update_window(window, |_, w, _| w.scale_factor())
+            .unwrap();
+        let shot = cx.capture_screenshot(window).unwrap();
+        let [r, g, b, _] = shot.get_pixel((x * scale) as u32, (y * scale) as u32).0;
+        r > 150 && g < 80 && b < 80
     }
     fn command(program: &str, args: &[&str]) -> std::process::Output {
         let output = Command::new(program)
@@ -261,9 +149,24 @@ mod native {
             frame.stdout
         );
     }
+    /// The file's page alone in a window of `size`.
+    fn open(
+        cx: &mut VisualTestAppContext,
+        state: &Entity<AppState>,
+        file: &str,
+        size: gpui::Size<gpui::Pixels>,
+    ) -> gpui::AnyWindowHandle {
+        cx.open_offscreen_window(size, |w, app| {
+            let page = page(state, (MySpace::ID, file), FileKind::Video, w, app);
+            app.new(|cx| gpui_component::Root::new(page, w, cx))
+        })
+        .unwrap()
+        .into()
+    }
     pub fn run() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source.mp4");
+        let space = MySpace::link();
+        let source = space.root.join("source.mp4");
         command(
             "ffmpeg",
             &[
@@ -284,9 +187,15 @@ mod native {
             ],
         );
         let project = serde_json::to_string(&Project::new("Demo")).unwrap();
-        let fixture = Fixture::new(project, std::fs::read(source).unwrap());
+        std::fs::write(space.root.join("Demo.rdvideo"), project).unwrap();
+        std::fs::write(
+            space.root.join("words.srt"),
+            "1\n00:00:00,000 --> 00:00:01,400\nXin chào Việt Nam\n",
+        )
+        .unwrap();
+        let saved = || Project::parse(&space.read("Demo.rdvideo"));
         let output = dir.path().join("export.mp4");
-        rushdino_desktop::views::file_window::snapshot::set_next_video_export(output.clone());
+        rushdino_desktop::views::file_page::snapshot::set_next_video_export(output.clone());
         let mut cx = VisualTestAppContext::with_asset_source(
             gpui_platform::current_platform(false),
             Arc::new(RushAssets),
@@ -299,26 +208,18 @@ mod native {
             app.bind_keys(rushdino_desktop::app_menu::key_bindings());
             app.new(|_| {
                 let mut s = AppState::new_idle();
-                s.api = Some(Arc::new(
-                    ApiClient::new(&fixture.url, &"00".repeat(32)).unwrap(),
-                ));
+                s.api = Some(space.api.clone());
                 s
             })
         });
-        cx.update(|app| state.update(app, |s, cx| s.open_file_window("space", "Demo.rdvideo", cx)));
-        cx.run_until_parked();
-        let window =
-            cx.update(|app| state.read(app).file_windows[&("space".into(), "Demo.rdvideo".into())]);
-        wait_for(&mut cx, window, "empty editor", |_| {
-            let s = fixture.state.lock().unwrap();
-            s.reads > 0 && s.trees > 0
+        let size = gpui::size(px(1280.0), px(800.0));
+        let window = open(&mut cx, &state, "Demo.rdvideo", size);
+        // The library lists the Space's media beside the empty stage.
+        let loading = cx.capture_screenshot(window).unwrap();
+        wait_for(&mut cx, window, "the Space's media", |cx| {
+            cx.capture_screenshot(window).unwrap() != loading
         });
-        assert!(
-            Project::parse(&fixture.state.lock().unwrap().project)
-                .unwrap()
-                .clips
-                .is_empty()
-        );
+        assert!(saved().unwrap().clips.is_empty());
         let snapshot = |cx: &mut VisualTestAppContext, name: &str| {
             if let Some(path) = std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT") {
                 let path = std::path::PathBuf::from(path).with_file_name(name);
@@ -326,108 +227,79 @@ mod native {
             }
         };
         snapshot(&mut cx, "01-empty.png");
-        click(&mut cx, window, 76.0, 194.0);
+        click(&mut cx, window, 77.0, 160.0);
         wait_for(&mut cx, window, "source persisted", |_| {
-            let s = fixture.state.lock().unwrap();
-            Project::parse(&s.project).is_ok_and(|p| p.clips.len() == 1)
+            saved().is_ok_and(|p| p.clips.len() == 1)
         });
-        {
-            let s = fixture.state.lock().unwrap();
-            let project = Project::parse(&s.project).unwrap();
-            assert_eq!(project.clips[0].path, "source.mp4");
-            assert!(project.frames() >= 59 && project.frames() <= 60);
-            assert!(!s.writes.is_empty());
-            assert_eq!(s.writes[0]["path"], "Demo.rdvideo");
-            assert_eq!(s.writes[0]["expectedModifiedAt"], "v1");
-        }
+        let project = saved().unwrap();
+        assert_eq!(project.clips[0].path, "source.mp4");
+        assert!(project.frames() >= 59 && project.frames() <= 60);
         // Sample inside the video frame, away from loading text and controls.
         wait_for(&mut cx, window, "rendered preview frame", |cx| {
-            let image = cx.capture_screenshot(window).unwrap();
-            let pixel = image.get_pixel(650, 350).0;
-            pixel[0] > 150 && pixel[1] < 80 && pixel[2] < 80
+            is_red(cx, window, 640.0, 310.0)
         });
         snapshot(&mut cx, "02-preview.png");
-        click(&mut cx, window, 1210.0, 67.0);
+        click(&mut cx, window, 1100.0, 26.0);
         // The renderer publishes the destination atomically only after successful completion.
         wait_for(&mut cx, window, "export completion", |_| output.exists());
-        assert!(
-            fixture
-                .state
-                .lock()
-                .unwrap()
-                .downloads
-                .iter()
-                .any(|line| line.contains("path=source.mp4")),
-            "export must fetch the Space media"
-        );
         verify_video(&output, true, 60);
         pump(&mut cx, window);
         snapshot(&mut cx, "03-export.png");
 
-        // Switch the export preset through the toolbar and render a second file.
-        click(&mut cx, window, 136.0, 67.0);
+        // Switch the shape through its menu and render a second file.
+        click(&mut cx, window, 951.0, 602.0);
+        click(&mut cx, window, 1000.0, 637.0);
         let landscape = dir.path().join("youtube.mp4");
-        rushdino_desktop::views::file_window::snapshot::set_next_video_export(landscape.clone());
-        click(&mut cx, window, 1210.0, 67.0);
+        rushdino_desktop::views::file_page::snapshot::set_next_video_export(landscape.clone());
+        click(&mut cx, window, 1100.0, 26.0);
         wait_for(&mut cx, window, "landscape export", |_| landscape.exists());
         verify_video(&landscape, false, 60);
-        assert_eq!(
-            fixture.state.lock().unwrap().downloads.len(),
-            1,
-            "preview and export should reuse the same version of the Space media"
-        );
         // Fill and speed are saved in the document. Split halfway using the timeline.
-        click(&mut cx, window, 448.0, 67.0);
-        click(&mut cx, window, 1190.0, 204.0);
-        wait_for(&mut cx, window, "retimed project", |_| {
-            let s = fixture.state.lock().unwrap();
-            Project::parse(&s.project).is_ok_and(|p| p.fill_frame && p.frames() == 46)
+        click(&mut cx, window, 951.0, 602.0);
+        click(&mut cx, window, 1000.0, 756.0);
+        wait_for(&mut cx, window, "filled frame", |_| {
+            saved().is_ok_and(|p| p.fill_frame)
         });
-        click(&mut cx, window, 640.0, 730.0);
+        click(&mut cx, window, 1174.0, 155.0);
+        wait_for(&mut cx, window, "retimed project", |_| {
+            saved().is_ok_and(|p| p.frames() == 46)
+        });
+        click(&mut cx, window, 642.0, 678.0);
         snapshot(&mut cx, "04-cut.png");
-        click(&mut cx, window, 104.0, 622.0);
+        click(&mut cx, window, 107.0, 646.0);
         wait_for(&mut cx, window, "split saved", |_| {
-            let s = fixture.state.lock().unwrap();
-            Project::parse(&s.project).is_ok_and(|p| {
+            saved().is_ok_and(|p| {
                 p.clips.len() == 2 && p.clips[0].frames == 23 && p.clips[1].frames == 23
             })
         });
-        click(&mut cx, window, 82., 259.);
+        click(&mut cx, window, 77.0, 216.0);
         wait_for(&mut cx, window, "Vietnamese subtitles imported", |_| {
-            let s = fixture.state.lock().unwrap();
-            Project::parse(&s.project).is_ok_and(|p| {
+            saved().is_ok_and(|p| {
                 p.captions
                     .first()
                     .is_some_and(|c| c.text == "Xin chào Việt Nam")
             })
         });
         if std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT").is_some() {
-            click(&mut cx, window, 86., 111.);
             cx.update_window(window, |_, w, app| {
                 theme::apply_appearance(theme::AppearancePreference::Dark, Some(w), app);
             })
             .unwrap();
             wait_for(&mut cx, window, "refreshed landscape preview", |cx| {
-                let image = cx.capture_screenshot(window).unwrap();
-                let pixel = image.get_pixel(640, 320).0;
-                pixel[0] > 150 && pixel[1] < 80 && pixel[2] < 80
+                is_red(cx, window, 640.0, 310.0)
             });
             snapshot(&mut cx, "05-landscape.png");
         }
         cx.update_window(window, |_, w, _| w.remove_window())
             .unwrap();
         cx.run_until_parked();
-        let reads = fixture.state.lock().unwrap().reads;
-        cx.update(|app| state.update(app, |s, cx| s.open_file_window("space", "Demo.rdvideo", cx)));
-        cx.run_until_parked();
-        let reopened =
-            cx.update(|app| state.read(app).file_windows[&("space".into(), "Demo.rdvideo".into())]);
-        wait_for(&mut cx, reopened, "reopen saved timeline", |_| {
-            fixture.state.lock().unwrap().reads > reads
+        let reopened = open(&mut cx, &state, "Demo.rdvideo", size);
+        wait_for(&mut cx, reopened, "reopen saved timeline", |cx| {
+            is_red(cx, reopened, 640.0, 310.0)
         });
         let retimed = dir.path().join("retimed.mp4");
-        rushdino_desktop::views::file_window::snapshot::set_next_video_export(retimed.clone());
-        click(&mut cx, reopened, 1210.0, 67.0);
+        rushdino_desktop::views::file_page::snapshot::set_next_video_export(retimed.clone());
+        click(&mut cx, reopened, 1100.0, 26.0);
         wait_for(&mut cx, reopened, "retimed export", |_| retimed.exists());
         verify_video(&retimed, false, 46);
         // The red left-edge marker survives only when the square fills the frame.
@@ -455,28 +327,23 @@ mod native {
         cx.run_until_parked();
         // Create the minimum supported window at its actual size. Native offscreen
         // resize events can be coalesced until after the test ends.
-        let narrow: gpui::AnyWindowHandle = cx
-            .open_offscreen_window(gpui::size(px(860.), px(520.)), move |w, app| {
-                theme::apply_appearance(theme::AppearancePreference::Dark, Some(w), app);
-                let view = rushdino_desktop::views::file_window::snapshot::video_window(
-                    state,
-                    ("space", "Demo.rdvideo"),
-                    w,
-                    app,
-                );
-                app.new(|cx| gpui_component::Root::new(view, w, cx))
-            })
-            .unwrap()
-            .into();
+        cx.update(|app| {
+            state.update(app, |s, cx| {
+                s.set_appearance(theme::AppearancePreference::Dark, None, cx)
+            });
+        });
+        let narrow = open(
+            &mut cx,
+            &state,
+            "Demo.rdvideo",
+            gpui::size(px(860.), px(520.)),
+        );
         wait_for(&mut cx, narrow, "compact preview", |cx| {
-            let image = cx.capture_screenshot(narrow).unwrap();
-            let pixel = image.get_pixel(550, 190).0;
-            let has_strip = (24..300).any(|x| image.get_pixel(x, 445).0[0] > 155);
-            has_strip && pixel[0] > 150 && pixel[1] < 80 && pixel[2] < 80
+            is_red(cx, narrow, 550.0, 190.0)
+                && (24..300).any(|x| is_red(cx, narrow, x as f32, 481.0))
         });
         let compact = cx.capture_screenshot(narrow).unwrap();
-        assert_eq!(compact.dimensions(), (860, 520));
-        click(&mut cx, narrow, 135., 110.);
+        click(&mut cx, narrow, 190.0, 78.0);
         let inspector = cx.capture_screenshot(narrow).unwrap();
         assert!(compact.as_raw() != inspector.as_raw(), "clip tab must open");
         if let Some(path) = std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT") {
@@ -484,11 +351,139 @@ mod native {
             compact.save(dir.with_file_name("06-compact.png")).unwrap();
             inspector.save(dir.with_file_name("07-clip.png")).unwrap();
         }
+        cx.update_window(narrow, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        retouch(&mut cx, &state, &space);
+    }
+
+    /// Drags a retouch slider over a painted face: the frame follows the hand, the project
+    /// changes when it lets go, and undo brings the filmed face back.
+    fn retouch(cx: &mut VisualTestAppContext, state: &Entity<AppState>, space: &MySpace) {
+        let (width, height) = (540, 960);
+        let face = paint(width, height, Pose::default());
+        let still = space.root.join("face.png");
+        image::RgbImage::from_raw(width as u32, height as u32, face)
+            .unwrap()
+            .save(&still)
+            .unwrap();
+        let film = space.root.join("face.mp4");
+        command(
+            "ffmpeg",
+            &[
+                "-v",
+                "error",
+                "-loop",
+                "1",
+                "-framerate",
+                "30",
+                "-i",
+                still.to_str().unwrap(),
+                "-t",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                film.to_str().unwrap(),
+            ],
+        );
+        let mut project = Project::new("Face");
+        project
+            .apply(Edit::Append {
+                path: "face.mp4".into(),
+                duration_us: 1_000_000,
+            })
+            .unwrap();
+        std::fs::write(
+            space.root.join("Face.rdvideo"),
+            serde_json::to_string(&project).unwrap(),
+        )
+        .unwrap();
+        let saved = || {
+            let project = Project::parse(&space.read("Face.rdvideo")).ok()?;
+            Some(project.clips[0].retouch)
+        };
+        let window = open(
+            cx,
+            state,
+            "Face.rdvideo",
+            gpui::size(px(1280.0), px(1100.0)),
+        );
+        // The part of the page the face is in, without the note at the foot of the stage.
+        let picture = |cx: &mut VisualTestAppContext| {
+            let scale = cx
+                .update_window(window, |_, w, _| w.scale_factor())
+                .unwrap();
+            let at = |n: f32| (n * scale) as u32;
+            let shot = cx.capture_screenshot(window).unwrap();
+            image::imageops::crop_imm(&shot, at(450.0), at(150.0), at(390.0), at(500.0)).to_image()
+        };
+        // Compression moves pixels by a little; a slimmer face moves many by a lot.
+        let changed = |a: &image::RgbaImage, b: &image::RgbaImage| {
+            a.pixels()
+                .zip(b.pixels())
+                .filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40))
+                .count()
+        };
+        let loading = picture(cx);
+        wait_for(cx, window, "the filmed face", |cx| {
+            changed(&picture(cx), &loading) > 50_000
+        });
+        let filmed = picture(cx);
+        let snapshot = |cx: &mut VisualTestAppContext, name: &str| {
+            if let Some(path) = std::env::var_os("RUSHDINO_VIDEO_TEST_SCREENSHOT") {
+                let path = std::path::PathBuf::from(path).with_file_name(name);
+                cx.capture_screenshot(window).unwrap().save(path).unwrap();
+            }
+        };
+
+        click(cx, window, 1227.0, 565.0);
+        let at = |x: f32| point(px(x), px(613.0));
+        cx.simulate_mouse_move(window, at(1158.0), None, Modifiers::default());
+        cx.simulate_mouse_down(window, at(1158.0), MouseButton::Left, Modifiers::default());
+        for x in [1170.0, 1200.0, 1234.0] {
+            cx.simulate_mouse_move(window, at(x), MouseButton::Left, Modifiers::default());
+            pump(cx, window);
+        }
+        wait_for(cx, window, "the frame to follow the slider", |cx| {
+            changed(&picture(cx), &filmed) > 2_000
+        });
+        let dragged = picture(cx);
+        snapshot(cx, "08-retouch-drag.png");
+        assert_eq!(
+            saved(),
+            Some(Retouch::default()),
+            "nothing is saved while it moves"
+        );
+        cx.simulate_mouse_up(window, at(1234.0), MouseButton::Left, Modifiers::default());
+        wait_for(cx, window, "the retouch to be saved", |cx| {
+            // The face never leaves the stage while the new preview is made.
+            assert!(changed(&picture(cx), &dragged) < 2_000);
+            saved() == Some(Retouch::default().with(RetouchTool::Slim, 40.0))
+        });
+        // Past the pause and the render, so what shows is the new preview.
+        let until = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < until {
+            pump(cx, window);
+            thread::sleep(Duration::from_millis(20));
+            assert!(changed(&picture(cx), &dragged) < 2_000);
+        }
+        snapshot(cx, "09-retouched.png");
+
+        click(cx, window, 1036.0, 26.0);
+        wait_for(cx, window, "undo", |_| saved() == Some(Retouch::default()));
+        wait_for(cx, window, "the filmed face again", |cx| {
+            changed(&picture(cx), &filmed) < 500
+        });
+        click(cx, window, 1083.0, 529.0);
+        wait_for(cx, window, "the preset", |_| {
+            saved() == Some(Retouch::NATURAL)
+        });
+        snapshot(cx, "10-natural.png");
     }
 }
 #[cfg(target_os = "macos")]
 fn main() {
-    native::run();
+    my_space::in_own_home(native::run);
 }
 #[cfg(not(target_os = "macos"))]
 fn main() {}

@@ -48,12 +48,20 @@ async fn a_cli_connect_code_registers_a_desktop_that_the_cli_can_list_and_revoke
         .expect("server api_secret")
         .to_owned();
 
+    // With the remote listener off, the desktop can still ask for the server address.
+    let bare = cli(home, &["connect-code", "--json"]).await;
+    assert_eq!(bare.code, 0, "stderr: {}", bare.stderr);
+    let bare: Value = serde_json::from_str(&bare.stdout).expect("connect-code json");
+    let code = ConnectCode::parse(bare["code"].as_str().expect("code")).expect("code parses");
+    assert!(code.url.is_none());
+    assert!(code.cert_sha256.is_none());
+
     let made = cli(
         home,
         &[
             "connect-code",
             "--url",
-            "https://rushdino.example.ts.net/",
+            "https://rushdino.example.com:28843/",
             "--json",
         ],
     )
@@ -62,7 +70,10 @@ async fn a_cli_connect_code_registers_a_desktop_that_the_cli_can_list_and_revoke
     assert!(!made.stdout.contains(&server_secret));
     let made: Value = serde_json::from_str(&made.stdout).expect("connect-code json");
     let code = ConnectCode::parse(made["code"].as_str().expect("code")).expect("code parses");
-    assert_eq!(code.url.as_deref(), Some("https://rushdino.example.ts.net"));
+    assert_eq!(
+        code.url.as_deref(),
+        Some("https://rushdino.example.com:28843")
+    );
 
     // An upgrading desktop registers its key with a request signed by the operator secret.
     let body =

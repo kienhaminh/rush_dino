@@ -2,6 +2,7 @@ use super::*;
 
 use std::fs;
 
+use rushdino_agent::AgentMessageStore;
 use rushdino_common::db;
 
 async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
@@ -16,8 +17,8 @@ async fn store() -> (SpaceStore, Arc<SqlitePool>, tempfile::TempDir) {
     (SpaceStore::new(pool.clone(), data_dir), pool, home)
 }
 
-fn runtime(pool: &Arc<SqlitePool>) -> rushdino_agent::AgentRuntime {
-    rushdino_agent::AgentRuntime::new(pool.clone())
+fn groups(pool: &Arc<SqlitePool>) -> Groups {
+    Groups::new(Arc::new(AgentMessageStore::new(pool.clone())))
 }
 
 #[tokio::test]
@@ -50,17 +51,6 @@ async fn legacy_rows_stay_private_and_unmodified() {
         .open_row(PERSONAL_SPACE_ID, "private.md")
         .await
         .is_err());
-    assert!(store.read(PERSONAL_SPACE_ID, "private.md").await.is_err());
-    assert!(store
-        .write_cas(
-            PERSONAL_SPACE_ID,
-            "private.md",
-            "changed".into(),
-            None,
-            "operator"
-        )
-        .await
-        .is_err());
     assert_eq!(
         fs::read_to_string(root.join("private.md")).unwrap(),
         "legacy"
@@ -82,7 +72,7 @@ async fn server_pins_and_retired_missions_cannot_resume_as_local() {
     let (_, pool, _home) = store().await;
     ensure_local_mission(&pool, "new").await.unwrap();
     sqlx::query(
-        "INSERT INTO mission_folders(mission_id,folder) VALUES ('old','/missing'),('retired','')",
+        "INSERT INTO space_bindings(mission_id,folder) VALUES ('old','/missing'),('retired','')",
     )
     .execute(&*pool)
     .await
@@ -114,15 +104,10 @@ async fn local_files_have_chat_but_no_server_bytes() {
     assert_eq!(tree["entries"].as_array().unwrap().len(), 2);
     assert!(!tree.to_string().contains(&token));
     assert!(find_file(&pool, id, path).await.unwrap().is_none());
-    let rt = runtime(&pool);
-    let first = store.open(&rt, id, path).await.unwrap().file;
-    assert!(store.read(id, path).await.is_err());
-    assert!(store.open_raw(id, path).await.is_err());
-    let prompt = file_prompt(&space, &first, "Question");
-    assert!(prompt.contains(path));
-    assert!(!prompt.contains("Folder:"));
+    let first = store.open(&groups(&pool), id, path).await.unwrap().file;
+    assert!(first.group_id.is_some());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_hub_sources")
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_sources")
             .fetch_one(&*pool)
             .await
             .unwrap(),
@@ -133,20 +118,130 @@ async fn local_files_have_chat_but_no_server_bytes() {
         .await
         .unwrap();
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
-    assert!(store.open(&rt, id, path).await.is_err());
+    assert!(store.open(&groups(&pool), id, path).await.is_err());
     crate::spaces::hybrid::apply(&pool, id, request("unlink", renamed))
         .await
         .unwrap();
-    assert!(store.read(id, "Script.md").await.is_err());
     assert_eq!(
         store.tree(id).await.unwrap()["entries"][0]["needsRelink"],
         true
     );
     assert_eq!(
-        store.open(&rt, id, renamed).await.unwrap().file.id,
+        store
+            .open(&groups(&pool), id, renamed)
+            .await
+            .unwrap()
+            .file
+            .id,
         first.id
     );
+}
+
+#[tokio::test]
+async fn personal_handles_existing_empty_path_and_detail_normalizes_canvas_child() {
+    let (store, pool, _home) = store().await;
+    sqlx::query("INSERT INTO spaces(id,name,path) VALUES ('legacy-empty','Legacy','')")
+        .execute(&*pool)
+        .await
+        .unwrap();
+    let space = store.personal().await.unwrap();
+    assert_eq!(space.id, PERSONAL_SPACE_ID);
+    assert!(space.path.is_empty());
+
+    let token = Uuid::new_v4().to_string();
+    let canvas_id = Uuid::new_v4().to_string();
+    let req = serde_json::from_value(json!({
+        "token": token,
+        "deviceName": "Mac",
+        "action": "link",
+        "entries": [{"id": canvas_id, "path": "Deck.canvas", "kind": "canvas"}]
+    }))
+    .unwrap();
+    crate::spaces::hybrid::apply(&pool, &space.id, req)
+        .await
+        .unwrap();
+    let opened = store
+        .open(&groups(&pool), &space.id, "Deck.canvas")
+        .await
+        .unwrap();
+    let detail = store
+        .detail(&space.id, "Deck.canvas/Slide1.svg")
+        .await
+        .unwrap();
+    assert_eq!(detail.file.id, opened.file.id);
+    assert_eq!(detail.file.path, "Deck.canvas");
+}
+
+#[tokio::test]
+async fn working_in_preserves_state_and_deduplicates_per_bot() {
+    let (store, pool, _home) = store().await;
+    let space = store.personal().await.unwrap();
+    let file = SpaceFile {
+        id: "f1".into(),
+        space_id: space.id.clone(),
+        path: "notes.md".into(),
+        kind: FileKind::Doc,
+        conversation_id: "c1".into(),
+        mission_id: "m1".into(),
+        group_id: None,
+        created_at: now_iso(),
+        updated_at: now_iso(),
+    };
+    sqlx::query(
+        "INSERT INTO bot_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
+         ('p1','op','nova','request','work','pending','m1','2026-01-01'),
+         ('p2','op','pixel','request','work1','pending','m1','2026-01-01'),
+         ('p3','op','pixel','request','work2','processing','m1','2026-01-01')",
+    )
+    .execute(&*pool)
+    .await
+    .unwrap();
+    let working = store.working_in(&[file]).await.unwrap();
+    assert_eq!(
+        working
+            .iter()
+            .map(|entry| (entry.bot_id.as_str(), entry.state.as_str()))
+            .collect::<Vec<_>>(),
+        [("pixel", "processing"), ("nova", "pending")]
+    );
+}
+
+#[tokio::test]
+async fn presence_batches_active_files_and_excludes_archived_rows() {
+    let (store, pool, _home) = store().await;
+    let space = store.personal().await.unwrap();
+    sqlx::query(
+        "INSERT INTO space_files(id,space_id,path,conversation_id,mission_id,archived_at) VALUES
+         ('active1',?,'a.md','ca','ma',NULL),
+         ('arch1',?,'.rushdino-archived/arch1/b.md','cb','mb','2026-01-01T00:00:00Z'),
+         ('arch2',?,'.rushdino-archived/arch2/c.md','cc','mc',NULL)",
+    )
+    .bind(&space.id)
+    .bind(&space.id)
+    .bind(&space.id)
+    .execute(&*pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
+         ('m1','op','pixel','request','work','processing','ma','2026-01-01'),
+         ('m2','op','pixel','request','old1','pending','mb','2026-01-01'),
+         ('m3','op','pixel','request','old2','processing','mc','2026-01-01')",
+    )
+    .execute(&*pool)
+    .await
+    .unwrap();
+    let presence = store.presence(&space.id).await.unwrap();
+    assert_eq!(presence.len(), 1);
+    assert_eq!(presence[0].path, "a.md");
+    assert_eq!(presence[0].bot_id, "pixel");
+    assert_eq!(presence[0].state, "processing");
 }

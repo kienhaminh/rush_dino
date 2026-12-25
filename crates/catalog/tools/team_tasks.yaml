@@ -1,13 +1,10 @@
 name: team_tasks
 description: >-
-  Manage shared Kanban board tasks (`todo`, `in_progress`, `needs_you`, `completed`) and discover
-  Main and teammates with `list_agents` or `get_agent` (id, description, claim tags, assigned skills).
-  Check inbox_enabled and auto_paused before assigning work. An auto-paused bot cannot process new assignments
-  until resumed. `create` and `split` do not wake or dispatch bots — call `dispatch` to start work.
-  Use `wait_for` with the card id and note to register a wake trigger. For a peer reply, register
-  their agent_id first, then use `add_note` to @mention a teammate who can respond on this card.
-  For an operator decision use agent_id operator and put the question in note. After sending any
-  needed request, stop the turn. Inspect `get` for evidence and wait status. Use `skill_load` to read an assigned skill's instructions.
+  Manage shared Kanban board tasks (`todo`, `in_progress`, `needs_you`, `completed`). Check
+  inbox_enabled and auto_paused via `manage_bots list` before assigning work. An auto-paused bot cannot
+  process new assignments until resumed. `create` and `split` do not wake or dispatch bots — call
+  `dispatch` to start work. Use `add_note` to @mention a teammate who can respond on this card, and
+  inspect `get` for evidence and notes. Use `skill_load` to read an assigned skill's instructions.
 parameters:
   additionalProperties: false
   properties:
@@ -20,14 +17,11 @@ parameters:
             - create
             - update
             - delete
-            - dispatch
           type: string
-        - const: list_agents
-          description: List Main and teammates, including descriptions, claim tags and assigned skill
-            names.
-          type: string
-        - const: get_agent
-          description: Look up a bot by id, including its assigned skill names.
+        - const: dispatch
+          description: |-
+            Start the task's bot on it. Its result comes back as a message that wakes you, so end your
+            turn rather than wait for it or keep checking.
           type: string
         - const: my_board
           description: Your own board, and for a manager the boards of every bot below it.
@@ -39,13 +33,11 @@ parameters:
           description: Take a task and start it (one holder per task).
           type: string
         - const: complete
-          description: Report a completed task with a summary and evidence, or explain remaining work.
+          description: Report a completed task with a summary, what you checked and evidence, or explain
+            remaining work.
           type: string
         - const: confirm
           description: Direct manager only. Confirm a verified completed result.
-          type: string
-        - const: team_now
-          description: What every bot is doing now, and requests waiting between bots.
           type: string
         - const: request_work
           description: 'Ask for work on another branch: goes to that bot''s manager to decide.'
@@ -56,20 +48,12 @@ parameters:
         - const: pause_autopull
           description: Pause or resume a bot pulling its next task by itself.
           type: string
-        - const: wait_for
-          description: |-
-            Pause your active card until one dependency completes, one review is decided,
-            or a new note from agent_id arrives. Send any request separately.
-          type: string
-        - const: cancel_wait
-          description: Stop waiting without automatically restarting work.
-          type: string
-    agent:
+    assignee:
       description: Filter assignee on `list` (`unassigned` or bot id)
       type:
         - string
         - 'null'
-    agent_id:
+    bot_id:
       description: |-
         Bot id: target override for `dispatch`, the branch's bot for `request_work`, the bot for
         `pause_autopull`
@@ -83,13 +67,15 @@ parameters:
       type:
         - array
         - 'null'
-    assigned_agent:
+    assigned_bot_id:
       description: Assigned bot id (`create`, `update`)
       type:
         - string
         - 'null'
-    dependency_id:
-      description: For wait_for, choose exactly one of dependency_id, review_id or agent_id.
+    checked:
+      description: >-
+        What you tested in the result itself, what came out, and what you could not check (`complete`
+        with status completed).
       type:
         - string
         - 'null'
@@ -98,13 +84,10 @@ parameters:
       type:
         - string
         - 'null'
-    due_at:
-      description: Optional RFC3339 deadline for a single escalation. Never implies approval.
-      type:
-        - string
-        - 'null'
     evidence:
-      description: Links supporting the result (`complete`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete`). Name other files and commits
+        in the note.
       items:
         type: string
       type:
@@ -117,7 +100,7 @@ parameters:
         - 'null'
     id:
       description: >-
-        Task id (for `get`, `update`, `delete`, `dispatch`, `complete`) or bot id (for `get_agent`)
+        Task id (for `get`, `update`, `delete`, `dispatch`, `complete`)
       type:
         - string
         - 'null'
@@ -154,18 +137,13 @@ parameters:
           type: string
         - type: 'null'
       description: Task priority (`create`, `update`)
-    q:
+    query:
       description: Search query on `list`
       type:
         - string
         - 'null'
     reply_to_note_id:
       description: Optional comment id being replied to (`add_note`).
-      type:
-        - string
-        - 'null'
-    review_id:
-      description: A pending document review requested by you for this card.
       type:
         - string
         - 'null'
@@ -196,7 +174,7 @@ parameters:
             type:
               - array
               - 'null'
-          assigned_agent:
+          assigned_bot_id:
             default: null
             description: Bot that will do it (yourself or a bot below you)
             type:
@@ -224,11 +202,11 @@ parameters:
     - action
   type: object
 discovery:
-  summary: Manage Board tasks and discover teammates.
+  summary: Manage Board tasks.
   aliases:
     - board tasks
     - kanban tasks
-  keywords: task board backlog review assigned agents skills kanban blocked tickets roster teammates
+  keywords: task board backlog review assigned skills kanban blocked tickets
   examples:
     - list Board tasks
-    - look up the team roster
+    - create and dispatch a Board task

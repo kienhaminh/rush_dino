@@ -1,4 +1,4 @@
-//! The remote port: how desktops on other computers reach a server without Tailscale.
+//! Desktops on other computers reach the remote port over HTTPS with a registered device key.
 //!
 //! Failure modes this guards:
 //! - the remote port serves a certificate other than the one whose pin goes in connect codes;

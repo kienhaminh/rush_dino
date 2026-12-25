@@ -133,9 +133,12 @@ pub(crate) async fn assign_work_with_root(
         if !manager.is_main(&sender) && !teammate.is_main {
             let since = (chrono::Utc::now() - chrono::Duration::minutes(10))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            if messages.pair_streak(&sender, &agent_id, &since).await? >= 4 {
+            if messages.pair_streak(&sender, &agent_id, &since).await?
+                >= crate::team_inbox::LOOP_LIMIT
+            {
                 return Err(AppError::Validation(format!(
-                    "assignment blocked to stop a loop: {sender} and {agent_id} already traded 4 consecutive messages"
+                    "assignment blocked to stop a loop: {sender} and {agent_id} already traded {} consecutive messages",
+                    crate::team_inbox::LOOP_LIMIT
                 )));
             }
         }

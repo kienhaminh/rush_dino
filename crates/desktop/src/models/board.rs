@@ -1,5 +1,5 @@
 //! Board tasks, attention items and bot Telegram status for the chat inspector's Work and
-//! Communication sections (`/api/tasks`, `/api/attention`, `/api/agents/:id/telegram`), and the
+//! Communication sections (`/api/tasks`, `/api/attention`, `/api/bots/:id/telegram`), and the
 //! Board page's rules: columns, sidebar views, filter, names, card meta and the dialog's links.
 
 use serde::{Deserialize, Serialize};
@@ -992,10 +992,6 @@ mod tests {
         .unwrap();
         assert_eq!(legacy.purged, PurgedStats::default());
         assert_eq!(legacy.items[0].board_stage(), "completed");
-        assert_eq!(
-            crate::models::team_thread::work_items_done(&legacy.items),
-            1
-        );
         assert_eq!(legacy.items[0].archived_at, None);
         assert_eq!(
             serde_json::to_value(TaskRetentionPolicy::default()).unwrap(),

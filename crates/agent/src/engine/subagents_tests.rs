@@ -60,6 +60,38 @@ impl Tool for StubTool {
     }
 }
 
+// Independent of the production allowlist so policy changes cannot silently weaken this test.
+const NON_READ_ONLY_TOOLS: &[&str] = &[
+    "write",
+    "edit",
+    "bash",
+    "routines",
+    "manage_bots",
+    "message_bot",
+    "team_tasks",
+    "group_chat",
+    "send_user",
+    "request_user_input",
+    "render_ui",
+    "preview_html",
+    "runtime",
+    "channel_send",
+    "channel_profile",
+    "channel_roles",
+    "subagent",
+];
+
+fn stub_registry() -> Arc<ToolRegistry> {
+    let registry = Arc::new(ToolRegistry::new());
+    for name in ["read", "glob", "grep"]
+        .into_iter()
+        .chain(NON_READ_ONLY_TOOLS.iter().copied())
+    {
+        registry.register(StubTool(name));
+    }
+    registry
+}
+
 async fn test_runner(
     max_subagents: usize,
 ) -> (
@@ -114,36 +146,7 @@ async fn test_runner(
         None,
     ));
 
-    let registry = Arc::new(ToolRegistry::new());
-    for name in [
-        "read",
-        "glob",
-        "grep",
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
-        registry.register(StubTool(name));
-    }
+    let registry = stub_registry();
     let session_ctx = Arc::new(SessionToolContext::with_external(
         registry.enabled_tools(),
         registry.clone(),
@@ -162,38 +165,9 @@ async fn test_runner(
 
 #[test]
 fn read_only_and_default_filters_strip_disallowed_tools() {
-    let registry = Arc::new(ToolRegistry::new());
-    for name in [
-        "read",
-        "glob",
-        "grep",
-        "web_search",
-        "web_fetch",
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
-        registry.register(StubTool(name));
-    }
+    let registry = stub_registry();
+    registry.register(StubTool("web_search"));
+    registry.register(StubTool("web_fetch"));
     let base = SessionToolContext::with_external(registry.enabled_tools(), registry.clone());
 
     let ro = SubagentRunner::build_child_session_ctx(&base, true);
@@ -205,30 +179,7 @@ fn read_only_and_default_filters_strip_disallowed_tools() {
     for allowed in ["read", "glob", "grep", "web_search", "web_fetch"] {
         assert!(ro_names.contains(&allowed.to_owned()), "missing {allowed}");
     }
-    for blocked in [
-        "write",
-        "edit",
-        "bash",
-        "background_process",
-        "routines",
-        "manage_bots",
-        "message_agent",
-        "team_tasks",
-        "group_chat",
-        "follow_up",
-        "send_user",
-        "request_user_input",
-        "render_ui",
-        "render_preview",
-        "runtime",
-        "channel_send",
-        "channel_react",
-        "channel_profile",
-        "channel_schedule",
-        "channel_delivery",
-        "channel_roles",
-        "subagent",
-    ] {
+    for &blocked in NON_READ_ONLY_TOOLS {
         assert!(
             !ro_names.contains(&blocked.to_owned()),
             "read_only unexpectedly exposed {blocked}"
@@ -275,12 +226,12 @@ fn depth_limit_and_channel_group_refused() {
 
     // Background turn refused.
     ctx.conversation_id = Some("conv-1".to_owned());
-    ctx.turn = Turn::Background;
+    ctx.turn = TurnAuthority::Background;
     assert!(!SubagentRunner::is_spawn_context_allowed(&ctx));
     assert!(SubagentRunner::validate_spawn_context(&ctx).is_err());
 
     // Provisional routine turn refused.
-    ctx.turn = Turn::Main;
+    ctx.turn = TurnAuthority::Main;
     ctx.root_chat = Some(crate::runtime_context::RootChat {
         session_id: Some("routine:abc".to_owned()),
         conversation_id: "routine:abc".to_owned(),
@@ -297,13 +248,13 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         actor_id: "main".to_owned(),
         actor_is_main: true,
         desktop_turn: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         delegation_depth: 0,
         conversation_id: Some("desktop".to_owned()),
         session_id: Some("desktop".to_owned()),
         run_id: Some("parent-run".to_owned()),
         workspace_override: Some(PathBuf::from("/tmp/space-a")),
-        workspace_fenced: true,
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-a", "/tmp/space-a"),
         source_reads: reads,
         channel_receipt_id: Some("rcpt-1".to_owned()),
         telegram_card_dm_id: Some("tg-1".to_owned()),
@@ -343,7 +294,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         ),
     );
 
-    assert_eq!(child.turn, Turn::Background);
+    assert_eq!(child.turn, TurnAuthority::Background);
     assert!(!child.actor_is_main);
     assert!(!child.desktop_turn);
     assert_eq!(child.delegation_depth, 1);
@@ -353,7 +304,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         child.workspace_override,
         Some(PathBuf::from("/tmp/space-a"))
     );
-    assert!(child.workspace_fenced);
+    assert!(child.is_workspace_fenced());
     assert_eq!(child.source_reads.outside(), vec!["web_fetch".to_owned()]);
     assert!(child.operator_messages.read().unwrap().is_empty());
     assert!(child.root_chat.is_none());
@@ -583,7 +534,7 @@ async fn subagent_and_routines_tools_hidden_and_refused_in_subagent_turns() {
     let child_ctx = ToolExecutionContext {
         conversation_id: Some("subagent:r1".to_owned()),
         delegation_depth: 1,
-        turn: Turn::Background,
+        turn: TurnAuthority::Background,
         ..Default::default()
     };
     let group_ctx = ToolExecutionContext {

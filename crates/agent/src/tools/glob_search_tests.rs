@@ -87,3 +87,40 @@ async fn skips_credentials_env_and_runtime_db() {
     assert_eq!(files.len(), 1);
     assert!(files[0].as_str().unwrap().ends_with("notes.txt"));
 }
+
+#[tokio::test]
+async fn fenced_glob_rejects_escape_outside_workspace_override() {
+    let outside = tempfile::tempdir().unwrap();
+    let space = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "no").unwrap();
+    std::fs::write(space.path().join("inside.txt"), "ok").unwrap();
+
+    let tool = GlobSearchTool::new(outside.path().to_path_buf());
+    let ctx = ToolContext {
+        workspace_override: Some(space.path().to_path_buf()),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-glob", space.path()),
+        ..Default::default()
+    };
+    assert!(TypedTool::call(
+        &tool,
+        &ctx,
+        GlobSearchArgs {
+            pattern: "**/*".into(),
+            path: Some(outside.path().to_string_lossy().into_owned()),
+            limit: None,
+        },
+    )
+    .await
+    .is_err());
+    assert!(TypedTool::call(
+        &tool,
+        &ctx,
+        GlobSearchArgs {
+            pattern: "**/*".into(),
+            path: Some("..".into()),
+            limit: None,
+        },
+    )
+    .await
+    .is_err());
+}

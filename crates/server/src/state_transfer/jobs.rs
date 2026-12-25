@@ -81,6 +81,11 @@ impl TransferJobs {
         Ok(job)
     }
 
+    #[cfg(test)]
+    pub(super) fn begin_for_tests(&self, kind: &'static str, prefix: &str) -> Result<Job> {
+        self.begin(kind, prefix)
+    }
+
     pub fn get(&self, id: &str) -> Result<Job> {
         self.lock()
             .get(id)
@@ -96,15 +101,17 @@ impl TransferJobs {
         key: BundleKey,
         options: ExportOptions,
         server_name: String,
-    ) -> Result<Job> {
+    ) -> Result<(Job, tokio::sync::oneshot::Receiver<bool>)> {
         let dir = exports_dir(&home)?;
         sweep_exports(&dir);
         let job = self.begin("export", "exp")?;
         let jobs = self.clone();
         let id = job.id.clone();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let out = dir.join(format!("{id}.rdstate"));
             let result = super::export_bundle(&home, &pool, &out, key, options, server_name).await;
+            let ok = result.is_ok();
             let bytes = std::fs::metadata(&out).map(|meta| meta.len()).ok();
             jobs.update(&id, |job| match result {
                 Ok(manifest) => {
@@ -117,8 +124,9 @@ impl TransferJobs {
                     job.error = Some(error.to_string());
                 }
             });
+            let _ = done_tx.send(ok);
         });
-        Ok(job)
+        Ok((job, done_rx))
     }
 
     /// The file of a finished export.
@@ -136,6 +144,11 @@ impl TransferJobs {
         if job.kind != "export" {
             return Err(AppError::NotFound(format!("no export `{id}`")));
         }
+        if job.status == JobStatus::Running {
+            return Err(AppError::Conflict(format!(
+                "export `{id}` is still running"
+            )));
+        }
         let _ = std::fs::remove_file(exports_dir(home)?.join(format!("{id}.rdstate")));
         self.lock().remove(id);
         Ok(())
@@ -151,11 +164,13 @@ impl TransferJobs {
         bundle: PathBuf,
         upload_dir: PathBuf,
         key: BundleKey,
+        drain: crate::uploads::DrainGuard,
     ) -> Result<Job> {
         let job = match self.begin("import", "imp") {
             Ok(job) => job,
             Err(error) => {
                 let _ = std::fs::remove_dir_all(&upload_dir);
+                drop(drain);
                 return Err(error);
             }
         };
@@ -169,6 +184,7 @@ impl TransferJobs {
             };
             let result = super::stage_import(target, &bundle, key).await;
             let _ = tokio::fs::remove_dir_all(&upload_dir).await;
+            drop(drain);
             let staged = result.is_ok();
             jobs.update(&id, |job| match result {
                 Ok(staged) => {

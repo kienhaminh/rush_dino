@@ -32,10 +32,6 @@ set -euo pipefail
 #   --url https://host:28843       The address desktops reach the remote port at
 #                                  (default: this machine's own address; also
 #                                  RUSHDINO_PUBLIC_URL)
-#   --tailscale                    Reach the server only over Tailscale Serve instead
-#                                  (no open port; desktops must be in the same tailnet)
-#   TS_AUTHKEY=tskey-…             With --tailscale: join the tailnet without a login link
-#   TS_HOSTNAME=name               With --tailscale: the machine's tailnet name (default: rushdino)
 #   RUSHDINO_SERVICE_USER=name     The user that runs the server when installing as root
 # ---------------------------------------------------------------------------
 
@@ -60,35 +56,29 @@ error()   { echo -e "${RED}✖ ${1}${NC}" >&2; exit 1; }
 step()    { echo -e "\n${BLUE}${BOLD}${1}${NC}"; }
 
 SERVER_MODE=false
-SERVER_TAILSCALE=false
-SERVER_OPTION=""
+SERVER_URL_FLAG=false
 SERVER_URL="${RUSHDINO_PUBLIC_URL:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --server) SERVER_MODE=true ;;
-    # The default since the remote port; still accepted so older instructions keep working.
-    --no-tailscale) SERVER_TAILSCALE=false; SERVER_OPTION="$1" ;;
-    --tailscale) SERVER_TAILSCALE=true; SERVER_OPTION="$1" ;;
     --url)
       [[ $# -ge 2 ]] || error "--url needs an address, such as --url https://rushdino.example.com:28843"
-      SERVER_URL="$2"; SERVER_OPTION="$1"; shift ;;
-    --url=*) SERVER_URL="${1#--url=}"; SERVER_OPTION="--url" ;;
+      SERVER_URL="$2"; SERVER_URL_FLAG=true; shift ;;
+    --url=*) SERVER_URL="${1#--url=}"; SERVER_URL_FLAG=true ;;
     -h|--help)
       sed -n '/^# RushDino Installer/,/^# ----/p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//' \
-        || echo "Usage: install.sh [--server [--url https://host:28843 | --tailscale]]"
+        || echo "Usage: install.sh [--server [--url https://host:28843]]"
       exit 0
       ;;
-    *) error "Unknown option: $1 (expected --server, --url, --tailscale)" ;;
+    *) error "Unknown option: $1 (expected --server or --url)" ;;
   esac
   shift
 done
-if [[ -n "$SERVER_OPTION" && "$SERVER_MODE" == "false" ]]; then
-  error "${SERVER_OPTION} only applies to --server installs."
+if [[ "$SERVER_URL_FLAG" == "true" && "$SERVER_MODE" == "false" ]]; then
+  error "--url only applies to --server installs."
 fi
 SERVER_URL="${SERVER_URL%/}"
 if [[ -n "$SERVER_URL" ]]; then
-  [[ "$SERVER_TAILSCALE" == "false" ]] \
-    || error "--url is the remote port's address; with --tailscale the tailnet name is the address."
   [[ "$SERVER_URL" == https://* ]] \
     || error "--url must start with https://, such as https://rushdino.example.com:28843"
 fi
@@ -450,14 +440,13 @@ service_runtime=""
 
 # Runs a command as the service user, inside that user's systemd manager.
 as_service_user() {
-  local runtime_env=()
-  [[ -n "$service_runtime" ]] && runtime_env=("RUSHDINO_HOME=${service_runtime}")
+  local runtime_env=("XDG_RUNTIME_DIR=/run/user/${service_uid}")
+  [[ -n "$service_runtime" ]] && runtime_env+=("RUSHDINO_HOME=${service_runtime}")
   if [[ "$service_user" == "$(id -un)" ]]; then
-    env XDG_RUNTIME_DIR="/run/user/${service_uid}" "${runtime_env[@]}" "$@"
+    env "${runtime_env[@]}" "$@"
   else
     (cd / && runuser -u "$service_user" -- env \
       HOME="$service_home" USER="$service_user" LOGNAME="$service_user" \
-      XDG_RUNTIME_DIR="/run/user/${service_uid}" \
       DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${service_uid}/bus" \
       PATH="${install_dir}:/usr/local/bin:/usr/bin:/bin" \
       "${runtime_env[@]}" \
@@ -486,7 +475,7 @@ setup_service_user() {
     fi
   else
     command -v sudo >/dev/null 2>&1 \
-      || error "--server needs root or sudo (for linger, the firewall and Tailscale)."
+      || error "--server needs root or sudo (for linger and the firewall)."
     root_cmd=(sudo)
     service_user="$(id -un)"
     service_home="$HOME"
@@ -546,32 +535,6 @@ start_user_manager() {
   success "Linger on: the server starts at boot"
 }
 
-ensure_tailscale() {
-  if ! command -v tailscale >/dev/null 2>&1; then
-    info "  Installing Tailscale with its official script (https://tailscale.com/install.sh)..."
-    curl -fsSL https://tailscale.com/install.sh | "${root_cmd[@]}" sh \
-      || error "Tailscale did not install. Install it from https://tailscale.com/download and rerun."
-  fi
-  local state
-  state="$(tailscale status --json 2>/dev/null \
-    | sed -n 's/.*"BackendState"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  if [[ "$state" != "Running" ]]; then
-    local up_args=(up "--hostname=${TS_HOSTNAME:-rushdino}")
-    if [[ -n "${TS_AUTHKEY:-}" ]]; then
-      up_args+=("--auth-key=${TS_AUTHKEY}" --timeout=120s)
-    else
-      info "  Log this machine into your tailnet: open the link Tailscale prints below."
-    fi
-    "${root_cmd[@]}" tailscale "${up_args[@]}" \
-      || error "tailscale up failed. Check the auth key or the login, then rerun."
-  fi
-  # The service user runs `tailscale serve` itself (rushdino init --remote --tailnet).
-  "${root_cmd[@]}" tailscale set --operator="$service_user" \
-    || error "Could not let ${service_user} manage Tailscale Serve."
-  success "Tailscale is up"
-  info "  If Tailscale prints a link to enable Serve or HTTPS for your tailnet, open it once."
-}
-
 wait_healthy() {
   for _ in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:${RUSHDINO_PORT}/healthz" >/dev/null 2>&1; then
@@ -608,11 +571,6 @@ wait_remote_port() {
     sleep 0.5
   done
   warn "The remote port did not answer on 127.0.0.1:${REMOTE_PORT}. See ${service_runtime:-${service_home}/.rushdino}/logs/rushdino.log"
-}
-
-tailnet_name() {
-  tailscale status --json --peers=false 2>/dev/null \
-    | sed -n 's/.*"DNSName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | sed 's/\.$//'
 }
 
 # ---------------------------------------------------------------------------
@@ -703,62 +661,35 @@ if [[ "$SERVER_MODE" == "true" ]]; then
   [[ -n "${service_user:-}" ]] || setup_service_user
   write_service_shims
   start_user_manager
-  # A server this script set up with Tailscale before the remote port keeps it on a rerun.
-  if [[ -z "$SERVER_OPTION" ]] && command -v tailscale >/dev/null 2>&1 \
-    && "${root_cmd[@]}" tailscale serve status 2>/dev/null | grep -q "127.0.0.1:${RUSHDINO_PORT}"; then
-    SERVER_TAILSCALE=true
-    info "  Tailscale Serve already publishes this server: keeping Tailscale (--no-tailscale opens the remote port instead)."
-  fi
-  if [[ "$SERVER_TAILSCALE" == "true" ]]; then
-    ensure_tailscale
-    init_args=(--remote --tailnet)
-  else
-    init_args=(--remote)
-    [[ -n "$SERVER_URL" ]] && init_args+=(--url "$SERVER_URL")
-    open_remote_port
-  fi
+  init_args=(--remote)
+  [[ -n "$SERVER_URL" ]] && init_args+=(--url "$SERVER_URL")
+  open_remote_port
   as_service_user "${install_dir}/rushdino" init "${init_args[@]}" \
     || error "rushdino init failed (see above)."
   as_service_user "${install_dir}/rushdino" start || error "rushdino start failed (see above)."
   wait_healthy
-  [[ "$SERVER_TAILSCALE" == "true" ]] || wait_remote_port
+  wait_remote_port
 
   echo -e "\n${DIM}========================================${NC}"
   echo -e "🚀 ${GREEN}${BOLD}RushDino server is running!${NC}"
-  url_args=()
-  if [[ "$SERVER_TAILSCALE" == "true" ]]; then
-    name="$(tailnet_name)"
-    [[ -n "$name" ]] && url_args=(--url "https://${name}")
-  fi
-  # A one-time code the desktop pastes; the terminal never shows the operator secret. Without
-  # Tailscale it also carries the remote port's address and its certificate's pin.
-  connect_json="$(as_service_user "${install_dir}/rushdino" connect-code "${url_args[@]}" --json 2>/dev/null || true)"
+  # Desktop gets the HTTPS address and certificate pin from the one-time code.
+  connect_json="$(as_service_user "${install_dir}/rushdino" connect-code --json 2>/dev/null || true)"
   connect_code="$(sed -n 's/.*"code":"\([^"]*\)".*/\1/p' <<<"$connect_json")"
   address="$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' <<<"$connect_json")"
-  if [[ "$SERVER_TAILSCALE" == "true" ]]; then
-    echo -e "🌐 Address: ${BLUE}https://${name:-<this machine>.<tailnet>.ts.net}${NC}"
-    echo -e "\n${BOLD}Connect RushDino Desktop${NC} (on a computer in the same tailnet):"
-  else
-    echo -e "🌐 Address: ${BLUE}${address:-https://<this machine>:${REMOTE_PORT}}${NC}"
-    echo -e "\n${BOLD}Connect RushDino Desktop${NC} (from any computer that reaches TCP ${REMOTE_PORT} here):"
-  fi
+  echo -e "🌐 Address: ${BLUE}${address:-${SERVER_URL:-https://<this machine>:${REMOTE_PORT}}}${NC}"
+  echo -e "\n${BOLD}Connect RushDino Desktop${NC} (from any computer that reaches TCP ${REMOTE_PORT} here):"
   if [[ -n "$connect_code" ]]; then
-    echo -e "  Add server, then paste this one-time code (valid 15 minutes):"
+    echo -e "  Choose Remote server, then paste this one-time code (valid 15 minutes):"
     echo -e "\n    ${YELLOW}${BOLD}${connect_code}${NC}\n"
     echo -e "  Another desktop later: ${YELLOW}rushdino connect-code${NC}"
-  elif [[ "$SERVER_TAILSCALE" == "true" ]]; then
-    echo -e "  Add this address in the app; it shows a code to approve here:"
-    echo -e "  ${YELLOW}rushdino pair approve <CODE>${NC}"
   else
-    echo -e "  Make a code with ${YELLOW}rushdino connect-code${NC}, then paste it in Add server."
+    echo -e "  Run ${YELLOW}rushdino connect-code${NC}, then choose Remote server and paste the code."
   fi
-  if [[ "$SERVER_TAILSCALE" == "false" ]]; then
-    if [[ -z "$SERVER_URL" ]]; then
-      echo -e "  ${DIM}If other computers reach this server at another address (NAT, a domain name),"
-      echo -e "  rerun with --url https://<that address>:${REMOTE_PORT}, or pass the same --url to rushdino connect-code.${NC}"
-    fi
-    echo -e "  ${DIM}A cloud firewall (security group) must allow TCP ${REMOTE_PORT} too.${NC}"
+  if [[ -z "$SERVER_URL" ]]; then
+    echo -e "  ${DIM}If other computers reach this server at another address (NAT, a domain name),"
+    echo -e "  rerun with --url https://<that address>:${REMOTE_PORT}, or pass the same --url to rushdino connect-code.${NC}"
   fi
+  echo -e "  ${DIM}A cloud firewall (security group) must allow TCP ${REMOTE_PORT} too.${NC}"
   echo -e "\n${BOLD}Next:${NC} connect a model provider from the desktop app (or ${YELLOW}rushdino configure${NC})."
   exit 0
 fi

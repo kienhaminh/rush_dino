@@ -283,6 +283,23 @@ pub trait Tool: Send + Sync {
         self.concurrency_safe()
     }
 
+    /// Whether this invocation is permitted inside a read-only subagent (`read_only: true`).
+    fn allows_in_read_only_subagent(&self, _args: &Value) -> bool {
+        crate::engine::subagents::READ_ONLY_TOOLS.contains(&self.name())
+    }
+
+    /// Whether this invocation mutates state, publishes, or starts asynchronous work that
+    /// must be blocked while a routine result is provisional.
+    fn blocks_provisional_routine(&self, _args: &Value) -> bool {
+        false
+    }
+
+    /// Whether this invocation polls the status of an ongoing job so `RepeatGuard` applies
+    /// the more generous status-poll ceiling and alternating-cycle exemption.
+    fn is_status_poll(&self, _args: &Value) -> bool {
+        false
+    }
+
     /// Longest one call may run before it fails as `timeout`; `None` lets it
     /// run until it returns.
     fn timeout(&self) -> Option<Duration> {
@@ -360,6 +377,21 @@ pub trait TypedTool: Send + Sync {
         self.metadata().concurrency_safe
     }
 
+    /// See [`Tool::allows_in_read_only_subagent`].
+    fn allows_in_read_only_subagent(&self, _args: &Value) -> bool {
+        crate::engine::subagents::READ_ONLY_TOOLS.contains(&Self::SPEC.name)
+    }
+
+    /// See [`Tool::blocks_provisional_routine`].
+    fn blocks_provisional_routine(&self, _args: &Value) -> bool {
+        false
+    }
+
+    /// See [`Tool::is_status_poll`].
+    fn is_status_poll(&self, _args: &Value) -> bool {
+        false
+    }
+
     /// See [`Tool::returns_outside_content`].
     fn returns_outside_content(&self, _args: &Value) -> bool {
         self.metadata().source.is_external()
@@ -421,6 +453,18 @@ impl<T: TypedTool> Tool for T {
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
         TypedTool::concurrency_safe_for_args(self, args)
+    }
+
+    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
+        TypedTool::allows_in_read_only_subagent(self, args)
+    }
+
+    fn blocks_provisional_routine(&self, args: &Value) -> bool {
+        TypedTool::blocks_provisional_routine(self, args)
+    }
+
+    fn is_status_poll(&self, args: &Value) -> bool {
+        TypedTool::is_status_poll(self, args)
     }
 
     fn timeout(&self) -> Option<Duration> {

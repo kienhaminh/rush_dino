@@ -258,76 +258,65 @@ mod recovery {
     }
 
     #[tokio::test]
-    async fn a_run_refused_its_lane_is_failed() {
-        let (runtime, pool) = AgentRuntime::in_memory().await;
-        let pending = PendingAssistantRuns::default();
-        insert(&runtime, "refused").await;
-        refuse_starts(&pool).await;
+    async fn admission_failures_leave_no_job_and_set_terminal_state() {
+        enum Case {
+            RefusedLane,
+            OneReadFailure,
+            PersistentReadFailure,
+            AbortWithReadFailure,
+            DeletedRow,
+        }
 
-        let (held, _rx) = job("refused");
-        assert!(pending.admit(&runtime, held).await.is_err());
-        assert!(pending.take("refused").await.is_none());
-        let run = runtime.get_run("refused").await.expect("run");
-        assert_eq!(run.state, RunState::Failed);
-    }
+        for (case, id, expected_state) in [
+            (Case::RefusedLane, "refused", Some(RunState::Failed)),
+            (Case::OneReadFailure, "unread-once", Some(RunState::Failed)),
+            (
+                Case::PersistentReadFailure,
+                "unread-all",
+                Some(RunState::Failed),
+            ),
+            (
+                Case::AbortWithReadFailure,
+                "aborting",
+                Some(RunState::Aborted),
+            ),
+            (Case::DeletedRow, "deleted", None),
+        ] {
+            let (runtime, pool) = AgentRuntime::in_memory().await;
+            let pending = PendingAssistantRuns::default();
+            if expected_state.is_some() {
+                insert(&runtime, id).await;
+            }
+            match case {
+                Case::RefusedLane => refuse_starts(&pool).await,
+                Case::OneReadFailure => runtime.fail_next_reads(1),
+                Case::PersistentReadFailure => runtime.fail_next_reads(3),
+                Case::AbortWithReadFailure => {
+                    sqlx::query("UPDATE runtime_runs SET abort_requested=1 WHERE id=?1")
+                        .bind(id)
+                        .execute(pool.as_ref())
+                        .await
+                        .expect("request abort");
+                    runtime.fail_next_reads(1);
+                }
+                Case::DeletedRow => {}
+            }
 
-    #[tokio::test]
-    async fn a_run_whose_admission_read_fails_is_failed() {
-        let runtime = AgentRuntime::in_memory().await.0;
-        let pending = PendingAssistantRuns::default();
-        insert(&runtime, "unread").await;
-        runtime.fail_next_reads(1);
-
-        let (held, _rx) = job("unread");
-        assert!(pending.admit(&runtime, held).await.is_err());
-        assert!(pending.take("unread").await.is_none());
-        let run = runtime.get_run("unread").await.expect("run");
-        assert_eq!(run.state, RunState::Failed);
-    }
-
-    #[tokio::test]
-    async fn a_run_whose_rows_stay_unreadable_through_admission_is_failed() {
-        let runtime = AgentRuntime::in_memory().await.0;
-        let pending = PendingAssistantRuns::default();
-        insert(&runtime, "unread").await;
-        runtime.fail_next_reads(3);
-
-        let (held, _rx) = job("unread");
-        assert!(pending.admit(&runtime, held).await.is_err());
-        runtime.fail_next_reads(0);
-        let run = runtime.get_run("unread").await.expect("run");
-        assert_eq!(run.state, RunState::Failed);
-        assert_eq!(
-            run.error.as_deref(),
-            Some("The run could not enter its conversation lane.")
-        );
-    }
-
-    #[tokio::test]
-    async fn an_aborted_run_whose_admission_read_fails_ends_aborted() {
-        let (runtime, pool) = AgentRuntime::in_memory().await;
-        let pending = PendingAssistantRuns::default();
-        insert(&runtime, "aborting").await;
-        sqlx::query("UPDATE runtime_runs SET abort_requested=1 WHERE id='aborting'")
-            .execute(pool.as_ref())
-            .await
-            .expect("request abort");
-        runtime.fail_next_reads(1);
-
-        let (held, _rx) = job("aborting");
-        assert!(pending.admit(&runtime, held).await.is_err());
-        let run = runtime.get_run("aborting").await.expect("run");
-        assert_eq!(run.state, RunState::Aborted);
-    }
-
-    #[tokio::test]
-    async fn a_run_that_is_not_admitted_leaves_no_job_behind() {
-        let runtime = AgentRuntime::in_memory().await.0;
-        let pending = PendingAssistantRuns::default();
-        // A reset deleted the row before the run reached the lane.
-        let (job, _rx) = job("deleted");
-        assert!(pending.admit(&runtime, job).await.is_err());
-        assert!(pending.take("deleted").await.is_none());
+            let (held, _rx) = job(id);
+            assert!(pending.admit(&runtime, held).await.is_err(), "{id}");
+            assert!(pending.take(id).await.is_none(), "{id}");
+            if let Some(state) = expected_state {
+                runtime.fail_next_reads(0);
+                let run = runtime.get_run(id).await.expect("run");
+                assert_eq!(run.state, state, "{id}");
+                if matches!(case, Case::PersistentReadFailure) {
+                    assert_eq!(
+                        run.error.as_deref(),
+                        Some("The run could not enter its conversation lane.")
+                    );
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -457,7 +446,7 @@ mod authority {
     use crate::{
         background_processes::BackgroundProcesses,
         background_scope::BackgroundKind,
-        caller::Turn,
+        caller::TurnAuthority,
         engine::{deps::EngineBuildInput, AgentConfig, AgentEngine},
         pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource},
         runtime::{AgentRuntime, AssistantRunParams, RunOriginMetadata},
@@ -534,6 +523,7 @@ mod authority {
                 background_processes: BackgroundProcesses::new(home.join("bg")),
                 tool_contributors: Vec::new(),
                 attachment_hydrator: None,
+                image_artifact_sink: None,
             },
             "openrouter".to_owned(),
             AuthMethod::ApiKey,
@@ -548,43 +538,43 @@ mod authority {
         let dm = Some(rushdino_common::models::TELEGRAM_DM_SOURCE);
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, dm),
-            Turn::Main
+            TurnAuthority::Main
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, dm),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("desktop")),
-            Turn::Main
+            TurnAuthority::Main
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("session")),
-            Turn::Main
+            TurnAuthority::Main
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("channel")),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("agent")),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, None),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, Some("desktop")),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, Some("session")),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, Some("channel")),
-            Turn::Agent
+            TurnAuthority::Agent
         );
         assert_eq!(
             resolve_turn(
@@ -592,11 +582,11 @@ mod authority {
                 Some(BackgroundKind::MachineReview),
                 Some("desktop")
             ),
-            Turn::Background
+            TurnAuthority::Background
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, Some("background")),
-            Turn::Background
+            TurnAuthority::Background
         );
     }
 
@@ -647,28 +637,28 @@ mod authority {
                 "r-op-desktop",
                 "desktop",
                 AdmissionOrigin::DirectOperator,
-                Turn::Main,
+                TurnAuthority::Main,
                 true,
             ),
             (
                 "r-teammate-wake",
                 "desktop",
                 AdmissionOrigin::Untrusted,
-                Turn::Agent,
+                TurnAuthority::Agent,
                 true,
             ),
             (
                 "r-channel-untrusted",
                 "channel-tg1",
                 AdmissionOrigin::Untrusted,
-                Turn::Agent,
+                TurnAuthority::Agent,
                 false,
             ),
             (
                 "r-channel-direct",
                 "channel-tg1",
                 AdmissionOrigin::DirectOperator,
-                Turn::Agent,
+                TurnAuthority::Agent,
                 false,
             ),
         ] {
@@ -711,7 +701,7 @@ mod authority {
             let sys = &prepared.messages[0].content;
             assert_eq!(
                 sys.contains("PERSONAL_MAIN_INSTRUCTION"),
-                expected_turn == Turn::Main,
+                expected_turn == TurnAuthority::Main,
                 "{run_id}"
             );
             assert_eq!(

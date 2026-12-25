@@ -1,1 +1,0 @@
-The item's condition does not hold for this request.

@@ -99,8 +99,8 @@ pub(crate) async fn sync_changes(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "UPDATE dream_issues AS i SET status='reopened',priority=0,updated_at=?1
          WHERE status IN ('measuring','improved') AND EXISTS (
-           SELECT 1 FROM dream_changes c LEFT JOIN dream_sim_entries h ON h.change_id=c.id
-           WHERE c.id=i.change_id AND (c.undone_at IS NOT NULL OR h.status='reverted'))",
+           SELECT 1 FROM dream_changes c
+           WHERE c.id=i.change_id AND c.undone_at IS NOT NULL)",
     )
     .bind(Utc::now().to_rfc3339())
     .execute(pool)

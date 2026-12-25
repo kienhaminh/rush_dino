@@ -8,15 +8,17 @@ use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, T
 use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
-use crate::spaces::{kinds::NewFileKind, SpaceStore};
+use crate::spaces::{
+    kinds::NewFileKind,
+    local_jobs::{self, CellEdit, Content, Creation, TextEdit},
+    SpaceStore,
+};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceAction {
     /// Queue a metadata-only availability check on the linked device. Requires path and operation_id.
     EnqueueLocalCheck,
-    /// Read linked text (up to 32 KiB). Requires path and operation_id.
-    EnqueueLocalRead,
     /// Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
     EnqueueLocalRender,
     /// Get a queued job and its result using operation_id.
@@ -27,16 +29,71 @@ pub enum SpaceAction {
     ListSpaces,
     /// Resolve the current Space or ensure the personal Space for a delivery with no specified destination. Use its id as space_id.
     DefaultSpace,
-    /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas).
+    /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas, a
+    /// `*.slides` folder one deck).
     ListFiles,
-    /// Queue a text read on the desktop.
+    /// Queue a read on the desktop of a text, PDF or Office file.
     ReadFile,
     /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
     WriteFile,
+    /// Queue replacements of exact passages in a text, Word or PowerPoint file, or new cells of an
+    /// Excel file.
+    EditFile,
+    /// Queue a rename of a file, folder, canvas or deck, or its move to another folder.
+    MoveFile,
+    /// Queue a copy of a file, folder, canvas or deck, or its export as another kind of file.
+    CopyFile,
+    /// Queue a move of a file, folder, canvas or deck to the Trash.
+    DeleteFile,
+    /// See a page (.html, .svg) as it runs on the desktop, with its script errors, or one of a PDF.
+    ViewPage,
     /// Make a folder.
     CreateFolder,
-    /// Make an empty named file or initialize a canvas, svg_frame, song or doc from its template.
+    /// Make an empty named file or initialize a canvas, slides, svg_frame, song or doc from its template.
     CreateFile,
+}
+
+/// Default bounded long-poll wait for `local_job_status` when `wait_ms` is omitted.
+const DEFAULT_STATUS_WAIT_MS: u64 = 3_000;
+/// `view_page` waits for the picture itself: it can only be shown with the call that asked.
+const DEFAULT_VIEW_WAIT_MS: u64 = 10_000;
+const VIEW_WIDTH: u32 = 1280;
+const VIEW_HEIGHT: u32 = 900;
+const PAPER_HEIGHT: u32 = 1920;
+
+impl SpaceAction {
+    pub fn is_read_only(&self) -> bool {
+        match self {
+            Self::ListSpaces
+            | Self::DefaultSpace
+            | Self::ListFiles
+            | Self::ReadFile
+            | Self::ViewPage
+            | Self::EnqueueLocalCheck
+            | Self::LocalJobStatus => true,
+            Self::WriteFile
+            | Self::EditFile
+            | Self::MoveFile
+            | Self::CopyFile
+            | Self::DeleteFile
+            | Self::CreateFile
+            | Self::CreateFolder
+            | Self::EnqueueLocalRender
+            | Self::CancelLocalJob => false,
+        }
+    }
+
+    pub fn blocks_provisional_routine(&self) -> bool {
+        !self.is_read_only()
+    }
+
+    pub fn is_status_poll(&self) -> bool {
+        matches!(self, Self::LocalJobStatus)
+    }
+}
+
+fn parse_action(args: &Value) -> Option<SpaceAction> {
+    serde_json::from_value(args.get("action")?.clone()).ok()
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -51,21 +108,49 @@ pub struct SpaceArgs {
     /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
     /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
     /// solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
-    /// null for a rest. Instruments are General MIDI program numbers. Drum tracks can include
-    /// steps {kick, snare, hat}, each with 16 booleans per bar. Read the song before editing,
-    /// preserve other fields, and use the read revision. On conflict, reread and merge the edit.
+    /// null for a rest. Instruments are General MIDI program numbers. A drum track holds one bar,
+    /// repeated through the song, in steps {kick, snare, hat}: arrays of exactly 16 booleans; a
+    /// row of any other length is not played. Read the song before editing, preserve other
+    /// fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
-    /// `modifiedAt` from your last read_file of this path; required to replace an existing file
-    /// (write_file)
+    /// Replacements for edit_file, applied in order to the file as it is then; if one fails none is
+    /// written
+    pub edits: Option<Vec<TextEdit>>,
+    /// What to put into the cells of an .xlsx file, by cell (edit_file)
+    pub cells: Option<Vec<CellEdit>>,
+    /// New path relative to My Space, with the name and ending (move_file, copy_file)
+    pub to: Option<String>,
+    /// Line to start reading from (read_file; 0-indexed, default 0)
+    pub offset: Option<u64>,
+    /// Maximum number of lines to read (read_file; default as many as fit in 32 KiB)
+    #[schemars(range(min = 1))]
+    pub limit: Option<u64>,
+    /// Window width in CSS pixels (view_page; default 1280, a phone is about 390)
+    #[schemars(range(min = 240, max = 1920))]
+    pub width: Option<u32>,
+    /// Window height in CSS pixels (view_page; default 900)
+    #[schemars(range(min = 240, max = 1920))]
+    pub height: Option<u32>,
+    /// How far down the page to look, in CSS pixels (view_page; default 0)
+    pub top: Option<u32>,
+    /// Page of a PDF to look at (view_page; default 1), or the page, slide or sheet of a PDF or
+    /// Office file to read from (read_file), from 1
+    #[schemars(range(min = 1))]
+    pub page: Option<u32>,
+    /// `modified_at` from your last completed `local_job_status` response for this path; required
+    /// to replace an existing file (write_file)
     pub expected_modified_at: Option<String>,
     /// Destination folder relative to My Space root (create_folder or create_file); omit for root.
     pub parent: Option<String>,
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
-    /// file (exact filename), canvas, svg_frame (inside a canvas or page), song, video or doc (create_file)
+    /// file (exact filename), canvas, slides, svg_frame (inside a canvas or page), song, video or doc (create_file)
     pub kind: Option<NewFileKind>,
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
+    /// Optional bounded wait in milliseconds for `local_job_status` (default 3000) and `view_page`
+    /// (default 10000), capped at 10000; pass 0 for immediate return.
+    pub wait_ms: Option<u64>,
 }
 
 pub struct SpaceTool {
@@ -90,15 +175,46 @@ impl TypedTool for SpaceTool {
         ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
     }
 
-    /// The operator's Spaces stay out of turns started by an outside channel's message.
     fn offered(&self, ctx: &ToolContext) -> bool {
-        rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
+        reaches_spaces(ctx)
+    }
+
+    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_read_only())
+    }
+
+    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_read_only())
+    }
+
+    fn blocks_provisional_routine(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.blocks_provisional_routine())
+    }
+
+    fn is_status_poll(&self, args: &Value) -> bool {
+        parse_action(args).is_some_and(|a| a.is_status_poll())
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         // Spaces and entries are HTTP records, serialized in camelCase.
         self.run(ctx, args).await.map(snake_case_keys)
     }
+}
+
+/// The operator's Spaces stay out of turns started by an outside channel's message or fenced to
+/// a server folder.
+pub(super) fn reaches_spaces(ctx: &ToolContext) -> bool {
+    let space_allowed = match ctx.space_binding {
+        rushdino_agent::SpaceBinding::DesktopSpace { .. } | rushdino_agent::SpaceBinding::None => {
+            true
+        }
+        rushdino_agent::SpaceBinding::LegacyPinnedFolder { .. } => false,
+    };
+    rushdino_agent::channel_turn::channel_of_context(ctx).is_none()
+        && ctx.telegram_card_dm_id.is_none()
+        && ctx.channel_receipt_id.is_none()
+        && !ctx.channel_group
+        && space_allowed
 }
 
 fn space_file_link(space_id: &str, path: &str) -> String {
@@ -114,22 +230,79 @@ fn space_file_link(space_id: &str, path: &str) -> String {
     format!("rushdino://space/{space_id}/{encoded}")
 }
 
-fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
+pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {
     job["spaceId"] = json!(space_id);
+    // Bots took it for the operation_id, which every action asks for.
+    if let Some(job) = job.as_object_mut() {
+        job.remove("id");
+    }
     if !include_link {
         return;
     }
-    let job_path = job["path"].as_str().map(str::to_owned);
+    let is_done = job["state"] == "completed" && job["result"] != "failed";
+    let job_path = match job["kind"].as_str() {
+        // What there is to open is what was made of it, or nothing any more.
+        Some("trash") if is_done => None,
+        Some("move" | "copy") if is_done => job["result"].as_str(),
+        _ => job["path"].as_str(),
+    };
+    let job_path = job_path.map(str::to_owned);
     if let Some(path) = job_path.as_deref().filter(|p| !p.is_empty()) {
         job["link"] = json!(space_file_link(space_id, path));
     }
     if job["state"].as_str() == Some("completed") {
-        if let Some(result) = job["result"]
-            .as_str()
-            .filter(|p| !p.is_empty() && Some(*p) != job_path.as_deref())
-        {
-            job["resultLink"] = json!(space_file_link(space_id, result));
+        let kind = job["kind"].as_str();
+        if let Some(result) = job["result"].as_str().filter(|p| !p.is_empty()) {
+            let is_render_output = matches!(kind, Some("render" | "extract"))
+                && !matches!(result, "available" | "failed" | "changed" | "unavailable");
+            let is_create_output =
+                kind == Some("create") && result != "failed" && Some(result) != job_path.as_deref();
+            if is_render_output || is_create_output {
+                job["resultLink"] = json!(space_file_link(space_id, result));
+            }
         }
+    }
+}
+
+/// Marks what a job brought from a file, or from a page that ran, as text from outside.
+pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
+    // `from` and `to` count from 1, `offset` from 0: the line after `to` is offset `to`.
+    if let Some(to) = job["lines"]["to"]
+        .as_u64()
+        .filter(|to| job["lines"]["total"].as_u64().is_some_and(|all| *to < all))
+    {
+        job["lines"]["nextOffset"] = json!(to);
+    }
+    if let Some(problems) = job.get_mut("problems").and_then(Value::as_array_mut) {
+        for problem in problems {
+            ctx.source_reads.record_outside("space");
+            *problem = json!(rushdino_security::spotlight::wrap(
+                "space",
+                problem.as_str().unwrap_or_default()
+            ));
+        }
+    }
+    // They name sheets of the file.
+    if let Some(notes) = job["notes"].as_array() {
+        ctx.source_reads.record_outside("space");
+        let notes: Vec<&str> = notes.iter().filter_map(Value::as_str).collect();
+        job["notes"] = json!(rushdino_security::spotlight::wrap(
+            "space",
+            &notes.join("\n")
+        ));
+    }
+    if !matches!(job["kind"].as_str(), Some("read" | "sound")) {
+        return;
+    }
+    if let Some(body) = job["result"].as_str().and_then(|s| s.strip_prefix("text:")) {
+        ctx.source_reads.record_outside("space");
+        job["result"] = json!(format!(
+            "text:{}",
+            rushdino_security::spotlight::wrap("space", body)
+        ));
+    }
+    if let Some(values) = job["values"].as_str() {
+        job["values"] = json!(rushdino_security::spotlight::wrap("space", values));
     }
 }
 
@@ -150,11 +323,17 @@ impl SpaceTool {
             SpaceAction::ListSpaces | SpaceAction::DefaultSpace => unreachable!("handled above"),
             SpaceAction::ReadFile
             | SpaceAction::EnqueueLocalCheck
-            | SpaceAction::EnqueueLocalRead
             | SpaceAction::EnqueueLocalRender
             | SpaceAction::LocalJobStatus
             | SpaceAction::CancelLocalJob => {
-                self.store.check_turn_may_change(ctx, &id).await?;
+                if matches!(
+                    args.action,
+                    SpaceAction::EnqueueLocalRender | SpaceAction::CancelLocalJob
+                ) {
+                    self.store.check_turn_may_change(ctx, &id).await?;
+                } else {
+                    self.store.check_turn_may_read(ctx, &id).await?;
+                }
                 let operation = if matches!(args.action, SpaceAction::ReadFile) {
                     args.operation_id
                         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
@@ -163,68 +342,79 @@ impl SpaceTool {
                 };
                 let chat = ctx.conversation_id.as_deref().unwrap_or_default();
                 match args.action {
-                    SpaceAction::ReadFile
-                    | SpaceAction::EnqueueLocalRead
-                    | SpaceAction::EnqueueLocalRender => {
+                    SpaceAction::ReadFile | SpaceAction::EnqueueLocalRender => {
                         if chat.trim().is_empty() {
                             return Err(AppError::Validation(
                                 "Local content requires a chat".into(),
                             ));
                         }
-                        let kind = if matches!(
-                            args.action,
-                            SpaceAction::ReadFile | SpaceAction::EnqueueLocalRead
-                        ) {
-                            "read"
+                        let content = if matches!(args.action, SpaceAction::EnqueueLocalRender) {
+                            Content::Render
                         } else {
-                            "render"
+                            Content::Read {
+                                offset: args.offset.unwrap_or(0),
+                                limit: args.limit,
+                                page: args.page,
+                            }
                         };
                         let path = require_non_empty(args.path, "path")?;
-                        let mut job = crate::spaces::local_jobs::enqueue_content(
+                        let mut job = local_jobs::enqueue_content(
                             self.store.pool(),
                             &id,
                             &path,
                             &operation,
-                            kind,
+                            content,
                             &bot,
                             chat,
                         )
                         .await?;
-                        job["operationId"] = json!(operation);
+                        spotlight_read_result(ctx, &mut job);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::EnqueueLocalCheck => {
                         let path = require_non_empty(args.path, "path")?;
-                        let mut job = crate::spaces::local_jobs::enqueue(
-                            self.store.pool(),
-                            &id,
-                            &path,
-                            &operation,
-                        )
-                        .await?;
+                        let mut job =
+                            local_jobs::enqueue(self.store.pool(), &id, &path, &operation).await?;
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::LocalJobStatus => {
-                        let mut job = crate::spaces::local_jobs::status_for(
-                            self.store.pool(),
-                            &id,
-                            &operation,
-                            &bot,
-                            chat,
-                        )
-                        .await?;
+                        let wait_ms = args.wait_ms.unwrap_or(DEFAULT_STATUS_WAIT_MS);
+                        let mut job = if wait_ms > 0 {
+                            local_jobs::wait_for_job_completion(
+                                self.store.pool(),
+                                &id,
+                                &operation,
+                                &bot,
+                                chat,
+                                ctx.mission_id.as_deref(),
+                                wait_ms,
+                            )
+                            .await?
+                        } else {
+                            local_jobs::status_for_mission(
+                                self.store.pool(),
+                                &id,
+                                &operation,
+                                &bot,
+                                chat,
+                                ctx.mission_id.as_deref(),
+                            )
+                            .await?
+                        };
+                        spotlight_read_result(ctx, &mut job);
                         attach_space_link(&id, &mut job, true);
                         Ok(job)
                     }
                     SpaceAction::CancelLocalJob => {
-                        let mut job = crate::spaces::local_jobs::cancel_for(
+                        let mut job = local_jobs::cancel_for_mission(
                             self.store.pool(),
                             &id,
                             &operation,
                             &bot,
                             chat,
+                            ctx.mission_id.as_deref(),
                         )
                         .await?;
                         attach_space_link(&id, &mut job, true);
@@ -233,41 +423,88 @@ impl SpaceTool {
                     _ => unreachable!(),
                 }
             }
-            SpaceAction::ListFiles => self.store.tree(&id).await,
-            SpaceAction::WriteFile => {
+            SpaceAction::ListFiles => {
+                self.store.check_turn_may_read(ctx, &id).await?;
+                self.store.tree(&id).await
+            }
+            SpaceAction::ViewPage => self.view_page(ctx, &id, args).await,
+            SpaceAction::WriteFile
+            | SpaceAction::EditFile
+            | SpaceAction::MoveFile
+            | SpaceAction::CopyFile
+            | SpaceAction::DeleteFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
+                let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+                if chat.trim().is_empty() {
+                    return Err(AppError::Validation("Local content requires a chat".into()));
+                }
                 let path = require_non_empty(args.path, "path")?;
-                if path.to_ascii_lowercase().ends_with(".rdvideo") {
+                if matches!(args.action, SpaceAction::WriteFile | SpaceAction::EditFile)
+                    && path.to_ascii_lowercase().ends_with(".rdvideo")
+                {
                     return Err(AppError::Validation(
-                        "video projects must be changed with typed video edits".into(),
+                        "a video project is not edited as text: the operator edits it in the app, and the video tool sets its retouch".into(),
                     ));
                 }
-                let content = args
-                    .content
-                    .ok_or_else(|| AppError::Validation("content is required".into()))?;
+                let to = args.to.map(|to| to.trim().trim_matches('/').to_owned());
+                let to = || {
+                    to.as_deref()
+                        .filter(|to| !to.is_empty())
+                        .ok_or_else(|| AppError::Validation("to is required".into()))
+                };
+                let creation = match args.action {
+                    SpaceAction::MoveFile => Creation::Move(to()?),
+                    SpaceAction::CopyFile => Creation::Copy(to()?),
+                    SpaceAction::DeleteFile => Creation::Trash,
+                    SpaceAction::EditFile => match (args.edits, args.cells) {
+                        (Some(edits), None) => Creation::Edits(edits),
+                        (None, Some(cells)) => Creation::Cells(cells),
+                        _ => {
+                            return Err(AppError::Validation(
+                                "edits is required, or cells for an .xlsx file".into(),
+                            ))
+                        }
+                    },
+                    _ => Creation::Text {
+                        content: args
+                            .content
+                            .ok_or_else(|| AppError::Validation("content is required".into()))?,
+                        revision: args.expected_modified_at,
+                    },
+                };
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = crate::spaces::local_jobs::enqueue_create(
+                let mut job = local_jobs::enqueue_create(
                     self.store.pool(),
                     &id,
                     &path,
                     &operation,
-                    crate::spaces::local_jobs::Creation::Text {
-                        content,
-                        revision: args.expected_modified_at,
-                    },
+                    creation,
                     &bot,
-                    ctx.conversation_id.as_deref().unwrap_or_default(),
+                    chat,
                 )
                 .await?;
-                job["operationId"] = json!(operation);
                 attach_space_link(&id, &mut job, true);
                 Ok(job)
             }
             SpaceAction::CreateFolder | SpaceAction::CreateFile => {
                 self.store.check_turn_may_change(ctx, &id).await?;
-                let name = require_non_empty(args.name, "name")?;
+                let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+                if chat.trim().is_empty() {
+                    return Err(AppError::Validation("Local content requires a chat".into()));
+                }
+                // A folder may come as its path, as every other action takes it.
+                let (parent, name) = match (args.name, args.path) {
+                    (None, Some(path)) if matches!(args.action, SpaceAction::CreateFolder) => {
+                        let path = path.trim_matches('/');
+                        match path.rsplit_once('/') {
+                            Some((parent, name)) => (Some(parent.to_owned()), name.to_owned()),
+                            None => (None, path.to_owned()),
+                        }
+                    }
+                    (name, _) => (args.parent, require_non_empty(name, "name")?),
+                };
                 let kind = if matches!(args.action, SpaceAction::CreateFolder) {
                     None
                 } else {
@@ -284,13 +521,14 @@ impl SpaceTool {
                 let template = match kind {
                     None => "folder",
                     Some(NewFileKind::Canvas) => "canvas",
+                    Some(NewFileKind::Slides) => "slides",
                     Some(NewFileKind::Video) => "video",
                     Some(NewFileKind::Song) => "song",
                     Some(NewFileKind::SvgFrame) => "svg_frame",
                     Some(NewFileKind::Doc) => "doc",
                     Some(NewFileKind::File) => "file",
                 };
-                let parent = args.parent.as_deref().unwrap_or("").trim_matches('/');
+                let parent = parent.as_deref().unwrap_or("").trim_matches('/');
                 let leaf = kind.map_or_else(
                     || name.clone(),
                     |k| crate::spaces::kinds::with_extension(&name, k),
@@ -303,17 +541,16 @@ impl SpaceTool {
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = crate::spaces::local_jobs::enqueue_create(
+                let mut job = local_jobs::enqueue_create(
                     self.store.pool(),
                     &id,
                     &path,
                     &operation,
-                    crate::spaces::local_jobs::Creation::Template(template),
+                    Creation::Template(template),
                     &bot,
-                    ctx.conversation_id.as_deref().unwrap_or_default(),
+                    chat,
                 )
                 .await?;
-                job["operationId"] = json!(operation);
                 attach_space_link(
                     &id,
                     &mut job,
@@ -322,6 +559,80 @@ impl SpaceTool {
                 Ok(job)
             }
         }
+    }
+}
+
+impl SpaceTool {
+    /// Runs the page on the desktop and shows this turn's model its picture. A look still
+    /// waiting is taken up again with the same `operation_id`.
+    async fn view_page(&self, ctx: &ToolContext, space: &str, args: SpaceArgs) -> Result<Value> {
+        self.store.check_turn_may_read(ctx, space).await?;
+        let bot = ctx.actor_or_main();
+        let chat = ctx.conversation_id.as_deref().unwrap_or_default();
+        if chat.trim().is_empty() {
+            return Err(AppError::Validation("Local content requires a chat".into()));
+        }
+        let path = require_non_empty(args.path, "path")?;
+        // A PDF's page is on paper: seen whole, unless asked otherwise.
+        let is_paper = path.to_ascii_lowercase().ends_with(".pdf");
+        let tall = if is_paper { PAPER_HEIGHT } else { VIEW_HEIGHT };
+        let (width, height) = (
+            args.width.unwrap_or(VIEW_WIDTH),
+            args.height.unwrap_or(tall),
+        );
+        if ![width, height].iter().all(|v| (240..=1920).contains(v)) {
+            return Err(AppError::Validation(
+                "Window sides must be 240-1920 pixels".into(),
+            ));
+        }
+        let operation = args
+            .operation_id
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let look = Content::Look {
+            width,
+            height,
+            top: args.top.unwrap_or(0),
+            page: args.page,
+        };
+        let pool = self.store.pool();
+        local_jobs::enqueue_content(pool, space, &path, &operation, look, bot, chat).await?;
+        let mut job = local_jobs::wait_for_job_completion(
+            pool,
+            space,
+            &operation,
+            bot,
+            chat,
+            ctx.mission_id.as_deref(),
+            args.wait_ms.unwrap_or(DEFAULT_VIEW_WAIT_MS),
+        )
+        .await?;
+        match (job["state"].as_str(), job["result"].as_str()) {
+            (Some("completed"), Some("seen")) => {
+                let picture = local_jobs::brought_file(pool, space, &operation).await?;
+                job["picture"] = match picture {
+                    Some(picture) if ctx.tool_image.is_some() => {
+                        super::vision::attach(ctx, move || Ok(picture)).await?
+                    }
+                    _ => {
+                        json!({"attached": false, "reason": "This model cannot be shown pictures here; go by problems and page_height."})
+                    }
+                };
+            }
+            (Some("completed"), Some("unsupported")) => {
+                job["reason"] = json!(
+                    "The operator's computer cannot run pages for you. Check the file by reading it, and say that you have not seen it."
+                );
+            }
+            (Some("waiting_for_device" | "running"), _) => {
+                job["reason"] = json!(
+                    "The desktop has not answered yet. Call view_page again with this operation_id and the same path, width, height, top and page."
+                );
+            }
+            _ => {}
+        }
+        spotlight_read_result(ctx, &mut job);
+        attach_space_link(space, &mut job, true);
+        Ok(job)
     }
 }
 

@@ -1,4 +1,5 @@
-//! The app sidebar: the one 256px column on the `chrome` frame, left of every page. Top to
+//! The app sidebar: the one column on the window's frame, left of every page and on glass where
+//! the system has it (`crate::vibrancy`), so it draws with `RushTheme::on_frame`. Top to
 //! bottom: the header row (hide, search, new chat), the page navigation, the Bots roster
 //! (scrolls) and the footer (quota rings, the update button, Settings). While Settings shows,
 //! the column lists Settings' own pages instead (see [`crate::views::SettingsView`]).
@@ -22,7 +23,9 @@ use super::{WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
 use crate::models::ConversationRun;
 use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
-use crate::theme::{ActiveRushTheme as _, DotTone, RADIUS_SM, icon_button, status_dot};
+use crate::theme::{
+    ActiveRushTheme as _, DotTone, RADIUS_PILL, icon_button, sidebar_icon, status_dot,
+};
 use crate::views::chat::message_row::operator_avatar_sized;
 use crate::views::chat::roster;
 use crate::views::{ChatView, GroupsView, SettingsView};
@@ -244,7 +247,7 @@ fn settings_header(window: &Window) -> AnyElement {
 
 /// Home, Brain, Board, Channels, Spaces. Home carries the old rail's chat dot.
 fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
     let chat_dot = state.conversation_state.as_ref().and_then(|conv| {
         if !conv.pending_input_requests.is_empty() {
@@ -268,21 +271,26 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
             let selected = state.active_section == item.section;
             let section = item.section;
             let app_state = app_state.clone();
-            let dot = (section == NavSection::Chat).then_some(chat_dot).flatten();
-            crate::theme::sidebar_row(item.id, selected, &rush)
+            // On Home the open bot or group further down holds the selection fill, so the sidebar
+            // marks one place at a time; Home itself keeps its filled icon and strong label.
+            let is_home = section == NavSection::Chat;
+            let dot = is_home.then_some(chat_dot).flatten();
+            crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
+                .when(selected && is_home, |row| {
+                    row.text_color(rush.text)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                })
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(section, cx));
                 })
-                .child(if selected {
-                    Icon::empty()
-                        .path(item.filled)
-                        .size(crate::theme::ICON_LG)
-                        .text_color(rush.accent)
-                } else {
-                    Icon::new(item.icon)
-                        .size(crate::theme::ICON_LG)
-                        .text_color(rush.icon)
-                })
+                .child(sidebar_icon(
+                    if selected {
+                        Icon::empty().path(item.filled)
+                    } else {
+                        Icon::new(item.icon)
+                    },
+                    &rush,
+                ))
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
                 .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
                 .into_any_element()
@@ -300,7 +308,11 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
-        .children(quota::quota_rings(app_state, cx))
+        .children(quota::quota_rings(
+            app_state,
+            cx.rush_theme().on_frame(),
+            cx,
+        ))
         .child(div().flex_1())
         .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))
@@ -314,7 +326,7 @@ fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElemen
     if count == 0 {
         return None;
     }
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let app_state = app_state.clone();
     let tooltip = crate::views::settings::count_noun(
         count,
@@ -326,13 +338,9 @@ fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElemen
             .relative()
             .flex_shrink_0()
             .size(px(FOOTER_BUTTON))
-            .rounded(RADIUS_SM)
             .child(
                 icon_button("sidebar-background-active")
-                    .w(px(FOOTER_BUTTON))
-                    .h(px(FOOTER_BUTTON))
                     .p_0()
-                    .rounded(RADIUS_SM)
                     .tooltip(tooltip)
                     .on_click(move |_, _, cx| {
                         app_state.update(cx, |s, cx| {
@@ -353,13 +361,13 @@ fn background_button(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElemen
 }
 
 fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let app_state = app_state.clone();
     div()
         .id("sidebar-operator-avatar")
         .flex_shrink_0()
         .size(px(FOOTER_BUTTON))
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .cursor_pointer()
         .tooltip(|window, cx| Tooltip::new("Change your avatar").build(window, cx))
         .on_click(move |_, _, cx| {
@@ -374,7 +382,7 @@ fn operator_avatar_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement 
 /// Settings: the 28px icon button with the server's status dot; the tooltip says how the
 /// server is doing. Chosen while the Settings page shows.
 fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
     let selected = state.active_section == NavSection::Settings;
     let (dot, tooltip) = match &state.server_status {
@@ -392,14 +400,11 @@ fn settings_button(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .relative()
         .flex_shrink_0()
         .size(px(FOOTER_BUTTON))
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .when(selected, |this| this.bg(rush.selection))
         .child(
             icon_button("sidebar-settings")
-                .w(px(FOOTER_BUTTON))
-                .h(px(FOOTER_BUTTON))
                 .p_0()
-                .rounded(RADIUS_SM)
                 .tooltip(tooltip)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(NavSection::Settings, cx));

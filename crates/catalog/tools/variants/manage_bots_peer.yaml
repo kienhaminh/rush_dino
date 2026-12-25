@@ -1,27 +1,29 @@
 name: manage_bots
 description: >-
-  Manage other teammates on direct desktop requests. Protect Main and yourself. Use exact IDs from team_tasks
-  list_agents. Infer duties, skills and claim_tags for new roles. Read get before editing and preserve
-  unrelated rules. Use message_agent for one-off work. Delete clearly requested peers in one call without
-  reconfirming. Clarify ambiguous targets.
+  Manage other teammates on direct desktop requests and inspect the team roster. Protect Main and
+  yourself. Use exact IDs from manage_bots list. Infer duties, skills and claim_tags for new roles.
+  Read get before editing and preserve unrelated rules. Use message_bot for one-off work. Delete
+  clearly requested peers in one call without reconfirming. Clarify ambiguous targets.
 parameters:
   additionalProperties: false
   properties:
     action:
       type: string
       enum:
+        - list
         - get
+        - team_status
         - create
         - update
         - delete
-    agent_id:
-      description: Existing bot UUID from team_tasks list_agents
+    bot_id:
+      description: Existing bot UUID from manage_bots list
       type:
         - string
         - 'null'
-    agent_ids:
+    bot_ids:
       description: >-
-        For a batch delete, supply all exact peer IDs here instead of agent_id. Exclude main and yourself.
+        For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
       items:
         type: string
       type:

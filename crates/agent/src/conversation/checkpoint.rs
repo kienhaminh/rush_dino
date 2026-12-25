@@ -50,16 +50,18 @@ pub async fn before_tool_change(ctx: &crate::ToolContext, dir: &Path) {
     let (Some(pool), Some(run)) = (ctx.run_pool.as_deref(), ctx.run_id.as_deref()) else {
         return;
     };
-    let pinned = if ctx.workspace_fenced {
-        if crate::mission_folders::ensure_live(ctx.mission_id.as_deref()).is_err() {
-            return;
+    let pinned = match &ctx.space_binding {
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
+            if crate::space_binding::ensure_live(ctx.mission_id.as_deref()).is_err() {
+                return;
+            }
+            let Some(root) = ctx.pinned_folder() else {
+                return;
+            };
+            Some(root)
         }
-        let Some(root) = ctx.workspace_override.as_deref() else {
-            return;
-        };
-        Some(root)
-    } else {
-        None
+        crate::space_binding::SpaceBinding::DesktopSpace { .. }
+        | crate::space_binding::SpaceBinding::None => None,
     };
     before_change(pool, run, ctx.actor_or_main(), dir, pinned).await;
 }
@@ -126,10 +128,30 @@ async fn take_scoped(
     let Ok(top) = repo_top(dir).await else {
         return Ok(None);
     };
-    // A Space can point at a subfolder. A snapshot or restore would affect its siblings too.
+    // A Space can point at a subfolder or carry a `.git` file pointing outside the Space.
     if let Some(root) = pinned {
-        if !top.canonicalize()?.starts_with(root) {
+        let root = root.canonicalize()?;
+        if !top.canonicalize()?.starts_with(&root) {
             return Ok(None);
+        }
+        for flag in ["--git-dir", "--git-common-dir"] {
+            let Ok(raw) = git(
+                &top,
+                &["rev-parse", "--path-format=absolute", flag],
+                &[],
+                None,
+            )
+            .await
+            else {
+                return Ok(None);
+            };
+            let raw = String::from_utf8_lossy(&raw).trim().to_owned();
+            let Ok(canonical) = Path::new(&raw).canonicalize() else {
+                return Ok(None);
+            };
+            if !canonical.starts_with(&root) {
+                return Ok(None);
+            }
         }
     }
     let repo = top.display().to_string();

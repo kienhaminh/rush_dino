@@ -28,17 +28,6 @@ pub async fn for_turn(
             AppError::Conflict("policy snapshot belongs to another turn scope".into())
         });
     }
-    sqlx::query(
-        "INSERT INTO knowledge_turn_releases(event_id,space_id,release_id)
-        SELECT DISTINCT ?1,f.space_id,a.release_id FROM space_files f
-        LEFT JOIN knowledge_active_releases a ON a.space_id=f.space_id
-        WHERE f.conversation_id=?2 OR f.mission_id=?3",
-    )
-    .bind(run_id)
-    .bind(conversation_id)
-    .bind(mission_id)
-    .execute(&mut *tx)
-    .await?;
     let channel = crate::channel_turn::channel_of_conversation(conversation_id);
     let connection: Option<String> = if crate::operator_chat::is_dm(bot_id, conversation_id) {
         let valid: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND source=? AND owner_id='local')").bind(conversation_id).bind(rushdino_common::models::TELEGRAM_DM_SOURCE).fetch_one(&mut *tx).await?;
@@ -57,7 +46,7 @@ pub async fn for_turn(
         "SELECT p.*,k.content,
           CASE p.scope_kind WHEN 'all' THEN 0 WHEN 'connection' THEN 1 WHEN 'space' THEN 2 WHEN 'channel_group' THEN 2 WHEN 'mission' THEN 3 ELSE 4 END env_rank,
           CASE p.subject_kind WHEN 'team' THEN 0 ELSE 1 END subject_rank
-         FROM context_policy_bindings p JOIN knowledge_revisions k USING(space_id,path,revision)
+         FROM context_policy_bindings p JOIN policy_revisions k USING(space_id,path,revision)
          WHERE p.revoked_at IS NULL AND EXISTS(SELECT 1 FROM spaces WHERE id=p.space_id)
           AND (p.subject_kind='team' OR (p.subject_kind='bot' AND p.subject_id=?1))
           AND (p.scope_kind='all' OR (p.scope_kind='connection' AND p.scope_id=?5) OR (p.scope_kind='conversation' AND p.scope_id=?2)

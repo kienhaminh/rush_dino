@@ -1,12 +1,10 @@
 pub(crate) mod channel;
 pub mod derived_records;
-pub mod dream_hooks;
 pub mod experience;
 pub(crate) mod exposure;
 pub mod import;
 #[cfg(test)]
 mod index_tests;
-pub mod mission_folders;
 pub mod observations;
 pub mod pinned_instructions;
 pub mod recall;

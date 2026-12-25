@@ -7,56 +7,66 @@ pub mod mermaid;
 pub mod tree;
 
 use gpui::{
-    AnyElement, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{clipboard::Clipboard, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::mono_font;
-use crate::theme::{
-    ICON_SM, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TagTone, TypeScale as _, tag,
-};
+use crate::theme::{RADIUS_LG, RushTheme, TYPE_MICRO, ThemeButton, TypeScale as _, corner_icon};
 
-pub(crate) fn card_shell(id: SharedString, rush: RushTheme) -> Stateful<Div> {
-    v_flex()
-        .id(id)
-        .w_full()
-        .min_w_0()
-        .rounded(RADIUS_LG)
-        .bg(rush.surface)
-        .border_1()
-        .border_color(rush.border)
-        .overflow_hidden()
+/// Shows a part's source in place of what it draws, and back. `shown` holds which one shows.
+pub(crate) fn source_toggle(id: SharedString, shown: &Entity<bool>, cx: &App) -> ThemeButton {
+    let (icon, label) = if *shown.read(cx) {
+        (KitIcon::Eye, "Hide source")
+    } else {
+        (KitIcon::Code, "View source")
+    };
+    let shown = shown.clone();
+    corner_icon(id, icon, label).on_click(move |_, _, cx| {
+        shown.update(cx, |shown, cx| {
+            *shown = !*shown;
+            cx.notify();
+        });
+    })
 }
 
-pub(crate) fn card_header(
-    icon: KitIcon,
-    title: impl Into<SharedString>,
-    badge: Option<&str>,
+/// Copies a part's source.
+pub(crate) fn source_copy(id: SharedString, source: String) -> Clipboard {
+    Clipboard::new(id)
+        .value(source)
+        .tooltip("Copy source")
+        .accessibility_label("Copy source")
+}
+
+/// A framed part of a message (a record's fields, a part's source) on `surface`, with its
+/// `buttons` in a column of their own at the top right, so none covers the content. It never
+/// names its kind: the message says what it is.
+pub(crate) fn part_frame(
+    surface: Hsla,
+    content: AnyElement,
+    buttons: Vec<AnyElement>,
     rush: RushTheme,
 ) -> Div {
     h_flex()
         .w_full()
-        .h(px(34.0))
-        .px_3()
-        .gap_2()
-        .items_center()
-        .bg(rush.item)
-        .border_b_1()
-        .border_color(rush.hair)
-        .child(Icon::new(icon).size(ICON_SM).text_color(rush.accent_text))
+        .min_w_0()
+        .items_start()
+        .rounded(RADIUS_LG)
+        .bg(surface)
+        .border_1()
+        .border_color(rush.border)
+        .overflow_hidden()
+        .child(div().flex_1().min_w_0().child(content))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .type_size(TYPE_SECONDARY)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(title.into()),
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .pt_2p5()
+                .pr_2()
+                .children(buttons),
         )
-        .children(badge.map(|b| tag(b.to_owned(), TagTone::Neutral, &rush)))
 }
 
 pub(crate) fn render_mono_source(

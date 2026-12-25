@@ -1,6 +1,8 @@
 //! FFmpeg-backed composition shared by video previews and exports.
 //!
 //! Source paths are staged by the caller. No project text is passed to a shell.
+pub(crate) mod excerpt;
+pub(crate) mod retouch;
 pub mod strip;
 
 use std::{
@@ -16,8 +18,12 @@ use std::{
 use rushdino_video::{Aspect, Project};
 use serde_json::Value;
 
+const FPS: f64 = 30.0;
+
 // Do not allow playlist or concat demuxers to open additional local files.
 const MEDIA_FORMATS: &str = "mov,matroska,avi,mpegts,image2,png_pipe,jpeg_pipe,webp_pipe";
+/// The same rule for sound: the containers a sound may come in, a video's included.
+pub(crate) const SOUND_FORMATS: &str = "mov,matroska,avi,mpegts,mp3,wav,flac,aiff,aac,ogg";
 
 /// Locate command-line media tools for desktop apps launched without a shell PATH.
 pub(crate) fn tool(name: &str) -> Command {
@@ -37,6 +43,10 @@ pub(crate) fn tool(name: &str) -> Command {
 }
 
 fn metadata(path: &Path) -> Result<Value, String> {
+    metadata_as(path, MEDIA_FORMATS)
+}
+
+fn metadata_as(path: &Path, formats: &str) -> Result<Value, String> {
     let output = tool("ffprobe")
         .args([
             "-v",
@@ -44,9 +54,9 @@ fn metadata(path: &Path) -> Result<Value, String> {
             "-protocol_whitelist",
             "file,pipe",
             "-format_whitelist",
-            MEDIA_FORMATS,
+            formats,
             "-show_entries",
-            "format=duration:stream=codec_type,width,height,duration,nb_frames",
+            "format=duration:stream=codec_type,codec_name,width,height,duration,nb_frames,sample_aspect_ratio,color_space,color_transfer,color_primaries:stream_side_data=rotation",
             "-of",
             "json",
         ])
@@ -84,6 +94,103 @@ pub fn probe(path: &Path) -> Result<u64, String> {
     Ok((seconds * 1_000_000.0).round() as u64)
 }
 
+/// A video file as it plays: its length and the size of its picture, turned the way it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Footage {
+    pub duration_us: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn footage(path: &Path) -> Result<Footage, String> {
+    let info = metadata(path)?;
+    let seconds = video_seconds(&info)?;
+    let (width, height) = shown_size(&info).ok_or("Video has no usable size")?;
+    Ok(Footage {
+        duration_us: (seconds * 1_000_000.0).round() as u64,
+        width,
+        height,
+    })
+}
+
+/// The picture's size on screen: a phone's video is stored on its side with a note on how to
+/// turn it, and some cameras store pixels that aren't square.
+fn shown_size(info: &Value) -> Option<(u32, u32)> {
+    let video = info["streams"]
+        .as_array()?
+        .iter()
+        .find(|s| s["codec_type"] == "video")?;
+    let side = |name: &str| video[name].as_u64().filter(|n| (1..=32_768).contains(n));
+    let (width, height) = (side("width")? as f64, side("height")? as f64);
+    let stretch = video["sample_aspect_ratio"]
+        .as_str()
+        .and_then(|ratio| ratio.split_once(':'))
+        .and_then(|(w, h)| Some(w.parse::<f64>().ok()? / h.parse::<f64>().ok()?))
+        .filter(|ratio| ratio.is_finite() && (0.1..=10.0).contains(ratio))
+        .unwrap_or(1.0);
+    let (width, height) = ((width * stretch).round() as u32, height as u32);
+    Some(if turned(video) {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
+/// Whether the picture is stored on its side.
+fn turned(video: &Value) -> bool {
+    video["side_data_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|data| data["rotation"].as_f64())
+        .is_some_and(|degrees| (degrees.abs() / 90.0).round() as i64 % 2 == 1)
+}
+
+/// The size of a preview.
+pub(crate) fn preview_size(aspect: &Aspect) -> (u32, u32) {
+    match aspect {
+        Aspect::Portrait => (360, 640),
+        Aspect::Landscape => (640, 360),
+        Aspect::Square => (640, 640),
+    }
+}
+
+/// The size of an export.
+pub(crate) fn export_size(aspect: &Aspect) -> (u32, u32) {
+    match aspect {
+        Aspect::Portrait => (1080, 1920),
+        Aspect::Landscape => (1920, 1080),
+        Aspect::Square => (1080, 1080),
+    }
+}
+
+/// Filters that fit a source into the frame. Landscape and portrait share the settings. Keep
+/// coordinates even for 4:2:0 chroma and center the crop only when the user requests it.
+fn framing(fill: bool, width: u32, height: u32) -> String {
+    if fill {
+        format!(
+            "scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height}"
+        )
+    } else {
+        format!(
+            "scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        )
+    }
+}
+
+/// How long the sound in `path` is.
+pub(crate) fn sound_seconds(path: &Path) -> Result<f64, String> {
+    let info = metadata_as(path, SOUND_FORMATS)?;
+    if !has_audio(&info) {
+        return Err("This file has no sound.".into());
+    }
+    info["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .ok_or_else(|| "This sound has no usable length.".into())
+}
+
 fn has_audio(info: &Value) -> bool {
     info["streams"]
         .as_array()
@@ -91,7 +198,7 @@ fn has_audio(info: &Value) -> bool {
 }
 
 fn seconds(frames: u64) -> f64 {
-    frames as f64 / 30.0
+    frames as f64 / FPS
 }
 fn ass_time(frames: u64) -> String {
     let cs = (frames.saturating_mul(100) + 15) / 30;
@@ -126,14 +233,15 @@ fn atempo(mut speed: f64) -> String {
     parts.join(",")
 }
 
-/// Compose a project to a new MP4. The caller supplies already-staged local inputs.
+/// Compose a project to a new MP4. The caller supplies already-staged local inputs. Returns the
+/// ids of the clips that should be retouched and show no face.
 pub fn render(
     project: &Project,
     sources: &HashMap<String, PathBuf>,
     output: &Path,
     preview: bool,
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     project
         .validate()
         .map_err(|e| format!("Invalid project: {e}"))?;
@@ -151,17 +259,13 @@ pub fn render(
         .prefix(".rushdino-video-")
         .tempdir_in(parent)
         .map_err(|e| format!("Could not create render workspace: {e}"))?;
-    let rendered = fs::canonicalize(temp.path())
-        .map_err(|e| e.to_string())?
-        .join("output.mp4");
+    let work = fs::canonicalize(temp.path()).map_err(|e| e.to_string())?;
+    let rendered = work.join("output.mp4");
     let log = fs::File::create(temp.path().join("ffmpeg.log")).map_err(|e| e.to_string())?;
-    let (width, height) = match (&project.aspect, preview) {
-        (Aspect::Portrait, true) => (360, 640),
-        (Aspect::Landscape, true) => (640, 360),
-        (Aspect::Square, true) => (640, 640),
-        (Aspect::Portrait, false) => (1080, 1920),
-        (Aspect::Landscape, false) => (1920, 1080),
-        (Aspect::Square, false) => (1080, 1080),
+    let (width, height) = if preview {
+        preview_size(&project.aspect)
+    } else {
+        export_size(&project.aspect)
     };
     let mut command = tool("ffmpeg");
     command.current_dir(temp.path());
@@ -216,23 +320,37 @@ pub fn render(
             ])
             .arg(fs::canonicalize(path).map_err(|e| format!("Could not open overlay: {e}"))?);
     }
+    // Retouched pictures come after the other inputs, each in place of its clip's own.
+    let mut faceless = Vec::new();
+    let mut retouched = HashMap::new();
+    for (i, clip) in project.clips.iter().enumerate() {
+        if clip.retouch.is_off() {
+            continue;
+        }
+        let path = &sources[&clip.path];
+        let info = &cached[path];
+        let shot = retouch::Shot::new(project, clip, path, info, (width, height))?;
+        let picture = work.join(format!("retouched-{i}.mp4"));
+        if shot.retouch(&picture, &work, cancel)? {
+            let input = project.clips.len() + project.overlays.len() + retouched.len();
+            retouched.insert(i, format!("[{input}:v]{}", retouch::colors(info)));
+            command
+                .args(["-threads", "2", "-format_whitelist", MEDIA_FORMATS, "-i"])
+                .arg(picture);
+        } else {
+            faceless.push(clip.id.clone());
+        }
+    }
     let mut graph = Vec::new();
-    // Landscape and portrait share framing settings. Keep coordinates even for
-    // 4:2:0 chroma and center the crop only when the user requests it.
-    let framing = if project.fill_frame {
-        format!(
-            "scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height}"
-        )
-    } else {
-        format!(
-            "scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
-        )
-    };
+    let framing = framing(project.fill_frame, width, height);
     for (i, clip) in project.clips.iter().enumerate() {
         let start = 0.0;
         let duration = seconds(clip.frames);
         let end = start + duration * clip.speed;
-        graph.push(format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{speed:.9},fps=30,{framing},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", speed=clip.speed, frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
+        let picture = retouched.get(&i).cloned().unwrap_or_else(|| {
+            format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}", clip.speed)
+        });
+        graph.push(format!("{picture},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
         let mut filters = if audio[i] {
             format!(
                 "[{i}:a]atrim=start={start:.9}:end={end:.9},asetpts=PTS-STARTPTS,{},aresample=48000",
@@ -326,9 +444,7 @@ pub fn render(
         ));
         current = "subtitled".to_string();
     }
-    let script = fs::canonicalize(temp.path())
-        .map_err(|e| e.to_string())?
-        .join("filter.txt");
+    let script = work.join("filter.txt");
     fs::write(&script, graph.join(";\n"))
         .map_err(|e| format!("Could not write render plan: {e}"))?;
     command
@@ -426,7 +542,7 @@ pub fn render(
     }
     // Hard linking is atomic and fails rather than replacing an existing export.
     fs::hard_link(&rendered, output).map_err(|e| format!("Could not save render: {e}"))?;
-    Ok(())
+    Ok(faceless)
 }
 
 #[cfg(test)]

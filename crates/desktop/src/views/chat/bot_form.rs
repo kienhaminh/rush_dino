@@ -7,7 +7,7 @@ pub struct BotFormValues {
     pub avatar: Option<crate::models::agents::BotAvatarSpec>,
 }
 
-/// Validates bot form fields before submitting `POST /api/agents`.
+/// Validates bot form fields before submitting `POST /api/bots`.
 pub fn validate_bot_form(
     values: &BotFormValues,
     existing_agents: &[AgentSummary],

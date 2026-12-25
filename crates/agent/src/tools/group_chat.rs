@@ -11,7 +11,8 @@ use super::require_non_empty;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    board_work::{BoardWork, NewTask},
+    board_work::{BoardWork, Dispatch, NewTask},
+    bot_tasks::UpdateBotTaskInput,
     groups::{wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
     team_ops::{is_main_operator_turn, is_peer_operator_turn},
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
@@ -25,8 +26,9 @@ enum Action {
     Create,
     Update,
     SendMessage,
+    /// Add a Kanban card linked to the group; one with an owner starts right away.
     CreateTask,
-    /// Record the outcome of the currently dispatched group card only.
+    /// Record the outcome of the currently dispatched group card.
     CompleteTask,
 }
 
@@ -39,8 +41,11 @@ pub struct GroupChatArgs {
     title: Option<String>,
     /// Task details.
     description: Option<String>,
-    /// A member's bot ID or slug, subject to normal board permissions.
+    /// A member's bot ID or slug, subject to normal board permissions. Inside a group turn,
+    /// defaults to you when omitted.
     assignee: Option<String>,
+    /// Optional place in a shared Space file this task works on (`create_task`).
+    area: Option<String>,
     /// Bot managing membership and group settings. Defaults to the creator.
     lead: Option<String>,
     /// Initial members, by bot ID or slug.
@@ -55,7 +60,11 @@ pub struct GroupChatArgs {
     status: Option<String>,
     /// Message to send, or a one-line result for complete_task.
     body: Option<String>,
-    /// Links supporting the result (`complete_task`)
+    /// What you tested in the result itself, what came out, and what you could not check
+    /// (`complete_task` with status completed).
+    checked: Option<String>,
+    /// HTTP(S) or Space file links supporting the result (`complete_task`). Name other files
+    /// and commits in `body`.
     evidence: Option<Vec<String>>,
     /// Message ID when posting a reply.
     parent_id: Option<String>,
@@ -86,7 +95,7 @@ fn current_group(ctx: &ToolContext) -> Option<&str> {
 
 fn internal_assignment(ctx: &ToolContext) -> bool {
     ctx.internal_peer_assignment
-        && ctx.turn == crate::caller::Turn::Agent
+        && ctx.turn == crate::caller::TurnAuthority::Agent
         && !ctx.actor_id.is_empty()
         && !ctx.is_main()
         && ctx.delegation_depth == 0
@@ -120,7 +129,7 @@ impl TypedTool for GroupChatTool {
             || internal_assignment(ctx)
             || ((current_group(ctx).is_some() || ctx.group_task_receipt.is_some())
                 && ctx.delegation_depth == 0
-                && ctx.turn != crate::caller::Turn::Background
+                && ctx.turn != crate::caller::TurnAuthority::Background
                 && ctx.channel_receipt_id.is_none()
                 && !ctx.channel_group
                 && ctx.telegram_card_dm_id.is_none()
@@ -146,14 +155,13 @@ impl TypedTool for GroupChatTool {
                     Action::Get | Action::SendMessage | Action::CompleteTask
                 ))
             || current.is_some_and(|group| {
-                (matches!(args.action, Action::SendMessage)
-                    || (receipt.is_none() && matches!(args.action, Action::Create)))
+                (receipt.is_none() && matches!(args.action, Action::Create))
                     || args.group_id.as_deref().is_some_and(|id| id != group)
             })
         {
             return Err(AppError::forbidden(
                 "group_scope",
-                "In a group, post through your final answer. A group card only allows get, send_message and complete_task.",
+                "A group turn works in its own group. A group card only allows get, send_message and complete_task.",
             ));
         }
         let actor =
@@ -173,7 +181,11 @@ impl TypedTool for GroupChatTool {
         } else {
             None
         };
-        let current = current.or_else(|| card.as_ref().map(|(group, _)| group.as_str()));
+        let in_turn = current.map(str::to_owned);
+        let current = in_turn
+            .clone()
+            .or_else(|| card.as_ref().map(|(group, _)| group.clone()));
+        let current = current.as_deref();
         let id = || {
             require_non_empty(
                 args.group_id.clone().or_else(|| current.map(str::to_owned)),
@@ -248,14 +260,14 @@ impl TypedTool for GroupChatTool {
                     silent: false,
                     request_id: ctx.tool_call_id.as_ref().map(|id| format!("tool:{id}")),
                 };
-                json!(self.groups.post(&actor, &group, message).await?)
+                json!(match in_turn {
+                    Some(_) => self.groups.say(&actor, &group, message).await?,
+                    None => self.groups.post(&actor, &group, message).await?,
+                })
             }
             Action::CompleteTask => {
                 let (_, task_id) = card.ok_or_else(|| {
-                    AppError::forbidden(
-                        "group_scope",
-                        "Only the active assignee can finish this card",
-                    )
+                    AppError::forbidden("group_scope", "You hold no group card under way here")
                 })?;
                 let status = require_non_empty(args.status, "status")?;
                 let note = require_non_empty(args.body, "body")?;
@@ -267,26 +279,52 @@ impl TypedTool for GroupChatTool {
                         Some(task_id),
                         Some(&status),
                         Some(note),
+                        args.checked,
                         args.evidence.unwrap_or_default(),
                     )
                     .await?;
                 json!({"id":task.id, "status":task.status})
             }
-            Action::CreateTask => json!(
-                self.board
-                    .for_turn(ctx)
-                    .await?
-                    .create_in_group(
-                        NewTask {
-                            title: args.title,
-                            description: args.description,
-                            assigned_agent: args.assignee,
-                            ..Default::default()
-                        },
-                        Some(&id()?)
-                    )
-                    .await?
-            ),
+            Action::CreateTask => {
+                let board = self.board.for_turn(ctx).await?;
+                let title = require_non_empty(args.title, "title")?;
+                let task = NewTask {
+                    title: Some(title),
+                    description: args.description,
+                    assigned_agent: args
+                        .assignee
+                        .or_else(|| in_turn.as_ref().map(|_| actor.clone())),
+                    areas: args.area.map(|a| vec![a]),
+                    ..Default::default()
+                };
+                let task = board.create_in_group(task, Some(&id()?)).await?;
+                match task.assigned_agent.as_deref() {
+                    // A card for the caller itself stays on this turn (inbox forbids self-messages).
+                    Some(owner) if owner == actor => {
+                        if in_turn.is_some() && task.status.as_str() != "in_progress" {
+                            let task = board
+                                .update(
+                                    Some(task.id),
+                                    UpdateBotTaskInput {
+                                        status: Some("in_progress".to_owned()),
+                                        ..Default::default()
+                                    },
+                                )
+                                .await?;
+                            json!(task)
+                        } else {
+                            json!(task)
+                        }
+                    }
+                    // A card with another owner starts at once.
+                    Some(_) => match board.dispatch(Some(task.id), None).await? {
+                        Dispatch::AlreadyDispatched { task }
+                        | Dispatch::Held { task, .. }
+                        | Dispatch::Sent { task, .. } => json!(task),
+                    },
+                    None => json!(task),
+                }
+            }
         };
         Ok(snake_case_keys(value))
     }

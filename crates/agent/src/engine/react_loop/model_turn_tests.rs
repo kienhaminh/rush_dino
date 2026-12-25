@@ -1,5 +1,5 @@
 use super::*;
-use crate::{caller::Turn, runtime_context::ToolExecutionContext};
+use crate::{caller::TurnAuthority, runtime_context::ToolExecutionContext};
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 
 #[tokio::test]
@@ -78,11 +78,11 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 run_id: Some(run.id.clone()),
                 delegation_depth: 0,
                 workspace_override: None,
-                workspace_fenced: false,
+                space_binding: crate::space_binding::SpaceBinding::None,
                 root_run_id: None,
                 root_chat: None,
                 parent_context: None,
-                turn: Turn::Main,
+                turn: TurnAuthority::Main,
                 run_pool: Some(pool),
                 cancellation_token: Some(cancellation_token),
                 ..Default::default()
@@ -146,16 +146,10 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     tx.send(ChatChunk::text("Hello ")).await.unwrap();
     tx.send(ChatChunk::text("world!")).await.unwrap();
     tx.send(ChatChunk {
-        delta: String::new(),
-        tool_calls: Vec::new(),
-        done: true,
         finish_reason: Some("stop".to_owned()),
-        usage: None,
-        thinking_delta: None,
-        anthropic_content: None,
         total_ms: Some(42),
         ttft_ms: Some(12),
-        error: None,
+        ..ChatChunk::end()
     })
     .await
     .unwrap();
@@ -225,6 +219,54 @@ async fn model_turns_call_streams_deltas_and_resets_draft_when_tool_calls_arrive
     );
 }
 
+/// What a coding CLI's stream leaves as the answer, and the draft the user watched.
+async fn after_asides(sent: Option<&str>, chunks: Vec<ChatChunk>) -> (String, String) {
+    let (tx, rx) = mpsc::channel(16);
+    let (event_tx, mut event_rx) = mpsc::channel(32);
+    for chunk in chunks {
+        tx.send(chunk).await.unwrap();
+    }
+    tx.send(ChatChunk::end()).await.unwrap();
+    let sent_reply = SentReply::default();
+    if let Some(text) = sent {
+        note_send_user(&sent_reply, &serde_json::json!({"text": text}));
+    }
+    let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
+        .await
+        .unwrap();
+    let mut draft = String::new();
+    while let Ok(event) = event_rx.try_recv() {
+        match event {
+            StreamingEvent::TextDelta { text } => draft.push_str(&text),
+            StreamingEvent::DraftReset => draft.clear(),
+            _ => {}
+        }
+    }
+    (response.content, draft)
+}
+
+#[tokio::test]
+async fn text_beside_a_cli_tool_call_is_not_the_answer() {
+    let (content, draft) = after_asides(
+        None,
+        vec![
+            ChatChunk::text("Now writing the page."),
+            ChatChunk::aside(),
+            ChatChunk::text("The page "),
+            ChatChunk::text("is done."),
+        ],
+    )
+    .await;
+    assert_eq!(content, "The page is done.");
+    assert_eq!(draft, content);
+
+    // Nothing after the last tool call: what came with it was the answer, unless the bot sent
+    // one with send_user.
+    let last_words = || vec![ChatChunk::text("The page is done."), ChatChunk::aside()];
+    assert_eq!(after_asides(None, last_words()).await.0, content);
+    assert_eq!(after_asides(Some("Done."), last_words()).await.0, "");
+}
+
 async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (String, String) {
     let (tx, rx) = mpsc::channel(16);
     let (event_tx, mut event_rx) = mpsc::channel(32);
@@ -248,34 +290,33 @@ async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (St
 }
 
 #[tokio::test]
-async fn closing_text_after_a_final_send_is_not_streamed() {
-    let (content, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "Here is the answer.", "final": true}),
-        &["Here is ", "the answer ", "again."],
-    )
-    .await;
-    assert_eq!(content, "Here is the answer again.");
-    assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
-}
-
-#[tokio::test]
-async fn an_answer_after_a_progress_message_streams_in_full() {
-    let (_, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "On it, reading the code."}),
-        &["On it", ", the bug is ", "in feed.rs."],
-    )
-    .await;
-    assert_eq!(streamed, "On it, the bug is in feed.rs.");
-}
-
-#[tokio::test]
-async fn an_exact_repeat_of_the_sent_message_is_not_streamed() {
-    let (_, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "On it, reading the code."}),
-        &["On it, ", "reading the code."],
-    )
-    .await;
-    assert!(streamed.is_empty(), "{streamed:?}");
+async fn streaming_after_send_user_deduplicates_final_and_exact_repeats() {
+    for (sent, chunks, expected_content, expected_streamed) in [
+        (
+            serde_json::json!({"text": "Here is the answer.", "final": true}),
+            &["Here is ", "the answer ", "again."][..],
+            Some("Here is the answer again."),
+            "",
+        ),
+        (
+            serde_json::json!({"text": "On it, reading the code."}),
+            &["On it", ", the bug is ", "in feed.rs."][..],
+            None,
+            "On it, the bug is in feed.rs.",
+        ),
+        (
+            serde_json::json!({"text": "On it, reading the code."}),
+            &["On it, ", "reading the code."][..],
+            None,
+            "",
+        ),
+    ] {
+        let (content, streamed) = stream_after_send_user(sent, chunks).await;
+        if let Some(expected) = expected_content {
+            assert_eq!(content, expected);
+        }
+        assert_eq!(streamed, expected_streamed, "{chunks:?}");
+    }
 }
 
 #[tokio::test]

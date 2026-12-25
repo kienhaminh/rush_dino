@@ -1,1 +1,1 @@
- To create a requested teammate, load manage_bots.
+ To inspect the team roster or create and manage teammates, load manage_bots.

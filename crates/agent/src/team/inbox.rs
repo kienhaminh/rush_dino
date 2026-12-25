@@ -11,18 +11,18 @@ use rushdino_common::{AppError, Result};
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
-    caller::Turn,
+    caller::TurnAuthority,
     runtime_context::ToolExecutionContext,
 };
 
 /// New messages two agents may trade alone within `LOOP_WINDOW_MINUTES`
 /// before further ones are held. Their replies don't count; Main, the
 /// operator or another agent joining in starts a new streak.
-const LOOP_LIMIT: i64 = 4;
+pub(crate) const LOOP_LIMIT: i64 = 8;
 const LOOP_WINDOW_MINUTES: i64 = 10;
 
 /// Maximum inter-agent hops within one mission before forcing escalation to Main.
-pub const MAX_MISSION_HOPS: u8 = 12;
+pub const MAX_MISSION_HOPS: u8 = 20;
 
 /// Serializes the loop and mission checks with the insert they guard. A bot can call
 /// `message_agent` several times in one response and those calls run in parallel; without this
@@ -84,7 +84,7 @@ impl TeamInbox {
         input: SendAgentMessageInput,
         board_task: Option<&str>,
     ) -> Result<SendAgentMessageResult> {
-        if context.turn == Turn::Background {
+        if context.turn == TurnAuthority::Background {
             return Err(AppError::Validation(
                 "background sessions cannot send team messages".into(),
             ));
@@ -233,7 +233,7 @@ impl TeamInbox {
         // Main trading new messages with that teammate is a loop like any other pair's.
         let looping = initial_state == AgentMessageState::Pending
             && from != to
-            && (!self.agent_manager.is_main(from) || context.turn != Turn::Main)
+            && (!self.agent_manager.is_main(from) || context.turn != TurnAuthority::Main)
             && !self.agent_manager.is_main(to)
             && {
                 let since = (chrono::Utc::now() - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
@@ -396,7 +396,7 @@ impl TeamInbox {
                 ))
             }
             "check" => {
-                if context.turn == Turn::Background {
+                if context.turn == TurnAuthority::Background {
                     return Err(AppError::Validation(
                         "a background session only reads; it has no inbox".to_owned(),
                     ));

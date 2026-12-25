@@ -61,45 +61,6 @@ async fn reset_refuses_non_interactively_without_yes_and_deletes_with_yes() {
 }
 
 #[tokio::test]
-async fn init_remote_without_tailnet_opens_the_remote_port() {
-    let home = tempfile::tempdir().expect("home");
-    let out = cli(
-        home.path(),
-        &[
-            "init",
-            "--remote",
-            "--url",
-            "https://rushdino.example.com:28843/",
-        ],
-    )
-    .await;
-    assert_eq!(
-        out.code, 0,
-        "init --remote must succeed: stdout={} stderr={}",
-        out.stdout, out.stderr
-    );
-    assert!(
-        out.stdout.contains("rushdino connect-code"),
-        "{}",
-        out.stdout
-    );
-    let config = rushdino_common::AppConfig::load_from_path(&home.path().join("config.toml"))
-        .expect("config");
-    assert_eq!(config.remote.mode, rushdino_common::config::RemoteMode::Tls);
-    assert_eq!(
-        config.remote.public_url.as_deref(),
-        Some("https://rushdino.example.com:28843")
-    );
-
-    let plain = cli(
-        home.path(),
-        &["init", "--remote", "--url", "http://x.example"],
-    )
-    .await;
-    assert_ne!(plain.code, 0, "an http:// address is refused");
-}
-
-#[tokio::test]
 async fn middleware_and_auth_errors_return_structured_api_error_envelope() {
     let home = tempfile::tempdir().expect("home");
     let port = free_port();
@@ -119,17 +80,18 @@ async fn middleware_and_auth_errors_return_structured_api_error_envelope() {
     assert_eq!(unauth_env.code.as_deref(), Some("unauthenticated"));
     assert!(!unauth_env.retryable);
 
-    // 403 tailscale-funnel-request -> ApiErrorEnvelope
-    let funnel = client
-        .get(format!("{base}/healthz"))
-        .header("tailscale-funnel-request", "1")
+    // A proxy on loopback cannot start a local pairing on behalf of another computer.
+    let proxied = client
+        .post(format!("{base}/api/pair/start"))
+        .header("x-forwarded-for", "198.51.100.7")
+        .json(&json!({}))
         .send()
         .await
-        .expect("funnel request");
-    assert_eq!(funnel.status(), StatusCode::FORBIDDEN);
-    let funnel_env: ApiErrorEnvelope = funnel.json().await.expect("403 ApiErrorEnvelope JSON");
-    assert_eq!(funnel_env.code.as_deref(), Some("forbidden"));
-    assert!(!funnel_env.retryable);
+        .expect("proxied pairing request");
+    assert_eq!(proxied.status(), StatusCode::FORBIDDEN);
+    let refused: ApiErrorEnvelope = proxied.json().await.expect("403 ApiErrorEnvelope JSON");
+    assert_eq!(refused.code.as_deref(), Some("pairing_needs_code"));
+    assert!(!refused.retryable);
 
     // 413 oversized authenticated body -> ApiErrorEnvelope (not CommandResult)
     let huge = vec![b'a'; 2 * 1024 * 1024 + 64];
@@ -172,20 +134,20 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     let server = start_server(home.path(), config).await;
     let http = Http::new(port, Some(SECRET));
 
-    // Seeded bot exists via GET /api/agents/:id
-    let (status, bot) = http.get("/api/agents/software-engineer").await;
+    // Seeded bot exists via GET /api/bots/:id
+    let (status, bot) = http.get("/api/bots/software-engineer").await;
     assert_eq!(status, 200, "{bot}");
     assert_eq!(bot["slug"], "software-engineer");
     let bot_id = bot["id"].as_str().unwrap();
     assert_eq!(uuid::Uuid::parse_str(bot_id).unwrap().get_version_num(), 4);
 
     // Missing bot returns 404 on GET and PATCH (never creates)
-    let (status, _) = http.get("/api/agents/nonexistent-bot").await;
+    let (status, _) = http.get("/api/bots/nonexistent-bot").await;
     assert_eq!(status, 404);
     let (status, _) = http
         .send(
             "PATCH",
-            "/api/agents/nonexistent-bot",
+            "/api/bots/nonexistent-bot",
             Some(
                 json!({"displayName": "Should Not Exist"})
                     .to_string()

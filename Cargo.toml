@@ -6,6 +6,7 @@ members = [
   "crates/widgets",
   "crates/catalog",
   "crates/video",
+  "crates/documents",
   "crates/providers",
   "crates/context",
   "crates/agent",
@@ -20,7 +21,7 @@ exclude = ["crates/desktop"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2021"
 license = "MIT"
 

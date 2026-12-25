@@ -36,8 +36,11 @@ impl ExecutionRouter {
         let name = invocation.tool_name.as_str();
         let cloud = registry.get_cloud(name);
 
-        // Space missions are pinned to their server folder; never escape to a client device.
-        if invocation.context.workspace_fenced {
+        // Pinned Space missions never escape to a client device; Desktop Space file chats
+        // follow `SpaceBinding::allows_client_tool` (further restricted to user-supplied
+        // paths in `action_review::check_scope`).
+        let cloud_only = !invocation.context.space_binding.allows_client_tool(name);
+        if cloud_only {
             return cloud
                 .map(|tool| ResolvedRoute {
                     runtime_id: CLOUD_RUNTIME_ID.to_owned(),
@@ -142,7 +145,7 @@ fn should_route_to_client(
     args: &serde_json::Value,
     ctx: &ToolExecutionContext,
 ) -> bool {
-    if ctx.workspace_fenced {
+    if !ctx.space_binding.allows_client_tool(tool_name) {
         return false;
     }
     let raw_target = match tool_name {
@@ -343,7 +346,10 @@ mod tests {
 
         // 5. Fenced Space turns stay on Cloud even for ~/ paths or active_runtime
         let fenced_ctx = ToolContext {
-            workspace_fenced: true,
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
+                "m-fenced",
+                "/tmp/fenced",
+            ),
             ..Default::default()
         };
         fenced_ctx.set_active_runtime(Some("MacBook".into()));
@@ -368,6 +374,51 @@ mod tests {
         assert!(matches!(
             ExecutionRouter::resolve(&registry, &fenced_capcut),
             Err(RouteError::NotFound)
+        ));
+
+        // 6. Desktop Space file chats (`SpaceBinding::DesktopSpace`) allow client routing ONLY for `read`.
+        let space_ctx = ToolContext {
+            mission_id: Some("space-file-doc".into()),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-doc"),
+            ..Default::default()
+        };
+        let space_capcut = ToolInvocation {
+            call_id: "7".into(),
+            tool_name: "capcut_get_timeline".into(),
+            arguments: json!({}),
+            context: space_ctx.clone(),
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &space_capcut),
+            Err(RouteError::NotFound)
+        ));
+        let space_bash_pinned = ToolContext {
+            mission_id: Some("space-file-doc".into()),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-doc"),
+            ..Default::default()
+        };
+        space_bash_pinned.set_active_runtime(Some("MacBook".into()));
+        let space_bash = ToolInvocation {
+            call_id: "8".into(),
+            tool_name: "bash".into(),
+            arguments: json!({"command": "uname"}),
+            context: space_bash_pinned,
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &space_bash)
+                .unwrap()
+                .runtime_kind,
+            RuntimeKind::Cloud
+        );
+        let space_read = ToolInvocation {
+            call_id: "9".into(),
+            tool_name: "read".into(),
+            arguments: json!({"path": "~/Desktop/video.mp4"}),
+            context: space_ctx,
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &space_read),
+            Err(RouteError::AmbiguousRuntime { .. })
         ));
     }
 }

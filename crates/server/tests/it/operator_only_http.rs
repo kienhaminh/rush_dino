@@ -26,7 +26,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
 
     // 1. Both fake caller tokens and unauthenticated requests are refused with 401 on HTTP API routes.
     for (method, path) in [
-        (reqwest::Method::GET, "/api/sessions"),
+        (reqwest::Method::GET, "/api/conversations/summaries"),
         (reqwest::Method::GET, "/api/metrics/dreaming"),
         (reqwest::Method::GET, "/api/metrics/dreaming/proposals"),
         (
@@ -66,7 +66,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         ),
     ] {
         let resp = client
-            .get(format!("{}/api/sessions", api.base))
+            .get(format!("{}/api/conversations/summaries", api.base))
             .header(name, value)
             .send()
             .await
@@ -78,7 +78,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     for (method, path, body) in [
         (
             reqwest::Method::POST,
-            "/api/agents/main/handoff",
+            "/api/bots/main/handoff",
             Some(json!({"to": "main", "message": "x"})),
         ),
         (
@@ -104,7 +104,11 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     }
 
     // 3. Operator HMAC keeps working on operator routes.
-    for path in ["/api/sessions", "/api/tasks", "/api/system/capabilities"] {
+    for path in [
+        "/api/conversations/summaries",
+        "/api/tasks",
+        "/api/system/capabilities",
+    ] {
         let (status, _) = api.call(reqwest::Method::GET, path, None).await;
         assert_eq!(status, reqwest::StatusCode::OK, "HMAC GET {path}");
     }
@@ -127,6 +131,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         actor_id: "main".to_owned(),
         conversation_id: Some("desktop".to_owned()),
         run_id: Some("run-inproc-1".to_owned()),
+        background_process_allowed: true,
         ..Default::default()
     };
     let registry = engine.tool_registry();
@@ -159,15 +164,6 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .expect("memory search");
     assert!(recalled.contains("memory"), "{recalled}");
 
-    let caps = registry
-        .get("capabilities")
-        .expect("capabilities")
-        .execute_with_context(&ctx, json!({}))
-        .await
-        .expect("capabilities");
-    assert!(caps.contains("Check Codex CLI"), "{caps}");
-    assert!(!caps.contains("local_clis"), "{caps}");
-
     let spaces = registry
         .get("space")
         .expect("space")
@@ -177,11 +173,11 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     assert!(spaces.contains("items"), "{spaces}");
 
     let bg = registry
-        .get("background_process")
-        .expect("background_process")
-        .execute_with_context(&ctx, json!({"action": "list"}))
+        .get("bash")
+        .expect("bash")
+        .execute_with_context(&ctx, json!({"process": {"action": "list"}}))
         .await
-        .expect("background_process list");
+        .expect("bash process list");
     assert!(bg.contains("items"), "{bg}");
 
     // Direct Router check: the API router refuses caller tokens.
@@ -197,7 +193,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/api/sessions")
+                .uri("/api/conversations/summaries")
                 .header("x-rushdino-caller-token", FAKE_CALLER_TOKEN)
                 .body(Body::empty())
                 .unwrap(),

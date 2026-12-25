@@ -92,11 +92,8 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
         "/api/team-activity",
         "Agent team message activity",
     ),
-    (
-        "loops",
-        "/api/agent-loops",
-        "Configured recurring agent loops",
-    ),
+    ("loops", "/api/routines", "Configured recurring routines"),
+    ("routines", "/api/routines", "Configured recurring routines"),
     (
         "background-runs",
         "/api/background-runs",
@@ -112,9 +109,16 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
         "/api/conversations",
         "Owned conversations list",
     ),
-    ("sessions", "/api/sessions", "Chat sessions list"),
-    ("agents", "/api/agents", "Configured peer bots"),
+    (
+        "sessions",
+        "/api/conversations/summaries",
+        "Chat sessions list",
+    ),
+    ("agents", "/api/bots", "Configured peer bots"),
+    ("bots", "/api/bots", "Configured peer bots"),
     ("tasks", "/api/tasks", "Kanban board bot tasks"),
+    ("channels", "/api/channels", "Outside channels"),
+    ("groups", "/api/groups", "Group conversations"),
     ("runs", "/api/runs", "Runs list"),
     (
         "processes",

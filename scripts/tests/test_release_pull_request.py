@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import tempfile
@@ -141,3 +142,83 @@ elif args[:2] == ["pr", "merge"]:
             self.assertEqual(args[args.index("--base") + 1], "main")
             self.assertEqual(args[args.index("--head") + 1], "release/v0.1.4-beta.1")
             self.assertEqual(args[args.index("--title") + 1], "[CRITICAL] Release v0.1.4-beta.1")
+
+
+class ReleaseVersionSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "crates" / "desktop" / "src").mkdir(parents=True)
+        (self.repo / "crates" / "desktop" / "assets" / "macos").mkdir(parents=True)
+
+        (self.repo / "Cargo.toml").write_text(
+            '[workspace]\nmembers = []\nexclude = ["crates/desktop"]\n\n[workspace.package]\nversion = "0.1.3"\n',
+            encoding="utf-8",
+        )
+        (self.repo / "crates" / "desktop" / "Cargo.toml").write_text(
+            '[workspace]\n\n[package]\nname = "rushdino-desktop"\nversion = "0.1.3"\nedition = "2024"\n',
+            encoding="utf-8",
+        )
+        (self.repo / "crates" / "desktop" / "src" / "main.rs").write_text(
+            "fn main() {}\n", encoding="utf-8"
+        )
+        plist = self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist"
+        plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.1.3"}))
+        gen = subprocess.run(
+            ["cargo", "generate-lockfile", "--offline"],
+            cwd=self.repo / "crates" / "desktop",
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(gen.returncode, 0, gen.stderr + gen.stdout)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_updates_workspace_and_desktop_versions_together(self):
+        script = f"""
+set -euo pipefail
+source "{RELEASE}"
+trap 'cleanup_release_state $?' EXIT
+update_workspace_version "{self.repo}/Cargo.toml" "0.2.0"
+update_desktop_version "{self.repo}" "0.2.0"
+"""
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+
+        self.assertIn('version = "0.2.0"', (self.repo / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn(
+            'version = "0.2.0"',
+            (self.repo / "crates" / "desktop" / "Cargo.toml").read_text(encoding="utf-8"),
+        )
+        plist_data = plistlib.loads(
+            (self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist").read_bytes()
+        )
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.2.0")
+        lock_text = (self.repo / "crates" / "desktop" / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertIn('name = "rushdino-desktop"\nversion = "0.2.0"', lock_text)
+
+    def test_rolls_back_all_version_files_on_failure(self):
+        script = f"""
+set -euo pipefail
+source "{RELEASE}"
+trap 'cleanup_release_state $?' EXIT
+update_workspace_version "{self.repo}/Cargo.toml" "0.2.0"
+update_desktop_version "{self.repo}" "0.2.0"
+false
+"""
+        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(res.returncode, 0)
+
+        self.assertIn('version = "0.1.3"', (self.repo / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn(
+            'version = "0.1.3"',
+            (self.repo / "crates" / "desktop" / "Cargo.toml").read_text(encoding="utf-8"),
+        )
+        plist_data = plistlib.loads(
+            (self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist").read_bytes()
+        )
+        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.1.3")
+        lock_text = (self.repo / "crates" / "desktop" / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertIn('name = "rushdino-desktop"\nversion = "0.1.3"', lock_text)

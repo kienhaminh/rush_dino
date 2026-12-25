@@ -11,8 +11,8 @@ use sqlx::SqlitePool;
 
 use crate::channels::history::{read_history, HistoryQuery};
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, ToolCategory, ToolContext, ToolMetadata,
-    TypedTool,
+    caller::TurnAuthority, channel_turn::channel_of_context, ToolCategory, ToolContext,
+    ToolMetadata, TypedTool,
 };
 use rushdino_common::Result;
 
@@ -32,7 +32,7 @@ pub struct ChannelHistoryArgs {
     /// Fetch messages older than this Telegram message ID (exclusive).
     #[serde(default)]
     before_message_id: Option<String>,
-    /// Find a literal, case-sensitive substring (at most 128 characters).
+    /// Find a literal, case-insensitive substring (at most 128 characters).
     #[serde(default)]
     query: Option<String>,
     /// Fetch one message's full text by its Telegram message ID; cannot be combined with other filters.
@@ -66,7 +66,9 @@ impl TypedTool for ChannelHistoryTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.channel_group && channel_of_context(ctx).is_some() && ctx.turn != Turn::Background
+        ctx.channel_group
+            && channel_of_context(ctx).is_some()
+            && ctx.turn != TurnAuthority::Background
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {

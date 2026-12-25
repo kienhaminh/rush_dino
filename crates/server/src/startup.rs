@@ -70,6 +70,11 @@ impl ServerServices {
                     &config.local_clis,
                 )),
         ) as rushdino_agent::SharedSystemBroker;
+        let home_for_storage = config_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| config.data_dir.clone());
+        let blob_store = crate::blob_store::build_blob_store(&config.storage, &home_for_storage)?;
         #[allow(unused_mut)]
         let mut runtime_state = RuntimeState::new(
             config.clone(),
@@ -81,7 +86,8 @@ impl ServerServices {
                 credentials: credentials_path,
             },
             safety,
-        );
+        )
+        .with_blob_store(blob_store);
         #[cfg(feature = "test-support")]
         {
             runtime_state.test_codex_scratch_in = test_codex_scratch_in;
@@ -163,7 +169,7 @@ impl ServerServices {
             tracing::error!("failed to perform initial runtime refresh: {err}");
         }
         // Retired missions stay refused across a restart.
-        rushdino_agent::mission_folders::load_retired(runtime_state.pool().as_ref()).await?;
+        rushdino_agent::space_binding::load_retired(runtime_state.pool().as_ref()).await?;
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
             let _ = runtime_logs
                 .insert(

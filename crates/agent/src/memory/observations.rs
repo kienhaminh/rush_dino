@@ -274,31 +274,18 @@ impl ObservationStore {
         }
         // SQLite folds only ASCII case, so only unconsolidated records past the dream checkpoint
         // are streamed and scored here, filtered by `RecallScopes`. An observation from a Space
-        // file's chat, or from an old Build/Research chat imported as a Result (no bot), belongs to
-        // that Space. A bot saving a Result from an ordinary chat does not move that chat.
+        // file's chat belongs to that Space.
         let sql = "SELECT o.id, o.sequence, o.source_id, o.provenance, o.kind, o.signal, o.content, \
                     o.evidence_json, o.created_at, c.kind AS conv_kind, \
                     (SELECT sf.space_id FROM space_files sf \
                         WHERE sf.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
-                     UNION ALL \
-                     SELECT sr.space_id FROM space_results sr \
-                        WHERE sr.conversation_id = json_extract(o.evidence_json, '$.conversationId') \
-                          AND sr.bot_id IS NULL \
                      LIMIT 1) AS space_id \
              FROM shareable_observations o \
              LEFT JOIN conversations c ON c.id = json_extract(o.evidence_json, '$.conversationId') \
              WHERE o.sequence > COALESCE((SELECT observation_sequence FROM dream_checkpoints WHERE singleton = 1), 0)";
         let mut rows = sqlx::query(sql).fetch(self.pool.as_ref());
-        let mut best: BinaryHeap<Reverse<Ranked>> =
-            BinaryHeap::with_capacity(limit.saturating_add(1));
+        let mut candidates: Vec<(usize, Observation, Option<String>, Option<String>)> = Vec::new();
         while let Some(row) = rows.try_next().await? {
-            let evidence_raw: &str = row.try_get("evidence_json")?;
-            let evidence: Evidence = serde_json::from_str(evidence_raw).unwrap_or_default();
-            let conv_kind: Option<String> = row.try_get("conv_kind")?;
-            let space_id: Option<String> = row.try_get("space_id")?;
-            if !observation_in_scope(&evidence, conv_kind.as_deref(), space_id.as_deref(), scopes) {
-                continue;
-            }
             let content = row.try_get::<&str, _>("content")?.to_lowercase();
             let words: Vec<&str> = content.split(|ch: char| !ch.is_alphanumeric()).collect();
             let score = terms
@@ -314,7 +301,56 @@ impl ObservationStore {
             if score == 0 {
                 continue;
             }
-            let sequence: i64 = row.try_get("sequence")?;
+            let evidence_raw: &str = row.try_get("evidence_json")?;
+            let evidence: Evidence = serde_json::from_str(evidence_raw).unwrap_or_default();
+            let conv_kind: Option<String> = row.try_get("conv_kind")?;
+            let space_id: Option<String> = row.try_get("space_id")?;
+            candidates.push((
+                score,
+                map_row_with_evidence(&row, evidence)?,
+                conv_kind,
+                space_id,
+            ));
+        }
+        drop(rows);
+
+        // Resolve indirect Space bindings (`inbox-<bot>@<root>`, `subagent:*`, `routine:*`)
+        // after releasing the streaming cursor so single-connection pools cannot deadlock.
+        let mut space_cache: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        let mut best: BinaryHeap<Reverse<Ranked>> =
+            BinaryHeap::with_capacity(limit.saturating_add(1));
+        for (score, observation, conv_kind, mut space_id) in candidates {
+            if space_id.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                if let Some(conv_id) = observation
+                    .evidence
+                    .conversation_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Some(cached) = space_cache.get(conv_id) {
+                        space_id = cached.clone();
+                    } else {
+                        let resolved = crate::memory_scope::space_for_conversation(
+                            self.pool.as_ref(),
+                            conv_id,
+                        )
+                        .await?;
+                        space_cache.insert(conv_id.to_owned(), resolved.clone());
+                        space_id = resolved;
+                    }
+                }
+            }
+            if !observation_in_scope(
+                &observation.evidence,
+                conv_kind.as_deref(),
+                space_id.as_deref(),
+                scopes,
+            ) {
+                continue;
+            }
+            let sequence = observation.sequence;
             let outranked = best.len() >= limit
                 && best
                     .peek()
@@ -322,10 +358,7 @@ impl ObservationStore {
             if outranked {
                 continue;
             }
-            best.push(Reverse(Ranked {
-                score,
-                observation: map_row_with_evidence(&row, evidence)?,
-            }));
+            best.push(Reverse(Ranked { score, observation }));
             if best.len() > limit {
                 best.pop();
             }
@@ -352,6 +385,11 @@ fn observation_in_scope(
     if conv_id.is_some_and(|cid| crate::channel_turn::channel_of_conversation(cid).is_some()) {
         return false;
     }
+    if let Some(space) = space_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if scopes.space.as_deref() != Some(space) {
+            return false;
+        }
+    }
     let bot_from_conv = conv_id.and_then(|cid| {
         cid.strip_prefix(crate::agent_message_store::INBOX_PREFIX)
             .map(|rest| rest.split('@').next().unwrap_or(rest))
@@ -366,13 +404,7 @@ fn observation_in_scope(
     if let Some(bot) = agent_id {
         return scopes.bot.as_deref() == Some(bot);
     }
-    if conv_kind == Some("agent") {
-        return false;
-    }
-    if let Some(space) = space_id.map(str::trim).filter(|s| !s.is_empty()) {
-        return scopes.project.as_deref() == Some(space);
-    }
-    true
+    conv_kind != Some("agent")
 }
 
 /// Appends `observation` as extracted by `dream_id`, in the dream's transaction; `false` when

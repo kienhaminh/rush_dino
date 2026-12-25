@@ -33,7 +33,11 @@ impl BoardTurn<'_> {
 
     pub(crate) async fn confirm(&self, id: Option<String>, token: Option<String>) -> Result<()> {
         let id = required(id, "id")?;
-        let token = required(token, "review_token")?;
+        let token = required(token, "review_token").map_err(|_| {
+            AppError::Validation(
+                "review_token is required: read the result with get, which returns it".into(),
+            )
+        })?;
         let task = self.visible_task(Some(id.clone())).await?;
         if !self.reviews(&task) {
             return Err(AppError::Validation(

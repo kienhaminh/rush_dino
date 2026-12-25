@@ -36,6 +36,7 @@ pub(crate) async fn insert_record(
     .bind(&record.issue)
     .execute(&mut **tx)
     .await?;
+    rushdino_context::sync_derived_record_by_id_in(tx, &record.id, None).await?;
     Ok(())
 }
 
@@ -91,6 +92,7 @@ pub(crate) async fn attach(
         .bind(Utc::now().to_rfc3339())
         .execute(&mut **tx)
         .await?;
+    rushdino_context::sync_derived_record_by_id_in(tx, record_id, None).await?;
     Ok(())
 }
 
@@ -117,6 +119,9 @@ pub(crate) async fn settle_waiting(
     .bind(&now)
     .execute(&mut **tx)
     .await?;
+    if let Some(record_id) = change.record_id.as_deref() {
+        rushdino_context::sync_derived_record_by_id_in(tx, record_id, None).await?;
+    }
     sqlx::query(
         "UPDATE dream_changes SET status=?2, text=?3, detail_json=?4, reason=?5, gate=?6, \
          gate_reason=?7 WHERE id=?1 AND status='waiting'",

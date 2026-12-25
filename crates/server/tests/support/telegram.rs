@@ -414,7 +414,7 @@ pub(crate) async fn pair_dm(
     update: i64,
     chat: i64,
 ) {
-    let path = format!("/api/agents/{bot}/telegram");
+    let path = format!("/api/bots/{bot}/telegram");
     let (status, connected) = api
         .call(Method::PUT, &path, Some(json!({ "botToken": VALID_TOKEN })))
         .await;

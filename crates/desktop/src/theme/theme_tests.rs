@@ -1,16 +1,16 @@
 use gpui::{Hsla, Pixels, Styled, px};
 use gpui_base::motion::Interpolate as _;
 
+use super::{CONTROL_HEIGHT, accent, icon_button};
 use super::{
-    BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
-    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
+    DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM, ICON_TILE,
+    MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SHEET, RADIUS_SM,
     ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance,
-    dialog_surface, field_control, field_disabled, field_invalid, floating_surface, ghost_button,
-    line_height, motion_tokens, primary_button, prose_line_height, secondary_button, select_button,
-    style_field_area,
+    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, capsule_surface,
+    dialog_entrance, dialog_surface, field_control, field_disabled, field_invalid, field_look,
+    floating_surface, ghost_button, line_height, motion_tokens, primary_button, prose_line_height,
+    secondary_button, select_button, sheet_surface, style_field_area,
 };
-use super::{CONTROL_HEIGHT, icon_button};
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
     plain_reason,
@@ -84,22 +84,12 @@ fn avatar_accents_keep_their_foreground_and_fill_visible_in_both_themes() {
                 theme.selection,
                 theme.fill,
                 theme.canvas,
-                theme.bot_avatar_picker().raised,
+                theme.raised,
             ] {
                 let ratio = contrast_ratio(body, surface);
                 assert!(ratio >= 3.0, "{} silhouette contrast {ratio:.2}", color.id);
             }
         }
-    }
-}
-
-#[test]
-fn avatar_picker_preserves_the_panel_canvas_and_keeps_the_selection_visible() {
-    for theme in [RushTheme::light(), RushTheme::dark()] {
-        let picker = theme.bot_avatar_picker();
-        assert_eq!(picker.canvas, theme.canvas);
-        assert_ne!(picker.raised, picker.canvas);
-        assert!(contrast_ratio(picker.accent, picker.raised) >= 3.0);
     }
 }
 
@@ -154,9 +144,9 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // One control corner and two container corners, nothing between them.
-    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
-    assert_eq!(radii[..3], [px(6.0), px(10.0), px(14.0)]);
+    // One control corner and three container corners, nothing between them.
+    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_SHEET, RADIUS_PILL];
+    assert_eq!(radii[..4], [px(6.0), px(10.0), px(14.0), px(20.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -173,11 +163,6 @@ fn radius_and_typography_scales_are_strictly_ordered() {
     for pair in type_sizes.windows(2) {
         assert!(pair[0] < pair[1], "type scale order violated: {pair:?}");
     }
-
-    assert!(
-        (BUBBLE_MAX_SHARE - 0.8).abs() < f32::EPSILON,
-        "bubbles cap at 80% of the column"
-    );
 }
 
 #[test]
@@ -189,7 +174,7 @@ fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
         (TYPE_BODY, 20.0),
         (TYPE_HEADLINE, 20.0),
         (TYPE_TITLE, 26.0),
-        (TYPE_HEADING, 30.0),
+        (TYPE_HEADING, 32.0),
     ];
     for (size, line) in ui {
         assert_eq!(line_height(size), px(line), "UI line for {size:?}");
@@ -297,21 +282,46 @@ fn height_of(style: &gpui::StyleRefinement) -> Option<Pixels> {
 }
 
 #[test]
-fn a_field_is_as_tall_as_the_buttons_beside_it() {
-    let mut field = field_control(ProbeField::default());
+fn a_field_is_as_tall_and_as_round_as_the_buttons_beside_it() {
+    let mut field = field_control(ProbeField::default(), &RushTheme::light());
     assert_eq!(field.size, Some(gpui_component::Size::Small));
     let style = field.style();
     assert_eq!(height_of(style), Some(px(28.0)));
-    assert_eq!(style.padding.left, Some(px(8.0).into()));
+    assert_eq!(style.padding.left, Some(px(10.0).into()));
     assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.gap.width, Some(gpui::rems(0.375).into()));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
-    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_SM));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_PILL));
+    assert_eq!(px_of(style.corner_radii.bottom_right), Some(RADIUS_PILL));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 
     // The button beside it, in a dialog footer or a toolbar alike, is as tall.
     let mut action = primary_button("probe-save");
     assert_eq!(height_of(action.style()), height_of(field.style()));
+}
+
+// Failure cases: a field at rest wears an edge or a face of its own beside the buttons and choices
+// of its form, a box of several lines looks unlike one of a single line, or a placeholder sinks
+// into the face.
+#[test]
+fn every_field_wears_the_one_face_and_its_placeholder_reads_on_it() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut one = field_control(ProbeField::default(), &rush);
+        let mut lines = field_look(ProbeField::default(), &rush);
+        for style in [one.style(), lines.style()] {
+            assert_eq!(
+                style.background.as_ref().and_then(|fill| fill.color()),
+                Some(rush.tonal.into())
+            );
+            assert_eq!(style.border_color, Some(gpui::transparent_black()));
+        }
+        let mut colors = gpui_component::ThemeColor::default();
+        rush.apply_to_component_colors(&mut colors);
+        for ground in [rush.canvas, rush.raised, rush.item] {
+            let face = over(rush.field_face(), ground);
+            let ratio = contrast_ratio(over(colors.muted_foreground, face), face);
+            assert!(ratio >= 4.5, "dark={} {ratio:.2}", rush.is_dark);
+        }
+    }
 }
 
 #[test]
@@ -326,7 +336,7 @@ fn disabled_field_keeps_its_resting_face_and_fades_whole() {
             Some(rush.field_face().into())
         );
         assert_eq!(style.text.color, Some(rush.text));
-        assert_eq!(style.border_color, Some(rush.hair2));
+        assert_eq!(style.border_color, Some(gpui::transparent_black()));
 
         let mut field = field_disabled(ProbeField::default(), false, &rush);
         assert!(!field.disabled);
@@ -353,16 +363,21 @@ fn dialog_surface_is_raised() {
 
 #[test]
 fn multiline_field_aligns_with_single_line_text_and_keeps_its_height() {
-    let mut area = style_field_area(ProbeField::default());
+    let mut area = style_field_area(ProbeField::default(), &RushTheme::light());
     let size = area.size.expect("textarea size");
-    assert_eq!(size.input_px(), px(8.0));
+    let mut line = field_control(ProbeField::default(), &RushTheme::light());
     let style = area.style();
-    assert_eq!(style.padding.left, None);
-    assert_eq!(style.padding.right, None);
+    assert_eq!(
+        Some((size.input_px() + super::AREA_INSET).into()),
+        line.style().padding.left
+    );
+    assert_eq!(style.padding.left, Some(super::AREA_INSET.into()));
+    assert_eq!(style.padding.right, style.padding.left);
     assert_eq!(style.padding.top, Some((px(8.0) - size.input_py()).into()));
     assert_eq!(style.padding.bottom, style.padding.top);
     assert_eq!(height_of(style), None);
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_LG));
+    assert_eq!(RADIUS_LG * 2.0, CONTROL_HEIGHT);
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
@@ -377,6 +392,13 @@ fn floating_surface_is_lg_raised_with_shadow_float() {
             style.background.as_ref().and_then(|fill| fill.color()),
             Some(rush.raised.into())
         );
+        for (mut shaped, corner) in [
+            (sheet_surface(gpui::div(), &rush), RADIUS_SHEET),
+            (dialog_surface(gpui::div(), &rush), RADIUS_SHEET),
+            (capsule_surface(gpui::div(), &rush), RADIUS_PILL),
+        ] {
+            assert_eq!(px_of(shaped.style().corner_radii.top_left), Some(corner));
+        }
     }
 }
 
@@ -495,6 +517,69 @@ fn over(top: Hsla, base: Hsla) -> Hsla {
     .into()
 }
 
+// Failure cases: something opaque covers the glass, or words sink into what shines through it.
+#[test]
+fn words_on_glass_read_over_what_shines_through_and_nothing_covers_it() {
+    // As dark and as bright as the system lets a light and a dark sheet become.
+    for (theme, grounds) in [
+        (
+            RushTheme::light(),
+            [super::hex(0xC0C0C4), super::hex(0xFFFFFF)],
+        ),
+        (
+            RushTheme::dark(),
+            [super::hex(0x000000), super::hex(0x4A4A50)],
+        ),
+    ] {
+        let rush = theme.on_glass();
+        assert_eq!((rush.canvas.a, rush.chrome.a), (0.0, 0.0));
+        for face in [rush.surface, rush.item, rush.fill, rush.selection] {
+            assert!(face.a > 0.0 && face.a < 1.0);
+        }
+        assert!(rush.item.a < rush.fill.a && rush.fill.a < rush.selection.a);
+        assert_eq!(rush.raised.a, 1.0, "a menu over the sheet hides it");
+        for ground in grounds {
+            for face in [ground, over(rush.surface, ground), over(rush.fill, ground)] {
+                for (name, color, least) in [
+                    ("text", rush.text, 4.5),
+                    ("text_muted", rush.text_muted, 4.5),
+                    ("text_subtle", rush.text_subtle, 4.5),
+                    ("icon", rush.icon, 3.0),
+                ] {
+                    let ratio = contrast_ratio(over(color, face), face);
+                    assert!(
+                        ratio >= least,
+                        "dark={} {name}: {ratio:.2} < {least}",
+                        rush.is_dark
+                    );
+                }
+            }
+            // A sidebar's icons take the accent, whichever the user picked, on a resting row and
+            // on the chosen one.
+            let accents = accent::tests::OFFERED.map(|(_, light, dark)| {
+                let picked = theme.with_accent(accent::tests::offered(light, dark));
+                picked.on_glass().accent_text
+            });
+            for face in [
+                ground,
+                over(rush.fill, ground),
+                over(rush.selection, ground),
+            ] {
+                let icons = accents.iter().chain([&rush.accent_text]);
+                let icons = icons.map(|color| ("sidebar icon", *color, 3.0));
+                for (name, color, least) in icons.chain([("chosen row", rush.text, 4.5)]) {
+                    let ratio = contrast_ratio(over(color, face), face);
+                    assert!(
+                        ratio >= least,
+                        "dark={} {name}: {ratio:.2} < {least}",
+                        rush.is_dark
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn segmented_chosen_segment_sits_above_its_track_on_every_surface() {
     for theme in [RushTheme::light(), RushTheme::dark()] {
@@ -576,7 +661,7 @@ fn a_failed_request_reads_as_what_happened() {
         plain_reason("Conflict resolved: none"),
         "Conflict resolved: none"
     );
-    assert_eq!(TRY_AGAIN, "Try again");
+    assert_eq!(TRY_AGAIN, "Try Again");
 }
 
 #[test]
@@ -611,8 +696,58 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     let mut select = select_button("probe-select", "Every day", &rush);
     let style = select.style();
     assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+}
+
+// Failure case: the crate's color field is 4px shorter than the other fields of a form, and its
+// text area 4px taller.
+#[cfg(feature = "visual-snapshot")]
+#[gpui::test]
+fn colors_and_growing_text_are_as_tall_as_the_fields_beside_them(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, InteractiveElement as _, ParentElement as _};
+    use gpui_component::{
+        color_picker::ColorPickerState,
+        input::{Textarea, TextareaState},
+    };
+    struct Form(gpui::Entity<ColorPickerState>, gpui::Entity<TextareaState>);
+    impl gpui::Render for Form {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let rush = RushTheme::light();
+            let select = super::color_select(&self.0, Vec::new(), "Fill", &rush, window, cx);
+            let text = super::growing_field(Textarea::new(&self.1), &rush);
+            gpui::div()
+                .child(select.debug_selector(|| "color".to_owned()))
+                .child(gpui::div().child(text).debug_selector(|| "text".to_owned()))
+        }
+    }
+    cx.update(gpui_component::init);
+    let (form, cx) = cx.add_window_view(|window, cx| {
+        Form(
+            cx.new(|cx| ColorPickerState::new(window, cx)),
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8)),
+        )
+    });
+    cx.run_until_parked();
+    let text = cx.debug_bounds("text").unwrap();
+    assert_eq!(text.size.height, CONTROL_HEIGHT);
+    let color = cx.debug_bounds("color").unwrap();
+    assert_eq!(color.size.height, CONTROL_HEIGHT);
+    // What lies over the face opens the palette.
+    cx.simulate_click(color.center(), gpui::Modifiers::default());
+    form.read_with(cx, |form, cx| assert!(form.0.read(cx).is_open()));
+}
+
+// Failure case: the palette writes #16a34a into the file while the field reads #16A349.
+#[test]
+fn a_color_reads_as_the_file_holds_it() {
+    for text in ["#16a34a", "#4f46e5", "#f9fafb", "#00000080"] {
+        let color = gpui::Rgba::try_from(text).unwrap().into();
+        assert_eq!(super::color_text(color), text);
+    }
 }
 
 #[test]
@@ -724,12 +859,12 @@ fn every_control_comes_in_one_size() {
     ] {
         let style = btn.style();
         assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
-        assert_eq!(style.padding.left, Some(px(10.0).into()));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
+        assert_eq!(style.padding.left, Some(px(12.0).into()));
         assert_eq!(style.padding.right, style.padding.left);
     }
     assert_eq!(CONTROL_HEIGHT, px(28.0));
-    // An icon-only button is a square of the same height.
+    // An icon-only button is a circle of the same height.
     assert_eq!(
         height_of(icon_button("probe-icon").style()),
         Some(CONTROL_HEIGHT)
@@ -825,10 +960,11 @@ fn a_choice_card_is_one_unfilled_frame_whose_rows_fill_only_when_ticked() {
 }
 
 // Failure cases: every column gets the same share however long its text, numbers sit on the
-// left, a word must break before the table scrolls, or the table is framed or filled.
+// left, a short cell wraps to make room for its neighbours, or a long one wraps into a sliver
+// before the table scrolls.
 #[test]
-fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
-    use super::{data_table, table_columns};
+fn a_table_sizes_columns_by_their_text() {
+    use super::table_columns;
     let owned = |cells: &[&str]| cells.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>();
     let headers = owned(&["Hạng mục", "Kết quả", "Chi phí", "Bắt đầu"]);
     let rows = vec![
@@ -873,18 +1009,211 @@ fn a_table_sizes_columns_by_their_text_and_sits_open_on_the_page() {
     );
     assert!(link_only[0].max < gpui::px(60.0), "{:?}", link_only[0]);
 
+    // Short text keeps its one line whatever its neighbours hold; a longer one wraps, but never
+    // into a sliver, and more loosely once the table scrolls anyway.
+    assert_eq!(columns[0].min, columns[0].max, "{:?}", columns[0]);
+    for short in [&columns[2], &columns[3]] {
+        assert_eq!(short.roomy, short.max, "{short:?}");
+    }
+    assert!(columns[1].min >= gpui::px(200.0) && columns[1].min < columns[1].roomy);
+    assert!(columns[1].roomy < columns[1].max);
+    // To fit the chat a header may wrap over its shorter cells; in a table that scrolls it keeps
+    // its one line.
+    let tokens = &table_columns(&owned(&["Token đầu vào"]), &[owned(&["182,340"])])[0];
+    assert!(
+        tokens.min < tokens.roomy && tokens.roomy == tokens.max,
+        "{tokens:?}"
+    );
+    // Only single words are held to one line outright.
+    assert_eq!(
+        columns.iter().map(|c| c.one_word).collect::<Vec<_>>(),
+        [false, false, false, false],
+        "each of these headers or cells holds a space"
+    );
+    let model = &table_columns(&owned(&["Model"]), &[owned(&["claude-opus-5-5"])])[0];
+    assert!(model.one_word && model.min == model.max);
+    // A path too long to hold its column open may break.
+    let path = &table_columns(
+        &owned(&["Path"]),
+        &[owned(&["a/very/long/".repeat(12).as_str()])],
+    )[0];
+    assert!(!path.one_word && path.min < path.max, "{path:?}");
+}
+
+#[test]
+fn a_table_fades_only_the_sides_that_hold_more() {
+    use super::sideways::more_beside;
+    let (at, room) = (|x: f32| gpui::px(-x), gpui::px(120.0));
+    assert_eq!(
+        more_beside(at(0.0), gpui::px(0.0)),
+        (false, false),
+        "it fits"
+    );
+    assert_eq!(more_beside(at(0.0), room), (false, true));
+    assert_eq!(more_beside(at(60.0), room), (true, true));
+    assert_eq!(more_beside(at(120.0), room), (true, false));
+}
+
+#[test]
+fn shadows_rise_from_lift_to_float_in_the_neutrals_tint() {
+    let reach = |shadows: &[gpui::BoxShadow]| {
+        shadows
+            .iter()
+            .map(|shadow| f32::from(shadow.blur_radius))
+            .fold(0.0, f32::max)
+    };
     for rush in [RushTheme::light(), RushTheme::dark()] {
-        let mut table = data_table("probe-table", &columns, Vec::new(), Vec::new(), &rush);
-        let style = table.style();
-        assert!(style.background.is_none(), "the table sits on the page");
-        assert!(style.border_color.is_none(), "the table has no frame");
-        assert_eq!(style.overflow.x, Some(gpui::Overflow::Scroll));
-        assert!(
-            matches!(
-                style.size.width,
-                Some(gpui::Length::Definite(gpui::DefiniteLength::Absolute(_)))
-            ),
-            "the table is as wide as its text, so what sits beside it sits next to it"
+        let (control, lift, float) = (
+            rush.shadow_control(),
+            rush.shadow_lift(),
+            rush.shadow_float(),
         );
+        // The higher a layer floats, the wider its light falls.
+        assert!(reach(&control) < reach(&lift) && reach(&lift) < reach(&float));
+        // Light falls from above, never sideways, and stays soft.
+        for shadow in lift.iter().chain(&float) {
+            assert_eq!(shadow.offset.x, px(0.0));
+            assert!(shadow.offset.y >= px(0.0));
+            assert!(shadow.color.a <= 0.4, "{shadow:?}");
+        }
+    }
+}
+
+#[test]
+fn a_dialog_stands_out_from_the_page_it_dims() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let dimmed = relative_luminance(over(rush.scrim(), rush.canvas));
+        assert!(dimmed < relative_luminance(rush.canvas));
+        assert!(dimmed < relative_luminance(rush.raised));
+        // The page stays there to come back to.
+        assert!(rush.scrim().a < 0.6);
+    }
+}
+
+#[test]
+fn a_portraits_light_stays_a_hint_of_its_colour() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let light = rush.aura(rush.accent);
+        assert!(light.iter().all(|shadow| shadow.color.a <= 0.25));
+        // No edge: every layer is blurred far wider than it is offset.
+        assert!(light.iter().all(|shadow| shadow.offset.y == px(0.0)));
+        assert!(light.iter().all(|shadow| shadow.blur_radius >= px(40.0)));
+    }
+}
+
+#[test]
+fn a_segments_thumb_knows_where_every_segment_sits() {
+    let segment = |x: f32, width: f32| gpui::Bounds {
+        origin: gpui::point(px(x), px(5.0)),
+        size: gpui::size(px(width), px(24.0)),
+    };
+    // The track sits anywhere in the window; spans count from its own left edge.
+    let inset = f32::from(super::SEGMENT_INSET);
+    let spans = super::segment_spans(
+        &[segment(102.0, 40.0), segment(144.0, 64.0)],
+        super::SEGMENT_INSET,
+    );
+    assert_eq!(spans, vec![(inset, 40.0), (inset + 42.0, 64.0)]);
+    assert!(super::segment_spans(&[], super::SEGMENT_INSET).is_empty());
+}
+
+#[test]
+fn a_side_panel_leaves_the_page_the_larger_part_and_never_reflows() {
+    use super::{side_panel, side_panel_width};
+    for page in [900.0, 1240.0, 1600.0, 2400.0] {
+        let width = side_panel_width(px(page));
+        assert!((px(340.0)..=px(400.0)).contains(&width));
+        assert!(width < px(page) / 2.0, "{page}: {width:?}");
+    }
+    let width = px(340.0);
+    assert!(side_panel(0.0, width, gpui::div()).is_none());
+    let shown = |share: f32| {
+        let mut panel = side_panel(share, width, gpui::div()).expect("a panel on screen");
+        let style = panel.style();
+        (style.size.width, style.overflow.x)
+    };
+    // Half way in, half its width is on screen and the rest is cut.
+    assert_eq!(
+        shown(0.5),
+        (
+            Some(gpui::Length::from(px(170.0))),
+            Some(gpui::Overflow::Hidden)
+        )
+    );
+    // At rest nothing is cut, so a panel over the page keeps its shadow.
+    assert_eq!(shown(1.0), (Some(gpui::Length::from(width)), None));
+}
+
+#[test]
+fn a_picked_row_is_told_by_its_fill() {
+    use gpui::InteractiveElement as _;
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let fill = |selected: bool| {
+            let mut row = super::pick_row(gpui::div().id("row"), selected, &rush);
+            let style = row.style();
+            assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_MD));
+            style.background.as_ref().and_then(|fill| fill.color())
+        };
+        assert_eq!(fill(true), Some(rush.selection.into()));
+        assert_eq!(fill(false), Some(gpui::transparent_black().into()));
+        // Open and hovered rows stay apart from each other and from the page.
+        assert_ne!(rush.selection, rush.fill);
+        assert_ne!(rush.fill, rush.canvas);
+    }
+}
+
+// Failure cases: a heading of another height, which a list that counts its lines would cut; a
+// highlight that swallows what the line says at its end, or that does not show.
+#[test]
+fn a_list_to_choose_from_has_one_height_of_line_and_a_highlight_to_read_on() {
+    use super::{OPTION_HEIGHT, option_heading, option_note, option_row};
+    let height = |style: &mut gpui::StyleRefinement| style.size.height;
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut lit = option_row("lit", "Model", true, true, &rush);
+        let mut plain = option_row("plain", "Model", false, false, &rush);
+        let mut heading = option_heading(None, "Provider", &rush);
+        for line in [lit.style(), plain.style(), heading.style()] {
+            assert_eq!(height(line), Some(OPTION_HEIGHT.into()));
+        }
+        assert_eq!(plain.style().background, None);
+        let fill = lit.style().background.as_ref().and_then(|f| f.color());
+        assert_eq!(fill, Some(rush.tonal_hover.into()));
+        let face = over(rush.tonal_hover, rush.raised);
+        assert!(contrast_ratio(face, rush.raised) >= 1.15);
+        let said = option_note("Dino", &rush).style().text.color;
+        assert!(said.is_some_and(|said| contrast_ratio(said, face) >= 4.5));
+    }
+}
+
+#[test]
+fn text_on_a_lit_stage_keeps_its_contrast_whatever_the_stage_shows() {
+    let levels = [0, 128, 255];
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        for r in levels {
+            for g in levels {
+                for b in levels {
+                    let [lr, lg, lb] = crate::models::media::picture::light_tone([r, g, b]);
+                    let light: Hsla = gpui::Rgba {
+                        r: f32::from(lr) / 255.0,
+                        g: f32::from(lg) / 255.0,
+                        b: f32::from(lb) / 255.0,
+                        a: super::STAGE_LIGHT,
+                    }
+                    .into();
+                    let ratio = contrast_ratio(rush.text_muted, over(light, rush.canvas));
+                    assert!(ratio >= 4.5, "{ratio:.2} on the light of {r} {g} {b}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dock_floats_over_the_bottom_of_its_stage() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut dock = super::dock([super::dock_number("100%".into(), 44.0, &rush)], &rush);
+        let inset = &dock.style().inset;
+        assert!(inset.bottom.is_some() && inset.left.is_some() && inset.right.is_some());
+        assert!(inset.top.is_none(), "a dock takes no row from the stage");
     }
 }

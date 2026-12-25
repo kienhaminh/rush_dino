@@ -3,13 +3,16 @@ pub mod board;
 pub mod brain;
 pub mod canvas;
 pub mod chat;
-pub mod evals;
+pub mod cursors;
+pub mod export;
+pub mod markdown;
+pub mod media;
 pub mod pull_request;
 pub mod settings;
 pub mod setup;
+pub mod sheet;
 pub mod song;
 pub mod spaces;
-pub mod team_thread;
 pub mod video_media;
 
 pub use agents::*;

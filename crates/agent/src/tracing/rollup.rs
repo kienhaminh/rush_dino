@@ -490,3 +490,7 @@ pub async fn purpose_totals(
         })
         .collect())
 }
+
+#[cfg(test)]
+#[path = "rollup_tests.rs"]
+mod tests;

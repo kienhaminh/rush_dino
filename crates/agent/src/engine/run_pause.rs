@@ -210,7 +210,7 @@ async fn routine_name(ctx: &ToolExecutionContext) -> Option<String> {
     let pool = ctx.run_pool.as_ref()?;
     let message_id = ctx.conversation_id.as_deref()?.strip_prefix("routine:")?;
     sqlx::query_scalar::<_, String>(
-        "SELECT l.name FROM agent_messages m JOIN agent_loops l ON l.id = m.loop_id WHERE m.id = ?",
+        "SELECT l.name FROM bot_messages m JOIN routines l ON l.id = m.loop_id WHERE m.id = ?",
     )
     .bind(message_id)
     .fetch_optional(pool.as_ref())

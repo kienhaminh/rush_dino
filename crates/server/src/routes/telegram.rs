@@ -13,7 +13,7 @@ pub struct ConnectTelegramRequest {
     pub bot_token: Option<String>,
 }
 
-/// GET /api/agents/:id/telegram — read one bot's Telegram connection status.
+/// GET /api/bots/:id/telegram — read one bot's Telegram connection status.
 pub async fn get_connection(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
@@ -23,7 +23,7 @@ pub async fn get_connection(
     Ok(Json(status))
 }
 
-/// PUT /api/agents/:id/telegram — validate and store a BotFather token and start pairing/polling.
+/// PUT /api/bots/:id/telegram — validate and store a BotFather token and start pairing/polling.
 pub async fn connect(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
@@ -37,7 +37,7 @@ pub async fn connect(
     Ok(Json(status))
 }
 
-/// POST /api/agents/:id/telegram/pair — issue a fresh one-time pairing code and unbind any prior chat.
+/// POST /api/bots/:id/telegram/pair — issue a fresh one-time pairing code and unbind any prior chat.
 pub async fn regenerate_pairing(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
@@ -47,7 +47,7 @@ pub async fn regenerate_pairing(
     Ok(Json(status))
 }
 
-/// DELETE /api/agents/:id/telegram — disconnect, stop polling, and remove the stored bot token.
+/// DELETE /api/bots/:id/telegram — disconnect, stop polling, and remove the stored bot token.
 pub async fn disconnect(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,

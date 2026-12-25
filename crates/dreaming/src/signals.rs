@@ -136,7 +136,7 @@ async fn intervals(
             FROM ({spans}) WHERE kind = 'request' AND parent_span_id IS NULL AND {owner} = ?1 \
          ) SELECT s.*, r.id AS run_id, r.state AS run_state, r.completed_at AS run_end, \
             COALESCE(m.created_at, r.created_at, s.started_at) AS arrival \
-         FROM roots s LEFT JOIN agent_messages m ON m.id = s.message_id \
+         FROM roots s LEFT JOIN bot_messages m ON m.id = s.message_id \
          LEFT JOIN runtime_runs r ON r.id = COALESCE( \
            (SELECT x.id FROM runtime_runs x WHERE x.trace_id = s.trace_id ORDER BY x.created_at DESC LIMIT 1), \
            (SELECT p.run_id FROM peer_inbox_runs p WHERE p.message_id = s.message_id)) \
@@ -333,7 +333,7 @@ async fn inbox_owner(
 ) -> rushdino_common::Result<bool> {
     let row = sqlx::query(
         "SELECT a.queue_key,a.root_chat_conversation_id root,a.from_agent,c.source,c.owner_id
-         FROM trace_spans s JOIN agent_messages a ON a.id=CASE WHEN json_valid(s.attributes_json)
+         FROM trace_spans s JOIN bot_messages a ON a.id=CASE WHEN json_valid(s.attributes_json)
              THEN json_extract(s.attributes_json,'$.messageId') END
          JOIN trace_message_links l ON l.message_id='inbox-user:'||a.id AND l.trace_id=s.trace_id
              AND l.conversation_id=s.conversation_id

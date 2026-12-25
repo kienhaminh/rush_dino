@@ -253,7 +253,7 @@ try:
     ).encode()
     ts = int(time.time())
     nonce = uuid.uuid4().hex
-    canonical = f"{ts}:{nonce}:POST:/api/agents:{hashlib.sha256(body).hexdigest()}"
+    canonical = f"{ts}:{nonce}:POST:/api/bots:{hashlib.sha256(body).hexdigest()}"
     signature = (
         base64.urlsafe_b64encode(
             hmac.new(bytes.fromhex(secret), canonical.encode(), hashlib.sha256).digest()
@@ -262,7 +262,7 @@ try:
         .decode()
     )
     request = urllib.request.Request(
-        f"http://127.0.0.1:{proxyport}/api/agents",
+        f"http://127.0.0.1:{proxyport}/api/bots",
         data=body,
         method="POST",
         headers={

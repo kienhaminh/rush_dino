@@ -1,12 +1,10 @@
 name: routines
 description: >-
   List, inspect, create, update, or delete recurring routines, scheduled playbooks (bound to an
-  installed skill via `skill_name` + optional `playbook_settings`), long-horizon goals (via `goal`
-  on `create`, quiet by default with bounded `max_checks` / `expires_at`), and one-shot check-ins
+  installed skill via `skill_name` + optional `playbook_settings`), and one-shot check-ins
   (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
-  `quiet_if_empty: true`). Inside a running goal turn, use `update_goal`, `complete_goal`,
-  `block_goal`, or `abandon_goal` scoped strictly to that goal. Check run history with `list_runs`.
-  In outside channels, only bounded one-shot check-ins for the current channel and bot are permitted.
+  `quiet_if_empty: true`). Check run history with `list_runs`. In outside channels, only bounded
+  one-shot check-ins for the current channel and bot are permitted.
 parameters:
   additionalProperties: false
   properties:
@@ -19,10 +17,6 @@ parameters:
         - create
         - update
         - delete
-        - update_goal
-        - complete_goal
-        - block_goal
-        - abandon_goal
       type: string
     after_seconds:
       description: Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
@@ -30,7 +24,7 @@ parameters:
       type:
         - integer
         - 'null'
-    agent_id:
+    bot_id:
       description: Target bot id (`list`, `create`; peer bots are scoped to themselves)
       type:
         - string
@@ -38,11 +32,6 @@ parameters:
     cron_expr:
       default: null
       description: 5-field cron expression; pass null to clear on update
-      type:
-        - string
-        - 'null'
-    current_state:
-      description: Latest observed state (`update_goal`)
       type:
         - string
         - 'null'
@@ -59,39 +48,6 @@ parameters:
       type:
         - boolean
         - 'null'
-    goal:
-      anyOf:
-        - additionalProperties: false
-          properties:
-            completion_criteria:
-              description: Concrete condition that proves the goal is done.
-              type:
-                - string
-                - 'null'
-            desired_outcome:
-              description: Target outcome the bot should quietly verify or advance until met.
-              type: string
-            expires_at:
-              description: Optional RFC 3339 expiration timestamp with timezone.
-              type:
-                - string
-                - 'null'
-            max_checks:
-              description: Maximum number of scheduled checks before automatic expiry (1..=168, default 168).
-              format: int64
-              type:
-                - integer
-                - 'null'
-            next_step:
-              description: Initial concrete step to check on the first wake.
-              type:
-                - string
-                - 'null'
-          required:
-            - desired_outcome
-          type: object
-        - type: 'null'
-      description: Optional long-horizon goal configuration (`create`; enforces recurring bounded checks)
     id:
       description: Routine id (`get`, `list_runs`, `update`, `delete`)
       type:
@@ -136,12 +92,7 @@ parameters:
       type:
         - string
         - 'null'
-    next_step:
-      description: Next concrete action to check on the following wake (`update_goal`)
-      type:
-        - string
-        - 'null'
-    parent_loop_id:
+    parent_routine_id:
       description: Optional previous one-shot check-in ID when chaining a follow-up check-in
       type:
         - string
@@ -162,16 +113,6 @@ parameters:
       description: Suppress delivery when reply is `[NO_UPDATE]`, `[NO_REPLY]`, `[quiet]`, or empty
       type:
         - boolean
-        - 'null'
-    reason:
-      description: Reason when marking a goal blocked or abandoned (`block_goal`, `abandon_goal`)
-      type:
-        - string
-        - 'null'
-    summary:
-      description: Final outcome summary (`complete_goal`)
-      type:
-        - string
         - 'null'
     run_at:
       default: null

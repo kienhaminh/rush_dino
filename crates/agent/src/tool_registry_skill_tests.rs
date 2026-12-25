@@ -133,7 +133,7 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
         FakeTool::base("bash"),
         FakeTool::base("read"),
         FakeTool::base("send_user"),
-        FakeTool::core("capabilities"),
+        FakeTool::core("context_source"),
     ] {
         registry.insert(tool);
     }
@@ -173,14 +173,12 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
 #[test]
 fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
     let registry = Arc::new(ToolRegistry::new());
-    let legacy = ["write", "edit", "glob", "grep", "background_process"];
+    let legacy = ["write", "edit", "glob", "grep"];
     let channels = [
         "channel_send",
         "channel_history",
         "channel_memory",
         "channel_roles",
-        "channel_react",
-        "channel_delivery",
     ];
     for name in legacy.into_iter().chain(channels).chain(["bash", "read"]) {
         registry.insert(FakeTool::base(name));
@@ -203,11 +201,9 @@ fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
     }
     // Explicitly restricted contexts retain access to installed legacy tools.
     assert_eq!(names(&session.restricted_to(&["write"])), ["write"]);
-    let (restricted_process, _) = session
-        .restricted_to(&["background_process"])
-        .for_turn(&registry);
+    let (restricted_process, _) = session.restricted_to(&["bash"]).for_turn(&registry);
     assert!(restricted_process.background_process_available());
-    assert!(restricted_process.get("background_process").is_some());
+    assert!(restricted_process.get("bash").is_some());
     registry.set_disabled(vec!["write".into(), "channel_send".into()]);
     let (_, restricted_turn) = session.restricted_to(&["write"]).for_turn(&registry);
     assert!(names(&restricted_turn).is_empty());
@@ -219,8 +215,8 @@ fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
     registry.set_disabled(vec!["bash".into()]);
     let (disabled_registry, disabled_turn) = session.workspace().for_turn(&registry);
     assert!(!disabled_registry.background_process_available());
-    assert!(disabled_registry.get("background_process").is_none());
-    assert!(!names(&disabled_turn).contains(&"background_process".to_owned()));
+    assert!(disabled_registry.get("bash").is_none());
+    assert!(!names(&disabled_turn).contains(&"bash".to_owned()));
     registry.set_disabled(vec!["write".into(), "channel_send".into()]);
     assert!(!names(&session.workspace()).contains(&"channel_send".to_owned()));
 

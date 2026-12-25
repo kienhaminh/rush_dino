@@ -33,6 +33,7 @@ pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
     if name == "space" {
         if let Some(fields) = args.as_object_mut() {
             fields.remove("content");
+            fields.remove("edits");
         }
     }
 }
@@ -42,11 +43,13 @@ fn observable_args(call: &ToolInvocation) -> serde_json::Value {
     args
 }
 fn may_read(name: &str, args: &serde_json::Value) -> bool {
-    name == "space"
-        && matches!(
-            args.get("action").and_then(|a| a.as_str()),
+    matches!(
+        (name, args.get("action").and_then(|a| a.as_str())),
+        (
+            "space",
             Some("local_job_status" | "read_file" | "enqueue_local_read")
-        )
+        ) | ("video", Some("transcribe"))
+    )
 }
 pub(crate) fn observable_result<'a>(call: &ToolInvocation, result: &'a str) -> &'a str {
     if may_read(&call.tool_name, &call.arguments) && result.contains("text:") {
@@ -67,6 +70,55 @@ pub(crate) fn space_reads(
         .collect()
 }
 
+fn redact_space_read_json(content: &str) -> String {
+    if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(content) {
+        if let Some(obj) = value.as_object_mut() {
+            if obj
+                .get("result")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|s| s.starts_with("text:"))
+            {
+                obj.insert(
+                    "result".to_owned(),
+                    serde_json::Value::String("[omitted]".to_owned()),
+                );
+                if let Ok(serialized) = serde_json::to_string(&value) {
+                    return serialized;
+                }
+            }
+        }
+    }
+    // Preserve JSON metadata even when wrapped inside spotlight delimiters.
+    if let (Some(start), Some(end)) = (content.find('{'), content.rfind('}')) {
+        if end > start {
+            if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&content[start..=end])
+            {
+                if let Some(obj) = value.as_object_mut() {
+                    if obj
+                        .get("result")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|s| s.starts_with("text:"))
+                    {
+                        obj.insert(
+                            "result".to_owned(),
+                            serde_json::Value::String("[omitted]".to_owned()),
+                        );
+                        if let Ok(serialized) = serde_json::to_string(&value) {
+                            return format!(
+                                "{}{}{}",
+                                &content[..start],
+                                serialized,
+                                &content[end + 1..]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "Desktop file contents omitted".into()
+}
+
 pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Message]) {
     let reads: std::collections::HashSet<String> = space_reads(messages)
         .into_iter()
@@ -77,7 +129,7 @@ pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Messa
             && reads.contains(&m.id)
             && m.content.contains("text:")
         {
-            m.content = "Desktop file contents omitted".into();
+            m.content = redact_space_read_json(&m.content);
         }
         for call in m.tool_calls.iter_mut().flatten() {
             strip_space_content(&call.name, &mut call.arguments);
@@ -199,42 +251,44 @@ async fn run_guarded(
     event_tx: Option<&mpsc::Sender<StreamingEvent>>,
     redactor: Option<&rushdino_security::SecretRedactor>,
 ) -> (String, bool, i64, Option<ToolFailure>, Option<RichContent>) {
+    let registered_tool = registry.get(&invocation.tool_name);
     let provisional_routine = crate::agent_loops::is_provisional_context(&invocation.context);
     let action = invocation
         .arguments
         .get("action")
         .and_then(serde_json::Value::as_str);
-    let publishes_or_delegates = match invocation.tool_name.as_str() {
-        "message_agent" | "channel_react" | "channel_profile" | "channel_schedule"
-        | "send_user" | "render_ui" | "request_user_input" | "subagent" => true,
-        "channel_send" => [
-            "channel_id",
-            "text",
-            "caption",
-            "media",
-            "buttons",
-            "pin_message_id",
-            "unpin_message_id",
-        ]
-        .iter()
-        .any(|key| {
-            invocation
-                .arguments
-                .get(key)
-                .is_some_and(|value| !value.is_null())
-        }),
-        "group_chat" => !matches!(action, Some("get" | "list")),
-        "team_tasks" => matches!(
-            action,
-            Some("dispatch" | "request_work" | "wait_for" | "cancel_wait")
-        ),
-        "background_process" => action == Some("start"),
-        "bash" => {
-            invocation.arguments["process"]["action"] == "start"
-                || !invocation.arguments["async_after_ms"].is_null()
-        }
-        _ => false,
-    };
+    let publishes_or_delegates = registered_tool
+        .as_ref()
+        .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
+        || match invocation.tool_name.as_str() {
+            "message_bot" | "channel_profile" | "send_user" | "render_ui"
+            | "request_user_input" | "subagent" => true,
+            "channel_send" => [
+                "channel_id",
+                "text",
+                "caption",
+                "media",
+                "buttons",
+                "poll_options",
+                "pin_message_id",
+                "unpin_message_id",
+                "react_emoji",
+            ]
+            .iter()
+            .any(|key| {
+                invocation
+                    .arguments
+                    .get(key)
+                    .is_some_and(|value| !value.is_null())
+            }),
+            "group_chat" => !matches!(action, Some("get" | "list")),
+            "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
+            "bash" => {
+                invocation.arguments["process"]["action"] == "start"
+                    || !invocation.arguments["async_after_ms"].is_null()
+            }
+            _ => false,
+        };
     if provisional_routine && publishes_or_delegates {
         let message = "This action is unavailable while a routine result is provisional; complete the routine without starting asynchronous work or publishing messages.";
         emit_tool_end(event_tx, invocation, message, true).await;
@@ -253,9 +307,12 @@ async fn run_guarded(
         .is_some_and(|id| id.starts_with(crate::engine::subagents::SUBAGENT_CONVERSATION_PREFIX));
     if in_subagent {
         let tool = invocation.tool_name.as_str();
+        let allowed_in_ro = registered_tool.as_ref().map_or_else(
+            || crate::engine::subagents::READ_ONLY_TOOLS.contains(&tool),
+            |t| t.allows_in_read_only_subagent(&invocation.arguments),
+        );
         let denied = crate::engine::subagents::DENIED_SUBAGENT_TOOLS.contains(&tool)
-            || (invocation.context.subagent_read_only
-                && !crate::engine::subagents::READ_ONLY_TOOLS.contains(&tool));
+            || (invocation.context.subagent_read_only && !allowed_in_ro);
         if denied {
             let message = format!("Tool `{tool}` is unavailable in this subagent context.");
             emit_tool_end(event_tx, invocation, &message, true).await;
@@ -533,5 +590,199 @@ mod subagent_guard_tests {
             execute_invocation(ro_call, registry, TaintLevel::Clean, None, None, None).await;
         assert!(out_ro.is_error);
         assert_eq!(out_ro.failure_kind.as_deref(), Some("subagent_tool_denied"));
+    }
+
+    struct MockMultiActionTool;
+
+    #[async_trait::async_trait]
+    impl crate::tool_contract::Tool for MockMultiActionTool {
+        fn name(&self) -> &str {
+            "mock_multi"
+        }
+        fn description(&self) -> &str {
+            "mock multi-action tool"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({ "type": "object" })
+        }
+        fn allows_in_read_only_subagent(&self, args: &serde_json::Value) -> bool {
+            args.get("action").and_then(|v| v.as_str()) == Some("read_item")
+        }
+        fn blocks_provisional_routine(&self, args: &serde_json::Value) -> bool {
+            args.get("action").and_then(|v| v.as_str()) == Some("write_item")
+        }
+        async fn execute_with_context(
+            &self,
+            _ctx: &crate::tool_contract::ToolContext,
+            _args: serde_json::Value,
+        ) -> rushdino_common::Result<String> {
+            Ok("ok".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn provisional_routine_honors_tool_capability_declaration() {
+        let registry = ToolRegistry::new();
+        registry.register(MockMultiActionTool);
+        let registry = Arc::new(registry);
+        let blocked_call = ToolInvocation {
+            call_id: "sp-write".to_owned(),
+            tool_name: "mock_multi".to_owned(),
+            arguments: serde_json::json!({ "action": "write_item" }),
+            context: ToolExecutionContext {
+                root_chat: Some(crate::runtime_context::RootChat {
+                    session_id: None,
+                    conversation_id: "routine:test".to_owned(),
+                }),
+                ..Default::default()
+            },
+        };
+        let out = execute_invocation(
+            blocked_call,
+            registry.clone(),
+            TaintLevel::Clean,
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert!(out.is_error, "write_item must be blocked");
+        assert_eq!(out.failure_kind.as_deref(), Some("action_blocked"));
+
+        let allowed_call = ToolInvocation {
+            call_id: "sp-read".to_owned(),
+            tool_name: "mock_multi".to_owned(),
+            arguments: serde_json::json!({ "action": "read_item" }),
+            context: ToolExecutionContext {
+                root_chat: Some(crate::runtime_context::RootChat {
+                    session_id: None,
+                    conversation_id: "routine:test".to_owned(),
+                }),
+                ..Default::default()
+            },
+        };
+        let out =
+            execute_invocation(allowed_call, registry, TaintLevel::Clean, None, None, None).await;
+        assert!(!out.is_error, "read_item must be allowed");
+    }
+
+    #[test]
+    fn strip_space_history_replaces_only_text_result_and_preserves_metadata() {
+        use rushdino_common::models::{Message, Role, ToolCall};
+        let mut messages = vec![
+            Message {
+                tool_calls: Some(vec![ToolCall {
+                    id: "c-read".to_owned(),
+                    name: "space".to_owned(),
+                    arguments: serde_json::json!({"action": "local_job_status", "operation_id": "op-1"}),
+                }]),
+                ..Message::new("a1", Role::Assistant, "")
+            },
+            Message::new(
+                "c-read",
+                Role::Tool,
+                serde_json::json!({
+                    "state": "completed",
+                    "path": "App.canvas/frame.svg",
+                    "modified_at": "2026-12-22T00:00:00Z",
+                    "link": "rushdino://space/personal/App.canvas/frame.svg",
+                    "result": "text:<svg>secret</svg>"
+                })
+                .to_string(),
+            ),
+            Message {
+                tool_calls: Some(vec![ToolCall {
+                    id: "c-spot".to_owned(),
+                    name: "space".to_owned(),
+                    arguments: serde_json::json!({"action": "local_job_status", "operation_id": "op-2"}),
+                }]),
+                ..Message::new("a2", Role::Assistant, "")
+            },
+            Message::new(
+                "c-spot",
+                Role::Tool,
+                rushdino_security::spotlight::wrap(
+                    "space",
+                    &serde_json::json!({
+                        "state": "completed",
+                        "path": "notes.md",
+                        "modified_at": "2026-12-22T01:00:00Z",
+                        "result": "text:private body"
+                    })
+                    .to_string(),
+                ),
+            ),
+        ];
+        strip_space_history(&mut messages);
+        let parsed: serde_json::Value = serde_json::from_str(&messages[1].content).unwrap();
+        assert_eq!(parsed["result"], "[omitted]");
+        assert_eq!(parsed["modified_at"], "2026-12-22T00:00:00Z");
+        assert_eq!(parsed["path"], "App.canvas/frame.svg");
+        assert_eq!(
+            parsed["link"],
+            "rushdino://space/personal/App.canvas/frame.svg"
+        );
+        assert!(!messages[1].content.contains("<svg>secret</svg>"));
+        assert!(messages[3].content.contains("\"result\":\"[omitted]\""));
+        assert!(messages[3]
+            .content
+            .contains("\"modified_at\":\"2026-12-22T01:00:00Z\""));
+        assert!(!messages[3].content.contains("private body"));
+    }
+
+    #[tokio::test]
+    async fn read_only_subagent_honors_tool_capability_declaration() {
+        let registry = ToolRegistry::new();
+        registry.register(MockMultiActionTool);
+        let registry = Arc::new(registry);
+        let denied_call = ToolInvocation {
+            call_id: "ro-write".to_owned(),
+            tool_name: "mock_multi".to_owned(),
+            arguments: serde_json::json!({ "action": "write_item" }),
+            context: ToolExecutionContext {
+                conversation_id: Some("subagent:r-space".to_owned()),
+                subagent_read_only: true,
+                ..Default::default()
+            },
+        };
+        let out = execute_invocation(
+            denied_call,
+            registry.clone(),
+            TaintLevel::Clean,
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert!(out.is_error, "write_item must be denied in RO subagent");
+        assert_eq!(out.failure_kind.as_deref(), Some("subagent_tool_denied"));
+
+        let allowed_call = ToolInvocation {
+            call_id: "ro-read".to_owned(),
+            tool_name: "mock_multi".to_owned(),
+            arguments: serde_json::json!({ "action": "read_item" }),
+            context: ToolExecutionContext {
+                conversation_id: Some("subagent:r-space".to_owned()),
+                subagent_read_only: true,
+                ..Default::default()
+            },
+        };
+        let out =
+            execute_invocation(allowed_call, registry, TaintLevel::Clean, None, None, None).await;
+        assert!(!out.is_error, "read_item must be allowed in RO subagent");
+    }
+
+    #[test]
+    fn what_is_said_in_a_video_stays_with_the_model() {
+        let call = |action: &str| ToolInvocation {
+            call_id: "c".to_owned(),
+            tool_name: "video".to_owned(),
+            arguments: serde_json::json!({ "action": action, "path": "talk.mp4" }),
+            context: ToolExecutionContext::default(),
+        };
+        let said = r#"{"state":"completed","result":"text:our secret"}"#;
+        assert!(!observable_result(&call("transcribe"), said).contains("secret"));
+        let seen = r#"{"state":"completed","result":"seen","times":[1.0]}"#;
+        assert_eq!(observable_result(&call("look"), seen), seen);
     }
 }

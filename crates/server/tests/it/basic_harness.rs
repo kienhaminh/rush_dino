@@ -106,7 +106,7 @@ async fn main_turns_send_the_basic_tools() {
             "read",
             "send_user",
             "tool_search",
-            "update_status"
+            "update_plan"
         ]
     );
     let description = |name: &str| {
@@ -136,10 +136,15 @@ async fn main_turns_send_the_basic_tools() {
     );
     assert!(!system.contains("Use tool_search"), "{system}");
 
-    // Even a matching memory stays out of the request until explicitly searched.
+    // Matching memory stays out of the cached system prompt; it may only appear
+    // in the frozen ephemeral Context Map tail message.
     assert!(
         !system.contains("PRIVATE_TAIL_MARKER"),
-        "Memory was imported: {system}"
+        "Memory leaked into system prompt: {system}"
+    );
+    assert!(
+        !system.contains("The price page lists every plan in euros."),
+        "Memory leaked into system prompt: {system}"
     );
     let messages = request["messages"].as_array().unwrap();
     let text = |message: &Value| message["content"].as_str().unwrap_or_default().to_owned();
@@ -150,8 +155,17 @@ async fn main_turns_send_the_basic_tools() {
     );
     let sent = messages.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(!sent.contains("## Recall hint"));
-    assert!(!sent.contains("The price page lists every plan in euros."));
-    assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
+    for msg in messages {
+        let body = text(msg);
+        if body.contains("The price page lists every plan in euros.")
+            || body.contains("PRIVATE_TAIL_MARKER")
+        {
+            assert!(
+                body.starts_with("## Context Map"),
+                "imported memory appeared outside frozen Context Map tail: {body}"
+            );
+        }
+    }
     assert!(system.contains("You are Dino."));
     assert!(!system.contains("## Peer Bots"));
 }
@@ -223,7 +237,7 @@ async fn disabled_discovery_does_not_direct_main_to_unavailable_tools() {
         .find(|t| t["function"]["name"] == "tool_search")
         .unwrap();
     let hint = search["function"]["description"].as_str().unwrap();
-    assert!(!hint.contains("skill_load") && !hint.contains("list_agents"));
+    assert!(!hint.contains("skill_load") && !hint.contains("team_tasks"));
     h.stop().await;
 }
 
@@ -296,7 +310,8 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
                 vec![("tool_search", json!({"query":"team_tasks"}))],
                 vec![("tool_search", json!({"query":"team_tasks, space"}))],
                 vec![("tool_search", json!({"query":"write, edit, glob"}))],
-                vec![("tool_search", json!({"query":"grep, background_process"}))],
+                vec![("tool_search", json!({"query":"grep, glob"}))],
+                vec![("tool_search", json!({"query":"watch a video"}))],
             ],
         )
         .await;
@@ -311,7 +326,8 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         "edit",
         "glob",
         "grep",
-        "background_process",
+        "glob",
+        "video",
     ] {
         assert!(available.contains(&json!(name)), "{listing}");
     }
@@ -323,7 +339,7 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         .iter()
         .filter_map(|r| r["tools"].as_array())
         .collect();
-    assert_eq!(menus.len(), 6);
+    assert_eq!(menus.len(), 7);
     assert_eq!(menus[0], menus[1]);
     for (step, name) in [(2, "team_tasks"), (3, "space")] {
         let menu = menus[step];
@@ -333,7 +349,8 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
     }
     for (step, expected) in [
         (4, vec!["write", "edit", "glob"]),
-        (5, vec!["grep", "background_process"]),
+        (5, vec!["grep"]),
+        (6, vec!["video"]),
     ] {
         assert!(menus[step].starts_with(menus[step - 1]));
         let added = &menus[step][menus[step - 1].len()..];
@@ -389,7 +406,7 @@ async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses(
             .find(|t| t["function"]["name"] == "tool_search")
             .unwrap();
         let description = discovery["function"]["description"].as_str().unwrap();
-        assert!(description.contains("list_agents"));
+        assert!(description.contains("team_tasks"));
         assert!(!description.contains("manage_bots"));
         assert_eq!(menus.len(), 5);
         assert_eq!(menus[0], menus[1]);

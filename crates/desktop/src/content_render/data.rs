@@ -1,16 +1,19 @@
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, FontWeight, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{h_flex, v_flex};
-use gpui_kit_assets::IconName as KitIcon;
 use serde_json::{Map, Value};
 
 use crate::fonts::mono_font;
-use crate::theme::{RADIUS_SM, RushTheme, TYPE_MICRO, TagTone, TypeScale as _, action_icon, tag};
+use crate::theme::{
+    RADIUS_SM, RushTheme, TYPE_MICRO, TableCells, TagTone, TypeScale as _, data_table, note,
+    table_columns, table_text, tag,
+};
 
-use super::{card_header, card_shell, render_mono_source};
+use super::{part_frame, render_mono_source, source_copy, source_toggle};
 
 const MAX_TABLE_COLUMNS: usize = 12;
 const MAX_TREE_DEPTH: usize = 6;
@@ -192,161 +195,94 @@ impl RenderOnce for DataCardBubble {
             cx,
             |_, _| false,
         );
-        let show_raw = *raw_toggle.read(cx);
-        let toggle_handle = raw_toggle.clone();
+        let id = |part: &str| SharedString::from(format!("{}-data-{part}", self.element_id));
+        // Data that does not parse has only its source to show.
+        let toggle = parsed
+            .is_some()
+            .then(|| source_toggle(id("toggle"), &raw_toggle, cx).into_any_element());
 
-        let format_upper = self.format.to_ascii_uppercase();
-        let (title, badge, icon) = match &parsed {
-            Some(StructuredData::Table { headers, rows }) => (
-                format!(
-                    "{}: {} rows, {} cols",
-                    format_upper,
-                    rows.len(),
-                    headers.len()
-                ),
-                Some(format_upper.as_str()),
-                KitIcon::Table2,
-            ),
-            Some(StructuredData::Tree(Value::Object(map))) => (
-                format!("{}: {} fields", format_upper, map.len()),
-                Some(format_upper.as_str()),
-                KitIcon::Braces,
-            ),
-            Some(StructuredData::Tree(Value::Array(arr))) => (
-                format!("{}: {} items", format_upper, arr.len()),
-                Some(format_upper.as_str()),
-                KitIcon::ListFilter,
-            ),
-            Some(StructuredData::Tree(_)) | None => {
-                (format!("{format_upper} data"), None, KitIcon::FileText)
+        match parsed.filter(|_| !*raw_toggle.read(cx)) {
+            Some(StructuredData::Table { headers, rows }) => {
+                render_structured_table(&self.element_id, headers, rows, toggle, self.rush)
             }
-        };
-
-        let header = card_header(icon, title, badge, self.rush).when(parsed.is_some(), |hdr| {
-            hdr.child(
-                action_icon(
-                    SharedString::from(format!("{}-data-toggle", self.element_id)),
-                    if show_raw {
-                        KitIcon::Eye
-                    } else {
-                        KitIcon::Code
-                    },
-                    if show_raw {
-                        "Structured view"
-                    } else {
-                        "Raw source"
-                    },
-                )
-                .on_click(move |_, _, cx| {
-                    toggle_handle.update(cx, |flag, cx| {
-                        *flag = !*flag;
-                        cx.notify();
-                    });
-                }),
-            )
-        });
-
-        let body = if !show_raw && let Some(structured) = parsed {
-            match structured {
-                StructuredData::Table { headers, rows } => {
-                    render_structured_table(&self.element_id, headers, rows, self.rush)
-                }
-                StructuredData::Tree(value) => render_structured_tree(&value, 0, self.rush),
+            Some(StructuredData::Tree(value)) => {
+                let buttons = toggle
+                    .into_iter()
+                    .chain([source_copy(id("copy"), self.raw).into_any_element()])
+                    .collect();
+                let fields = render_structured_tree(&value, 0, self.rush);
+                part_frame(self.rush.surface, fields, buttons, self.rush).into_any_element()
             }
-        } else {
-            let formatted_raw = if self.format.eq_ignore_ascii_case("json") {
-                serde_json::from_str::<Value>(&self.raw)
-                    .ok()
-                    .and_then(|v| serde_json::to_string_pretty(&v).ok())
-                    .unwrap_or_else(|| self.raw.clone())
-            } else {
-                self.raw.clone()
-            };
-            render_mono_source(
-                SharedString::from(format!("{}-data-raw", self.element_id)),
-                &formatted_raw,
-                self.rush,
-            )
-        };
-
-        card_shell(
-            SharedString::from(format!("{}-data-card", self.element_id)),
-            self.rush,
-        )
-        .child(header)
-        .child(body)
+            None => {
+                let source = if self.format.eq_ignore_ascii_case("json") {
+                    serde_json::from_str::<Value>(&self.raw)
+                        .ok()
+                        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                        .unwrap_or_else(|| self.raw.clone())
+                } else {
+                    self.raw.clone()
+                };
+                let lines = render_mono_source(id("raw"), &source, self.rush);
+                let buttons = toggle
+                    .into_iter()
+                    .chain([source_copy(id("copy"), self.raw).into_any_element()])
+                    .collect();
+                part_frame(self.rush.sunken, lines, buttons, self.rush).into_any_element()
+            }
+        }
     }
 }
 
+/// Records as the chat's own table, open on the page like one written in Markdown.
 fn render_structured_table(
     element_id: &str,
     headers: Vec<String>,
     rows: Vec<Vec<String>>,
+    toggle: Option<AnyElement>,
     rush: RushTheme,
 ) -> AnyElement {
-    let col_count = headers.len().max(1);
-    let min_width = gpui::px((col_count as f32) * 116.0);
-    div()
-        .id(SharedString::from(format!("{element_id}-tbl-scroll")))
-        .w_full()
-        .bg(rush.surface)
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        .child(
-            v_flex()
-                .w_full()
-                .min_w(min_width)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .bg(rush.sunken)
-                        .border_b_1()
-                        .border_color(rush.border)
-                        .children(headers.into_iter().map(|head| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_3()
-                                .py_1p5()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text_muted)
-                                .child(head)
-                        })),
-                )
-                .children(rows.into_iter().enumerate().map(|(ix, row)| {
-                    h_flex()
-                        .w_full()
-                        .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
-                        .hover(|s| s.bg(rush.fill.opacity(0.45)))
-                        .children(row.into_iter().map(|cell| {
-                            let is_null = cell == "null" || cell.is_empty();
-                            let is_num = !cell.is_empty() && cell.parse::<f64>().is_ok();
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_3()
-                                .py_1p5()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .tabular_nums()
-                                .text_color(if is_null {
-                                    rush.text_subtle
-                                } else if is_num {
-                                    rush.accent_text
-                                } else {
-                                    rush.text
-                                })
-                                .child(if cell.is_empty() {
-                                    "—".to_owned()
-                                } else {
-                                    cell
-                                })
-                        }))
-                })),
-        )
-        .into_any_element()
+    let columns = table_columns(&headers, &rows);
+    let table = Rc::new((headers, rows));
+    let contents = table.clone();
+    let cells = move || -> TableCells {
+        let (headers, rows) = &*table;
+        let header = headers
+            .iter()
+            .map(|head| div().child(head.clone()).into_any_element())
+            .collect();
+        let body = rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cell| {
+                        let missing = cell.is_empty() || cell == "null";
+                        div()
+                            .tabular_nums()
+                            .when(missing, |d| d.text_color(rush.text_subtle))
+                            .child(if cell.is_empty() {
+                                "—".to_owned()
+                            } else {
+                                cell.clone()
+                            })
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .collect();
+        (header, body)
+    };
+    let (header, body) = cells();
+    data_table(
+        SharedString::from(format!("{element_id}-tbl-scroll")),
+        &columns,
+        header,
+        body,
+        &rush,
+    )
+    .when_some(toggle, |table, toggle| table.button(toggle))
+    .viewable(cells)
+    .copyable(move || table_text(&contents.0, &contents.1))
+    .into_any_element()
 }
 
 fn render_structured_tree(value: &Value, depth: usize, rush: RushTheme) -> AnyElement {
@@ -404,6 +340,10 @@ fn render_structured_tree(value: &Value, depth: usize, rush: RushTheme) -> AnyEl
                         }
                     }),
             )
+            .when(arr.len() > MAX_ARRAY_ITEMS, |list| {
+                let shown = format!("Showing {MAX_ARRAY_ITEMS} of {} items.", arr.len());
+                list.child(note(shown, &rush))
+            })
             .into_any_element(),
         scalar => div()
             .px_3()
@@ -425,7 +365,7 @@ fn render_object_rows(map: &Map<String, Value>, depth: usize, rush: RushTheme) -
                     .min_w_0()
                     .items_start()
                     .justify_between()
-                    .gap_3()
+                    .gap_6()
                     .py_1p5()
                     .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
                     .child(
@@ -447,11 +387,6 @@ fn render_object_rows(map: &Map<String, Value>, depth: usize, rush: RushTheme) -
                     .into_any_element();
             }
 
-            let count_label = match val {
-                Value::Object(m) => format!("{} keys", m.len()),
-                Value::Array(a) => format!("{} items", a.len()),
-                _ => String::new(),
-            };
             v_flex()
                 .w_full()
                 .min_w_0()
@@ -459,19 +394,11 @@ fn render_object_rows(map: &Map<String, Value>, depth: usize, rush: RushTheme) -
                 .gap_1()
                 .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
                 .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .type_size(TYPE_MICRO)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rush.text_muted)
-                                .child(key.clone()),
-                        )
-                        .child(tag(count_label, TagTone::Neutral, &rush)),
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rush.text_muted)
+                        .child(key.clone()),
                 )
                 .child(
                     div()

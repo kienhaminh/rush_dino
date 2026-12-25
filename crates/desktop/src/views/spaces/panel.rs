@@ -73,7 +73,7 @@ impl SpacesView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(path) = &path {
                         this.app_state
-                            .update(cx, |state, cx| state.open_file_window(&space_id, path, cx));
+                            .update(cx, |state, cx| state.open_file(&space_id, path, cx));
                     }
                 }))
                 .child(render_bot_avatar(agent, &p.bot_id, 22.0, cx))
@@ -102,7 +102,7 @@ impl SpacesView {
                 .into_any_element()
         });
         Some(inspector_section(
-            "Working now",
+            "Working Now",
             v_flex().w_full().children(rows),
             rush,
         ))

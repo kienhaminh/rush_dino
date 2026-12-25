@@ -1,6 +1,5 @@
 mod agent_runtime_view;
 mod agent_tools;
-mod agent_workspace_service;
 #[cfg(feature = "test-support")]
 pub mod antigravity_images;
 #[cfg(not(feature = "test-support"))]
@@ -14,6 +13,7 @@ pub mod audio_transcribe;
 mod audio_transcribe;
 mod background_choice;
 mod background_workers;
+pub mod blob_store;
 mod broker;
 mod browser;
 mod capabilities_service;
@@ -23,6 +23,7 @@ mod cli_providers;
 mod cli_setup;
 pub mod client_gateway;
 mod codex;
+mod workspace_services;
 #[cfg(target_os = "macos")]
 pub(crate) use codex::app_server as codex_app_server;
 #[cfg(feature = "test-support")]
@@ -34,12 +35,11 @@ pub(crate) use rushdino_auth::codex as codex_oauth;
 mod config_service;
 mod config_store;
 mod context_admin;
-pub mod context_hub;
+pub mod context_sources;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;
 mod egress;
-mod eval_tuning_service;
 mod github;
 mod host_metrics;
 mod housekeeping;
@@ -82,8 +82,6 @@ mod security_watch;
 #[cfg(target_os = "macos")]
 mod sidecar_process;
 mod spaces;
-pub(crate) use spaces::knowledge;
-pub(crate) use spaces::knowledge::bundle as knowledge_bundle;
 mod startup;
 mod state;
 pub mod state_transfer;

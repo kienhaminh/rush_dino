@@ -82,7 +82,7 @@ pub async fn update_agent_for_caller(
     }
     if peer && id != input.name {
         return Err(AppError::Validation(
-            "Use the exact bot ID from team_tasks list_agents.".into(),
+            "Use the exact bot ID from manage_bots list.".into(),
         ));
     }
     input.name = existing.id.clone();

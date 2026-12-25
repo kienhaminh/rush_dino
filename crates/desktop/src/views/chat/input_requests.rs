@@ -83,7 +83,7 @@ pub fn render_pending_input_request(
         .map(|paused| paused.bot_name.clone())
         .or_else(|| agent.map(|agent| agent.name.trim().to_owned()))
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "Main".to_owned());
+        .unwrap_or_else(|| "Dino".to_owned());
     SlackMessageRow::new(
         SharedString::from(format!("request-row-{}", req.request_id)),
         MessageAuthor {

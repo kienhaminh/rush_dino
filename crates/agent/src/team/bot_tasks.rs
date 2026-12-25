@@ -159,6 +159,15 @@ pub struct UpdateBotTaskInput {
     pub areas: Option<Vec<String>>,
 }
 
+/// What a bot hands in when it closes a card.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Report<'a> {
+    pub summary: Option<&'a str>,
+    /// What it checked in the result, and what came out.
+    pub checked: Option<&'a str>,
+    pub evidence: &'a [String],
+}
+
 #[derive(Clone)]
 pub struct BotTaskStore {
     pool: Arc<SqlitePool>,
@@ -359,18 +368,33 @@ impl BotTaskStore {
         &self,
         id: &str,
         author: &str,
-        summary: Option<&str>,
-        evidence: &[String],
+        report: Report<'_>,
     ) -> Result<BotTask> {
-        let summary = summary.map(str::trim).filter(|s| !s.is_empty());
-        if summary.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
-            return Err(AppError::Validation(format!(
-                "note must be at most {MAX_NOTE_CHARS} characters"
-            )));
-        }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let updated = Self::complete_in(&mut tx, id, author, report).await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    pub(crate) async fn complete_in(
+        tx: &mut sqlx::SqliteConnection,
+        id: &str,
+        author: &str,
+        report: Report<'_>,
+    ) -> Result<BotTask> {
+        let said = |text: Option<&str>, field: &str| {
+            let text = text.map(str::trim).filter(|s| !s.is_empty());
+            if text.is_some_and(|s| s.chars().count() > MAX_NOTE_CHARS) {
+                return Err(AppError::Validation(format!(
+                    "{field} must be at most {MAX_NOTE_CHARS} characters"
+                )));
+            }
+            Ok(text.map(str::to_owned))
+        };
+        let summary = said(report.summary, "note")?;
+        let checked = said(report.checked, "checked")?;
         let updated = Self::update_in(
-            &mut tx,
+            tx,
             id,
             UpdateBotTaskInput {
                 status: Some("completed".into()),
@@ -378,8 +402,12 @@ impl BotTaskStore {
             },
         )
         .await?;
-        crate::task_evidence::record_in(&mut tx, id, summary, evidence).await?;
-        if let Some(body) = summary {
+        crate::task_evidence::record_in(tx, id, summary.as_deref(), report.evidence).await?;
+        crate::task_evidence::record_checked_in(tx, id, checked.as_deref()).await?;
+        let checked = checked.map(|text| format!("Checked: {text}"));
+        let note: Vec<String> = summary.into_iter().chain(checked).collect();
+        if !note.is_empty() {
+            let body = note.join("\n\n");
             let note_id = Uuid::new_v4().to_string();
             sqlx::query(
                 "INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES(?,?,?,?,?)",
@@ -387,18 +415,18 @@ impl BotTaskStore {
             .bind(&note_id)
             .bind(id)
             .bind(author)
-            .bind(body)
+            .bind(&body)
             .bind(&updated.updated_at)
             .execute(&mut *tx)
             .await?;
             let extractor = rushdino_context::AnchorExtractor::default();
             rushdino_context::sync_task_note_in(
-                &mut tx,
+                tx,
                 &rushdino_context::TaskNoteGraphRecord {
                     id: note_id,
                     task_id: id.to_owned(),
                     author: author.to_owned(),
-                    body: body.to_owned(),
+                    body,
                     kind: if author == "system" {
                         "system_event"
                     } else {
@@ -412,11 +440,10 @@ impl BotTaskStore {
             )
             .await?;
         }
-        tx.commit().await?;
         Ok(updated)
     }
 
-    async fn update_in(
+    pub(crate) async fn update_in(
         tx: &mut sqlx::SqliteConnection,
         id: &str,
         input: UpdateBotTaskInput,
@@ -503,7 +530,8 @@ impl BotTaskStore {
             "UPDATE bot_tasks \
              SET title = ?2, description = ?3, status = ?4, priority = ?5, assigned_agent = ?6, \
                  position = ?7, expected_proof = ?8, labels_json = ?9, updated_at = ?10, \
-                 completed_at = ?11, areas_json = ?12 \
+                 completed_at = ?11, areas_json = ?12, \
+                 check_asked_at = CASE WHEN ?4 = 'completed' THEN NULL ELSE check_asked_at END \
              WHERE id = ?1",
         )
         .bind(id)
@@ -770,19 +798,6 @@ impl BotTaskStore {
         row.map(row_to_task).transpose()
     }
 
-    /// Every task carrying `label` (such as a Space file's board label), in board order.
-    pub async fn with_label(&self, label: &str) -> Result<Vec<BotTask>> {
-        let rows = sqlx::query(&format!(
-            "SELECT {TASK_COLUMNS} FROM bot_tasks \
-             WHERE EXISTS (SELECT 1 FROM json_each(labels_json) WHERE value = ?1) \
-             ORDER BY position ASC, updated_at DESC"
-        ))
-        .bind(label)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        rows.into_iter().map(row_to_task).collect()
-    }
-
     /// Tasks on the boards of `agents` that are not done, plus done ones finished after `done_since`.
     pub async fn board_for(
         &self,
@@ -845,13 +860,8 @@ impl BotTaskStore {
         .await?)
     }
 
-    pub(crate) async fn has_active_wait(&self, id: &str) -> Result<bool> {
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_waits WHERE task_id=? AND state IN ('waiting','overdue'))")
-            .bind(id).fetch_one(self.pool.as_ref()).await?)
-    }
-
     /// Settles the task behind a finished inbox turn. The bot is expected to have marked it
-    /// itself. A registered wait owns the next turn.
+    /// itself.
     pub async fn finish_turn(&self, message_id: &str) -> Result<Option<TurnTaskOutcome>> {
         let Some(task) = self.by_message(message_id).await? else {
             return Ok(None);
@@ -859,9 +869,6 @@ impl BotTaskStore {
         Ok(Some(match task.status {
             BotTaskStatus::Completed => TurnTaskOutcome::Done(task),
             BotTaskStatus::InProgress => {
-                if self.has_active_wait(&task.id).await? {
-                    return Ok(Some(TurnTaskOutcome::Stopped(task)));
-                }
                 self.add_note(
                     &task.id,
                     "system",
@@ -1057,6 +1064,18 @@ impl BotTaskStore {
         Ok(out)
     }
 
+    /// Whether a comment on the task names `bot`, which asks it to read the task and answer there.
+    pub async fn is_named_on(&self, id: &str, bot: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM bot_task_notes n, json_each(n.mentions_json) named \
+             WHERE n.task_id=? AND named.value=?)",
+        )
+        .bind(id)
+        .bind(bot)
+        .fetch_one(self.pool.as_ref())
+        .await?)
+    }
+
     /// Active tasks held by other bots that look like the same work as `task`: a shared work
     /// area (one area containing the other), or most of the title's words in common.
     pub async fn overlaps_for(&self, task: &BotTask) -> Result<Vec<BotTask>> {
@@ -1066,7 +1085,7 @@ impl BotTaskStore {
             .await?
             .into_iter()
             .filter(|other| other.id != task.id && other.assigned_agent.as_deref() != mine)
-            .filter(|other| tasks_overlap(task, other))
+            .filter(|other| !same_split(task, other) && tasks_overlap(task, other))
             .collect())
     }
 }
@@ -1074,6 +1093,14 @@ impl BotTaskStore {
 /// Orders `urgent` first and `low` last.
 const PRIORITY_ORDER: &str = "CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 \
      WHEN 'medium' THEN 2 ELSE 3 END";
+
+/// A card and its parts, which whoever split it told apart on purpose. They share a name and
+/// the card's areas.
+fn same_split(a: &BotTask, b: &BotTask) -> bool {
+    let parent = |task: &BotTask| task.parent_id.clone();
+    parent(a).is_some_and(|id| id == b.id || parent(b).as_ref() == Some(&id))
+        || parent(b).is_some_and(|id| id == a.id)
+}
 
 /// True when two tasks look like the same piece of work.
 pub fn tasks_overlap(a: &BotTask, b: &BotTask) -> bool {

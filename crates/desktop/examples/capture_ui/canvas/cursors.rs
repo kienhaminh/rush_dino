@@ -1,7 +1,6 @@
 //! Collaboration snapshot in the native Canvas window.
-use super::super::{LARGE, apply_base_fixture, settle};
-use gpui::{AnyWindowHandle, AppContext as _, Entity, VisualTestAppContext, px, size};
-use gpui_component::Root;
+use super::super::{LARGE, apply_base_fixture, file_page};
+use gpui::{Entity, VisualTestAppContext};
 use rushdino_desktop::{state::AppState, theme::AppearancePreference};
 use serde_json::json;
 use std::{path::Path, sync::Arc};
@@ -17,15 +16,15 @@ pub(super) fn capture(
     pref: AppearancePreference,
     path: &Path,
 ) {
-    use rushdino_desktop::models::canvas::cursors::{
-        ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor, FrameChange,
-    };
     use rushdino_desktop::models::canvas::{
         CanvasDetail, CanvasFrame, CanvasPage, CanvasState, FrameContent, FrameDrawing, FrameImage,
         FrameKind, Layer, frame_key, parse_frame,
     };
+    use rushdino_desktop::models::cursors::{
+        Change, ChangeVerb, CursorAction, CursorBoard, CursorStep, FileCursor,
+    };
     use rushdino_desktop::models::spaces::{FileDetail, FolderSpace};
-    use rushdino_desktop::views::file_window::snapshot as file_window_snapshot;
+    use rushdino_desktop::views::file_page::snapshot as file_page_snapshot;
 
     const SPACE: &str = "space-landing";
     const CANVAS: &str = "Landing.canvas";
@@ -80,6 +79,7 @@ pub(super) fn capture(
                     frames: Vec::new(),
                 },
             ],
+            ..CanvasDetail::default()
         }),
         ..CanvasState::default()
     };
@@ -121,6 +121,7 @@ pub(super) fn capture(
         path: path.map(str::to_owned),
         to: to.map(str::to_owned),
         running,
+        failed: false,
     };
     let (hero_path, pricing_path) = (frames[0].path.as_str(), frames[1].path.as_str());
     let edit_hero = step(14, CursorAction::Edit, "edit", Some(hero_path), None, true);
@@ -146,6 +147,7 @@ pub(super) fn capture(
         active,
         doing: Some(doing.clone()),
         at: Some(at.clone()),
+        area: None,
     };
     let now = std::time::Instant::now();
     let mut cursors = CursorBoard::default();
@@ -159,7 +161,7 @@ pub(super) fn capture(
                 &step(
                     15,
                     CursorAction::Message,
-                    "message_agent",
+                    "message_bot",
                     None,
                     Some("builder"),
                     true,
@@ -180,37 +182,28 @@ pub(super) fn capture(
                     true,
                 )),
                 at: None,
+                area: None,
             },
         ],
         now,
     );
-    cursors.note_change(
-        hero_path,
-        FrameChange {
-            layer: layer_ids[0].0.clone(),
-            verb: ChangeVerb::Moving,
-        },
-        now,
+    let change = |verb, what: Option<&str>, spot: &Option<String>| Change {
+        verb,
+        what: what.map(str::to_owned),
+        about: String::new(),
+        spots: spot.iter().cloned().collect(),
+    };
+    let moved = change(
+        ChangeVerb::Moving,
+        Some("“Sign up button”"),
+        &layer_ids[0].0,
     );
-    cursors.note_change(
-        pricing_path,
-        FrameChange {
-            layer: layer_ids[1].1.clone(),
-            verb: ChangeVerb::Typing,
-        },
-        now,
-    );
+    cursors.note_changes(hero_path, vec![moved], now);
+    let typed = change(ChangeVerb::Typing, Some("“$29 / month”"), &layer_ids[1].1);
+    cursors.note_changes(pricing_path, vec![typed], now);
 
     let detail: FileDetail = serde_json::from_value(json!({
-        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1" },
-        "teamMessages": [
-            { "id": "t1", "from_agent": "main", "to_agent": "architect", "kind": "request", "state": "done",
-              "content": "Anh muốn trang chủ gọn hơn, nút đăng ký nổi bật hơn. Architect xem lại bố cục và giá nhé.", "created_at": "2026-12-07T09:01:00Z" },
-            { "id": "t2", "from_agent": "architect", "to_agent": "main", "kind": "reply", "state": "done",
-              "content": "Nút Sign up nên nằm ngay dưới tiêu đề. Em sửa giá gói Pro thành $29 / month.", "created_at": "2026-12-07T09:02:00Z" },
-            { "id": "t3", "from_agent": "main", "to_agent": "builder", "kind": "request", "state": "open",
-              "content": "Builder chuyển nút Sign up lên dưới tiêu đề Hero, giữ màu xanh.", "created_at": "2026-12-07T09:03:00Z" }
-        ]
+        "file": { "id": "file-1", "spaceId": SPACE, "path": CANVAS, "kind": "canvas", "conversationId": "space-file-1", "groupId": "file-group" }
     }))
     .expect("file detail fixture");
 
@@ -229,31 +222,21 @@ pub(super) fn capture(
             cx.notify();
         });
     });
-    let window: AnyWindowHandle = cx
-        .open_offscreen_window(size(px(LARGE.0), px(LARGE.1)), |window, app| {
-            let view = file_window_snapshot::canvas_window(
-                app_state.clone(),
-                (SPACE, CANVAS),
-                detail,
-                canvas,
-                cursors,
-                window,
-                app,
-            );
-            app.new(|cx| Root::new(view, window, cx))
-        })
-        .expect("open offscreen canvas window")
-        .into();
-    settle(cx);
+    let (window, _) = file_page::open(
+        cx,
+        app_state,
+        (SPACE, CANVAS),
+        LARGE,
+        Some(detail),
+        file_page_snapshot::Contents::Canvas(Box::new(canvas), cursors),
+    );
     let image = cx
         .capture_screenshot(window)
         .expect("Metal offscreen capture_screenshot");
     image.save(path).expect("save screenshot png");
     println!("captured {}", path.display());
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close offscreen window");
+    file_page::close(cx, app_state, window);
     cx.update(|app| app_state.update(app, |s, _| s.spaces.list.clear()));
-    cx.run_until_parked();
 }
 
 /// One shape of a fixture frame: a named box, or a text line (its box sits above its baseline).

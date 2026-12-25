@@ -36,17 +36,29 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
                 return print_json(&data);
             }
             let items = data["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("  No Spaces found.");
+            }
             for item in &items {
-                println!(
-                    "  {} {} {}",
-                    item["name"].as_str().unwrap_or("-").bold(),
-                    item["id"].as_str().unwrap_or("-").dimmed(),
-                    if item["managed"].as_bool() == Some(true) {
-                        ""
-                    } else {
-                        item["path"].as_str().unwrap_or("")
-                    }
-                );
+                let path = if item["managed"].as_bool() == Some(true) {
+                    ""
+                } else {
+                    item["path"].as_str().unwrap_or("")
+                };
+                if path.is_empty() {
+                    println!(
+                        "  {} {}",
+                        item["name"].as_str().unwrap_or("-").bold(),
+                        item["id"].as_str().unwrap_or("-").dimmed(),
+                    );
+                } else {
+                    println!(
+                        "  {} {} {}",
+                        item["name"].as_str().unwrap_or("-").bold(),
+                        item["id"].as_str().unwrap_or("-").dimmed(),
+                        path
+                    );
+                }
             }
         }
         SpaceAction::Files { json } => {
@@ -63,11 +75,34 @@ pub async fn run(args: SpaceArgs) -> Result<()> {
 }
 
 fn print_tree(data: &Value) {
-    for entry in data["entries"].as_array().cloned().unwrap_or_default() {
+    let entries = data["entries"].as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        println!(
+            "  No desktop folder is linked to My Space yet. Link it from the RushDino desktop app."
+        );
+        return;
+    }
+    let needs_relink = entries
+        .iter()
+        .any(|entry| entry["needsRelink"].as_bool() == Some(true));
+    if needs_relink {
+        let device = entries
+            .iter()
+            .find_map(|entry| entry["deviceName"].as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("your desktop");
+        println!(
+            "  {}",
+            format!("Warning: My Space needs to be re-linked from {device}.").yellow()
+        );
+    }
+    let mut printed = 0usize;
+    for entry in &entries {
         let path = entry["path"].as_str().unwrap_or("-");
         if path.is_empty() {
             continue;
         }
+        printed += 1;
         let depth = path.matches('/').count();
         let name = path.rsplit('/').next().unwrap_or(path);
         let kind = entry["kind"].as_str().unwrap_or("-");
@@ -77,6 +112,9 @@ fn print_tree(data: &Value) {
             name.normal()
         };
         println!("  {}{} {}", "  ".repeat(depth), label, kind.dimmed());
+    }
+    if printed == 0 {
+        println!("  No files in My Space yet.");
     }
     if data["truncated"].as_bool() == Some(true) {
         println!("  {}", "(list cut short)".yellow());

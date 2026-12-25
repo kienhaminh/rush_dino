@@ -20,6 +20,8 @@ use rushdino_common::{AppError, Result};
 
 pub struct ChannelSendTool {
     poster: Poster,
+    pool: Arc<SqlitePool>,
+    platforms: ChannelPlatformSlot,
 }
 
 impl ChannelSendTool {
@@ -30,7 +32,9 @@ impl ChannelSendTool {
         outbox: Arc<tokio::sync::Notify>,
     ) -> Self {
         Self {
-            poster: Poster::new(pool, home, platforms, outbox),
+            poster: Poster::new(pool.clone(), home, platforms.clone(), outbox),
+            pool,
+            platforms,
         }
     }
 }
@@ -76,6 +80,12 @@ pub struct ChannelSendArgs {
     /// Set alone to list the channels you can post into.
     #[serde(default)]
     list_channels: bool,
+    /// Set alone with one standard Telegram emoji (such as 👍, ❤, 🎉, 🤔 or 👏) to react to the human message that triggered this group or topic turn.
+    #[serde(default)]
+    react_emoji: Option<String>,
+    /// Bot ID to invite to speak next after your final reply in this Telegram group or topic (set without posting fields to configure final-reply delivery).
+    #[serde(default)]
+    next_bot_id: Option<String>,
 }
 
 #[async_trait]
@@ -151,18 +161,21 @@ impl TypedTool for ChannelSendTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        let has_post_fields = args.channel_id.is_some()
+            || args.text.is_some()
+            || args.caption.is_some()
+            || args.media.is_some()
+            || args.buttons.is_some()
+            || args.deliver_now
+            || args.edit_message_id.is_some()
+            || args.poll_options.is_some()
+            || args.pin_message_id.is_some()
+            || args.unpin_message_id.is_some();
         if args.list_channels {
-            if args.channel_id.is_some()
-                || args.text.is_some()
-                || args.caption.is_some()
-                || args.media.is_some()
-                || args.buttons.is_some()
-                || args.deliver_now
+            if has_post_fields
                 || args.reply_to_message_id.is_some()
-                || args.edit_message_id.is_some()
-                || args.poll_options.is_some()
-                || args.pin_message_id.is_some()
-                || args.unpin_message_id.is_some()
+                || args.react_emoji.is_some()
+                || args.next_bot_id.is_some()
             {
                 return Err(AppError::Validation(
                     "list_channels lists channels; send without it".into(),
@@ -170,6 +183,40 @@ impl TypedTool for ChannelSendTool {
             }
             let channels = self.poster.list(ctx).await?;
             return Ok(json!({ "channels": channels }));
+        }
+        if let Some(emoji) = args.react_emoji.as_deref() {
+            if has_post_fields || args.reply_to_message_id.is_some() || args.next_bot_id.is_some() {
+                return Err(AppError::Validation(
+                    "react_emoji reacts to the triggering message; call it alone".into(),
+                ));
+            }
+            let sent = crate::channels::reaction::react_to_turn_message(
+                self.pool.as_ref(),
+                &self.platforms,
+                ctx,
+                emoji,
+            )
+            .await?;
+            return Ok(json!({ "reacted": true, "emoji": sent }));
+        }
+        if args.next_bot_id.is_some() || (args.reply_to_message_id.is_some() && !has_post_fields) {
+            if has_post_fields {
+                return Err(AppError::Validation(
+                    "next_bot_id configures your final reply delivery; call it without posting a separate message".into(),
+                ));
+            }
+            rushdino_agent::channel_receipt::save_delivery_choice(
+                self.pool.as_ref(),
+                ctx,
+                args.next_bot_id.as_deref(),
+                args.reply_to_message_id.as_deref(),
+            )
+            .await?;
+            return Ok(json!({
+                "saved": true,
+                "next_bot_id": args.next_bot_id,
+                "reply_to_message_id": args.reply_to_message_id,
+            }));
         }
         let post = Post {
             channel_id: args.channel_id,

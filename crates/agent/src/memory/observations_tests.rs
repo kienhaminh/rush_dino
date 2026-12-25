@@ -254,7 +254,7 @@ async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
             10,
             &crate::memory_scope::RecallScopes {
                 bot: Some("scout".to_owned()),
-                project: None,
+                space: None,
             },
         )
         .await
@@ -267,56 +267,90 @@ async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
 }
 
 #[tokio::test]
-async fn a_result_saved_from_an_ordinary_chat_leaves_that_chat_out_of_the_space() {
+async fn space_note_observation_never_leaks_to_other_space_or_non_space_chat() {
     let store = store().await;
     let pool = store.pool().clone();
-    sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp1', 'App', '/tmp/app')")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
-    // A bot saved a Result from the operator's Main chat; an old Build Session chat was imported.
     sqlx::query(
-        "INSERT INTO space_results (id, space_id, title, path, bot_id, conversation_id) VALUES \
-         ('r1', 'sp1', 'Report', 'report.md', 'writer', 'main-chat'), \
-         ('r2', 'sp1', 'Old session', NULL, NULL, 'session-chat')",
+        "INSERT INTO spaces (id, name, path) VALUES ('sp-a', 'A', '/tmp/a'), ('sp-b', 'B', '/tmp/b')",
     )
     .execute(pool.as_ref())
     .await
     .unwrap();
-    for (source, conversation) in [("main-obs", "main-chat"), ("session-obs", "session-chat")] {
-        store
-            .append(NewObservation {
-                source_id: source.to_owned(),
-                provenance: Provenance::User,
-                kind: ObservationKind::AgentNote,
-                signal: None,
-                content: format!("deploy note from {conversation}"),
-                evidence: Evidence {
-                    conversation_id: Some(conversation.to_owned()),
-                    ..Evidence::default()
-                },
-            })
-            .await
-            .unwrap();
-    }
-    let hits = |project: Option<&str>| {
+    sqlx::query(
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) \
+         VALUES ('sf-a', 'sp-a', 'a.md', 'conv-space-a', 'space-file-a')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    store
+        .append(NewObservation {
+            source_id: "space-a-note".to_owned(),
+            provenance: Provenance::Agent,
+            kind: ObservationKind::AgentNote,
+            signal: None,
+            content: "deploy secret token rule for space alpha".to_owned(),
+            evidence: Evidence {
+                conversation_id: Some("conv-space-a".to_owned()),
+                agent_id: Some("scout".to_owned()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .unwrap();
+
+    let hits = |bot: Option<&str>, project: Option<&str>| {
         let store = &store;
         let scopes = crate::memory_scope::RecallScopes {
-            bot: None,
-            project: project.map(str::to_owned),
+            bot: bot.map(str::to_owned),
+            space: project.map(str::to_owned),
         };
         async move {
-            let mut ids: Vec<String> = store
+            store
                 .search_unconsolidated("deploy", 10, &scopes)
                 .await
                 .unwrap()
                 .into_iter()
                 .map(|o| o.source_id)
-                .collect();
-            ids.sort();
-            ids
+                .collect::<Vec<_>>()
         }
     };
-    assert_eq!(hits(None).await, ["main-obs"]);
-    assert_eq!(hits(Some("sp1")).await, ["main-obs", "session-obs"]);
+    assert_eq!(hits(Some("scout"), Some("sp-a")).await, ["space-a-note"]);
+    assert!(hits(Some("scout"), Some("sp-b")).await.is_empty());
+    assert!(hits(Some("scout"), None).await.is_empty());
+    assert!(hits(Some("other"), Some("sp-a")).await.is_empty());
+
+    // Delegated peer Space observations (`inbox-scout@conv-space-a`) must stay fenced to sp-a.
+    store
+        .append(NewObservation {
+            source_id: "space-a-peer-note".to_owned(),
+            provenance: Provenance::Agent,
+            kind: ObservationKind::AgentNote,
+            signal: None,
+            content: "deploy peer note inside space alpha".to_owned(),
+            evidence: Evidence {
+                conversation_id: Some("inbox-scout@conv-space-a".to_owned()),
+                ..Evidence::default()
+            },
+        })
+        .await
+        .unwrap();
+    let mut sp_a_hits = hits(Some("scout"), Some("sp-a")).await;
+    sp_a_hits.sort();
+    assert_eq!(sp_a_hits, ["space-a-note", "space-a-peer-note"]);
+    assert!(hits(Some("scout"), Some("sp-b")).await.is_empty());
+    assert!(hits(Some("scout"), None).await.is_empty());
+    assert!(hits(None, None).await.is_empty());
+
+    // Archiving the space_files row must keep both direct and delegated observations fenced to sp-a.
+    sqlx::query("UPDATE space_files SET archived_at = '2026-12-22T00:00:00Z' WHERE id = 'sf-a'")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    let mut archived_hits = hits(Some("scout"), Some("sp-a")).await;
+    archived_hits.sort();
+    assert_eq!(archived_hits, ["space-a-note", "space-a-peer-note"]);
+    assert!(hits(Some("scout"), Some("sp-b")).await.is_empty());
+    assert!(hits(Some("scout"), None).await.is_empty());
+    assert!(hits(None, None).await.is_empty());
 }

@@ -43,13 +43,31 @@ async fn fixture(bots: &[(&str, Option<&str>)]) -> Fixture {
 
 impl Fixture {
     async fn task(&self, title: &str, agent: &str, priority: &str, areas: &[&str]) -> BotTask {
+        self.task_by(
+            "00000000-0000-4000-8000-000000000003",
+            title,
+            agent,
+            priority,
+            areas,
+        )
+        .await
+    }
+
+    async fn task_by(
+        &self,
+        creator: &str,
+        title: &str,
+        agent: &str,
+        priority: &str,
+        areas: &[&str],
+    ) -> BotTask {
         self.tasks
             .create(CreateBotTaskInput {
                 title: title.to_owned(),
                 assigned_agent: Some(agent.to_owned()),
                 priority: Some(priority.to_owned()),
                 areas: areas.iter().map(|a| (*a).to_owned()).collect(),
-                created_by: Some("00000000-0000-4000-8000-000000000003".to_owned()),
+                created_by: Some(creator.to_owned()),
                 ..CreateBotTaskInput::default()
             })
             .await
@@ -403,7 +421,8 @@ async fn overlapping_work_is_flagged_once_to_both_bots_and_their_manager() {
         .await;
     f.mark(&qa, "in_progress").await;
     let dev = f
-        .task(
+        .task_by(
+            "00000000-0000-4000-8000-000000000001",
             "Rework login",
             "00000000-0000-4000-8000-000000000001",
             "medium",
@@ -675,115 +694,4 @@ async fn comment_mentions_and_wake_targets_cover_jira_rules() {
         resolve_comment_wake_targets(&task, dev, &[qa.to_owned()], None),
         (vec![qa.to_owned()], false)
     );
-}
-
-#[tokio::test]
-async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once() {
-    use crate::{
-        agent_manager::AgentManager, board_work::BoardWork, task_waits, tool_contract::ToolContext,
-    };
-
-    let f = fixture(&[]).await;
-    let manager = Arc::new(AgentManager::with_pool(
-        f.pool.clone(),
-        f._dir.path().join("agents"),
-    ));
-    manager.hydrate().await.unwrap();
-    let mut dev = crate::agent_manager::default_main_template();
-    dev.id = "dev".into();
-    dev.inbox_enabled = true;
-    manager.save_bot(&dev).await.unwrap();
-    let dev_id = manager.resolve("dev").unwrap();
-    let work = BoardWork::new(
-        f.pool.clone(),
-        Arc::new(AgentMessageStore::new(f.pool.clone())),
-        manager,
-    );
-    let dev_ctx = ToolContext {
-        actor_id: dev_id.clone(),
-        ..Default::default()
-    };
-    let main_ctx = ToolContext {
-        actor_id: f.main_id.clone(),
-        ..Default::default()
-    };
-    let owner = work.for_turn(&dev_ctx).await.unwrap();
-    let main = work.for_turn(&main_ctx).await.unwrap();
-    let task = f.task("Report", &dev_id, "high", &[]).await;
-    let id = Some(task.id.clone());
-    owner
-        .complete(
-            id.clone(),
-            Some("blocked"),
-            Some(format!("@{} need source", f.main_id)),
-            vec![],
-        )
-        .await
-        .unwrap();
-    let messages = || {
-        sqlx::query_scalar::<_, String>("SELECT to_agent FROM agent_messages ORDER BY rowid")
-            .fetch_all(f.pool.as_ref())
-    };
-    assert_eq!(messages().await.unwrap(), std::slice::from_ref(&f.main_id));
-    assert!(!f.tasks.comment_summaries().await.unwrap()[&task.id].needs_operator_reply);
-    task_waits::arm(
-        &f.pool,
-        &dev_id,
-        &task.id,
-        task_waits::Signal::Note(f.main_id.clone()),
-        "Need source",
-        None,
-    )
-    .await
-    .unwrap();
-    let unrelated = f
-        .tasks
-        .add_note(&task.id, "operator", "Still pending")
-        .await
-        .unwrap();
-    assert_eq!(
-        task_waits::note_resume_owner(&f.pool, &unrelated)
-            .await
-            .unwrap()
-            .as_ref(),
-        Some(&dev_id)
-    );
-    let mut cards = [serde_json::json!({"id": task.id})];
-    task_waits::decorate(&f.pool, &mut cards).await.unwrap();
-    assert_eq!(cards[0]["wait"]["answered"], false);
-    let answer = main
-        .add_note(id.clone(), Some("@dev source attached".into()), None)
-        .await
-        .unwrap();
-    task_waits::tick(&f.messages).await.unwrap();
-    task_waits::tick(&f.messages).await.unwrap();
-    assert_eq!(
-        task_waits::note_resume_owner(&f.pool, &answer)
-            .await
-            .unwrap()
-            .as_ref(),
-        Some(&dev_id)
-    );
-    task_waits::decorate(&f.pool, &mut cards).await.unwrap();
-    assert_eq!(cards[0]["wait"]["answered"], true);
-    assert_eq!(messages().await.unwrap(), [f.main_id.clone(), dev_id]);
-    assert_eq!(
-        f.tasks.get(&task.id).await.unwrap().unwrap().status,
-        BotTaskStatus::InProgress
-    );
-    owner
-        .complete(
-            id,
-            Some("review"),
-            Some("@operator approve publication?".into()),
-            vec![],
-        )
-        .await
-        .unwrap();
-    assert!(f.tasks.comment_summaries().await.unwrap()[&task.id].needs_operator_reply);
-    assert_eq!(
-        f.tasks.get(&task.id).await.unwrap().unwrap().status,
-        BotTaskStatus::NeedsYou
-    );
-    assert_eq!(messages().await.unwrap().len(), 2);
 }

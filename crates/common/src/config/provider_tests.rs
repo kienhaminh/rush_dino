@@ -32,6 +32,14 @@ fn openai_and_anthropic_connect_only_by_sign_in() {
     new_profile(Provider::OpenRouter, AuthMethod::ApiKey, None)
         .validate()
         .unwrap();
+    let missing_key = NewProfile {
+        api_key: None,
+        ..new_profile(Provider::OpenRouter, AuthMethod::ApiKey, None)
+    };
+    assert!(
+        missing_key.validate().is_err(),
+        "key-only providers must require an API key"
+    );
 }
 
 #[test]

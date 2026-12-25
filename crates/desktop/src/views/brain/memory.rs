@@ -7,10 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, Icon, Selectable as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -22,6 +19,7 @@ use crate::models::brain::{
     plain_text, plural, recent_change, record_scope_key, record_state, scope_audience,
     scope_counts, target_bot, uses_label,
 };
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
     ghost_button,
@@ -61,26 +59,13 @@ pub(super) fn render(
         .child(header)
         .child(div().flex_1().min_h_0().child(body));
 
-    let inspector = match &view.selected {
+    let inspector = match view.inspected() {
         Some(Selected::Entry(id)) => {
             render_inspector(view, data, context, id, floating, &now, rush, cx)
         }
         _ => None,
     };
-    if floating {
-        div()
-            .relative()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    } else {
-        h_flex()
-            .size_full()
-            .child(main)
-            .children(inspector)
-            .into_any_element()
-    }
+    parts::with_inspector(main, inspector, view.inspector_share, floating)
 }
 
 /// The list toolbar (mock `.br-filters`): the filter menu (kind, learned by, order, status)
@@ -136,11 +121,7 @@ fn render_header(
                         .text_color(rush.icon),
                 )
                 .children(label)
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
             let set = |change: fn(&mut BrainView)| {
@@ -156,7 +137,7 @@ fn render_header(
             for kind in KindFilter::ALL {
                 let brain = brain.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(kind.label())
+                    MenuItem::new(kind.label())
                         .checked(filter.kind == kind)
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -166,8 +147,8 @@ fn render_header(
                         }),
                 );
             }
-            menu = menu.separator().label("Learned by").item(
-                PopupMenuItem::new("Anyone")
+            menu = menu.separator().label("Learned By").item(
+                MenuItem::new("Anyone")
                     .checked(filter.actor.is_none())
                     .on_click(set(|view| view.filter.actor = None)),
             );
@@ -175,7 +156,7 @@ fn render_header(
                 let brain = brain.clone();
                 let actor = (*actor).to_owned();
                 menu = menu.item(
-                    PopupMenuItem::new(actor_label(&actor))
+                    MenuItem::new(actor_label(&actor))
                         .checked(filter.actor.as_deref() == Some(actor.as_str()))
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -191,24 +172,24 @@ fn render_header(
             menu.separator()
                 .label("Order")
                 .item(
-                    PopupMenuItem::new(Order::Recent.label())
+                    MenuItem::new(Order::Recent.label())
                         .checked(filter.order == Order::Recent)
                         .on_click(set(|view| view.filter.order = Order::Recent)),
                 )
                 .item(
-                    PopupMenuItem::new(Order::MostUsed.label())
+                    MenuItem::new(Order::MostUsed.label())
                         .checked(filter.order == Order::MostUsed)
                         .on_click(set(|view| view.filter.order = Order::MostUsed)),
                 )
                 .separator()
                 .label("Status")
                 .item(
-                    PopupMenuItem::new(StatusFilter::InUse.label())
+                    MenuItem::new(StatusFilter::InUse.label())
                         .checked(filter.status == StatusFilter::InUse)
                         .on_click(set(|view| view.filter.status = StatusFilter::InUse)),
                 )
                 .item(
-                    PopupMenuItem::new(StatusFilter::Retired.label())
+                    MenuItem::new(StatusFilter::Retired.label())
                         .checked(filter.status == StatusFilter::Retired)
                         .on_click(set(|view| view.filter.status = StatusFilter::Retired)),
                 )
@@ -221,15 +202,21 @@ fn render_header(
             this.history = !this.history;
             cx.notify();
         }));
-    let mut leading = Vec::new();
+    let mut filters = Vec::new();
     // History has no scope, so the Scope picker shows only beside the list.
     if let Some(picker) = scope_picker(view, data, context, rush, cx) {
-        leading.push(picker);
+        filters.push(picker);
     }
-    leading.push(menu.into_any_element());
+    filters.push(menu.into_any_element());
+    // The filters have no face at rest, so the first one's label starts at the page's edge.
+    let leading = h_flex()
+        .ml(px(-8.0))
+        .gap_3()
+        .items_center()
+        .children(filters);
     view.sub_row(
         "brain-memory-drag",
-        leading,
+        vec![leading.into_any_element()],
         vec![history_button.into_any_element()],
         window,
     )
@@ -262,11 +249,7 @@ fn scope_picker(
                 .text_color(rush.text)
                 .child(div().text_color(rush.text_muted).child("Scope"))
                 .child(div().child(current_label))
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
             let mut menu = menu.min_w(px(200.0));
@@ -274,7 +257,7 @@ fn scope_picker(
                 let brain = brain.clone();
                 let key = scope.key.clone();
                 menu = menu.item(
-                    PopupMenuItem::new(format!("{}  {}", scope.label, scope.count))
+                    MenuItem::new(format!("{} ({})", scope.label, scope.count))
                         .checked(scope.key == current_key)
                         .on_click(move |_, _, cx| {
                             brain.update(cx, |view, cx| {
@@ -489,7 +472,7 @@ fn render_collisions_section(
                         .items_center()
                         .child(
                             crate::theme::secondary_button(("col-keep-new", idx))
-                                .label("Keep newer")
+                                .label("Keep Newer")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_new.update(cx, |s, cx| {
@@ -499,7 +482,7 @@ fn render_collisions_section(
                         )
                         .child(
                             crate::theme::secondary_button(("col-keep-old", idx))
-                                .label("Keep older")
+                                .label("Keep Older")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_old.update(cx, |s, cx| {
@@ -513,7 +496,7 @@ fn render_collisions_section(
                         )
                         .child(
                             ghost_button(("col-keep-both", idx))
-                                .label("Keep both")
+                                .label("Keep Both")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_both.update(cx, |s, cx| {
@@ -526,7 +509,7 @@ fn render_collisions_section(
         })
         .collect();
     Some(parts::group(
-        "Near collisions",
+        "Near Collisions",
         Some(collisions.len()),
         rows,
         rush,
@@ -551,7 +534,7 @@ fn memory_row(
                 .gap_1()
                 .text_color(rush.accent_text)
                 .child(div().font_weight(FontWeight::MEDIUM).child(recent.action))
-                .child(parts::mono(recent.time))
+                .child(parts::time(recent.time))
                 .into_any_element(),
         );
     }
@@ -749,7 +732,7 @@ fn history_row(
         .child(
             div()
                 .flex_shrink_0()
-                .child(parts::mono(format_when(&change.at, now)).text_color(rush.text_subtle)),
+                .child(parts::time(format_when(&change.at, now)).text_color(rush.text_subtle)),
         )
         .child(
             h_flex()
@@ -807,7 +790,7 @@ fn undo_menu(view: &BrainView, change: &BrainChange, place: &'static str) -> Any
                     let app_state = app_state.clone();
                     let change_id = change_id.clone();
                     let reason: &'static str = reason;
-                    menu.item(PopupMenuItem::new(*label).on_click(move |_, _, cx| {
+                    menu.item(MenuItem::new(*label).on_click(move |_, _, cx| {
                         let id = change_id.clone();
                         app_state.update(cx, |s, cx| s.undo_brain_change(id, reason, cx));
                     }))
@@ -923,28 +906,18 @@ fn render_inspector(
         .into_iter()
         .map(|change| change_step(view, data, context, change, now, rush, cx))
         .collect();
-    // The avatars in "Who can use it" ring in the panel's own face.
+    // The avatars in "Who Can Use It" ring in the panel's own face.
     let face = if floating { rush.raised } else { rush.canvas };
     let names = &context.names;
 
     let (title, body): (Vec<String>, Vec<AnyElement>) = if let Some(record) = record {
         let scope = record_scope_key(record);
         let guidance = record.kind == "guidance";
-        let stats = match &record.effect {
-            Some(effect) if guidance => [
-                (
-                    "Used",
-                    plural(effect.opportunities.max(0) as usize, "time", "times"),
-                ),
-                ("Followed", effect.complied.to_string()),
-                ("Learned", format_day(&record.created_at, now)),
-            ],
-            _ => [
-                ("Evidence", record.evidence.len().to_string()),
-                ("Updated", format_day(&record.updated_at, now)),
-                ("Learned", format_day(&record.created_at, now)),
-            ],
-        };
+        let stats = [
+            ("Evidence", record.evidence.len().to_string()),
+            ("Updated", format_day(&record.updated_at, now)),
+            ("Learned", format_day(&record.created_at, now)),
+        ];
         steps.insert(
             0,
             TrailStep {
@@ -998,11 +971,11 @@ fn render_inspector(
         }
         body.push(parts::stats(stats, rush));
         body.push(parts::section(
-            "Where it came from",
+            "Where It Came From",
             parts::trail(steps, rush),
             rush,
         ));
-        body.push(parts::section("Who can use it", who, rush));
+        body.push(parts::section("Who Can Use It", who, rush));
 
         let mut title = vec![names.label(scope)];
         if guidance {
@@ -1053,8 +1026,8 @@ fn render_inspector(
                 ],
                 rush,
             ),
-            parts::section("Where it came from", parts::trail(steps, rush), rush),
-            parts::section("Who can use it", who, rush),
+            parts::section("Where It Came From", parts::trail(steps, rush), rush),
+            parts::section("Who Can Use It", who, rush),
         ];
         (
             vec![names.label(&scope), EntryKind::Pinned.label().to_owned()],

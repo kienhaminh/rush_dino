@@ -184,12 +184,14 @@ async fn removal_invalidates_wakes_and_deleted_lead_moves_to_main() {
         )
         .await
         .unwrap();
-    let cancelled: i64 =
-        sqlx::query_scalar("SELECT cancelled FROM group_wakes WHERE group_message_id=?1")
-            .bind(&post.id)
-            .fetch_one(pool.as_ref())
-            .await
-            .unwrap();
+    let cancelled: i64 = sqlx::query_scalar(
+        "SELECT cancelled FROM group_wakes WHERE group_message_id=?1 AND bot_id=?2",
+    )
+    .bind(&post.id)
+    .bind(alice)
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
     assert_eq!(cancelled, 1);
     groups
         .update(
@@ -313,7 +315,7 @@ async fn bot_message_routes_mentions_and_retries_idempotently() {
 }
 
 #[tokio::test]
-async fn open_question_reply_and_silence_share_one_transcript_without_a_card() {
+async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let groups = Groups::new(store.clone());
@@ -340,6 +342,7 @@ async fn open_question_reply_and_silence_share_one_transcript_without_a_card() {
         )
         .await
         .unwrap();
+    // A bot opens the chat: other available members wake, never the author.
     let post = groups
         .post(
             &bots[0],
@@ -352,34 +355,36 @@ async fn open_question_reply_and_silence_share_one_transcript_without_a_card() {
         .await
         .unwrap();
     assert_eq!(post.deliveries.len(), 2);
-    let wake = |bot: String| {
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT message_id FROM group_wakes WHERE bot_id=?")
-                .bind(bot)
-                .fetch_one(pool.as_ref())
-                .await
-                .unwrap()
-        }
-    };
-    let quiet = wake(bots[2].clone()).await;
-    wakes::after_turn(&store, &quiet, " [NO_REPLY] ")
+    assert!(post.deliveries.iter().all(|d| d.bot_id != bots[0]));
+    let analyst: String = sqlx::query_scalar("SELECT message_id FROM group_wakes WHERE bot_id=?")
+        .bind(&bots[1])
+        .fetch_one(pool.as_ref())
         .await
         .unwrap();
-    wakes::after_turn(&store, &quiet, "late duplicate")
-        .await
-        .unwrap();
-    let analyst = wake(bots[1].clone()).await;
     wakes::after_turn(&store, &analyst, "A baseline.")
+        .await
+        .unwrap();
+    wakes::after_turn(&store, &analyst, "late duplicate")
         .await
         .unwrap();
     let view = groups.get("operator", &group.id, None, 20).await.unwrap();
     assert_eq!(view.messages.len(), 2);
-    assert_eq!(view.messages[1].deliveries[0].bot_id, bots[0]);
-    assert!(view.messages[0]
-        .deliveries
-        .iter()
-        .all(|d| d.state == "processed"));
+    // An unmentioned answer does not bounce back to the asker.
+    assert!(view.messages[1].deliveries.is_empty());
+    // An unmentioned operator message wakes the lead.
+    let lead_post = groups
+        .post(
+            "operator",
+            &group.id,
+            PostMessage {
+                body: "Anyone here?".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(lead_post.deliveries.len(), 1);
+    assert_eq!(lead_post.deliveries[0].bot_id, bots[0]);
     let reply = groups
         .post(
             "operator",
@@ -411,74 +416,128 @@ async fn open_question_reply_and_silence_share_one_transcript_without_a_card() {
 }
 
 #[tokio::test]
-async fn larger_groups_prefer_matching_roles_and_bound_automatic_replies() {
+async fn a_files_chat_holds_every_bot_except_those_removed_there() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-    let store = Arc::new(AgentMessageStore::new(pool.clone()));
-    let groups = Groups::new(store.clone());
-    let mut bots = Vec::new();
-    for n in 0..6 {
-        let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO bots(id,slug,description) VALUES(?,?,?)")
-            .bind(&id)
-            .bind(format!("peer-{n}"))
-            .bind(if n == 5 { "inventory" } else { "" })
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
-        bots.push(id);
-    }
-    let group = groups
-        .create(
+    let groups = Groups::new(Arc::new(AgentMessageStore::new(pool.clone())));
+    let add = |slug: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query("INSERT INTO bots(id,slug,inbox_enabled) VALUES(?,?,1)")
+                .bind(uuid::Uuid::new_v4().to_string())
+                .bind(slug)
+                .execute(pool.as_ref())
+                .await
+                .unwrap();
+        }
+    };
+    add("drums").await;
+    add("lyrics").await;
+    sqlx::query("INSERT INTO spaces(id,name,path) VALUES('s','My Space','')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('c','t','ui','now','now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO space_files(id,space_id,path,conversation_id,mission_id,created_at,updated_at) VALUES('f','s','Songs/One.song','c','space-file-f','now','now')")
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+    // What was said here while only Main answered.
+    sqlx::query(
+        "INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES \
+           ('1','c','user','[Space: My Space | File: Songs/One.song]' || char(10,10) || 'Add a verse','2026-01-01T00:00:01Z'), \
+           ('2','c','assistant','','2026-01-01T00:00:02Z'), \
+           ('3','c','tool','{}','2026-01-01T00:00:03Z'), \
+           ('4','c','assistant','Added.','2026-01-01T00:00:06Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,kind,state,mission_id,created_at) \
+         SELECT 'a',m.id,l.id,'write it','request','processed','space-file-f','2026-01-01T00:00:04Z' \
+         FROM bots m, bots l WHERE m.is_main=1 AND l.slug='lyrics' \
+         UNION ALL \
+         SELECT 'b',l.id,m.id,'done','reply','processed','space-file-f','2026-01-01T00:00:05Z' \
+         FROM bots m, bots l WHERE m.is_main=1 AND l.slug='lyrics'",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    let id = groups.for_file("f").await.unwrap();
+    let said: Vec<_> = groups
+        .get("operator", &id, None, 50)
+        .await
+        .unwrap()
+        .messages
+        .into_iter()
+        .map(|message| (message.author == "operator", message.body))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (true, "Add a verse".to_owned()),
+            (false, "@lyrics write it".to_owned()),
+            (false, "done".to_owned()),
+            (false, "Added.".to_owned()),
+        ]
+    );
+    let slugs =
+        |group: &Group| -> Vec<String> { group.members.iter().map(|m| m.slug.clone()).collect() };
+    let group = groups.get("operator", &id, None, 1).await.unwrap().group;
+    assert_eq!(group.title, "One.song");
+    assert_eq!(slugs(&group).len(), 3, "{:?}", slugs(&group));
+    assert!(
+        groups.list("operator").await.unwrap().is_empty(),
+        "a file's chat is not listed with the groups"
+    );
+    groups
+        .update(
             "operator",
-            CreateGroup {
-                title: "Operations".into(),
-                lead: bots[0].clone(),
-                members: bots.clone(),
+            &id,
+            UpdateGroup {
+                remove: vec!["drums".into()],
                 ..Default::default()
             },
         )
         .await
         .unwrap();
+    add("mixer").await;
+    assert_eq!(groups.for_file("f").await.unwrap(), id);
+    let view = groups.get("operator", &id, None, 50).await.unwrap();
+    assert_eq!(view.messages.len(), 4, "carried over once");
+    let group = groups.get("operator", &id, None, 1).await.unwrap().group;
+    assert!(slugs(&group).contains(&"mixer".to_owned()));
+    assert!(!slugs(&group).contains(&"drums".to_owned()));
+
+    // Its turns know the file and work on its mission.
     let post = groups
         .post(
             "operator",
-            &group.id,
+            &id,
             PostMessage {
-                body: "Inventory forecast?".into(),
+                body: "@lyrics a verse".into(),
                 ..Default::default()
             },
         )
         .await
         .unwrap();
-    assert_eq!(post.deliveries.len(), 4);
-    assert!(post.deliveries.iter().any(|d| d.bot_id == bots[5]));
-    let ping = groups
-        .post(
-            "operator",
-            &group.id,
-            PostMessage {
-                body: "@peer-0 start".into(),
-                ..Default::default()
-            },
-        )
+    let (wake, mission): (String, Option<String>) = sqlx::query_as(
+        "SELECT a.id,a.mission_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id WHERE w.group_message_id=?",
+    )
+    .bind(&post.id)
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(mission.as_deref(), Some("space-file-f"));
+    let input = wakes::turn_input(&pool, &wake)
         .await
-        .unwrap();
-    for n in 0..12 {
-        let wake: String = sqlx::query_scalar("SELECT w.message_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id WHERE w.root_operator_id=? AND a.state='pending'")
-            .bind(&ping.id).fetch_one(pool.as_ref()).await.unwrap();
-        wakes::after_turn(
-            &store,
-            &wake,
-            &format!("@peer-{} question {n}", (n + 1) % 2),
-        )
-        .await
-        .unwrap();
-    }
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM group_wakes WHERE root_operator_id=?")
-            .bind(&ping.id)
-            .fetch_one(pool.as_ref())
-            .await
-            .unwrap();
-    assert_eq!(count, 12);
+        .unwrap()
+        .unwrap()
+        .prompt;
+    assert!(input.contains("Songs/One.song"), "{input}");
 }

@@ -6,12 +6,13 @@
 //! with a reason the bot is given, or UNCERTAIN; only DENY stops the action. A missing request or
 //! model, a CLI model (which may run its own tools), anything that looks like a secret, an error
 //! and a timeout all count as UNCERTAIN. In an outside chat only the paired operator's own
-//! message may do any of these ([`from_outsider`]).
+//! message may do any of these ([`from_outsider`]). What a page of My Space does is judged here
+//! too, by its own rule (`crate::engine::page_requests`).
 use std::time::Duration;
 
 use rushdino_common::models::{Message, Role};
 use rushdino_providers::{
-    types::{ChatRequest, ThinkingLevel},
+    types::{ChatRequest, CliSandbox, ThinkingLevel},
     Provider,
 };
 use serde_json::Value;
@@ -56,7 +57,20 @@ pub async fn review(ctx: &ToolContext, system: &str, action: Value, max_tokens: 
     if input.len() > MAX_INPUT || holds_secret(&input) {
         return Review::Uncertain;
     }
+    judge(provider, None, system, input, max_tokens).await
+}
+
+/// One reviewer call to `provider`: `system` are its instructions, `input` the request and the
+/// action. The caller has checked the input's size and that it holds no secret.
+pub(crate) async fn judge(
+    provider: &Provider,
+    model: Option<String>,
+    system: &str,
+    input: String,
+    max_tokens: u32,
+) -> Review {
     let review = ChatRequest {
+        model,
         messages: vec![
             Message::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -69,6 +83,7 @@ pub async fn review(ctx: &ToolContext, system: &str, action: Value, max_tokens: 
         temperature: Some(0.0),
         max_tokens: Some(max_tokens),
         thinking_level: Some(ThinkingLevel::Off),
+        cli_sandbox: CliSandbox::ChannelRestricted,
         ..Default::default()
     };
     match tokio::time::timeout(TIMEOUT, provider.chat(review)).await {
@@ -92,11 +107,16 @@ pub async fn from_outsider(ctx: &ToolContext) -> bool {
 /// The verdict on the answer's first word; after DENY, the rest is the reason.
 pub fn parse(answer: &str) -> Review {
     let answer = answer.trim();
+    let normalized = answer
+        .trim_matches(|c: char| matches!(c, '`' | '*' | '.' | '!'))
+        .trim();
+    if normalized == "ALLOW" {
+        return Review::Allow;
+    }
     let (word, rest) = answer
         .split_once(|c: char| c.is_whitespace() || c == ':' || c == '.' || c == '-')
         .unwrap_or((answer, ""));
     match word {
-        "ALLOW" if answer == "ALLOW" => Review::Allow,
         "DENY" => {
             let reason: String = rest
                 .trim_start_matches([':', '.', '-', ' ', '\n'])

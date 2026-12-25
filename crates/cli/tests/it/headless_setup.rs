@@ -16,27 +16,11 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use rushdino_common::{config::Provider, AppConfig, CredentialsConfig};
+use rushdino_common::{
+    config::{Provider, RemoteMode, DEFAULT_REMOTE_PORT},
+    AppConfig, CredentialsConfig,
+};
 use serde_json::json;
-
-const TAILNET_NAME: &str = "box.tailnet-e2e.ts.net";
-
-/// A `tailscale` that reports this machine as `TAILNET_NAME` and records `serve` calls.
-fn fake_tailscale(dir: &Path) {
-    let path = dir.join("tailscale");
-    let body = format!(
-        "#!/bin/sh\nif [ \"$1\" = status ]; then echo '{{\"Self\":{{\"DNSName\":\"{TAILNET_NAME}.\"}}}}'; exit 0; fi\n\
-         echo \"$@\" >> \"{}\"\n",
-        dir.join("serve.log").display()
-    );
-    std::fs::write(&path, body).expect("write fake tailscale");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake tailscale");
-    }
-}
 
 fn rushdino(home: &Path, path: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_rushdino"))
@@ -74,8 +58,8 @@ fn cli_sets_up_a_headless_server() {
     let home = home.path();
     let bin = tempfile::tempdir().expect("empty PATH dir");
     let mut transcript = Vec::new();
-    let mut run = |path: &Path, args: &[&str], stdin: Option<&str>| {
-        let output = rushdino(home, path, args, stdin);
+    let mut step = |args: &[&str], stdin: Option<&str>| {
+        let output = rushdino(home, bin.path(), args, stdin);
         transcript.push(json!({
             "args": args,
             "code": output.status.code(),
@@ -85,7 +69,6 @@ fn cli_sets_up_a_headless_server() {
         output
     };
 
-    let mut step = |args: &[&str], stdin: Option<&str>| run(bin.path(), args, stdin);
     let output = step(&["init"], None);
     assert!(output.status.success(), "{output:?}");
     assert!(home.join("credentials.toml").is_file());
@@ -198,39 +181,29 @@ fn cli_sets_up_a_headless_server() {
 }
 
 #[test]
-fn cli_sets_up_a_private_remote_server_over_tailscale() {
+fn cli_sets_up_remote_https_without_external_commands() {
     let home = tempfile::tempdir().expect("home");
     let home = home.path();
-    let no_tailscale = tempfile::tempdir().expect("empty PATH dir");
-    let bin = tempfile::tempdir().expect("fake bin");
-    fake_tailscale(bin.path());
+    let bin = tempfile::tempdir().expect("empty PATH dir");
 
-    let output = rushdino(
+    let missing_flag = rushdino(
         home,
-        no_tailscale.path(),
-        &["init", "--remote", "--tailnet"],
+        bin.path(),
+        &["init", "--url", "https://rushdino.example.com:28843"],
         None,
     );
-    assert!(
-        !output.status.success(),
-        "remote --tailnet succeeded without Tailscale"
-    );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("tailscale.com/download"));
+    assert!(!missing_flag.status.success(), "init accepted --url alone");
+    assert!(String::from_utf8_lossy(&missing_flag.stderr).contains("--remote"));
 
-    let output = rushdino(home, bin.path(), &["init", "--remote", "--tailnet"], None);
+    let output = rushdino(home, bin.path(), &["init", "--remote"], None);
     assert!(output.status.success(), "{output:?}");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(&format!("https://{TAILNET_NAME}")),
-        "{stdout}"
-    );
-    assert!(stdout.contains("rushdino pair approve"), "{stdout}");
+    let remote = config(home).remote;
+    assert_eq!(remote.mode, RemoteMode::Tls);
+    assert_eq!(remote.port, DEFAULT_REMOTE_PORT);
+    assert!(remote.public_url.is_none());
 
-    let served = std::fs::read_to_string(bin.path().join("serve.log")).expect("serve called");
-    assert_eq!(
-        served.trim(),
-        "serve --bg --https=443 http://127.0.0.1:28847"
-    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("rushdino connect-code"), "{stdout}");
 
     let secret = CredentialsConfig::load_from_path(&home.join("credentials.toml"))
         .expect("credentials")
@@ -238,7 +211,38 @@ fn cli_sets_up_a_private_remote_server_over_tailscale() {
         .expect("api_secret")
         .to_owned();
     assert!(
-        !stdout.contains(&secret),
+        !stdout.contains(&secret) && !String::from_utf8_lossy(&output.stderr).contains(&secret),
         "init must never print api_secret"
     );
+
+    let with_url = rushdino(
+        home,
+        bin.path(),
+        &[
+            "init",
+            "--remote",
+            "--url",
+            "https://rushdino.example.com:28843/",
+        ],
+        None,
+    );
+    assert!(with_url.status.success(), "{with_url:?}");
+    assert!(
+        String::from_utf8_lossy(&with_url.stdout).contains("rushdino connect-code"),
+        "{with_url:?}"
+    );
+    let remote = config(home).remote;
+    assert_eq!(remote.mode, RemoteMode::Tls);
+    assert_eq!(
+        remote.public_url.as_deref(),
+        Some("https://rushdino.example.com:28843")
+    );
+
+    let plain = rushdino(
+        home,
+        bin.path(),
+        &["init", "--remote", "--url", "http://x.example"],
+        None,
+    );
+    assert!(!plain.status.success(), "an http:// address is refused");
 }

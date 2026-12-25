@@ -18,6 +18,7 @@ RushDino ships with built-in skills covering common workflows, including:
 - **Visual & design work:** `visual-design`, `visual-research`, `art-direction`, `design-handoff`, `visual-critique`, `design-iteration`
 - **Frontend engineering:** `frontend-design`, `emil-design-eng`, `modern-web-guidance`
 - **Product & marketing:** `product-marketing`
+- **Checking results:** `verify-work`, ways to test code, apps, numbers, documents and research before calling them done
 
 ## Scheduled playbook metadata
 

@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::support::{self, signed::Signed, tool_llm::ToolHarness};
 
-const ROOT: &str = "/api/context-hub/sources";
+const ROOT: &str = "/api/context/sources";
 
 async fn start(api: &Signed, conversation: &str, name: &str, bytes: &[u8]) -> Value {
     let (status, result) = api
@@ -468,9 +468,11 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
         let sent = h.api.post(&format!("{route}/files/messages"), json!({
             "path":path, "message":format!("Read the reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
         })).await;
-        let run = sent["run"]["id"].as_str().expect("file chat run");
-        let terminal = h.api.wait_terminal(run).await;
-        assert_eq!(terminal["state"], "completed", "{terminal}");
+        let chat = h
+            .api
+            .wait_group(sent["file"]["groupId"].as_str().expect("file chat"))
+            .await;
+        assert!(chat["round"].is_null(), "{chat}");
         let requests = h.requests.lock().unwrap();
         let result = requests[before..]
             .iter()
@@ -507,7 +509,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
         .api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({
                 "name":bot_slug, "description":"source reader", "systemPrompt":"Read the reference.",
                 "inboxEnabled":true, "greet":false, "create":true
@@ -541,7 +543,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    let assigned = h.api.post(&format!("/api/agents/{bot}/assign"), json!({
+    let assigned = h.api.post(&format!("/api/bots/{bot}/assign"), json!({
         "message":format!("Read this reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
     })).await;
     assert_eq!(assigned["conversationId"], bot);
@@ -659,7 +661,7 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     let task = json!({"tool":"space","args":{"action":"enqueue_local_check","path":"take.wav","operation_id":"take-one"}});
     let request = json!({"path":"brief.md","message":task.to_string(),"requestId":"check-test-1"});
     let sent = server.api.post(&url, request.clone()).await;
-    let chat = sent["file"]["conversationId"].as_str().unwrap();
+    let chat = sent["file"]["groupId"].as_str().unwrap();
     final_request.wait_for_request().await;
     let tree = format!("/api/spaces/{space}/tree");
     let before = server.api.get(&tree).await;
@@ -669,18 +671,17 @@ async fn retry_after_a_crash_keeps_the_queued_check_without_waking_the_bot() {
     final_request.release();
     let server = support::server::start_server(home.path(), port, secret).await;
     let repeat = server.api.post(&url, request).await;
-    assert_eq!(repeat["run"]["id"], sent["run"]["id"]);
+    assert_eq!(repeat["message"]["id"], sent["message"]["id"]);
+    // Replaying the same requestId after a restart is idempotent: it does not wake the bot again,
+    // records the interrupted delivery cleanly, and keeps the queued check unchanged.
+    let chat = server.api.wait_group(chat).await;
+    let messages = chat["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{chat}");
+    assert_eq!(messages[0]["author"], "operator");
+    assert_eq!(messages[0]["deliveries"][0]["state"], "failed", "{chat}");
     assert_eq!(
         &server.api.get(&tree).await["entries"][0]["pendingCheck"],
         pending
-    );
-    let history = server.api.get(&format!("/api/conversations/{chat}")).await;
-    let messages = history["messages"].as_array().unwrap();
-    assert_eq!(messages.iter().filter(|v| v["role"] == "user").count(), 1);
-    let queries = llm.requests.lock().unwrap().len();
-    assert_eq!(
-        queries, 2,
-        "first call queued the check and the final call was interrupted"
     );
     server.kill().await;
     provider.stop().await;
@@ -793,13 +794,13 @@ async fn desktop_uploaded_image_reaches_model_without_polluting_context_hub() {
         "expected direct Role::User image_url from work/uploads without tool calls: {req}"
     );
 
-    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_sources")
         .fetch_one(h.state.pool().as_ref())
         .await
         .unwrap();
     assert_eq!(
         hub_count, 0,
-        "Desktop chat image uploads must not pollute context_hub_sources"
+        "Desktop chat image uploads must not pollute context_sources"
     );
 
     h.stop().await;

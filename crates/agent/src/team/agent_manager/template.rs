@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use rushdino_common::{AppError, Result};
 
-/// Supported procedural avatar shapes matching the GrokBot avatar system.
+/// Supported procedural avatar shapes for the bot avatar system.
 pub const BOT_AVATAR_SHAPES: [&str; 16] = [
     "circle",
     "pebble",
@@ -311,7 +311,7 @@ pub struct AgentTemplate {
     /// UI hint — a hex color or named color string for the bot's visual identity.
     #[serde(default)]
     pub color: Option<String>,
-    /// Procedural GrokBot face settings (shape, expression, color).
+    /// Procedural avatar face settings (shape, expression, color).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<BotAvatarSpec>,
     /// Optional provider profile identifier for pinned model execution.

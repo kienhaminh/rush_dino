@@ -28,7 +28,7 @@ Jump straight into the mechanism or platform guide you need.
     Configure Dino and peer teammates with roles, model tiers, and handoffs.
   </Card>
   <Card title="Groups" icon="users" href="/guides/groups">
-    Run multi-bot group chats with shared context and linked Kanban cards.
+    Write once in a shared chat and let the bots split the work.
   </Card>
   <Card title="Routines" icon="clock" href="/guides/routines">
     Schedule recurring checks with quiet mode or outbound notifications.
@@ -52,7 +52,7 @@ Jump straight into the mechanism or platform guide you need.
     Install the Apple Silicon or Intel disk image and start the local service.
   </Card>
   <Card title="Remote Server" icon="server" href="/install/remote">
-    Host RushDino 24/7 on a Linux VPS, Tailscale, Docker Compose, or Railway.
+    Run RushDino around the clock on a Linux VPS, with Docker Compose, or on Railway.
   </Card>
   <Card title="Windows Guide" icon="download" href="/install/windows">
     Run RushDino Desktop and the native x64 CLI on Windows.

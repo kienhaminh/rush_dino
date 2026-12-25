@@ -4,41 +4,6 @@ use crate::{
 };
 
 #[tokio::test]
-async fn roster_tracks_inbox_pauses_and_resume_without_exposing_failure_details() {
-    use crate::safety::{AutoPause, ItemKind};
-
-    let (_dir, manager, _, _, tool) = setup_team_tasks_with_bots().await;
-    let mut peer = crate::agent_manager::default_main_template();
-    peer.id = "designer".into();
-    peer.inbox_enabled = true;
-    manager.save_bot(&peer).await.unwrap();
-    let id = manager.resolve("designer").unwrap();
-    let pauses = AutoPause::new(manager.pool.as_deref().unwrap().clone(), 2);
-    let get = json!({"action":"get_agent","id":id});
-    for (failure, expected) in [("private-run-1", false), ("private-run-2", true)] {
-        pauses
-            .record_failure(ItemKind::Agent, &id, failure)
-            .await
-            .unwrap();
-        let roster = run(&tool, "main", json!({"action":"list_agents"}))
-            .await
-            .unwrap();
-        let items = roster["items"].as_array().unwrap();
-        let agent = items.iter().find(|a| a["id"] == id).unwrap();
-        assert_eq!(agent["inbox_enabled"], true);
-        assert_eq!(agent["auto_paused"], expected);
-        assert_eq!(
-            items.iter().filter(|a| a["auto_paused"] == true).count(),
-            usize::from(expected)
-        );
-        assert_eq!(*agent, run(&tool, "main", get.clone()).await.unwrap());
-        assert!(!roster.to_string().contains(failure));
-    }
-    pauses.reset(ItemKind::Agent, &id).await.unwrap();
-    assert_eq!(run(&tool, "main", get).await.unwrap()["auto_paused"], false);
-}
-
-#[tokio::test]
 async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
@@ -139,58 +104,6 @@ async fn setup_team_tasks_with_bots() -> (
 }
 
 #[tokio::test]
-async fn main_and_peers_can_discover_the_full_roster_and_load_assigned_skills() {
-    let (_dir, manager, _registry, skills, tool) = setup_team_tasks_with_bots().await;
-    let mut main = manager.get_main();
-    main.description = "Coordinates work".into();
-    main.skills = Some("writing".into());
-    manager.save_bot(&main).await.unwrap();
-    let mut peer = crate::agent_manager::default_main_template();
-    peer.id = "writer".into();
-    peer.description = "Writes documentation".into();
-    peer.claim_tags = Some("docs,copy".into());
-    peer.skills = Some("writing".into());
-    manager.save_bot(&peer).await.unwrap();
-
-    for actor in ["main", "writer"] {
-        let roster = run(&tool, actor, json!({"action": "list_agents"}))
-            .await
-            .unwrap();
-        let items = roster["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-        let main = items
-            .iter()
-            .find(|bot| bot["id"] == manager.get_main().id)
-            .unwrap();
-        assert_eq!(main["description"], "Coordinates work");
-        assert_eq!(main["skills"], "writing");
-        let writer = items
-            .iter()
-            .find(|bot| bot["id"] == manager.resolve("writer").unwrap())
-            .unwrap();
-        assert_eq!(writer["description"], "Writes documentation");
-        assert_eq!(writer["claim_tags"], "docs,copy");
-        assert_eq!(writer["skills"], "writing");
-        let found = run(&tool, actor, json!({"action": "get_agent", "id": "main"}))
-            .await
-            .unwrap();
-        assert_eq!(found["skills"], "writing");
-        let loader = crate::tools::skill_load::SkillLoadTool::new(skills.clone());
-        let loaded = loader
-            .execute_with_context(&as_bot(actor), json!({"name": "writing"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&loaded).unwrap()["instructions"]
-                .as_str()
-                .unwrap()
-                .trim(),
-            "Write well."
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
@@ -227,7 +140,7 @@ async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
     let office_turn = ToolExecutionContext {
         actor_id: "main".to_owned(),
         conversation_id: Some("desktop".to_owned()),
-        turn: crate::caller::Turn::Main,
+        turn: crate::caller::TurnAuthority::Main,
         ..Default::default()
     };
     let origin_of = |ctx: ToolExecutionContext, title: &'static str| {
@@ -456,7 +369,9 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     let done = run(
         &tool,
         "dev",
-        json!({"action": "complete", "id": id, "note": "shipped","evidence":["https://example.org/report"]}),
+        json!({"action": "complete", "id": id, "note": "shipped",
+            "checked": "Opened the report: totals match the source",
+            "evidence":["https://example.org/report"]}),
     )
     .await
     .unwrap();
@@ -464,7 +379,77 @@ async fn bot_completes_its_task_and_sees_whats_next() {
     assert_eq!(done["next_on_board"]["title"], "B");
     let card = run(&tool, "pm", get).await.unwrap();
     assert_eq!(card["summary"], "shipped");
+    assert_eq!(
+        card["checked"],
+        "Opened the report: totals match the source"
+    );
+    assert_eq!(
+        card["notes"][0]["body"],
+        "shipped\n\nChecked: Opened the report: totals match the source"
+    );
     assert_eq!(card["evidence"], json!(["https://example.org/report"]));
+}
+
+// Failure cases: a card closes without a word on what was checked and nobody hears of it, a bot
+// that cannot check is sent back for ever, `update` goes around the question, a refused stranger
+// uses it up, a reopened card is not asked again, or an old check stands for the new result.
+#[tokio::test]
+async fn a_result_nobody_checked_is_sent_back_once() {
+    let (_dir, _store, tool) = team_with_pm().await;
+    let create = json!({"action": "create", "title": "Report", "assigned_agent": "dev"});
+    for close in [
+        json!({"action": "complete", "note": "Written"}),
+        json!({"action": "complete", "note": "Written", "checked": "  "}),
+        json!({"action": "update", "status": "completed"}),
+    ] {
+        let card = run(&tool, "pm", create.clone()).await.unwrap();
+        let id = &card["id"];
+        let get = json!({"action": "get", "id": id});
+        let mut close = close;
+        close["id"] = id.clone();
+        assert!(run(&tool, "qa", close.clone()).await.is_err());
+        for _ in 0..2 {
+            let back = run(&tool, "dev", close.clone())
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(back.contains("verify-work"), "{back}");
+            let open = run(&tool, "dev", get.clone()).await.unwrap();
+            assert_ne!(open["status"], "completed");
+            assert_eq!(open["notes"], json!([]));
+
+            run(&tool, "dev", close.clone()).await.unwrap();
+            let closed = run(&tool, "pm", get.clone()).await.unwrap();
+            assert_eq!(closed["status"], "completed");
+            assert!(closed.get("checked").is_none_or(Value::is_null), "{closed}");
+            // The manager reopens it: the next result is asked about again.
+            let reopen = json!({"action": "update", "id": id, "status": "in_progress"});
+            run(&tool, "pm", reopen).await.unwrap();
+            let sql = "DELETE FROM bot_task_notes";
+            sqlx::query(sql).execute(tool.pool.as_ref()).await.unwrap();
+        }
+    }
+
+    let card = run(&tool, "pm", create).await.unwrap();
+    let id = &card["id"];
+    let checked = json!({"action": "complete", "id": id, "checked": "Tests pass"});
+    run(&tool, "dev", checked).await.unwrap();
+    let get = json!({"action": "get", "id": id});
+    let closed = run(&tool, "pm", get.clone()).await.unwrap();
+    assert_eq!(closed["checked"], "Tests pass");
+    run(
+        &tool,
+        "pm",
+        json!({"action": "update", "id": id, "status": "in_progress"}),
+    )
+    .await
+    .unwrap();
+    let unsaid = json!({"action": "complete", "id": id, "note": "Second version"});
+    assert!(run(&tool, "dev", unsaid.clone()).await.is_err());
+    run(&tool, "dev", unsaid).await.unwrap();
+    let closed = run(&tool, "pm", get).await.unwrap();
+    assert_eq!(closed["summary"], "Second version");
+    assert_eq!(closed["checked"], Value::Null);
 }
 
 #[tokio::test]
@@ -505,175 +490,42 @@ async fn concurrent_dispatch_retry_keeps_one_inbox_brief() {
 }
 
 #[tokio::test]
-async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
+async fn a_comment_opens_the_card_to_the_bot_it_names() {
     let (_dir, store, tool) = team_with_pm().await;
-    let card = |title: &str| json!({"action":"create","title":title,"status":"in_progress","assigned_agent":"pm"});
-    let a = run(&tool, "pm", card("First")).await.unwrap();
-    let b = run(&tool, "pm", card("Second")).await.unwrap();
-    let wait = |source: &Value, target: &Value| json!({"action":"wait_for","id":source["id"],"dependency_id":target["id"],"note":"Need result"});
-    run(&tool, "pm", wait(&a, &b)).await.unwrap();
-    assert!(run(&tool, "pm", wait(&b, &a)).await.is_err());
-    crate::task_waits::tick(&store).await.unwrap();
-    let get = json!({"action":"get","id":a["id"]});
-    let blocked = run(&tool, "pm", get.clone()).await.unwrap();
-    assert_eq!(blocked["status"], "in_progress");
-    assert_eq!(blocked["wait"]["dependency_id"], b["id"]);
-    let retry = run(&tool, "pm", json!({"action":"dispatch","id":a["id"]}))
-        .await
-        .unwrap();
-    assert_eq!(retry["status"], "already_dispatched");
-    run(
+    let card = run(
         &tool,
         "pm",
-        json!({"action":"complete","id":b["id"],"note":"finished"}),
+        json!({"action": "create", "title": "Login", "assigned_agent": "dev"}),
     )
     .await
     .unwrap();
-    let (one, two) = tokio::join!(
-        crate::task_waits::tick(&store),
-        crate::task_waits::tick(&store)
-    );
-    one.unwrap();
-    two.unwrap();
-    let ready = run(&tool, "pm", get.clone()).await.unwrap();
-    assert_eq!(ready["wait"]["state"], "resumed");
-    assert_eq!(ready["status"], "in_progress");
-    let wake = ready["last_message_id"].as_str().unwrap();
-    assert_eq!(
-        store.get(wake).await.unwrap().unwrap().state,
-        crate::agent_message_store::AgentMessageState::Pending
-    );
-    let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'")
-            .fetch_one(store.pool().as_ref())
-            .await
-            .unwrap();
-    assert_eq!(count, 1);
-    run(
-        &tool,
-        "main",
-        json!({"action":"update","id":a["id"],"assigned_agent":"dev"}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        store.get(wake).await.unwrap().unwrap().state,
-        crate::agent_message_store::AgentMessageState::Failed
-    );
-}
+    let get = json!({"action": "get", "id": card["id"]});
+    let note = |text: &str| json!({"action": "add_note", "id": card["id"], "note": text});
+    assert!(run(&tool, "writer", get.clone()).await.is_err());
 
-#[tokio::test]
-async fn wait_for_ignores_wrong_note_escalates_once_and_can_be_cancelled() {
-    let (_dir, store, tool) = team_with_pm().await;
-    let task = run(
-        &tool,
-        "pm",
-        json!({"action":"create","title":"Report","status":"in_progress","assigned_agent":"dev"}),
-    )
-    .await
-    .unwrap();
-    let wait = json!({"action":"wait_for","id":task["id"],"agent_id":"pm","note":"Need sources","due_at":"2025-01-02T03:04:05Z"});
-    let get = json!({"action":"get","id":task["id"]});
-    assert!(run(&tool, "pm", wait.clone()).await.is_err());
-    run(&tool, "dev", wait.clone()).await.unwrap();
-    let note = json!({"action":"add_note","id":task["id"],"note":"see report"});
-    run(&tool, "main", note.clone()).await.unwrap();
-    for _ in 0..2 {
-        crate::task_waits::tick(&store).await.unwrap();
-    }
-    assert_eq!(
-        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
-        "overdue"
-    );
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE kind='blocker'")
-        .fetch_one(store.pool().as_ref())
+    run(&tool, "dev", note("@writer which words go on the button?"))
         .await
         .unwrap();
-    assert_eq!(n, 1);
-    run(
-        &tool,
-        "dev",
-        json!({"action":"cancel_wait","id":task["id"]}),
-    )
-    .await
-    .unwrap();
-    run(&tool, "pm", note.clone()).await.unwrap();
-    crate::task_waits::tick(&store).await.unwrap();
-    assert_eq!(
-        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
-        "cancelled"
-    );
-    run(&tool, "dev", wait).await.unwrap();
-    run(&tool, "pm", note).await.unwrap();
-    crate::task_waits::tick(&store).await.unwrap();
-    assert_eq!(
-        run(&tool, "dev", get).await.unwrap()["wait"]["state"],
-        "resumed"
-    );
-}
-
-#[tokio::test]
-async fn review_feedback_resumes_only_the_requester_and_preserves_group_scope() {
-    let (_dir, store, tool) = team_with_pm().await;
-    let task = run(
-        &tool,
-        "dev",
-        json!({"action":"create","title":"Brief","status":"in_progress"}),
-    )
-    .await
-    .unwrap();
-    let id = task["id"].as_str().unwrap();
+    let writer = tool.agent_manager.resolve("writer").unwrap();
+    let asked = &store.inbox(&writer, true).await.unwrap()[0].content;
+    assert!(asked.contains("The card is not yours"), "{asked}");
+    let read = run(&tool, "writer", get).await.unwrap();
+    assert_eq!(read["title"], "Login");
+    run(&tool, "writer", note("@dev Sign in")).await.unwrap();
     let dev = tool.agent_manager.resolve("dev").unwrap();
-    let qa = tool.agent_manager.resolve("qa").unwrap();
-    let group = crate::groups::Groups::new(store.clone())
-        .create(
-            &dev,
-            crate::groups::CreateGroup {
-                title: "Brief".into(),
-                lead: dev.clone(),
-                members: vec![qa.clone()],
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let pool = store.pool().as_ref();
-    sqlx::query("UPDATE bot_tasks SET origin_group_id=? WHERE id=?")
-        .bind(&group.id)
-        .bind(id)
-        .execute(pool)
-        .await
-        .unwrap();
-    sqlx::raw_sql("INSERT INTO spaces(id,name,path) VALUES('docs','Docs','/test-docs');
-        INSERT INTO knowledge_revisions(space_id,path,revision,content) VALUES('docs','brief.md','v1','Draft');").execute(pool).await.unwrap();
-    sqlx::query("INSERT INTO document_reviews(id,space_id,path,revision,task_id,requested_by,reviewer,created_at) VALUES('r','docs','brief.md','v1',?,?,?,'now')")
-        .bind(id).bind(&dev).bind(qa).execute(pool).await.unwrap();
-    let wait = json!({"action":"wait_for","id":id,"review_id":"r","note":"Review the draft"});
-    assert!(run(&tool, "qa", wait.clone()).await.is_err());
-    run(&tool, "dev", wait).await.unwrap();
-    crate::task_waits::tick(&store).await.unwrap();
-    let get = json!({"action":"get","id":id});
-    assert_eq!(
-        run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
-        "waiting"
+    let answered = &store.inbox(&dev, true).await.unwrap()[0].content;
+    assert!(
+        answered.contains("Update or complete the task when done"),
+        "{answered}"
     );
-    sqlx::query("UPDATE document_reviews SET status='changes_requested' WHERE id='r'")
-        .execute(pool)
-        .await
-        .unwrap();
-    crate::task_waits::tick(&store).await.unwrap();
-    let task = run(&tool, "dev", get).await.unwrap();
-    assert_eq!(task["status"], "in_progress");
-    let wake = store
-        .get(task["last_message_id"].as_str().unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(wake.content.contains("changes_requested"));
-    assert_eq!(
-        wake.root_chat_conversation_id,
-        Some(crate::groups::wakes::conversation_id(&group.id, &dev))
-    );
+    // Reading and answering is all it opens.
+    assert!(run(
+        &tool,
+        "writer",
+        json!({"action": "update", "id": card["id"], "priority": "high"})
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -688,7 +540,7 @@ async fn only_the_manager_can_confirm_the_current_completion() {
     .await
     .unwrap();
     let id = &card["id"];
-    let done = json!({"action":"complete","id":id,"note":"Shipped"});
+    let done = json!({"action":"complete","id":id,"note":"Shipped","checked":"Ran it"});
     run(&tool, "dev", done.clone()).await.unwrap();
     let inbox = store.inbox(&pm, false).await.unwrap();
     assert_eq!(inbox.len(), 1);
@@ -763,7 +615,7 @@ async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
     run(
         &tool,
         "dev",
-        json!({"action":"complete","id":id,"note":"Shipped"}),
+        json!({"action":"complete","id":id,"note":"Shipped","checked":"Ran it"}),
     )
     .await
     .unwrap();
@@ -779,48 +631,4 @@ async fn dispatched_result_requests_review_once_and_only_from_its_manager() {
         .unwrap();
         assert_eq!(request.is_some(), recipient == pm);
     }
-}
-
-#[tokio::test]
-async fn operator_wait_clears_on_cancel_and_resumes_once_on_reply() {
-    let (_dir, store, tool) = team_with_pm().await;
-    let card = run(
-        &tool,
-        "pm",
-        json!({"action":"create","title":"Launch","assigned_agent":"dev","status":"in_progress"}),
-    )
-    .await
-    .unwrap();
-    let id = card["id"].as_str().unwrap();
-    let wait = json!({"action":"wait_for","id":id,"agent_id":"operator","note":"Launch now?"});
-    let get = json!({"action":"get","id":id});
-    run(&tool, "dev", wait.clone()).await.unwrap();
-    assert_eq!(
-        run(&tool, "dev", get.clone()).await.unwrap()["status"],
-        "needs_you"
-    );
-    let cancelled = run(&tool, "dev", json!({"action":"cancel_wait","id":id}))
-        .await
-        .unwrap();
-    assert_eq!(cancelled["status"], "in_progress");
-    run(&tool, "dev", wait).await.unwrap();
-    crate::BotTaskStore::new(store.pool().clone())
-        .add_note(id, "operator", "Yes")
-        .await
-        .unwrap();
-    for _ in 0..2 {
-        crate::task_waits::tick(&store).await.unwrap();
-    }
-    let ready = run(&tool, "dev", get).await.unwrap();
-    assert_eq!(ready["status"], "in_progress");
-    assert_eq!(ready["wait"]["state"], "resumed");
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'"
-        )
-        .fetch_one(store.pool().as_ref())
-        .await
-        .unwrap(),
-        1
-    );
 }

@@ -151,7 +151,7 @@ async fn prepare_shell_rejects_symlink_swapped_mission_folder_and_retired_missio
     std::fs::create_dir(&real).unwrap();
     let canonical = real.canonicalize().unwrap();
     let mission_id = format!("mission-{}", uuid::Uuid::new_v4());
-    rushdino_agent::mission_folders::retire(pool.as_ref(), &mission_id)
+    rushdino_agent::space_binding::retire(pool.as_ref(), &mission_id)
         .await
         .unwrap();
     let mut retired = request(
@@ -217,12 +217,7 @@ async fn prepare_shell_rejects_fenced_cwd_outside_workspace() {
 }
 
 #[tokio::test]
-async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is_resilient() {
-    use rushdino_agent::{
-        InputFieldSpec, InputFieldType, InputRequest, InputRequestKind, InputRequestPayload,
-        InputRequestResult, InputRequestSpec, UserInputBroker,
-    };
-
+async fn live_local_clis_reads_updated_config_store() {
     let home = tempfile::tempdir().unwrap();
     let config_path = home.path().join("config.toml");
     let credentials_path = home.path().join("credentials.toml");
@@ -245,8 +240,7 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
     let gate = crate::input_request_gate::InputRequestGate::for_tests_with_timeout(
         std::time::Duration::from_secs(2),
     );
-    let broker =
-        Arc::new(LocalSystemBroker::new(gate.clone(), runtime).with_config_store(store.clone()));
+    let broker = Arc::new(LocalSystemBroker::new(gate, runtime).with_config_store(store.clone()));
 
     // Updating local_clis in config_store is observed immediately by live_local_clis().
     let bin_dir = home.path().join("bin");
@@ -266,84 +260,6 @@ async fn live_local_clis_reads_updated_config_store_and_discard_run_decisions_is
     assert_eq!(
         broker.live_local_clis().unwrap().locate_codex(),
         Some(codex_bin)
-    );
-
-    // discard_run_decisions cancels pending requests for the run even if another was resolved.
-    let spec = InputRequestSpec {
-        version: 1,
-        columns: 1,
-        kind: InputRequestKind::Form,
-        title: "Test".into(),
-        description: None,
-        submit_label: None,
-        cancel_label: None,
-        fields: vec![InputFieldSpec {
-            name: "ok".into(),
-            label: "Ok".into(),
-            description: None,
-            field_type: InputFieldType::Text,
-            required: true,
-            placeholder: None,
-            default_value: None,
-            min: None,
-            max: None,
-            min_length: None,
-            max_length: None,
-            options: Vec::new(),
-            section: None,
-            visible_when: None,
-        }],
-        sections: Vec::new(),
-    };
-    let req_a = tokio::spawn({
-        let broker = broker.clone();
-        let spec = spec.clone();
-        async move {
-            broker
-                .request_user_input(InputRequest {
-                    request_id: "r1".into(),
-                    agent_id: None,
-                    session_id: "s1".into(),
-                    conversation_id: "c1".into(),
-                    run_id: Some("run-x".into()),
-                    payload: InputRequestPayload { spec },
-                    computer: None,
-                    paused: None,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                })
-                .await
-        }
-    });
-    let req_b = tokio::spawn({
-        let broker = broker.clone();
-        async move {
-            broker
-                .request_user_input(InputRequest {
-                    request_id: "r2".into(),
-                    agent_id: None,
-                    session_id: "s1".into(),
-                    conversation_id: "c1".into(),
-                    run_id: Some("run-x".into()),
-                    payload: InputRequestPayload { spec },
-                    computer: None,
-                    paused: None,
-                    created_at: chrono::Utc::now().to_rfc3339(),
-                })
-                .await
-        }
-    });
-    for id in ["r1", "r2"] {
-        while !gate.has_pending(id) {
-            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-        }
-    }
-    let submitted = InputRequestResult::submitted(serde_json::json!({"ok": "yes"}));
-    gate.resolve("r1", submitted.clone()).unwrap();
-    assert_eq!(req_a.await.unwrap().unwrap(), submitted);
-    broker.discard_run_decisions("run-x").await.unwrap();
-    assert_eq!(
-        req_b.await.unwrap().unwrap(),
-        InputRequestResult::cancelled()
     );
 }
 

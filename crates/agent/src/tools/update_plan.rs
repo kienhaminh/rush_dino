@@ -20,9 +20,14 @@ pub const MAX_STEP_TITLE_CHARS: usize = 80;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePlanArgs {
-    /// The whole plan, every call, in order; at most one step `in_progress`.
+    /// Short single-line status in the user's language, such as `Checking 3 files` (provide either `status` or `steps`, not both).
+    #[serde(default)]
+    #[schemars(length(min = 1, max = 80))]
+    pub status: Option<String>,
+    /// The whole plan, every call, in order; at most one step `in_progress` (provide either `status` or `steps`, not both).
+    #[serde(default)]
     #[schemars(length(min = 1, max = 10))]
-    pub steps: Vec<UpdatePlanStep>,
+    pub steps: Option<Vec<UpdatePlanStep>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -57,6 +62,18 @@ impl UpdatePlanTool {
         self.commit_notifier = Some(notifier);
         self
     }
+}
+
+/// Trims and checks a single status text: non-empty, up to 80 characters.
+pub fn validate_status_text(raw: &str) -> Result<String> {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let len = text.chars().count();
+    if len == 0 || len > MAX_STEP_TITLE_CHARS {
+        return Err(AppError::Validation(format!(
+            "status must have 1 to {MAX_STEP_TITLE_CHARS} characters"
+        )));
+    }
+    Ok(text)
 }
 
 /// Trims and checks the steps: 1..=10 of them, non-empty titles up to 80 characters, at most one
@@ -111,7 +128,24 @@ impl TypedTool for UpdatePlanTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        let plan = validate_plan(args.steps)?;
+        let (plan, status_text) = match (args.status, args.steps) {
+            (Some(raw), None) => {
+                let text = validate_status_text(&raw)?;
+                (
+                    vec![RunPlanStep {
+                        title: text.clone(),
+                        status: RunPlanStepStatus::InProgress,
+                    }],
+                    Some(text),
+                )
+            }
+            (None, Some(steps)) => (validate_plan(steps)?, None),
+            _ => {
+                return Err(AppError::Validation(
+                    "provide exactly one of `status` or `steps`".into(),
+                ));
+            }
+        };
         let run_id = ctx
             .run_id
             .as_deref()
@@ -132,7 +166,14 @@ impl TypedTool for UpdatePlanTool {
             .iter()
             .filter(|step| step.status == RunPlanStepStatus::Done)
             .count();
-        Ok(json!({"status": "updated", "steps": plan.len(), "done": done}).to_string())
+        if let Some(text) = status_text {
+            Ok(
+                json!({"status": "updated", "text": text, "steps": plan.len(), "done": done})
+                    .to_string(),
+            )
+        } else {
+            Ok(json!({"status": "updated", "steps": plan.len(), "done": done}).to_string())
+        }
     }
 }
 

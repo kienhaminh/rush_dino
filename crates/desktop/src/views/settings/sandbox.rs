@@ -380,7 +380,7 @@ fn render_grants(
             .collect(),
     };
     settings_group(
-        Some("Allowed beyond the turn"),
+        Some("Allowed Beyond the Turn"),
         None,
         Some(
             "A bot asks, with a reason, when its sandbox refuses a folder or host. Removing one \

@@ -212,7 +212,7 @@ async fn usage_recovers_legacy_owners_without_rewriting_or_double_counting() {
     let day = "2026-11-08T10:00:00Z";
     let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
     sqlx::raw_sql(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,queue_key,content,created_at)
+        "INSERT INTO bot_messages(id,from_agent,to_agent,queue_key,content,created_at)
             VALUES ('msg',(SELECT id FROM bots WHERE is_main=1),'egg','egg@channel-Team','Review','2026-11-08T10:00:00Z');
          INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,trace_id,created_at,updated_at)
             VALUES ('run','assistant','completed','desktop','Task','p','m','old','now','now'),

@@ -1,10 +1,9 @@
 //! Folder Spaces (`/api/spaces/*`): a Space is a real folder on disk holding files of many
 //! kinds. Its screen lists the folder tree and who is present;
-//! each file opens its own window with a team chat.
+//! each file opens as a page with a team chat.
 
+use rushdino_documents::DocumentKind;
 use serde::{Deserialize, Serialize};
-
-use super::board::BotTask;
 
 /// My Space uses a stable ID. Only the desktop knows its absolute path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,13 +36,24 @@ impl FolderSpace {
 pub enum FileKind {
     Folder,
     Canvas,
+    /// A canvas whose frames are shown one after the other. Its name tells it from the others: to
+    /// the server it is one of them.
+    #[serde(rename(serialize = "canvas"), skip_deserializing)]
+    Slides,
     Song,
     Video,
     Doc,
     #[serde(alias = "code")]
     Text,
+    /// Rows and columns in a text file. To the server it is one like any other.
+    #[serde(rename(serialize = "text"), skip_deserializing)]
+    Table,
     Image,
     Pdf,
+    /// Word, Excel, PowerPoint and what is like them. The server knows it as any other file, and
+    /// one of before this kind would refuse a name it does not know.
+    #[serde(rename(serialize = "other"), skip_deserializing)]
+    Office,
     Audio,
     Footage,
     #[default]
@@ -55,47 +65,82 @@ impl FileKind {
     /// A file's kind by its extension, for a path the tree has not listed yet.
     pub fn from_name(path: &str) -> Self {
         let name = file_name(path);
-        let Some((_, ext)) = name.rsplit_once('.') else {
+        let lower = name.to_ascii_lowercase();
+        if matches!(lower.as_str(), "dockerfile" | "makefile" | "justfile") {
+            return Self::Text;
+        }
+        let Some((_, ext)) = lower.rsplit_once('.') else {
             return Self::Other;
         };
-        match ext.to_ascii_lowercase().as_str() {
+        match ext {
             "canvas" => Self::Canvas,
+            "slides" => Self::Slides,
             "song" => Self::Song,
             "rdvideo" => Self::Video,
             "mov" | "mp4" | "m4v" | "webm" => Self::Footage,
             "md" | "markdown" | "mdx" => Self::Doc,
-            "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "swift" | "go" | "c" | "h" | "cpp"
-            | "java" | "kt" | "rb" | "sh" | "css" | "html" | "htm" | "json" | "toml" | "yaml"
-            | "yml" | "sql" | "txt" | "csv" | "log" | "bib" => Self::Text,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => Self::Image,
-            "wav" | "mp3" | "m4a" | "flac" | "aiff" => Self::Audio,
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "swift" | "kt"
+            | "java" | "c" | "h" | "cc" | "cpp" | "hpp" | "rb" | "sql" | "css" | "scss"
+            | "html" | "htm" | "xml" | "json" | "yaml" | "yml" | "toml" | "ini" | "sh" | "bash"
+            | "zsh" | "lua" | "php" | "cs" | "dart" | "vue" | "svelte" | "tex" | "bib" | "diff"
+            | "patch" | "txt" | "log" | "rst" | "org" => Self::Text,
+            "csv" | "tsv" => Self::Table,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "heic" | "tiff" => {
+                Self::Image
+            }
             "pdf" => Self::Pdf,
+            "doc" | "docx" | "rtf" | "odt" | "ppt" | "pptx" | "xls" | "xlsx" => Self::Office,
+            "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "aiff" | "aif" | "mid" | "midi" => {
+                Self::Audio
+            }
             _ => Self::Other,
         }
+    }
+
+    /// The kind of the entry at `path`, when all that is known of it is a kind as servers name
+    /// them, which have fewer.
+    pub fn of(self, path: &str) -> Self {
+        match (self, Self::from_name(path)) {
+            (Self::Other, Self::Office) => Self::Office,
+            (Self::Canvas, Self::Slides) => Self::Slides,
+            (Self::Text, Self::Table) => Self::Table,
+            _ => self,
+        }
+    }
+
+    /// A folder whose pages and drawings run side by side, or one after the other.
+    pub fn holds_frames(self) -> bool {
+        matches!(self, Self::Canvas | Self::Slides)
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Folder => "Folder",
             Self::Canvas => "Canvas",
+            Self::Slides => "Slides",
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
             Self::Text => "Text",
+            Self::Table => "Table",
             Self::Image => "Image",
             Self::Pdf => "PDF",
+            Self::Office => "Office",
             Self::Audio => "Audio",
             Self::Footage => "Video source",
             Self::Other => "File",
         }
     }
 
-    /// Kinds a file window edits in place (the rest open in their own app).
-    pub fn opens_in_window(self) -> bool {
-        matches!(
-            self,
-            Self::Canvas | Self::Song | Self::Video | Self::Doc | Self::Text
-        )
+    /// Kinds with a page in the app: an editor, or a viewer for media (the rest are only shown
+    /// in Finder).
+    pub fn opens_as_page(self) -> bool {
+        match self {
+            Self::Folder | Self::Other => false,
+            // What turns them into pages is part of macOS.
+            Self::Office => cfg!(target_os = "macos"),
+            _ => true,
+        }
     }
 
     /// The filter tab a kind falls under on the Space screen.
@@ -103,7 +148,9 @@ impl FileKind {
         match self {
             Self::Canvas => FileFilter::Canvas,
             Self::Song => FileFilter::Songs,
-            Self::Doc | Self::Text | Self::Pdf => FileFilter::Docs,
+            Self::Doc | Self::Text | Self::Table | Self::Pdf | Self::Office | Self::Slides => {
+                FileFilter::Docs
+            }
             Self::Image | Self::Audio | Self::Video | Self::Footage => FileFilter::Media,
             Self::Folder => FileFilter::All,
             Self::Other => FileFilter::Other,
@@ -119,9 +166,11 @@ pub enum NewFileKind {
     SvgFrame,
     File,
     Canvas,
+    Slides,
     Song,
     Video,
     Doc,
+    Table,
 }
 
 impl NewFileKind {
@@ -130,9 +179,11 @@ impl NewFileKind {
             Self::SvgFrame => "Frame",
             Self::File => "File",
             Self::Canvas => "Canvas",
+            Self::Slides => "Slides",
             Self::Song => "Song",
             Self::Video => "Video",
             Self::Doc => "Doc",
+            Self::Table => "Table",
         }
     }
 
@@ -142,9 +193,11 @@ impl NewFileKind {
             Self::SvgFrame => "Frame.svg",
             Self::File => "Untitled.txt",
             Self::Canvas => "Untitled.canvas",
+            Self::Slides => "Untitled.slides",
             Self::Song => "Untitled.song",
             Self::Video => "Untitled.rdvideo",
             Self::Doc => "Untitled.md",
+            Self::Table => "Untitled.csv",
         }
     }
 
@@ -221,6 +274,9 @@ impl PendingCheck {
                 "{} {}",
                 match self.kind.as_str() {
                     "read" => "Reading",
+                    "frames" => "Looking at",
+                    "sound" => "Listening to",
+                    "extract" => "Taking the sound out of",
                     "render" => "Rendering",
                     "create" => "Creating",
                     _ => "Checking",
@@ -233,7 +289,28 @@ impl PendingCheck {
     }
 }
 
-/// One path in a Space's tree. A `*.canvas` bundle folder is one entry of kind canvas.
+/// The folder that is one canvas or one deck of slides, by its name.
+fn is_board_name(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, _)| !stem.is_empty())
+        && FileKind::from_name(name).holds_frames()
+}
+
+/// If `path` names a canvas or a deck, or something in one (`Deck.slides/hero.svg`), the path of
+/// that folder.
+pub fn board_root(path: &str) -> Option<&str> {
+    let mut end = 0;
+    for segment in path.split('/') {
+        let next = end + segment.len();
+        if is_board_name(segment) {
+            return Some(&path[..next]);
+        }
+        end = next + 1;
+    }
+    None
+}
+
+/// One path in a Space's tree. A `*.canvas` or `*.slides` folder is one entry of that kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeEntry {
@@ -287,32 +364,6 @@ pub struct SpaceTree {
     pub truncated: bool,
 }
 
-/// An OKF page indexed from a Space. The revision identifies the indexed bytes.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct KnowledgePage {
-    #[serde(skip)]
-    pub release: Option<String>,
-    pub space_id: String,
-    pub path: String,
-    pub title: String,
-    #[serde(rename = "type", default)]
-    pub page_type: Option<String>,
-    #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
-    pub snippet: String,
-    pub revision: String,
-    #[serde(default)]
-    pub content: String,
-    #[serde(default)]
-    pub reviewed_at: Option<String>,
-    #[serde(default)]
-    pub stale: bool,
-    #[serde(default)]
-    pub superseded_by: Option<String>,
-}
-
 /// A bot working in the Space now: in a chat, or in one of its files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -334,7 +385,8 @@ pub struct SpacePresence {
     pub state: String,
 }
 
-/// A file opened in its own window: its shared conversation and mission.
+/// A file opened on its own page: where its attachments are kept and the group its team works
+/// in, which a file pinned to an old server folder does not have.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceFile {
@@ -344,24 +396,7 @@ pub struct SpaceFile {
     pub kind: FileKind,
     pub conversation_id: String,
     #[serde(default)]
-    pub mission_id: String,
-}
-
-/// A post one bot sent another in a file's team thread ("Dino → Designer · request"). The
-/// server sends the agent message store's rows as they are, in snake_case.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct TeamPost {
-    pub id: String,
-    pub from_agent: String,
-    pub to_agent: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub content: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub created_at: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub state: String,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub kind: String,
+    pub group_id: Option<String>,
 }
 
 /// A field the server may send as `null`, read as its default.
@@ -373,27 +408,13 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActiveRun {
-    pub id: String,
-    #[serde(default)]
-    pub state: String,
-}
-
-/// `files/open` and `files/detail`: the file with its team thread.
+/// `files/open` and `files/detail`: the file and the check it waits for.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     #[serde(default)]
     pub pending_check: Option<PendingCheck>,
     pub file: SpaceFile,
-    #[serde(default)]
-    pub tasks: Vec<BotTask>,
-    #[serde(default)]
-    pub team_messages: Vec<TeamPost>,
-    #[serde(default)]
-    pub active_run: Option<ActiveRun>,
 }
 
 /// One file's text, or that it is binary or cut short.
@@ -409,8 +430,6 @@ pub struct FileBody {
     pub truncated: bool,
     #[serde(default)]
     pub content: Option<String>,
-    #[serde(default)]
-    pub knowledge_revision: Option<String>,
     /// The version a save names as `expectedModifiedAt`, so it never overwrites a newer one.
     #[serde(default)]
     pub modified_at: Option<String>,
@@ -429,8 +448,52 @@ pub struct FileContent {
 pub struct FileMessageRequest {
     pub path: String,
     pub message: String,
+    /// The message of the file's chat it answers.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selection: Option<String>,
+    pub parent_id: Option<String>,
+}
+
+/// Who a page's version came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavedBy {
+    You,
+    /// The bot's id.
+    Bot(String),
+    /// Something other than RushDino wrote the file.
+    Elsewhere,
+}
+
+/// One save of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageVersion {
+    pub id: String,
+    pub saved_at: String,
+    pub by: SavedBy,
+    pub size: u64,
+}
+
+/// Whether the file at `path` is a page: it opens running, not as text.
+pub fn is_page(path: &str) -> bool {
+    file_name(path).rsplit_once('.').is_some_and(|(stem, ext)| {
+        !stem.is_empty() && (ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+    })
+}
+
+/// Whether the file at `path` is a Word, Excel or PowerPoint file that can be changed here.
+pub fn is_office(path: &str) -> bool {
+    DocumentKind::from_name(path).is_some_and(|kind| kind != DocumentKind::Pdf)
+}
+
+/// Whether what the file held after each save is kept: pages, tables, Office files, and the frames
+/// of a canvas.
+pub fn has_versions(path: &str) -> bool {
+    let frame = path.to_ascii_lowercase();
+    is_page(path)
+        || is_office(path)
+        || FileKind::from_name(path) == FileKind::Table
+        || (frame.ends_with(".svg") && frame.contains(".canvas/"))
 }
 
 /// The last segment of a `/`-separated path.
@@ -439,6 +502,15 @@ pub fn file_name(path: &str) -> &str {
         .rsplit('/')
         .next()
         .unwrap_or(path)
+}
+
+/// A file's name without its extension; a name that is all extension stays whole.
+pub fn file_stem(path: &str) -> &str {
+    let name = file_name(path);
+    match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    }
 }
 
 /// Everything before the last segment; empty at the Space root.
@@ -458,15 +530,75 @@ pub fn join_path(parent: &str, name: &str) -> String {
     }
 }
 
-/// A folder name the user typed is usable: not empty, no path separators, not `.`/`..`.
+/// A folder name the user typed is usable: a safe, visible, cross-platform single path segment.
+/// Rejects empty strings, leading/trailing whitespace, trailing dots, control chars,
+/// path separators, `:`, hidden dotfiles, Windows reserved device names, and private/secret names.
 pub fn valid_entry_name(name: &str) -> bool {
-    let name = name.trim();
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.split('.').next().unwrap_or(&lower).trim_end();
     !name.is_empty()
         && name.len() <= 255
-        && !matches!(name, "." | "..")
-        && !name.contains(['/', '\\', '\0'])
-        && !name.eq_ignore_ascii_case(".git")
-        && !name.eq_ignore_ascii_case(".rushdino")
+        && name == name.trim()
+        && !name.ends_with('.')
+        && !name.chars().any(char::is_control)
+        && !name.contains(['/', '\\', ':', '\0'])
+        && !name.starts_with('.')
+        && !matches!(
+            stem,
+            "con"
+                | "prn"
+                | "aux"
+                | "nul"
+                | "com1"
+                | "com2"
+                | "com3"
+                | "com4"
+                | "com5"
+                | "com6"
+                | "com7"
+                | "com8"
+                | "com9"
+                | "lpt1"
+                | "lpt2"
+                | "lpt3"
+                | "lpt4"
+                | "lpt5"
+                | "lpt6"
+                | "lpt7"
+                | "lpt8"
+                | "lpt9"
+        )
+        && !matches!(
+            lower.as_str(),
+            "node_modules"
+                | "vendor"
+                | "target"
+                | "__pycache__"
+                | "cache"
+                | "caches"
+                | "credentials"
+                | "credentials.json"
+                | "secrets"
+                | "secret"
+                | "password"
+                | "passwords"
+                | "secrets.json"
+                | "id_rsa"
+                | "id_ed25519"
+        )
+        && ![
+            "credentials.",
+            "secrets.",
+            "secret.",
+            "password.",
+            "passwords.",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        && !lower.ends_with(".pem")
+        && !lower.ends_with(".key")
+        && !lower.ends_with(".p12")
+        && !lower.ends_with(".pfx")
 }
 
 /// A direct child folder and up to two of its immediate children's names.
@@ -581,7 +713,7 @@ pub fn entry_detail(entry: &TreeEntry) -> String {
         };
     }
     match entry.size {
-        Some(size) if !matches!(entry.kind, FileKind::Canvas) => {
+        Some(size) if !entry.kind.holds_frames() => {
             format!("{}, {}", entry.kind.label(), human_size(size))
         }
         _ => entry.kind.label().to_owned(),
@@ -642,26 +774,6 @@ pub fn presence_line(p: &SpacePresence) -> String {
     }
 }
 
-/// The team the file window's header shows: bots with a post, a task or a live presence there.
-pub fn file_team(detail: &FileDetail) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    let mut push = |id: &str| {
-        if !id.is_empty() && id != "user" && !ids.iter().any(|x| x == id) {
-            ids.push(id.to_owned());
-        }
-    };
-    for post in &detail.team_messages {
-        push(&post.from_agent);
-        push(&post.to_agent);
-    }
-    for task in &detail.tasks {
-        if let Some(agent) = &task.assigned_agent {
-            push(agent);
-        }
-    }
-    ids
-}
-
 /// One read a page makes, with its answer or its error.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Load<T, E = String> {
@@ -687,6 +799,21 @@ pub enum TreeError {
     Other(String),
 }
 
+/// Sync health of a desktop-owned local Space against the active server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum SyncStatus {
+    #[default]
+    Idle,
+    Syncing,
+    Synced,
+    NeedsRelink {
+        reason: String,
+    },
+    Error {
+        message: String,
+    },
+}
+
 /// What the Spaces section holds while the app runs: the Spaces, the open one, and each read
 /// Space's tree and presence.
 #[derive(Debug, Clone, Default)]
@@ -699,6 +826,8 @@ pub struct SpacesData {
     pub presence: std::collections::HashMap<String, Vec<SpacePresence>>,
     /// The last failed action on the Space screen (create, import, move, delete).
     pub action_error: Option<String>,
+    /// Background sync health for the active local Space.
+    pub sync_status: SyncStatus,
 }
 
 /// Search results borrow the registered Spaces and their cached tree entries.

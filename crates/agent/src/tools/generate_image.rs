@@ -138,7 +138,7 @@ impl TypedTool for GenerateImageTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if ctx.turn == crate::caller::Turn::Background {
+        if ctx.turn == crate::caller::TurnAuthority::Background {
             return Err(rushdino_common::AppError::Refused {
                 kind: rushdino_common::error::RefusalKind::Forbidden,
                 code: crate::caller::READ_ONLY,
@@ -146,7 +146,7 @@ impl TypedTool for GenerateImageTool {
             });
         }
         let caller = Caller::from_context(ctx);
-        if ctx.workspace_fenced && caller.is_none() {
+        if ctx.is_workspace_fenced() && caller.is_none() {
             return Err(rushdino_common::AppError::Validation(
                 "Space caller is missing".into(),
             ));

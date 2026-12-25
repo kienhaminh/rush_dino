@@ -11,14 +11,14 @@ async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
         run_id: Some("r1".into()),
         delegation_depth: 1,
         workspace_override: None,
-        workspace_fenced: false,
+        space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: Some("root".into()),
         root_chat: Some(RootChat {
             session_id: Some("s0".into()),
             conversation_id: "desktop".into(),
         }),
         parent_context: None,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         mission_id: Some("mission-1".into()),
         hop_count: 1,
         ..Default::default()
@@ -50,7 +50,7 @@ fn authors_are_the_operator_or_the_agent() {
 }
 
 /// A primary bot admitted in a turn of `turn`.
-fn main_as(turn: Turn, depth: u8, conversation: &str) -> Caller {
+fn main_as(turn: TurnAuthority, depth: u8, conversation: &str) -> Caller {
     Caller {
         actor: MAIN.into(),
         actor_is_main: true,
@@ -62,7 +62,7 @@ fn main_as(turn: Turn, depth: u8, conversation: &str) -> Caller {
 }
 
 fn main(depth: u8, conversation: &str) -> Caller {
-    main_as(Turn::Main, depth, conversation)
+    main_as(TurnAuthority::Main, depth, conversation)
 }
 
 /// Actor `main` at depth 0 in every turn that is not Main's in an operator chat.
@@ -71,9 +71,12 @@ fn main_but_not_main() -> [(&'static str, Caller); 3] {
         ("delegate of Main", main(1, "desktop")),
         (
             "Main inbox turn",
-            main_as(Turn::Agent, 0, "inbox-main@desktop"),
+            main_as(TurnAuthority::Agent, 0, "inbox-main@desktop"),
         ),
-        ("background session", main_as(Turn::Background, 0, "bg")),
+        (
+            "background session",
+            main_as(TurnAuthority::Background, 0, "bg"),
+        ),
     ]
 }
 
@@ -84,27 +87,31 @@ fn only_main_s_own_turn_in_an_operator_chat_is_main() {
         assert!(!caller.is_main(), "{who}");
     }
     let mut forged = agent(0);
-    forged.turn = Turn::Main;
+    forged.turn = TurnAuthority::Main;
     assert!(!forged.is_main(), "a teammate marked Main");
     assert!(!Caller::default().is_main());
     assert!(main(0, "desktop").is_main());
-    assert!(main_as(Turn::Background, 0, "bg").reads_only());
+    assert!(main_as(TurnAuthority::Background, 0, "bg").reads_only());
     assert!(!main(0, "desktop").reads_only());
     assert!(!agent(0).reads_only());
 }
 
 #[test]
 fn a_role_survives_the_trip_through_a_tool_context() {
-    for turn in [Turn::Agent, Turn::Main, Turn::Background] {
+    for turn in [
+        TurnAuthority::Agent,
+        TurnAuthority::Main,
+        TurnAuthority::Background,
+    ] {
         let caller = main_as(turn, 0, "c");
         assert_eq!(caller.context().turn, turn);
     }
-    let json = serde_json::to_value(main_as(Turn::Agent, 0, "c")).unwrap();
+    let json = serde_json::to_value(main_as(TurnAuthority::Agent, 0, "c")).unwrap();
     assert!(
         json.get("turn").is_none(),
         "the default turn is not written"
     );
-    let json = serde_json::to_value(main_as(Turn::Background, 0, "c")).unwrap();
+    let json = serde_json::to_value(main_as(TurnAuthority::Background, 0, "c")).unwrap();
     assert_eq!(json["turn"], "background");
 }
 

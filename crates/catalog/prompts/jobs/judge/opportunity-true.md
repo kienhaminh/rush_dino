@@ -1,1 +1,0 @@
-The request is a case the item's condition covers.

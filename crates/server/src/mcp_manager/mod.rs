@@ -194,6 +194,11 @@ impl McpManager {
         }
     }
 
+    /// The tool bots know as `full_name`, for a page of My Space to call.
+    pub(crate) fn tool(&self, full_name: &str) -> Option<tools::McpTool> {
+        tools::tool_named(full_name, &self.tool_env())
+    }
+
     pub(crate) fn http(&self) -> &reqwest::Client {
         self.http_client()
     }

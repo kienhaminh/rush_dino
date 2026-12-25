@@ -44,7 +44,6 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, h_flex,
     input::{InputEvent, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -58,9 +57,10 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, detail_heading, field_area, secondary_button,
+    self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
+    detail_heading, field_area, secondary_button,
 };
 use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
@@ -85,8 +85,6 @@ const PANEL_WIDTH: f32 = 300.0;
 /// Below this width beside the list (the window less the app sidebar and the list column), the
 /// panel moves under the chosen chat, in its scroll: the chat keeps about 460px beside it.
 const PANEL_DOCK_MIN: f32 = 760.0;
-/// The chosen chat's header row (mock `.ch-hd`): platform logo beside the title, state on the right.
-const HEADER_HEIGHT: f32 = 64.0;
 const LIST_AVATAR: f32 = 32.0;
 /// Rows the list shows as skeletons before the first answer.
 const LIST_SKELETON_ROWS: usize = 4;
@@ -95,7 +93,7 @@ const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
 const ROW_MARK: f32 = 20.0;
 const PANEL_AVATAR: f32 = 24.0;
-/// One-line rows in the panel's "In this chat" box.
+/// One-line rows in the panel's "In This Chat" box.
 const PANEL_ROW_HEIGHT: f32 = 36.0;
 /// Side inset of rows in the chosen chat's stacks, so faces, icons and text line up.
 const STACK_PAD_X: f32 = 8.0;
@@ -586,7 +584,7 @@ impl ChannelsView {
                 format!(
                     "Nobody will answer in {title} and its new messages are ignored until you change the state again."
                 ),
-                "Block chat",
+                "Block Chat",
                 move |view, cx| view.send(&id, ChannelChange::State, state_body(next), cx),
                 window,
                 cx,
@@ -735,7 +733,7 @@ fn initial_avatar(initial: String, size: f32, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// A row of the panel's "In this chat" box (mock `.ch-seat`): the face, the name with any
+/// A row of the panel's "In This Chat" box (mock `.ch-seat`): the face, the name with any
 /// handle after it on the same line, and the role on the right. Rows are read-only, so they
 /// have no hover fill.
 fn panel_row(
@@ -794,12 +792,15 @@ fn panel_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
+/// A section's rows. They reach past the section by their own inset, so what they show lines up
+/// with its heading and only their hover fill stands out.
+fn stack(rows: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+    v_flex().mx(px(-STACK_PAD_X)).children(rows)
+}
+
 /// A stack's quiet line, for an empty or still-loading section.
 fn stack_note(text: impl Into<SharedString>, rush: &RushTheme) -> AnyElement {
-    div()
-        .px(px(2.0))
-        .child(line(text, TYPE_SECONDARY, rush.text_muted))
-        .into_any_element()
+    line(text, TYPE_SECONDARY, rush.text_muted).into_any_element()
 }
 
 /// A stack's label in the channel list (as the Board's sidebar labels its bots).
@@ -829,7 +830,7 @@ impl ChannelsView {
             Some(Ok(list)) => Some(list.len()),
             _ => None,
         };
-        // Pending chats stack under "To review", the rest under "Chats"; labels and rows are
+        // Pending chats stack under "To Review", the rest under "Chats"; labels and rows are
         // the scroll's direct children so the arrow keys can scroll a row into view.
         let mut items: Vec<AnyElement> = Vec::new();
         // The first load holds a few rows' shapes while the server is on its way.
@@ -970,7 +971,7 @@ impl ChannelsView {
                         }),
                 )
             });
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("channel-row-{}", channel.id)))
             .w_full()
             .flex_shrink_0()
@@ -978,36 +979,14 @@ impl ChannelsView {
             .py(px(7.0))
             .gap_2p5()
             .items_center()
-            .rounded(RADIUS_SM)
             .border_1()
             // Keyboard focus shows on the selected row only, not around the whole list.
             .border_color(if is_selected && focused {
-                rush.accent
+                rush.focus_edge()
             } else {
                 gpui::transparent_black()
-            })
-            .cursor_pointer()
-            .bg(if is_selected {
-                rush.selection
-            } else {
-                gpui::transparent_black()
-            })
-            .when(is_selected, |this| {
-                this.relative().child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_2()
-                        .bottom_2()
-                        .w(px(3.0))
-                        .rounded(theme::RADIUS_SM)
-                        .bg(rush.accent),
-                )
-            })
-            .smooth()
-            .transition_bg()
-            .when(!is_selected, |this| this.hover_bg(rush.fill))
-            .active_bg(rush.selection)
+            });
+        theme::pick_row(row, is_selected, rush)
             .on_click(cx.listener(move |this, _, window, cx| {
                 window.focus(&this.list_focus, cx);
                 this.pick(id.clone(), cx)
@@ -1061,20 +1040,16 @@ impl ChannelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let state_menu = secondary_button("channel-state")
+        let state_menu = crate::theme::toolbar_button("channel-state", rush)
             .disabled(self.saving)
-            .child(
+            .child(crate::theme::menu_label(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .child(dot(tone_color(channel.state.tone(), rush)))
-                    .child(channel.state.label())
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(crate::theme::ICON_SM)
-                            .text_color(rush.icon),
-                    ),
-            )
+                    .child(channel.state.label()),
+                rush,
+            ))
             .dropdown_menu({
                 let current = channel.state;
                 move |menu, _, _| {
@@ -1084,7 +1059,7 @@ impl ChannelsView {
                             let entity = entity.clone();
                             let state = *state;
                             menu.item(
-                                PopupMenuItem::new(state.label())
+                                MenuItem::new(state.label())
                                     .checked(state == current)
                                     .on_click(move |_, window, cx| {
                                         entity.update(cx, |this, cx| {
@@ -1099,10 +1074,10 @@ impl ChannelsView {
             .w_full()
             .max_w(px(CENTRE_MAX_WIDTH))
             .mx_auto()
-            .gap_3()
+            .gap_2()
             .items_center()
             .child(
-                match crate::brand_logos::render_provider_logo(&channel.platform, 22.0, cx) {
+                match crate::brand_logos::render_provider_logo(&channel.platform, 18.0, cx) {
                     Some(logo) => {
                         let platform = model::platform_label(&channel.platform).to_owned();
                         div()
@@ -1133,7 +1108,7 @@ impl ChannelsView {
             .child(state_menu);
         window_drag(h_flex().id("channel-header"))
             .w_full()
-            .h(px(HEADER_HEIGHT))
+            .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .px(padding)
             .items_center()
@@ -1151,7 +1126,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Vec<AnyElement>) {
-        const LABEL: &str = "What the bots remember";
+        const LABEL: &str = "What the Bots Remember";
         if channel.state == ChannelState::Pending {
             return (None, Vec::new());
         }
@@ -1196,8 +1171,7 @@ impl ChannelsView {
             let rows = items
                 .into_iter()
                 .map(|item| memory_row(item, &agents, &now, rush, cx));
-            let section =
-                centre_section(kind.label(), note, v_flex().w_full().children(rows), rush);
+            let section = centre_section(kind.label(), note, stack(rows), rush);
             match kind {
                 MemoryKind::About => about = Some(section),
                 _ => rest.push(section),
@@ -1212,7 +1186,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        const LABEL: &str = "Started from this chat";
+        const LABEL: &str = "Started from This Chat";
         let items = match &detail.work {
             None => return None,
             Some(Err(_)) => {
@@ -1230,16 +1204,11 @@ impl ChannelsView {
             .into_iter()
             .enumerate()
             .map(|(index, item)| work_row(index, item, rush, cx));
-        Some(centre_section(
-            LABEL,
-            None,
-            v_flex().w_full().children(rows),
-            rush,
-        ))
+        Some(centre_section(LABEL, None, stack(rows), rush))
     }
 
     fn render_held(&self, detail: &Detail, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        const LABEL: &str = "Waiting messages";
+        const LABEL: &str = "Waiting Messages";
         let messages = match &detail.held {
             None => {
                 return centre_section(
@@ -1311,7 +1280,7 @@ impl ChannelsView {
                 }))
                 .into_any_element()
         });
-        centre_section(LABEL, None, v_flex().w_full().children(rows), rush)
+        centre_section(LABEL, None, stack(rows), rush)
     }
 
     /// The channel overview stays above the scrolling review. Pending chats lead with held messages.
@@ -1452,7 +1421,7 @@ impl ChannelsView {
         }
 
         vec![inspector_section(
-            "In this chat",
+            "In This Chat",
             v_flex().w_full().children(members),
             *rush,
         )]
@@ -1473,7 +1442,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(field_area(&self.notes_input))
+            .child(field_area(&self.notes_input, rush))
             .when(show_count || notes_changed, |this| {
                 this.child(
                     h_flex()
@@ -1492,7 +1461,7 @@ impl ChannelsView {
                         .when(notes_changed, |this| {
                             this.child(
                                 secondary_button("channel-save-notes")
-                                    .label("Save notes")
+                                    .label("Save Notes")
                                     .disabled(self.saving || over)
                                     .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
                             )
@@ -1500,7 +1469,7 @@ impl ChannelsView {
                 )
             });
 
-        centre_section("Rules for the bots", None, notes, rush)
+        centre_section("Rules for the Bots", None, notes, rush)
     }
 
     fn render_panel(
@@ -1744,7 +1713,7 @@ impl Render for ChannelsView {
 
         let list = self.render_list(
             selected.as_ref().map(|c| c.id.as_str()),
-            self.list_focus.is_focused(window),
+            window.last_input_was_keyboard() && self.list_focus.is_focused(window),
             &rush,
             window,
             cx,
@@ -1774,11 +1743,6 @@ impl Render for ChannelsView {
         h_flex()
             .id("channels")
             .size_full()
-            .child(crate::shell::work_area(
-                body,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(body, rush))
     }
 }

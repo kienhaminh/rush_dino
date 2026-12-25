@@ -32,7 +32,7 @@ pub const DESKTOP_API_VERSION: u32 = 3;
 /// The level of server data this desktop reads: the highest level in `api-contract.txt`. A
 /// server below it lacks some of the routes and fields the app shows, so the app shows none of
 /// its data until it updates. The repo rules keep it equal to the server's `API_LEVEL`.
-pub const DESKTOP_API_LEVEL: u32 = 6;
+pub const DESKTOP_API_LEVEL: u32 = 14;
 
 #[cfg(any(not(target_os = "macos"), test))]
 const MAX_STDERR_BYTES: usize = 4096;
@@ -438,13 +438,7 @@ impl BackendProcess {
                         format!("Server at {health_url} returned an unreadable health payload.");
                 }
                 Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
-                    bail!(
-                        "{}",
-                        pairing::format_connection_error(
-                            base_url,
-                            "HTTP 403 tailscale funnel blocked"
-                        )
-                    );
+                    bail!("{}", pairing::ACCESS_DENIED);
                 }
                 Ok(resp) => {
                     last_err = format!(

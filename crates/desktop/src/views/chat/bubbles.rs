@@ -12,18 +12,20 @@ use gpui_component::{
     Icon, IconName,
     clipboard::Clipboard,
     h_flex,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     text::{TextView, TextViewStyle},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::content_render::markdown::inline_text;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
+use crate::models::spaces::{MessageLink, message_link};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{
-    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, data_table,
-    table_columns,
+    ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
+    data_table, table_columns, table_text,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -621,7 +623,7 @@ fn render_single_bubble(
     }
 }
 
-type BubbleMenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+type BubbleMenuBuilder = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
 
 /// One message part's own actions (a table's CSV, a code block's file). Right-clicking the part
 /// opens them; the message's More menu lists them under `label`. No part shows a button of its
@@ -635,7 +637,7 @@ pub(crate) struct PartActions {
 impl PartActions {
     fn new(
         label: impl Into<String>,
-        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        build: impl Fn(Menu, &mut Window, &mut App) -> Menu + 'static,
     ) -> Self {
         Self {
             label: label.into(),
@@ -679,18 +681,14 @@ pub(crate) fn message_menu(
     Some(Rc::new(move |menu, window, cx| {
         let mut menu = menu.min_w(px(200.0));
         if let Some(text) = copy_text.clone() {
-            menu = menu.item(
-                PopupMenuItem::new("Copy message").on_click(move |_, _, cx| {
-                    copy_to_clipboard(text.clone(), cx);
-                }),
-            );
+            menu = menu.item(MenuItem::new("Copy Message").on_click(move |_, _, cx| {
+                copy_to_clipboard(text.clone(), cx);
+            }));
         }
         menu = menu.separator();
         for part in &parts {
-            let build = part.build.clone();
-            menu = menu.submenu(part.label.clone(), window, cx, move |menu, window, cx| {
-                build(menu.min_w(px(176.0)), window, cx)
-            });
+            let actions = Menu::default().min_w(px(176.0));
+            menu = menu.submenu(part.label.clone(), (part.build)(actions, window, cx));
         }
         menu
     }))
@@ -721,6 +719,7 @@ fn with_part_menu(
         .id(id)
         .when(full_width, |d| d.w_full())
         .min_w_0()
+        .max_w_full()
         .child(content)
         .context_menu(move |menu, window, cx| build(menu.min_w(px(176.0)), window, cx))
         .into_any_element()
@@ -728,7 +727,7 @@ fn with_part_menu(
 
 fn table_actions(headers: &[String], rows: &[Vec<String>], raw_markdown: String) -> PartActions {
     let csv = table_to_csv(headers, rows);
-    let tsv = table_to_tsv(headers, rows);
+    let tsv = table_text(headers, rows);
     let json = table_to_json(headers, rows);
     PartActions::new("Table", move |menu, _, _| {
         let raw_markdown = raw_markdown.clone();
@@ -736,26 +735,22 @@ fn table_actions(headers: &[String], rows: &[Vec<String>], raw_markdown: String)
         let csv_save = csv.clone();
         let tsv = tsv.clone();
         let json = json.clone();
-        menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+        menu.item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
             copy_to_clipboard(raw_markdown.clone(), cx);
         }))
-        .item(PopupMenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
             copy_to_clipboard(csv_copy.clone(), cx);
         }))
-        .item(PopupMenuItem::new("Copy as TSV").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy as TSV").on_click(move |_, _, cx| {
             copy_to_clipboard(tsv.clone(), cx);
         }))
-        .item(
-            PopupMenuItem::new("Copy as JSON").on_click(move |_, _, cx| {
-                copy_to_clipboard(json.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Copy as JSON").on_click(move |_, _, cx| {
+            copy_to_clipboard(json.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as CSV…").on_click(move |_, _, cx| {
-                save_text_to_file("table.csv".to_owned(), csv_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as CSV…").on_click(move |_, _, cx| {
+            save_text_to_file("table.csv".to_owned(), csv_save.clone(), cx);
+        }))
     })
 }
 
@@ -783,34 +778,30 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
         let raw_save = raw.clone();
         let fenced = fenced.clone();
         let default_name = default_name.clone();
-        let mut menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+        let mut menu = menu.item(MenuItem::new("Copy").on_click(move |_, _, cx| {
             copy_to_clipboard(raw_copy.clone(), cx);
         }));
         if let Some(pretty) = pretty_json.clone() {
-            menu = menu.item(PopupMenuItem::new("Copy formatted JSON").on_click(
-                move |_, _, cx| {
+            menu = menu.item(
+                MenuItem::new("Copy Formatted JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(pretty.clone(), cx);
-                },
-            ));
+                }),
+            );
         }
         if let Some(compact) = compact_json.clone() {
             menu = menu.item(
-                PopupMenuItem::new("Copy minified JSON").on_click(move |_, _, cx| {
+                MenuItem::new("Copy Minified JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(compact.clone(), cx);
                 }),
             );
         }
-        menu.item(
-            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                copy_to_clipboard(fenced.clone(), cx);
-            }),
-        )
+        menu.item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+            copy_to_clipboard(fenced.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as file…").on_click(move |_, _, cx| {
-                save_text_to_file(default_name.clone(), raw_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
+            save_text_to_file(default_name.clone(), raw_save.clone(), cx);
+        }))
     })
 }
 
@@ -824,20 +815,16 @@ fn code_actions(language: Option<&str>, code: &str) -> PartActions {
         let code_save = code.clone();
         let fenced = fenced.clone();
         let default_name = default_name.clone();
-        menu.item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+        menu.item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code_copy.clone(), cx);
         }))
-        .item(
-            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                copy_to_clipboard(fenced.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+            copy_to_clipboard(fenced.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as file…").on_click(move |_, _, cx| {
-                save_text_to_file(default_name.clone(), code_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
+            save_text_to_file(default_name.clone(), code_save.clone(), cx);
+        }))
     })
 }
 
@@ -848,14 +835,14 @@ fn image_actions(source: &str) -> PartActions {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
-            menu.item(PopupMenuItem::new("Open link").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
                 crate::views::links::open_message_link(&link_open, cx);
             }))
-            .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         } else {
-            menu.item(PopupMenuItem::new("Copy path").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Copy Path").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         }
@@ -881,7 +868,7 @@ pub(crate) fn widget_actions(
         let widget_id = widget_id.clone();
         let code = code.clone();
         menu.item(
-            PopupMenuItem::new(if show_code { "Show view" } else { "View code" }).on_click(
+            MenuItem::new(if show_code { "Show View" } else { "View Code" }).on_click(
                 move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.toggle_widget_code(widget_id.clone(), cx)
@@ -889,7 +876,7 @@ pub(crate) fn widget_actions(
                 },
             ),
         )
-        .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code.clone(), cx);
         }))
     })
@@ -944,26 +931,6 @@ fn table_to_csv(headers: &[String], rows: &[Vec<String>]) -> String {
             .map(|ix| csv_escape(row.get(ix).map(String::as_str).unwrap_or("")))
             .collect();
         lines.push(cells.join(","));
-    }
-    lines.join("\n")
-}
-
-fn table_to_tsv(headers: &[String], rows: &[Vec<String>]) -> String {
-    let sanitize = |value: &str| value.replace(['\t', '\r', '\n'], " ");
-    let col_count = headers.len();
-    let mut lines = Vec::with_capacity(rows.len() + 1);
-    lines.push(
-        headers
-            .iter()
-            .map(|h| sanitize(h))
-            .collect::<Vec<_>>()
-            .join("\t"),
-    );
-    for row in rows {
-        let cells: Vec<String> = (0..col_count)
-            .map(|ix| sanitize(row.get(ix).map(String::as_str).unwrap_or("")))
-            .collect();
-        lines.push(cells.join("\t"));
     }
     lines.join("\n")
 }
@@ -1059,31 +1026,49 @@ fn render_data_table_bubble(
     let scroll_id = SharedString::from(format!("{element_id}-table-scroll"));
     let actions = table_actions(&headers, &rows, raw_markdown);
     let columns = table_columns(&headers, &rows);
-    let cell = |id: String, value: &str| -> AnyElement {
-        if value.contains(['*', '`', '[', '_', '~', '<']) {
-            render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
-        } else {
-            div().child(value.to_owned()).into_any_element()
-        }
+    let table = Rc::new((headers, rows));
+    let contents = table.clone();
+    let cells = move |prefix: &str| -> TableCells {
+        let cell = |id: String, value: &str| -> AnyElement {
+            if value.contains(['*', '`', '[', '_', '~', '<']) {
+                render_table_cell_content(SharedString::from(id), value, rush, md_style.clone())
+            } else {
+                div().child(value.to_owned()).into_any_element()
+            }
+        };
+        let (headers, rows) = &*table;
+        let header = headers
+            .iter()
+            .enumerate()
+            .map(|(ix, value)| cell(format!("{prefix}-th-{ix}"), value))
+            .collect();
+        let count = rows.iter().map(Vec::len).fold(headers.len(), usize::max);
+        let body = rows
+            .iter()
+            .enumerate()
+            .map(|(row_ix, row)| {
+                (0..count)
+                    .map(|ix| {
+                        let value = row.get(ix).map(String::as_str).unwrap_or("");
+                        cell(format!("{prefix}-td-{row_ix}-{ix}"), value)
+                    })
+                    .collect()
+            })
+            .collect();
+        (header, body)
     };
-    let header = headers
-        .iter()
-        .enumerate()
-        .map(|(ix, value)| cell(format!("{element_id}-th-{ix}"), value))
-        .collect();
-    let body = rows
-        .iter()
-        .enumerate()
-        .map(|(row_ix, row)| {
-            (0..columns.len())
-                .map(|ix| {
-                    let value = row.get(ix).map(String::as_str).unwrap_or("");
-                    cell(format!("{element_id}-td-{row_ix}-{ix}"), value)
-                })
-                .collect()
+    let (header, body) = cells(&element_id);
+    let card = data_table(scroll_id, &columns, header, body, &rush)
+        .viewable(move || cells("whole-table"))
+        // As the cells read, without their Markdown markers.
+        .copyable(move || {
+            let read = |cells: &Vec<String>| -> Vec<String> {
+                cells.iter().map(|cell| inline_text(cell)).collect()
+            };
+            let (headers, rows) = &*contents;
+            table_text(&read(headers), &rows.iter().map(read).collect::<Vec<_>>())
         })
-        .collect();
-    let card = data_table(scroll_id, &columns, header, body, &rush).into_any_element();
+        .into_any_element();
 
     with_part_menu(card_id, true, card, actions)
 }
@@ -1222,30 +1207,13 @@ fn resolve_image_target(source: &str) -> ResolvedImageTarget {
 }
 
 fn is_openable_message_link(href: &str) -> bool {
-    if let Some(rest) = href.strip_prefix("rushdino://knowledge/") {
-        let Some((identity, query)) = rest.split_once("?path=") else {
-            return false;
-        };
-        let Some((space_id, revision)) = identity.split_once('/') else {
-            return false;
-        };
-        return !space_id.is_empty()
-            && revision.len() == 64
-            && revision
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            && crate::models::spaces::percent_decode(query).is_some();
-    }
     if let Some(id) = href.strip_prefix("rushdino://source/") {
         return id.len() == 64
             && id
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     }
-    !matches!(
-        crate::models::spaces::message_link(href),
-        crate::models::spaces::MessageLink::Ignored
-    )
+    !matches!(message_link(href), MessageLink::Ignored)
 }
 
 fn render_image_bubble(
@@ -1350,7 +1318,7 @@ fn render_web_image_card(element_id: &SharedString, url: String, rush: RushTheme
             crate::theme::secondary_button(SharedString::from(format!(
                 "{element_id}-open-web-image"
             )))
-            .label("Open in browser")
+            .label("Open in Browser")
             .on_click(move |_, _, cx| crate::views::links::open_message_link(&url, cx)),
         )
         .into_any_element()
@@ -1443,11 +1411,7 @@ fn render_link_attachment_bubble(
                     .on_click(move |_, _, cx| {
                         crate::views::links::open_message_link(&href, cx);
                     })
-                    .child(
-                        Icon::new(IconName::ExternalLink)
-                            .size(ICON_SM)
-                            .text_color(rush.text_muted),
-                    )
+                    .child(link_icon(&url).size(ICON_SM).text_color(rush.text_muted))
                     .child(text)
                     .into_any_element()
             } else {
@@ -1465,8 +1429,20 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
-/// A web address as a person reads it: no scheme, `www.` or trailing slash.
+/// A file of My Space shows what it is; any other link leaves the app.
+fn link_icon(url: &str) -> Icon {
+    match message_link(url) {
+        MessageLink::SpaceFile { path, .. } => Icon::new(crate::views::composer::path_icon(&path)),
+        _ => Icon::new(IconName::ExternalLink),
+    }
+}
+
+/// A web address as a person reads it: no scheme, `www.` or trailing slash. A file of My Space
+/// goes by its path there.
 fn link_address(url: &str) -> String {
+    if let MessageLink::SpaceFile { path, .. } = message_link(url) {
+        return path;
+    }
     let bare = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
@@ -1656,15 +1632,15 @@ fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
         let spec = code_text.clone();
         let menu = menu
             .item(
-                PopupMenuItem::new(if show_code { "Show view" } else { "View code" })
+                MenuItem::new(if show_code { "Show View" } else { "View Code" })
                     .on_click(move |_, window, cx| toggle(window, cx)),
             )
-            .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
                 copy_to_clipboard(spec.clone(), cx);
             }));
         if can_reset {
             menu.separator()
-                .item(PopupMenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)))
+                .item(MenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)))
         } else {
             menu
         }
@@ -2000,8 +1976,6 @@ mod tests {
         );
     }
 
-    // Failure cases: sources with blank lines between them become one framed card each, a
-    // link list run on past the prose after it, or an address keeps its scheme and `www.`.
     // Slack-like messages: parts carry no buttons, so a part's actions must reach the message's
     // More menu under a name the reader can tell apart, or they would be lost.
     #[test]
@@ -2019,6 +1993,9 @@ mod tests {
         assert!(message_menu(Some("hi".into()), Vec::new()).is_some());
     }
 
+    // Failure cases: sources with blank lines between them become one framed card each, a
+    // link list run on past the prose after it, an address keeps its scheme and `www.`, or a
+    // file of My Space goes by its internal address.
     #[test]
     fn links_on_their_own_lines_are_one_list_whatever_the_blank_lines_between() {
         let md = "**Sources:**\n\n[Paper](https://arxiv.org/abs/2612.05507)\n\n[Card](https://www.huggingface.co/nvidia/)\n\nThat is all.\n\n[Later](https://example.com)";
@@ -2054,8 +2031,8 @@ mod tests {
             "huggingface.co/nvidia"
         );
         assert_eq!(
-            link_address("rushdino://space/s1/a.md"),
-            "rushdino://space/s1/a.md"
+            link_address("rushdino://space/s1/B%C3%A1o%20c%C3%A1o%2FQu%C3%BD%201.csv"),
+            "Báo cáo/Quý 1.csv"
         );
     }
 
@@ -2104,7 +2081,7 @@ mod tests {
             "Name,Notes,Name\n\"Alice, \"\"A\"\"\",\"line 1\nline 2\tok\",x\nBob,,"
         );
         assert_eq!(
-            table_to_tsv(&headers, &rows),
+            table_text(&headers, &rows),
             "Name\tNotes\tName\nAlice, \"A\"\tline 1 line 2 ok\tx\nBob\t\t"
         );
         let parsed: serde_json::Value = serde_json::from_str(&table_to_json(&headers, &rows))

@@ -13,6 +13,7 @@ use crate::client::{
     SavedServers, SecretStore, ServerKind, default_secret_store, pairing,
 };
 use crate::dev_state;
+use crate::menu_bar::Watch;
 use crate::models::{
     AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote,
     BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
@@ -61,8 +62,6 @@ pub enum SettingsSectionKind {
     App,
     /// Runs and grants within the sandbox.
     Sandbox,
-    /// Hill-climb evaluation & bot prompt/rules/skill optimization.
-    Evals,
     /// Heartbeat scheduling, deterministic self-healing watchdog, goals, and Board follow-ups.
     Background,
 }
@@ -306,6 +305,11 @@ pub struct AppState {
     pub active_background_runs: usize,
     /// Active child subagent runs polled from `/api/background/status`.
     pub active_subagents: Vec<crate::views::settings::background::ActiveBackgroundRunEntry>,
+    /// When the turn each bot is on began, by the run's source (`agent:<bot>`).
+    pub runs_since: std::collections::BTreeMap<String, String>,
+    /// The menu bar shows what the bots do, so they and their tasks are read on every page and
+    /// while the window is closed.
+    pub(crate) menu_bar: Watch,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -367,13 +371,19 @@ pub struct AppState {
     pub(crate) board_task_action_error: Option<(String, String)>,
     pub(crate) deleting_task: Option<String>,
     pub(crate) task_delete_error: Option<(String, String)>,
-    /// Pages whose sidebar is hidden (⌘\), for this session only.
-    /// Whether the app sidebar shows (window-wide, every page).
+    /// Whether the app sidebar shows (every page but an open file's), for this session only.
     pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
-    /// The file windows open now, by (Space id, path), so opening a file again focuses it.
-    pub file_windows: HashMap<(String, String), gpui::AnyWindowHandle>,
+    /// The file My Space shows as a page now, if one is open.
+    pub file_page: Option<crate::views::file_page::FilePlace>,
+    /// Live handle to the open `FilePage` view, used for local watcher reloads, renames, and deletes.
+    pub(crate) open_file_page: Option<gpui::WeakEntity<crate::views::file_page::FilePage>>,
+    /// What was asked of My Space's page; the page takes it.
+    pub file_request: Option<crate::views::file_page::FileRequest>,
+    /// The team chat beside an open file, as the operator last left it. It starts closed, so a
+    /// file opens with the whole window. For this session only.
+    pub file_panel: bool,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
@@ -402,6 +412,7 @@ pub struct AppState {
     inspector_refresh_started: bool,
     board_refresh_started: bool,
     client_gateway: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) space_events_task: Option<gpui::Task<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
@@ -503,6 +514,31 @@ impl AppState {
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.send_files_to(self.active_peer_bot_id(), message, done, cx);
+    }
+
+    /// Sends what was written in the menu bar to Dino, whichever chat the app shows. `done` says
+    /// whether the server has it.
+    pub(crate) fn send_to_dino(
+        &mut self,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if message.attachments.is_empty() {
+            self.send_to_main(message.into_text(), done, cx);
+        } else {
+            self.send_files_to(None, message, done, cx);
+        }
+    }
+
+    fn send_files_to(
+        &mut self,
+        peer: Option<String>,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let steering = self
             .conversation_state
             .as_ref()
@@ -511,7 +547,7 @@ impl AppState {
             .map(|r| ChatSteering::new(&r.id));
         let target = crate::client::source_drafts::DraftTarget::Chat {
             conversation: self.active_conversation_id.clone(),
-            peer: self.active_peer_bot_id(),
+            peer,
             run_id: steering.as_ref().map(|s| s.run_id.clone()),
             steering_request_id: steering.map(|s| s.request_id),
         };
@@ -774,6 +810,8 @@ impl AppState {
             needs_you_request: 0,
             active_background_runs: 0,
             active_subagents: Vec::new(),
+            runs_since: Default::default(),
+            menu_bar: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -822,7 +860,10 @@ impl AppState {
             task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
-            file_windows: HashMap::new(),
+            file_page: None,
+            open_file_page: None,
+            file_request: None,
+            file_panel: false,
             telegram_status: HashMap::new(),
             hand_over: None,
             server_gate_waived: None,
@@ -843,6 +884,7 @@ impl AppState {
             inspector_refresh_started: false,
             board_refresh_started: false,
             client_gateway: None,
+            space_events_task: None,
         }
     }
 
@@ -976,7 +1018,10 @@ impl AppState {
             }
         } else {
             self.active_server = None;
-            self.api = None;
+            self.space_events_task = None;
+            if let Some(old_api) = self.api.take() {
+                old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+            }
             self.health = None;
             self.server_status = ServerStatus::Unconfigured;
             self.last_error = None;
@@ -1139,7 +1184,10 @@ impl AppState {
                 api.clone(),
             ));
         }
-        self.api = Some(api);
+        if let Some(old_api) = self.api.replace(api) {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
+        self.start_space_events(cx);
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
         self.last_error = None;
@@ -1449,6 +1497,10 @@ impl AppState {
 
     fn reset_server_session_state(&mut self, cx: &mut Context<Self>) {
         self.stop_feed();
+        self.space_events_task = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
@@ -1456,7 +1508,18 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
-        self.api = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
+        if let Some(page) = self.open_file_page.take() {
+            cx.defer(move |cx| {
+                crate::views::file_page::detach_or_close_open_page(
+                    page,
+                    "The connected server changed. Save a copy or close this page.",
+                    cx,
+                );
+            });
+        }
         self.health = None;
         self.conversations.clear();
         self.active_conversation_id = ConversationSelection::DESKTOP_DEFAULT_ID.to_owned();
@@ -1492,6 +1555,7 @@ impl AppState {
         self.bot_tasks.clear();
         self.purged_tasks = Default::default();
         self.attention_items.clear();
+        self.runs_since.clear();
         self.work_loaded = false;
         self.work_error = None;
         self.board_pulls = Default::default();
@@ -1561,7 +1625,21 @@ impl AppState {
         );
     }
 
+    /// Goes to a section. My Space from a file's page there goes back to the folder.
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if section == NavSection::Spaces
+            && self.active_section == section
+            && self.file_page.is_some()
+        {
+            self.file_request = Some(crate::views::file_page::FileRequest::ShowFolder);
+            cx.notify();
+            return;
+        }
+        self.show_section(section, cx);
+    }
+
+    /// Shows a section as it was left.
+    pub(crate) fn show_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
@@ -1576,6 +1654,7 @@ impl AppState {
                 self.settings_return = self.active_section;
             }
             self.active_section = section;
+            self.cover_sidebar(cx);
             #[cfg(target_os = "macos")]
             if section != NavSection::Settings
                 && matches!(self.server_status, ServerStatus::Unconfigured)
@@ -1623,6 +1702,16 @@ impl AppState {
         let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
         self.sidebar.toggle(slide_from);
         cx.notify();
+    }
+
+    /// An open file's page has the whole window, without the app sidebar. Called wherever a
+    /// file opens or closes, or the section changes.
+    pub(crate) fn cover_sidebar(&mut self, cx: &mut Context<Self>) {
+        let covered = self.active_section == NavSection::Spaces && self.file_page.is_some();
+        let slide_from = crate::theme::motion_allowed(cx).then(std::time::Instant::now);
+        if self.sidebar.cover(covered, slide_from) {
+            cx.notify();
+        }
     }
 
     /// The window's width changed: the sidebar hides itself in a narrow window.
@@ -2130,6 +2219,19 @@ impl AppState {
         self.refresh_setup_catalog(cx);
     }
 
+    /// Asks again for the catalogs that did not come.
+    pub fn retry_provider_models(&mut self, cx: &mut Context<Self>) {
+        if self.api.is_some() {
+            self.failed_provider_models.clear();
+            self.force_refresh_setup_catalog(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn setup_catalog_loading(&self) -> bool {
+        self.setup_catalog_loading
+    }
+
     /// Loads provider profiles and each one's model catalog; failed catalog fetches are
     /// recorded so the picker shows an error state rather than spinning on "Loading models…".
     pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
@@ -2184,6 +2286,11 @@ impl AppState {
                     state.provider_models = models;
                     state.failed_provider_models = failed;
                     state.setup_catalog_loaded_at = Some(std::time::Instant::now());
+                } else {
+                    // Nothing new came: what is still missing has failed, and is not on its way.
+                    let missing = state.provider_profiles.iter().map(|p| &p.id);
+                    let missing = missing.filter(|id| !state.provider_models.contains_key(*id));
+                    state.failed_provider_models.extend(missing.cloned());
                 }
             },
         );
@@ -2389,6 +2496,9 @@ impl AppState {
                         if let Some(bot_id) = state.active_peer_bot_id() {
                             state.refresh_direct_bot_messages(bot_id, cx);
                         }
+                    } else if state.server_status.is_ready() && state.menu_bar == Watch::Icon {
+                        state.refresh_agents(cx);
+                        state.refresh_work(cx);
                     }
                 });
                 if alive.is_err() {
@@ -2399,8 +2509,9 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
-    /// Space's tree and presence while Spaces is, presence for open file windows, and
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page or the panel
+    /// under the menu bar's icon is open (with the bots, which it shows too), the open
+    /// Space's tree and presence while Spaces is, presence for an open file page, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.board_refresh_started, true) {
@@ -2410,7 +2521,13 @@ impl AppState {
             loop {
                 cx.background_executor().timer(BOARD_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
-                    if state.server_status.is_ready() && state.active_section == NavSection::Board {
+                    let panel_open = state.menu_bar == Watch::Panel;
+                    if state.server_status.is_ready() && panel_open {
+                        state.refresh_agents(cx);
+                    }
+                    if state.server_status.is_ready()
+                        && (panel_open || state.active_section == NavSection::Board)
+                    {
                         state.refresh_work(cx);
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces
@@ -2422,8 +2539,8 @@ impl AppState {
                         }
                     }
                     if state.server_status.is_ready() {
-                        // Open file windows show who is in their file from any page.
-                        state.refresh_window_presence(cx);
+                        // An open file page shows who is in its file.
+                        state.refresh_file_presence(cx);
                         // Needs you counts what waits in every chat, from any page.
                         state.refresh_needs_you(cx);
                     }
@@ -2634,14 +2751,14 @@ impl AppState {
     }
 
     pub fn send_message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
         let message = text.into();
-        if message.trim().is_empty() {
-            return;
-        }
         if let Some(bot_id) = self.active_peer_bot_id() {
+            let Some(api) = self.api.clone() else {
+                return;
+            };
+            if message.trim().is_empty() {
+                return;
+            }
             let target_bot = bot_id.clone();
             let peer_feed = self.peer_feed.clone();
             let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
@@ -2690,6 +2807,21 @@ impl AppState {
             );
             return;
         }
+        self.send_to_main(message, |_, _, _| {}, cx);
+    }
+
+    /// Sends `message` to Dino in the conversation Home holds. `done` says whether the server
+    /// has it.
+    pub(crate) fn send_to_main(
+        &mut self,
+        message: String,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone().filter(|_| !message.trim().is_empty()) else {
+            done(self, false, cx);
+            return;
+        };
         let conversation_id = self.active_conversation_id.clone();
         let steering = self
             .conversation_state
@@ -2735,17 +2867,19 @@ impl AppState {
             },
             move |state, result, cx| {
                 state.remove_optimistic_message(&optimistic_id, cx);
+                let sent = result.is_ok();
                 if let Err(err) = result {
                     // No model to run on: the connect panel in place of the chat box says so,
                     // not an error card.
-                    if err.code.as_deref() == Some("provider_error") {
+                    let no_model = err.code.as_deref() == Some("provider_error");
+                    if no_model {
                         state.refresh_health(cx);
-                        if state.needs_model_provider() {
-                            return;
-                        }
                     }
-                    state.last_error = Some(err.message);
+                    if !(no_model && state.needs_model_provider()) {
+                        state.last_error = Some(err.message);
+                    }
                 }
+                done(state, sent, cx);
             },
         );
     }
@@ -2796,6 +2930,10 @@ impl AppState {
             }
         }
         self.stop_feed();
+        self.space_events_task = None;
+        if let Some(old_api) = self.api.take() {
+            old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
+        }
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }

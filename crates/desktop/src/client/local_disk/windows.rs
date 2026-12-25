@@ -16,7 +16,13 @@ use crate::models::canvas::{CanvasDetail, CanvasFrame, CanvasPage, FrameKind};
 use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
 use sha2::{Digest, Sha256};
 
-use super::{IO, MAX_BYTES, contains_secret, err, kind, parts, revision, visible};
+use super::{
+    IO, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, most_bytes, most_saved, parts,
+    revision, start_of, too_large, visible,
+};
+
+const ERROR_ACCESS_DENIED: i32 = 5;
+const ERROR_SHARING_VIOLATION: i32 = 32;
 
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const FILE_SHARE_ALL: u32 = 0x1 | 0x2 | 0x4;
@@ -108,7 +114,7 @@ fn open_handle_nofollow(path: &Path) -> Result<File, String> {
         .share_mode(FILE_SHARE_ALL)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(err)
+        .map_err(io_err)
 }
 
 fn open_file_read_nofollow(path: &Path) -> Result<(File, FileInfo), String> {
@@ -117,7 +123,7 @@ fn open_file_read_nofollow(path: &Path) -> Result<(File, FileInfo), String> {
         .share_mode(FILE_SHARE_ALL)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(err)?;
+        .map_err(io_err)?;
     let info = file_info(&file)?;
     if info.is_reparse() || info.is_dir() || info.nlink > 1 {
         return Err("Unsupported file or hard link".into());
@@ -145,11 +151,24 @@ fn move_file(src: &Path, dst: &Path, replace: bool) -> Result<(), String> {
     } else {
         0
     };
-    let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
-    if ok == 0 {
-        return Err(err(std::io::Error::last_os_error()));
+    let mut last_err = None;
+    for attempt in 0..5 {
+        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), flags) };
+        if ok != 0 {
+            return Ok(());
+        }
+        let io_error = std::io::Error::last_os_error();
+        let retryable = matches!(
+            io_error.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
+        );
+        last_err = Some(io_error);
+        if !retryable || attempt == 4 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10 << attempt));
     }
-    Ok(())
+    Err(err(last_err.unwrap()))
 }
 
 pub(in crate::client) fn dir_identity(path: &Path) -> Result<(u64, u64), String> {
@@ -226,16 +245,19 @@ fn entries(dir: &Path) -> Result<Vec<String>, String> {
     drop(h);
     let mut out = Vec::new();
     for item in fs::read_dir(dir).map_err(err)? {
-        let item = item.map_err(err)?;
-        let s = item
-            .file_name()
-            .into_string()
-            .map_err(|_| "Invalid UTF-8 filename".to_owned())?;
+        let Ok(item) = item else {
+            continue;
+        };
+        let Ok(s) = item.file_name().into_string() else {
+            continue;
+        };
         if visible(&s) {
             out.push(s);
         }
     }
     out.sort();
+    let mut seen = std::collections::HashSet::with_capacity(out.len());
+    out.retain(|s| seen.insert(s.to_lowercase()));
     Ok(out)
 }
 
@@ -253,7 +275,7 @@ fn past(f: &File, before: &fs::Metadata, expected: &str) -> Result<(), String> {
 
 fn entry(
     path: &str,
-    fs_path: &Path,
+    _fs_path: &Path,
     info: &FileInfo,
     m: &fs::Metadata,
 ) -> Result<TreeEntry, String> {
@@ -263,11 +285,7 @@ fn entry(
         kind: k,
         size: info.is_file().then_some(m.len()),
         modified_at: Some(revision(m)),
-        child_count: if k == FileKind::Folder {
-            Some(entries(fs_path)?.len() as u64)
-        } else {
-            None
-        },
+        child_count: None,
         last_editor: None,
         ..TreeEntry::default()
     })
@@ -298,38 +316,49 @@ fn walk(
     out: &mut Vec<serde_json::Value>,
     depth: usize,
 ) -> Result<(), String> {
-    if depth > 128 {
-        return Err("Local folder nesting is too deep".into());
+    if depth > 128 || out.len() >= MAX_SCAN_ENTRIES {
+        return Ok(());
     }
-    for n in entries(dir_path)? {
+    let Ok(names) = entries(dir_path) else {
+        return Ok(());
+    };
+    for n in names {
+        if out.len() >= MAX_SCAN_ENTRIES {
+            break;
+        }
         let child = dir_path.join(&n);
         let Ok(h) = open_handle_nofollow(&child) else {
             continue;
         };
-        let info = file_info(&h)?;
+        let Ok(info) = file_info(&h) else {
+            continue;
+        };
         if info.is_reparse()
             || !(info.is_file() || info.is_dir())
             || (info.is_file() && info.nlink > 1)
         {
             continue;
         }
-        let m = h.metadata().map_err(err)?;
+        let Ok(m) = h.metadata() else {
+            continue;
+        };
         drop(h);
         let path = if prefix.is_empty() {
             n.clone()
         } else {
             format!("{prefix}/{n}")
         };
-        let e = entry(&path, &child, &info, &m)?;
+        let Ok(e) = entry(&path, &child, &info, &m) else {
+            continue;
+        };
         out.push(serde_json::json!({
             "id": id(&info, &m),
             "path": path,
             "kind": e.kind,
             "size": e.size,
-            "modifiedAt": e.modified_at,
-            "childCount": e.child_count
+            "modifiedAt": e.modified_at
         }));
-        if e.kind == FileKind::Folder {
+        if e.kind == FileKind::Folder && out.len() < MAX_SCAN_ENTRIES {
             walk(&child, &path, out, depth + 1)?;
         }
     }
@@ -359,18 +388,13 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
         return Err("File changed during read".into());
     }
     let m = file.metadata().map_err(err)?;
+    let most = most_bytes(path);
     let mut bytes = Vec::new();
     (&mut file)
-        .take(MAX_BYTES + 1)
+        .take(most + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    let truncated = bytes.len() as u64 > MAX_BYTES;
-    bytes.truncate(MAX_BYTES as usize);
-    let content = if bytes.contains(&0) {
-        None
-    } else {
-        String::from_utf8(bytes).ok()
-    };
+    let (content, truncated) = start_of(bytes, most);
     Ok(FileContent {
         kind: kind(path, &m),
         file: FileBody {
@@ -379,10 +403,22 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
             binary: content.is_none(),
             truncated,
             content,
-            knowledge_revision: None,
             modified_at: Some(revision(&m)),
         },
     })
+}
+
+/// Opens the file at `path` for reading, as [`read_for_bot`] does.
+pub(in crate::client) fn file(root: &Path, path: &str) -> Result<File, String> {
+    let (verified, info, _) = existing_path_and_info(root, path)?;
+    if !info.is_file() {
+        return Err("Not a regular file".into());
+    }
+    let (file, opened) = open_file_read_nofollow(&verified)?;
+    if opened.device != info.device || opened.inode != info.inode {
+        return Err("File changed during read".into());
+    }
+    Ok(file)
 }
 
 /// Read bounded text for a bot without exposing private paths, links, or binary data.
@@ -429,11 +465,11 @@ pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String,
     }
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
-        .take(32769)
+        .take(most_bytes(path) + 1)
         .read_to_end(&mut bytes)
         .map_err(err)?;
-    if bytes.len() > 32768 {
-        return Err("File exceeds 32768 bytes".into());
+    if bytes.len() as u64 > most_bytes(path) {
+        return Err(too_large(most_bytes(path)));
     }
     let after = file_info(&file)?;
     drop(file);
@@ -575,7 +611,7 @@ pub(in crate::client) fn publish_render(
 pub(in crate::client) fn create_bytes(
     root: &Path,
     path: &str,
-    text: &str,
+    bytes: impl AsRef<[u8]>,
 ) -> Result<TreeEntry, String> {
     let (dir_path, leaf) = parent_dir(root, path)?;
     let target = dir_path.join(leaf);
@@ -585,7 +621,7 @@ pub(in crate::client) fn create_bytes(
         .share_mode(FILE_SHARE_ALL)
         .open(&target)
         .map_err(err)?;
-    if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
+    if let Err(e) = f.write_all(bytes.as_ref()).and_then(|_| f.sync_all()) {
         drop(f);
         let _ = fs::remove_file(&target);
         return Err(err(e));
@@ -599,10 +635,11 @@ pub(in crate::client) fn create_bytes(
 pub(in crate::client) fn write(
     root: &Path,
     path: &str,
-    content: &str,
+    content: impl AsRef<[u8]>,
     modified_at: Option<&str>,
 ) -> Result<TreeEntry, String> {
-    if content.len() as u64 > MAX_BYTES {
+    let content = content.as_ref();
+    if content.len() as u64 > most_saved(path) {
         return Err("File is too large".into());
     }
     let _lock = IO.lock().map_err(err)?;
@@ -620,7 +657,7 @@ pub(in crate::client) fn write(
             .share_mode(FILE_SHARE_ALL)
             .open(&temp_path)
             .map_err(err)?;
-        f.write_all(content.as_bytes()).map_err(err)?;
+        f.write_all(content).map_err(err)?;
         f.sync_all().map_err(err)?;
         // A save in the same clock tick as the change it replaces would keep that revision,
         // so a later save from the old revision would pass the check; move it one tick on.
@@ -640,6 +677,58 @@ pub(in crate::client) fn write(
         {
             return Err("File changed; reload before saving".into());
         }
+        move_file(&temp_path, &target_path, true)?;
+        entry(path, &target_path, &temp_info, &temp_meta)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+/// Atomically overwrite a file without checking its previous modification time.
+pub(in crate::client) fn write_force(
+    root: &Path,
+    path: &str,
+    content: impl AsRef<[u8]>,
+) -> Result<TreeEntry, String> {
+    let content = content.as_ref();
+    if content.len() as u64 > most_saved(path) {
+        return Err("File is too large".into());
+    }
+    let _lock = IO.lock().map_err(err)?;
+    let (parent_path, leaf) = parent_dir(root, path)?;
+    let target_path = parent_path.join(leaf);
+    let before = match existing_path_and_info(root, path) {
+        Ok((_, info, meta)) => {
+            if !info.is_file() {
+                return Err("Unsupported file or hard link".into());
+            }
+            meta
+        }
+        Err(_) => match target_path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(io_err(e)),
+            Ok(_) => return Err("Unsupported file or hard link".into()),
+            Err(e) => return Err(io_err(e)),
+        },
+    };
+    let expected = revision(&before);
+    let temp_path = parent_path.join(format!(".rushdino-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(FILE_SHARE_ALL)
+            .open(&temp_path)
+            .map_err(err)?;
+        f.write_all(content).map_err(err)?;
+        f.sync_all().map_err(err)?;
+        if revision(&f.metadata().map_err(err)?) == expected {
+            past(&f, &before, &expected)?;
+        }
+        let temp_info = file_info(&f)?;
+        let temp_meta = f.metadata().map_err(err)?;
+        drop(f);
         move_file(&temp_path, &target_path, true)?;
         entry(path, &target_path, &temp_info, &temp_meta)
     })();
@@ -716,7 +805,7 @@ fn frames(dir_path: &Path, prefix: &str, page: &str) -> Result<Vec<CanvasFrame>,
 
 pub(in crate::client) fn canvas(root: &Path, path: &str) -> Result<CanvasDetail, String> {
     let (canvas_path, info, m) = existing_path_and_info(root, path)?;
-    if !info.is_dir() || kind(path, &m) != FileKind::Canvas {
+    if !info.is_dir() || !kind(path, &m).holds_frames() {
         return Err("Not a canvas".into());
     }
     let mut pages = Vec::new();
@@ -750,6 +839,8 @@ pub(in crate::client) fn canvas(root: &Path, path: &str) -> Result<CanvasDetail,
     Ok(CanvasDetail {
         path: path.into(),
         pages,
+        index: Default::default(),
+        deck: None,
     })
 }
 
@@ -821,6 +912,25 @@ fn copy_into(source: &Path, dest: &Path, depth: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Publishes a complete copy in one rename. Never exposes a short one in the tree.
+fn copy_whole(source: &Path, target: &Path) -> Result<(), String> {
+    let stage = target.with_file_name(format!(".rushdino-import-{}", uuid::Uuid::new_v4()));
+    let staged = copy_into(source, &stage, 0).and_then(|()| move_file(&stage, target, false));
+    // An interrupted directory copy stays hidden for manual recovery.
+    if staged.is_err() && stage.is_file() {
+        let _ = fs::remove_file(&stage);
+    }
+    staged
+}
+
+/// Puts another file or folder like the one at `path` at `to`, where nothing is yet. What is
+/// private in a folder is not copied.
+pub(in crate::client) fn copy(root: &Path, path: &str, to: &str) -> Result<(), String> {
+    let (source, _, _) = existing_path_and_info(root, path)?;
+    let (target, leaf) = parent_dir(root, to)?;
+    copy_whole(&source, &target.join(leaf))
+}
+
 /// Copy explicit local sources into a folder, choosing a new name for collisions.
 pub(in crate::client) fn import(
     root: &Path,
@@ -862,18 +972,7 @@ pub(in crate::client) fn import(
                 format!("{stem} {suffix}.{ext}")
             };
         }
-        // Publish a complete item in one rename. Never expose a short copy in the tree.
-        let stage = format!(".rushdino-import-{}", uuid::Uuid::new_v4());
-        let stage_path = target.join(&stage);
-        let staged = copy_into(source, &stage_path, 0)
-            .and_then(|()| move_file(&stage_path, &target.join(&chosen), false));
-        if let Err(error) = staged {
-            // An interrupted directory copy stays hidden for manual recovery.
-            if info.is_file() {
-                let _ = fs::remove_file(&stage_path);
-            }
-            return Err(error);
-        }
+        copy_whole(source, &target.join(&chosen))?;
         imported.push(if folder.is_empty() {
             chosen
         } else {

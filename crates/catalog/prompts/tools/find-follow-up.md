@@ -1,1 +1,0 @@
- To schedule a later Board assignment check, load follow_up.

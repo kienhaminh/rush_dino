@@ -80,11 +80,11 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             artifact_group: desktop-macos-aarch64
-            runner: macos-15
+            runner: macos-26
           # To build more desktop platforms in the same run, add entries here:
           # - target: x86_64-apple-darwin
           #   artifact_group: desktop-macos-x86_64
-          #   runner: macos-15-intel
+          #   runner: macos-26-intel
           # - target: x86_64-unknown-linux-gnu
           #   artifact_group: desktop-linux-x86_64
           #   runner: ubuntu-22.04

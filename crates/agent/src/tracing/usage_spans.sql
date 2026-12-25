@@ -27,7 +27,7 @@ SELECT s.*, COALESCE(NULLIF(s.agent_id, ''), CASE
         END)
         FROM trace_spans p
         LEFT JOIN runtime_runs r ON r.trace_id = p.trace_id
-        LEFT JOIN agent_messages a ON a.id = CASE WHEN json_valid(p.attributes_json)
+        LEFT JOIN bot_messages a ON a.id = CASE WHEN json_valid(p.attributes_json)
             THEN json_extract(p.attributes_json, '$.messageId') END
         WHERE p.span_id = CASE WHEN s.kind = 'request' THEN s.span_id ELSE s.parent_span_id END
           AND p.trace_id = s.trace_id

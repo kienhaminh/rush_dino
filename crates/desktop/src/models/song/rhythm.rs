@@ -1,5 +1,5 @@
 //! A one-bar, sixteen-step pattern for drum tracks.
-use super::Track;
+use super::{Part, Track};
 use serde_json::Value;
 
 pub const DRUM_ROWS: [&str; 3] = ["kick", "snare", "hat"];
@@ -51,8 +51,6 @@ impl Track {
     }
 
     pub fn is_drums(&self) -> bool {
-        ["drums", "drum", "percussion"]
-            .iter()
-            .any(|part| self.part.eq_ignore_ascii_case(part))
+        self.heard_as() == Part::Drums
     }
 }

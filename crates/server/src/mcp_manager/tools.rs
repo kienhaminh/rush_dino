@@ -9,7 +9,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use rushdino_agent::{
-    action_origin::channel_request_is_from_operator, boundary_review, caller::Turn,
+    action_origin::channel_request_is_from_operator, boundary_review, caller::TurnAuthority,
     channel_turn::channel_of_context, tool_registry::Tool, user_input::input_request_for,
     InputRequest, InputRequestSpec, SharedUserInputBroker, ToolContext,
 };
@@ -43,26 +43,28 @@ pub(super) fn mcp_tools(
     tools
         .iter()
         .map(|tool| {
-            let full_name = format!("{server_name}__{}", tool.name);
-            debug!(tool = %full_name, "mcp: registering tool");
-            Arc::new(McpTool {
-                full_name,
-                server_name: server_name.to_owned(),
-                tool_name: tool.name.clone(),
-                description: tool.description.clone(),
-                read_only: tool.read_only,
-                parameters: tool.parameters.clone(),
-                headers: tool.headers.clone(),
-                http: env.http.clone(),
-                state: Arc::clone(&env.state),
-                operator: env.operator.clone(),
-            }) as Arc<dyn Tool>
+            let tool = McpTool::new(server_name, tool, env);
+            debug!(tool = %tool.full_name, "mcp: registering tool");
+            Arc::new(tool) as Arc<dyn Tool>
         })
         .collect()
 }
 
+/// The connector tool registered as `full_name`, for a page of My Space to call: `None` when no
+/// connected server has it.
+pub(super) fn tool_named(full_name: &str, env: &ToolEnv) -> Option<McpTool> {
+    let state = env.state.read().unwrap_or_else(|e| e.into_inner());
+    state.iter().find_map(|(server, entry)| {
+        let name = full_name
+            .strip_prefix(server.as_str())?
+            .strip_prefix("__")?;
+        let tool = entry.tools.iter().find(|tool| tool.name == name)?;
+        Some(McpTool::new(server, tool, env))
+    })
+}
+
 /// An MCP-discovered tool wrapped to implement the agent `Tool` trait.
-struct McpTool {
+pub(crate) struct McpTool {
     /// Registered name in the ToolRegistry: `{server_name}__{tool_name}`.
     full_name: String,
     /// Server key inside `McpManager::state`.
@@ -128,10 +130,8 @@ impl Tool for McpTool {
                     "Connector action contains sensitive or unreviewable details.".to_owned(),
                 ));
             }
-            if self.review_refuses(ctx, &args, &target).await {
-                return Err(AppError::Agent(
-                    "Connector action does not match the operator's request.".to_owned(),
-                ));
+            if let Some(reason) = self.review_refuses(ctx, &args, &target).await {
+                return Err(AppError::Agent(reason));
             }
         }
         let mut retry: Option<Retry> = None;
@@ -241,6 +241,54 @@ fn private_desktop_question(ctx: &ToolContext, spec: InputRequestSpec) -> Result
 }
 
 impl McpTool {
+    fn new(server_name: &str, tool: &McpDiscoveredTool, env: &ToolEnv) -> Self {
+        Self {
+            full_name: format!("{server_name}__{}", tool.name),
+            server_name: server_name.to_owned(),
+            tool_name: tool.name.clone(),
+            description: tool.description.clone(),
+            read_only: tool.read_only,
+            parameters: tool.parameters.clone(),
+            headers: tool.headers.clone(),
+            http: env.http.clone(),
+            state: Arc::clone(&env.state),
+            operator: env.operator.clone(),
+        }
+    }
+
+    /// The tool only reads, as its server says.
+    pub(crate) fn reads_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// What a reviewer is told of a call with `args`, or why it may not be reviewed.
+    pub(crate) fn action(&self, args: &Value) -> Result<Value> {
+        if has_secret_field(args) {
+            return Err(AppError::Agent(
+                "Connector action contains sensitive or unreviewable details.".to_owned(),
+            ));
+        }
+        let (_, target) = self.snapshot()?;
+        Ok(serde_json::json!({
+            "tool": self.full_name,
+            "about": self.description,
+            "target": target,
+            "arguments": args,
+        }))
+    }
+
+    /// One call for a page of My Space, which has no chat to put a server's question to.
+    pub(crate) async fn call_for_page(&self, args: &Value) -> Result<String> {
+        let (generation, _) = self.snapshot()?;
+        match self.call(args, None, &generation).await? {
+            CallOutcome::Done(text) => Ok(text),
+            CallOutcome::NeedsInput(_) => Err(AppError::Agent(format!(
+                "{} asks for an answer before {} runs, and a page cannot give one; ask a bot in a chat to do it",
+                self.server_name, self.tool_name
+            ))),
+        }
+    }
+
     fn snapshot(&self) -> Result<(Arc<()>, String)> {
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         let entry = state
@@ -268,14 +316,26 @@ impl McpTool {
     /// (`rushdino_agent::boundary_review`) and turns down one that does not match it. When it
     /// cannot tell (no human request, a CLI bot, a timeout), the call runs: connector actions
     /// never stop to ask the operator, by their choice (2026-12-18).
-    async fn review_refuses(&self, ctx: &ToolContext, args: &Value, target: &str) -> bool {
+    async fn review_refuses(
+        &self,
+        ctx: &ToolContext,
+        args: &Value,
+        target: &str,
+    ) -> Option<String> {
         let system = include_str!("../../../catalog/prompts/jobs/authorization/connector.md");
         let action =
             serde_json::json!({"tool": self.full_name, "target": target, "arguments": args});
-        matches!(
-            boundary_review::review(ctx, system, action, 16).await,
-            boundary_review::Review::Deny(_)
-        )
+        match boundary_review::review(ctx, system, action, 120).await {
+            boundary_review::Review::Deny(reason) => {
+                let reason = reason.trim();
+                if reason.is_empty() {
+                    Some("Connector action does not match the operator's request.".to_owned())
+                } else {
+                    Some(format!("Connector action refused: {reason}"))
+                }
+            }
+            _ => None,
+        }
     }
 
     /// One `tools/call`, on the server's live session when it has one.
@@ -362,7 +422,7 @@ impl McpTool {
         if needed.requests.is_empty() {
             return Ok((retry, false));
         }
-        if ctx.turn == Turn::Background {
+        if ctx.turn == TurnAuthority::Background {
             return Err(cannot_ask("a background session cannot ask"));
         }
         let channel = channel_of_context(ctx);

@@ -281,6 +281,10 @@ fn db_backups_cap_keeps_three_newest_even_when_fresh() {
     let home = dir.path();
     let db_path = home.join("data.db");
     for stamp in [
+        "9",
+        "10",
+        "11",
+        "12",
         "20261201000000",
         "20261202000000",
         "20261203000000",
@@ -293,16 +297,67 @@ fn db_backups_cap_keeps_three_newest_even_when_fresh() {
         );
     }
     let removed = sweep_db_backups(home, &db_path, SystemTime::now());
-    assert_eq!(removed, 2);
-    assert!(!home
-        .join("backups/db/data.db.pre-migrate-20261201000000")
-        .exists());
-    assert!(!home
-        .join("backups/db/data.db.pre-migrate-20261202000000")
-        .exists());
+    assert_eq!(removed, 6);
+    for gone in ["9", "10", "11", "12", "20261201000000", "20261202000000"] {
+        assert!(!home
+            .join(format!("backups/db/data.db.pre-migrate-{gone}"))
+            .exists());
+    }
     assert!(home
         .join("backups/db/data.db.pre-migrate-20261205000000")
         .is_file());
+}
+
+#[tokio::test]
+async fn prune_stale_local_jobs_deletes_only_old_terminal_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = rushdino_common::db::open_and_migrate(&dir.path().join("data.db"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO spaces (id, name, path, managed) VALUES ('sp1', 'My Space', '', 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, state, age, expires_offset) in [
+        ("old-exp", "expired", "-8 days", "-7 days"),
+        ("old-done", "completed", "-8 days", "-7 days"),
+        ("old-cancel", "cancelled", "-8 days", "-7 days"),
+        ("old-inv", "invalidated", "-8 days", "-7 days"),
+        ("old-wait", "waiting_for_device", "-8 days", "+1 days"),
+        ("old-wait-exp", "waiting_for_device", "-1 days", "-1 hours"),
+        ("old-run-exp", "running", "-1 days", "-1 hours"),
+        ("new-done", "completed", "-1 days", "+1 days"),
+    ] {
+        sqlx::query(
+            "INSERT INTO space_local_jobs (id, space_id, operation_id, local_id, path, size, modified_at, grant_hash, state, created_at, expires_at) \
+             VALUES (?, 'sp1', ?, 'loc', 'a.md', 1, 'm', 'tok', ?, datetime('now', ?), datetime('now', ?))",
+        )
+        .bind(id)
+        .bind(id)
+        .bind(state)
+        .bind(age)
+        .bind(expires_offset)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let deleted = prune_stale_local_jobs(&pool).await.unwrap();
+    assert_eq!(deleted, 4);
+    let remaining: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, state FROM space_local_jobs ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        remaining,
+        vec![
+            ("new-done".to_owned(), "completed".to_owned()),
+            ("old-run-exp".to_owned(), "expired".to_owned()),
+            ("old-wait".to_owned(), "waiting_for_device".to_owned()),
+            ("old-wait-exp".to_owned(), "expired".to_owned()),
+        ]
+    );
 }
 
 #[test]

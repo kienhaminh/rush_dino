@@ -5,7 +5,7 @@ use rushdino_security::SecretRedactor;
 async fn queued_work_crosses_range_boundary_but_idle_gap_starts_a_new_task() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, created_at)
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, created_at)
         VALUES ('m2',(SELECT id FROM bots WHERE is_main=1),'bot','Queued','2026-12-12T00:00:05Z')",
     )
     .execute(&pool)
@@ -100,7 +100,7 @@ async fn channel_fixture() -> sqlx::SqlitePool {
                     json_object('messageId','peer1'),'2026-12-12T00:00:01Z','2026-12-12T00:00:04Z','ok','now'),
                    ('p2','p2','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','request','request','second','[NO_REPLY]',
                     json_object('messageId','peer2'),'2026-12-12T00:00:03Z','2026-12-12T00:00:05Z','ok','now'),
-                   ('react','p1','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','tool_call','channel_react',NULL,NULL,
+                   ('react','p1','00000000-0000-4000-8000-000000000011','inbox-00000000-0000-4000-8000-000000000011@channel-sales','tool_call','channel_send',NULL,json_object('reacted',true,'emoji','👍'),
                     NULL,'2026-12-12T00:00:02Z','2026-12-12T00:00:03Z','ok','now');",
     ).execute(&pool).await.unwrap();
     pool
@@ -181,7 +181,7 @@ async fn shared_channel_keeps_actions_per_bot_and_per_request() {
     assert!(task["channel"]["outcome"].is_null());
 
     sqlx::raw_sql(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at)
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at)
             VALUES ('answer','00000000-0000-4000-8000-000000000011','channel:sales','Here','peer1','now');
          INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state,source_ref)
             VALUES ('out2','sales','out','104','00000000-0000-4000-8000-000000000011','Here','sent','agent_message:answer');

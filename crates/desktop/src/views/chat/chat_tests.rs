@@ -1260,8 +1260,8 @@ fn peer_chat_hides_board_task_wakes_while_keeping_direct_and_bot_handoffs() {
 }
 
 #[test]
-fn message_divider_separates_non_compact_message_groups_only() {
-    use super::transcript::{TranscriptRow, build_transcript_plan, should_show_message_divider};
+fn a_new_sender_or_a_long_pause_starts_a_message_group() {
+    use super::transcript::{TranscriptRow, build_transcript_plan, starts_message_group};
 
     let main_id = "main";
     let main_agent: AgentSummary = serde_json::from_value(serde_json::json!({
@@ -1306,7 +1306,7 @@ fn message_divider_separates_non_compact_message_groups_only() {
         false,
     );
 
-    let main_dividers: Vec<(&str, bool)> = main_plan
+    let main_groups: Vec<(&str, bool)> = main_plan
         .rows
         .iter()
         .enumerate()
@@ -1319,12 +1319,12 @@ fn message_divider_separates_non_compact_message_groups_only() {
                 TranscriptRow::TeamNote { .. } => "note",
                 _ => "other",
             };
-            (label, should_show_message_divider(prev, row))
+            (label, starts_message_group(prev, row))
         })
         .collect();
 
     assert_eq!(
-        main_dividers,
+        main_groups,
         vec![
             ("day", false),
             ("u1", false),
@@ -1356,7 +1356,7 @@ fn message_divider_separates_non_compact_message_groups_only() {
         false,
     );
 
-    let peer_dividers: Vec<(&str, bool)> = peer_plan
+    let peer_groups: Vec<(&str, bool)> = peer_plan
         .rows
         .iter()
         .enumerate()
@@ -1369,12 +1369,12 @@ fn message_divider_separates_non_compact_message_groups_only() {
                 TranscriptRow::PeerBotReply { id, .. } => id.as_str(),
                 _ => "other",
             };
-            (label, should_show_message_divider(prev, row))
+            (label, starts_message_group(prev, row))
         })
         .collect();
 
     assert_eq!(
-        peer_dividers,
+        peer_groups,
         vec![
             ("day", false),
             ("p-op", false),

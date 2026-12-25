@@ -1,5 +1,5 @@
 use super::*;
-use crate::caller::Turn;
+use crate::caller::TurnAuthority;
 use crate::{
     agent_manager::AgentTemplate, runtime_context::ToolExecutionContext, tool_contract::Tool,
 };
@@ -58,7 +58,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
     let main_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     };
 
@@ -234,7 +234,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
             &ToolExecutionContext {
                 actor_id: manager.resolve("main").unwrap(),
                 actor_is_main: true,
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..Default::default()
             },
             json!({
@@ -263,7 +263,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     let main_operator_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
     };
@@ -307,7 +307,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
 
     // Main in an external channel turn cannot create, update, or delete routines (for self or peer),
     // and cannot inspect peer bots' routines.
-    for turn in [Turn::Agent, Turn::Main] {
+    for turn in [TurnAuthority::Agent, TurnAuthority::Main] {
         let channel_ctx = ToolExecutionContext {
             actor_id: manager.resolve("main").unwrap(),
             actor_is_main: true,
@@ -381,11 +381,11 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
         );
     }
 
-    // Main in an inbox turn (Turn::Agent) without Turn::Main cannot manage peer routines.
+    // Main in an inbox turn (TurnAuthority::Agent) without TurnAuthority::Main cannot manage peer routines.
     let main_inbox_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         conversation_id: Some("inbox-main@conv-1".to_owned()),
         ..Default::default()
     };
@@ -410,7 +410,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     // Peer bot in an external channel turn cannot mutate its own routine either.
     let peer_channel_ctx = ToolExecutionContext {
         actor_id: manager.resolve("builder").unwrap(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         conversation_id: Some("inbox-builder@channel-tg-1".to_owned()),
         ..Default::default()
     };
@@ -432,119 +432,4 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
             ..
         }
     ));
-}
-
-#[tokio::test]
-async fn goal_tool_uses_snake_case_and_enforces_scope_and_quiet_mode() {
-    let (_dir, _pool, manager, tool) = setup_routines_tool().await;
-    let main_id = manager.get_main().id;
-    let main_ctx = ToolExecutionContext {
-        actor_id: main_id.clone(),
-        actor_is_main: true,
-        turn: Turn::Main,
-        ..Default::default()
-    };
-
-    // Create two goals using snake_case schema fields.
-    let raw_a = tool
-        .execute_with_context(
-            &main_ctx,
-            json!({
-                "action": "create",
-                "name": "Keep CI green",
-                "goal": {
-                    "desired_outcome": "CI stays green",
-                    "completion_criteria": "3 green builds",
-                    "next_step": "Check latest run",
-                    "max_checks": 4
-                }
-            }),
-        )
-        .await
-        .unwrap();
-    let goal_a: Value = serde_json::from_str(&raw_a).unwrap();
-    let loop_a = goal_a["id"].as_str().unwrap().to_owned();
-    assert_eq!(goal_a["quiet_if_empty"], true);
-    assert_eq!(goal_a["goal"]["max_checks"], 4);
-
-    let raw_b = tool
-        .execute_with_context(
-            &main_ctx,
-            json!({
-                "action": "create",
-                "name": "Other goal",
-                "goal": { "desired_outcome": "Other" }
-            }),
-        )
-        .await
-        .unwrap();
-    let goal_b: Value = serde_json::from_str(&raw_b).unwrap();
-    let loop_b = goal_b["id"].as_str().unwrap().to_owned();
-
-    // Turning quiet_if_empty off on a goal is rejected.
-    assert!(tool
-        .execute_with_context(
-            &main_ctx,
-            json!({
-                "action": "update",
-                "id": loop_a,
-                "quiet_if_empty": false
-            }),
-        )
-        .await
-        .is_err());
-
-    // Inside a running goal turn, mutations are locked to ctx.loop_id.
-    let running_ctx = ToolExecutionContext {
-        actor_id: main_id,
-        actor_is_main: true,
-        turn: Turn::Agent,
-        loop_id: Some(loop_a.clone()),
-        ..Default::default()
-    };
-    let err = tool
-        .execute_with_context(
-            &running_ctx,
-            json!({
-                "action": "update_goal",
-                "id": loop_b,
-                "current_state": "hijack"
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        AppError::Refused {
-            kind: RefusalKind::Forbidden,
-            ..
-        }
-    ));
-
-    let upd_raw = tool
-        .execute_with_context(
-            &running_ctx,
-            json!({
-                "action": "update_goal",
-                "current_state": "1/3 green",
-                "next_step": "Check again"
-            }),
-        )
-        .await
-        .unwrap();
-    let upd: Value = serde_json::from_str(&upd_raw).unwrap();
-    assert_eq!(upd["current_state"], "1/3 green");
-
-    let done_raw = tool
-        .execute_with_context(
-            &running_ctx,
-            json!({
-                "action": "complete_goal",
-                "summary": "All 3 builds green"
-            }),
-        )
-        .await
-        .unwrap();
-    let done: Value = serde_json::from_str(&done_raw).unwrap();
-    assert_eq!(done["goal_status"], "completed");
 }

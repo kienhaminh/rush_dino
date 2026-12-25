@@ -23,33 +23,6 @@ pub fn feedback_questions() -> BTreeMap<String, Value> {
     )])
 }
 
-pub fn guidance_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([
-        (
-            "opportunity".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/opportunity.md"),
-                "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/opportunity-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/opportunity-false.md")
-                }
-            }),
-        ),
-        (
-            "complied".to_owned(),
-            json!({
-                "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/complied.md"),
-                "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/complied-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/complied-false.md")
-                }
-            }),
-        ),
-    ])
-}
-
 pub fn faithfulness_questions() -> BTreeMap<String, Value> {
     BTreeMap::from([(
         "faithful".to_owned(),

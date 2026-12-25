@@ -602,33 +602,33 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
 
 #[test]
 fn models_refreshes_once_per_visit_and_on_server_switch() {
-    use super::entered_models;
+    use super::entered_providers;
     use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
     let mut visit = None;
     let mut state = AppState::new_idle();
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.api = Some(
         crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
             .unwrap()
             .into(),
     );
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.server_status =
         ServerStatus::Ready(serde_json::from_value(json!({"status": "ok"})).unwrap());
-    assert!(entered_models(&mut visit, &state));
-    assert!(!entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.connection_generation += 1;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Server;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
     state.active_section = NavSection::Chat;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.active_section = NavSection::Settings;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
 }
 
 #[test]
@@ -695,27 +695,8 @@ fn settings_observe_reloads_on_entry_and_generation_change_without_spam() {
 
 #[test]
 fn a_remote_server_says_how_it_is_reached_and_where_it_runs() {
-    assert_eq!(
-        network_label(Some("https://rushdino.tail1234.ts.net"), false),
-        "Tailscale"
-    );
-    assert_eq!(
-        network_label(Some("https://rushdino.tail1234.ts.net:8443/"), false),
-        "Tailscale"
-    );
-    assert_eq!(
-        network_label(Some("https://203.0.113.7:28843"), true),
-        "HTTPS, pinned certificate"
-    );
-    assert_eq!(
-        network_label(Some("https://rushdino.up.railway.app"), false),
-        "HTTPS"
-    );
-    assert_eq!(
-        network_label(Some("https://evil.ts.net.example.com"), false),
-        "HTTPS"
-    );
-    assert_eq!(network_label(None, false), "HTTPS");
+    assert_eq!(network_label(true), "HTTPS, pinned certificate");
+    assert_eq!(network_label(false), "HTTPS");
 
     let host: crate::models::chat::ServerHost = serde_json::from_value(json!({
         "name": "rushdino-test",
@@ -743,8 +724,8 @@ fn a_code_made_here_carries_an_address_another_computer_can_use() {
     );
     // Connected from elsewhere: the address this desktop uses.
     assert_eq!(
-        code_address("https://rushdino.tail1234.ts.net", &made),
-        (Some("https://rushdino.tail1234.ts.net".to_owned()), None)
+        code_address("https://rushdino.example.com", &made),
+        (Some("https://rushdino.example.com".to_owned()), None)
     );
     // No remote port: the other desktop asks for the address.
     assert_eq!(
@@ -807,11 +788,11 @@ fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
     use super::dialogs::key_text;
 
     let (title, label, note) = key_text("gemini_api_key", false);
-    assert_eq!(title, "Add Image generation");
+    assert_eq!(title, "Add Image Generation");
     assert_eq!(label, "Gemini API key");
     assert_eq!(note, "Bots use it to make and edit images.");
     let (title, label, note) = key_text("openrouter_api_key", true);
-    assert_eq!(title, "Replace OpenRouter key");
+    assert_eq!(title, "Replace OpenRouter Key");
     assert_eq!(label, "New OpenRouter API key");
     assert_eq!(note, "It replaces the saved key.");
 }
@@ -948,7 +929,7 @@ fn a_cli_sign_in_reads_the_servers_setup_view() {
 fn the_sign_in_button_follows_the_run() {
     use super::cli_install::SignInStep;
     assert_eq!(SignInStep::of(None, false), SignInStep::Start);
-    assert_eq!(SignInStep::Start.label(), "Sign in");
+    assert_eq!(SignInStep::Start.label(), "Sign In");
     assert!(SignInStep::Start.enabled());
 
     // Starting, then Codex waiting on its page: nothing to press.
@@ -962,21 +943,21 @@ fn the_sign_in_button_follows_the_run() {
     let step = SignInStep::of_run(true, Some(&codex), false, false);
     assert_eq!(
         (step, step.label(), step.enabled()),
-        (SignInStep::Waiting, "Signing in…", false)
+        (SignInStep::Waiting, "Signing In…", false)
     );
 
     // Claude Code waiting for the page's code: Finish sign-in once one is typed and not sent.
     let mut claude = sign_in("waiting", None);
     claude.asks_for_code = true;
     let empty = SignInStep::of_run(true, Some(&claude), false, false);
-    assert_eq!(empty.label(), "Finish sign-in");
+    assert_eq!(empty.label(), "Finish Sign-In");
     assert!(!empty.enabled());
     assert!(SignInStep::of_run(true, Some(&claude), false, true).enabled());
     assert!(!SignInStep::of_run(true, Some(&claude), true, true).enabled());
 
     // Ended without a sign-in, or could not start: Try again.
     let failed = SignInStep::of_run(false, Some(&sign_in("failed", None)), false, false);
-    assert_eq!((failed.label(), failed.enabled()), ("Try again", true));
+    assert_eq!((failed.label(), failed.enabled()), ("Try Again", true));
     assert_eq!(
         SignInStep::of_run(false, None, false, false),
         SignInStep::Retry

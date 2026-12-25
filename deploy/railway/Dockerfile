@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1
 
-FROM docker.io/tailscale/tailscale:stable AS tailscale
 FROM docker.io/litestream/litestream:0.3 AS litestream
 
 FROM --platform=$BUILDPLATFORM lukemathwalker/cargo-chef:latest-rust-1-bookworm AS chef
@@ -113,7 +112,7 @@ RUN --mount=type=cache,id=rushdino-cargo-registry,target=/usr/local/cargo/regist
     mkdir -p /out; \
     cp "/src/target/${rust_target}/release/rushdino" /out/rushdino
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim AS base
 
 # ffmpeg (video frames, audio for transcription) and poppler-utils (PDF text and page images)
 # let the server read attachments a model cannot take natively.
@@ -123,21 +122,74 @@ RUN apt-get update \
         curl \
         ffmpeg \
         git \
+        gzip \
         poppler-utils \
         ripgrep \
+        sqlite3 \
         tini \
+        util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /data/home --no-create-home \
         --shell /bin/bash rushdino
 
-# The server, and with it every bot's command, runs as this unprivileged user
-# (entrypoint.sh); only tailscaled runs as root, so its node key and control socket stay out
-# of the bots' reach.
-COPY --from=tailscale /usr/local/bin/tailscaled /usr/local/bin/tailscaled
-COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscale
+# Opt-in Linux amd64 tools. A local build can bundle them, or a service on
+# the standard release can install them on ephemeral storage at startup.
+COPY --chmod=0755 <<'INSTALL' /usr/local/bin/install-clis
+#!/bin/bash
+set -euo pipefail
+[[ $(uname -m) == x86_64 ]] || { echo "Bundled CLIs require linux/amd64" >&2; exit 1; }
+work=$(mktemp -d)
+test_home=$(mktemp -d /var/lib/cli-test.XXXXXXXX)
+trap 'rm -rf -- "$work" "$test_home"' EXIT
+cd "$work"
+
+fetch() {
+  curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 \
+    --max-time 600 -o "$1" "$2"
+  printf '%s  %s\n' "$3" "$1" | sha256sum --check -
+}
+
+# Keep Codex's complete package including the exec and code-mode helpers.
+fetch codex.tgz \
+  https://releases.openai.com/codex/releases/0.177.4/codex-package-x86_64-unknown-linux-musl.tar.gz \
+  5723c51c71532ed4b14f842a1378b1662ec893164613f639aa61a6bdb13248e9
+install -d /opt/codex
+tar --no-same-owner -xzf codex.tgz -C /opt/codex
+ln -sfn /opt/codex/bin/codex /usr/local/bin/codex
+
+fetch claude \
+  https://downloads.claude.ai/claude-code-releases/2.1.346/linux-x64/claude \
+  b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06
+install -m 0755 claude /usr/local/bin/claude
+
+fetch agy.tgz \
+  https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.3-6436761342181376/linux-x64/cli_linux_x64.tar.gz \
+  1896de6a1430d1d3d2441dacba76750fa1c525186acb7bdba4fd1a17d727417d
+tar -xOzf agy.tgz antigravity > agy
+install -m 0755 agy /usr/local/bin/agy
+
+fetch opencode.tgz \
+  https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.6.tgz \
+  378f7ba827c63e61390e35b9b26336c56b202bfe71a531cd10b488da771321ff
+tar -xOzf opencode.tgz package/bin/opencode > opencode
+install -m 0755 opencode /usr/local/bin/opencode
+
+# Verify the executables as the server user with a disposable home.
+chown rushdino:rushdino "$test_home"
+setpriv --reuid=rushdino --regid=rushdino --init-groups --no-new-privs -- \
+  env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$test_home" DISABLE_AUTOUPDATER=1 \
+    AGY_CLI_DISABLE_AUTO_UPDATE=true OPENCODE_DISABLE_AUTOUPDATE=true sh -e <<'CHECK'
+cd "$HOME"
+for app in codex claude agy opencode; do timeout 30 "$app" --version; done
+CHECK
+touch /opt/codex/.clis-ready
+INSTALL
+ARG RUSHDINO_BUNDLE_CLIS=0
+RUN if [ "$RUSHDINO_BUNDLE_CLIS" = 1 ]; then /usr/local/bin/install-clis; fi
+
+# The entrypoint runs the server, bot commands and backups as rushdino.
 COPY --from=litestream /usr/local/bin/litestream /usr/local/bin/litestream
 COPY --chmod=0755 deploy/railway/entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY --from=builder --chmod=0755 /out/rushdino /usr/local/bin/rushdino
 
 # HOME on the volume keeps the bots' CLI sign-ins (codex, claude), git config and SSH keys
 # across deploys. The server copies data.db aside before a new version migrates it. A stop
@@ -147,7 +199,6 @@ ENV RUSHDINO_HOME=/data/rushdino \
     HOME=/data/home \
     RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1 \
     RUSHDINO_SHUTDOWN_DRAIN_SECS=100 \
-    TAILSCALE_STATE_DIR=/data/tailscale \
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT=28847
 
@@ -155,4 +206,13 @@ ENV RUSHDINO_HOME=/data/rushdino \
 # Railway's edge the server listens on $PORT instead.
 EXPOSE 28843
 
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/entrypoint.sh"]
+
+# Releases and PR builds supply a verified binary for each architecture.
+FROM base AS prebuilt
+ARG TARGETARCH
+COPY --chmod=0755 prebuilt/rushdino-${TARGETARCH} /usr/local/bin/rushdino
+
+# Default for builds from a repository checkout.
+FROM base AS runtime
+COPY --from=builder --chmod=0755 /out/rushdino /usr/local/bin/rushdino

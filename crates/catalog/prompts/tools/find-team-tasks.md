@@ -1,1 +1,1 @@
- To find existing teammates, load team_tasks and call list_agents.
+ To manage shared Board tasks, load team_tasks.
