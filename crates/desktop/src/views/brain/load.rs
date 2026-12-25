@@ -29,12 +29,44 @@ impl AppState {
                 if !s.brain.is_current(generation) {
                     return;
                 }
-                s.brain.records = into_load(records);
+                if let Some(identity) = s.server_identity() {
+                    let cached_records = records.as_ref().ok().cloned();
+                    let cached_collisions = collisions.as_ref().ok().cloned();
+                    let cached_pins = pins.as_ref().ok().cloned();
+                    let cached_changes = changes.as_ref().ok().cloned();
+                    let cached_skills = skills.as_ref().ok().cloned();
+                    if cached_records.is_some()
+                        || cached_collisions.is_some()
+                        || cached_pins.is_some()
+                        || cached_changes.is_some()
+                        || cached_skills.is_some()
+                    {
+                        let rt = s.runtime().clone();
+                        crate::client::app_cache::update_brain(&identity, rt.handle(), |cache| {
+                            if let Some(val) = cached_records {
+                                cache.records = Some(val);
+                            }
+                            if let Some(val) = cached_collisions {
+                                cache.collisions = Some(val);
+                            }
+                            if let Some(val) = cached_pins {
+                                cache.pins = Some(val);
+                            }
+                            if let Some(val) = cached_changes {
+                                cache.changes = Some(val);
+                            }
+                            if let Some(val) = cached_skills {
+                                cache.skills = Some(val);
+                            }
+                        });
+                    }
+                }
+                s.brain.records = keep_loaded(std::mem::take(&mut s.brain.records), records);
                 s.brain.collisions =
                     keep_loaded(std::mem::take(&mut s.brain.collisions), collisions);
-                s.brain.pins = into_load(pins);
-                s.brain.changes = into_load(changes);
-                s.brain.skills = into_load(skills);
+                s.brain.pins = keep_loaded(std::mem::take(&mut s.brain.pins), pins);
+                s.brain.changes = keep_loaded(std::mem::take(&mut s.brain.changes), changes);
+                s.brain.skills = keep_loaded(std::mem::take(&mut s.brain.skills), skills);
             },
         );
     }
@@ -122,13 +154,6 @@ impl AppState {
                 }
             },
         );
-    }
-}
-
-fn into_load<T>(result: Result<T, crate::client::ApiError>) -> BrainLoad<T> {
-    match result {
-        Ok(value) => BrainLoad::Ready(value),
-        Err(err) => BrainLoad::Failed(err.message),
     }
 }
 

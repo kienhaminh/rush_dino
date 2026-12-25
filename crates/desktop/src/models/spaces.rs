@@ -353,7 +353,7 @@ impl TreeEntry {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceTree {
     #[serde(default)]
@@ -365,7 +365,7 @@ pub struct SpaceTree {
 }
 
 /// A bot working in the Space now: in a chat, or in one of its files.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpacePresence {
     pub bot_id: String,
@@ -387,7 +387,7 @@ pub struct SpacePresence {
 
 /// A file opened on its own page: where its attachments are kept and the group its team works
 /// in, which a file pinned to an old server folder does not have.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceFile {
     pub id: String,
@@ -409,7 +409,7 @@ where
 }
 
 /// `files/open` and `files/detail`: the file and the check it waits for.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDetail {
     #[serde(default)]

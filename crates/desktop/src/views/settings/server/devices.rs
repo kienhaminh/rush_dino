@@ -86,6 +86,12 @@ pub struct DevicesState {
     pub renaming: Option<(String, Entity<InputState>)>,
 }
 
+impl DevicesState {
+    pub(crate) fn clear_loading(&mut self) {
+        self.loading = false;
+    }
+}
+
 /// Whether Settings lists Devices: only a remote server has other computers to manage.
 pub fn devices_visible(state: &AppState) -> bool {
     state
@@ -160,22 +166,37 @@ impl SettingsView {
                     api.get_json("/api/pair/requests")
                 )
             },
-            move |view, (devices, requests), _| {
+            move |view, (devices, requests), cx| {
                 if generation != view.last_connection_generation
                     || revision != view.devices.list_revision
                 {
                     return;
                 }
                 view.devices.loading = false;
-                view.devices.blocked = devices.as_ref().map(parse_blocked).unwrap_or_default();
-                view.devices.list = Some(
-                    devices
-                        .map_err(|err| err.message)
-                        .and_then(|value| parse_devices(&value)),
-                );
-                view.devices.requests = requests
-                    .map(|value| parse_pair_requests(&value))
-                    .unwrap_or_default();
+                let prev_list = view.devices.list.take();
+                let next_list = devices
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_devices);
+                view.devices.list = crate::models::keep_loaded(prev_list, next_list);
+                let cached_devices = devices.ok();
+                if let Some(ref value) = cached_devices {
+                    view.devices.blocked = parse_blocked(value);
+                }
+                let cached_requests = requests.ok();
+                if let Some(ref value) = cached_requests {
+                    view.devices.requests = parse_pair_requests(value);
+                }
+                if cached_devices.is_some() || cached_requests.is_some() {
+                    view.persist_settings_cache(cx, |entry| {
+                        if let Some(val) = cached_devices {
+                            entry.devices = Some(val);
+                        }
+                        if let Some(val) = cached_requests {
+                            entry.pair_requests = Some(val);
+                        }
+                    });
+                }
             },
         );
     }

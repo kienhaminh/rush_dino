@@ -1,4 +1,5 @@
 pub mod api;
+pub mod app_cache;
 pub mod backend;
 pub mod brain;
 pub mod computer;
@@ -23,6 +24,7 @@ mod page_files;
 mod page_host;
 pub mod pairing;
 pub mod profiles;
+pub mod settings_cache;
 pub mod signer;
 pub mod spaces;
 pub mod state_transfer;

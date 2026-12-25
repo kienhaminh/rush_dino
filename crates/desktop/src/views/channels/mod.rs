@@ -164,11 +164,76 @@ pub struct ChannelsView {
     detail_scroll: ScrollHandle,
     panel_scroll: ScrollHandle,
     last_connection_generation: u64,
+    last_server_identity: Option<crate::state::ServerIdentity>,
+    was_visible: bool,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ChannelsView {
+    fn hydrate_list_from_cache(&mut self, identity: Option<&crate::state::ServerIdentity>) {
+        #[cfg(feature = "visual-snapshot")]
+        if snapshot::current().is_some() {
+            return;
+        }
+        let Some(social) = identity.map(crate::client::app_cache::load_social) else {
+            return;
+        };
+        let Some(raw) = social.channels_list else {
+            return;
+        };
+        let Ok(list) = serde_json::from_value::<Vec<Channel>>(raw) else {
+            return;
+        };
+        self.picked = model::kept_pick(&list, social.picked_channel.as_deref());
+        self.channels = Some(Ok(list));
+        if let Some(id) = self.selected().map(|c| c.id.clone()) {
+            self.hydrate_detail_from_cache(identity, &id);
+        }
+    }
+
+    fn hydrate_detail_from_cache(
+        &mut self,
+        identity: Option<&crate::state::ServerIdentity>,
+        channel_id: &str,
+    ) {
+        #[cfg(feature = "visual-snapshot")]
+        if snapshot::current().is_some() {
+            return;
+        }
+        let Some(cached) = identity.and_then(|id| {
+            crate::client::app_cache::load_social(id)
+                .channel_details
+                .remove(channel_id)
+        }) else {
+            return;
+        };
+        let mut detail = Detail::new(channel_id.to_owned());
+        detail.memory = cached
+            .memory
+            .and_then(|v| serde_json::from_value::<ChannelMemory>(v).ok())
+            .map(Ok);
+        detail.work = cached
+            .work
+            .and_then(|v| serde_json::from_value::<Vec<ChannelWork>>(v).ok())
+            .map(Ok);
+        detail.people = cached
+            .people
+            .and_then(|v| serde_json::from_value::<Vec<ChannelPerson>>(v).ok())
+            .map(Ok);
+        detail.held = cached
+            .held
+            .and_then(|v| serde_json::from_value::<Vec<ChannelMessage>>(v).ok())
+            .map(Ok);
+        if detail.memory.is_some()
+            || detail.work.is_some()
+            || detail.people.is_some()
+            || detail.held.is_some()
+        {
+            self.detail = Some(detail);
+        }
+    }
+
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let notes_input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -181,35 +246,67 @@ impl ChannelsView {
                 cx.notify();
             }
         });
-        let initial_gen = app_state.read(cx).connection_generation;
+        let (initial_gen, initial_identity, initial_visible) = {
+            let s = app_state.read(cx);
+            (
+                s.connection_generation,
+                s.server_identity(),
+                s.active_section == NavSection::Channels && s.server_status.is_ready(),
+            )
+        };
         // Loads as soon as the page is shown and the server is ready.
         let state_sub = cx.observe(&app_state, |this, state, cx| {
-            let (next_gen, on_channels) = {
+            let (next_gen, next_identity, on_channels) = {
                 let s = state.read(cx);
                 (
                     s.connection_generation,
+                    s.server_identity(),
                     s.active_section == NavSection::Channels,
                 )
             };
-            let prev_gen = this.last_connection_generation;
-            if next_gen != prev_gen {
-                this.last_connection_generation = next_gen;
-                this.channels = None;
-                this.picked = None;
-                this.detail = None;
-                this.loading = false;
-                this.detail_loading = false;
-                this.saving = false;
-                this.notes_channel = None;
-                this.notes_draft.clear();
-                this.action_error = None;
-                this.list_generation = this.list_generation.wrapping_add(1);
-                this.detail_generation = this.detail_generation.wrapping_add(1);
+            let change = crate::state::classify_connection_change(
+                this.last_connection_generation,
+                next_gen,
+                this.last_server_identity.as_ref(),
+                next_identity.as_ref(),
+            );
+            match change {
+                crate::state::ConnectionChange::SwitchedServer => {
+                    this.last_connection_generation = next_gen;
+                    this.last_server_identity = next_identity.clone();
+                    this.channels = None;
+                    this.picked = None;
+                    this.detail = None;
+                    this.loading = false;
+                    this.detail_loading = false;
+                    this.saving = false;
+                    this.notes_channel = None;
+                    this.notes_draft.clear();
+                    this.action_error = None;
+                    this.list_generation = this.list_generation.wrapping_add(1);
+                    this.detail_generation = this.detail_generation.wrapping_add(1);
+                    this.hydrate_list_from_cache(next_identity.as_ref());
+                }
+                crate::state::ConnectionChange::ReconnectedSameServer => {
+                    this.last_connection_generation = next_gen;
+                    this.loading = false;
+                    this.detail_loading = false;
+                    this.list_generation = this.list_generation.wrapping_add(1);
+                    this.detail_generation = this.detail_generation.wrapping_add(1);
+                    if this.visible(cx) {
+                        this.reload(cx);
+                        this.reload_detail(cx);
+                    }
+                }
+                crate::state::ConnectionChange::None => {}
             }
-            if this.channels.is_none() && this.visible(cx) {
+            let visible = this.visible(cx);
+            let entered = visible && !this.was_visible;
+            this.was_visible = visible;
+            if visible && (this.channels.is_none() || entered) && !this.loading {
                 this.reload(cx);
             }
-            if on_channels || next_gen != prev_gen {
+            if on_channels || change != crate::state::ConnectionChange::None {
                 cx.notify();
             }
         });
@@ -232,6 +329,8 @@ impl ChannelsView {
             detail_scroll: ScrollHandle::new(),
             panel_scroll: ScrollHandle::new(),
             last_connection_generation: initial_gen,
+            last_server_identity: initial_identity.clone(),
+            was_visible: initial_visible,
             _tasks: Vec::new(),
             _subscriptions: vec![notes_sub, state_sub],
         };
@@ -239,6 +338,10 @@ impl ChannelsView {
         if let Some(fixture) = snapshot::current() {
             view.apply_fixture(fixture);
             return view;
+        }
+        view.hydrate_list_from_cache(initial_identity.as_ref());
+        if initial_visible {
+            view.reload(cx);
         }
         view._tasks = vec![
             cx.spawn(async move |this, cx| {
@@ -363,33 +466,59 @@ impl ChannelsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        let req_identity = self.app_state.read(cx).server_identity();
         self.loading = true;
         self.list_generation += 1;
         let generation = self.list_generation;
         self.run(
             cx,
-            async move { api.get::<Vec<Channel>>("/api/channels").await },
+            async move { api.get_json("/api/channels").await },
             move |view, result, cx| {
                 if generation != view.list_generation {
                     return;
                 }
                 view.loading = false;
                 match result {
-                    Ok(list) => {
-                        let before = view.selected().map(|c| c.id.clone());
-                        view.picked = model::kept_pick(&list, before.as_deref());
-                        view.channels = Some(Ok(list));
-                        let after = view.selected().map(|c| c.id.clone());
-                        // First load, or the open channel disappeared: show the new one's
-                        // review now, not on the next tick.
-                        if before != after {
-                            view.action_error = None;
+                    Ok(raw) => match serde_json::from_value::<Vec<Channel>>(raw.clone()) {
+                        Ok(list) => {
+                            let before = view.selected().map(|c| c.id.clone());
+                            view.picked = model::kept_pick(&list, before.as_deref());
+                            if let Some(identity) = req_identity
+                                && view.last_server_identity.as_ref() == Some(&identity)
+                            {
+                                let rt = view.app_state.read(cx).runtime().clone();
+                                let picked = view.picked.clone();
+                                crate::client::app_cache::update_social(
+                                    &identity,
+                                    rt.handle(),
+                                    |cache| {
+                                        cache.channels_list = Some(raw);
+                                        cache.picked_channel = picked;
+                                    },
+                                );
+                            }
+                            view.channels = Some(Ok(list));
+                            let after = view.selected().map(|c| c.id.clone());
+                            // First load, or the open channel disappeared: show the new one's
+                            // review now, not on the next tick.
+                            if before != after {
+                                view.action_error = None;
+                            }
+                            if before != after || view.detail.is_none() {
+                                view.detail = None;
+                                if let Some(ref id) = after {
+                                    let identity = view.last_server_identity.clone();
+                                    view.hydrate_detail_from_cache(identity.as_ref(), id);
+                                }
+                                view.reload_detail(cx);
+                            }
                         }
-                        if before != after || view.detail.is_none() {
-                            view.detail = None;
-                            view.reload_detail(cx);
+                        Err(err) => {
+                            if !matches!(view.channels, Some(Ok(_))) {
+                                view.channels = Some(Err(err.to_string()));
+                            }
                         }
-                    }
+                    },
                     // A failed refresh keeps the list already shown.
                     Err(err) => {
                         if !matches!(view.channels, Some(Ok(_))) {
@@ -413,6 +542,7 @@ impl ChannelsView {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        let req_identity = self.app_state.read(cx).server_identity();
         self.detail_loading = true;
         self.detail_generation += 1;
         let generation = self.detail_generation;
@@ -428,33 +558,72 @@ impl ChannelsView {
                 let (memory_path, tasks_path, people_path, messages_path) = paths;
                 let held = async {
                     if pending {
-                        Some(api.get::<Vec<ChannelMessage>>(&messages_path).await)
+                        Some(api.get_json(&messages_path).await)
                     } else {
                         None
                     }
                 };
                 let (memory, work, people, held) = tokio::join!(
-                    api.get::<ChannelMemory>(&memory_path),
-                    api.get::<Vec<ChannelWork>>(&tasks_path),
-                    api.get::<Vec<ChannelPerson>>(&people_path),
+                    api.get_json(&memory_path),
+                    api.get_json(&tasks_path),
+                    api.get_json(&people_path),
                     held,
                 );
-                Ok::<_, ApiError>(DetailFetch {
-                    memory,
-                    work,
-                    people,
-                    held,
-                })
+                Ok::<_, ApiError>((memory, work, people, held))
             },
-            move |view, result, _| {
+            move |view, result, cx| {
                 let shown = view.selected().map(|c| c.id.clone());
                 if !model::read_applies(generation, view.detail_generation, &id, shown.as_deref()) {
                     return;
                 }
                 view.detail_loading = false;
-                let Ok(fetch) = result else {
+                let Ok((memory_raw, work_raw, people_raw, held_raw)) = result else {
                     return;
                 };
+                fn decode<T: serde::de::DeserializeOwned>(
+                    res: Result<Value, ApiError>,
+                ) -> Result<T, ApiError> {
+                    res.and_then(|v| {
+                        serde_json::from_value(v)
+                            .map_err(|e| ApiError::new(e.to_string(), None, None))
+                    })
+                }
+                let cached_memory = memory_raw.as_ref().ok().cloned();
+                let cached_work = work_raw.as_ref().ok().cloned();
+                let cached_people = people_raw.as_ref().ok().cloned();
+                let cached_held = held_raw.as_ref().and_then(|r| r.as_ref().ok().cloned());
+                let fetch = DetailFetch {
+                    memory: decode(memory_raw),
+                    work: decode(work_raw),
+                    people: decode(people_raw),
+                    held: held_raw.map(decode),
+                };
+                if let Some(identity) = req_identity
+                    && view.last_server_identity.as_ref() == Some(&identity)
+                    && (cached_memory.is_some()
+                        || cached_work.is_some()
+                        || cached_people.is_some()
+                        || cached_held.is_some())
+                {
+                    let rt = view.app_state.read(cx).runtime().clone();
+                    let channel_id = id.clone();
+                    crate::client::app_cache::update_social(&identity, rt.handle(), |cache| {
+                        cache.update_channel_detail(&channel_id, |entry| {
+                            if let Some(v) = cached_memory {
+                                entry.memory = Some(v);
+                            }
+                            if let Some(v) = cached_work {
+                                entry.work = Some(v);
+                            }
+                            if let Some(v) = cached_people {
+                                entry.people = Some(v);
+                            }
+                            if let Some(v) = cached_held {
+                                entry.held = Some(v);
+                            }
+                        });
+                    });
+                }
                 let detail = match &mut view.detail {
                     Some(detail) if detail.channel_id == id => detail,
                     slot => slot.insert(Detail::new(id)),
@@ -480,9 +649,18 @@ impl ChannelsView {
         if self.picked.as_deref() == Some(id.as_str()) {
             return;
         }
-        self.picked = Some(id);
+        self.picked = Some(id.clone());
         self.action_error = None;
         self.detail = None;
+        let identity = self.last_server_identity.clone();
+        self.hydrate_detail_from_cache(identity.as_ref(), &id);
+        if let Some(identity) = identity {
+            let rt = self.app_state.read(cx).runtime().clone();
+            let picked = id;
+            crate::client::app_cache::update_social(&identity, rt.handle(), |cache| {
+                cache.picked_channel = Some(picked);
+            });
+        }
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         self.reload_detail(cx);
         cx.notify();

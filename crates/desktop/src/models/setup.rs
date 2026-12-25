@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One model in a provider profile's catalog (`/api/providers/:id/models`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailableModel {
     pub id: String,
     #[serde(default)]
@@ -27,7 +27,7 @@ pub struct AvailableModel {
 }
 
 /// What OpenRouter's catalog says apart from the rest.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenRouterFacts {
     #[serde(default)]
     pub created_at: Option<i64>,

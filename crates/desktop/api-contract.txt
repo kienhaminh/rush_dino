@@ -1709,6 +1709,15 @@ field Routine.timezone
 [local]
 # Files the app keeps on this computer.
 struct Binding in src/client/local_spaces.rs
+struct BrainCache in src/client/app_cache.rs
+struct CachedChannelDetail in src/client/app_cache.rs
+struct CachedConversation in src/client/app_cache.rs
+struct CachedDirectBot in src/client/app_cache.rs
+struct CachedFileDetail in src/client/app_cache.rs
+struct CachedJsonEntry in src/client/app_cache.rs
+struct CachedSettingsEntry in src/client/settings_cache.rs
+struct CachedTaskNotes in src/client/app_cache.rs
+struct ChatsCache in src/client/app_cache.rs
 struct ComposerDraft in src/client/composer_drafts.rs
 struct ComposerToken in src/client/composer_drafts.rs
 struct DevSessionState in src/dev_state.rs
@@ -1725,6 +1734,10 @@ struct SavedServers in src/client/profiles.rs
 struct SavedWindowBounds in src/dev_state.rs
 struct ServerIdentity in src/state.rs
 struct ServerProfile in src/client/profiles.rs
+struct SettingsCacheStore in src/client/settings_cache.rs
+struct SocialCache in src/client/app_cache.rs
+struct SpacesCache in src/client/app_cache.rs
+struct WorkspaceCache in src/client/app_cache.rs
 # GitHub releases.
 struct Asset in src/desktop_updates/mod.rs
 struct GhRelease in src/updates/releases.rs

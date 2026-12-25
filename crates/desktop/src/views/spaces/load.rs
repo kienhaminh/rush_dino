@@ -246,6 +246,7 @@ impl AppState {
         let Some(api) = self.api.clone() else {
             return;
         };
+        self.spaces_requested = true;
 
         let client = api.clone();
         let entity_id = cx.entity_id();
@@ -260,6 +261,17 @@ impl AppState {
                 state.spaces.sync_status = client.local_sync_status(FolderSpace::PERSONAL_ID);
                 match result {
                     Ok(list) => {
+                        if let Some(identity) = state.server_identity() {
+                            let cached = list.clone();
+                            let rt = state.runtime().clone();
+                            crate::client::app_cache::update_spaces(
+                                &identity,
+                                rt.handle(),
+                                |cache| {
+                                    cache.spaces = Some(cached);
+                                },
+                            );
+                        }
                         state.spaces.list = list;
                         state.spaces.loaded = true;
                         state.spaces.list_error = None;
@@ -276,7 +288,9 @@ impl AppState {
                         state.spaces.list_error = Some(msg.clone());
                         if !err.retryable {
                             for load in state.spaces.trees.values_mut() {
-                                *load = Load::Failed(TreeError::Other(msg.clone()));
+                                if !matches!(load, Load::Ready(_)) {
+                                    *load = Load::Failed(TreeError::Other(msg.clone()));
+                                }
                             }
                         }
                     }
@@ -307,6 +321,16 @@ impl AppState {
                 if !same_client(&state.api, &client) || !is_latest(&TREE_SEQ, &key, seq) {
                     return;
                 }
+                if let Ok(ref tree) = result
+                    && let Some(identity) = state.server_identity()
+                {
+                    let cached_id = id.clone();
+                    let cached_tree = tree.clone();
+                    let rt = state.runtime().clone();
+                    crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+                        cache.trees.insert(cached_id, cached_tree);
+                    });
+                }
                 if let Some(load) = state.spaces.trees.get_mut(&id) {
                     finish_tree_read(load, result);
                 }
@@ -336,6 +360,14 @@ impl AppState {
                     return;
                 }
                 if let Ok(items) = presence {
+                    if let Some(identity) = state.server_identity() {
+                        let cached_id = id.clone();
+                        let cached_items = items.clone();
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+                            cache.presence.insert(cached_id, cached_items);
+                        });
+                    }
                     state.spaces.presence.insert(id, items);
                 }
             },

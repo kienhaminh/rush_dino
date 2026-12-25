@@ -560,6 +560,7 @@ impl SettingsView {
         if self.connectors.loading {
             return;
         }
+        let conn_gen = self.last_connection_generation;
         self.connectors.loading = true;
         self.spawn_api(
             cx,
@@ -569,15 +570,31 @@ impl SettingsView {
                     api.get_json("/api/mcp/presets")
                 )
             },
-            |view, (status, presets), _| {
+            move |view, (status, presets), cx| {
+                if view.last_connection_generation != conn_gen {
+                    return;
+                }
                 view.connectors.loading = false;
-                view.connectors.list = Some(
-                    status
-                        .map_err(|err| err.message)
-                        .and_then(|value| parse_connectors(&value)),
-                );
-                if let Ok(presets) = presets {
-                    view.connectors.presets = parse_presets(&presets);
+                let prev_list = view.connectors.list.take();
+                let next_list = status
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_connectors);
+                view.connectors.list = crate::models::keep_loaded(prev_list, next_list);
+                let cached_status = status.ok();
+                let cached_presets = presets.ok();
+                if let Some(ref value) = cached_presets {
+                    view.connectors.presets = parse_presets(value);
+                }
+                if cached_status.is_some() || cached_presets.is_some() {
+                    view.persist_settings_cache(cx, |entry| {
+                        if let Some(val) = cached_status {
+                            entry.connectors_status = Some(val);
+                        }
+                        if let Some(val) = cached_presets {
+                            entry.connectors_presets = Some(val);
+                        }
+                    });
                 }
             },
         );
