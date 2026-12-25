@@ -436,8 +436,8 @@ mod native {
             }
         };
 
-        click(cx, window, 1227.0, 559.0);
-        let at = |x: f32| point(px(x), px(607.0));
+        click(cx, window, 1227.0, 565.0);
+        let at = |x: f32| point(px(x), px(613.0));
         cx.simulate_mouse_move(window, at(1158.0), None, Modifiers::default());
         cx.simulate_mouse_down(window, at(1158.0), MouseButton::Left, Modifiers::default());
         for x in [1170.0, 1200.0, 1237.0] {
@@ -469,12 +469,12 @@ mod native {
         }
         snapshot(cx, "09-retouched.png");
 
-        click(cx, window, 996.0, 26.0);
+        click(cx, window, 1036.0, 26.0);
         wait_for(cx, window, "undo", |_| saved() == Some(Retouch::default()));
         wait_for(cx, window, "the filmed face again", |cx| {
             changed(&picture(cx), &filmed) < 500
         });
-        click(cx, window, 1083.0, 523.0);
+        click(cx, window, 1083.0, 529.0);
         wait_for(cx, window, "the preset", |_| {
             saved() == Some(Retouch::NATURAL)
         });
