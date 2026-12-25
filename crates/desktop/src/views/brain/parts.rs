@@ -6,7 +6,9 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, scroll::ScrollableElement as _, v_flex};
+use gpui_component::{Icon, h_flex, scroll::ScrollableElement as _, v_flex};
+
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::AgentSummary;
@@ -14,7 +16,7 @@ use crate::models::brain::{TextSpan, quote_words};
 use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::theme::{
     self, KeyboardStop as _, RADIUS_SM, RushTheme, SmoothDiv, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
-    TYPE_SECONDARY, icon_button,
+    TYPE_SECONDARY,
 };
 use crate::views::chat::avatar::{STACK_OVERLAP_SHARE, render_stacked_bot_avatar};
 
@@ -257,7 +259,7 @@ pub(super) fn inspector(
                 .h(WINDOW_HEADER_HEIGHT)
                 .flex_shrink_0()
                 .pl_5()
-                .pr_3()
+                .pr_2()
                 .gap_2()
                 .items_center()
                 .child(
@@ -268,12 +270,13 @@ pub(super) fn inspector(
                         .text_color(rush.text)
                         .child(title),
                 )
-                .child(
-                    icon_button("brain-inspector-close")
-                        .tooltip("Close")
-                        .on_click(on_close)
-                        .child(Icon::new(IconName::Close).size(crate::theme::ICON_MD)),
-                ),
+                .child(theme::toolbar_group(
+                    [
+                        theme::action_icon("brain-inspector-close", KitIcon::X, "Close")
+                            .on_click(on_close),
+                    ],
+                    &rush,
+                )),
         )
         .child(
             div()

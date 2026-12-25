@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
+    AnyView, AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px,
+    size,
 };
 use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
@@ -42,6 +43,7 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
+use rushdino_desktop::vibrancy::{self, Backdrop};
 use rushdino_desktop::views::file_page::snapshot::{
     self as page_snapshot, Contents as FileContents,
 };
@@ -53,7 +55,7 @@ use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
     chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
     chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
-    github_sign_in::snapshot as github_sign_in_snapshot,
+    github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -62,6 +64,8 @@ mod canvas;
 #[path = "capture_ui/file_page.rs"]
 mod file_page;
 mod gallery;
+#[path = "capture_ui/glass.rs"]
+mod glass;
 #[path = "capture_ui/media.rs"]
 mod media;
 #[path = "capture_ui/menu_bar.rs"]
@@ -73,6 +77,11 @@ mod team;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
+
+/// Scenes captured on a plain frame too, as Windows, Linux, full screen and Reduce transparency
+/// draw it.
+const ON_OPAQUE: [&str; 2] = ["home", "board"];
+const OPAQUE: &str = "_opaque";
 
 /// A click point in window coordinates, given the window's width and height, so
 /// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
@@ -578,6 +587,8 @@ fn scenes() -> Vec<Scene> {
             small: true,
             ..click_scene("groups_new", setup_home, NEW_GROUP)
         },
+        scene("groups_chat", setup_groups, true),
+        scene("groups_details", setup_groups_details, false),
         steps_scene(
             "groups_new_invalid",
             setup_home,
@@ -1744,6 +1755,8 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
+        // The window as current macOS draws it: on glass (`glass` paints what stands in for it).
+        vibrancy::pretend(Backdrop::Glass, app);
         // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
         // macOS window on every OS (a Linux capture would add its own title bar).
         rushdino_desktop::shell::use_macos_chrome();
@@ -1787,8 +1800,17 @@ fn main() {
             if scene.name == "board_task" {
                 sizes.push(((780., 680.), "_narrow"));
             }
+            if ON_OPAQUE.contains(&scene.name) {
+                sizes.push((LARGE, OPAQUE));
+            }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
+                let backdrop = if suffix == OPAQUE {
+                    Backdrop::Opaque
+                } else {
+                    Backdrop::Glass
+                };
+                cx.update(|app| vibrancy::pretend(backdrop, app));
                 let effective = capture_scene(
                     &mut cx,
                     &app_state,
@@ -1881,14 +1903,14 @@ fn main() {
                     cx.update(|app| page_snapshot::versions(&page, versions, earlier, app));
                     settle(&mut cx);
                     if menu {
-                        // The header's third control from the right on macOS, the second
-                        // elsewhere: only macOS runs pages and so offers their source.
+                        // The control before the page's own group; on macOS another one follows
+                        // it there, since only macOS runs pages and so offers their source.
                         let x = if cfg!(target_os = "macos") {
-                            1114.
+                            1071.
                         } else {
-                            1146.
+                            1101.
                         };
-                        click(&mut cx, window, x, 22.);
+                        click(&mut cx, window, x, 26.);
                     }
                 }
                 window
@@ -1997,7 +2019,12 @@ fn capture_scene(
     let window: AnyWindowHandle = cx
         .open_offscreen_window(size(px(width), px(height)), |window, app| {
             let shell = app.new(|cx| RootShell::new(app_state.clone(), window, cx));
-            app.new(|cx| Root::new(shell, window, cx))
+            let shown: AnyView = if vibrancy::current(app) == Backdrop::Glass {
+                app.new(|_| glass::OnGlass(shell.into())).into()
+            } else {
+                shell.into()
+            };
+            app.new(|cx| Root::new(shown, window, cx))
         })
         .expect("open offscreen RushDino window")
         .into();
@@ -4392,6 +4419,17 @@ fn channels_fixture() -> serde_json::Value {
     })
 }
 
+/// A group's chat while its bots work.
+fn setup_groups(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(false)));
+}
+
+fn setup_groups_details(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(true)));
+}
+
 /// The pending chat (first in the list): its held messages, nothing done yet.
 fn setup_channels(state: &mut AppState) {
     state.active_section = NavSection::Channels;
@@ -6478,6 +6516,7 @@ fn apply_base_fixture(state: &mut AppState) {
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
+    groups_snapshot::set(None);
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
     pull_request_snapshot::set(None);

@@ -696,13 +696,29 @@ impl Gallery {
             )
             .child(t::secondary_button("size-row-edit").label("Connect"))
             .child(t::action_icon("size-row-more", IconName::Ellipsis, "More"));
-        let toolbar = h_flex()
+        // A page's header row: the title bare, the controls on capsules grouped by what they do.
+        let header = h_flex()
             .gap_2()
+            .items_center()
+            .child(t::toolbar_title(div()).child("My Space"))
+            .child(t::segmented("size-header-seg", &choices, self.period, r, pick).toolbar())
             .child(
                 div()
-                    .w(px(180.))
-                    .child(t::field_control(Input::new(&self.fields[1]))),
+                    .w(px(120.))
+                    .child(t::toolbar_search(&self.fields[1], r)),
             )
+            .child(t::toolbar_group(
+                [
+                    t::action_icon("size-header-undo", IconName::Undo2, "Undo"),
+                    t::action_icon("size-header-redo", IconName::Redo2, "Redo").disabled(true),
+                ],
+                r,
+            ))
+            .child(t::toolbar_button("size-header-sort", r).child(t::menu_label("Newest first", r)))
+            .child(t::toolbar_primary("size-header-export").label("Export"));
+        let toolbar = h_flex()
+            .gap_2()
+            .child(div().w(px(180.)).child(t::search_field(&self.fields[1], r)))
             .child(
                 t::secondary_button("size-toolbar-filters")
                     .icon(IconName::ListFilter)
@@ -731,6 +747,7 @@ impl Gallery {
             .child(row("Dialog", r).child(dialog))
             .child(row("Row", r).child(list_row))
             .child(row("Toolbar", r).child(toolbar))
+            .child(row("Header (36)", r).child(header))
     }
 
     fn foundations(&self, r: &RushTheme) -> Div {

@@ -239,7 +239,7 @@ mod native {
             is_red(cx, window, 640.0, 310.0)
         });
         snapshot(&mut cx, "02-preview.png");
-        click(&mut cx, window, 1146.0, 23.0);
+        click(&mut cx, window, 1100.0, 26.0);
         // The renderer publishes the destination atomically only after successful completion.
         wait_for(&mut cx, window, "export completion", |_| output.exists());
         verify_video(&output, true, 60);
@@ -251,7 +251,7 @@ mod native {
         click(&mut cx, window, 1000.0, 637.0);
         let landscape = dir.path().join("youtube.mp4");
         rushdino_desktop::views::file_page::snapshot::set_next_video_export(landscape.clone());
-        click(&mut cx, window, 1146.0, 23.0);
+        click(&mut cx, window, 1100.0, 26.0);
         wait_for(&mut cx, window, "landscape export", |_| landscape.exists());
         verify_video(&landscape, false, 60);
         // Fill and speed are saved in the document. Split halfway using the timeline.
@@ -299,7 +299,7 @@ mod native {
         });
         let retimed = dir.path().join("retimed.mp4");
         rushdino_desktop::views::file_page::snapshot::set_next_video_export(retimed.clone());
-        click(&mut cx, reopened, 1146.0, 23.0);
+        click(&mut cx, reopened, 1100.0, 26.0);
         wait_for(&mut cx, reopened, "retimed export", |_| retimed.exists());
         verify_video(&retimed, false, 46);
         // The red left-edge marker survives only when the square fills the frame.
@@ -469,7 +469,7 @@ mod native {
         }
         snapshot(cx, "09-retouched.png");
 
-        click(cx, window, 1061.0, 23.0);
+        click(cx, window, 996.0, 26.0);
         wait_for(cx, window, "undo", |_| saved() == Some(Retouch::default()));
         wait_for(cx, window, "the filmed face again", |cx| {
             changed(&picture(cx), &filmed) < 500

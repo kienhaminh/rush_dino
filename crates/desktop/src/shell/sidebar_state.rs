@@ -21,9 +21,9 @@ pub const SIDEBAR_INSET: Pixels = px(10.0);
 /// Below this window width the sidebar hides itself (until the operator says otherwise).
 pub const AUTO_HIDE_WIDTH: Pixels = px(1000.0);
 
-/// A notch button: the 28px square icon button of the header rows.
-pub const NOTCH_BUTTON: Pixels = px(28.0);
-/// Room after the notch's button before its rounded corner.
+/// The notch's button on its capsule.
+pub const NOTCH_BUTTON: Pixels = crate::theme::TOOLBAR_HEIGHT;
+/// Room after the notch's button before the page's own header row starts.
 const NOTCH_TRAIL: Pixels = px(12.0);
 
 /// The sidebar's visibility. Kept for the session only, like other panel state.
@@ -266,8 +266,8 @@ mod tests {
         let (windowed, full) = (notch_width(false), notch_width(true));
         assert_eq!(header_inset_for(1.0, windowed), px(0.0));
         assert_eq!(header_inset_for(1.0, full), px(0.0));
-        assert_eq!(header_inset_for(0.0, windowed), px(92.0 + 28.0 + 12.0));
-        assert_eq!(header_inset_for(0.0, full), px(12.0 + 28.0 + 12.0));
+        assert_eq!(header_inset_for(0.0, windowed), px(92.0 + 36.0 + 12.0));
+        assert_eq!(header_inset_for(0.0, full), px(12.0 + 36.0 + 12.0));
         assert!(windowed >= crate::shell::TRAFFIC_LIGHTS_CLEARANCE + NOTCH_BUTTON);
     }
 

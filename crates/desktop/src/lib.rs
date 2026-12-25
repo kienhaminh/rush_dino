@@ -9,6 +9,7 @@ pub mod dev_state;
 pub mod exports;
 pub mod fonts;
 pub mod frame_render;
+pub mod glass;
 pub mod macos_app;
 pub mod menu_bar;
 pub mod models;

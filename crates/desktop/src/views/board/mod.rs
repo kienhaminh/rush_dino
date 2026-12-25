@@ -35,7 +35,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     self, ActiveRushTheme as _, DotTone, ICON_MD, ICON_SM, KeyboardStop as _, RADIUS_MD,
     RADIUS_PILL, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
-    TagTone, ThemeButton, field_area, field_control, ghost_button,
+    TagTone, ThemeButton, field_area, field_control, ghost_button, search_field,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::message_row::operator_avatar_sized;
@@ -2376,10 +2376,11 @@ impl Render for BoardView {
                         window,
                     ))
                     .pr(padding)
-                    .gap_3()
+                    .gap_2()
                     .items_center()
                     .child(
                         theme::toolbar_title(div())
+                            .pr_1()
                             .text_color(rush.text)
                             .child("Board"),
                     )
@@ -2387,7 +2388,7 @@ impl Render for BoardView {
                     .child(window_drag(div().id("board-header")).flex_1().h_full())
                     .child(self.range_picker(rush, cx))
                     .child(
-                        theme::secondary_button("board-back-chat")
+                        theme::toolbar_button("board-back-chat", &rush)
                             .label("Back to chat")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.app_state
@@ -2416,12 +2417,7 @@ impl Render for BoardView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(crate::shell::work_area(
-                content,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(content, rush))
     }
 }
 

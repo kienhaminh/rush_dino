@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::WINDOW_HEADER_HEIGHT;
@@ -32,7 +32,7 @@ const SHEET_INSET: gpui::Pixels = px(8.0);
 
 /// The sidebar row under the page navigation: shown only while something waits.
 pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
     let count = state.needs_you.len();
     if count == 0 {
@@ -43,11 +43,7 @@ pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     Some(
         crate::theme::sidebar_row("nav-needs-you", open, &rush)
             .on_click(move |_, _, cx| app_state.update(cx, |s, cx| s.toggle_needs_you(cx)))
-            .child(
-                Icon::new(KitIcon::Inbox)
-                    .size(crate::theme::ICON_LG)
-                    .text_color(if open { rush.accent } else { rush.icon }),
-            )
+            .child(crate::theme::sidebar_icon(KitIcon::Inbox, &rush))
             .child(div().flex_1().min_w_0().truncate().child("Needs you"))
             .child(
                 div()

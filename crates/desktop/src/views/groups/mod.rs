@@ -4,6 +4,28 @@ mod editor;
 pub mod feed;
 mod round;
 
+/// What the Groups page shows in a capture, in place of what the server would answer.
+#[cfg(feature = "visual-snapshot")]
+pub mod snapshot {
+    use std::cell::RefCell;
+
+    use serde_json::Value;
+
+    thread_local! {
+        static FIXTURE: RefCell<Option<Value>> = const { RefCell::new(None) };
+    }
+
+    /// `{"groups": [...], "chat": {...}, "details": true}`: the first group is open, its chat
+    /// is the server's answer for one group. `None` clears it.
+    pub fn set(fixture: Option<Value>) {
+        FIXTURE.with(|f| *f.borrow_mut() = fixture);
+    }
+
+    pub(super) fn current() -> Option<Value> {
+        FIXTURE.with(|f| f.borrow().clone())
+    }
+}
+
 use crate::client::ApiError;
 use crate::state::{AppState, NavSection};
 use crate::theme::{self, ActiveRushTheme as _, TYPE_BODY, ghost_button, secondary_button};
@@ -15,7 +37,7 @@ use gpui::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -112,7 +134,8 @@ impl GroupsView {
                 }
             }
         });
-        Self {
+        #[allow(unused_mut)] // Only a capture changes it here.
+        let mut view = Self {
             app_state,
             groups: None,
             selected: None,
@@ -125,7 +148,14 @@ impl GroupsView {
             _poll: poll,
             _state_sub: sub,
             _open_chat: open_chat,
+        };
+        #[cfg(feature = "visual-snapshot")]
+        if let Some(fixture) = snapshot::current() {
+            let groups = serde_json::from_value(fixture["groups"].clone());
+            view.groups = Some(Ok(groups.expect("the groups of a capture")));
+            view.inspector = fixture["details"].as_bool().unwrap_or_default();
         }
+        view
     }
     fn run<T: Send + 'static>(
         &self,
@@ -183,7 +213,7 @@ impl GroupsView {
         }
     }
     pub fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rush = *cx.rush_theme();
+        let rush = cx.rush_theme().on_frame();
         let rows = self.list().to_vec();
         v_flex()
             .w_full()
@@ -267,7 +297,14 @@ impl Render for GroupsView {
                 .entry(id.clone())
                 .or_insert_with(|| {
                     cx.new(|cx| {
-                        feed::GroupFeed::new(self.app_state.clone(), id.clone(), window, cx)
+                        #[allow(unused_mut)] // Only a capture changes it here.
+                        let mut feed =
+                            feed::GroupFeed::new(self.app_state.clone(), id.clone(), window, cx);
+                        #[cfg(feature = "visual-snapshot")]
+                        if let Some(fixture) = snapshot::current() {
+                            feed.fill(fixture["chat"].clone(), cx);
+                        }
+                        feed
                     })
                 })
                 .clone();
@@ -278,7 +315,7 @@ impl Render for GroupsView {
             let header = if self.board {
                 h_flex()
                     .w_full()
-                    .h(px(52.))
+                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()
@@ -289,7 +326,7 @@ impl Render for GroupsView {
                     ))
                     .pr_4()
                     .child(
-                        ghost_button("group-chat-back")
+                        theme::toolbar_button("group-chat-back", &rush)
                             .icon(gpui_kit_assets::IconName::ChevronLeft)
                             .label("Chat")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -328,8 +365,6 @@ impl Render for GroupsView {
                     v.child(crate::shell::notch::work_area(
                         chat.into_any_element(),
                         rush,
-                        self.app_state.read(cx),
-                        window,
                     ))
                 })
                 .children(panel)
@@ -352,6 +387,6 @@ impl Render for GroupsView {
                 })
                 .into_any_element()
         };
-        crate::shell::notch::work_area(content, rush, self.app_state.read(cx), window)
+        crate::shell::notch::work_area(content, rush)
     }
 }

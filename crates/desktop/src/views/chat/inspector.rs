@@ -11,11 +11,12 @@ use crate::models::{
     AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
     task_status_label, telegram_summary, work_items,
 };
+use crate::shell::panel_close;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, icon_button,
-    portrait_aura, reveal, secondary_button,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
+    secondary_button,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::avatar_picker::avatar_picker;
@@ -279,27 +280,13 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                     rush,
                 )),
         )
-        .child(
-            // Close floats over the panel as it scrolls, on the row of the chat's bot pill.
-            div()
-                .absolute()
-                .top(px(CLOSE_INSET))
-                .right(px(CLOSE_INSET))
-                .child(
-                    icon_button("chat-inspector-close")
-                        .icon(IconName::Close)
-                        .tooltip("Close panel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_inspector(cx);
-                        })),
-                ),
-        )
+        .child(panel_close(
+            "chat-inspector-close",
+            &rush,
+            cx.listener(|this, _, _, cx| this.toggle_inspector(cx)),
+        ))
         .into_any_element()
 }
-
-/// Top and right inset of the close control: centres the 28px button on the bot pill's row
-/// (the header's top room plus half of the 46px row, less half the button).
-const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
 const INSPECTOR_AVATAR_SIZE: f32 = 144.0;
 

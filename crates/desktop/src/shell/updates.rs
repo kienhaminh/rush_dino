@@ -14,14 +14,13 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button,
-    primary_button, secondary_button,
+    ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, primary_button,
+    secondary_button,
 };
 use crate::updates::decide::{
     Action, ButtonSpec, FooterState, Part, PopoverSpec, RowSpec, RowStatus, Tone, UpdateView,
 };
 
-const FOOTER_BUTTON: f32 = 28.0;
 /// The popover stays inside the sidebar: its width less this margin on each side.
 const POPOVER_MARGIN: f32 = 8.0;
 /// Title, note and part names line up after the 16px state icon and its 8px gap.
@@ -74,14 +73,11 @@ fn render_button(
     open: bool,
     cx: &App,
 ) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let tooltip = view.tooltip();
     let toggle = app_state.clone();
     let trigger = crate::theme::icon_button("sidebar-updates")
-        .w(px(FOOTER_BUTTON))
-        .h(px(FOOTER_BUTTON))
         .p_0()
-        .rounded(RADIUS_SM)
         .selected(open)
         .tooltip(tooltip)
         .child(state_icon(view.footer, &rush));

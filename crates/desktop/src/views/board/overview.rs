@@ -149,20 +149,21 @@ impl BoardView {
             &rush,
             move |page, _, cx| board.update(cx, |this, cx| this.switch_page(page, cx)),
         )
+        .toolbar()
         .into_any_element()
     }
 
     pub(super) fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let board = cx.entity();
         let selected = self.range;
-        ghost_button("board-created-range")
-            .child(
+        theme::toolbar_button("board-created-range", &rush)
+            .child(theme::menu_label(
                 h_flex()
                     .gap_1p5()
                     .child(div().text_color(rush.text_muted).child("Created"))
-                    .child(selected.label())
-                    .child(Icon::new(IconName::ChevronDown).size(ICON_SM)),
-            )
+                    .child(selected.label()),
+                &rush,
+            ))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for range in [Range::Today, Range::Last7, Range::Last30, Range::All] {
                     let board = board.clone();
@@ -388,7 +389,7 @@ impl BoardView {
                 .child(
                     div()
                         .w(px(SEARCH_WIDTH).min(available * 0.30))
-                        .child(field_control(Input::new(&self.search)).cleanable(true)),
+                        .child(search_field(&self.search, &rush)),
                 )
                 .child(self.filters_menu(tasks, cx))
                 .child(picker)

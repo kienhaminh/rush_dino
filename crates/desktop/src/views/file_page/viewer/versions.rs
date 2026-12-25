@@ -7,7 +7,7 @@ use super::{FileKind, FilePage};
 use crate::models::spaces::{PageVersion, file_name, has_versions};
 use crate::theme::{RushTheme, ghost_button};
 use crate::views::file_page::document::{history_menu, version_label};
-use crate::views::file_page::header::notice_line;
+use crate::views::file_page::header::{KindActions, notice_line};
 use crate::views::file_page::spawn_api;
 
 /// A copy of what the file held, under the file's name.
@@ -132,7 +132,7 @@ impl FilePage {
     }
 
     /// The History button, once there is a version to go back to.
-    pub(in super::super) fn office_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(in super::super) fn office_actions(&self, cx: &mut Context<Self>) -> KindActions {
         let state = &self.viewer.versions;
         let menu = (state.kept.len() > 1).then(|| {
             history_menu(
@@ -146,7 +146,10 @@ impl FilePage {
                 cx,
             )
         });
-        menu.into_iter().collect()
+        KindActions {
+            tools: menu.into_iter().collect(),
+            named: Vec::new(),
+        }
     }
 
     pub(super) fn office_version_notice(

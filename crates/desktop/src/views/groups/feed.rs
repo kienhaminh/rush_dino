@@ -1199,7 +1199,6 @@ impl Render for GroupFeed {
             .relative()
             .size_full()
             .min_h_0()
-            .when(self.file.is_none(), |pane| pane.bg(rush.surface))
             .when(!self.board, |pane| {
                 pane.on_drag_move::<ExternalPaths>(cx.listener(
                     |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {

@@ -21,7 +21,10 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 use rushdino_video::{Aspect, Edge, Edit, Project};
 
-use super::super::{header::notice_line, piece_id};
+use super::super::{
+    header::{KindActions, notice_line},
+    piece_id,
+};
 use super::{
     FilePage, changes, file_name,
     jobs::{Output, footage, subtitle},
@@ -31,7 +34,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
-    primary_button, secondary_button, section_heading,
+    secondary_button, section_heading, toolbar_button, toolbar_primary,
 };
 use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
 use gpui_component::Icon;
@@ -97,13 +100,14 @@ impl FilePage {
     /// Undo, redo, subtitles and Export, in the page's header.
     pub(in crate::views::file_page) fn video_actions(
         &self,
+        rush: RushTheme,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> KindActions {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
-            return Vec::new();
+            return KindActions::default();
         };
-        let mut actions = vec![
+        let tools = vec![
             action_icon("video-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(v.undo.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| this.video_history(false, cx)))
@@ -113,9 +117,10 @@ impl FilePage {
                 .on_click(cx.listener(|this, _, _, cx| this.video_history(true, cx)))
                 .into_any_element(),
         ];
+        let mut named = Vec::new();
         if !p.captions.is_empty() {
-            actions.push(
-                secondary_button("video-srt")
+            named.push(
+                toolbar_button("video-srt", &rush)
                     .label("Export SRT")
                     .on_click(
                         cx.listener(|this, _, _, cx| this.export_video(Output::Subtitles, cx)),
@@ -123,15 +128,15 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        actions.push(
-            primary_button("video-export")
+        named.push(
+            toolbar_primary("video-export")
                 .label("Export MP4")
                 .loading(v.exporting())
                 .disabled(p.clips.is_empty() || v.exporting() || v.importing)
                 .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Movie, cx)))
                 .into_any_element(),
         );
-        actions
+        KindActions { tools, named }
     }
 
     /// What the video is busy with, or what went wrong: nothing while all is well.

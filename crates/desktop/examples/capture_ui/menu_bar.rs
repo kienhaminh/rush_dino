@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyView, AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Pixels, Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop,
-    linear_gradient, px, size,
+    Pixels, Render, Styled as _, VisualTestAppContext, Window, div, px, size,
 };
 use rushdino_desktop::{
     menu_bar::{PANEL_WIDTH, PanelView, SHEET_RADIUS},
@@ -16,7 +15,7 @@ use rushdino_desktop::{
 use serde_json::json;
 
 use super::{
-    apply_base_fixture, clear_server_data, fixture_agent, message, run, set_run, settle,
+    apply_base_fixture, clear_server_data, fixture_agent, glass, message, run, set_run, settle,
     setup_home_empty, setup_home_failed, setup_home_needs_provider, setup_home_needs_you,
     setup_home_table,
 };
@@ -58,29 +57,19 @@ const ON_GLASS: [&str; 6] = ["resting", "working", "typing", "needs_you", "long"
 /// How much of the desktop shows around the sheet.
 const AROUND: Pixels = px(28.0);
 
-/// Stands in for the system's glass, which no capture has: what lies behind in strong colours,
-/// under as thin a veil as the system leaves over it.
+/// The panel on a sheet of glass, with some of what lies behind around it.
 struct Sheet(Entity<PanelView>);
 
 impl Render for Sheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (veil, series) = (if rush.is_dark { 0.68 } else { 0.72 }, rush.series);
-        div()
-            .size_full()
-            .p(AROUND)
-            .bg(linear_gradient(
-                160.0,
-                linear_color_stop(series.indigo, 0.1),
-                linear_color_stop(series.amber, 0.9),
-            ))
-            .child(
-                div()
-                    .size_full()
-                    .rounded(SHEET_RADIUS)
-                    .bg(rush.canvas.alpha(veil))
-                    .child(self.0.clone()),
-            )
+        div().size_full().p(AROUND).bg(glass::desktop(&rush)).child(
+            div()
+                .size_full()
+                .rounded(SHEET_RADIUS)
+                .bg(glass::veil(&rush))
+                .child(self.0.clone()),
+        )
     }
 }
 

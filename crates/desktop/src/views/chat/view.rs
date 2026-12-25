@@ -1151,8 +1151,6 @@ impl Render for ChatView {
                         })
                         .into_any_element(),
                     rush,
-                    self.app_state.read(cx),
-                    window,
                 ))
                 .children(inspector),
         )

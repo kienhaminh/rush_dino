@@ -17,8 +17,8 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, h_flex,
-    input::{Input, InputEvent, InputState, TextareaState},
+    Disableable as _, h_flex,
+    input::{InputEvent, InputState, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -32,7 +32,7 @@ use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::{
     self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, secondary_button,
+    TYPE_MICRO, TYPE_SECONDARY, action_icon, search_field, secondary_button,
 };
 
 use super::components::{DotTone, inline_feedback, page_title_row};
@@ -1055,13 +1055,10 @@ pub fn render_connectors_section(
         );
     if shows_search(rows, &query) {
         header = header.child(
-            div().pt_2().w(px(SEARCH_WIDTH)).child(
-                field_control(Input::new(input)).cleanable(true).prefix(
-                    Icon::new(KitIcon::Search)
-                        .size(crate::theme::ICON_MD)
-                        .text_color(rush.icon),
-                ),
-            ),
+            div()
+                .pt_2()
+                .w(px(SEARCH_WIDTH))
+                .child(search_field(input, rush)),
         );
     }
     let mut root = v_flex().w_full().gap_6().child(header);

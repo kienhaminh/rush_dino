@@ -18,8 +18,8 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::models::AgentSummary;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_LG, ICON_MD, RADIUS_MD, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO, TYPE_SECONDARY,
-    icon_button_xs, transition_f32,
+    ICON_LG, ICON_MD, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothColor, TYPE_MICRO,
+    TYPE_SECONDARY, icon_button_xs, transition_f32,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 
@@ -77,7 +77,6 @@ pub(crate) fn operator_avatar(rush: RushTheme, cx: &App) -> AnyElement {
 
 pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> AnyElement {
     let icon_size = if size <= 28.0 { ICON_MD } else { ICON_LG };
-    let radius = if size <= 28.0 { RADIUS_SM } else { RADIUS_MD };
     match crate::operator_avatar::current_operator_avatar(cx).and_then(|path| {
         crate::operator_avatar::render_operator_avatar_image(&path, size, &cx.svg_renderer())
     }) {
@@ -87,13 +86,13 @@ pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> Any
             .flex()
             .items_center()
             .justify_center()
-            .rounded(radius)
+            .rounded(RADIUS_PILL)
             .border_1()
             .border_color(rush.hair)
             .child(
                 img(ImageSource::Render(rendered))
                     .size_full()
-                    .rounded(radius),
+                    .rounded(RADIUS_PILL),
             )
             .into_any_element(),
         None => div()
@@ -102,7 +101,7 @@ pub(crate) fn operator_avatar_sized(size: f32, rush: RushTheme, cx: &App) -> Any
             .flex()
             .items_center()
             .justify_center()
-            .rounded(radius)
+            .rounded(RADIUS_PILL)
             .bg(rush.accent_surface)
             .border_1()
             .border_color(rush.hair)

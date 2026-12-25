@@ -40,7 +40,7 @@ use gpui::{
 use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use super::{FilePage, piece_id, spawn_api};
+use super::{FilePage, header::KindActions, piece_id, spawn_api};
 use crate::client::ApiError;
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
@@ -1373,12 +1373,12 @@ impl FilePage {
     }
 
     /// The frame's history, undo and redo, in the page's header.
-    pub(super) fn canvas_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn canvas_actions(&self, cx: &mut Context<Self>) -> KindActions {
         if self.canvas.detail.is_none() {
-            return Vec::new();
+            return KindActions::default();
         }
-        let mut actions: Vec<_> = self.frame_history(cx).into_iter().collect();
-        actions.extend([
+        let mut tools: Vec<_> = self.frame_history(cx).into_iter().collect();
+        tools.extend([
             action_icon("canvas-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(!self.canvas_can_undo(false))
                 .on_click(cx.listener(|this, _, _, cx| this.canvas_undo(false, cx)))
@@ -1389,8 +1389,10 @@ impl FilePage {
                 .into_any_element(),
         ]);
         #[cfg(target_os = "macos")]
-        actions.extend(self.show_button(cx));
-        actions
+        let named = self.show_button(cx).into_iter().collect();
+        #[cfg(not(target_os = "macos"))]
+        let named = Vec::new();
+        KindActions { tools, named }
     }
 }
 

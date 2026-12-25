@@ -25,10 +25,11 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::app_menu::{OpenSettings, Quit};
+use crate::glass::Glass;
 use crate::state::{AppState, NavSection};
 use crate::theme::ActiveRushTheme as _;
 use model::Unread;
-use native::{ClickAway, Glass, HotKey, NativeWindow, StatusItem};
+use native::{ClickAway, HotKey, NativeWindow, StatusItem};
 
 pub use icon::png as glyph_png;
 pub use model::{Face, Look};
@@ -544,7 +545,8 @@ impl Place {
 
     fn take(&self) {
         if let Some(glass) = &self.glass {
-            glass.lie_under(&self.native, f64::from(f32::from(SHEET_RADIUS)), self.dark);
+            self.native
+                .lie_on(glass, f64::from(f32::from(SHEET_RADIUS)), self.dark);
         }
         self.native.place(self.at);
     }

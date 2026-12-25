@@ -532,6 +532,24 @@ fn words_on_glass_read_over_what_shines_through_and_nothing_covers_it() {
                     );
                 }
             }
+            // A sidebar's icons take the accent, on a resting row and on the chosen one.
+            for face in [
+                ground,
+                over(rush.fill, ground),
+                over(rush.selection, ground),
+            ] {
+                for (name, color, least) in [
+                    ("sidebar icon", rush.accent_text, 3.0),
+                    ("chosen row", rush.text, 4.5),
+                ] {
+                    let ratio = contrast_ratio(over(color, face), face);
+                    assert!(
+                        ratio >= least,
+                        "dark={} {name}: {ratio:.2} < {least}",
+                        rush.is_dark
+                    );
+                }
+            }
         }
     }
 }
@@ -840,11 +858,11 @@ fn every_control_comes_in_one_size() {
         let style = btn.style();
         assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
         assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
-        assert_eq!(style.padding.left, Some(px(10.0).into()));
+        assert_eq!(style.padding.left, Some(px(12.0).into()));
         assert_eq!(style.padding.right, style.padding.left);
     }
     assert_eq!(CONTROL_HEIGHT, px(28.0));
-    // An icon-only button is a square of the same height.
+    // An icon-only button is a circle of the same height.
     assert_eq!(
         height_of(icon_button("probe-icon").style()),
         Some(CONTROL_HEIGHT)
@@ -1088,10 +1106,13 @@ fn a_segments_thumb_knows_where_every_segment_sits() {
         size: gpui::size(px(width), px(24.0)),
     };
     // The track sits anywhere in the window; spans count from its own left edge.
-    let spans = super::segment_spans(&[segment(102.0, 40.0), segment(144.0, 64.0)]);
     let inset = f32::from(super::SEGMENT_INSET);
+    let spans = super::segment_spans(
+        &[segment(102.0, 40.0), segment(144.0, 64.0)],
+        super::SEGMENT_INSET,
+    );
     assert_eq!(spans, vec![(inset, 40.0), (inset + 42.0, 64.0)]);
-    assert!(super::segment_spans(&[]).is_empty());
+    assert!(super::segment_spans(&[], super::SEGMENT_INSET).is_empty());
 }
 
 #[test]

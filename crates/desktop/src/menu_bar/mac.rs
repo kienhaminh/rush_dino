@@ -8,30 +8,29 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::pin::pin;
 use std::ptr::{NonNull, null_mut};
-use std::rc::Rc;
 
 use block2::RcBlock;
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 use futures::future::select;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2::{MainThreadMarker, rc::Allocated};
 use objc2_app_kit::{
-    NSAccessibility as _, NSAppearanceCustomization as _, NSApplication,
-    NSApplicationDidBecomeActiveNotification, NSApplicationDidUnhideNotification,
-    NSAutoresizingMaskOptions, NSBitmapImageRep, NSCellImagePosition, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSGlassEffectView,
-    NSGlassEffectViewStyle, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton,
-    NSStatusItem, NSVariableStatusItemLength, NSView, NSWindow,
-    NSWindowDidExitFullScreenNotification, NSWindowOrderingMode, NSWindowStyleMask,
+    NSAccessibility as _, NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidUnhideNotification, NSBitmapImageRep, NSCellImagePosition, NSEvent,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSImage, NSMenu,
+    NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
+    NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
     NSObjectNSDelayedPerforming as _, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
     ns_string,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::HasWindowHandle;
+
+use crate::glass::{Glass, native_window};
 
 use super::{Event, Face, Glyph, Look, MENU, Rect, Spot};
 
@@ -378,12 +377,12 @@ pub struct NativeWindow(Retained<NSWindow>);
 
 impl NativeWindow {
     pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
-        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
-            return None;
-        };
-        // SAFETY: gpui hands out the view of a window that is open.
-        let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-        view.window().map(Self)
+        native_window(window).map(Self)
+    }
+
+    /// The panel's sheet of glass gives it its shape.
+    pub fn lie_on(&self, glass: &Glass, corners: f64, dark: bool) {
+        glass.shape(&self.0, corners, dark);
     }
 
     /// The panel shows over every app, RushDino hidden or not, and stays where it is put.
@@ -447,50 +446,6 @@ impl NativeWindow {
         self.0.toggleFullScreen(None);
         select(back, pin!(at_most)).await;
     }
-}
-
-/// The sheet of the system's Liquid Glass that a window's content lies on, once it has been laid
-/// there. It follows the system by itself: opaque with Reduce transparency, edged with Increase
-/// contrast.
-#[derive(Clone)]
-pub struct Glass(Rc<OnceCell<Retained<NSGlassEffectView>>>);
-
-impl Glass {
-    /// macOS has it since version 26.
-    pub fn offered() -> Option<Self> {
-        AnyClass::get(c"NSGlassEffectView").map(|_| Self(Rc::default()))
-    }
-
-    /// Lies under everything in the window, which has to be transparent, light or dark as the app
-    /// is: the system may be the other.
-    pub fn lie_under(&self, window: &NativeWindow, corners: f64, dark: bool) {
-        self.0
-            .get_or_init(|| lay_glass(&window.0, corners))
-            .setAppearance(crate::web_page::appearance(dark).as_deref());
-    }
-}
-
-/// The sheet gives the window its shape: a frame of the system's would draw other corners around
-/// it.
-fn lay_glass(window: &NSWindow, corners: f64) -> Retained<NSGlassEffectView> {
-    let keys = window.firstResponder();
-    window.setStyleMask(window.styleMask() & !NSWindowStyleMask::Titled);
-    // Without the frame go the shadow, who takes the keys, and the clicks where little is painted.
-    window.setHasShadow(true);
-    window.makeFirstResponder(keys.as_deref());
-    window.setIgnoresMouseEvents(false);
-
-    let sheet = NSGlassEffectView::new(window.mtm());
-    sheet.setStyle(NSGlassEffectViewStyle::Regular);
-    sheet.setCornerRadius(corners);
-    sheet.setAutoresizingMask(
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-    );
-    if let Some(content) = window.contentView() {
-        sheet.setFrame(content.bounds());
-        content.addSubview_positioned_relativeTo(&sheet, NSWindowOrderingMode::Below, None);
-    }
-    sheet
 }
 
 #[repr(C)]

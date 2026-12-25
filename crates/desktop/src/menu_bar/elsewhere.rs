@@ -6,6 +6,8 @@ use std::convert::Infallible;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::Window;
 
+use crate::glass::Glass;
+
 use super::{Event, Glyph, Look, Rect, Spot};
 
 pub struct StatusItem(Infallible);
@@ -52,6 +54,10 @@ impl NativeWindow {
         None
     }
 
+    pub fn lie_on(&self, _: &Glass, _: f64, _: bool) {
+        match self.0 {}
+    }
+
     pub fn become_panel(&self) {
         match self.0 {}
     }
@@ -81,19 +87,6 @@ impl NativeWindow {
     }
 
     pub async fn leave_fullscreen(&self, _at_most: impl Future<Output = ()>) {
-        match self.0 {}
-    }
-}
-
-#[derive(Clone)]
-pub struct Glass(Infallible);
-
-impl Glass {
-    pub fn offered() -> Option<Self> {
-        None
-    }
-
-    pub fn lie_under(&self, _: &NativeWindow, _: f64, _: bool) {
         match self.0 {}
     }
 }

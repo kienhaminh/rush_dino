@@ -888,11 +888,8 @@ fn resolve_triples(
             },
         )),
         ThemeButtonKind::Ghost => {
-            let hover_bg = if theme.mode.is_dark() {
-                tokens.accent.opacity(0.5)
-            } else {
-                *tokens.accent
-            };
+            // Tints, not faces: a ghost also stands on glass, which nothing opaque may cover.
+            let rush = crate::theme::RushTheme::global(cx);
             Some((
                 ButtonTriple {
                     bg: gpui::transparent_black(),
@@ -900,12 +897,12 @@ fn resolve_triples(
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: hover_bg,
+                    bg: rush.tonal,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: *tokens.button_active,
+                    bg: rush.tonal_press,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },

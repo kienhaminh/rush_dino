@@ -1040,20 +1040,16 @@ impl ChannelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let state_menu = secondary_button("channel-state")
+        let state_menu = crate::theme::toolbar_button("channel-state", rush)
             .disabled(self.saving)
-            .child(
+            .child(crate::theme::menu_label(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .child(dot(tone_color(channel.state.tone(), rush)))
-                    .child(channel.state.label())
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(crate::theme::ICON_SM)
-                            .text_color(rush.icon),
-                    ),
-            )
+                    .child(channel.state.label()),
+                rush,
+            ))
             .dropdown_menu({
                 let current = channel.state;
                 move |menu, _, _| {
@@ -1747,11 +1743,6 @@ impl Render for ChannelsView {
         h_flex()
             .id("channels")
             .size_full()
-            .child(crate::shell::work_area(
-                body,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(body, rush))
     }
 }

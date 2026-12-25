@@ -36,7 +36,7 @@ use markdown_editor::{
 };
 
 use super::buffer::FileBuffer;
-use super::header::notice_line;
+use super::header::{KindActions, notice_line};
 use super::table::{Held, TableState};
 use super::{FilePage, spawn_api};
 use crate::models::markdown;
@@ -45,7 +45,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone,
-    field_control, ghost_button, hover_scope, secondary_button, skeleton_text, tag,
+    field_control, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
 
 pub(super) struct DocumentState {
@@ -1207,8 +1207,9 @@ impl FilePage {
     }
 
     /// What the text can be shown as, besides the editor, and Save for what was typed.
-    pub(super) fn document_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut actions = self.page_actions(cx);
+    pub(super) fn document_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+        let tools = self.page_actions(cx);
+        let mut named = Vec::new();
         let partial = self.document.is_partial();
         if self.kind == FileKind::Doc
             && self.document.is_loaded()
@@ -1219,8 +1220,8 @@ impl FilePage {
                 (true, false) => "Edit source",
                 (false, _) => "Reading view",
             };
-            actions.push(
-                ghost_button("file-text-preview")
+            named.push(
+                toolbar_button("file-text-preview", &rush)
                     .label(label)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.document.link_selection = None;
@@ -1231,8 +1232,8 @@ impl FilePage {
             );
         }
         if self.document.dirty(cx) {
-            actions.push(
-                secondary_button("file-text-save")
+            named.push(
+                toolbar_button("file-text-save", &rush)
                     .label("Save")
                     .tooltip("Save  ⌘S")
                     .loading(self.document.is_saving())
@@ -1240,7 +1241,7 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        actions
+        KindActions { tools, named }
     }
 
     pub(super) fn document_notice(

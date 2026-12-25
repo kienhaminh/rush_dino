@@ -7,7 +7,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 1. Reuse the surface's design system and tokens before writing custom styles or controls; copy an existing caller so patterns stay uniform.
 2. Add missing components to the shared system first (with a doc comment, test, and gallery/example where the surface has one).
 3. Fix visual issues in the shared component, never one screen; record recurring operator corrections here or as a lint.
-4. Keep one consistent control size and flat button fills across the surface; avoid ad-hoc sizes or outlines.
+4. Keep one consistent control size and flat button fills in what a page shows; avoid ad-hoc sizes or outlines. Buttons are capsules and form fields rounded rectangles, so one is never taken for the other.
 
 ## Layout and containers
 
@@ -20,7 +20,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 
 - **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, and sparklines.
 - **Color**: Neutral surfaces; accent for state and one primary button per view; status color beside its word. A chosen row is told by its fill alone; one-sided stripes only for quotes and status; shadows only on floating layers.
-- **Icons**: App icon set for chrome, service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
+- **Icons**: App icon set for chrome (a sidebar's icons take the accent colour), service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
 - **Focus**: A mouse press never outlines anything: rows, cards and links are `keyboard_stop()`, switches are `toggle()`, and only the keyboard shows where it is. Text fields firm up their neutral edge.
 - **Motion**: Animate only for feedback, state change, or spatial origin: a panel slides from its edge, a part unfolds from its row, a choice glides to the next; spinners only for noticeably slow work; respect reduced motion.
 
@@ -49,6 +49,10 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 
 ## Desktop (`crates/desktop/`)
 
+The app follows Apple's Human Interface Guidelines for macOS and its Liquid Glass; where a rule above says otherwise, they win.
+
+- **Glass**: Two layers. What a person navigates and acts with (sidebar, header controls, menus, floating windows) stands on glass or floats over the page; what they read and edit is opaque and never on glass. Only the system draws glass (`src/glass.rs`): a sheet lies under a whole window, and nothing in the app imitates one. Nothing on a sheet is glass itself: take its colours from `on_frame()` or `on_glass()`, which turn faces into tints. Everything reads the same without glass: full screen, Reduce transparency, older macOS, Windows, Linux.
+- **Header rows**: A page's title stands bare at the leading edge, its controls on capsules over the page, with no bar behind them (`src/theme/toolbar.rs`). Group icon buttons by what they do with `toolbar_group()`, at most three groups; a labelled action or menu stands alone as `toolbar_button()`; the page's one main action comes last as `toolbar_primary()`. Search is a capsule: `toolbar_search()` there, `search_field()` elsewhere.
 - **Theme**: List exports (`rg -n "^pub (fn|const)" crates/desktop/src/theme/`), read doc comments, and add new components to `crates/desktop/src/theme/` with a test and `crates/desktop/examples/gallery/` entry.
 - **Helpers & tokens**: `CONTROL_HEIGHT`, `disclosure_row()`, `reveal()`, `side_panel()`, `pick_row()`, `menu_button()`, `kv_row()`, `meta_row()`, `status_dot()`, `tag()`, `field_invalid()`, `confirm_dialog()`, `skeleton_row()`, `skeleton_text()`, `loading_line()`, `notice()`, `load_failed()`, `choice_card()`, `choice_row()`, `data_table()`, `toggle()`, `keyboard_stop()`.
 - **Animation**: Define all durations, easings, and springs in `crates/desktop/src/theme/animation.rs`.

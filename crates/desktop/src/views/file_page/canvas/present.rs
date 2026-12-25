@@ -27,7 +27,7 @@ use crate::models::canvas::board::{Command, Said};
 use crate::models::canvas::markup;
 use crate::models::spaces::file_name;
 use crate::theme::TypeScale as _;
-use crate::theme::{TYPE_BODY, secondary_button};
+use crate::theme::{ActiveRushTheme as _, TYPE_BODY, toolbar_button};
 use crate::web_page::{PageEvent, encoded};
 
 /// How often the slide is asked whether it is there, and how often it may leave that open. Out of
@@ -96,7 +96,7 @@ impl FilePage {
         if !self.is_deck() || !self.live.runs() {
             return None;
         }
-        let button = secondary_button("deck-present");
+        let button = toolbar_button("deck-present", cx.rush_theme());
         if self.is_presenting() {
             let button = button.icon(KitIcon::Square).label("End show");
             return Some(

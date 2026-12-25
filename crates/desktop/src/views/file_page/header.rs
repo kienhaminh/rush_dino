@@ -17,7 +17,7 @@ use super::{FileKind, FilePage, Leave};
 use crate::models::spaces::{ago, file_name, parent_path};
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::theme::TypeScale as _;
-use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding};
+use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding, toolbar_group};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 use crate::views::spaces::{TRAIL_PAD_X, open_step, trail};
@@ -33,6 +33,14 @@ pub(super) struct SidePanel {
     /// Beside the editor, or floating over it when the page has no room for both.
     pub docked: bool,
     pub width: f32,
+}
+
+/// What can be done with a file of one kind, as the header groups it: small tools as icons on one
+/// capsule, and what carries a name on a capsule each, the most important last.
+#[derive(Default)]
+pub(super) struct KindActions {
+    pub tools: Vec<AnyElement>,
+    pub named: Vec<AnyElement>,
 }
 
 /// What a kind's editor keeps when the team chat docks beside it; with less, the chat floats
@@ -95,20 +103,24 @@ impl FilePage {
                 let _ = page.update(cx, |this, cx| this.leave(to, window, cx));
             },
         );
+        let KindActions { tools, named } = self.kind_actions(rush, cx);
         window_drag(h_flex().id("file-header"))
             .relative()
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            .gap_2()
             .pl(row_start(px(12.0), self.app_state.read(cx), window))
             .pr(padding.min(px(16.0)))
-            .child(
-                header_icon_button("file-back", KitIcon::ArrowLeft, "Back").on_click(
-                    cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
-                ),
-            )
+            .child(toolbar_group(
+                [
+                    header_icon_button("file-back", KitIcon::ChevronLeft, "Back").on_click(
+                        cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
+                    ),
+                ],
+                &rush,
+            ))
             .child(place)
             .children(self.edits_line(cx).map(|line| {
                 div()
@@ -129,8 +141,11 @@ impl FilePage {
             })
             .child(div().flex_1())
             .children(self.faces(cx))
-            .children(self.kind_actions(panel, cx))
-            .child(self.more_menu(cx))
+            .when(!tools.is_empty(), |row| {
+                row.child(toolbar_group(tools, &rush))
+            })
+            .children(named)
+            .child(toolbar_group(self.page_group(panel, cx), &rush))
             .into_any_element()
     }
 
@@ -184,17 +199,20 @@ impl FilePage {
         )
     }
 
-    /// The kind's own actions, then the side panel's switches.
-    fn kind_actions(&self, panel: &SidePanel, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut actions = match self.kind {
-            FileKind::Video => self.video_actions(cx),
-            FileKind::Song => self.song_actions(cx),
+    fn kind_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+        match self.kind {
+            FileKind::Video => self.video_actions(rush, cx),
+            FileKind::Song => self.song_actions(rush, cx),
             FileKind::Canvas | FileKind::Slides => self.canvas_actions(cx),
-            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(cx),
+            FileKind::Doc | FileKind::Text | FileKind::Table => self.document_actions(rush, cx),
             FileKind::Office => self.office_actions(cx),
-            _ => Vec::new(),
-        };
-        actions.extend(self.export_menu(cx));
+            _ => KindActions::default(),
+        }
+    }
+
+    /// What every kind has: Export, the side panel's switches, and More.
+    fn page_group(&self, panel: &SidePanel, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut actions: Vec<_> = self.export_menu(cx).into_iter().collect();
         if self.kind.holds_frames() {
             actions.extend(
                 [
@@ -228,6 +246,7 @@ impl FilePage {
                         .into_any_element()
                 }),
             );
+            actions.push(self.more_menu(cx));
             return actions;
         }
         let open = panel.open;
@@ -251,6 +270,7 @@ impl FilePage {
             }))
             .into_any_element(),
         );
+        actions.push(self.more_menu(cx));
         actions
     }
 
