@@ -489,8 +489,8 @@ impl NativeWindow {
     }
 }
 
-/// The system's Liquid Glass under a window's content, once it has been laid there: a sheet, and
-/// drops that stand out of it as an arrow. The system lets glass that close flow together. It
+/// The system's Liquid Glass under a window's content, once it has been laid there: a sheet, and a
+/// drop that stands out of it as an arrow. The system lets glass that close flow together. It
 /// follows the system by itself: opaque with Reduce transparency, edged with Increase contrast.
 #[derive(Clone)]
 pub struct Glass(Rc<OnceCell<Pane>>);
@@ -498,13 +498,12 @@ pub struct Glass(Rc<OnceCell<Pane>>);
 struct Pane {
     group: Retained<NSGlassEffectContainerView>,
     sheet: Retained<NSGlassEffectView>,
-    drops: [Retained<NSGlassEffectView>; DROPS.len()],
+    drop: Retained<NSGlassEffectView>,
 }
 
-/// The arrow's parts, how wide each is and how far it stands out, from the foot to the tip. Found
-/// by measuring on a Mac: a point more or less puts a kink in the arrow's sides.
-const DROPS: [(f64, f64); 3] = [(34.0, 3.0), (20.0, 6.0), (10.0, ARROW as f64)];
-const DROP_HEIGHT: f64 = 32.0;
+/// The drop that becomes the arrow, a size at which the two flow into a bell with a soft foot. One
+/// drop and no more: the system blends three pieces of glass a little differently each time.
+const DROP: NSSize = NSSize::new(14.0, 32.0);
 /// How near glass comes to other glass before the two flow together.
 const FLOWS: f64 = 28.0;
 
@@ -543,7 +542,7 @@ impl Pane {
         let pane = Self {
             group: NSGlassEffectContainerView::new(mtm),
             sheet: glass(),
-            drops: std::array::from_fn(|_| glass()),
+            drop: glass(),
         };
         let fills = NSAutoresizingMaskOptions::ViewWidthSizable
             | NSAutoresizingMaskOptions::ViewHeightSizable;
@@ -554,9 +553,7 @@ impl Pane {
                 view.setAutoresizingMask(fills);
             }
             holder.addSubview(&pane.sheet);
-            for drop in &pane.drops {
-                holder.addSubview(drop);
-            }
+            holder.addSubview(&pane.drop);
             pane.group.setSpacing(FLOWS);
             pane.group.setContentView(Some(&holder));
             content.addSubview_positioned_relativeTo(
@@ -584,10 +581,15 @@ impl Pane {
         let sheet = outline.sheet;
         let (width, height) = (points(sheet.size.width), points(sheet.size.height));
         put(&self.sheet, points(sheet.left()), 0.0, width, height);
-        for (drop, (wide, out)) in self.drops.iter().zip(DROPS) {
-            let x = points(outline.arrow) - wide / 2.0;
-            put(drop, x, out, wide, DROP_HEIGHT.min(out + height));
-        }
+        let out = f64::from(ARROW);
+        let x = points(outline.arrow) - DROP.width / 2.0;
+        put(
+            &self.drop,
+            x,
+            out,
+            DROP.width,
+            DROP.height.min(out + height),
+        );
         self.group.setAlphaValue(f64::from(outline.solid));
     }
 }
