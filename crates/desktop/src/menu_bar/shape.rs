@@ -50,8 +50,9 @@ pub struct Outline {
 }
 
 impl Outline {
-    /// `open` is how far it has unfolded, from 0 to 1. `arrow` counts from the sheet's left edge.
-    pub(super) fn new(open: f32, height: Pixels, arrow: Pixels) -> Self {
+    /// `open` is how far it has unfolded and `text` how much of its text shows, from 0 to 1.
+    /// `arrow` counts from the sheet's left edge.
+    pub(super) fn new((open, text): (f32, f32), height: Pixels, arrow: Pixels) -> Self {
         let open = open.clamp(0.0, 1.0);
         let whole = Bounds::new(sheet_origin(), size(PANEL_WIDTH, height));
         let reach = SHEET_RADIUS + ARROW_FOOT / 2.0;
@@ -71,12 +72,40 @@ impl Outline {
             corners: between(DROP.height / 2.0, SHEET_RADIUS),
             arrow,
             solid: (open / 0.12).min(1.0),
-            content: ((open - 0.55) / 0.45).clamp(0.0, 1.0),
+            content: text.clamp(0.0, 1.0),
         }
     }
 
     pub(super) fn tip(&self) -> Point<Pixels> {
         point(self.arrow, self.sheet.top() - px(ARROW))
+    }
+}
+
+/// The outlines of the last two frames. What gpui draws reaches the screen about that much later
+/// than what AppKit is told, so a sheet of glass that shrinks waits for it: else the text would
+/// stand beside the sheet.
+pub(super) struct Trail([Outline; 2]);
+
+impl Trail {
+    pub fn new(outline: Outline) -> Self {
+        Self([outline; 2])
+    }
+
+    /// The outline for the glass while `now` is drawn.
+    pub fn follow(&mut self, now: Outline) -> Outline {
+        let past = self.0;
+        self.0 = [past[1], now];
+        let tallest = past.into_iter().fold(now, |tallest, past| {
+            if past.sheet.size.height > tallest.sheet.size.height {
+                past
+            } else {
+                tallest
+            }
+        });
+        Outline {
+            arrow: now.arrow,
+            ..tallest
+        }
     }
 }
 
@@ -140,13 +169,13 @@ mod tests {
 
     #[test]
     fn it_unfolds_from_a_drop_under_the_icon_to_the_whole_sheet() {
-        let closed = Outline::new(0.0, TALL, px(300.0));
+        let closed = Outline::new((0.0, 0.0), TALL, px(300.0));
         assert_eq!(closed.sheet.size, DROP);
         assert_eq!(closed.sheet.center().x, closed.arrow);
         assert_eq!((closed.solid, closed.content), (0.0, 0.0));
 
-        let half = Outline::new(0.5, TALL, px(300.0));
-        let open = Outline::new(1.0, TALL, px(300.0));
+        let half = Outline::new((0.5, 0.3), TALL, px(300.0));
+        let open = Outline::new((1.0, 1.0), TALL, px(300.0));
         assert_eq!(open.sheet.size, size(PANEL_WIDTH, TALL));
         assert_eq!(open.corners, SHEET_RADIUS);
         assert_eq!((open.solid, open.content), (1.0, 1.0));
@@ -162,14 +191,35 @@ mod tests {
     #[test]
     fn the_arrow_stays_off_the_round_corners() {
         for (at, stands) in [(px(-40.0), px(44.0)), (px(379.0), PANEL_WIDTH - px(44.0))] {
-            assert_eq!(Outline::new(1.0, TALL, at).arrow, BESIDE + stands);
+            assert_eq!(Outline::new((1.0, 1.0), TALL, at).arrow, BESIDE + stands);
         }
+    }
+
+    // Failure cases: the glass leaves the text behind when it shrinks, comes late when it grows,
+    // or never gets where the sheet is.
+    #[test]
+    fn the_glass_waits_for_the_text_only_when_it_shrinks() {
+        let sheet = |open: f32, arrow: f32| Outline::new((open, 1.0), TALL, px(arrow));
+        let mut trail = Trail::new(sheet(0.0, 190.0));
+        for (now, glass) in [
+            (0.4, 0.4),
+            (0.6, 0.6),
+            (0.5, 0.6),
+            (0.3, 0.6),
+            (0.1, 0.5),
+            (0.1, 0.3),
+            (0.1, 0.1),
+        ] {
+            assert_eq!(trail.follow(sheet(now, 190.0)), sheet(glass, 190.0));
+        }
+        let aside = trail.follow(sheet(0.1, 250.0));
+        assert_eq!(aside.arrow, sheet(0.1, 250.0).arrow);
     }
 
     #[test]
     fn the_window_holds_the_arrow_and_the_shadow() {
         let window = window_size(TALL);
-        let sheet = Outline::new(1.0, TALL, px(190.0)).sheet;
+        let sheet = Outline::new((1.0, 1.0), TALL, px(190.0)).sheet;
         assert_eq!(window.width - sheet.right(), BESIDE);
         assert_eq!(window.height - sheet.bottom(), BELOW);
     }

@@ -41,7 +41,8 @@ pub use shape::{Outline, PANEL_WIDTH, ground, window_size};
 /// The keys that open the panel from any app, as the menus write them.
 pub const SHORTCUT: &str = "⌥⇧Space";
 
-/// A press of the icon this soon after the panel closed is the press that closed it.
+/// A press of the icon also takes the keyboard from the panel, which closes it: a press this soon
+/// after is that same one.
 const SAME_PRESS: Duration = Duration::from_millis(250);
 /// The quota rings are read again when the panel opens, at most this often.
 const USAGE_AGE: Duration = Duration::from_secs(60);
@@ -157,6 +158,18 @@ impl Spot {
         self.icon.y.min(self.room.top()) - points(shape::DROPS_BY)
     }
 
+    /// The same icon on another display. Every menu bar has the same icons, counted from its right
+    /// edge, and hangs them at its own lower edge: the one beside a camera is taller.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn on_display(self, from: Rect, to: Rect, room: Rect) -> Self {
+        let icon = Rect {
+            x: to.right() - (from.right() - self.icon.x),
+            y: room.top() - (self.room.top() - self.icon.y),
+            ..self.icon
+        };
+        Self { icon, room }
+    }
+
     fn middle(&self) -> f64 {
         self.icon.x + self.icon.width / 2.0
     }
@@ -191,6 +204,8 @@ struct MenuBar {
     panel: Option<Panel>,
     open: Option<Open>,
     closed_at: Option<Instant>,
+    /// As `closed_at`, until a press of the icon has come after it.
+    closed_by_press: Option<Instant>,
     usage_read: Option<Instant>,
     /// Quit went to the main window, which asks about unsaved changes first.
     asked_to_quit: bool,
@@ -244,6 +259,7 @@ pub fn init(app_state: Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
         panel: None,
         open: None,
         closed_at: None,
+        closed_by_press: None,
         usage_read: None,
         asked_to_quit: false,
     });
@@ -439,16 +455,18 @@ fn in_app(action: &dyn Action, cx: &mut App) {
 fn answer(event: Event, cx: &mut AsyncApp) {
     match event {
         Event::Pressed(at) => {
-            let (open, just_closed) = cx.update(|cx| {
-                let bar = cx.global::<MenuBar>();
+            let (open, closed_it) = cx.update(|cx| {
+                let bar = cx.global_mut::<MenuBar>();
+                let closed = bar.closed_by_press.take();
                 (
                     bar.open.is_some(),
-                    bar.closed_at.is_some_and(|at| at.elapsed() < SAME_PRESS),
+                    closed.is_some_and(|at| at.elapsed() < SAME_PRESS),
                 )
             });
             if open {
                 close_panel(cx);
-            } else if !just_closed {
+                cx.update(|cx| cx.global_mut::<MenuBar>().closed_by_press = None);
+            } else if !closed_it {
                 open_panel(at, cx);
             }
         }
@@ -608,7 +626,7 @@ impl Place {
                 width: points(window.width),
                 height,
             },
-            outline: view.outline(),
+            outline: view.glass(),
             dark: cx.rush_theme().is_dark,
         })
     }
@@ -690,6 +708,7 @@ fn close_panel(cx: &mut AsyncApp) {
         bar.open = None;
         let closed_at = Instant::now();
         bar.closed_at = Some(closed_at);
+        bar.closed_by_press = Some(closed_at);
         if let Some(icon) = &bar.icon {
             icon.set_open(false);
         }
@@ -704,7 +723,7 @@ fn close_panel(cx: &mut AsyncApp) {
         return;
     }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(theme::FOLD).await;
+        cx.background_executor().timer(theme::FOLDED).await;
         // Opened again meanwhile, it unfolds from where it was.
         let stays_closed = cx.update(|cx| {
             let bar = cx.try_global::<MenuBar>();
@@ -827,6 +846,29 @@ mod tests {
             room: LAPTOP,
         };
         assert_eq!(hidden.panel(380.0, 400.0).top(), LAPTOP.top() - 12.0);
+    }
+
+    // Failure case: the shortcut opens the panel on the other display, too far under its menu bar.
+    #[test]
+    fn the_icon_hangs_at_the_same_place_in_the_menu_bar_of_another_display() {
+        let laptop = Rect {
+            y: 0.0,
+            height: 900.0,
+            ..LAPTOP
+        };
+        let wide = Rect {
+            x: 1440.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let room = Rect {
+            height: 1055.0,
+            ..wide
+        };
+        let there = icon(1300.0, LAPTOP).on_display(laptop, wide, room);
+        assert_eq!(there.icon.x, wide.right() - 140.0);
+        assert_eq!(there.panel_top(), room.top() - 12.0);
     }
 
     #[test]

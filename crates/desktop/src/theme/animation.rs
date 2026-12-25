@@ -110,15 +110,29 @@ pub fn at_once() -> Transition {
 
 /// How long the menu bar panel takes to unfold from its icon, and to fold back into it.
 const UNFOLD: Duration = Duration::from_millis(340);
-pub const FOLD: Duration = Duration::from_millis(180);
+const FOLD: Duration = Duration::from_millis(200);
+/// Nothing of the folded panel is left on the screen: [`FOLD`] and the last frames on their way.
+pub const FOLDED: Duration = Duration::from_millis(250);
+/// How soon its text is gone, before the sheet closes over it.
+const FOLD_TEXT: Duration = Duration::from_millis(90);
 
-/// The menu bar panel comes out of its icon fast and settles softly; it leaves quicker than it
-/// came.
+/// The menu bar panel comes out of its icon fast and settles softly. It leaves quicker than it
+/// came, slowly at first, while its text goes ([`panel_text`]).
 pub fn panel_unfold(open: bool) -> Transition {
     if open {
         Transition::new(UNFOLD).ease(ease_out_quart)
     } else {
-        ease_out(FOLD)
+        Transition::new(FOLD).easing(Easing::EaseIn)
+    }
+}
+
+/// The text on the menu bar panel comes in while the sheet still unfolds, so that the sheet is
+/// never seen empty.
+pub fn panel_text(open: bool) -> Transition {
+    if open {
+        Transition::new(MOTION_PANEL).easing(Easing::EaseInOut)
+    } else {
+        ease_out(FOLD_TEXT)
     }
 }
 

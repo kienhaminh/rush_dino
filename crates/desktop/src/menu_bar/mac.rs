@@ -309,16 +309,7 @@ impl StatusItem {
         if from == to || !NSScreen::screensHaveSeparateSpaces(self.mtm) {
             return Some(spot);
         }
-        // Every display has a menu bar with the same icons, counted from its right edge.
-        let icon = Rect {
-            x: to.right() - (from.right() - spot.icon.x),
-            y: to.top() - (from.top() - spot.icon.y),
-            ..spot.icon
-        };
-        Some(Spot {
-            icon,
-            room: rect(works_on.visibleFrame()),
-        })
+        Some(spot.on_display(from, to, rect(works_on.visibleFrame())))
     }
 }
 
@@ -507,10 +498,12 @@ struct Pane {
     drops: [Retained<NSGlassEffectView>; DROPS.len()],
 }
 
-/// The arrow's parts, how wide each is and how far it stands out: a wide foot and a narrow tip.
-const DROPS: [(f64, f64); 2] = [(28.0, 4.0), (13.0, ARROW as f64)];
+/// The arrow's parts, how wide each is and how far it stands out, from the foot to the tip. Found
+/// by measuring on a Mac: a point more or less puts a kink in the arrow's sides.
+const DROPS: [(f64, f64); 3] = [(34.0, 3.0), (20.0, 6.0), (10.0, ARROW as f64)];
+const DROP_HEIGHT: f64 = 32.0;
 /// How near glass comes to other glass before the two flow together.
-const FLOWS: f64 = 12.0;
+const FLOWS: f64 = 28.0;
 
 impl Glass {
     /// macOS has it since version 26.
@@ -590,7 +583,7 @@ impl Pane {
         put(&self.sheet, points(sheet.left()), 0.0, width, height);
         for (drop, (wide, out)) in self.drops.iter().zip(DROPS) {
             let x = points(outline.arrow) - wide / 2.0;
-            put(drop, x, out, wide, out + wide.min(height));
+            put(drop, x, out, wide, DROP_HEIGHT.min(out + height));
         }
         self.group.setAlphaValue(f64::from(outline.solid));
     }

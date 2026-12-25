@@ -23,7 +23,7 @@ use gpui_component::{
 
 use super::{
     BUTTON_TEXT, at_once, choice_slide, interaction_policy, motion_allowed, panel_slide,
-    panel_unfold, part_reveal,
+    panel_text, panel_unfold, part_reveal,
 };
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
@@ -114,18 +114,17 @@ pub fn follow_value(
     transition(id, target, policy, window, cx)
 }
 
-/// How far the menu bar panel has unfolded from its icon ([`panel_unfold`]): 0 folded, 1 open.
-pub fn unfold_share(
-    id: impl Into<TransitionId>,
-    open: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> f32 {
+/// How far the menu bar panel has unfolded from its icon ([`panel_unfold`]), and how much of its
+/// text shows ([`panel_text`]): 0 folded, 1 open.
+pub fn unfold_shares(open: bool, window: &mut Window, cx: &mut App) -> (f32, f32) {
     let target = if open { 1.0 } else { 0.0 };
     if !motion_allowed(cx) {
-        return target;
+        return (target, target);
     }
-    transition(id, target, panel_unfold(open), window, cx)
+    (
+        transition("menu-bar-sheet", target, panel_unfold(open), window, cx),
+        transition("menu-bar-text", target, panel_text(open), window, cx),
+    )
 }
 
 /// How far something that comes and goes is in: 0 gone, 1 there, in between while it moves. What
