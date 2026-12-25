@@ -17,6 +17,8 @@ use super::{ActiveRushTheme as _, ICON_MD, TYPE_MICRO, ThemeButton, TypeScale as
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub(super) use mac::picture;
 
 type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OnOpenChange = Rc<dyn Fn(&bool, &mut Window, &mut App)>;

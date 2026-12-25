@@ -149,10 +149,10 @@ impl Target {
             native.setKeyEquivalentModifierMask(held);
         }
         let image = match item.swatch {
-            Some(color) => picture(swatch(color).as_bytes(), false),
+            Some(color) => picture(swatch(color).as_bytes(), ICON_MD, false),
             None => item.icon.and_then(|path| {
                 let bytes = self.ivars().icons.load(&path).ok().flatten()?;
-                picture(&bytes, true)
+                picture(&bytes, ICON_MD, true)
             }),
         };
         native.setImage(image.as_deref());
@@ -185,9 +185,13 @@ fn heading(label: &str, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
 }
 
 /// An SVG or a bitmap, as large as an icon. A template takes the color of the text beside it.
-fn picture(bytes: &[u8], template: bool) -> Option<Retained<NSImage>> {
+pub(in crate::theme) fn picture(
+    bytes: &[u8],
+    side: Pixels,
+    template: bool,
+) -> Option<Retained<NSImage>> {
     let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
-    let side = f64::from(ICON_MD);
+    let side = f64::from(side);
     image.setSize(NSSize::new(side, side));
     image.setTemplate(template);
     Some(image)
@@ -403,6 +407,6 @@ mod tests {
     #[test]
     fn a_color_is_a_picture_appkit_can_read() {
         let color = crate::theme::RushTheme::light().accent;
-        assert!(picture(swatch(color).as_bytes(), false).is_some());
+        assert!(picture(swatch(color).as_bytes(), ICON_MD, false).is_some());
     }
 }
