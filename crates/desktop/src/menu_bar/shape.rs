@@ -1,0 +1,176 @@
+//! The outline of the panel: a sheet with an arrow that points at the icon, and how it unfolds
+//! from a drop under the icon. The window is larger than the sheet, so that the arrow and the
+//! shadow have room; all lengths count from the window's top left corner.
+
+use gpui::{
+    Bounds, BoxShadow, Hsla, IntoElement, PathBuilder, Pixels, Point, Size, Styled as _, Window,
+    canvas, point, px, size,
+};
+
+/// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
+pub const PANEL_WIDTH: Pixels = px(380.0);
+/// The sheet turns around the chat box in step with the box's own corners.
+pub(super) const SHEET_RADIUS: Pixels = px(26.0);
+/// How far the arrow stands out of the sheet, and how wide it is where it leaves it.
+pub(super) const ARROW: f32 = 10.0;
+const ARROW_FOOT: Pixels = px(36.0);
+/// Between the menu bar and the tip of the arrow.
+const TIP_GAP: f32 = 2.0;
+/// From the menu bar to the sheet.
+pub(super) const DROPS_BY: Pixels = px(TIP_GAP + ARROW);
+/// Room for the shadow beside the sheet, and below it, where the light throws it.
+const BESIDE: Pixels = px(36.0);
+const BELOW: Pixels = px(52.0);
+/// The drop that the panel unfolds from.
+const DROP: Size<Pixels> = Size {
+    width: px(44.0),
+    height: px(20.0),
+};
+
+/// How large the window is for a sheet this tall.
+pub fn window_size(height: Pixels) -> Size<Pixels> {
+    size(PANEL_WIDTH + BESIDE * 2.0, DROPS_BY + height + BELOW)
+}
+
+/// Where the sheet starts in its window.
+pub(super) fn sheet_origin() -> Point<Pixels> {
+    point(BESIDE, DROPS_BY)
+}
+
+/// The panel as it is drawn now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Outline {
+    pub sheet: Bounds<Pixels>,
+    pub corners: Pixels,
+    /// The middle of the arrow.
+    pub arrow: Pixels,
+    /// How much of the sheet there is, and of what is on it: 0 none, 1 all.
+    pub solid: f32,
+    pub content: f32,
+}
+
+impl Outline {
+    /// `open` is how far it has unfolded, from 0 to 1. `arrow` counts from the sheet's left edge.
+    pub(super) fn new(open: f32, height: Pixels, arrow: Pixels) -> Self {
+        let open = open.clamp(0.0, 1.0);
+        let whole = Bounds::new(sheet_origin(), size(PANEL_WIDTH, height));
+        let reach = SHEET_RADIUS + ARROW_FOOT / 2.0;
+        let arrow = whole.left() + arrow.clamp(reach, PANEL_WIDTH - reach);
+        let between = |from: Pixels, to: Pixels| from + (to - from) * open;
+        // It widens first and then drops, so that lines come into view whole.
+        let wide = 1.0 - (1.0 - open).powi(2);
+        let aside = |from: Pixels, to: Pixels| from + (to - from) * wide;
+        let left = aside(arrow - DROP.width / 2.0, whole.left());
+        let right = aside(arrow + DROP.width / 2.0, whole.right());
+        let sheet = Bounds::new(
+            point(left, whole.top()),
+            size(right - left, between(DROP.height, height)),
+        );
+        Self {
+            sheet,
+            corners: between(DROP.height / 2.0, SHEET_RADIUS),
+            arrow,
+            solid: (open / 0.12).min(1.0),
+            content: ((open - 0.55) / 0.45).clamp(0.0, 1.0),
+        }
+    }
+
+    pub(super) fn tip(&self) -> Point<Pixels> {
+        point(self.arrow, self.sheet.top() - px(ARROW))
+    }
+}
+
+/// The sheet and its arrow in one colour, for where the system has no glass to make them of. The
+/// last of `shadows` rings the sheet, and `ring` goes on with that line around the arrow.
+pub fn ground(
+    outline: Outline,
+    face: Hsla,
+    ring: Hsla,
+    shadows: Vec<BoxShadow>,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |window_bounds, _, window, _| {
+            let at = window_bounds.origin;
+            let sheet = Bounds::new(outline.sheet.origin + at, outline.sheet.size);
+            let corners = gpui::Corners::all(outline.corners);
+            window.paint_drop_shadows(sheet, corners, &shadows);
+            window.paint_quad(gpui::fill(sheet, face).corner_radii(corners));
+            paint_arrow(outline.tip() + at, face, ring, window);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+/// A bell that stands on the sheet and covers the ring at its foot.
+fn paint_arrow(tip: Point<Pixels>, face: Hsla, ring: Hsla, window: &mut Window) {
+    let foot = tip.y + px(ARROW);
+    let half = ARROW_FOOT / 2.0;
+    let bell = |mut path: PathBuilder, lift: Pixels, closed: bool| {
+        path.move_to(point(tip.x - half, foot + lift));
+        path.cubic_bezier_to(
+            point(tip.x, tip.y + lift),
+            point(tip.x - half * 0.45, foot + lift),
+            point(tip.x - half * 0.4, tip.y + lift),
+        );
+        path.cubic_bezier_to(
+            point(tip.x + half, foot + lift),
+            point(tip.x + half * 0.4, tip.y + lift),
+            point(tip.x + half * 0.45, foot + lift),
+        );
+        if closed {
+            path.close();
+        }
+        path.build()
+    };
+    if let Ok(path) = bell(PathBuilder::fill(), px(0.0), true) {
+        window.paint_path(path, face);
+    }
+    if let Ok(path) = bell(PathBuilder::stroke(px(1.0)), px(-0.5), false) {
+        window.paint_path(path, ring);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TALL: Pixels = px(500.0);
+
+    #[test]
+    fn it_unfolds_from_a_drop_under_the_icon_to_the_whole_sheet() {
+        let closed = Outline::new(0.0, TALL, px(300.0));
+        assert_eq!(closed.sheet.size, DROP);
+        assert_eq!(closed.sheet.center().x, closed.arrow);
+        assert_eq!((closed.solid, closed.content), (0.0, 0.0));
+
+        let half = Outline::new(0.5, TALL, px(300.0));
+        let open = Outline::new(1.0, TALL, px(300.0));
+        assert_eq!(open.sheet.size, size(PANEL_WIDTH, TALL));
+        assert_eq!(open.corners, SHEET_RADIUS);
+        assert_eq!((open.solid, open.content), (1.0, 1.0));
+        // Neither the arrow nor the sheet's top line moves on the way.
+        for outline in [closed, half, open] {
+            assert_eq!(outline.tip(), point(BESIDE + px(300.0), px(TIP_GAP)));
+            assert!(outline.sheet.left() >= BESIDE);
+            assert!(outline.sheet.right() <= BESIDE + PANEL_WIDTH);
+        }
+    }
+
+    // Failure case: an icon in the corner of the display, with the arrow torn off the sheet.
+    #[test]
+    fn the_arrow_stays_off_the_round_corners() {
+        for (at, stands) in [(px(-40.0), px(44.0)), (px(379.0), PANEL_WIDTH - px(44.0))] {
+            assert_eq!(Outline::new(1.0, TALL, at).arrow, BESIDE + stands);
+        }
+    }
+
+    #[test]
+    fn the_window_holds_the_arrow_and_the_shadow() {
+        let window = window_size(TALL);
+        let sheet = Outline::new(1.0, TALL, px(190.0)).sheet;
+        assert_eq!(window.width - sheet.right(), BESIDE);
+        assert_eq!(window.height - sheet.bottom(), BELOW);
+    }
+}

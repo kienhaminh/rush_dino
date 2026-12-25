@@ -8,20 +8,24 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::c_void;
 use std::pin::pin;
 use std::ptr::{NonNull, null_mut};
+use std::rc::Rc;
 
 use block2::RcBlock;
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 use futures::future::select;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2::{MainThreadMarker, rc::Allocated};
 use objc2_app_kit::{
-    NSAccessibility as _, NSApplication, NSApplicationDidBecomeActiveNotification,
-    NSApplicationDidUnhideNotification, NSBitmapImageRep, NSCellImagePosition, NSEvent,
-    NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSImage, NSMenu,
-    NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
-    NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
+    NSAccessibility as _, NSAppearanceCustomization as _, NSApplication,
+    NSApplicationDidBecomeActiveNotification, NSApplicationDidUnhideNotification,
+    NSAutoresizingMaskOptions, NSBitmapImageRep, NSCellImagePosition, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSGlassEffectContainerView,
+    NSGlassEffectView, NSGlassEffectViewStyle, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar,
+    NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView, NSWindow,
+    NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification,
+    NSWindowDidResizeNotification, NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
@@ -30,9 +34,10 @@ use objc2_foundation::{
 };
 use raw_window_handle::HasWindowHandle;
 
-use crate::glass::{Glass, native_window};
+use crate::glass::native_window;
 
-use super::{Event, Face, Glyph, Look, MENU, Rect, Spot};
+use super::shape::ARROW;
+use super::{Event, Face, Glyph, Look, MENU, Outline, Rect, Spot, points};
 
 type Events = UnboundedSender<Event>;
 
@@ -169,7 +174,11 @@ pub struct StatusItem {
     item: Retained<NSStatusItem>,
     glyphs: Vec<(Glyph, Retained<NSImage>)>,
     target: Retained<Target>,
+    /// The picture for how things stand.
+    glyph: Cell<Option<Glyph>>,
+    open: Cell<bool>,
     _front: [Watch; 2],
+    _moves: Option<[Watch; 2]>,
     mtm: MainThreadMarker,
 }
 
@@ -191,6 +200,16 @@ impl StatusItem {
             let events = events.clone();
             Watch::on(name, None, move || {
                 let _ = events.unbounded_send(Event::CameToFront);
+            })
+        });
+        let moves = button.window().map(|window| {
+            // SAFETY: constants of AppKit.
+            let names = unsafe { [NSWindowDidMoveNotification, NSWindowDidResizeNotification] };
+            names.map(|name| {
+                let events = events.clone();
+                Watch::on(name, Some(&window), move || {
+                    let _ = events.unbounded_send(Event::IconMoved);
+                })
             })
         });
         let target = Target::new(events, mtm);
@@ -218,7 +237,10 @@ impl StatusItem {
                 .filter_map(|(glyph, png)| Some((glyph, picture(&png)?)))
                 .collect(),
             target,
+            glyph: Cell::new(None),
+            open: Cell::new(false),
             _front: front,
+            _moves: moves,
             mtm,
         })
     }
@@ -231,13 +253,8 @@ impl StatusItem {
         let Some(button) = self.button() else {
             return;
         };
-        let wanted = Glyph::of(look);
-        let image = self
-            .glyphs
-            .iter()
-            .find(|(glyph, _)| *glyph == wanted)
-            .map(|(_, image)| &**image);
-        button.setImage(image);
+        self.glyph.set(Some(Glyph::of(look)));
+        self.draw(&button);
         button.setAppearsDisabled(look.face == Face::Away);
         let count = match look.waiting {
             0 => String::new(),
@@ -252,11 +269,33 @@ impl StatusItem {
         ))));
     }
 
-    /// The icon stays lit while its panel is open, as it does over its menu.
+    fn draw(&self, button: &NSStatusBarButton) {
+        let Some(glyph) = self.glyph.get() else {
+            return;
+        };
+        let wanted = Glyph {
+            awake: glyph.awake || self.open.get(),
+            ..glyph
+        };
+        let image = self
+            .glyphs
+            .iter()
+            .find(|(glyph, _)| *glyph == wanted)
+            .map(|(_, image)| &**image);
+        button.setImage(image);
+    }
+
+    /// The icon stays lit while its panel is open, as it does over its menu, and Dino looks up.
     pub fn set_open(&self, open: bool) {
+        self.open.set(open);
         if let Some(button) = self.button() {
             button.highlight(open || self.target.ivars().menu_open.get());
+            self.draw(&button);
         }
+    }
+
+    pub fn frame(&self) -> Option<Rect> {
+        Some(rect(self.button()?.window()?.frame()))
     }
 
     /// Where the icon stands on the display the user works on.
@@ -380,16 +419,25 @@ impl NativeWindow {
         native_window(window).map(Self)
     }
 
-    /// The panel's sheet of glass gives it its shape.
-    pub fn lie_on(&self, glass: &Glass, corners: f64, dark: bool) {
-        glass.shape(&self.0, corners, dark);
-    }
-
     /// The panel shows over every app, RushDino hidden or not, and stays where it is put.
     pub fn become_panel(&self) {
         self.0.setCanHide(false);
         self.0.setHidesOnDeactivate(false);
         self.0.setMovable(false);
+    }
+
+    /// Takes off the system's frame, which has corners and a shadow of its own.
+    pub fn undress(&self) {
+        if !self.0.styleMask().contains(NSWindowStyleMask::Titled) {
+            return;
+        }
+        let keys = self.0.firstResponder();
+        self.0
+            .setStyleMask(self.0.styleMask() & !NSWindowStyleMask::Titled);
+        self.0.setHasShadow(false);
+        // With the frame go who takes the keys, and the clicks where little is painted.
+        self.0.makeFirstResponder(keys.as_deref());
+        self.0.setIgnoresMouseEvents(false);
     }
 
     pub fn hide(&self) {
@@ -414,7 +462,6 @@ impl NativeWindow {
     pub fn place(&self, at: Rect) {
         let frame = NSRect::new(NSPoint::new(at.x, at.y), NSSize::new(at.width, at.height));
         self.0.setFrame_display(frame, true);
-        self.0.invalidateShadow();
     }
 
     /// Back from the Dock, for a window about to come to the front.
@@ -445,6 +492,107 @@ impl NativeWindow {
         );
         self.0.toggleFullScreen(None);
         select(back, pin!(at_most)).await;
+    }
+}
+
+/// The system's Liquid Glass under a window's content, once it has been laid there: a sheet, and
+/// drops that stand out of it as an arrow. The system lets glass that close flow together. It
+/// follows the system by itself: opaque with Reduce transparency, edged with Increase contrast.
+#[derive(Clone)]
+pub struct Glass(Rc<OnceCell<Pane>>);
+
+struct Pane {
+    group: Retained<NSGlassEffectContainerView>,
+    sheet: Retained<NSGlassEffectView>,
+    drops: [Retained<NSGlassEffectView>; DROPS.len()],
+}
+
+/// The arrow's parts, how wide each is and how far it stands out: a wide foot and a narrow tip.
+const DROPS: [(f64, f64); 2] = [(28.0, 4.0), (13.0, ARROW as f64)];
+/// How near glass comes to other glass before the two flow together.
+const FLOWS: f64 = 12.0;
+
+impl Glass {
+    /// macOS has it since version 26.
+    pub fn offered() -> Option<Self> {
+        AnyClass::get(c"NSGlassEffectContainerView").map(|_| Self(Rc::default()))
+    }
+
+    /// Lies under everything in the window, which has to be transparent, light or dark as the app
+    /// is: the system may be the other.
+    pub fn lie_under(&self, window: &NativeWindow, dark: bool) {
+        self.0
+            .get_or_init(|| Pane::lay(&window.0))
+            .group
+            .setAppearance(crate::web_page::appearance(dark).as_deref());
+    }
+
+    pub fn take_shape(&self, outline: &Outline) {
+        if let Some(pane) = self.0.get() {
+            pane.take_shape(outline);
+        }
+    }
+}
+
+impl Pane {
+    fn lay(window: &NSWindow) -> Self {
+        let mtm = window.mtm();
+        let glass = || {
+            let glass = NSGlassEffectView::new(mtm);
+            glass.setStyle(NSGlassEffectViewStyle::Regular);
+            // The window grows and shrinks at its lower edge, and the glass keeps its place.
+            glass.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
+            glass
+        };
+        let pane = Self {
+            group: NSGlassEffectContainerView::new(mtm),
+            sheet: glass(),
+            drops: std::array::from_fn(|_| glass()),
+        };
+        let fills = NSAutoresizingMaskOptions::ViewWidthSizable
+            | NSAutoresizingMaskOptions::ViewHeightSizable;
+        if let Some(content) = window.contentView() {
+            let holder = NSView::new(mtm);
+            for view in [&holder, &**pane.group] {
+                view.setFrame(content.bounds());
+                view.setAutoresizingMask(fills);
+            }
+            holder.addSubview(&pane.sheet);
+            for drop in &pane.drops {
+                holder.addSubview(drop);
+            }
+            pane.group.setSpacing(FLOWS);
+            pane.group.setContentView(Some(&holder));
+            content.addSubview_positioned_relativeTo(
+                &pane.group,
+                NSWindowOrderingMode::Below,
+                None,
+            );
+        }
+        pane
+    }
+
+    fn take_shape(&self, outline: &Outline) {
+        let Some(holder) = self.group.contentView() else {
+            return;
+        };
+        // AppKit counts up from the bottom.
+        let top = holder.bounds().size.height - points(outline.sheet.top());
+        let put = |glass: &NSGlassEffectView, x: f64, above: f64, width: f64, height: f64| {
+            glass.setFrame(NSRect::new(
+                NSPoint::new(x, top + above - height),
+                NSSize::new(width, height),
+            ));
+            glass.setCornerRadius(points(outline.corners).min(width / 2.0).min(height / 2.0));
+        };
+        let sheet = outline.sheet;
+        let (width, height) = (points(sheet.size.width), points(sheet.size.height));
+        put(&self.sheet, points(sheet.left()), 0.0, width, height);
+        for (drop, (wide, out)) in self.drops.iter().zip(DROPS) {
+            let x = points(outline.arrow) - wide / 2.0;
+            put(drop, x, out, wide, out + wide.min(height));
+        }
+        self.group.setAlphaValue(f64::from(outline.solid));
     }
 }
 

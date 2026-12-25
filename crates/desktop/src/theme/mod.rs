@@ -69,13 +69,15 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii: four for components, then one that is not a component's
+/// Corner radii: five for components, then one that is not a component's
 /// corner. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
 /// Fields and selects in a form, tags, chips, swatches, check marks.
 pub const RADIUS_SM: Pixels = px(6.0);
 /// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
+/// Half of a one-row box to write in ([`capsule_field`]), which keeps it as the text grows.
+pub const RADIUS_CAPSULE: Pixels = px(18.0);
 /// Lists, panels, menus, hover cards and notes that pass.
 pub const RADIUS_LG: Pixels = px(14.0);
 /// A sheet of its own over the page: a popover, a dialog, the "Needs you" list. Its corner turns
@@ -1117,7 +1119,6 @@ pub struct EmbeddedField<T: Styled + IntoElement + 'static> {
     frame: T,
     editor: AnyInputState,
     floating: Option<ElementId>,
-    on_glass: bool,
 }
 
 impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
@@ -1126,7 +1127,6 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
             frame,
             editor: editor.into(),
             floating: None,
-            on_glass: false,
         }
     }
 
@@ -1137,22 +1137,12 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
         self.floating = Some(id.into());
         self
     }
-
-    /// Set into a sheet of glass ([`RushTheme::on_glass`]) instead of floating over a page: its
-    /// face lets light through, which would show the shadow under it.
-    pub fn on_glass(mut self, on_glass: bool) -> Self {
-        self.on_glass = on_glass;
-        self
-    }
 }
 
 impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.editor.focus_handle(cx).is_focused(window);
-        let mut rush = *cx.rush_theme();
-        if self.on_glass {
-            rush = rush.on_glass();
-        }
+        let rush = *cx.rush_theme();
         let Some(id) = self.floating else {
             return self
                 .frame
@@ -1166,8 +1156,14 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
         self.frame
             .border_1()
             .border_color(edge)
-            .when(!self.on_glass, |frame| frame.shadow(rush.shadow_lift()))
+            .shadow(rush.shadow_lift())
     }
+}
+
+/// The one-row box to write in on a small panel: a capsule set into its ground, without an edge
+/// or a shadow. The caret says that it has the keyboard.
+pub fn capsule_field<T: Styled>(frame: T, rush: &RushTheme) -> T {
+    frame.rounded(RADIUS_CAPSULE).bg(rush.fill)
 }
 
 /// Standard single-line field, the one control size: forms, dialogs and toolbars alike.

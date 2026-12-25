@@ -21,7 +21,10 @@ use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
 };
 
-use super::{choice_slide, interaction_policy, motion_allowed, panel_slide, part_reveal};
+use super::{
+    at_once, choice_slide, interaction_policy, motion_allowed, panel_slide, panel_unfold,
+    part_reveal,
+};
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
 /// saturated accents never sweep through unrelated hues, and transparent endpoints never fade
@@ -94,6 +97,35 @@ pub fn slide_value(
         return target;
     }
     transition(id, target, choice_slide(), window, cx)
+}
+
+/// [`slide_value`] while `follows`; until then the value is at its target at once.
+pub fn follow_value(
+    id: impl Into<TransitionId>,
+    target: f32,
+    follows: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    if !motion_allowed(cx) {
+        return target;
+    }
+    let policy = if follows { choice_slide() } else { at_once() };
+    transition(id, target, policy, window, cx)
+}
+
+/// How far the menu bar panel has unfolded from its icon ([`panel_unfold`]): 0 folded, 1 open.
+pub fn unfold_share(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let target = if open { 1.0 } else { 0.0 };
+    if !motion_allowed(cx) {
+        return target;
+    }
+    transition(id, target, panel_unfold(open), window, cx)
 }
 
 /// How far something that comes and goes is in: 0 gone, 1 there, in between while it moves. What

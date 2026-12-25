@@ -103,6 +103,25 @@ pub fn panel_slide() -> Transition {
     Transition::new(SIDEBAR_SLIDE).easing(motion_tokens().easing_move)
 }
 
+/// No motion: what has nothing to follow yet is in its place.
+pub fn at_once() -> Transition {
+    ease_out(Duration::ZERO)
+}
+
+/// How long the menu bar panel takes to unfold from its icon, and to fold back into it.
+const UNFOLD: Duration = Duration::from_millis(340);
+pub const FOLD: Duration = Duration::from_millis(180);
+
+/// The menu bar panel comes out of its icon fast and settles softly; it leaves quicker than it
+/// came.
+pub fn panel_unfold(open: bool) -> Transition {
+    if open {
+        Transition::new(UNFOLD).ease(ease_out_quart)
+    } else {
+        ease_out(FOLD)
+    }
+}
+
 /// A popover built in a view fades in and drops [`POPOVER_TRAVEL`] over [`MOTION_FAST`].
 pub fn popover_entrance() -> Animation {
     Animation::new(MOTION_FAST).with_easing(gpui::ease_out_quint())
