@@ -20,6 +20,7 @@ mod mac {
         NSAppearanceCustomization as _, NSAutoresizingMaskOptions, NSGlassEffectView,
         NSGlassEffectViewStyle, NSView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
     };
+    use objc2_foundation::NSRect;
     use objc2_quartz_core::kCACornerCurveContinuous;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -60,6 +61,32 @@ mod mac {
                 sheet
             });
             self.follow(dark);
+        }
+
+        /// Lies under a part of what the window shows and has its shape: `place` counts up from the
+        /// window's bottom left corner. The window has no frame, and this glass its own shadow.
+        pub fn lie_at(&self, window: &NSWindow, place: NSRect, corners: f64, dark: bool) {
+            {
+                let mut laid = self.0.borrow_mut();
+                let sheet = laid.get_or_insert_with(|| {
+                    unframe(window);
+                    window.setHasShadow(false);
+                    let sheet = lay(window, corners);
+                    sheet.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+                    sheet
+                });
+                sheet.setFrame(place);
+                sheet.setCornerRadius(corners);
+                sheet.setHidden(false);
+            }
+            self.follow(dark);
+        }
+
+        /// Out of sight, until it lies somewhere again.
+        pub fn hide(&self) {
+            if let Some(sheet) = &*self.0.borrow() {
+                sheet.setHidden(true);
+            }
         }
 
         /// The app went light or dark.

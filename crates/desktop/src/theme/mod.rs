@@ -25,12 +25,14 @@ use crate::vibrancy::Backdrop;
 pub mod accent;
 mod animation;
 mod choices;
+#[cfg(target_os = "macos")]
+mod clear_window;
 mod dialogs;
 mod focus;
+pub mod glass_box;
 pub mod menu;
 mod motion;
 mod options;
-#[cfg(target_os = "macos")]
 mod placed;
 pub mod popover;
 mod sideways;
@@ -1160,11 +1162,21 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.editor.focus_handle(cx).is_focused(window);
         let rush = *cx.rush_theme();
+        if self.floating.is_some() && glass_box::on_glass_box(window, cx) {
+            // The glass has an edge and a shadow of its own.
+            let frame = self
+                .frame
+                .bg(gpui::transparent_black())
+                .border_1()
+                .border_color(gpui::transparent_black());
+            return glass_box::cut_glass(frame, RADIUS_SHEET, window, cx);
+        }
         let Some(id) = self.floating else {
             return self
                 .frame
                 .border_1()
-                .when(focused, |frame| frame.border_color(rush.focus_edge()));
+                .when(focused, |frame| frame.border_color(rush.focus_edge()))
+                .into_any_element();
         };
         let focus = transition_f32(id, if focused { 1.0 } else { 0.0 }, window, cx);
         let edge = SmoothColor(rush.hair2)
@@ -1174,6 +1186,7 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
             .border_1()
             .border_color(edge)
             .shadow(rush.shadow_lift())
+            .into_any_element()
     }
 }
 

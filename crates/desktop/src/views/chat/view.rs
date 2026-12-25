@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::models::{AgentSummary, InputRequest};
 use crate::state::{AppState, NavSection, SettingsSectionKind};
 use crate::theme::TypeScale as _;
+use crate::theme::glass_box::GlassBox;
 use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button, side_panel, side_panel_share,
     side_panel_width,
@@ -1059,7 +1060,10 @@ impl Render for ChatView {
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)
                             } else {
-                                self.composer.clone().into_any_element()
+                                let field = self.composer.read(cx).input.clone();
+                                GlassBox::new("chat-composer-glass", self.composer.clone(), &field)
+                                    .covered(self.drag_over)
+                                    .into_any_element()
                             },
                         )),
                 )

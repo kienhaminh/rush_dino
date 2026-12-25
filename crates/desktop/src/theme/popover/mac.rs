@@ -1,31 +1,26 @@
-//! The popover's window. AppKit may call gpui back in the middle of showing or hiding one, so
-//! those calls are made in a spawned task, between two updates.
+//! The popover's window.
 
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use gpui::{
     Anchor, AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity,
     FocusHandle, Global, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    Size, Styled as _, Subscription, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowId, WindowKind, WindowOptions, canvas, div, point, px, size,
+    Size, Styled as _, Subscription, WeakEntity, Window, WindowId, canvas, div, px, size,
 };
 use gpui_component::{Root, Selectable as _};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::sel;
-use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode};
+use objc2_app_kit::NSWindow;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use super::{Content, OnOpenChange, Settled};
 use crate::app_menu::CloseWindow;
 use crate::glass::{Glass, native_window};
+use crate::theme::clear_window::{draw_anew, join, on_screen, options, part};
 use crate::theme::placed::placed;
 use crate::theme::{ActiveRushTheme as _, RADIUS_SHEET, TYPE_BODY, TypeScale as _};
-use crate::vibrancy::{self, Backdrop};
 
 /// Between the popover and its button, and between it and the edges of the display.
 const GAP: f64 = 6.0;
@@ -46,36 +41,6 @@ pub(super) fn page_of(window: AnyWindowHandle, cx: &App) -> Option<AnyWindowHand
         .0
         .get(&window.window_id())
         .copied()
-}
-
-/// As the main window has it: not on an older macOS, in full screen, or while the system reduces
-/// transparency.
-pub(super) fn has_glass(cx: &App) -> bool {
-    vibrancy::current(cx) == Backdrop::Glass && Glass::offered().is_some()
-}
-
-/// A popover takes the keys while its page stays the app's main window, as with AppKit's own.
-/// gpui lets its panels be the main window, and the page behind one then turns inactive: its
-/// window buttons go grey, and gpui no longer finds it as the active window.
-fn never_main() {
-    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
-        Bool::NO
-    }
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let method = AnyClass::get(c"GPUIPanel")
-            .and_then(|panel| panel.instance_method(sel!(canBecomeMainWindow)));
-        let Some(method) = method else {
-            return log::warn!("gpui's panels have changed: a popover can take over from its page");
-        };
-        // SAFETY: the method takes nothing and answers a BOOL, as `no` does.
-        unsafe {
-            method.set_implementation(std::mem::transmute::<
-                extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
-                Imp,
-            >(no));
-        }
-    });
 }
 
 /// What the button remembers from one frame to the next.
@@ -156,10 +121,7 @@ impl Shown {
         let native = sheet.read(cx).native.clone();
         cx.spawn(async move |cx| {
             if let Some(native) = native {
-                if let Some(page) = native.parentWindow() {
-                    page.removeChildWindow(&native);
-                }
-                native.orderOut(None);
+                part(&native);
             }
             let _ = cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()));
         })
@@ -186,21 +148,6 @@ impl Ask {
             return;
         }
         let page_handle = window.window_handle();
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                point(px(0.0), px(0.0)),
-                FIRST_SIZE,
-            ))),
-            titlebar: None,
-            focus: false,
-            show: false,
-            kind: WindowKind::PopUp,
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..WindowOptions::default()
-        };
         let close = Rc::new({
             let (shown, told) = (self.shown.clone(), self.told.clone());
             move |cx: &mut App| {
@@ -213,11 +160,12 @@ impl Ask {
             }
         });
         let mut made = None;
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options(FIRST_SIZE), |window, cx| {
             let sheet = cx.new(|cx| Sheet {
                 content: self.content.clone(),
                 button: self.place.clone(),
                 anchor: self.anchor,
+                window: window.window_handle(),
                 native: native_window(window),
                 page,
                 glass: Glass::offered(),
@@ -271,6 +219,7 @@ struct Sheet {
     /// Where the button stands in the page.
     button: Rc<Cell<Bounds<Pixels>>>,
     anchor: Anchor,
+    window: AnyWindowHandle,
     native: Option<Retained<NSWindow>>,
     page: Retained<NSWindow>,
     glass: Option<Glass>,
@@ -288,8 +237,8 @@ impl Sheet {
         };
         let (page, button) = (self.page.clone(), self.button.get());
         let (anchor, size) = (self.anchor, self.size);
-        let dark = cx.rush_theme().is_dark;
-        cx.spawn(async move |_| {
+        let (window, dark) = (self.window, cx.rush_theme().is_dark);
+        cx.spawn(async move |cx| {
             let Some(room) = page.screen().map(|screen| screen.visibleFrame()) else {
                 return;
             };
@@ -301,15 +250,10 @@ impl Sheet {
             native.setFrame_display(stand_by(button, size, anchor, room), true);
             native.invalidateShadow();
             if first {
-                native.setHidesOnDeactivate(false);
-                // In front of its own page only, on the page's desktop, and moving with it.
-                native.setLevel(page.level());
-                native.setCollectionBehavior(NSWindowCollectionBehavior::empty());
-                never_main();
-                // SAFETY: neither window is the other's parent yet.
-                unsafe { page.addChildWindow_ordered(&native, NSWindowOrderingMode::Above) };
+                join(&page, &native);
                 native.makeKeyWindow();
             }
+            let _ = cx.update(|cx| window.update(cx, |_, window, _| draw_anew(window)));
         })
         .detach();
     }
@@ -355,18 +299,6 @@ impl Render for Sheet {
                 ),
             )
     }
-}
-
-/// A place in the window's content, on the screens as AppKit counts them: up from the bottom left
-/// corner of the main one.
-fn on_screen(window: &NSWindow, place: Bounds<Pixels>) -> Option<NSRect> {
-    let view = window.contentView()?;
-    let height = view.bounds().size.height;
-    let place = NSRect::new(
-        NSPoint::new(f64::from(place.left()), height - f64::from(place.bottom())),
-        NSSize::new(f64::from(place.size.width), f64::from(place.size.height)),
-    );
-    Some(window.convertRectToScreen(view.convertRect_toView(place, None)))
 }
 
 /// Where a popover of this size stands: on the side of the button that `anchor` names, on the

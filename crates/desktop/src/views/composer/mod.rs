@@ -2092,7 +2092,8 @@ impl Drop for Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rush = *cx.rush_theme();
-        if self.on_glass {
+        let page = rush;
+        if self.on_glass || crate::theme::glass_box::on_glass_box(window, cx) {
             rush = rush.on_glass();
         }
         if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
@@ -2269,7 +2270,8 @@ impl Render for Composer {
                         .child(label),
                 )
             })
-            .children(self.render_mention(rush, cx));
+            // The list floats over the page, on a face of its own.
+            .children(self.render_mention(if self.on_glass { rush } else { page }, cx));
 
         v_flex()
             .w_full()
