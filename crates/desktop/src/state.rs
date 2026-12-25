@@ -2221,6 +2221,19 @@ impl AppState {
         self.refresh_setup_catalog(cx);
     }
 
+    /// Asks again for the catalogs that did not come.
+    pub fn retry_provider_models(&mut self, cx: &mut Context<Self>) {
+        if self.api.is_some() {
+            self.failed_provider_models.clear();
+            self.force_refresh_setup_catalog(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn setup_catalog_loading(&self) -> bool {
+        self.setup_catalog_loading
+    }
+
     /// Loads provider profiles and each one's model catalog; failed catalog fetches are
     /// recorded so the picker shows an error state rather than spinning on "Loading models…".
     pub fn refresh_setup_catalog(&mut self, cx: &mut Context<Self>) {
@@ -2275,6 +2288,11 @@ impl AppState {
                     state.provider_models = models;
                     state.failed_provider_models = failed;
                     state.setup_catalog_loaded_at = Some(std::time::Instant::now());
+                } else {
+                    // Nothing new came: what is still missing has failed, and is not on its way.
+                    let missing = state.provider_profiles.iter().map(|p| &p.id);
+                    let missing = missing.filter(|id| !state.provider_models.contains_key(*id));
+                    state.failed_provider_models.extend(missing.cloned());
                 }
             },
         );

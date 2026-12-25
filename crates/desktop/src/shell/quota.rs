@@ -169,16 +169,23 @@ impl ExhaustedQuota {
     /// `Claude Code limit reached, resets 20:02`, with the weekday or date when the reset is
     /// not today (the hover card's reset format, lower-cased to read mid-sentence).
     pub(crate) fn tooltip(&self, now: DateTime<Local>) -> String {
-        let reset = format_reset_relative(self.resets_at.as_deref(), now).map(|text| {
-            let mut chars = text.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_lowercase().chain(chars).collect()
-            })
-        });
-        match reset {
-            Some(reset) => format!("{} limit reached, {reset}", self.name),
-            None => format!("{} limit reached", self.name),
-        }
+        format!("{} limit reached{}", self.name, self.reset(now))
+    }
+
+    /// The same where the provider's name already stands: `Limit reached, resets 20:02`.
+    pub(crate) fn note(&self, now: DateTime<Local>) -> String {
+        format!("Limit reached{}", self.reset(now))
+    }
+
+    /// `, resets 20:02`, or nothing when the server did not say.
+    fn reset(&self, now: DateTime<Local>) -> String {
+        let Some(text) = format_reset_relative(self.resets_at.as_deref(), now) else {
+            return String::new();
+        };
+        let mut letters = text.chars();
+        let first = letters.next().map(char::to_lowercase);
+        let reset: String = first.into_iter().flatten().chain(letters).collect();
+        format!(", {reset}")
     }
 }
 
@@ -905,5 +912,6 @@ mod tests {
             ..at(today)
         };
         assert_eq!(unknown.tooltip(local_now), "Codex limit reached");
+        assert_eq!(at(today).note(local_now), "Limit reached, resets 20:02");
     }
 }

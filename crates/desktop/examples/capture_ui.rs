@@ -138,6 +138,9 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "brain_search_hidden",
 ];
 
+/// The inspector's "Model" row.
+const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
+
 /// The composer's text area, above the window's bottom edge.
 const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
 
@@ -636,7 +639,28 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work button opens that task's dialog on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 691.0)),
+        click_scene("home_setup_model", setup_home, SETUP_MODEL),
+        // The picker with many providers: what bots use first, one of them out of quota, a long
+        // catalog folded. Then a search over all of them, the arrow keys, and what did not load.
+        click_scene("home_models", setup_home_models, SETUP_MODEL),
+        Scene {
+            text: Some("opus 5"),
+            ..click_scene("home_models_search", setup_home_models, SETUP_MODEL)
+        },
+        Scene {
+            text: Some("sonata"),
+            ..click_scene("home_models_none", setup_home_models, SETUP_MODEL)
+        },
+        steps_scene(
+            "home_models_all",
+            setup_home_models,
+            Some(SETUP_MODEL),
+            &[],
+            Some(
+                "down down down down down down down down down down down down down down down down enter",
+            ),
+        ),
+        click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
         // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -2189,6 +2213,98 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// Four providers as people have them: two sign-ins, a CLI, and a router with hundreds of models.
+fn setup_home_models(state: &mut AppState) {
+    let profile = |id: &str, name: &str, kind: &str, model: &str| ProviderProfileSummary {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        provider_kind: kind.to_owned(),
+        auth_method: None,
+        base_url: None,
+        default_model: model.to_owned(),
+    };
+    state.provider_profiles.extend([
+        profile("cli:opencode", "OpenCode", "opencode", "big-pickle"),
+        profile(
+            "openrouter",
+            "OpenRouter",
+            "openrouter",
+            "deepseek/deepseek-v4",
+        ),
+    ]);
+    let efforts = ["low", "medium", "high"];
+    let models = |list: serde_json::Value| -> Vec<AvailableModel> {
+        serde_json::from_value(list).expect("models")
+    };
+    state.provider_models.insert(
+        "codex-prolite".to_owned(),
+        models(json!([
+            { "id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "reasoning_efforts": efforts,
+              "description": "Flagship for complex coding, design and research" },
+            { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "reasoning_efforts": efforts },
+            { "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "reasoning_efforts": efforts },
+        ])),
+    );
+    state.provider_models.insert(
+        "claude-max".to_owned(),
+        models(json!([
+            { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "reasoning_efforts": [] },
+        ])),
+    );
+    state.provider_models.insert(
+        "cli:opencode".to_owned(),
+        models(json!([
+            { "id": "big-pickle", "name": "Big Pickle", "is_free": true },
+            { "id": "kimi-k3", "name": "Kimi K3" },
+        ])),
+    );
+    let mut router = vec![
+        json!({ "id": "anthropic/claude-opus-5.5", "name": "Anthropic: Claude Opus 5.5", "released_at": 90 }),
+        json!({ "id": "anthropic/claude-opus-4.6", "name": "Anthropic: Claude Opus 4.6", "released_at": 40 }),
+        json!({ "id": "deepseek/deepseek-v4", "name": "DeepSeek: DeepSeek V4", "released_at": 80 }),
+        json!({ "id": "google/gemini-3.5-pro", "name": "Google: Gemini 3.5 Pro", "released_at": 95 }),
+        json!({ "id": "qwen/qwen3.5-coder-480b:free", "name": "Qwen: Qwen3.5 Coder 480B (free)", "is_free": true, "released_at": 92 }),
+    ];
+    router.extend((0..340).map(|n| {
+        json!({ "id": format!("meta/llama-{n}b"), "name": format!("Meta: Llama 3.{} {n}B", n % 4) })
+    }));
+    state
+        .provider_models
+        .insert("openrouter".to_owned(), models(router.into()));
+    for (bot, profile, model) in [
+        ("main", "codex-prolite", "gpt-6.2-sol"),
+        ("architect", "claude-max", "claude-opus-5-5"),
+        ("builder", "claude-max", "claude-opus-5-5"),
+        ("reviewer", "claude-max", "claude-opus-5-5"),
+        ("build-lead", "openrouter", "google/gemini-3.5-pro"),
+    ] {
+        if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == bot) {
+            agent.profile_id = Some(profile.to_owned());
+            agent.model = Some(model.to_owned());
+        }
+    }
+    if let Some(usage) = state
+        .subscriptions
+        .iter_mut()
+        .find(|usage| usage.profile_id == "claude-max")
+    {
+        usage.windows[0].used_percent = 100.0;
+        usage.windows[0].resets_at =
+            Some((chrono::Utc::now() + chrono::Duration::minutes(95)).to_rfc3339());
+    }
+}
+
+/// One provider did not answer, and one has not yet.
+fn setup_home_models_failed(state: &mut AppState) {
+    setup_home_models(state);
+    state.provider_models.remove("claude-max");
+    state.provider_models.remove("cli:opencode");
+    state.failed_provider_models.insert("claude-max".to_owned());
+    state.subscriptions.clear();
+}
 
 /// A widget with a tone alias (`warning`), an unknown tone, a misspelt name in an
 /// expression and a node type the desktop does not have, then a ```ui fence with a tone alias.
@@ -6751,7 +6867,7 @@ fn apply_base_fixture(state: &mut AppState) {
                 .map(str::to_owned)
                 .to_vec(),
         ),
-        is_free: None,
+        ..AvailableModel::default()
     };
     state.provider_models.insert(
         "codex-prolite".to_owned(),

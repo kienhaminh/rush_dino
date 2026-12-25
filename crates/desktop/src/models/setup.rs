@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One model in a provider profile's catalog (`/api/providers/:id/models`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct AvailableModel {
     pub id: String,
     #[serde(default)]
@@ -15,6 +15,22 @@ pub struct AvailableModel {
     /// Set when the catalog knows the model costs nothing per token.
     #[serde(default)]
     pub is_free: Option<bool>,
+    /// What it is good for, in its provider's words.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// When it came out, in Unix seconds, when the catalog says; [`Self::released`] also knows
+    /// where OpenRouter's says it.
+    #[serde(default)]
+    pub released_at: Option<i64>,
+    #[serde(default)]
+    pub openrouter: Option<OpenRouterFacts>,
+}
+
+/// What OpenRouter's catalog says apart from the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OpenRouterFacts {
+    #[serde(default)]
+    pub created_at: Option<i64>,
 }
 
 impl AvailableModel {
@@ -22,11 +38,22 @@ impl AvailableModel {
         self.is_free == Some(true)
     }
 
+    pub fn released(&self) -> Option<i64> {
+        self.released_at
+            .or_else(|| self.openrouter.as_ref()?.created_at)
+    }
+
     /// Display name; a free model drops the "(FREE)" suffix because its Free tag says it.
     pub fn label(&self) -> String {
         let label = model_display_name(&self.id, self.name.as_deref());
-        match label.strip_suffix(" (FREE)") {
-            Some(base) if self.is_free() => base.to_owned(),
+        let base = label
+            .len()
+            .checked_sub(" (FREE)".len())
+            .and_then(|at| label.split_at_checked(at));
+        match base {
+            Some((base, end)) if self.is_free() && end.eq_ignore_ascii_case(" (FREE)") => {
+                base.to_owned()
+            }
             _ => label,
         }
     }
@@ -226,9 +253,8 @@ mod tests {
     fn model(id: &str, efforts: Option<&[&str]>) -> AvailableModel {
         AvailableModel {
             id: id.to_owned(),
-            name: None,
             reasoning_efforts: efforts.map(|e| e.iter().map(|s| (*s).to_owned()).collect()),
-            is_free: None,
+            ..AvailableModel::default()
         }
     }
 
@@ -242,6 +268,9 @@ mod tests {
         // The Free tag replaces the "(FREE)" the display name derives from a `:free` id.
         let routed = parse(serde_json::json!({ "id": "deepseek-chat:free", "is_free": true }));
         assert_eq!(routed.label(), "DeepSeek Chat");
+        let named =
+            serde_json::json!({ "id": "q", "name": "Qwen: Qwen3 Coder (free)", "is_free": true });
+        assert_eq!(parse(named).label(), "Qwen3 Coder");
         assert!(!parse(serde_json::json!({ "id": "gpt", "is_free": false })).is_free());
         assert!(!parse(serde_json::json!({ "id": "gpt" })).is_free());
     }

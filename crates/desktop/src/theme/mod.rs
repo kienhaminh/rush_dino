@@ -29,6 +29,7 @@ mod dialogs;
 mod focus;
 pub mod menu;
 mod motion;
+mod options;
 #[cfg(target_os = "macos")]
 mod placed;
 pub mod popover;
@@ -43,6 +44,7 @@ pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
 pub use motion::*;
+pub use options::*;
 pub use sideways::{Sideways, fade_below, left_below};
 pub use sliders::*;
 pub use stage::*;

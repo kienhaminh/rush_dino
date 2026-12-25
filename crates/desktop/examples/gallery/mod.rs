@@ -637,6 +637,25 @@ impl Gallery {
                     t::pick_row(h_flex().id(name).px_2().py_2(), open, r).child(name)
                 }),
             ))
+            .child(
+                t::sheet_surface(v_flex().w(px(320.)).p_2(), r)
+                    .child(t::option_heading(None, "Used by Your Bots", r))
+                    .child(
+                        t::option_row("option-on", "Everyday model", true, true, r)
+                            .child(t::option_note("Dino", r)),
+                    )
+                    .child(
+                        t::option_row("option-off", "Careful model", false, false, r)
+                            .child(t::tag("Free", TagTone::Success, r)),
+                    )
+                    .child(t::option_led(
+                        "option-act",
+                        Some(t::option_mark(IconName::Settings, r).into_any_element()),
+                        "Manage Providers",
+                        false,
+                        r,
+                    )),
+            )
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar

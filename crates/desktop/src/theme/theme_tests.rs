@@ -1167,6 +1167,29 @@ fn a_picked_row_is_told_by_its_fill() {
     }
 }
 
+// Failure cases: a heading of another height, which a list that counts its lines would cut; a
+// highlight that swallows what the line says at its end, or that does not show.
+#[test]
+fn a_list_to_choose_from_has_one_height_of_line_and_a_highlight_to_read_on() {
+    use super::{OPTION_HEIGHT, option_heading, option_note, option_row};
+    let height = |style: &mut gpui::StyleRefinement| style.size.height;
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut lit = option_row("lit", "Model", true, true, &rush);
+        let mut plain = option_row("plain", "Model", false, false, &rush);
+        let mut heading = option_heading(None, "Provider", &rush);
+        for line in [lit.style(), plain.style(), heading.style()] {
+            assert_eq!(height(line), Some(OPTION_HEIGHT.into()));
+        }
+        assert_eq!(plain.style().background, None);
+        let fill = lit.style().background.as_ref().and_then(|f| f.color());
+        assert_eq!(fill, Some(rush.tonal_hover.into()));
+        let face = over(rush.tonal_hover, rush.raised);
+        assert!(contrast_ratio(face, rush.raised) >= 1.15);
+        let said = option_note("Dino", &rush).style().text.color;
+        assert!(said.is_some_and(|said| contrast_ratio(said, face) >= 4.5));
+    }
+}
+
 #[test]
 fn text_on_a_lit_stage_keeps_its_contrast_whatever_the_stage_shows() {
     let levels = [0, 128, 255];
