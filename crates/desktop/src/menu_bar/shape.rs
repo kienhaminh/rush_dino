@@ -3,8 +3,8 @@
 //! shadow have room; all lengths count from the window's top left corner.
 
 use gpui::{
-    Bounds, BoxShadow, Hsla, IntoElement, PathBuilder, Pixels, Point, Size, Styled as _, Window,
-    canvas, point, px, size,
+    Bounds, BoxShadow, ContentMask, Hsla, IntoElement, PathBuilder, Pixels, Point, Size,
+    Styled as _, Window, canvas, point, px, size,
 };
 
 /// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
@@ -13,7 +13,7 @@ pub const PANEL_WIDTH: Pixels = px(380.0);
 pub(super) const SHEET_RADIUS: Pixels = px(26.0);
 /// How far the arrow stands out of the sheet, and how wide it is where it leaves it.
 pub(super) const ARROW: f32 = 10.0;
-const ARROW_FOOT: Pixels = px(36.0);
+const ARROW_FOOT: Pixels = px(32.0);
 /// Between the menu bar and the tip of the arrow.
 const TIP_GAP: f32 = 2.0;
 /// From the menu bar to the sheet.
@@ -71,7 +71,8 @@ impl Outline {
             sheet,
             corners: between(DROP.height / 2.0, SHEET_RADIUS),
             arrow,
-            solid: (open / 0.12).min(1.0),
+            // Long enough for a few frames, or the end of folding looks cut off.
+            solid: (open / 0.5).min(1.0),
             content: text.clamp(0.0, 1.0),
         }
     }
@@ -132,32 +133,34 @@ pub fn ground(
     .size_full()
 }
 
-/// A bell that stands on the sheet and covers the ring at its foot.
+/// A point with hollow sides and a soft foot that covers the ring under it, as the glass has it.
 fn paint_arrow(tip: Point<Pixels>, face: Hsla, ring: Hsla, window: &mut Window) {
-    let foot = tip.y + px(ARROW);
-    let half = ARROW_FOOT / 2.0;
-    let bell = |mut path: PathBuilder, lift: Pixels, closed: bool| {
-        path.move_to(point(tip.x - half, foot + lift));
-        path.cubic_bezier_to(
-            point(tip.x, tip.y + lift),
-            point(tip.x - half * 0.45, foot + lift),
-            point(tip.x - half * 0.4, tip.y + lift),
-        );
-        path.cubic_bezier_to(
-            point(tip.x + half, foot + lift),
-            point(tip.x + half * 0.4, tip.y + lift),
-            point(tip.x + half * 0.45, foot + lift),
-        );
+    let half = f32::from(ARROW_FOOT) / 2.0;
+    let arrow = |mut path: PathBuilder, lift: f32, closed: bool| {
+        // From the middle of the arrow, and down from its tip.
+        let at = |aside: f32, down: f32| point(tip.x + px(aside), tip.y + px(down + lift));
+        path.move_to(at(-half, ARROW));
+        path.cubic_bezier_to(at(-1.6, 0.7), at(-3.0, ARROW), at(-3.5, 1.5));
+        path.curve_to(at(1.6, 0.7), at(0.0, -0.5));
+        path.cubic_bezier_to(at(half, ARROW), at(3.5, 1.5), at(3.0, ARROW));
         if closed {
             path.close();
         }
         path.build()
     };
-    if let Ok(path) = bell(PathBuilder::fill(), px(0.0), true) {
+    if let Ok(path) = arrow(PathBuilder::fill(), 0.0, true) {
         window.paint_path(path, face);
     }
-    if let Ok(path) = bell(PathBuilder::stroke(px(1.0)), px(-0.5), false) {
-        window.paint_path(path, ring);
+    // The ends of the foot lie on the sheet's own ring, which would show twice there.
+    let rises = px(half * 0.72);
+    let bounds = Bounds::from_corners(
+        point(tip.x - rises, tip.y - px(1.0)),
+        point(tip.x + rises, tip.y + px(ARROW)),
+    );
+    if let Ok(path) = arrow(PathBuilder::stroke(px(1.0)), -0.5, false) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            window.paint_path(path, ring);
+        });
     }
 }
 
@@ -190,7 +193,7 @@ mod tests {
     // Failure case: an icon in the corner of the display, with the arrow torn off the sheet.
     #[test]
     fn the_arrow_stays_off_the_round_corners() {
-        for (at, stands) in [(px(-40.0), px(44.0)), (px(379.0), PANEL_WIDTH - px(44.0))] {
+        for (at, stands) in [(px(-40.0), px(42.0)), (px(379.0), PANEL_WIDTH - px(42.0))] {
             assert_eq!(Outline::new((1.0, 1.0), TALL, at).arrow, BESIDE + stands);
         }
     }
