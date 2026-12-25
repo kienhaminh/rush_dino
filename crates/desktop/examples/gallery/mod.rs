@@ -726,8 +726,8 @@ impl Gallery {
             .child(
                 t::menu_button("size-toolbar-menu", "All files", r).dropdown_menu(|menu, _, _| {
                     menu.min_w(px(200.))
-                        .item(t::menu_item("New folder", Some(IconName::Folder), "⇧⌘N"))
-                        .item(t::menu_item("Copy", None, "⌘C"))
+                        .item(MenuItem::new("New folder").icon(IconName::Folder).keys("⇧⌘N"))
+                        .item(MenuItem::new("Copy").keys("⌘C"))
                 }),
             )
             .child(t::segmented(
