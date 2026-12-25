@@ -360,6 +360,7 @@ def unused_exports():
 RAW_STRING = re.compile(r'\br(#+)".*?"\1', re.S)
 MOD_DECL = re.compile(r'^[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;', re.M)
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*$')
+CFG_PATH_ATTR = re.compile(r'^\s*#\[cfg_attr\(.*?,\s*path\s*=\s*"([^"]+)"\s*,?\s*\)\]\s*$')
 MOD_RS_NAMES = ("mod.rs", "lib.rs", "main.rs", "build.rs")
 CRATE_ROOT_DIRS = ("tests", "benches", "examples", "bin")
 
@@ -378,7 +379,11 @@ def declared_modules(path, *, target_root=False):
         for line in reversed(text[: match.start()].rstrip().splitlines()):
             if not line.strip().startswith("#["):
                 break
-            if attr := PATH_ATTR.search(line):
+            # Each platform can select a different file. A conditional path
+            # alone still permits the ordinary module on other targets.
+            if attr := CFG_PATH_ATTR.match(line):
+                yield os.path.normpath(source.parent / attr.group(1))
+            elif attr := PATH_ATTR.search(line):
                 explicit = attr.group(1)
                 break
         if explicit:
