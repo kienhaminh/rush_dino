@@ -101,15 +101,15 @@ fn page_x0(w: f32) -> f32 {
     side_width(w)
 }
 
-/// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
-/// sidebar, or after the notch when it is hidden.
-fn tab_x(w: f32, index: usize) -> f32 {
-    let first = if side_width(w) > 0.0 {
-        side_width(w) + 112.0
+/// Centre of the Skills tab, after Memory in the Brain header.
+fn skills_tab_x(w: f32) -> f32 {
+    let sidebar = side_width(w);
+    let memory = if sidebar > 0.0 {
+        sidebar + 112.0
     } else {
         221.0
     };
-    first + [0.0, 72.0, 144.0][index]
+    memory + 72.0
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -920,7 +920,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
@@ -944,11 +944,11 @@ fn scenes() -> Vec<Scene> {
             setup_brain_undo_failed,
             |w, _| (w - 56.0, 66.0),
         ),
-        click_scene("brain_skills", setup_brain, |w, _| (tab_x(w, 1), 23.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (skills_tab_x(w), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),

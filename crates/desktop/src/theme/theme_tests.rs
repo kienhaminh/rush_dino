@@ -96,36 +96,20 @@ fn avatar_accents_keep_their_foreground_and_fill_visible_in_both_themes() {
 #[test]
 fn dark_theme_meets_wcag_contrast_targets() {
     let t = RushTheme::dark();
-    let worst = t.surface;
-    assert!(contrast_ratio(t.text, worst) >= 15.0);
-    assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
-    assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
-    assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
-    assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.5);
-    assert!(contrast_ratio(t.on_accent, t.accent) >= 4.9);
-    for (name, color) in [
-        ("accent_text", t.accent_text),
-        ("attention", t.attention),
-        ("success", t.success),
-        ("danger", t.danger),
-        ("syntax_keyword", t.syntax_keyword),
-    ] {
-        let ratio = contrast_ratio(color, worst);
-        assert!(ratio >= 5.6, "{name} contrast {ratio:.2} < 5.6");
-    }
-    // Primary actions wear the indigo accent (DESIGN_RULES.md).
-    assert_eq!(t.primary, t.accent);
+    assert_theme_contrast(&t, t.surface, 5.6);
 }
 
 #[test]
 fn light_theme_meets_wcag_contrast_floors() {
     let t = RushTheme::light();
-    let worst = t.item;
+    assert_theme_contrast(&t, t.item, 4.2);
+}
+
+fn assert_theme_contrast(t: &RushTheme, worst: Hsla, color_floor: f64) {
     assert!(contrast_ratio(t.text, worst) >= 15.0);
     assert!(contrast_ratio(t.on_primary, t.primary) >= 4.9);
     assert!(contrast_ratio(t.on_primary, t.primary_hover) >= 4.5);
     assert!(contrast_ratio(t.text_muted, worst) >= 5.6);
-
     assert!(contrast_ratio(t.text_subtle, t.fill) >= 4.5);
     assert!(contrast_ratio(t.on_accent, t.accent) >= 4.9);
     for (name, color) in [
@@ -136,7 +120,10 @@ fn light_theme_meets_wcag_contrast_floors() {
         ("syntax_keyword", t.syntax_keyword),
     ] {
         let ratio = contrast_ratio(color, worst);
-        assert!(ratio >= 4.2, "{name} contrast {ratio:.2} < 4.2");
+        assert!(
+            ratio >= color_floor,
+            "{name} contrast {ratio:.2} < {color_floor}"
+        );
     }
     // Primary actions wear the indigo accent (DESIGN_RULES.md).
     assert_eq!(t.primary, t.accent);

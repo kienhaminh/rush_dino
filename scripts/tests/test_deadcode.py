@@ -141,6 +141,19 @@ class WorkspaceScan(unittest.TestCase):
         self.assertEqual(deadcode.unused_symbols([ui], definitions, set()),
                          [f"{reader}:3 fn unused", f"{ui}:7 fn decode"])
 
+    def test_conditional_module_paths_include_each_platform_and_default_fallback(self):
+        self.ui.write_text(
+            '#[cfg_attr(target_os = "macos", path = "mac.rs")]\n'
+            '#[cfg_attr(not(target_os = "macos"), path = "elsewhere.rs")]\n'
+            'mod native;\n'
+            '#[cfg_attr(test, path = "fake.rs")]\n'
+            'mod client;\n'
+        )
+        paths = set(deadcode.declared_modules("crates/desktop/src/lib.rs"))
+        for file in ("mac.rs", "elsewhere.rs", "fake.rs", "client.rs"):
+            self.assertIn(f"crates/desktop/src/{file}", paths)
+        self.assertNotIn("crates/desktop/src/obsolete.rs", paths)
+
     def test_gated_targets_reach_only_their_declared_modules(self):
         manifest = self.desktop / "Cargo.toml"
         manifest.write_text(
