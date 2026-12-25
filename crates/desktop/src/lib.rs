@@ -10,6 +10,7 @@ pub mod exports;
 pub mod fonts;
 pub mod frame_render;
 pub mod macos_app;
+pub mod menu_bar;
 pub mod models;
 pub mod native_ui;
 pub mod operator_avatar;

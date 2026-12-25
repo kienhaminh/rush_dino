@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::{Disableable, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::menu_bar::{self, MenuBarPrefs};
 use crate::state::AppState;
 use crate::theme::{
     AppearancePreference, RushTheme, detail_list, ghost_button, secondary_button, toggle,
@@ -137,12 +138,10 @@ pub fn render_app_section(
     )
     .into_any_element();
 
-    let mut rows = vec![
-        render_avatar_row(view, rush, cx),
-        appearance_row,
-        render_version_row(view, rush, cx),
-        developer_row,
-    ];
+    let mut rows = vec![render_avatar_row(view, rush, cx), appearance_row];
+    rows.extend(menu_bar_rows(rush, cx));
+    rows.push(render_version_row(view, rush, cx));
+    rows.push(developer_row);
     if let Some(err) = avatar_error {
         rows.push(
             div()
@@ -166,6 +165,49 @@ pub fn render_app_section(
         .child(page_header("App", rush))
         .child(detail_list(rows, rush))
         .into_any_element()
+}
+
+/// The icon in the menu bar and the keys that open its panel, where there is a menu bar.
+fn menu_bar_rows(rush: &RushTheme, cx: &App) -> Vec<AnyElement> {
+    let Some(prefs) = cx.try_global::<MenuBarPrefs>().copied() else {
+        return Vec::new();
+    };
+    let icon = settings_row(
+        "Menu bar icon",
+        None,
+        Some(
+            "Message Dino and see what your bots are doing from the menu bar. While it's on, \
+             closing the window keeps RushDino running."
+                .to_owned(),
+        ),
+        [toggle("settings-menu-bar-icon", rush)
+            .checked(prefs.icon)
+            .on_change(|on: &bool, _, cx| menu_bar::set_icon(*on, cx))
+            .into_any_element()],
+        rush,
+    );
+    let mut rows = vec![icon.into_any_element()];
+    // The keys open the icon's panel, so there is nothing to choose without it.
+    if prefs.icon {
+        let keys = menu_bar::SHORTCUT;
+        let detail = if menu_bar::shortcut_taken(cx) {
+            format!("Another app already uses {keys}.")
+        } else {
+            format!("Press {keys} in any app to message Dino.")
+        };
+        let shortcut = settings_row(
+            "Open from any app",
+            None,
+            Some(detail),
+            [toggle("settings-menu-bar-shortcut", rush)
+                .checked(prefs.shortcut)
+                .on_change(|on: &bool, _, cx| menu_bar::set_shortcut(*on, cx))
+                .into_any_element()],
+            rush,
+        );
+        rows.push(shortcut.into_any_element());
+    }
+    rows
 }
 
 /// "RushDino 0.1.4" and whether a newer desktop app is out, with a quiet check and, when one

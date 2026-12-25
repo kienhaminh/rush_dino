@@ -59,6 +59,7 @@ impl RootShell {
         // them on activation.
         let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
             crate::vibrancy::refresh(window, cx);
+            crate::menu_bar::main_window_active(window.is_window_active(), cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             let width = window.viewport_size().width;
@@ -78,8 +79,14 @@ impl RootShell {
 
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            weak.update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
-                .unwrap_or(true)
+            let leaves = weak
+                .update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
+                .unwrap_or(true);
+            if leaves && crate::menu_bar::keeps_running(cx) {
+                crate::menu_bar::close_window(window, cx);
+                return false;
+            }
+            leaves
         });
 
         let width = window.viewport_size().width;
@@ -201,7 +208,7 @@ impl RootShell {
         if on_file && let Some(spaces) = &self.spaces_view {
             spaces.update(cx, |spaces, cx| spaces.leave_file(Leave::Back, window, cx));
         } else if self.may_leave(Leave::Window, window, cx) {
-            window.remove_window();
+            crate::menu_bar::close_window(window, cx);
         }
     }
 
@@ -218,6 +225,8 @@ impl RootShell {
         self.app_state
             .update(cx, |s, cx| s.show_section(NavSection::Spaces, cx));
         spaces.update(cx, |spaces, cx| spaces.leave_file(to, window, cx));
+        // Quit can come from the menu bar, with this window closed or behind other apps.
+        crate::menu_bar::show_app(cx);
         false
     }
 

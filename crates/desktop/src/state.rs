@@ -13,6 +13,7 @@ use crate::client::{
     SavedServers, SecretStore, ServerKind, default_secret_store, pairing,
 };
 use crate::dev_state;
+use crate::menu_bar::Watch;
 use crate::models::{
     AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote,
     BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
@@ -306,6 +307,11 @@ pub struct AppState {
     pub active_background_runs: usize,
     /// Active child subagent runs polled from `/api/background/status`.
     pub active_subagents: Vec<crate::views::settings::background::ActiveBackgroundRunEntry>,
+    /// When the turn each bot is on began, by the run's source (`agent:<bot>`).
+    pub runs_since: std::collections::BTreeMap<String, String>,
+    /// The menu bar shows what the bots do, so they and their tasks are read on every page and
+    /// while the window is closed.
+    pub(crate) menu_bar: Watch,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -510,6 +516,31 @@ impl AppState {
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
+        self.send_files_to(self.active_peer_bot_id(), message, done, cx);
+    }
+
+    /// Sends what was written in the menu bar to Dino, whichever chat the app shows. `done` says
+    /// whether the server has it.
+    pub(crate) fn send_to_dino(
+        &mut self,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if message.attachments.is_empty() {
+            self.send_to_main(message.into_text(), done, cx);
+        } else {
+            self.send_files_to(None, message, done, cx);
+        }
+    }
+
+    fn send_files_to(
+        &mut self,
+        peer: Option<String>,
+        message: ComposerMessage,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let steering = self
             .conversation_state
             .as_ref()
@@ -518,7 +549,7 @@ impl AppState {
             .map(|r| ChatSteering::new(&r.id));
         let target = crate::client::source_drafts::DraftTarget::Chat {
             conversation: self.active_conversation_id.clone(),
-            peer: self.active_peer_bot_id(),
+            peer,
             run_id: steering.as_ref().map(|s| s.run_id.clone()),
             steering_request_id: steering.map(|s| s.request_id),
         };
@@ -781,6 +812,8 @@ impl AppState {
             needs_you_request: 0,
             active_background_runs: 0,
             active_subagents: Vec::new(),
+            runs_since: Default::default(),
+            menu_bar: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -1524,6 +1557,7 @@ impl AppState {
         self.bot_tasks.clear();
         self.purged_tasks = Default::default();
         self.attention_items.clear();
+        self.runs_since.clear();
         self.work_loaded = false;
         self.work_error = None;
         self.board_pulls = Default::default();
@@ -2446,6 +2480,9 @@ impl AppState {
                         if let Some(bot_id) = state.active_peer_bot_id() {
                             state.refresh_direct_bot_messages(bot_id, cx);
                         }
+                    } else if state.server_status.is_ready() && state.menu_bar == Watch::Icon {
+                        state.refresh_agents(cx);
+                        state.refresh_work(cx);
                     }
                 });
                 if alive.is_err() {
@@ -2456,7 +2493,8 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page or the panel
+    /// under the menu bar's icon is open (with the bots, which it shows too), the open
     /// Space's tree and presence while Spaces is, presence for an open file page, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
@@ -2467,7 +2505,13 @@ impl AppState {
             loop {
                 cx.background_executor().timer(BOARD_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
-                    if state.server_status.is_ready() && state.active_section == NavSection::Board {
+                    let panel_open = state.menu_bar == Watch::Panel;
+                    if state.server_status.is_ready() && panel_open {
+                        state.refresh_agents(cx);
+                    }
+                    if state.server_status.is_ready()
+                        && (panel_open || state.active_section == NavSection::Board)
+                    {
                         state.refresh_work(cx);
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces
@@ -2691,14 +2735,14 @@ impl AppState {
     }
 
     pub fn send_message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
         let message = text.into();
-        if message.trim().is_empty() {
-            return;
-        }
         if let Some(bot_id) = self.active_peer_bot_id() {
+            let Some(api) = self.api.clone() else {
+                return;
+            };
+            if message.trim().is_empty() {
+                return;
+            }
             let target_bot = bot_id.clone();
             let peer_feed = self.peer_feed.clone();
             let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
@@ -2747,6 +2791,21 @@ impl AppState {
             );
             return;
         }
+        self.send_to_main(message, |_, _, _| {}, cx);
+    }
+
+    /// Sends `message` to Dino in the conversation Home holds. `done` says whether the server
+    /// has it.
+    pub(crate) fn send_to_main(
+        &mut self,
+        message: String,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(api) = self.api.clone().filter(|_| !message.trim().is_empty()) else {
+            done(self, false, cx);
+            return;
+        };
         let conversation_id = self.active_conversation_id.clone();
         let steering = self
             .conversation_state
@@ -2792,17 +2851,19 @@ impl AppState {
             },
             move |state, result, cx| {
                 state.remove_optimistic_message(&optimistic_id, cx);
+                let sent = result.is_ok();
                 if let Err(err) = result {
                     // No model to run on: the connect panel in place of the chat box says so,
                     // not an error card.
-                    if err.code.as_deref() == Some("provider_error") {
+                    let no_model = err.code.as_deref() == Some("provider_error");
+                    if no_model {
                         state.refresh_health(cx);
-                        if state.needs_model_provider() {
-                            return;
-                        }
                     }
-                    state.last_error = Some(err.message);
+                    if !(no_model && state.needs_model_provider()) {
+                        state.last_error = Some(err.message);
+                    }
                 }
+                done(state, sent, cx);
             },
         );
     }

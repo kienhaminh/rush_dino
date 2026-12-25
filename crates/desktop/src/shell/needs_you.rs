@@ -109,7 +109,9 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
         .needs_you
         .iter()
         .enumerate()
-        .map(|(index, request)| render_row(app_state, state, request, index, now, rush, cx))
+        .map(|(index, request)| {
+            render_row(app_state, state, request, index, (20.0, 8.0), now, rush, cx)
+        })
         .collect();
     let count = rows.len();
     let close = app_state.clone();
@@ -186,11 +188,15 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
     )
 }
 
-fn render_row(
+/// One request, in the sheet or in the menu bar's panel, whose lines have their own size of face
+/// and gap after it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_row(
     app_state: &Entity<AppState>,
     state: &AppState,
     request: &InputRequest,
     index: usize,
+    (face, gap): (f32, f32),
     now: chrono::DateTime<chrono::Utc>,
     rush: RushTheme,
     cx: &App,
@@ -224,8 +230,8 @@ fn render_row(
             h_flex()
                 .w_full()
                 .items_center()
-                .gap_2()
-                .child(render_bot_avatar(agent, avatar_id, 20.0, cx))
+                .gap(px(gap))
+                .child(render_bot_avatar(agent, avatar_id, face, cx))
                 .child(
                     div()
                         .min_w_0()
@@ -255,12 +261,13 @@ fn render_row(
         .child(
             v_flex()
                 .w_full()
-                .pl(px(28.0))
+                .pl(px(face + gap))
                 .gap_0p5()
                 .child(
                     section_heading(div())
                         .text_color(rush.text)
                         .line_clamp(2)
+                        .text_ellipsis()
                         .child(title),
                 )
                 .when_some(line.filter(|line| !line.trim().is_empty()), |this, line| {
@@ -269,6 +276,7 @@ fn render_row(
                             .type_size(TYPE_SECONDARY)
                             .text_color(rush.text_muted)
                             .line_clamp(3)
+                            .text_ellipsis()
                             .child(line),
                     )
                 }),
@@ -296,6 +304,7 @@ fn row_actions(
         let request = request.clone();
         move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
             app_state.update(cx, |s, cx| s.open_needs_you(&request, cx));
+            crate::menu_bar::show_app(cx);
         }
     };
     let answer = |values: serde_json::Value| {

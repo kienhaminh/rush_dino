@@ -307,7 +307,7 @@ fn footer(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .px(SIDEBAR_INSET)
         .gap(px(2.0))
         .items_center()
-        .children(quota::quota_rings(app_state, cx))
+        .children(quota::quota_rings(app_state, *cx.rush_theme(), cx))
         .child(div().flex_1())
         .children(background_button(app_state, cx))
         .children(updates::footer_button(app_state, cx))

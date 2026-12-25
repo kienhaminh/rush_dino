@@ -103,6 +103,39 @@ pub fn panel_slide() -> Transition {
     Transition::new(SIDEBAR_SLIDE).easing(motion_tokens().easing_move)
 }
 
+/// No motion: what has nothing to follow yet is in its place.
+pub fn at_once() -> Transition {
+    ease_out(Duration::ZERO)
+}
+
+/// How long the menu bar panel takes to unfold from its icon, and to fold back into it.
+const UNFOLD: Duration = Duration::from_millis(340);
+const FOLD: Duration = Duration::from_millis(200);
+/// Nothing of the folded panel is left on the screen: [`FOLD`] and the last frames on their way.
+pub const FOLDED: Duration = Duration::from_millis(300);
+/// How soon its text is gone, before the sheet closes over it.
+const FOLD_TEXT: Duration = Duration::from_millis(70);
+
+/// The menu bar panel comes out of its icon fast and settles softly. It leaves quicker than it
+/// came, slowly at first, while its text goes ([`panel_text`]).
+pub fn panel_unfold(open: bool) -> Transition {
+    if open {
+        Transition::new(UNFOLD).ease(ease_out_quart)
+    } else {
+        Transition::new(FOLD).easing(Easing::EaseIn)
+    }
+}
+
+/// The text on the menu bar panel comes in while the sheet still unfolds, so that the sheet is
+/// never seen empty.
+pub fn panel_text(open: bool) -> Transition {
+    if open {
+        ease_out(MOTION_PANEL)
+    } else {
+        ease_out(FOLD_TEXT)
+    }
+}
+
 /// A popover built in a view fades in and drops [`POPOVER_TRAVEL`] over [`MOTION_FAST`].
 pub fn popover_entrance() -> Animation {
     Animation::new(MOTION_FAST).with_easing(gpui::ease_out_quint())

@@ -894,7 +894,7 @@ impl GroupFeed {
                 };
                 let _ = feed.update(cx, |feed, cx| feed.send(message, cx));
             });
-        let body_el = crate::views::chat::group_bubble(&msg_id, &m.body, is_user, on_send, cx);
+        let body_el = crate::views::chat::group_bubble(&msg_id, &m.body, is_user, on_send, rush);
         let copy_text = if is_user {
             let plain = crate::models::spaces::tags_as_text(&m.body);
             crate::views::chat::parse_operator_message(&plain).text

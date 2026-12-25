@@ -38,7 +38,7 @@ pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
 pub use motion::*;
-pub use sideways::Sideways;
+pub use sideways::{Sideways, fade_below, left_below};
 pub use sliders::*;
 pub use stage::*;
 pub use states::*;
@@ -64,13 +64,15 @@ impl AppearancePreference {
     }
 }
 
-/// Corner radii: four for components, then two that are not component
+/// Corner radii: five for components, then two that are not component
 /// corners. A container that wraps a rounded child with a gap uses the child's corner plus the
 /// gap (the segmented track), so nested corners stay concentric.
 /// Controls (buttons, fields, selects, segmented), tags, chips, swatches, check marks.
 pub const RADIUS_SM: Pixels = px(6.0);
 /// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
+/// Half of a one-row box to write in ([`capsule_field`]), which keeps it as the text grows.
+pub const RADIUS_CAPSULE: Pixels = px(18.0);
 /// Lists, panels, popovers and dialogs.
 pub const RADIUS_LG: Pixels = px(14.0);
 pub const RADIUS_PILL: Pixels = px(999.0);
@@ -542,6 +544,37 @@ impl RushTheme {
 
             series: Series::light(),
         }
+    }
+
+    /// The same theme for what is drawn on a sheet of the system's glass (`menu_bar`), where
+    /// nothing opaque may cover the sheet: faces are tints of the text, a field is a lighter
+    /// pane, and quieter text is the text let through, so it follows what shines from behind
+    /// instead of sinking into it. What floats over the sheet keeps its opaque `raised` face.
+    pub fn on_glass(mut self) -> Self {
+        let text = self.text;
+        let [item, fill, selection] = if self.is_dark {
+            [0.06, 0.10, 0.16]
+        } else {
+            [0.04, 0.07, 0.12]
+        };
+        self.chrome = self.chrome.alpha(0.0);
+        self.canvas = self.canvas.alpha(0.0);
+        self.surface = if self.is_dark {
+            text.alpha(0.09)
+        } else {
+            self.surface.alpha(0.6)
+        };
+        self.sunken = text.alpha(item);
+        self.item = text.alpha(item);
+        self.item_raised = self.surface;
+        self.fill = text.alpha(fill);
+        self.selection = text.alpha(selection);
+        self.border = self.hair;
+        self.border_strong = text.alpha(0.24);
+        self.text_muted = text.alpha(0.86);
+        self.text_subtle = text.alpha(0.8);
+        self.icon = text.alpha(0.7);
+        self
     }
 
     /// `shadowControl` (web `--elevation-control`): the chosen segment only.
@@ -1137,6 +1170,12 @@ impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     }
 }
 
+/// The one-row box to write in on a small panel: a capsule set into its ground, without an edge
+/// or a shadow. The caret says that it has the keyboard.
+pub fn capsule_field<T: Styled>(frame: T, rush: &RushTheme) -> T {
+    frame.rounded(RADIUS_CAPSULE).bg(rush.fill)
+}
+
 /// Standard single-line field, the one control size: forms, dialogs and toolbars alike.
 pub fn field_control<T: Styled + Sizable>(control: T) -> T {
     control
@@ -1512,6 +1551,23 @@ pub fn action_icon(
 ) -> ThemeButton {
     let label = label.into();
     icon_button(id)
+        .icon(icon)
+        .tooltip(label.clone())
+        .accessibility_label(label)
+}
+
+/// [`action_icon`] on a sheet of glass ([`RushTheme::on_glass`]): a round face of its own, since
+/// the sheet has no bar that would hold the buttons together.
+pub fn round_icon(
+    id: impl Into<ElementId>,
+    icon: gpui_kit_assets::IconName,
+    label: impl Into<SharedString>,
+    rush: &RushTheme,
+) -> ThemeButton {
+    let label = label.into();
+    ThemeButton::custom_smooth(id, rush.fill, rush.selection, rush.selection, rush.text)
+        .size(CONTROL_HEIGHT)
+        .rounded(RADIUS_PILL)
         .icon(icon)
         .tooltip(label.clone())
         .accessibility_label(label)

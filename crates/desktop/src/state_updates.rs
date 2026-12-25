@@ -522,6 +522,7 @@ impl AppState {
         version: String,
         cx: &mut Context<Self>,
     ) {
+        crate::menu_bar::show_app_if_closed(cx);
         let Some(window) = cx
             .active_window()
             .or_else(|| cx.windows().into_iter().next())
