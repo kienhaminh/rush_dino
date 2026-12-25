@@ -3,8 +3,8 @@
 //! shadow have room; all lengths count from the window's top left corner.
 
 use gpui::{
-    Bounds, BoxShadow, Hsla, IntoElement, PathBuilder, Pixels, Point, Size, Styled as _, Window,
-    canvas, point, px, size,
+    Bounds, BoxShadow, ContentMask, Hsla, IntoElement, PathBuilder, Pixels, Point, Size,
+    Styled as _, Window, canvas, point, px, size,
 };
 
 /// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
@@ -71,7 +71,8 @@ impl Outline {
             sheet,
             corners: between(DROP.height / 2.0, SHEET_RADIUS),
             arrow,
-            solid: (open / 0.12).min(1.0),
+            // Long enough for a few frames, or the end of folding looks cut off.
+            solid: (open / 0.5).min(1.0),
             content: text.clamp(0.0, 1.0),
         }
     }
@@ -139,9 +140,9 @@ fn paint_arrow(tip: Point<Pixels>, face: Hsla, ring: Hsla, window: &mut Window) 
         // From the middle of the arrow, and down from its tip.
         let at = |aside: f32, down: f32| point(tip.x + px(aside), tip.y + px(down + lift));
         path.move_to(at(-half, ARROW));
-        path.cubic_bezier_to(at(-1.2, 0.7), at(-2.0, ARROW), at(-3.5, 2.0));
-        path.curve_to(at(1.2, 0.7), at(0.0, -0.5));
-        path.cubic_bezier_to(at(half, ARROW), at(3.5, 2.0), at(2.0, ARROW));
+        path.cubic_bezier_to(at(-1.6, 0.7), at(-3.0, ARROW), at(-3.5, 1.5));
+        path.curve_to(at(1.6, 0.7), at(0.0, -0.5));
+        path.cubic_bezier_to(at(half, ARROW), at(3.5, 1.5), at(3.0, ARROW));
         if closed {
             path.close();
         }
@@ -150,8 +151,16 @@ fn paint_arrow(tip: Point<Pixels>, face: Hsla, ring: Hsla, window: &mut Window) 
     if let Ok(path) = arrow(PathBuilder::fill(), 0.0, true) {
         window.paint_path(path, face);
     }
+    // The ends of the foot lie on the sheet's own ring, which would show twice there.
+    let rises = px(half * 0.72);
+    let bounds = Bounds::from_corners(
+        point(tip.x - rises, tip.y - px(1.0)),
+        point(tip.x + rises, tip.y + px(ARROW)),
+    );
     if let Ok(path) = arrow(PathBuilder::stroke(px(1.0)), -0.5, false) {
-        window.paint_path(path, ring);
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            window.paint_path(path, ring);
+        });
     }
 }
 

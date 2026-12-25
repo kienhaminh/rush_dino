@@ -501,13 +501,13 @@ struct Pane {
     drop: Retained<NSGlassEffectView>,
 }
 
-/// The drop that becomes the arrow: so narrow that it ends in a point, with a soft foot where it
-/// flows into the sheet. One drop and no more: the system blends three pieces of glass a little
-/// differently each time.
-const DROP: NSSize = NSSize::new(2.0, 32.0);
+/// The drop that becomes the arrow: narrow enough to end in a point, wide enough for glass inside
+/// its light edge, with a soft foot where it flows into the sheet. One drop and no more: the system
+/// blends three pieces of glass a little differently each time.
+const DROP: NSSize = NSSize::new(4.0, 32.0);
 /// How near glass comes to other glass before the two flow together. Much more, and the point
 /// stands on a shoulder.
-const FLOWS: f64 = 26.0;
+const FLOWS: f64 = 28.0;
 
 impl Glass {
     /// macOS has it since version 26.
