@@ -13,6 +13,7 @@ use crate::client::{
     SavedServers, SecretStore, ServerKind, default_secret_store, pairing,
 };
 use crate::dev_state;
+use crate::menu_bar::Watch;
 use crate::models::{
     AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote,
     BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
@@ -306,9 +307,11 @@ pub struct AppState {
     pub active_background_runs: usize,
     /// Active child subagent runs polled from `/api/background/status`.
     pub active_subagents: Vec<crate::views::settings::background::ActiveBackgroundRunEntry>,
-    /// The menu bar shows what the bots do, so they are read on every page and while the window
-    /// is closed (`menu_bar`).
-    pub(crate) in_menu_bar: bool,
+    /// When the turn each bot is on began, by the run's source (`agent:<bot>`).
+    pub runs_since: std::collections::BTreeMap<String, String>,
+    /// The menu bar shows what the bots do, so they and their tasks are read on every page and
+    /// while the window is closed.
+    pub(crate) menu_bar: Watch,
 
     pub conversations: Vec<ConversationSummary>,
     pub active_conversation_id: String,
@@ -809,7 +812,8 @@ impl AppState {
             needs_you_request: 0,
             active_background_runs: 0,
             active_subagents: Vec::new(),
-            in_menu_bar: false,
+            runs_since: Default::default(),
+            menu_bar: Default::default(),
             api: None,
             conversations: Vec::new(),
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
@@ -1553,6 +1557,7 @@ impl AppState {
         self.bot_tasks.clear();
         self.purged_tasks = Default::default();
         self.attention_items.clear();
+        self.runs_since.clear();
         self.work_loaded = false;
         self.work_error = None;
         self.board_pulls = Default::default();
@@ -2475,8 +2480,9 @@ impl AppState {
                         if let Some(bot_id) = state.active_peer_bot_id() {
                             state.refresh_direct_bot_messages(bot_id, cx);
                         }
-                    } else if state.server_status.is_ready() && state.in_menu_bar {
+                    } else if state.server_status.is_ready() && state.menu_bar == Watch::Icon {
                         state.refresh_agents(cx);
+                        state.refresh_work(cx);
                     }
                 });
                 if alive.is_err() {
@@ -2487,7 +2493,8 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page, the open
+    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page or the panel
+    /// under the menu bar's icon is open (with the bots, which it shows too), the open
     /// Space's tree and presence while Spaces is, presence for an open file page, and
     /// the server's health while it still needs a model provider.
     fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
@@ -2498,7 +2505,13 @@ impl AppState {
             loop {
                 cx.background_executor().timer(BOARD_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
-                    if state.server_status.is_ready() && state.active_section == NavSection::Board {
+                    let panel_open = state.menu_bar == Watch::Panel;
+                    if state.server_status.is_ready() && panel_open {
+                        state.refresh_agents(cx);
+                    }
+                    if state.server_status.is_ready()
+                        && (panel_open || state.active_section == NavSection::Board)
+                    {
                         state.refresh_work(cx);
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces

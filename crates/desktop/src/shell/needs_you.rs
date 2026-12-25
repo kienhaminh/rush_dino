@@ -109,7 +109,9 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
         .needs_you
         .iter()
         .enumerate()
-        .map(|(index, request)| render_row(app_state, state, request, index, now, rush, cx))
+        .map(|(index, request)| {
+            render_row(app_state, state, request, index, (20.0, 8.0), now, rush, cx)
+        })
         .collect();
     let count = rows.len();
     let close = app_state.clone();
@@ -186,12 +188,15 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
     )
 }
 
-/// One request, in the sheet or in the menu bar's panel.
+/// One request, in the sheet or in the menu bar's panel, whose lines have their own size of face
+/// and gap after it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_row(
     app_state: &Entity<AppState>,
     state: &AppState,
     request: &InputRequest,
     index: usize,
+    (face, gap): (f32, f32),
     now: chrono::DateTime<chrono::Utc>,
     rush: RushTheme,
     cx: &App,
@@ -225,8 +230,8 @@ pub(crate) fn render_row(
             h_flex()
                 .w_full()
                 .items_center()
-                .gap_2()
-                .child(render_bot_avatar(agent, avatar_id, 20.0, cx))
+                .gap(px(gap))
+                .child(render_bot_avatar(agent, avatar_id, face, cx))
                 .child(
                     div()
                         .min_w_0()
@@ -256,7 +261,7 @@ pub(crate) fn render_row(
         .child(
             v_flex()
                 .w_full()
-                .pl(px(28.0))
+                .pl(px(face + gap))
                 .gap_0p5()
                 .child(
                     section_heading(div())

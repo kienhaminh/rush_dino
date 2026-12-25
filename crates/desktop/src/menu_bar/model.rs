@@ -1,17 +1,15 @@
-//! What the menu bar says, worked out from the app's state alone: how the icon looks, which bots
-//! are at work, and the last words between the operator and Dino.
+//! What the menu bar says, worked out from the app's state alone: how the icon looks, and Dino's
+//! last words to the operator.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
+use super::brief::brief;
 use crate::models::{AgentSummary, ChatMessage, ChatRole, turn_senders};
 use crate::state::AppState;
-use crate::views::chat::presence::BotPresence;
 use crate::views::chat::renderable_message_markdown;
 
-/// How long a bot that finished keeps its row before it joins the resting ones.
-const JUST_FINISHED_MINUTES: i64 = 30;
-/// Dino's newest replies the panel shows; the ones before them are in the chat.
-const SHOWN_REPLIES: usize = 3;
+/// How long the panel goes on showing a reply that the operator has seen.
+const NEWS: TimeDelta = TimeDelta::minutes(30);
 
 /// The face of the icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -30,32 +28,9 @@ pub struct Look {
     pub face: Face,
     /// Dino answered and nobody has looked yet.
     pub unread: bool,
-    /// How many things wait for the operator, set beside the icon.
+    /// How many things are stuck or wait for the operator, set beside the icon.
     pub waiting: usize,
     pub says: String,
-}
-
-/// A bot that is at work, or stopped until the operator helps.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Busy {
-    pub id: String,
-    pub presence: BotPresence,
-}
-
-/// Dino's team as the panel lists it. Dino leads the panel and is not in it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Team {
-    /// Those that need the operator, then those at work.
-    pub busy: Vec<Busy>,
-    /// Done a moment ago, the latest first, with when.
-    pub finished: Vec<(String, String)>,
-    pub resting: Vec<String>,
-}
-
-impl Team {
-    pub fn is_empty(&self) -> bool {
-        self.busy.is_empty() && self.finished.is_empty() && self.resting.is_empty()
-    }
 }
 
 pub(crate) fn main_agent(state: &AppState) -> Option<&AgentSummary> {
@@ -71,57 +46,6 @@ pub(crate) fn main_name(state: &AppState) -> String {
         .to_owned()
 }
 
-pub(crate) fn team(state: &AppState, now: DateTime<Utc>) -> Team {
-    // What a bot asks stands under "Needs you"; its row here would say it twice.
-    let asks = |agent: &AgentSummary| {
-        state.needs_you.iter().any(|request| {
-            request
-                .agent_id
-                .as_deref()
-                .is_some_and(|id| agent.matches_id(id))
-        })
-    };
-    let mut team = Team::default();
-    let mut finished: Vec<(DateTime<Utc>, String)> = Vec::new();
-    for agent in state.agents.iter().filter(|agent| !agent.is_main()) {
-        let presence = BotPresence::of_peer(agent, false);
-        if presence.needs_you() && asks(agent) {
-            continue;
-        }
-        if presence != BotPresence::Idle {
-            team.busy.push(Busy {
-                id: agent.id.clone(),
-                presence,
-            });
-        } else if let Some(at) = finished_lately(agent, now) {
-            finished.push((at, agent.id.clone()));
-        } else {
-            team.resting.push(agent.id.clone());
-        }
-    }
-    team.busy.sort_by_key(|bot| !bot.presence.needs_you());
-    finished.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    team.finished = finished
-        .into_iter()
-        .map(|(at, id)| (id, finished_when((now - at).num_minutes())))
-        .collect();
-    team
-}
-
-fn finished_lately(agent: &AgentSummary, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let at = DateTime::parse_from_rfc3339(agent.last_completed_at.as_deref()?)
-        .ok()?
-        .with_timezone(&Utc);
-    ((now - at).num_minutes() < JUST_FINISHED_MINUTES).then_some(at)
-}
-
-fn finished_when(minutes: i64) -> String {
-    match minutes {
-        ..=0 => "Finished just now".to_owned(),
-        minutes => format!("Finished {minutes}m ago"),
-    }
-}
-
 pub(crate) fn look(state: &AppState, unread: bool) -> Look {
     if !state.server_status.is_ready() || state.server_gated() {
         return Look {
@@ -132,81 +56,47 @@ pub(crate) fn look(state: &AppState, unread: bool) -> Look {
         };
     }
     let dino = main_name(state);
-    let dino_works = BotPresence::of_main(state, main_agent(state)).is_busy();
-    let others = state
-        .agents
-        .iter()
-        .filter(|agent| !agent.is_main() && BotPresence::of_peer(agent, false).is_busy())
-        .count();
-    let waiting = state.needs_you.len();
-    let at_work = match (dino_works, others) {
-        (false, 0) => None,
-        (true, 0) => Some(format!("{dino} is working")),
-        (true, 1) => Some(format!("{dino} and 1 bot are working")),
-        (true, n) => Some(format!("{dino} and {n} bots are working")),
-        (false, 1) => Some("1 bot is working".to_owned()),
-        (false, n) => Some(format!("{n} bots are working")),
-    };
-    let face = if at_work.is_some() {
+    let brief = brief(state, Utc::now());
+    let working = brief.working_says(&dino);
+    let face = if working.is_some() {
         Face::Awake
     } else {
         Face::Asleep
     };
-    let mut says: Vec<String> = Vec::new();
-    match waiting {
-        0 => {}
-        1 => says.push("1 thing needs you".to_owned()),
-        n => says.push(format!("{n} things need you")),
-    }
-    if unread {
-        says.push(format!("New reply from {dino}"));
-    }
-    says.extend(at_work);
+    let news = unread.then(|| format!("New reply from {dino}"));
+    let says = [brief.stuck_says(), brief.needs_you_says(), news, working];
+    let mut says: Vec<String> = says.into_iter().flatten().collect();
     if says.is_empty() {
         says.push("All bots are resting".to_owned());
     }
     Look {
         face,
         unread,
-        waiting,
+        waiting: brief.calls(),
         says: says.join("\n"),
     }
 }
 
-/// The last thing the operator asked Dino and what Dino said since.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct Exchange<'a> {
-    /// What Dino had said before that, until the answer is there: the talk does not go empty, nor
-    /// the panel small, for the moment in between.
-    pub before: Option<&'a ChatMessage>,
-    pub asked: Option<&'a ChatMessage>,
-    pub replies: Vec<&'a ChatMessage>,
-}
-
-impl Exchange<'_> {
-    pub fn is_empty(&self) -> bool {
-        self.asked.is_none() && self.replies.is_empty()
-    }
-}
-
-pub(crate) fn exchange(messages: &[ChatMessage]) -> Exchange<'_> {
-    let asked = messages.iter().rposition(is_operators);
-    let since = asked.map_or(0, |at| at + 1);
-    let mut replies: Vec<&ChatMessage> = messages[since..]
+/// Dino's last words, while they are news: said since the operator last wrote, and either not seen
+/// yet or a short while ago.
+pub(crate) fn answer(
+    messages: &[ChatMessage],
+    unread: bool,
+    now: DateTime<Utc>,
+) -> Option<&ChatMessage> {
+    let since = messages
         .iter()
-        .rev()
-        .filter(|message| is_reply(message))
-        // With nothing asked in what is loaded, the newest reply alone says where things are.
-        .take(if asked.is_some() { SHOWN_REPLIES } else { 1 })
-        .collect();
-    replies.reverse();
-    Exchange {
-        before: asked
-            .filter(|_| replies.is_empty())
-            .and_then(|at| messages[..at].iter().rfind(|message| is_reply(message))),
-        asked: asked.map(|at| &messages[at]),
-        replies,
-    }
+        .rposition(is_operators)
+        .map_or(0, |at| at + 1);
+    let reply = messages[since..]
+        .iter()
+        .rfind(|message| is_reply(message))?;
+    let said_at = reply
+        .created_at
+        .as_deref()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok());
+    let lately = said_at.is_some_and(|at| now - at.with_timezone(&Utc) < NEWS);
+    (unread || lately).then_some(reply)
 }
 
 /// Dino's newest reply, to tell whether the operator has seen it.
@@ -219,7 +109,7 @@ pub(crate) fn newest_reply(messages: &[ChatMessage]) -> Option<&str> {
 }
 
 /// The operator's own words, not a turn a bot or the app started.
-fn is_operators(message: &ChatMessage) -> bool {
+pub(super) fn is_operators(message: &ChatMessage) -> bool {
     message.role == ChatRole::User && turn_senders(&message.content).is_none()
 }
 

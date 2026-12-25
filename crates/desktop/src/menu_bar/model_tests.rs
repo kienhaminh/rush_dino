@@ -65,45 +65,6 @@ fn message(id: &str, role: ChatRole, content: &str) -> ChatMessage {
     }
 }
 
-// Failure cases: a bot at work is missed, one that waits is lost below, a bot listed under
-// "Needs you" shows twice, or one that finished long ago still takes a row.
-#[test]
-fn the_team_lists_who_needs_you_then_who_works_then_who_just_finished() {
-    let mut state = state(vec![
-        bot("main", "Dino", json!({"mood": "focused"})),
-        bot("a", "Architect", json!({"mood": "focused"})),
-        bot(
-            "b",
-            "Builder",
-            json!({"lastCompletedAt": "2026-12-24T16:56:00Z"}),
-        ),
-        bot("c", "Critic", json!({"mood": "blocked"})),
-        bot(
-            "d",
-            "Driver",
-            json!({"lastCompletedAt": "2026-12-24T16:59:40Z"}),
-        ),
-        bot(
-            "e",
-            "Editor",
-            json!({"lastCompletedAt": "2026-12-24T12:00:00Z"}),
-        ),
-        bot("f", "Finder", json!({"mood": "waiting_approval"})),
-    ]);
-    state.needs_you = vec![asks("1", Some("f"))];
-    let team = team(&state, now());
-    let busy: Vec<_> = team.busy.iter().map(|bot| bot.id.as_str()).collect();
-    assert_eq!(busy, ["c", "a"]);
-    assert_eq!(
-        team.finished,
-        [
-            ("d".to_owned(), "Finished just now".to_owned()),
-            ("b".to_owned(), "Finished 4m ago".to_owned())
-        ]
-    );
-    assert_eq!(team.resting, ["e"]);
-}
-
 // Failure cases: the icon sleeps while a bot works, stays awake without a server, or its
 // tooltip leaves out what the operator has to know first.
 #[test]
@@ -128,6 +89,12 @@ fn the_icon_says_what_is_going_on() {
         "2 things need you\nNew reply from Rex\n1 bot is working"
     );
 
+    // What is stuck comes first, and counts.
+    state.agents[1].mood = crate::models::AgentMood::Blocked;
+    let stuck = look(&state, false);
+    assert_eq!((stuck.face, stuck.waiting), (Face::Asleep, 3));
+    assert_eq!(stuck.says, "1 thing is stuck\n2 things need you");
+
     state.server_status = ServerStatus::Error("refused".into());
     let away = look(&state, true);
     assert_eq!(
@@ -136,41 +103,35 @@ fn the_icon_says_what_is_going_on() {
     );
 }
 
-// Failure cases: a turn another bot started stands as the operator's words, a tool's output or
-// an empty message shows as a reply, or an old reply pushes the newest out.
+// Failure cases: a turn another bot started stands as the operator's words, a tool's output or an
+// empty message shows as a reply, or a reply from yesterday is still on the panel.
 #[test]
-fn the_exchange_is_the_last_question_and_the_newest_replies() {
+fn the_answer_is_the_newest_reply_while_it_is_news() {
     let team_turn = "[Started by agent scout, not the user]\n\nDone with the search.";
+    let said = |id: &str, minute: u32| ChatMessage {
+        created_at: Some(format!("2026-12-24T16:{minute:02}:00Z")),
+        ..message(id, ChatRole::Assistant, "Here they are")
+    };
     let messages = [
-        message("1", ChatRole::Assistant, "Earlier"),
+        said("1", 40),
         message("2", ChatRole::User, "Find me a hotel"),
-        message("3", ChatRole::Assistant, "On it"),
+        said("3", 45),
         message("4", ChatRole::Tool, "{}"),
         message("5", ChatRole::Assistant, "  "),
         message("6", ChatRole::User, team_turn),
-        message("7", ChatRole::Assistant, "Scout found four"),
-        message("8", ChatRole::Assistant, "Two have a pool"),
-        message("9", ChatRole::Assistant, "Here they are"),
     ];
-    let ids = |exchange: &Exchange<'_>| -> Vec<String> {
-        exchange.replies.iter().map(|m| m.id.clone()).collect()
+    let id = |messages: &[ChatMessage], unread: bool| {
+        answer(messages, unread, now()).map(|reply| reply.id.clone())
     };
-    let last = exchange(&messages);
-    assert_eq!(last.asked.unwrap().id, "2");
-    assert_eq!(ids(&last), ["7", "8", "9"]);
-    assert!(last.before.is_none());
-    assert_eq!(newest_reply(&messages), Some("9"));
+    assert_eq!(id(&messages, false).as_deref(), Some("3"));
+    assert_eq!(newest_reply(&messages), Some("3"));
+    // Just asked: the reply before that answers something else.
+    assert_eq!(id(&messages[..2], true), None);
+    assert_eq!(id(&[], true), None);
 
-    let nothing_asked = exchange(&messages[5..]);
-    assert!(nothing_asked.asked.is_none());
-    assert_eq!(ids(&nothing_asked), ["9"]);
-    assert!(exchange(&[]).is_empty());
-
-    // Just asked: what Dino said last stays until the answer is there.
-    let waiting = exchange(&messages[..2]);
-    assert_eq!(waiting.before.unwrap().id, "1");
-    assert_eq!(waiting.asked.unwrap().id, "2");
-    assert!(exchange(&messages[1..2]).before.is_none());
+    let old = [said("1", 10)];
+    assert_eq!(id(&old, false), None);
+    assert_eq!(id(&old, true).as_deref(), Some("1"));
 }
 
 // Failure cases: opening the app marks old replies as new, a reply that came unseen shows no
