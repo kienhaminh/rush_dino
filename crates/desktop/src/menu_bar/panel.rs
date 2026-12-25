@@ -26,7 +26,7 @@ use crate::theme::{
     self, ActiveRushTheme as _, DotTone, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     TypeScale as _,
 };
-use crate::views::chat::presence::{Work, render_presence_avatar};
+use crate::views::chat::presence::{Moves, Work, render_presence_avatar};
 use crate::views::chat::renderable_message_markdown;
 use crate::views::chat::roster::clean_message_preview;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
@@ -455,6 +455,7 @@ impl PanelView {
             } else {
                 Work::default()
             },
+            Moves::OnHover,
         );
         let row = h_flex()
             .id(SharedString::from(format!("menu-bar-line-{key}")))

@@ -25,11 +25,11 @@ Dino and teammates reply concisely in their own voices, group related thoughts i
 
 Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
 
-Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. When work starts, the portrait switches back to the bot's activity.
+Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. While the bot works, the portrait shows what it's doing.
 
 A thought bubble means the bot is thinking. A magnifying glass means it's searching, and an open book means it's reading. When the bot writes, a pencil draws short strokes and lifts between them. Paired speech bubbles show a conversation or handoff. Chat shows the current step as text. On older servers, teammates may show the book while searching.
 
-Only the portrait in this panel animates. With **Reduce Motion** enabled, the portrait shows a still pose for each activity. The bot list keeps still portraits and shows a badge when a bot needs your attention.
+In the bot list, the small portraits of bots at work move, so you can see at a glance who is busy. Every other portrait keeps still until you hover over it. With **Reduce Motion** enabled, all portraits show a still pose for each activity. A badge in the bot list means a bot needs your attention.
 
 The sidebar ends with **Configuration** (Personality, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
 
