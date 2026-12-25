@@ -13,18 +13,20 @@ use block2::RcBlock;
 use futures::channel::{mpsc::UnboundedSender, oneshot};
 use futures::future::select;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, define_class, msg_send, sel};
 use objc2::{MainThreadMarker, rc::Allocated};
 use objc2_app_kit::{
-    NSAccessibility as _, NSApplication, NSBitmapImageRep, NSCellImagePosition, NSEvent,
+    NSAccessibility as _, NSApplication, NSApplicationDidBecomeActiveNotification,
+    NSApplicationDidUnhideNotification, NSBitmapImageRep, NSCellImagePosition, NSEvent,
     NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSImage, NSMenu,
     NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength,
     NSView, NSWindow, NSWindowDidExitFullScreenNotification, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSData, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming as _,
-    NSPoint, NSRect, NSSize, NSString, ns_string,
+    NSData, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
+    NSObjectNSDelayedPerforming as _, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -165,6 +167,7 @@ pub struct StatusItem {
     item: Retained<NSStatusItem>,
     glyphs: Vec<(Glyph, Retained<NSImage>)>,
     target: Retained<Target>,
+    _front: [Watch; 2],
     mtm: MainThreadMarker,
 }
 
@@ -175,6 +178,19 @@ impl StatusItem {
         // Where the user drags it with ⌘ is kept under this name.
         item.setAutosaveName(Some(ns_string!("RushDino")));
         let button = item.button(mtm)?;
+        // SAFETY: constants of AppKit.
+        let names = unsafe {
+            [
+                NSApplicationDidBecomeActiveNotification,
+                NSApplicationDidUnhideNotification,
+            ]
+        };
+        let front = names.map(|name| {
+            let events = events.clone();
+            Watch::on(name, None, move || {
+                let _ = events.unbounded_send(Event::CameToFront);
+            })
+        });
         let target = Target::new(events, mtm);
         let _ = target.ivars().item.set(item.clone());
         button.setImagePosition(NSCellImagePosition::ImageLeft);
@@ -200,6 +216,7 @@ impl StatusItem {
                 .filter_map(|(glyph, png)| Some((glyph, picture(&png)?)))
                 .collect(),
             target,
+            _front: front,
             mtm,
         })
     }
@@ -322,6 +339,36 @@ impl Drop for ClickAway {
     }
 }
 
+/// Hears one of AppKit's notifications, for as long as it is held.
+struct Watch(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+impl Watch {
+    fn on(
+        name: &NSNotificationName,
+        sender: Option<&AnyObject>,
+        told: impl Fn() + 'static,
+    ) -> Self {
+        let told = RcBlock::new(move |_: NonNull<NSNotification>| told());
+        // SAFETY: AppKit sends the notifications watched here on the main thread, where the
+        // block was made and stays.
+        Self(unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                sender,
+                None,
+                &told,
+            )
+        })
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        // SAFETY: the observer came from this center.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver((*self.0).as_ref()) };
+    }
+}
+
 /// A window gpui made, asked for what gpui has no word for.
 #[derive(Clone)]
 pub struct NativeWindow(Retained<NSWindow>);
@@ -353,6 +400,15 @@ impl NativeWindow {
         self.0.makeKeyWindow();
     }
 
+    /// Takes the keys when no window of RushDino has them. Coming to the front, AppKit gives them
+    /// to the window that had them last, and that may be the panel, put away since.
+    pub fn take_free_keys(&self) {
+        let app = NSApplication::sharedApplication(self.0.mtm());
+        if app.isActive() && app.keyWindow().is_none() && self.0.isVisible() {
+            self.0.makeKeyWindow();
+        }
+    }
+
     pub fn place(&self, at: Rect) {
         let frame = NSRect::new(NSPoint::new(at.x, at.y), NSSize::new(at.width, at.height));
         self.0.setFrame_display(frame, true);
@@ -375,25 +431,18 @@ impl NativeWindow {
     pub async fn leave_fullscreen(&self, at_most: impl Future<Output = ()>) {
         let (left, back) = oneshot::channel();
         let left = Cell::new(Some(left));
-        let told = RcBlock::new(move |_: NonNull<NSNotification>| {
-            if let Some(left) = left.take() {
-                let _ = left.send(());
-            }
-        });
-        let center = NSNotificationCenter::defaultCenter();
-        // SAFETY: the window is the sender of this notification, and both stay on this thread.
-        let watch = unsafe {
-            center.addObserverForName_object_queue_usingBlock(
-                Some(NSWindowDidExitFullScreenNotification),
-                Some(&self.0),
-                None,
-                &told,
-            )
-        };
+        let _watch = Watch::on(
+            // SAFETY: a constant of AppKit.
+            unsafe { NSWindowDidExitFullScreenNotification },
+            Some(&self.0),
+            move || {
+                if let Some(left) = left.take() {
+                    let _ = left.send(());
+                }
+            },
+        );
         self.0.toggleFullScreen(None);
         select(back, pin!(at_most)).await;
-        // SAFETY: the observer came from this center.
-        unsafe { center.removeObserver((*watch).as_ref()) };
     }
 }
 

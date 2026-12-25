@@ -64,6 +64,10 @@ impl NativeWindow {
         match self.0 {}
     }
 
+    pub fn take_free_keys(&self) {
+        match self.0 {}
+    }
+
     pub fn place(&self, _: Rect) {
         match self.0 {}
     }

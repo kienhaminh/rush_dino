@@ -55,6 +55,8 @@ enum Event {
     HotKey,
     /// The mouse went down in another app while the panel is open.
     ClickedAway,
+    /// RushDino came to the front, or back from being hidden.
+    CameToFront,
 }
 
 /// The icon's menu, under a right click.
@@ -428,6 +430,17 @@ fn answer(event: Event, cx: &mut AsyncApp) {
             }
         }
         Event::ClickedAway | Event::MenuOpens => close_panel(cx),
+        Event::CameToFront => {
+            let native = cx.update(|cx| {
+                let bar = cx.global::<MenuBar>();
+                let main = bar.open.is_none().then_some(bar.main)?;
+                main.update(cx, |_, window, _| NativeWindow::of(window))
+                    .ok()?
+            });
+            if let Some(native) = native {
+                native.take_free_keys();
+            }
+        }
         Event::Chosen(choice) => cx.update(|cx| match choice {
             Choice::Open => show_app(cx),
             Choice::Settings => in_app(&OpenSettings, cx),
