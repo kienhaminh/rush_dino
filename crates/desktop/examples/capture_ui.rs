@@ -101,15 +101,15 @@ fn page_x0(w: f32) -> f32 {
     side_width(w)
 }
 
-/// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
-/// sidebar, or after the notch when it is hidden.
-fn tab_x(w: f32, index: usize) -> f32 {
-    let first = if side_width(w) > 0.0 {
-        side_width(w) + 112.0
+/// Centre of the Skills tab, after Memory in the Brain header.
+fn skills_tab_x(w: f32) -> f32 {
+    let sidebar = side_width(w);
+    let memory = if sidebar > 0.0 {
+        sidebar + 112.0
     } else {
         221.0
     };
-    first + [0.0, 72.0, 144.0][index]
+    memory + 72.0
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -904,7 +904,7 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[],
             Some("cmd-\\"),
         ),
@@ -928,11 +928,11 @@ fn scenes() -> Vec<Scene> {
             setup_brain_undo_failed,
             |w, _| (w - 56.0, 66.0),
         ),
-        click_scene("brain_skills", setup_brain, |w, _| (tab_x(w, 1), 23.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (skills_tab_x(w), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
@@ -6330,25 +6330,6 @@ fn setup_brain_error(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = BrainData::default();
     state.brain.records = BrainLoad::Failed("The server timed out.".to_owned());
-}
-
-fn learning_fixture() -> BrainData {
-    let mut data = brain_fixture();
-    if let BrainLoad::Ready(records) = &mut data.records {
-        let staged = DerivedRecord {
-            id: "rec-staged".to_owned(),
-            scope: "global".to_owned(),
-            kind: "guidance".to_owned(),
-            text: "Always paste failing test names before fixing.".to_owned(),
-            status: "staged".to_owned(),
-            evidence: vec!["msg-1".to_owned(), "msg-2".to_owned()],
-            created_at: "2026-12-03T06:00:00Z".to_owned(),
-            updated_at: "2026-12-03T06:00:00Z".to_owned(),
-            ..Default::default()
-        };
-        records.insert(0, staged);
-    }
-    data
 }
 
 // ---------------------------------------------------------------------------------------------

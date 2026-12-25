@@ -369,12 +369,6 @@ impl SmoothDiv {
         self
     }
 
-    /// Animate changes to the element's resting `.border_color(...)`.
-    pub fn transition_border(mut self) -> Self {
-        self.border.enabled = true;
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
