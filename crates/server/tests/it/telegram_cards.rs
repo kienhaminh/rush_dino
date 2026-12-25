@@ -14,7 +14,7 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
     joined["my_chat_member"]["chat"]["type"] = json!("group");
     tg.updates.lock().unwrap().push(joined);
     wait_for_telegram_cursor(&state, "main", 2).await;
-    let (status, created) = api.call(Method::POST, "/api/agents", Some(json!({
+    let (status, created) = api.call(Method::POST, "/api/bots", Some(json!({
         "name": "sales", "description": "Answers customers", "systemPrompt": "You are Sales.",
         "inboxEnabled": true, "create": true, "greet": false
     }))).await;
@@ -22,7 +22,7 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
     let (status, connected) = api
         .call(
             Method::PUT,
-            "/api/agents/sales/telegram",
+            "/api/bots/sales/telegram",
             Some(json!({"botToken": SECOND_TOKEN})),
         )
         .await;
@@ -205,7 +205,7 @@ async fn channel_send_cards_reach_group_and_paired_dm() {
         );
     }
     let finished = support::eventually(|| async {
-        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN agent_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='callback:click-two' AND a.state='processed')")
+        sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='callback:click-two' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
     }, |done| *done).await;
     assert!(finished, "operator callback turn did not complete");

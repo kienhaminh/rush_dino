@@ -127,7 +127,7 @@ async fn a_failed_import_leaves_every_file_and_no_row_then_a_retry_imports_once(
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let home = old_home();
     let root = home.path();
-    sqlx::query("ALTER TABLE bot_seat_notes RENAME TO seat_notes_away")
+    sqlx::query("ALTER TABLE bot_notes RENAME TO seat_notes_away")
         .execute(&pool)
         .await
         .unwrap();
@@ -142,7 +142,7 @@ async fn a_failed_import_leaves_every_file_and_no_row_then_a_retry_imports_once(
     }
     assert!(general_texts(&pool).await.is_empty());
 
-    sqlx::query("ALTER TABLE seat_notes_away RENAME TO bot_seat_notes")
+    sqlx::query("ALTER TABLE seat_notes_away RENAME TO bot_notes")
         .execute(&pool)
         .await
         .unwrap();

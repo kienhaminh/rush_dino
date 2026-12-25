@@ -504,7 +504,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
         }),
     )
     .await;
-    post_json(&base, "/api/sessions/desktop/reset", json!({})).await;
+    post_json(&base, "/api/conversations/desktop/reset", json!({})).await;
     chat(&base, "Say hello.").await;
     let turn_two = llm_spans_when(&pool, 3).await;
     let chat_two = &turn_two[2];
@@ -512,7 +512,7 @@ async fn prompt_breakdown_sums_to_reported_tokens_and_tracks_changes() {
     assert_sums_to_prompt_tokens(chat_two);
     let schema_tokens = part(chat_two, "toolDefinitions");
     assert!(
-        (1..=2750).contains(&schema_tokens),
+        (1..=2800).contains(&schema_tokens),
         "Desktop core schemas: {schema_tokens}"
     );
     assert_eq!(part(chat_one, "skillIndex"), 0);

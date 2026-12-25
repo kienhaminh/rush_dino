@@ -72,7 +72,7 @@ async fn server_pins_and_retired_missions_cannot_resume_as_local() {
     let (_, pool, _home) = store().await;
     ensure_local_mission(&pool, "new").await.unwrap();
     sqlx::query(
-        "INSERT INTO mission_folders(mission_id,folder) VALUES ('old','/missing'),('retired','')",
+        "INSERT INTO space_bindings(mission_id,folder) VALUES ('old','/missing'),('retired','')",
     )
     .execute(&*pool)
     .await
@@ -107,7 +107,7 @@ async fn local_files_have_chat_but_no_server_bytes() {
     let first = store.open(&groups(&pool), id, path).await.unwrap().file;
     assert!(first.group_id.is_some());
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_hub_sources")
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM context_sources")
             .fetch_one(&*pool)
             .await
             .unwrap(),
@@ -196,7 +196,7 @@ async fn working_in_preserves_state_and_deduplicates_per_bot() {
         updated_at: now_iso(),
     };
     sqlx::query(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
+        "INSERT INTO bot_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
          ('p1','op','nova','request','work','pending','m1','2026-01-01'),
          ('p2','op','pixel','request','work1','pending','m1','2026-01-01'),
          ('p3','op','pixel','request','work2','processing','m1','2026-01-01')",
@@ -231,7 +231,7 @@ async fn presence_batches_active_files_and_excludes_archived_rows() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
+        "INSERT INTO bot_messages(id,from_agent,to_agent,kind,content,state,mission_id,created_at) VALUES
          ('m1','op','pixel','request','work','processing','ma','2026-01-01'),
          ('m2','op','pixel','request','old1','pending','mb','2026-01-01'),
          ('m3','op','pixel','request','old2','processing','mc','2026-01-01')",

@@ -43,6 +43,7 @@ enum Command {
     /// Make a one-time code that connects one more RushDino Desktop to this server
     ConnectCode(commands::devices::ConnectCodeArgs),
     /// List, rename or revoke the desktops connected to this server
+    #[command(alias = "device")]
     Devices(commands::devices::DevicesArgs),
     /// Read the security log and the network hosts bots reached
     Security(commands::security::SecurityArgs),
@@ -58,6 +59,7 @@ enum Command {
         version: Option<String>,
     },
     /// Manage automatic release updates
+    #[command(alias = "update")]
     Updates(commands::updates::UpdatesArgs),
     /// Install an older release
     Downgrade {
@@ -80,11 +82,11 @@ enum Command {
     Reset(commands::reset::ResetArgs),
     /// Stop the service and delete ~/.rushdino
     Uninstall(commands::uninstall::UninstallArgs),
-    /// Chat sessions: list, get, history, reset and search past conversations
-    #[command(alias = "sessions")]
+    /// Conversations: list, get, history, reset, export and search past conversations
+    #[command(aliases = ["sessions", "conversation", "conversations"])]
     Session(commands::sessions::SessionsArgs),
-    /// Teammates: list, get, create, update, assign work and delete
-    #[command(alias = "agents")]
+    /// Bots: list, get, create, update, assign work and delete
+    #[command(aliases = ["agents", "bot", "bots"])]
     Agent(commands::agents::AgentsArgs),
     /// Board tasks: list, create, update, dispatch and delete Kanban cards
     #[command(alias = "tasks")]

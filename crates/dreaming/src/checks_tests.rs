@@ -115,7 +115,7 @@ fn claim_scopes_are_structured() {
     assert!(valid_claim_scope("target:skill:docs"));
     assert!(!valid_claim_scope("this project"));
     assert!(!valid_claim_scope("target:"));
-    assert!(!valid_claim_scope("project:alpha-1"));
+    assert!(!valid_claim_scope("space:alpha-1"));
 }
 
 #[test]

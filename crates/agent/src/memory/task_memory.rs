@@ -81,7 +81,7 @@ impl AgentTaskMemory {
     pub async fn seat_notes(&self, bot_id: &str) -> Result<Vec<SeatNoteVersion>> {
         Self::validate_name(bot_id)?;
         let rows = sqlx::query(
-            "SELECT version, text, source, created_at FROM bot_seat_notes WHERE bot_id = ?1 \
+            "SELECT version, text, source, created_at FROM bot_notes WHERE bot_id = ?1 \
              ORDER BY version DESC",
         )
         .bind(bot_id)
@@ -102,7 +102,7 @@ impl AgentTaskMemory {
     pub async fn current_seat_note(&self, bot_id: &str) -> Result<Option<SeatNoteVersion>> {
         Self::validate_name(bot_id)?;
         let row = sqlx::query(
-            "SELECT version, text, source, created_at FROM bot_seat_notes WHERE bot_id = ?1 \
+            "SELECT version, text, source, created_at FROM bot_notes WHERE bot_id = ?1 \
              ORDER BY version DESC LIMIT 1",
         )
         .bind(bot_id)
@@ -126,8 +126,8 @@ impl AgentTaskMemory {
         Self::validate_name(bot_id)?;
         let created_at = Utc::now().to_rfc3339();
         let version: i64 = sqlx::query_scalar(
-            "INSERT INTO bot_seat_notes (bot_id, version, text, source, created_at) \
-             SELECT ?1, COALESCE(MAX(version), 0) + 1, ?2, ?3, ?4 FROM bot_seat_notes \
+            "INSERT INTO bot_notes (bot_id, version, text, source, created_at) \
+             SELECT ?1, COALESCE(MAX(version), 0) + 1, ?2, ?3, ?4 FROM bot_notes \
              WHERE bot_id = ?1 RETURNING version",
         )
         .bind(bot_id)

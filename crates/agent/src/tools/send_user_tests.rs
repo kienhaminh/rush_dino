@@ -1,6 +1,6 @@
 use super::SendUserTool;
 use crate::{
-    caller::Turn, engine::present_message::PresentMessageResult,
+    caller::TurnAuthority, engine::present_message::PresentMessageResult,
     runtime_context::ToolExecutionContext, tool_registry::Tool,
 };
 use serde_json::json;
@@ -18,11 +18,11 @@ fn context() -> ToolExecutionContext {
         run_id: Some("run-1".into()),
         delegation_depth: 0,
         workspace_override: None,
-        space_binding: crate::mission_folders::SpaceBinding::None,
+        space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     }
 }
@@ -123,7 +123,7 @@ async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
         actor_id: "writer".into(),
         conversation_id: Some("inbox:writer:op".into()),
         run_id: Some("run-peer-1".into()),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         ..context()
     };
     let encoded = tool
@@ -144,7 +144,7 @@ async fn send_user_works_for_peer_bots_and_rejects_background_turns() {
     assert_eq!(stored, vec!["Peer progress update."]);
 
     let bg_ctx = ToolExecutionContext {
-        turn: Turn::Background,
+        turn: TurnAuthority::Background,
         ..context()
     };
     let err = tool
@@ -172,7 +172,7 @@ async fn peer_desktop_progress_send_user_mirrors_to_agent_messages_without_dupli
         conversation_id: Some("inbox:writer:op".into()),
         run_id: Some("run-peer-desktop".into()),
         delegation_depth: 0,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         desktop_turn: true,
         operator_chat_id: Some("desktop-peer:writer".into()),
         mission_id: Some("mission-1".into()),
@@ -196,7 +196,7 @@ async fn peer_desktop_progress_send_user_mirrors_to_agent_messages_without_dupli
     assert_eq!(notif_texts, vec!["Checking files now", "All done"]);
 
     let mirrored: Vec<(String, String, String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT from_agent, to_agent, content, state, kind, root_chat_conversation_id FROM agent_messages ORDER BY rowid",
+        "SELECT from_agent, to_agent, content, state, kind, root_chat_conversation_id FROM bot_messages ORDER BY rowid",
     )
     .fetch_all(pool.as_ref())
     .await

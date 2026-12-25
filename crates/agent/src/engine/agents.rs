@@ -54,9 +54,9 @@ impl super::AgentEngine {
             actor_id: actor.to_owned(),
             actor_is_main: primary,
             turn: if primary {
-                crate::caller::Turn::Main
+                crate::caller::TurnAuthority::Main
             } else {
-                crate::caller::Turn::Agent
+                crate::caller::TurnAuthority::Agent
             },
             desktop_turn: true,
             conversation_id: Some(home.clone()),

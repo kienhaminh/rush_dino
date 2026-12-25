@@ -1350,7 +1350,7 @@ impl UsagePanel {
                                             )
                                             .on_click(
                                                 move |_, window, cx| {
-                                                    crate::views::chat::dev::open_trace(
+                                                    crate::views::chat::trace::open_trace(
                                                         app_state.clone(),
                                                         id.clone(),
                                                         window,

@@ -266,7 +266,7 @@ pub fn build_bot_options(agents: &[AgentSummary]) -> Vec<BotOption> {
         name: main_agent
             .map(|a| a.name.trim())
             .filter(|n| !n.is_empty())
-            .unwrap_or("Main")
+            .unwrap_or("Dino")
             .to_owned(),
         description: main_agent
             .map(|a| a.description.trim())

@@ -98,16 +98,20 @@ impl TurnTools {
                 include_str!("../../catalog/prompts/tools/find-context-source.md"),
             ),
             (
-                "render_preview",
-                include_str!("../../catalog/prompts/tools/find-render-preview.md"),
+                "preview_html",
+                include_str!("../../catalog/prompts/tools/find-preview-html.md"),
             ),
             (
-                "message_agent",
-                include_str!("../../catalog/prompts/tools/find-message-agent.md"),
+                "message_bot",
+                include_str!("../../catalog/prompts/tools/find-message-bot.md"),
             ),
             (
-                "context_handoff",
+                "context_handoff_write",
                 include_str!("../../catalog/prompts/tools/find-context-handoff.md"),
+            ),
+            (
+                "context_map",
+                include_str!("../../catalog/prompts/tools/find-context-map.md"),
             ),
             (
                 "routines",

@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::AgentManager, agent_task_memory::AgentTaskMemory, caller::Turn,
+    agent_manager::AgentManager, agent_task_memory::AgentTaskMemory, caller::TurnAuthority,
     tool_contract::ToolContext,
 };
 
@@ -129,7 +129,7 @@ impl BotSelf {
 }
 
 fn refuse_background(ctx: &ToolContext) -> Result<()> {
-    if ctx.turn == Turn::Background {
+    if ctx.turn == TurnAuthority::Background {
         return Err(AppError::forbidden(
             "background_turn_read_only",
             "a background session cannot read or update bot self-management state",

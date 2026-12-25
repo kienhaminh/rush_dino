@@ -1,4 +1,4 @@
-name: render_preview
+name: preview_html
 description: >-
   See a screenshot of a local static HTML file at one viewport in your next model step. Offline, no
   scripts, no external assets. Requires Python Playwright and Chrome or Chromium. For interactive pages

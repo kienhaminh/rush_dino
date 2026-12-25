@@ -76,12 +76,12 @@ fn each_tool_brings_its_own_prompt_guide_in_name_order() {
     ];
     let ctx = SessionToolContext::new(tools);
     assert_eq!(
-        ctx.active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
+        ctx.active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Bash guide.", "Write guide."]
     );
     assert_eq!(
         ctx.restricted_to(&["read", "write"])
-            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Write guide."]
     );
 }
@@ -255,19 +255,19 @@ fn workspace_omits_legacy_tool_guides() {
     assert_eq!(
         session
             .workspace()
-            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Bash guide."]
     );
     assert!(session
         .workspace()
-        .active_prompt_guides(&crate::mission_folders::SpaceBinding::desktop(
+        .active_prompt_guides(&crate::space_binding::SpaceBinding::desktop(
             "space-file-demo"
         ))
         .is_empty());
     assert_eq!(
         session
             .restricted_to(&["write"])
-            .active_prompt_guides(&crate::mission_folders::SpaceBinding::None),
+            .active_prompt_guides(&crate::space_binding::SpaceBinding::None),
         ["Write guide."]
     );
 }
@@ -276,7 +276,6 @@ fn workspace_omits_legacy_tool_guides() {
 fn artifact_chat_omits_command_tools_for_main_and_peers() {
     let tools = [
         "bash",
-        "background_process",
         "git_remote",
         "github",
         "build",
@@ -293,7 +292,7 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
         let ctx = ToolContext {
             actor_is_main,
             mission_id: Some("space-file-x".into()),
-            space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-x"),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-x"),
             ..Default::default()
         };
         let names = session
@@ -305,7 +304,7 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
     }
     assert_eq!(
         session.offered_definitions(&ToolContext::default()).len(),
-        9
+        8
     );
 }
 
@@ -338,4 +337,23 @@ async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_fo
         .unwrap();
     assert!(found.contains("video"), "{found}");
     assert_eq!(names(&menu), ["read", "tool_search", "video"]);
+}
+
+#[test]
+fn turn_tools_keeps_context_map_and_handoff_read_in_search_for_stable_prefix() {
+    let tools: Vec<Arc<dyn Tool>> = ["read", "context_map", "context_handoff_read", "team_tasks"]
+        .into_iter()
+        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+        .collect();
+    let session = SessionToolContext::new(tools).workspace();
+    let ctx = crate::tool_contract::ToolContext::default();
+    let fresh_registry = ToolRegistry::new();
+    let defs = session.turn_tools(&ctx, &fresh_registry).definitions();
+    let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
+    assert_eq!(names, ["read", "tool_search"]);
+    assert!(
+        defs[1].description.contains("context_map"),
+        "tool_search should advertise context_map: {}",
+        defs[1].description
+    );
 }

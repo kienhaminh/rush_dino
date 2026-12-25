@@ -1,17 +1,24 @@
 name: manage_bots
 description: >-
-  Manage bots on direct desktop requests. Check team_tasks list_agents before creating. For create,
-  send slug and display_name, with duties in rules. Assign only verified skill names. For a team, infer
-  rules, claim_tags and reports_to for each role. Create managers first. Read get before changing lasting
-  duties. Route one-off work via team_tasks or message_agent. Roles share enabled tools and cannot grant
-  admin rights. Delete clearly requested peers in one call without reconfirming. Clarify ambiguous targets.
+  Manage bots and inspect the team roster. Check `list` before creating. On direct desktop requests,
+  for create send slug and display_name, with duties in rules. Assign only verified skill names. For a
+  team, infer rules, claim_tags and reports_to for each role. Create managers first. Read get before
+  changing lasting duties. Route one-off work via team_tasks or message_bot. Roles share enabled
+  tools and cannot grant admin rights. Delete clearly requested peers in one call without reconfirming.
+  Clarify ambiguous targets.
 parameters:
   additionalProperties: false
   properties:
     action:
       oneOf:
+        - const: list
+          description: List Main and teammates, including descriptions, claim tags, auto-pause state and assigned skill names.
+          type: string
         - const: get
-          description: Read the editable personality, rules and role before revising them.
+          description: Read a bot's profile (editable personality, rules and role on direct desktop requests).
+          type: string
+        - const: team_status
+          description: What every bot is doing now, and requests waiting between bots.
           type: string
         - const: create
           description: Add a new bot; it greets the operator first.
@@ -26,16 +33,16 @@ parameters:
           description: Clear a peer's automatic pause only when directly requested.
           type: string
         - const: delete
-          description: Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from team_tasks list_agents.
+          description: Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from manage_bots list.
           type: string
-    agent_id:
-      description: Existing bot UUID from team_tasks list_agents
+    bot_id:
+      description: Existing bot UUID from manage_bots list
       type:
         - string
         - 'null'
-    agent_ids:
+    bot_ids:
       description: >-
-        For a batch delete, supply all exact peer IDs here instead of agent_id. Exclude main and yourself.
+        For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
       items:
         type: string
       type:
@@ -174,14 +181,18 @@ parameters:
     - action
   type: object
 discovery:
-  summary: Manage team bots, their roles, instructions and reporting relationships.
+  summary: Inspect the team roster and manage bots, their roles, instructions and reporting relationships.
   aliases:
     - manage bots
     - create bot
+    - list bots
+    - team roster
+    - team status
   keywords: >-
-    create delete remove teammate team bot definition reports manager model instructions configure rename
+    roster teammates list status create delete remove team bot definition reports manager model instructions configure rename
     main resume role responsibilities inspect
   examples:
+    - list the team roster or check what every bot is doing
     - add or delete teammates
     - resume a bot or inspect and edit its role instructions
     - read and update this bot's instructions

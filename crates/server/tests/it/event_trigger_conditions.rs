@@ -25,7 +25,7 @@ async fn only_events_that_meet_the_condition_wake_the_bot() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({"name":"support", "description":"Answers customers", "systemPrompt":"Help customers",
                    "inboxEnabled":true, "greet":false}),
         )
@@ -108,12 +108,11 @@ async fn only_events_that_meet_the_condition_wake_the_bot() {
         let pool = pool.clone();
         let message_id = message_id.clone();
         async move {
-            let state: String =
-                sqlx::query_scalar("SELECT state FROM agent_messages WHERE id = ?1")
-                    .bind(&message_id)
-                    .fetch_one(&pool)
-                    .await
-                    .ok()?;
+            let state: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id = ?1")
+                .bind(&message_id)
+                .fetch_one(&pool)
+                .await
+                .ok()?;
             (state == "processed").then_some(())
         }
     })

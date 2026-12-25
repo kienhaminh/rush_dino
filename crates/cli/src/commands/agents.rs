@@ -48,13 +48,13 @@ pub enum AgentsAction {
 
 #[derive(clap::Args, Debug)]
 pub struct CreateAgentArgs {
-    #[arg(long)]
+    #[arg(long, alias = "slug")]
     pub name: String,
     #[arg(long)]
     pub display_name: Option<String>,
     #[arg(long)]
     pub description: Option<String>,
-    #[arg(long)]
+    #[arg(long, alias = "system-prompt")]
     pub prompt: Option<String>,
     /// Self-declared operating rules and peer permissions
     #[arg(long)]
@@ -68,7 +68,7 @@ pub struct CreateAgentArgs {
     #[arg(long)]
     pub temperament: Option<String>,
     /// Provider profile id to pair with `--model`
-    #[arg(long)]
+    #[arg(long, alias = "profile-id")]
     pub profile: Option<String>,
     /// Exact model name (inherits the active model when no model tier is set)
     #[arg(long)]
@@ -127,7 +127,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
 
     match args.action {
         AgentsAction::List { json } => {
-            let data = client.get("/api/agents").await?;
+            let data = client.get("/api/bots").await?;
             if json {
                 return print_json(&data);
             }
@@ -194,7 +194,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             if let Some(effort) = effort {
                 body["effort"] = json!(effort);
             }
-            let data = client.post("/api/agents", body).await?;
+            let data = client.post("/api/bots", body).await?;
             if json {
                 return print_json(&data);
             }
@@ -251,10 +251,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 return Err(AppError::Validation("no fields to update".into()));
             }
             let data = client
-                .patch(
-                    &format!("/api/agents/{}", segment(&id)),
-                    Value::Object(body),
-                )
+                .patch(&format!("/api/bots/{}", segment(&id)), Value::Object(body))
                 .await?;
             if json {
                 return print_json(&data);
@@ -271,7 +268,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
         AgentsAction::Assign { id, message, json } => {
             let data = client
                 .post(
-                    &format!("/api/agents/{}/assign", segment(&id)),
+                    &format!("/api/bots/{}/assign", segment(&id)),
                     json!({ "message": message }),
                 )
                 .await?;
@@ -288,7 +285,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             );
         }
         AgentsAction::Get { id, json } => {
-            let bot = client.get(&format!("/api/agents/{}", segment(&id))).await?;
+            let bot = client.get(&format!("/api/bots/{}", segment(&id))).await?;
             if json {
                 return print_json(&bot);
             }
@@ -321,7 +318,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
         }
         AgentsAction::Delete { id, json } => {
             let data = client
-                .delete(&format!("/api/agents/{}", segment(&id)))
+                .delete(&format!("/api/bots/{}", segment(&id)))
                 .await?;
             if json {
                 return print_json(&data);

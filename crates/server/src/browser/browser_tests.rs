@@ -505,7 +505,7 @@ async fn a_turn_nobody_follows_in_a_chat_may_browse_without_anyone_asked() {
 async fn background_and_outside_channel_turns_cannot_use_the_browser() {
     let rig = rig(|_| {});
     let background = ToolContext {
-        turn: rushdino_agent::caller::Turn::Background,
+        turn: rushdino_agent::caller::TurnAuthority::Background,
         ..operator_chat("main")
     };
     let channel = ToolContext {

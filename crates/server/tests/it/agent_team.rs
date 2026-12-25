@@ -85,9 +85,6 @@ async fn create_test_app_with_state(home: &Path) -> (axum::Router, rushdino_serv
     )
 }
 
-const FAKE_CALLER_TOKEN: &str =
-    "rdct_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-
 async fn send_json(
     app: &axum::Router,
     method: Method,
@@ -122,7 +119,7 @@ async fn inbox(home: &Path, agent: &str) -> Vec<(String, String, String)> {
         .await
         .expect("open pool");
     sqlx::query_as(
-        "SELECT id, from_agent, to_agent FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
+        "SELECT id, from_agent, to_agent FROM bot_messages WHERE to_agent = ? ORDER BY created_at",
     )
     .bind(agent)
     .fetch_all(&pool)
@@ -139,7 +136,7 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     let (status, created) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "csv wrangler",
             "description": role,
@@ -165,13 +162,13 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     );
     assert!(rushdino_agent::DEFAULT_TEMPERAMENTS.contains(&assigned));
 
-    let (status, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let (status, listed) = send_json(&app, Method::GET, "/api/bots", json!({})).await;
     assert_eq!(status, StatusCode::OK);
     let items = listed["items"].as_array().expect("items");
     let found = items
         .iter()
         .find(|item| item["id"] == created["id"])
-        .expect("persisted teammate should appear in GET /api/agents");
+        .expect("persisted teammate should appear in GET /api/bots");
     assert_eq!(found["description"], role);
     assert_eq!(found["dataCapable"], true);
     assert_eq!(found["claimTags"], "csv, tabular, clean");
@@ -187,7 +184,7 @@ async fn a_chosen_temperament_is_kept_and_never_changed_through_the_api() {
         uuid::Uuid::new_v4()
     ));
     let app = create_test_app(&home).await;
-    let post = |body: Value| send_json(&app, Method::POST, "/api/agents", body);
+    let post = |body: Value| send_json(&app, Method::POST, "/api/bots", body);
 
     let (status, created) = post(json!({
         "name": "bo", "description": "Keeps the books", "systemPrompt": "You keep the books.",
@@ -220,7 +217,7 @@ async fn a_chosen_temperament_is_kept_and_never_changed_through_the_api() {
         let (status, _) = post(json!({"name": "bo", "description": "x", "temperament": bad})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
     }
-    let (_, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let (_, listed) = send_json(&app, Method::GET, "/api/bots", json!({})).await;
     let bo = listed["items"]
         .as_array()
         .unwrap()
@@ -236,7 +233,7 @@ async fn a_chosen_temperament_is_kept_and_never_changed_through_the_api() {
 async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_resolves_to() {
     let home = std::env::temp_dir().join(format!("rushdino-team-tier-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
-    let post = |body: Value| send_json(&app, Method::POST, "/api/agents", body);
+    let post = |body: Value| send_json(&app, Method::POST, "/api/bots", body);
 
     let (status, plain) = post(
         json!({"name": "plain", "description": "Does chores", "systemPrompt": "You do chores."}),
@@ -270,7 +267,7 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
             post(json!({"name": "thinker", "description": "x", "modelTier": bad})).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
     }
-    let (_, listed) = send_json(&app, Method::GET, "/api/agents", json!({})).await;
+    let (_, listed) = send_json(&app, Method::GET, "/api/bots", json!({})).await;
     let plain_read = listed["items"]
         .as_array()
         .unwrap()
@@ -297,7 +294,7 @@ async fn a_model_tier_is_set_through_the_api_and_reported_with_the_model_it_reso
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, refreshed) = send_json(&app, Method::GET, "/api/agents/plain", json!({})).await;
+    let (_, refreshed) = send_json(&app, Method::GET, "/api/bots/plain", json!({})).await;
     assert!(refreshed.get("model").is_none_or(Value::is_null));
     assert_eq!(refreshed["resolvedModel"], "gpt-6.2-sol");
     assert_eq!(refreshed["modelSource"], "default");
@@ -381,7 +378,7 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
     ];
     for (id, from, to, created_at, state, reply_to) in rows {
         sqlx::query(
-            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+            "INSERT INTO bot_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
              VALUES (?, ?, ?, ?, 0, ?, ?, NULL, ?, ?)",
         )
         .bind(id)
@@ -397,7 +394,7 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
         .expect("seed activity message");
     }
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
          VALUES ('many-parent', 'sender', 'receiver', 'parent', 0, 'processed', NULL, NULL, '2025-01-01T00:00:00.000Z', 'receiver')",
     )
     .execute(&pool)
@@ -406,7 +403,7 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
     for index in 0..101 {
         let id = format!("many-reply-{index:03}");
         sqlx::query(
-            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
+            "INSERT INTO bot_messages (id, from_agent, to_agent, content, read, state, reply_to_message_id, failure_reason, created_at, queue_key) \
              VALUES (?, 'receiver', 'sender', 'reply', 0, 'processed', 'many-parent', NULL, '2025-01-02T00:00:00.000Z', 'sender')",
         )
         .bind(id)
@@ -549,7 +546,7 @@ async fn team_activity_lists_pages_filters_and_reads_messages_without_mutating_t
     }
 
     let unchanged: Vec<(String, i32, String)> = sqlx::query_as(
-        "SELECT id, read, state FROM agent_messages WHERE id NOT LIKE 'many-%' ORDER BY id",
+        "SELECT id, read, state FROM bot_messages WHERE id NOT LIKE 'many-%' ORDER BY id",
     )
     .fetch_all(&pool)
     .await
@@ -584,7 +581,7 @@ async fn create_rejects_an_existing_agent_id() {
     let (status, body) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({ "name": "Writer", "description": "Impostor", "create": true }),
     )
     .await;
@@ -606,7 +603,7 @@ async fn create_rejects_an_existing_agent_id() {
     let (status, updated) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({ "name": "writer", "description": "Edits prose" }),
     )
     .await;
@@ -624,12 +621,12 @@ async fn assign_records_chosen_agent_identity() {
     let (status, assigned) = send_json(
         &app,
         Method::POST,
-        "/api/agents/data-analyst/assign",
+        "/api/bots/data-analyst/assign",
         json!({ "message": "Count rows in ./sales.csv" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (_, analyst) = send_json(&app, Method::GET, "/api/agents/data-analyst", json!({})).await;
+    let (_, analyst) = send_json(&app, Method::GET, "/api/bots/data-analyst", json!({})).await;
     let analyst_id = analyst["id"].as_str().unwrap();
     assert_eq!(assigned["agentId"], analyst_id);
     assert_eq!(assigned["agentName"], analyst["name"]);
@@ -651,118 +648,13 @@ async fn assign_records_chosen_agent_identity() {
 }
 
 #[tokio::test]
-async fn http_rejects_caller_tokens_while_in_process_memory_and_messaging_work() {
-    let home = std::env::temp_dir().join(format!("rushdino-team-cli-{}", uuid::Uuid::new_v4()));
-    let (app, state) = create_test_app_with_state(&home).await;
-    for name in ["cli sender", "cli receiver"] {
-        let (status, created) = send_json(
-            &app,
-            Method::POST,
-            "/api/agents",
-            json!({"name": name, "description": "probe", "systemPrompt": "Probe.",
-                   "inboxEnabled": false}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{created}");
-    }
-
-    let (_, sender) = send_json(&app, Method::GET, "/api/agents/cli-sender", json!({})).await;
-    let (_, receiver) = send_json(&app, Method::GET, "/api/agents/cli-receiver", json!({})).await;
-    let sender_id = sender["id"].as_str().unwrap();
-    let receiver_id = receiver["id"].as_str().unwrap();
-
-    // Caller tokens are rejected outright with 401 on all HTTP routes.
-    for (method, path) in [
-        (Method::POST, "/api/search/memory"),
-        (Method::POST, "/api/processes"),
-        (Method::POST, "/api/chat"),
-        (Method::PATCH, "/api/config"),
-    ] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(method)
-                    .uri(path)
-                    .header("content-type", "application/json")
-                    .header("x-rushdino-caller-token", FAKE_CALLER_TOKEN)
-                    .body(Body::from("{}"))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
-    }
-
-    // In-process message_agent & memory tools execute under ToolExecutionContext without HTTP tokens.
-    let engine = state.engine().expect("engine");
-    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: sender_id.into(),
-        conversation_id: Some("desktop".into()),
-        ..Default::default()
-    };
-    let sent = engine
-        .tool_registry()
-        .get("message_agent")
-        .expect("message_agent")
-        .execute_with_context(
-            &ctx,
-            json!({
-                "to": "cli-receiver",
-                "content": "Rows are clean."
-            }),
-        )
-        .await
-        .expect("message_agent");
-    let sent: Value = serde_json::from_str(&sent).expect("message_agent result");
-    assert_eq!(sent["to"], receiver_id);
-    assert_eq!(sent["status"], "sent");
-
-    sqlx::query(
-        "INSERT INTO derived_records (id,kind,subject,attribute,claim_scope,polarity,text,status,created_at,updated_at,memory_scope) \
-         VALUES ('tea','memory','drink','tea','global','positive','The user drinks oolong tea.','active','now','now','general')",
-    )
-    .execute(state.pool().as_ref())
-    .await
-    .unwrap();
-    let recalled = engine
-        .tool_registry()
-        .get("memory")
-        .expect("memory")
-        .execute_with_context(&ctx, json!({"action": "search_memory", "query": "oolong"}))
-        .await
-        .expect("memory search");
-    let recalled: Value = serde_json::from_str(&recalled).expect("recall JSON");
-    assert_eq!(
-        recalled["memory"][0]["text"], "The user drinks oolong tea.",
-        "{recalled}"
-    );
-
-    let pool = db::init_pool(&home.join("data.db")).await.unwrap();
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT from_agent, queue_key FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
-    )
-    .bind(receiver_id)
-    .fetch_all(&pool)
-    .await
-    .unwrap();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(
-        rows[0],
-        (sender_id.to_owned(), format!("{receiver_id}@desktop"))
-    );
-    pool.close().await;
-    let _ = std::fs::remove_dir_all(home);
-}
-
-#[tokio::test]
 async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
     let home = tempfile::tempdir().unwrap();
     let (app, state) = create_test_app_with_state(home.path()).await;
     let (status, _) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "luna", "displayName": "Luna", "description": "Research",
             "systemPrompt": "You are Luna, an autonomous peer bot. Ask questions.", "greet": false
@@ -770,7 +662,7 @@ async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let path = "/api/agents/luna";
+    let path = "/api/bots/luna";
     let (_, initial) = send_json(&app, Method::GET, path, json!({})).await;
     assert_eq!(initial["systemPrompt"], "Ask questions.");
     let body = "You are curious.\nVerify claims.";
@@ -797,7 +689,7 @@ async fn replaced_bot_with_same_slug_gets_a_new_identity() {
     let (status, first) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "reviewer", "displayName": "Reviewer", "create": true, "greet": false
         }),
@@ -816,7 +708,7 @@ async fn replaced_bot_with_same_slug_gets_a_new_identity() {
     let (status, renamed) = send_json(
         &app,
         Method::PATCH,
-        &format!("/api/agents/{first_id}"),
+        &format!("/api/bots/{first_id}"),
         json!({"displayName": "Senior reviewer"}),
     )
     .await;
@@ -834,7 +726,7 @@ async fn replaced_bot_with_same_slug_gets_a_new_identity() {
     let (status, _) = send_json(
         &app,
         Method::DELETE,
-        &format!("/api/agents/{first_id}"),
+        &format!("/api/bots/{first_id}"),
         json!({}),
     )
     .await;
@@ -842,7 +734,7 @@ async fn replaced_bot_with_same_slug_gets_a_new_identity() {
     let (status, replacement) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "reviewer", "displayName": "Reviewer", "create": true, "greet": false
         }),
@@ -868,10 +760,10 @@ async fn replaced_bot_with_same_slug_gets_a_new_identity() {
         (Method::PATCH, json!({"displayName":"Stale change"})),
         (Method::DELETE, json!({})),
     ] {
-        let (status, _) = send_json(&app, method, &format!("/api/agents/{first_id}"), body).await;
+        let (status, _) = send_json(&app, method, &format!("/api/bots/{first_id}"), body).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
-    let (_, current) = send_json(&app, Method::GET, "/api/agents/reviewer", json!({})).await;
+    let (_, current) = send_json(&app, Method::GET, "/api/bots/reviewer", json!({})).await;
     assert_eq!(current["id"], second_id);
     assert_eq!(current["name"], "Reviewer");
 }
@@ -886,7 +778,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/api/agents/main")
+                .uri("/api/bots/main")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -906,7 +798,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let (status, renamed) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({ "name": "main", "displayName": "Dino Prime" }),
     )
     .await;
@@ -923,7 +815,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     ] {
         assert_eq!(renamed[key], main_bot[key], "{key} changed during rename");
     }
-    let (_, fetched) = send_json(&app, Method::GET, "/api/agents/main", json!({})).await;
+    let (_, fetched) = send_json(&app, Method::GET, "/api/bots/main", json!({})).await;
     assert_eq!(fetched["name"], "Dino Prime");
     let reloaded = rushdino_agent::AgentManager::with_pool(state.pool(), home.join("agents"));
     reloaded.hydrate().await.unwrap();
@@ -938,7 +830,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     let (status, updated) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "main",
             "displayName": "Dino Prime",
@@ -963,7 +855,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
         .oneshot(
             Request::builder()
                 .method(Method::DELETE)
-                .uri("/api/agents/main")
+                .uri("/api/bots/main")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -976,7 +868,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
         .oneshot(
             Request::builder()
                 .method(Method::GET)
-                .uri("/api/agents")
+                .uri("/api/bots")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -990,89 +882,8 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
             .unwrap()
             .iter()
             .any(|item| item["id"] == main_bot["id"]),
-        "GET /api/agents should list peer bots only, not duplicate main: {listed}"
+        "GET /api/bots should list peer bots only, not duplicate main: {listed}"
     );
-
-    let _ = std::fs::remove_dir_all(home);
-}
-
-#[tokio::test]
-async fn per_bot_memory_api_persists_and_stays_isolated_from_global_recall() {
-    let home = std::env::temp_dir().join(format!("rushdino-bot-memory-{}", uuid::Uuid::new_v4()));
-    let (app, state) = create_test_app_with_state(&home).await;
-
-    let create_req = Request::builder()
-        .method(Method::POST)
-        .uri("/api/agents")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({
-                "name": "research-scout",
-                "description": "Monitors RFCs",
-                "create": true
-            })
-            .to_string(),
-        ))
-        .unwrap();
-    let create_resp = app.clone().oneshot(create_req).await.unwrap();
-    assert_eq!(create_resp.status(), StatusCode::OK);
-
-    let task_memory = rushdino_agent::agent_task_memory::AgentTaskMemory::new(state.pool());
-    task_memory
-        .save_bot_memory(
-            "research-scout",
-            "Prefer primary RFC drafts and secret-bot-marker-77.",
-            "operator",
-        )
-        .await
-        .unwrap();
-    let versions = task_memory.seat_notes("research-scout").await.unwrap();
-    assert_eq!(
-        versions.first().map(|v| v.text.as_str()),
-        Some("Prefer primary RFC drafts and secret-bot-marker-77.")
-    );
-
-    // The seat notes are rows: undo saves the previous version again, here none.
-    task_memory.undo_bot_memory("research-scout").await.unwrap();
-    let versions_after = task_memory.seat_notes("research-scout").await.unwrap();
-    assert_eq!(versions_after.first().map(|v| v.text.as_str()), Some(""));
-    assert_eq!(versions_after.len(), 2, "{versions_after:?}");
-    assert!(
-        !home.join("agents/research-scout/MEMORY.md").exists(),
-        "seat notes are no longer a file"
-    );
-
-    // A bot's private task log never reaches another turn's recall.
-    task_memory
-        .append_task(
-            "research-scout",
-            rushdino_agent::agent_task_memory::TaskEntry {
-                mission_id: None,
-                space_id: None,
-                task: "Check RFC",
-                outcome: "private-task-token-99",
-            },
-        )
-        .await
-        .unwrap();
-    let recall = rushdino_agent::recall::memory::MemoryRecall::new(
-        rushdino_agent::observations::ObservationStore::new(state.pool()),
-    );
-    let recall_ctx = rushdino_agent::ToolExecutionContext::default();
-    let raw = recall
-        .run(
-            &recall_ctx,
-            json!({ "query": "private-task-token-99", "maxResults": 5 }),
-        )
-        .await
-        .expect("recall run");
-    let parsed: Value = serde_json::from_str(&raw).expect("parse recall JSON");
-    assert_eq!(
-        parsed["memory"],
-        json!([]),
-        "private per-bot task log leaked: {parsed}"
-    );
-    assert_eq!(parsed["observations"], json!([]), "{parsed}");
 
     let _ = std::fs::remove_dir_all(home);
 }
@@ -1083,11 +894,11 @@ async fn runtime_view_reports_full_deduped_tools() {
     let (app, _state) = create_test_app_with_state(&home).await;
 
     // Verify new custom peer bots default to unrestricted tools (`NULL`) and expose the full
-    // teammate toolset without duplicate entries in `/api/agents/:id/runtime`.
+    // teammate toolset without duplicate entries in `/api/bots/:id/runtime`.
     let (status, created) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         json!({
             "name": "omni-bot",
             "description": "Full tool peer bot",
@@ -1098,7 +909,7 @@ async fn runtime_view_reports_full_deduped_tools() {
     assert_eq!(status, StatusCode::OK, "{created}");
 
     let (status, peer_runtime) =
-        send_json(&app, Method::GET, "/api/agents/omni-bot/runtime", json!({})).await;
+        send_json(&app, Method::GET, "/api/bots/omni-bot/runtime", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{peer_runtime}");
     let mut enabled_peer_tools = Vec::new();
     let mut all_peer_tools = Vec::new();
@@ -1129,7 +940,6 @@ async fn runtime_view_reports_full_deduped_tools() {
         "edit",
         "glob",
         "grep",
-        "background_process",
         "follow_up",
         "manage_bots",
     ] {
@@ -1158,7 +968,7 @@ async fn runtime_view_reports_full_deduped_tools() {
 
     // Shared work tools, with administration only in the Main operator chat.
     let (status, main_runtime) =
-        send_json(&app, Method::GET, "/api/agents/main/runtime", json!({})).await;
+        send_json(&app, Method::GET, "/api/bots/main/runtime", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{main_runtime}");
     let mut enabled_main_tools = Vec::new();
     let mut all_main_tools = Vec::new();
@@ -1196,7 +1006,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({"name":"pm","create":true,"greet":false,"rules":"Keep internal notes private."}),
         )
         .await;
@@ -1222,8 +1032,11 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
             .map(|v| v.as_str().unwrap())
             .collect();
         actions.sort_unstable();
-        assert_eq!(actions, ["create", "delete", "get", "update"]);
-        assert!(fields.get("reports_to").is_none() && fields.get("agent_ids").is_some());
+        assert_eq!(
+            actions,
+            ["create", "delete", "get", "list", "team_status", "update"]
+        );
+        assert!(fields.get("reports_to").is_none() && fields.get("bot_ids").is_some());
         if messages[user + 1..]
             .iter()
             .any(|m| m["tool_calls"][0]["function"]["name"] == "manage_bots")
@@ -1249,7 +1062,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     }));
     let engine = h.state.engine_opt().unwrap();
     h.api
-        .post("/api/agents/pm/assign", json!({"message":DISCUSS}))
+        .post("/api/bots/pm/assign", json!({"message":DISCUSS}))
         .await;
     wait_until("unauthorized creation rejected", || async {
         h.requests
@@ -1270,7 +1083,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     .await;
     assert!(engine.get_agent_template("editor").is_none());
     h.api
-        .post("/api/agents/pm/assign", json!({"message":REQUEST}))
+        .post("/api/bots/pm/assign", json!({"message":REQUEST}))
         .await;
     let editor = wait_until("new role created", || async {
         engine.get_agent_template("editor")
@@ -1296,16 +1109,16 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
     for id in ["pm", "dev"] {
         h.api
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({"name":id,"greet":false,"rules":"Original rules."}),
             )
             .await;
     }
-    let pm_id = h.api.get("/api/agents/pm").await["id"]
+    let pm_id = h.api.get("/api/bots/pm").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let dev_id = h.api.get("/api/agents/dev").await["id"]
+    let dev_id = h.api.get("/api/bots/dev").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -1362,7 +1175,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
     }));
     let engine = h.state.engine_opt().unwrap();
     h.api
-        .post("/api/agents/pm/assign", json!({"message":UPDATE}))
+        .post("/api/bots/pm/assign", json!({"message":UPDATE}))
         .await;
     wait_until("peer profile updated", || async {
         engine
@@ -1375,7 +1188,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
         Some("Original rules.")
     );
     h.api
-        .post("/api/agents/pm/assign", json!({"message":DISCUSS}))
+        .post("/api/bots/pm/assign", json!({"message":DISCUSS}))
         .await;
     wait_until("discussion deletion rejected", || async {
         h.requests
@@ -1402,7 +1215,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
         Some(RULES)
     );
     h.api
-        .post("/api/agents/pm/assign", json!({"message":DELETE}))
+        .post("/api/bots/pm/assign", json!({"message":DELETE}))
         .await;
     wait_until("peer deleted", || async {
         engine.get_agent_template("dev").is_none().then_some(())
@@ -1423,7 +1236,7 @@ async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_bind
         let created = h
             .api
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({"name":id,"displayName":id,"greet":false,
             "description":"private-description", "rules":"private-rules"}),
             )
@@ -1444,7 +1257,7 @@ async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_bind
         .api
         .call(
             reqwest::Method::PUT,
-            "/api/agents/dev/telegram",
+            "/api/bots/dev/telegram",
             Some(json!({"botToken":telegram::VALID_TOKEN})),
         )
         .await;

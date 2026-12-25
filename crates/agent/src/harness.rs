@@ -346,7 +346,7 @@ mod tests {
 
         // 5. Fenced Space turns stay on Cloud even for ~/ paths or active_runtime
         let fenced_ctx = ToolContext {
-            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
                 "m-fenced",
                 "/tmp/fenced",
             ),
@@ -379,7 +379,7 @@ mod tests {
         // 6. Desktop Space file chats (`SpaceBinding::DesktopSpace`) allow client routing ONLY for `read`.
         let space_ctx = ToolContext {
             mission_id: Some("space-file-doc".into()),
-            space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-doc"),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-doc"),
             ..Default::default()
         };
         let space_capcut = ToolInvocation {
@@ -394,7 +394,7 @@ mod tests {
         ));
         let space_bash_pinned = ToolContext {
             mission_id: Some("space-file-doc".into()),
-            space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-doc"),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-doc"),
             ..Default::default()
         };
         space_bash_pinned.set_active_runtime(Some("MacBook".into()));

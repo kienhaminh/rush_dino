@@ -98,7 +98,7 @@ async fn fenced_glob_rejects_escape_outside_workspace_override() {
     let tool = GlobSearchTool::new(outside.path().to_path_buf());
     let ctx = ToolContext {
         workspace_override: Some(space.path().to_path_buf()),
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-glob", space.path()),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-glob", space.path()),
         ..Default::default()
     };
     assert!(TypedTool::call(

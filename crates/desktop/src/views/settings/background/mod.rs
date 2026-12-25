@@ -1,6 +1,6 @@
 //! Settings › Background: live runtime status, dynamic concurrency limits, quiet hours &
 //! attention guard policy, heartbeat watchdog controls, unified long-horizon goals (from
-//! `/api/agent-loops`), and Board assignment follow-ups (from `/api/heartbeat/goals`).
+//! `/api/routines`), and Board assignment follow-ups (from `/api/task-follow-ups`).
 
 mod model;
 mod render;
@@ -33,8 +33,8 @@ impl SettingsView {
                     api.get_json("/api/background/status"),
                     api.get_json("/api/config"),
                     api.get_json("/api/heartbeat/settings"),
-                    api.get_json("/api/agent-loops"),
-                    api.get_json("/api/heartbeat/goals")
+                    api.get_json("/api/routines"),
+                    api.get_json("/api/task-follow-ups")
                 )
             },
             |view, (status, config, settings, loops, follow_ups), cx| {
@@ -239,7 +239,7 @@ impl SettingsView {
         }
         self.background.busy = true;
         self.background.feedback = None;
-        let path = format!("/api/agent-loops/{}", ApiClient::path_segment(&id));
+        let path = format!("/api/routines/{}", ApiClient::path_segment(&id));
         let payload = json!({ "enabled": enabled });
         self.spawn_api(
             cx,
@@ -278,7 +278,7 @@ impl SettingsView {
         }
         self.background.busy = true;
         self.background.feedback = None;
-        let path = format!("/api/heartbeat/goals/{}", ApiClient::path_segment(&id));
+        let path = format!("/api/task-follow-ups/{}", ApiClient::path_segment(&id));
         let payload = json!({ "status": status });
         self.spawn_api(
             cx,
@@ -314,11 +314,11 @@ impl SettingsView {
         self.background.feedback = None;
         let (path, done_msg) = match &target {
             ConfirmDeleteTarget::GoalLoop(id) => (
-                format!("/api/agent-loops/{}", ApiClient::path_segment(id)),
+                format!("/api/routines/{}", ApiClient::path_segment(id)),
                 "Goal deleted.",
             ),
             ConfirmDeleteTarget::FollowUp(id) => (
-                format!("/api/heartbeat/goals/{}", ApiClient::path_segment(id)),
+                format!("/api/task-follow-ups/{}", ApiClient::path_segment(id)),
                 "Follow-up deleted.",
             ),
         };

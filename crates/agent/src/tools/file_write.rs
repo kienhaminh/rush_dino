@@ -224,8 +224,8 @@ impl TypedTool for FileWriteTool {
         }
         // Check again at write time, after any approval or checkpoint wait.
         if fenced {
-            crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
-            crate::mission_folders::check_write(&effective_workspace, &target)?;
+            crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
+            crate::space_binding::check_write(&effective_workspace, &target)?;
         }
         let changed = file_edit_ops::write_file(
             &self.states,

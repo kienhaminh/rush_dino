@@ -149,7 +149,7 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
         "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','group','in','43','hello','routed','11111111-1111-4111-8111-111111111111','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hello','processing','now')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','11111111-1111-4111-8111-111111111111','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let ctx = ToolExecutionContext {
@@ -205,7 +205,7 @@ async fn outside_member_cannot_invoke_private_handlers_but_owner_and_public_acti
         .execute(pool.as_ref())
         .await
         .unwrap();
-    for name in ["write", "edit", "glob", "grep", "background_process"] {
+    for name in ["write", "edit", "glob", "grep"] {
         let calls = Arc::new(AtomicUsize::new(0));
         let tool = CountedTool {
             name,
@@ -292,11 +292,7 @@ async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
     let send = Arc::new(AtomicUsize::new(0));
     for (name, scope, calls) in [
         ("private_workspace", ActionScope::Workspace, private.clone()),
-        (
-            "message_agent",
-            ActionScope::Conversation,
-            delegation.clone(),
-        ),
+        ("message_bot", ActionScope::Conversation, delegation.clone()),
         (
             "public_lookup",
             ActionScope::PublicOrCurrentChat,
@@ -319,7 +315,7 @@ async fn paired_card_selection_blocks_private_and_cross_conversation_tools() {
         telegram_card_dm_id: Some("telegram-dm:main:1:2".into()),
         ..Default::default()
     };
-    for name in ["private_workspace", "message_agent"] {
+    for name in ["private_workspace", "message_bot"] {
         let result = invoke(registry.clone(), &ctx, name, json!({})).await;
         assert!(result.is_error, "{name}: {}", result.output);
         assert_eq!(result.failure_kind.as_deref(), Some("action_blocked"));
@@ -339,7 +335,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
     let ctx = ToolContext {
         conversation_id: Some("chat".into()),
         mission_id: Some("space-file-test".into()),
-        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-test"),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
         ..Default::default()
     };
     ctx.operator_messages
@@ -459,7 +455,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
     let sensitive_ctx = ToolContext {
         conversation_id: Some("chat".into()),
         mission_id: Some("space-file-test".into()),
-        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-test"),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
         ..Default::default()
     };
     sensitive_ctx.operator_messages.write().unwrap().push(
@@ -508,7 +504,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
         let home_ctx = ToolContext {
             conversation_id: Some("chat-home".into()),
             mission_id: Some("space-file-test".into()),
-            space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-test"),
+            space_binding: crate::space_binding::SpaceBinding::desktop("space-file-test"),
             ..Default::default()
         };
         home_ctx

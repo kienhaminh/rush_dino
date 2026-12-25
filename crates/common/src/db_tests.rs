@@ -386,7 +386,7 @@ async fn performance_indexes_and_pragmas_are_applied() {
 
     // Verify key queries plan via indexes rather than full table scans.
     let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(
-        "EXPLAIN QUERY PLAN SELECT id FROM agent_messages WHERE state IN ('pending', 'processing') ORDER BY created_at DESC",
+        "EXPLAIN QUERY PLAN SELECT id FROM bot_messages WHERE state IN ('pending', 'processing') ORDER BY created_at DESC",
     )
     .fetch_all(&pool)
     .await
@@ -397,7 +397,7 @@ async fn performance_indexes_and_pragmas_are_applied() {
                 || detail.contains("idx_agent_messages_state_created")
         }) && !plan
             .iter()
-            .any(|(_, _, _, detail)| detail.contains("SCAN agent_messages")),
+            .any(|(_, _, _, detail)| detail.contains("SCAN bot_messages")),
         "unexpected query plan: {plan:?}"
     );
 }
@@ -474,7 +474,7 @@ async fn desktop_peer_history_tracks_only_direct_exchanges() {
     let home = tempfile::tempdir().unwrap();
     let pool = init_pool(&home.path().join("data.db")).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id,root_chat_conversation_id) VALUES \
+    sqlx::query("INSERT INTO bot_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id,root_chat_conversation_id) VALUES \
         ('old-request','operator','scout','old quartz','2026-01-01','request',NULL,NULL), \
         ('old-reply','scout','operator','old zircon','2026-01-02','deliverable','old-request',NULL), \
         ('handoff','scout','other','private handoff','2026-01-03','request',NULL,NULL), \
@@ -483,7 +483,7 @@ async fn desktop_peer_history_tracks_only_direct_exchanges() {
         ('rooted','operator','scout','rooted request','2026-01-06','request',NULL,'some-root')")
         .execute(&pool).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    sqlx::query("INSERT INTO agent_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id) VALUES \
+    sqlx::query("INSERT INTO bot_messages (id,from_agent,to_agent,content,created_at,kind,reply_to_message_id) VALUES \
         ('new-request','operator','scout','new topaz','2026-01-07','request',NULL), \
         ('new-reply','scout','operator','new opal','2026-01-08','deliverable','new-request'), \
         ('other-request','operator','other','other jade','2026-01-09','request',NULL)")

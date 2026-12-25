@@ -13,7 +13,7 @@ use rushdino_common::{
     AppError, Result, RichContent,
 };
 
-use crate::{caller::Turn, tool_contract::ToolContext};
+use crate::{caller::TurnAuthority, tool_contract::ToolContext};
 
 /// The most characters one message may hold.
 pub(crate) const MAX_CHARS: usize = 20_000;
@@ -47,7 +47,7 @@ pub(crate) async fn send(
             "text must contain 1 to {MAX_CHARS} characters"
         )));
     }
-    if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
+    if ctx.turn == TurnAuthority::Background || ctx.delegation_depth != 0 {
         return Err(not_available(
             "a background or delegated turn has no user to read it",
         ));
@@ -139,7 +139,7 @@ pub(crate) async fn send(
                 .then(|| serde_json::to_string(&content).ok())
                 .flatten();
             sqlx::query(
-                "INSERT OR IGNORE INTO agent_messages(\
+                "INSERT OR IGNORE INTO bot_messages(\
                     id, from_agent, to_agent, content, rich_content, read, state, created_at, \
                     mission_id, root_chat_conversation_id, root_run_id, kind\
                 ) VALUES (?, ?, ?, ?, ?, 1, 'processed', ?, ?, ?, ?, 'progress')",

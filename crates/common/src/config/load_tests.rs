@@ -1,44 +1,52 @@
 use super::*;
 
 #[test]
-fn retired_agent_tool_keys_still_load() {
-    for selection in ["auto", "manual", "codex"] {
-        let config = load(&format!(
-            "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"{selection}\"\nmax_iterations = 7\n"
-        ));
-        assert_eq!(config.agent.max_iterations, Some(7));
-        let saved = toml::to_string(&config).unwrap();
-        assert!(!saved.contains("model_selection"), "{saved}");
-    }
-}
-
-#[test]
-fn retired_security_switches_still_load_and_are_dropped_on_save() {
-    // Operator authentication is always on and permission_policy/sandbox are retired; upgraded configs keep loading.
+fn retired_config_sections_and_keys_load_and_drop_on_save() {
+    // Retired sections and switches are ignored on load and omitted on save while active settings survive.
     let config = load(
-        "[security]\nhmac_auth_enabled = false\nallowed_origins = []\npermission_policy = \"auto_review\"\nsandbox = false\ntrusted_proxies = [\"10.0.0.0/8\"]\n",
+        concat!(
+            "brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n",
+            "fallback_profile_ids = [\"old\"]\n",
+            "[agent]\ntool_scope = \"full\"\ntool_selection = \"jev\"\nmodel_selection = \"auto\"\nmax_iterations = 7\n",
+            "[security]\nhmac_auth_enabled = false\nallowed_origins = []\npermission_policy = \"auto_review\"\nsandbox = false\ntrusted_proxies = [\"10.0.0.0/8\"]\n",
+            "[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = 28848\nallowed_hosts = [\"box.example.com\"]\n",
+            "[spaces]\nenabled = [\"build\", \"office\"]\n",
+            "[openai]\nmodel = \"gpt-old\"\n",
+            "[anthropic]\nmodel = \"claude-old\"\n",
+            "[prompt]\nepoch_retention_days = 7\npending_epoch_idle_minutes = 10\npinned_instructions_max_chars = 3000\n",
+            "[[mcp_servers]]\nname = \"gmail\"\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\noauth = true\nscopes = [\"https://www.googleapis.com/auth/gmail.readonly\"]\nbots = [\"writer\"]\n",
+        ),
     );
+    assert_eq!(config.agent.max_iterations, Some(7));
     assert_eq!(config.security.trusted_proxies, vec!["10.0.0.0/8"]);
-    let saved = toml::to_string(&config).unwrap();
-    assert!(!saved.contains("permission_policy"), "{saved}");
-    assert!(!saved.contains("sandbox"), "{saved}");
-    assert!(!saved.contains("hmac_auth_enabled"), "{saved}");
-}
+    assert_eq!(
+        config.tinyfish_search_endpoint,
+        "https://api.search.tinyfish.ai"
+    );
+    assert_eq!(config.prompt.pinned_instructions_max_chars, 3000);
+    let gmail = &config.mcp_servers[0];
+    assert!(gmail.oauth);
 
-#[test]
-fn a_retired_web_section_still_loads_and_is_dropped_on_save() {
-    // The browser workspace is gone; an upgraded config keeps loading.
-    let config = load("[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = 28848\nallowed_hosts = [\"box.example.com\"]\n");
     let saved = toml::to_string(&config).unwrap();
-    assert!(!saved.contains("[web]"), "{saved}");
-}
-
-#[test]
-fn a_retired_spaces_section_still_loads_and_is_dropped_on_save() {
-    // Space packages and their on/off switch are gone; Spaces are folders now.
-    let config = load("[spaces]\nenabled = [\"build\", \"office\"]\n");
-    let saved = toml::to_string(&config).unwrap();
-    assert!(!saved.contains("[spaces]"), "{saved}");
+    for key in [
+        "model_selection",
+        "permission_policy",
+        "sandbox",
+        "hmac_auth_enabled",
+        "[web]",
+        "[spaces]",
+        "brave_search_endpoint",
+        "fallback_profile_ids",
+        "[openai]",
+        "[anthropic]",
+        "epoch_retention_days",
+        "pending_epoch_idle_minutes",
+        "bots",
+    ] {
+        assert!(!saved.contains(key), "{key} remained in:\n{saved}");
+    }
+    let reloaded = load(&saved);
+    assert!(gmail.same_connection(&reloaded.mcp_servers[0]));
 }
 
 #[test]
@@ -71,35 +79,23 @@ fn choice(config: &AppConfig) -> Option<(&str, &str)> {
 }
 
 #[test]
-fn a_chat_choice_that_followed_the_profile_default_keeps_that_model() {
-    let config = load(&format!(
+fn chat_model_choice_legacy_migration_and_save() {
+    let followed = load(&format!(
         "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\n"
     ));
-    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
-}
+    assert_eq!(choice(&followed), Some(("router", "openrouter/auto")));
 
-#[test]
-fn a_chat_choice_with_its_own_model_keeps_it() {
-    let config = load(&format!(
+    let explicit = load(&format!(
         "{PROFILE}\n[chat_model_choice]\nprofile_id = \"router\"\nmodel = \"x/y:free\"\n"
     ));
-    assert_eq!(choice(&config), Some(("router", "x/y:free")));
-}
+    assert_eq!(choice(&explicit), Some(("router", "x/y:free")));
 
-#[test]
-fn a_chat_choice_with_no_model_to_follow_is_dropped() {
-    let config = load("[chat_model_choice]\nprofile_id = \"gone\"\n");
-    assert_eq!(choice(&config), None);
-}
+    let orphan = load("[chat_model_choice]\nprofile_id = \"gone\"\n");
+    assert_eq!(choice(&orphan), None);
 
-#[test]
-fn a_config_that_never_chose_keeps_chatting_with_the_first_profile_default() {
-    let config = load(PROFILE);
-    assert_eq!(choice(&config), Some(("router", "openrouter/auto")));
-}
+    let never_chose = load(PROFILE);
+    assert_eq!(choice(&never_chose), Some(("router", "openrouter/auto")));
 
-#[test]
-fn a_saved_config_has_no_profile_default_model() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("config.toml");
     fs::write(&path, PROFILE).expect("write config");
@@ -172,47 +168,4 @@ fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
         fs::read_to_string(&path).unwrap().contains("local-7"),
         "the config was rewritten"
     );
-}
-
-#[test]
-fn retired_brave_search_endpoint_still_loads_and_is_dropped_on_save() {
-    let config =
-        load("brave_search_endpoint = \"https://api.search.brave.com/res/v1/web/search\"\n");
-    assert_eq!(
-        config.tinyfish_search_endpoint,
-        "https://api.search.tinyfish.ai"
-    );
-    let saved = toml::to_string(&config).unwrap();
-    assert!(!saved.contains("brave_search_endpoint"), "{saved}");
-}
-
-#[test]
-fn legacy_mcp_bot_assignments_are_ignored_and_dropped_on_save() {
-    let config = load(
-        "[[mcp_servers]]\nname = \"gmail\"\nurl = \"https://gmailmcp.googleapis.com/mcp/v1\"\noauth = true\nscopes = [\"https://www.googleapis.com/auth/gmail.readonly\"]\nbots = [\"writer\"]\n",
-    );
-    let gmail = &config.mcp_servers[0];
-    assert!(gmail.oauth);
-    let saved = toml::to_string(&config).unwrap();
-    assert!(!saved.contains("bots"), "{saved}");
-    let reloaded = load(&saved);
-    assert!(gmail.same_connection(&reloaded.mcp_servers[0]));
-}
-
-#[test]
-fn retired_model_fallback_and_epoch_keys_still_load_and_are_dropped_on_save() {
-    let config = load(
-        "fallback_profile_ids = [\"old\"]\n[openai]\nmodel = \"gpt-old\"\n[anthropic]\nmodel = \"claude-old\"\n[prompt]\nepoch_retention_days = 7\npending_epoch_idle_minutes = 10\npinned_instructions_max_chars = 3000\n",
-    );
-    assert_eq!(config.prompt.pinned_instructions_max_chars, 3000);
-    let saved = toml::to_string(&config).unwrap();
-    for key in [
-        "fallback_profile_ids",
-        "[openai]",
-        "[anthropic]",
-        "epoch_retention_days",
-        "pending_epoch_idle_minutes",
-    ] {
-        assert!(!saved.contains(key), "{key} remained in:\n{saved}");
-    }
 }

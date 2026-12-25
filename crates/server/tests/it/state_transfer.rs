@@ -74,7 +74,7 @@ async fn a_server_moves_its_state_to_another_through_the_api() {
     let source_api = Signed::new(source.base.clone(), &source_secret);
     source_api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({"name": "mover", "displayName": "Mover", "description": "made on the source", "greet": false}),
         )
         .await;
@@ -164,9 +164,7 @@ async fn a_server_moves_its_state_to_another_through_the_api() {
     assert_eq!(staged["status"], "staged", "{staged}");
     assert_eq!(target_api.get("/api/state").await["pending"], true);
     // Nothing changed while the server runs on its state.
-    let (status, _) = target_api
-        .call(Method::GET, "/api/agents/mover", None)
-        .await;
+    let (status, _) = target_api.call(Method::GET, "/api/bots/mover", None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // The restart: the server stops, the next start applies the bundle before it opens the DB.
@@ -190,7 +188,7 @@ async fn a_server_moves_its_state_to_another_through_the_api() {
         "the target keeps its operator secret"
     );
     let moved_api = Signed::new(moved.base.clone(), &secret);
-    let bot = moved_api.get("/api/agents/mover").await;
+    let bot = moved_api.get("/api/bots/mover").await;
     assert_eq!(bot["description"], "made on the source", "{bot}");
     assert_eq!(
         std::fs::read_to_string(target_home.path().join("documents/plan.md")).unwrap(),

@@ -1,5 +1,5 @@
 //! System-level Hill-Climbing evaluation & optimization orchestrator (`Settings › Evals`).
-//! Always enters through the Main bot (`Zulius`), snapshots the live team roster & skills
+//! Always enters through the Main bot (default display name `Dino`), snapshots the live team roster & skills
 //! in-memory, executes isolated trials with synchronous peer delegation and hard USD/token
 //! caps, diagnoses bottlenecks without exposing `holdout` cases, and supports bundle Apply/Rollback.
 
@@ -36,7 +36,7 @@ use rushdino_dreaming::{
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use crate::{agent_workspace_service, provider_profiles, state::AppState};
+use crate::{provider_profiles, state::AppState, workspace_services};
 
 const MAX_TOOL_ROUNDS_PER_CASE: usize = 16;
 
@@ -646,7 +646,7 @@ async fn resolve_bot_template(state: &AppState, bot_selector: &str) -> Result<Ag
     let engine = state.engine_opt();
     let bot = match engine.as_ref() {
         Some(engine) => engine.get_agent_template(&resolved_id),
-        None => agent_workspace_service::offline_agent_manager(&state.runtime)
+        None => workspace_services::offline_agent_manager(&state.runtime)
             .await?
             .get(&resolved_id),
     }
@@ -1736,7 +1736,7 @@ async fn apply_surface_text(
                 create: false,
                 greet: None,
             };
-            agent_workspace_service::update_agent(state, &existing.id, input).await?;
+            workspace_services::update_agent(state, &existing.id, input).await?;
             Ok(())
         }
     }

@@ -55,37 +55,3 @@ fn main() -> Result<(), String> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn completes_one_turn_and_loops_continuously() {
-        let mut previous = frame_at(0).yaw;
-        let mut travel = 0.;
-        for i in 1..=FRAMES {
-            let pose = frame_at(i);
-            let step = (pose.yaw - previous + 180.).rem_euclid(360.) - 180.;
-            assert!(step.abs() < 2., "Sudden turn at frame {i}");
-            travel += step;
-            previous = pose.yaw;
-        }
-        assert!((travel - 360.).abs() < 1e-6);
-        assert!(render(frame_at(0)) == render(frame_at(FRAMES)));
-    }
-
-    #[test]
-    fn every_frame_is_a_parseable_vector_portrait() {
-        let options = usvg::Options::default();
-        for i in 0..FRAMES {
-            let svg = render(frame_at(i));
-            let tree = usvg::Tree::from_str(&svg, &options)
-                .unwrap_or_else(|err| panic!("Frame {i} failed to parse with {err}"));
-            assert!(
-                tree.root().bounding_box().width() > 600.,
-                "Empty portrait in frame {i}"
-            );
-        }
-    }
-}

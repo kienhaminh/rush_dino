@@ -233,7 +233,7 @@ impl TypedTool for GitRemoteTool {
             crate::checkpoint::before_tool_change(ctx, &cwd).await;
         }
         if ctx.is_workspace_fenced() {
-            crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
+            crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
             check_repo_scope(ctx, &fence, &cwd).await?;
         }
         let output = run_brokered("git", &git, &cwd).await?;
@@ -324,7 +324,7 @@ async fn writable_fence(
     workspace: &Path,
 ) -> Result<rushdino_security::fence::Fence> {
     if ctx.is_workspace_fenced() {
-        crate::mission_folders::ensure_live(ctx.mission_id.as_deref())?;
+        crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
         if ctx.workspace_override.is_none() || workspace.canonicalize()? != workspace {
             return Err(AppError::Validation(
                 "The pinned Space folder is unavailable".into(),

@@ -6,14 +6,14 @@ use sqlx::{Row, SqliteConnection};
 
 pub(super) async fn verify(conn: &mut SqliteConnection) -> Result<()> {
     let sources: Vec<(String, i64, String)> =
-        sqlx::query_as("SELECT id,size,sha256 FROM context_hub_sources WHERE ready=1")
+        sqlx::query_as("SELECT id,size,sha256 FROM context_sources WHERE ready=1")
             .fetch_all(&mut *conn)
             .await?;
     for (id, size, digest) in sources {
         let mut hash = Sha256::new();
         let mut length = 0_i64;
         let mut pieces = sqlx::query(
-            "SELECT offset,bytes FROM context_hub_pieces WHERE source_id=? ORDER BY offset",
+            "SELECT offset,bytes FROM context_source_pieces WHERE source_id=? ORDER BY offset",
         )
         .bind(&id)
         .fetch(&mut *conn);
@@ -33,8 +33,7 @@ pub(super) async fn verify(conn: &mut SqliteConnection) -> Result<()> {
             )));
         }
     }
-    let mut pages =
-        sqlx::query("SELECT content,revision FROM knowledge_revisions").fetch(&mut *conn);
+    let mut pages = sqlx::query("SELECT content,revision FROM policy_revisions").fetch(&mut *conn);
     while let Some(row) = pages.try_next().await? {
         let content: &str = row.try_get("content")?;
         if hex::encode(Sha256::digest(content.as_bytes())) != row.get::<String, _>("revision") {

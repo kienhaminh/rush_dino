@@ -26,7 +26,7 @@ async fn dream_proposes_review_only_skill_diff_and_detects_stale_base() {
     let store = ObservationStore::new(pool.clone());
     env.api()
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name":"writer", "description":"Writes handoffs", "systemPrompt":"Write.",
                 "inboxEnabled":true, "create":true, "greet":false

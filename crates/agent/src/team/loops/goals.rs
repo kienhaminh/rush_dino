@@ -153,7 +153,7 @@ const GOAL_COLUMNS: &str =
 
 pub(super) async fn load_goal(pool: &SqlitePool, loop_id: &str) -> Result<Option<AgentLoopGoal>> {
     let row = sqlx::query(&format!(
-        "SELECT {GOAL_COLUMNS} FROM agent_loop_goals WHERE loop_id = ?1"
+        "SELECT {GOAL_COLUMNS} FROM routine_goals WHERE loop_id = ?1"
     ))
     .bind(loop_id)
     .fetch_optional(pool)
@@ -165,7 +165,7 @@ pub(super) async fn load_goal(pool: &SqlitePool, loop_id: &str) -> Result<Option
 }
 
 pub(super) async fn load_goals_map(pool: &SqlitePool) -> Result<HashMap<String, AgentLoopGoal>> {
-    let rows = sqlx::query(&format!("SELECT {GOAL_COLUMNS} FROM agent_loop_goals"))
+    let rows = sqlx::query(&format!("SELECT {GOAL_COLUMNS} FROM routine_goals"))
         .fetch_all(pool)
         .await?;
     let mut map = HashMap::with_capacity(rows.len());
@@ -183,7 +183,7 @@ pub(super) async fn insert_goal_in(
     now_str: &str,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO agent_loop_goals \
+        "INSERT INTO routine_goals \
          (loop_id, desired_outcome, completion_criteria, current_state, next_step, \
           goal_status, blocker, checks_done, max_checks, expires_at, completed_at, updated_at) \
          VALUES (?1, ?2, ?3, NULL, ?4, 'active', NULL, 0, ?5, ?6, NULL, ?7)",
@@ -218,7 +218,7 @@ pub(super) async fn consume_goal_budget_in(
 ) -> Result<GoalBudgetOutcome> {
     let row = sqlx::query(
         "SELECT goal_status, checks_done, max_checks, expires_at \
-         FROM agent_loop_goals WHERE loop_id = ?1",
+         FROM routine_goals WHERE loop_id = ?1",
     )
     .bind(loop_id)
     .fetch_optional(&mut *tx)
@@ -234,7 +234,7 @@ pub(super) async fn consume_goal_budget_in(
 
     if status != GOAL_STATUS_ACTIVE {
         sqlx::query(
-            "UPDATE agent_loops SET enabled = 0, next_run_at = NULL, updated_at = ?2 WHERE id = ?1",
+            "UPDATE routines SET enabled = 0, next_run_at = NULL, updated_at = ?2 WHERE id = ?1",
         )
         .bind(loop_id)
         .bind(&now_str)
@@ -248,7 +248,7 @@ pub(super) async fn consume_goal_budget_in(
         .is_some_and(|dt| dt.with_timezone(&Utc) <= now);
     if expired_by_time || checks_done >= max_checks {
         sqlx::query(
-            "UPDATE agent_loop_goals \
+            "UPDATE routine_goals \
              SET goal_status = 'expired', blocker = 'goal_expired', updated_at = ?2 \
              WHERE loop_id = ?1",
         )
@@ -257,7 +257,7 @@ pub(super) async fn consume_goal_budget_in(
         .execute(&mut *tx)
         .await?;
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET enabled = 0, next_run_at = NULL, last_status = 'expired', \
                  last_error = 'goal reached its check limit or expiry', updated_at = ?2 \
              WHERE id = ?1",
@@ -270,7 +270,7 @@ pub(super) async fn consume_goal_budget_in(
     }
 
     let updated = sqlx::query(
-        "UPDATE agent_loop_goals \
+        "UPDATE routine_goals \
          SET checks_done = checks_done + 1, updated_at = ?2 \
          WHERE loop_id = ?1 AND goal_status = 'active' AND checks_done < max_checks",
     )
@@ -295,7 +295,7 @@ pub(super) async fn update_goal_progress(
     let now_str = format_utc(now);
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let existing = sqlx::query(&format!(
-        "SELECT {GOAL_COLUMNS} FROM agent_loop_goals WHERE loop_id = ?1"
+        "SELECT {GOAL_COLUMNS} FROM routine_goals WHERE loop_id = ?1"
     ))
     .bind(loop_id)
     .fetch_optional(&mut *tx)
@@ -317,7 +317,7 @@ pub(super) async fn update_goal_progress(
         .filter(|s| !s.is_empty())
         .or(goal.next_step.as_deref());
     sqlx::query(
-        "UPDATE agent_loop_goals \
+        "UPDATE routine_goals \
          SET current_state = ?2, next_step = ?3, updated_at = ?4 \
          WHERE loop_id = ?1",
     )
@@ -344,7 +344,7 @@ pub(super) async fn transition_goal_terminal(
     let detail = detail.map(str::trim).filter(|s| !s.is_empty());
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let status: Option<String> =
-        sqlx::query_scalar("SELECT goal_status FROM agent_loop_goals WHERE loop_id = ?1")
+        sqlx::query_scalar("SELECT goal_status FROM routine_goals WHERE loop_id = ?1")
             .bind(loop_id)
             .fetch_optional(&mut *tx)
             .await?;
@@ -364,7 +364,7 @@ pub(super) async fn transition_goal_terminal(
         .then_some(detail)
         .flatten();
     sqlx::query(
-        "UPDATE agent_loop_goals \
+        "UPDATE routine_goals \
          SET goal_status = ?2, \
              current_state = COALESCE(?3, current_state), \
              blocker = ?4, \
@@ -383,7 +383,7 @@ pub(super) async fn transition_goal_terminal(
     // Only disable scheduling on `agent_loops`; leave `last_status`/`last_error` owned by
     // `finish_run_by_message_in` so end-of-turn completion never overwrites goal state.
     sqlx::query(
-        "UPDATE agent_loops \
+        "UPDATE routines \
          SET enabled = 0, next_run_at = NULL, updated_at = ?2 \
          WHERE id = ?1",
     )

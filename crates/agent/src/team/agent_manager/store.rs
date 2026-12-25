@@ -69,7 +69,7 @@ async fn write_bot(
     .bind(create)
     .bind(&template.id)
     .bind(create)
-    .execute(connection)
+    .execute(&mut *connection)
     .await
     .map_err(|error| match &error {
         sqlx::Error::Database(db) if db.is_unique_violation() => {
@@ -86,6 +86,7 @@ async fn write_bot(
             template.id
         )));
     }
+    rushdino_context::sync_bot_by_id_in(connection, &template.id).await?;
     Ok(())
 }
 
@@ -454,6 +455,11 @@ impl AgentManager {
                 }
             }
             for name in &unique {
+                let subordinates: Vec<String> =
+                    sqlx::query_scalar("SELECT id FROM bots WHERE reports_to = ?")
+                        .bind(name)
+                        .fetch_all(&mut *tx)
+                        .await?;
                 // Preserve shared group/channel and inter-bot history while removing private 1-1 chats and retiring active bindings for this UUID.
                 for statement in [
                     "DELETE FROM conversations
@@ -465,14 +471,14 @@ impl AgentManager {
                             AND instr(id, '@channel-') = 0)",
                     "UPDATE bots SET reports_to=NULL WHERE reports_to=?",
                     "DELETE FROM auto_pause WHERE item_kind='agent' AND item_id=?",
-                    "UPDATE agent_loops SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
+                    "UPDATE routines SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
                     "UPDATE event_triggers SET enabled=0 WHERE target_bot_id=? AND enabled=1",
-                    "UPDATE heartbeat_goals SET status='cancelled', generation=generation+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE chat_id='desktop-peer:' || ? AND status IN ('active','paused','waiting_input')",
+                    "UPDATE task_follow_ups SET status='cancelled', generation=generation+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE chat_id='desktop-peer:' || ? AND status IN ('active','paused','waiting_input')",
                     "UPDATE pinned_instructions SET removed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                      WHERE scope_owner=? AND removed_at IS NULL AND superseded_by IS NULL",
-                    "INSERT INTO bot_seat_notes (bot_id,version,text,source,created_at)
+                    "INSERT INTO bot_notes (bot_id,version,text,source,created_at)
                      SELECT bot_id,version+1,'','operator',strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                     FROM bot_seat_notes WHERE bot_id=? ORDER BY version DESC LIMIT 1",
+                     FROM bot_notes WHERE bot_id=? ORDER BY version DESC LIMIT 1",
                 ] {
                     sqlx::query(statement).bind(name).execute(&mut *tx).await?;
                 }
@@ -480,6 +486,11 @@ impl AgentManager {
                     .bind(name)
                     .execute(&mut *tx)
                     .await?;
+                rushdino_context::delete_node_in(&mut tx, &rushdino_context::bot_node_id(name))
+                    .await?;
+                for sub_id in subordinates {
+                    rushdino_context::sync_bot_by_id_in(&mut tx, &sub_id).await?;
+                }
             }
             tx.commit().await?;
         } else {
@@ -607,7 +618,7 @@ mod deletion_tests {
             .execute(pool.as_ref())
             .await
             .unwrap();
-        sqlx::query("INSERT INTO agent_loops(id,agent_id,name,prompt,created_at,updated_at) VALUES('r',?,'name','task','now','now')").bind(old_id).execute(pool.as_ref()).await.unwrap();
+        sqlx::query("INSERT INTO routines(id,agent_id,name,prompt,created_at,updated_at) VALUES('r',?,'name','task','now','now')").bind(old_id).execute(pool.as_ref()).await.unwrap();
         let notes = crate::agent_task_memory::AgentTaskMemory::new(pool.clone());
         notes
             .save_bot_memory(old_id, "Old role", "self")
@@ -641,7 +652,7 @@ mod deletion_tests {
                 .await
                 .unwrap();
         assert!(parent.is_none());
-        let enabled: bool = sqlx::query_scalar("SELECT enabled FROM agent_loops WHERE id='r'")
+        let enabled: bool = sqlx::query_scalar("SELECT enabled FROM routines WHERE id='r'")
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
@@ -836,7 +847,7 @@ mod deletion_tests {
         .unwrap();
 
         sqlx::query(
-            "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at, kind)
+            "INSERT INTO bot_messages (id, from_agent, to_agent, content, state, created_at, kind)
              VALUES ('interbot-1', ?1, ?2, 'handoff', 'completed', '2026-01-01T00:00:00Z', 'request')",
         )
         .bind(&other_id)
@@ -907,7 +918,7 @@ mod deletion_tests {
         }
 
         let agent_msg_count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id = 'interbot-1'")
+            sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE id = 'interbot-1'")
                 .fetch_one(pool.as_ref())
                 .await
                 .unwrap();

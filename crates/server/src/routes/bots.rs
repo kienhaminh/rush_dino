@@ -11,13 +11,13 @@ use rushdino_common::{
 };
 
 use crate::{
-    agent_workspace_service::{self, AgentListItem, AgentRuntimeResponse},
     routes::common::DeleteAck,
     state::AppState,
+    workspace_services::{self, AgentListItem, AgentRuntimeResponse},
 };
 
 pub async fn list_agents(State(state): State<AppState>) -> Result<Json<serde_json::Value>> {
-    let items = agent_workspace_service::list_agents(&state).await?;
+    let items = workspace_services::list_agents(&state).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
@@ -31,17 +31,17 @@ pub async fn list_service_identities(
     ))
 }
 
-/// GET /api/agents/main — return the primary `main` (`Dino`) bot from SQLite `bots`.
+/// GET /api/bots/main — return the primary `main` (`Dino`) bot from SQLite `bots`.
 pub async fn get_main_agent(State(state): State<AppState>) -> Result<Json<AgentListItem>> {
-    Ok(Json(agent_workspace_service::get_main_agent(&state).await?))
+    Ok(Json(workspace_services::get_main_agent(&state).await?))
 }
 
-/// GET /api/agents/:id — return one bot by id or 404 if not found.
+/// GET /api/bots/:id — return one bot by id or 404 if not found.
 pub async fn get_agent(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentListItem>> {
-    Ok(Json(agent_workspace_service::get_agent(&state, &id).await?))
+    Ok(Json(workspace_services::get_agent(&state, &id).await?))
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -65,7 +65,7 @@ pub struct UpdateAgentRequest {
     pub effort: Option<String>,
 }
 
-/// PATCH /api/agents/:id — update an existing bot; returns 404 if not found (never creates).
+/// PATCH /api/bots/:id — update an existing bot; returns 404 if not found (never creates).
 pub async fn update_agent(
     Path(id): Path<String>,
     State(state): State<AppState>,
@@ -93,7 +93,7 @@ pub async fn update_agent(
         greet: None,
     };
     Ok(Json(
-        agent_workspace_service::update_agent(&state, &id, input).await?,
+        workspace_services::update_agent(&state, &id, input).await?,
     ))
 }
 
@@ -102,9 +102,7 @@ pub async fn resume_agent(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentListItem>> {
-    Ok(Json(
-        agent_workspace_service::resume_agent(&state, &id).await?,
-    ))
+    Ok(Json(workspace_services::resume_agent(&state, &id).await?))
 }
 
 pub async fn get_agent_runtime(
@@ -112,13 +110,13 @@ pub async fn get_agent_runtime(
     State(state): State<AppState>,
 ) -> Result<Json<AgentRuntimeResponse>> {
     Ok(Json(
-        agent_workspace_service::get_agent_runtime(&state, &id).await?,
+        workspace_services::get_agent_runtime(&state, &id).await?,
     ))
 }
 
 pub async fn delete_main_agent(State(state): State<AppState>) -> Result<Json<DeleteAck>> {
     let id = rushdino_agent::agent_manager::MAIN_BOT_SLUG;
-    agent_workspace_service::delete_agent(&state, id).await?;
+    workspace_services::delete_agent(&state, id).await?;
     Ok(Json(DeleteAck::new(id)))
 }
 
@@ -126,7 +124,7 @@ pub async fn delete_agent(
     Path(agent_id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<DeleteAck>> {
-    agent_workspace_service::delete_agent(&state, &agent_id).await?;
+    workspace_services::delete_agent(&state, &agent_id).await?;
     Ok(Json(DeleteAck::new(agent_id)))
 }
 
@@ -137,25 +135,25 @@ pub struct AssignWorkRequest {
     pub request_id: Option<String>,
 }
 
-/// POST /api/agents — create or update a named peer bot in SQLite (`bots`).
+/// POST /api/bots — create or update a named peer bot in SQLite (`bots`).
 /// With `create: true`, an existing id returns 409 instead of overwriting.
 pub async fn persist_agent(
     State(state): State<AppState>,
     Json(input): Json<PersistTeammateInput>,
 ) -> Result<Json<AgentListItem>> {
     Ok(Json(
-        agent_workspace_service::persist_agent(&state, input).await?,
+        workspace_services::persist_agent(&state, input).await?,
     ))
 }
 
-/// POST /api/agents/:id/assign — persist work targeted at a named teammate.
+/// POST /api/bots/:id/assign — persist work targeted at a named teammate.
 pub async fn assign_agent_work(
     Path(id): Path<String>,
     State(state): State<AppState>,
     Json(payload): Json<AssignWorkRequest>,
 ) -> Result<Json<AssignmentRecord>> {
     Ok(Json(
-        agent_workspace_service::assign_agent_work(&state, id, payload.message, payload.request_id)
+        workspace_services::assign_agent_work(&state, id, payload.message, payload.request_id)
             .await?,
     ))
 }

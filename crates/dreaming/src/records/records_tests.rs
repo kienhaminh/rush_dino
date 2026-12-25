@@ -521,7 +521,7 @@ async fn guidance_search_respects_recipient_scope_and_delivery() {
         (
             "out-of-scope",
             "agent:writer",
-            "project:elsewhere",
+            "space:elsewhere",
             "active",
             0,
         ),

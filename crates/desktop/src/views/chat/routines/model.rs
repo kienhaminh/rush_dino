@@ -1,5 +1,5 @@
 //! Rules of the routines dialog (web `AgentLoopsPanel`, `LoopFormCard`, `loopSchedule`):
-//! schedule presets, labels and the request bodies for `/api/agent-loops`.
+//! schedule presets, labels and the request bodies for `/api/routines`.
 
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -98,7 +98,7 @@ pub struct RoutineGoal {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct RoutineLoop {
+pub struct Routine {
     pub id: String,
     pub agent_id: String,
     pub name: String,
@@ -251,7 +251,7 @@ impl Timezone {
     }
 }
 
-pub fn detect_cadence(routine: Option<&RoutineLoop>) -> Cadence {
+pub fn detect_cadence(routine: Option<&Routine>) -> Cadence {
     let Some(routine) = routine else {
         return Cadence::DailyMorning;
     };
@@ -264,7 +264,7 @@ pub fn detect_cadence(routine: Option<&RoutineLoop>) -> Cadence {
     }
 }
 
-pub fn schedule_label(routine: &RoutineLoop) -> String {
+pub fn schedule_label(routine: &Routine) -> String {
     if routine.schedule_kind == "once" {
         return match routine.run_at.as_deref().or(routine.next_run_at.as_deref()) {
             Some(at) => format!("Once, {}", format_stamp(at)),
@@ -370,7 +370,7 @@ impl RoutineDraft {
         }
     }
 
-    pub fn from_routine(routine: &RoutineLoop) -> Self {
+    pub fn from_routine(routine: &Routine) -> Self {
         let (interval, interval_unit) =
             IntervalUnit::split(routine.interval_secs.unwrap_or(DEFAULT_INTERVAL_SECS));
         let playbook_settings = routine

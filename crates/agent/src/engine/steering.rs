@@ -121,7 +121,7 @@ pub(crate) async fn take(
     if let Some(conversation) = group_turn(context) {
         // Only the operator's posts are taken in, as they wrote them.
         add_operator_messages(context, conversation, &pending)?;
-    } else if context.turn == crate::caller::Turn::Main {
+    } else if context.turn == crate::caller::TurnAuthority::Main {
         if let Some(conversation_id) = &context.conversation_id {
             record_operator_messages(context, conversation_id, &pending)?;
         }

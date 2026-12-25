@@ -4,19 +4,23 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use crate::{caller::Turn, runtime_context::ToolExecutionContext};
+use crate::{caller::TurnAuthority, runtime_context::ToolExecutionContext};
 
 pub mod bot_access;
 
 /// Resolve the conversation from runtime admission, not from tool arguments.
 pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Result<Option<String>> {
-    if ctx.turn == Turn::Background || crate::channel_turn::channel_of_context(ctx).is_some() {
+    if ctx.turn == TurnAuthority::Background
+        || crate::channel_turn::channel_of_context(ctx).is_some()
+    {
         return Ok(None);
     }
     if let Some(id) = &ctx.operator_chat_id {
         return Ok(Some(id.clone()));
     }
-    if ctx.turn == Turn::Main || (ctx.is_workspace_fenced() && ctx.action_request.is_some()) {
+    if ctx.turn == TurnAuthority::Main
+        || (ctx.is_workspace_fenced() && ctx.action_request.is_some())
+    {
         return Ok(ctx.conversation_id.clone());
     }
     // Every bot in a file's chat reads what is attached to that file.
@@ -68,16 +72,16 @@ pub async fn can_read_granted_source(
         let Some(receipt) = ctx
             .channel_receipt_id
             .as_deref()
-            .filter(|_| ctx.turn != Turn::Background && ctx.delegation_depth == 0)
+            .filter(|_| ctx.turn != TurnAuthority::Background && ctx.delegation_depth == 0)
         else {
             return Ok(false);
         };
         return Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_handoff_source_grants g
-            JOIN context_hub_sources src ON src.id=g.source_id AND src.ready=1
+            JOIN context_sources src ON src.id=g.source_id AND src.ready=1
             JOIN channels c ON c.conversation_id=g.target_conversation AND c.state='active'
             JOIN channel_seats seat ON seat.channel_id=c.id AND seat.bot_id=g.recipient_agent AND seat.role IN ('lead','member')
             JOIN channel_messages m ON m.channel_id=c.id JOIN channel_message_turns t ON t.inbound_id=m.id AND t.bot_id=seat.bot_id
-            JOIN agent_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id AND a.from_agent='channel:'||c.id
+            JOIN bot_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id AND a.from_agent='channel:'||c.id
             WHERE c.id=? AND t.agent_message_id=? AND a.state='processing' AND a.kind='request' AND a.loop_id IS NULL
             AND g.recipient_agent=? AND g.source_id=? AND g.revoked_at IS NULL)")
             .bind(channel).bind(receipt).bind(ctx.actor_or_main()).bind(source_id).fetch_one(pool).await?);
@@ -85,7 +89,7 @@ pub async fn can_read_granted_source(
     let Some(chat) = trusted_chat(pool, ctx).await? else {
         return Ok(false);
     };
-    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_handoff_source_grants g JOIN context_hub_sources s ON s.id=g.source_id AND s.ready=1 WHERE g.source_id=? AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)")
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_handoff_source_grants g JOIN context_sources s ON s.id=g.source_id AND s.ready=1 WHERE g.source_id=? AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)")
         .bind(source_id).bind(ctx.actor_or_main()).bind(chat).fetch_one(pool).await?)
 }
 
@@ -96,7 +100,7 @@ pub async fn can_read_channel_source(
     ctx: &ToolExecutionContext,
     owner_conversation_id: &str,
 ) -> Result<bool> {
-    if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
+    if ctx.turn == TurnAuthority::Background || ctx.delegation_depth != 0 {
         return Ok(false);
     }
     let (Some(channel), Some(receipt)) = (
@@ -110,7 +114,7 @@ pub async fn can_read_channel_source(
             JOIN channel_seats seat ON seat.channel_id=c.id AND seat.bot_id=?3 AND seat.role IN ('lead','member')
             JOIN channel_messages m ON m.channel_id=c.id
             JOIN channel_message_turns t ON t.inbound_id=m.id AND t.bot_id=seat.bot_id
-            JOIN agent_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id AND a.from_agent='channel:'||c.id
+            JOIN bot_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id AND a.from_agent='channel:'||c.id
             WHERE c.id=?1 AND c.state='active' AND c.conversation_id=?2
               AND t.agent_message_id=?4 AND a.state='processing' AND a.kind='request' AND a.loop_id IS NULL)",
     )
@@ -291,7 +295,7 @@ pub async fn snapshot_with_receipt(
                 };
                 can_read_granted_source(pool, &context, &id).await?
             } else {
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_hub_sources s WHERE s.id=? AND s.ready=1 AND (s.conversation_id=? OR EXISTS(SELECT 1 FROM context_handoff_source_grants g WHERE g.source_id=s.id AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)))")
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_sources s WHERE s.id=? AND s.ready=1 AND (s.conversation_id=? OR EXISTS(SELECT 1 FROM context_handoff_source_grants g WHERE g.source_id=s.id AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)))")
                     .bind(&id).bind(chat).bind(recipient).bind(chat).fetch_one(pool).await?
             };
             if can_read {
@@ -327,7 +331,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("handoff.db");
         let pool = open_and_migrate(&path).await.unwrap();
-        sqlx::query("INSERT INTO context_hub_sources(id,conversation_id,name,size,sha256,ready,updated_at) VALUES('source','other','mix',0,'hash',1,0)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO context_sources(id,conversation_id,name,size,sha256,ready,updated_at) VALUES('source','other','mix',0,'hash',1,0)").execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES('grant','source','editor','seoul','operator')").execute(&pool).await.unwrap();
         let mut reader = ToolExecutionContext {
             actor_id: "editor".into(),
@@ -379,7 +383,7 @@ mod tests {
             write(&pool, "audio", &note).await,
             Err(AppError::Conflict(_))
         ));
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_messages")
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM bot_messages")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -553,7 +557,7 @@ mod tests {
         let wake_ctx = ToolExecutionContext {
             actor_id: "main".into(),
             actor_is_main: true,
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             conversation_id: Some("conv-sf1".into()),
             ..Default::default()
         };

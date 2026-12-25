@@ -385,103 +385,60 @@ async fn stream_handles_split_utf8_chunks_and_multi_delta_accumulation() {
 fn oauth_preserves_four_breakpoints_without_wasting_identity_block() {
     use crate::types::ToolDefinition;
 
-    let mut msg_a1 = rushdino_common::models::Message::new(
-        "a1",
-        rushdino_common::models::Role::Assistant,
-        "prior turn",
-    );
-    msg_a1.cache_breakpoint = Some(true);
+    for mark_last in [false, true] {
+        let mut msg_a1 = rushdino_common::models::Message::new(
+            "a1",
+            rushdino_common::models::Role::Assistant,
+            "prior turn",
+        );
+        msg_a1.cache_breakpoint = Some(true);
 
-    let req = ChatRequest {
-        messages: vec![
-            rushdino_common::models::Message::new(
-                "u1",
-                rushdino_common::models::Role::User,
-                "first",
-            ),
-            msg_a1,
-            rushdino_common::models::Message::new(
-                "u2",
-                rushdino_common::models::Role::User,
-                "latest",
-            ),
-        ],
-        tools: Some(vec![ToolDefinition {
-            name: "read".into(),
-            description: "Read a file".into(),
-            parameters: json!({"type":"object"}),
-        }]),
-        system_layers: Some(vec!["Rule 1".into(), "Rule 2".into()]),
-        ..Default::default()
-    };
+        let mut msg_u2 = rushdino_common::models::Message::new(
+            "u2",
+            rushdino_common::models::Role::User,
+            "latest",
+        );
+        if mark_last {
+            msg_u2.cache_breakpoint = Some(true);
+        }
 
-    let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), true, true);
-    assert!(body["system"][0].get("cache_control").is_none());
-    assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
-    assert_eq!(body["system"][1]["cache_control"]["ttl"], "1h");
-    assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
-    assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
+        let req = ChatRequest {
+            messages: vec![
+                rushdino_common::models::Message::new(
+                    "u1",
+                    rushdino_common::models::Role::User,
+                    "first",
+                ),
+                msg_a1,
+                msg_u2,
+            ],
+            tools: Some(vec![ToolDefinition {
+                name: "read".into(),
+                description: "Read a file".into(),
+                parameters: json!({"type":"object"}),
+            }]),
+            system_layers: Some(vec!["Rule 1".into(), "Rule 2".into()]),
+            ..Default::default()
+        };
 
-    let messages = body["messages"].as_array().unwrap();
-    assert_eq!(
-        messages[1]["content"][0]["cache_control"]["type"],
-        "ephemeral"
-    );
-    assert_eq!(
-        messages[2]["content"][0]["cache_control"]["type"],
-        "ephemeral"
-    );
-}
+        let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), true, true);
+        assert!(body["system"][0].get("cache_control").is_none());
+        assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["system"][1]["cache_control"]["ttl"], "1h");
+        assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["tools"][0]["cache_control"]["ttl"], "1h");
 
-#[test]
-fn oauth_preserves_four_breakpoints_when_prior_and_last_both_marked() {
-    use crate::types::ToolDefinition;
-
-    let mut msg_a1 = rushdino_common::models::Message::new(
-        "a1",
-        rushdino_common::models::Role::Assistant,
-        "prior turn",
-    );
-    msg_a1.cache_breakpoint = Some(true);
-
-    let mut msg_u2 =
-        rushdino_common::models::Message::new("u2", rushdino_common::models::Role::User, "latest");
-    msg_u2.cache_breakpoint = Some(true);
-
-    let req = ChatRequest {
-        messages: vec![
-            rushdino_common::models::Message::new(
-                "u1",
-                rushdino_common::models::Role::User,
-                "first",
-            ),
-            msg_a1,
-            msg_u2,
-        ],
-        tools: Some(vec![ToolDefinition {
-            name: "read".into(),
-            description: "Read a file".into(),
-            parameters: json!({"type":"object"}),
-        }]),
-        system_layers: Some(vec!["Rule 1".into(), "Rule 2".into()]),
-        ..Default::default()
-    };
-
-    let body = to_anthropic_body(req, "claude-sonnet-4-6".into(), true, true);
-    assert!(body["system"][0].get("cache_control").is_none());
-    assert_eq!(body["system"][1]["cache_control"]["type"], "ephemeral");
-    assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
-
-    let messages = body["messages"].as_array().unwrap();
-    assert!(messages[0]["content"].is_string());
-    assert_eq!(
-        messages[1]["content"][0]["cache_control"]["type"],
-        "ephemeral"
-    );
-    assert_eq!(
-        messages[2]["content"][0]["cache_control"]["type"],
-        "ephemeral"
-    );
+        let messages = body["messages"].as_array().unwrap();
+        assert!(messages[0]["content"].is_string());
+        assert_eq!(
+            messages[1]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+        assert_eq!(
+            messages[2]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+    }
 }
 
 #[test]

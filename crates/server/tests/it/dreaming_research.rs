@@ -233,7 +233,7 @@ async fn quarantined_web_research_mines_gaps_lints_injections_and_proposes_skill
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
-    let bot_msgs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages")
+    let bot_msgs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();

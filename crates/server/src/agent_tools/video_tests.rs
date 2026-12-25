@@ -231,7 +231,7 @@ async fn retouch_counts_clips_from_one_and_refuses_amounts_out_of_range() {
         json!({"clip":1,"levels":{"smooth":40.0,"darkCircles":35.0}})
     );
     let background = ToolContext {
-        turn: rushdino_agent::caller::Turn::Background,
+        turn: rushdino_agent::caller::TurnAuthority::Background,
         ..chat()
     };
     let refused = desk

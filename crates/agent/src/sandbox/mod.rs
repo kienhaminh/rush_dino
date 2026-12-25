@@ -6,6 +6,7 @@ pub(crate) mod cloud_executor;
 pub(crate) mod command_output;
 pub(crate) mod shell_guard_lift;
 pub mod shell_runner;
+pub mod space_binding;
 
 use std::path::{Path, PathBuf};
 

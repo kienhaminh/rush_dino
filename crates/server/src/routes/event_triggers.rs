@@ -43,12 +43,9 @@ pub async fn list_triggers(
     let engine = state.engine()?;
     let items = engine
         .list_event_triggers(
-            crate::agent_workspace_service::optional_bot_filter(
-                &state,
-                query.target_bot_id.as_deref(),
-            )
-            .await?
-            .as_deref(),
+            crate::workspace_services::optional_bot_filter(&state, query.target_bot_id.as_deref())
+                .await?
+                .as_deref(),
         )
         .await?;
     Ok(Json(ListEventTriggersResponse { items }))

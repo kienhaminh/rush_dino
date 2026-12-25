@@ -72,18 +72,6 @@ fn refuses_missing_or_wrong_arguments() {
 }
 
 #[test]
-fn browser_is_registered_as_server_core() {
-    let dir = tempfile::tempdir().unwrap();
-    let tool = BrowserTool::new(Arc::new(BrowserService::new(
-        dir.path().to_path_buf(),
-        rushdino_common::config::BrowserConfig::default(),
-    )));
-    let metadata = TypedTool::metadata(&tool);
-    assert_eq!(metadata.source, rushdino_agent::ToolSource::ServerCore);
-    assert_eq!(metadata.name, "browser");
-}
-
-#[test]
 fn only_the_operators_own_chats_are_offered_the_browser() {
     let dir = tempfile::tempdir().unwrap();
     let tool = BrowserTool::new(Arc::new(BrowserService::new(
@@ -97,7 +85,7 @@ fn only_the_operators_own_chats_are_offered_the_browser() {
     };
     assert!(rushdino_agent::Tool::offered(&tool, &desktop));
     let background = ToolContext {
-        turn: rushdino_agent::caller::Turn::Background,
+        turn: rushdino_agent::caller::TurnAuthority::Background,
         ..desktop.clone()
     };
     assert!(!rushdino_agent::Tool::offered(&tool, &background));

@@ -25,7 +25,7 @@ use crate::views::chat::telegram::open_telegram_dialog;
 use crate::views::chat::view::ChatView;
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
 
-/// Bot info column with avatar and name, Work, Suggested, Communication and Setup.
+/// Bot info column with avatar and name, Task queue, Suggested, and Configuration.
 /// The chat view decides when it shows, and keeps it while it slides away.
 pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyElement {
     let rush = *cx.rush_theme();
@@ -223,7 +223,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                             ))
                         })
                         .when_some(agent.as_ref(), |column, agent| {
-                            column.child(super::main_name::identity_field(view, agent, rush, cx))
+                            column.child(super::bot_name::identity_field(view, agent, rush, cx))
                         })
                         .when(agent.is_none() && !loading, |column| {
                             column.child(

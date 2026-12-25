@@ -1,7 +1,7 @@
 //! Signed operator endpoints. A bot's identity only comes from its own tool context.
 use crate::{
-    agent_workspace_service::{dispatch_board_task, validate_assigned_agent},
     state::AppState,
+    workspace_services::{dispatch_board_task, validate_assigned_agent},
 };
 use axum::{
     extract::{Path, Query, State},

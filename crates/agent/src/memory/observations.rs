@@ -386,7 +386,7 @@ fn observation_in_scope(
         return false;
     }
     if let Some(space) = space_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if scopes.project.as_deref() != Some(space) {
+        if scopes.space.as_deref() != Some(space) {
             return false;
         }
     }

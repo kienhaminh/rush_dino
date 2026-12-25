@@ -13,12 +13,12 @@ RushDino is built for a single operator. Everything — your conversation histor
 
 ## Workspaces
 
-- **[Spaces & Files](../guides/spaces.md):** Organize project files in **My Space** or linked local folders and keep a dedicated team chat per file.
+- **[Spaces & Files](../guides/spaces.md):** Organize project files in **My Space** and keep a dedicated team chat per file.
 - **[Music Studio](../guides/music.md):** Song projects inside a Space open in a shared studio for arranging sections, melodies, drum patterns, and mixing.
 
 ## Intelligence & learning
 
-- **[Memory & Knowledge](../guides/memory.md):** Scoped across **General**, **per-Space**, and **per-bot** records, alongside Pinned instructions and the Knowledge base.
+- **[Memory & Knowledge](../guides/memory.md):** Scoped across **General**, **per-Space**, and **per-bot** records, alongside Pinned instructions, the Context Map, and Policy pages.
 - **[Dreaming](../guides/dreaming.md):** A background Dreamer that runs while idle or overnight to consolidate Memory and propose improvements without slowing down foreground chats.
 - **[Skills](../guides/skills.md):** Reusable Markdown playbooks that bots discover and load on demand for specialized tasks, without granting extra tool permissions.
 

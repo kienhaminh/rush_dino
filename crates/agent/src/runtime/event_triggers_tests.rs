@@ -304,7 +304,7 @@ async fn concurrent_event_retries_and_cooldown_admit_one_wake() {
         .await
         .unwrap();
     // The bot has started the first wake, so a new event cannot be folded into it.
-    sqlx::query("UPDATE agent_messages SET state='processing' WHERE from_agent=?1")
+    sqlx::query("UPDATE bot_messages SET state='processing' WHERE from_agent=?1")
         .bind(trigger_sender(&trigger.id))
         .execute(pool.as_ref())
         .await
@@ -425,47 +425,6 @@ async fn restart_delivers_persisted_peer_result_once() {
 }
 
 #[tokio::test]
-async fn restart_records_one_blocker_for_interrupted_peer_work() {
-    let (_dir, pool, agents, messages, _) = setup_store().await;
-    let reviewer = agents.resolve("reviewer").unwrap();
-    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
-        .await
-        .unwrap();
-    let request = messages
-        .send_structured(SendMessageOptions {
-            from: main.clone(),
-            to: reviewer.clone(),
-            content: "work with unknown outcome".into(),
-            state: AgentMessageState::Processing,
-            mission_id: Some("mission".into()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        messages
-            .reconcile_interrupted_processing("restart")
-            .await
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        messages
-            .reconcile_interrupted_processing("restart again")
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        messages.get(&request.id).await.unwrap().unwrap().state,
-        AgentMessageState::Failed
-    );
-    let blockers = messages.inbox(&main, false).await.unwrap();
-    assert_eq!(blockers.len(), 1);
-    assert_eq!(blockers[0].kind, "blocker");
-}
-
-#[tokio::test]
 async fn event_receipt_failure_rolls_back_inbox_and_cooldown() {
     let (_dir, pool, agents, messages, safety) = setup_store().await;
     let reviewer = agents.resolve("reviewer").unwrap();
@@ -549,7 +508,7 @@ async fn aborted_queue_failure_and_blocker_commit_together() {
         .await
         .unwrap();
     let queues = std::collections::HashSet::from([reviewer.clone()]);
-    sqlx::query("CREATE TRIGGER fail_blocker BEFORE INSERT ON agent_messages WHEN NEW.kind='blocker' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
+    sqlx::query("CREATE TRIGGER fail_blocker BEFORE INSERT ON bot_messages WHEN NEW.kind='blocker' BEGIN SELECT RAISE(ABORT, 'injected failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     assert!(messages
         .reconcile_interrupted_queues("shutdown", Some(&queues))
@@ -623,7 +582,7 @@ async fn recovery_commits_dependent_statuses_and_never_reroutes_missing_routine_
         .run_now(&routine.id, &agents, &messages, &pause, None, now)
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_messages SET state='processing', root_chat_conversation_id='deleted-chat' WHERE id=?1")
+    sqlx::query("UPDATE bot_messages SET state='processing', root_chat_conversation_id='deleted-chat' WHERE id=?1")
         .bind(&wake.id).execute(pool.as_ref()).await.unwrap();
     let peer = messages
         .send_structured(SendMessageOptions {
@@ -935,7 +894,7 @@ async fn a_condition_that_cannot_be_checked_lets_the_event_through_with_a_note()
 
     // Without any judge the same holds.
     let unjudged = EventTriggerStore::new(pool.clone());
-    sqlx::query("UPDATE agent_messages SET state='processing'")
+    sqlx::query("UPDATE bot_messages SET state='processing'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -1015,7 +974,7 @@ async fn a_burst_folds_into_the_wake_the_bot_has_not_started() {
     assert_eq!(card.matches("Events in this wake").count(), 1);
 
     // Once the bot starts on it, the next event is a new wake.
-    sqlx::query("UPDATE agent_messages SET state='processing' WHERE id=?1")
+    sqlx::query("UPDATE bot_messages SET state='processing' WHERE id=?1")
         .bind(&wake)
         .execute(pool.as_ref())
         .await

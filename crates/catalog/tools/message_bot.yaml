@@ -1,4 +1,4 @@
-name: message_agent
+name: message_bot
 description: >-
   Send a structured message to a teammate (or `main`) in their inbox. This call is asynchronous: it
   queues the message and returns immediately with a queued status. The teammate executes in its own

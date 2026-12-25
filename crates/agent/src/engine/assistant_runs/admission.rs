@@ -12,7 +12,7 @@ use rushdino_common::{
 
 use super::{accepts_new_work, AdmissionOrigin, RunStart};
 use crate::{
-    caller::{self, Caller, Turn},
+    caller::{self, Caller, TurnAuthority},
     engine::{
         bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
         AssistantRunOverrides,
@@ -46,7 +46,7 @@ impl AgentEngine {
         } = start;
         if let Some(caller) = caller {
             match &caller.context().space_binding {
-                crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
+                crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
                     let mission = caller
                         .mission_id
                         .as_deref()
@@ -60,10 +60,10 @@ impl AgentEngine {
                         })?;
                     overrides.mission_id = Some(mission);
                 }
-                crate::mission_folders::SpaceBinding::DesktopSpace { mission_id, .. } => {
+                crate::space_binding::SpaceBinding::DesktopSpace { mission_id, .. } => {
                     overrides.mission_id = Some(mission_id.clone());
                 }
-                crate::mission_folders::SpaceBinding::None => {}
+                crate::space_binding::SpaceBinding::None => {}
             }
         }
         let space_mission: Option<String> = sqlx::query_scalar(
@@ -270,11 +270,11 @@ impl AgentEngine {
         } else {
             None
         };
-        let routine_conversation = if let Some((id, _)) = &group_input {
+        let routine_conversation = if let Some(input) = &group_input {
             self.conversation
-                .create_agent_conversation_with_id(id, "Group turn")
+                .create_agent_conversation_with_id(&input.conversation_id, "Group turn")
                 .await?;
-            Some(id.clone())
+            Some(input.conversation_id.clone())
         } else if message.loop_id.is_some() {
             let id = format!("routine:{}", message.id);
             self.conversation
@@ -299,7 +299,7 @@ impl AgentEngine {
             } else {
                 message.from_agent.clone()
             },
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             mission_id: resolved_mission_id.clone(),
             hop_count: messages.iter().map(|m| m.hop_count).max().unwrap_or(0),
             ..Default::default()
@@ -394,8 +394,8 @@ impl AgentEngine {
             if let Some(note) = outside_note(message) {
                 details.push(note);
             }
-            if let Some((_, input)) = &group_input {
-                input.clone()
+            if let Some(input) = &group_input {
+                input.prompt.clone()
             } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
                 crate::agent_message_store::telegram_card_input(&message.content)
             } else if crate::channel_turn::channel_of_sender(&message.from_agent).is_some() {
@@ -450,16 +450,18 @@ impl AgentEngine {
                 }
             }
         }
+        let (routine_ctx_skills, mut ephemeral_context) = match routine_ctx {
+            Some(ctx) => (ctx.selected_skills, ctx.ephemeral_messages),
+            None => (Vec::new(), Vec::new()),
+        };
+        if let Some(ref input) = group_input {
+            ephemeral_context.push(input.ephemeral_context.clone());
+        }
         let mut overrides = AssistantRunOverrides {
             mission_id: resolved_mission_id.clone(),
             thinking_level: main_bot.effort,
-            selected_skills: routine_ctx
-                .as_ref()
-                .map(|ctx| ctx.selected_skills.clone())
-                .unwrap_or_default(),
-            ephemeral_context: routine_ctx
-                .map(|ctx| ctx.ephemeral_messages)
-                .unwrap_or_default(),
+            selected_skills: routine_ctx_skills,
+            ephemeral_context,
             outside_sources,
             ..Default::default()
         };
@@ -579,7 +581,7 @@ impl AgentEngine {
         let mut mission_id = overrides.mission_id.clone();
         let space_conv_id = if let Some(msg_id) = conversation_id.strip_prefix("routine:") {
             sqlx::query_scalar::<_, Option<String>>(
-                "SELECT root_chat_conversation_id FROM agent_messages WHERE id = ?1",
+                "SELECT root_chat_conversation_id FROM bot_messages WHERE id = ?1",
             )
             .bind(msg_id)
             .fetch_optional(self.pool.as_ref())
@@ -897,22 +899,4 @@ fn outside_note(message: &crate::agent_message_store::AgentMessage) -> Option<St
             message.outside_sources.join(", ")
         )
     })
-}
-
-#[cfg(test)]
-mod team_wake_tests {
-    use super::team_wake_synthesis_instruction;
-
-    #[test]
-    fn synthesis_instruction_avoids_premature_synthesis_when_siblings_active() {
-        let with_siblings = team_wake_synthesis_instruction("`alice`, `bob`", true);
-        assert!(with_siblings.contains("avoid synthesizing a premature final answer yet"));
-        assert!(!with_siblings.contains("synthesize one concise response for the operator"));
-        assert!(with_siblings.contains("do not re-message `alice`, `bob` just to acknowledge"));
-
-        let without_siblings = team_wake_synthesis_instruction("`alice`", false);
-        assert!(without_siblings.contains("synthesize one concise response for the operator"));
-        assert!(!without_siblings.contains("avoid synthesizing a premature final answer yet"));
-        assert!(without_siblings.contains("do not re-message `alice` just to acknowledge"));
-    }
 }

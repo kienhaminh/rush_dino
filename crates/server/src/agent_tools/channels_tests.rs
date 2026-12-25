@@ -1,4 +1,4 @@
-use rushdino_agent::{caller::Turn, runtime_context::RootChat, tool_registry::Tool};
+use rushdino_agent::{caller::TurnAuthority, runtime_context::RootChat, tool_registry::Tool};
 use rushdino_common::AppError;
 use serde_json::json;
 
@@ -44,7 +44,7 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
         &channel_turn("00000000-0000-4000-8000-000000000012")
     ));
     let background = ToolContext {
-        turn: Turn::Background,
+        turn: TurnAuthority::Background,
         ..channel_turn("00000000-0000-4000-8000-000000000011")
     };
     assert!(!Tool::offered(&tool, &background));
@@ -52,7 +52,7 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
         actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
         actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     };
     assert!(!Tool::offered(&tool, &office));
@@ -165,11 +165,11 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
         actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
         actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         desktop_turn: true,
         ..Default::default()
     };
-    // A paired Telegram DM can also carry Turn::Main.
+    // A paired Telegram DM can also carry TurnAuthority::Main.
     assert!(Tool::offered(&tool, &main));
     assert!(!Tool::offered(
         &tool,

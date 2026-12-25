@@ -67,9 +67,6 @@ parameters:
           description: >-
             Queue a metadata-only availability check on the linked device. Requires path and operation_id.
           type: string
-        - const: enqueue_local_read
-          description: Same as read_file, with your own operation_id.
-          type: string
         - const: enqueue_local_render
           description: Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
           type: string

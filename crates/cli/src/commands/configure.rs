@@ -36,11 +36,11 @@ pub struct ConfigureArgs {
     pub tinyfish_api_key: Option<String>,
 
     /// Google Gemini API key (non-interactive)
-    #[arg(long)]
+    #[arg(long, alias = "gemini-api-key")]
     pub gemini_key: Option<String>,
 
     /// TypeSafe API key for Jev
-    #[arg(long)]
+    #[arg(long, alias = "typesafe-api-key")]
     pub typesafe_key: Option<String>,
 }
 

@@ -1,7 +1,7 @@
 //! Read the selected bot's task history on demand. Each request opens its original trace.
 use super::*;
 use crate::theme::TypeScale as _;
-use crate::views::chat::dev::{model::local_time, open_trace};
+use crate::views::chat::trace::{model::local_time, open_trace};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

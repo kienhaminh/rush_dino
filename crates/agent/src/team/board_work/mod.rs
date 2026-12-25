@@ -5,7 +5,7 @@
 mod access;
 mod confirmation;
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -213,18 +213,6 @@ impl BoardTurn<'_> {
     /// The team's reporting lines, as this turn read them.
     pub(crate) fn org(&self) -> &Org {
         &self.org
-    }
-
-    /// Failure pauses hold inbox delivery even if the bot's inbox is enabled.
-    /// Read once per roster request, separately from board auto-pull preferences.
-    pub(crate) async fn auto_paused_agents(&self) -> Result<HashSet<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT item_id FROM auto_pause WHERE item_kind = 'agent' AND paused_reason IS NOT NULL",
-        )
-        .fetch_all(self.work.pool.as_ref())
-        .await?
-        .into_iter()
-        .collect())
     }
 
     /// A task the actor may see; others' tasks read as unknown.
@@ -684,11 +672,6 @@ impl BoardTurn<'_> {
             _ => None,
         };
         Ok((updated, next))
-    }
-
-    /// What every bot is doing now, and requests waiting between bots.
-    pub(crate) async fn team_now(&self) -> Result<Vec<String>> {
-        team_board::team_now_lines(&self.work.tasks, &self.work.messages).await
     }
 
     /// Asks for work on another branch: the request goes to the target bot's manager.

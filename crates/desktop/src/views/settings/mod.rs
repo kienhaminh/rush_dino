@@ -97,7 +97,7 @@ pub(crate) fn should_reload_on_settings_observe(
 
 // A visit ends when Providers closes or the connection drops. Record it before
 // issuing requests so their AppState notifications cannot trigger a refresh loop.
-fn entered_models(previous: &mut Option<u64>, state: &AppState) -> bool {
+fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
     let current = (state.api.is_some()
         && state.server_status.is_ready()
         && state.active_section == NavSection::Settings
@@ -582,7 +582,7 @@ impl SettingsView {
     }
 
     fn refresh_models_on_entry(&mut self, cx: &mut Context<Self>) {
-        if entered_models(&mut self.models_visit, self.app_state.read(cx)) {
+        if entered_providers(&mut self.models_visit, self.app_state.read(cx)) {
             self.refresh_models(false, cx);
         }
     }

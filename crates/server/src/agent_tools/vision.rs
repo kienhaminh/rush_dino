@@ -3,7 +3,7 @@ use std::{io::Read, path::PathBuf};
 
 use async_trait::async_trait;
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, tools::file_read::visual_input_path,
+    caller::TurnAuthority, channel_turn::channel_of_context, tools::file_read::visual_input_path,
     ToolCategory, ToolContext, ToolMetadata, TypedTool,
 };
 use rushdino_common::{AppError, Result};
@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::media_extract::{self, MediaKind, MAX_IMAGE_FILE, MAX_PDF_FILE, MAX_VIDEO_FILE};
 
 fn can_view(ctx: &ToolContext) -> bool {
-    ctx.turn != Turn::Background
+    ctx.turn != TurnAuthority::Background
         && ctx.telegram_card_dm_id.is_none()
         && channel_of_context(ctx).is_none()
         && ctx
@@ -157,7 +157,7 @@ impl TypedTool for RenderPreview {
     type Output = Value;
 
     const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::RENDER_PREVIEW;
+        &rushdino_agent::tool_catalog::PREVIEW_HTML;
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Web)
     }
@@ -236,7 +236,7 @@ mod tests {
 
     fn context(root: &std::path::Path) -> ToolContext {
         ToolContext {
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             turn_provider: Some(Arc::new(Provider::Anthropic(AnthropicProvider::new(
                 "test".into(),
                 AnthropicAuth::ApiKey {
@@ -311,10 +311,10 @@ mod tests {
                 .is_err());
         }
         assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
-        ctx.turn = Turn::Background;
+        ctx.turn = TurnAuthority::Background;
         assert!(!tool.offered(&ctx));
         assert!(!RenderPreview(home.path().to_owned()).offered(&ctx));
-        ctx.turn = Turn::Main;
+        ctx.turn = TurnAuthority::Main;
         ctx.turn_provider = None;
         assert!(!tool.offered(&ctx));
     }

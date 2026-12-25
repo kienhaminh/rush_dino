@@ -109,7 +109,7 @@ async fn message(
     row: sqlx::sqlite::SqliteRow,
 ) -> Result<GroupMessage> {
     let id: String = row.get("id");
-    let deliveries = sqlx::query("SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id WHERE w.group_message_id=?1 AND a.failure_reason IS NOT ?2 ORDER BY w.bot_id").bind(&id).bind(rounds::STOPPED).fetch_all(conn).await?.into_iter().map(|r| Delivery { bot_id:r.get("bot_id"),state:r.get("state"),error:r.get("failure_reason") }).collect();
+    let deliveries = sqlx::query("SELECT w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id WHERE w.group_message_id=?1 AND a.failure_reason IS NOT ?2 ORDER BY w.bot_id").bind(&id).bind(rounds::STOPPED).fetch_all(conn).await?.into_iter().map(|r| Delivery { bot_id:r.get("bot_id"),state:r.get("state"),error:r.get("failure_reason") }).collect();
     Ok(GroupMessage {
         id,
         group_id: row.get("group_id"),
@@ -159,7 +159,7 @@ pub(super) async fn get(
         .collect();
     if let (Some(newest), Some(oldest)) = (messages.first(), messages.last()) {
         // A turn the operator stopped did not fail.
-        let deliveries = sqlx::query("SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id JOIN agent_messages a ON a.id=w.message_id WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 AND a.failure_reason IS NOT ?4 ORDER BY w.bot_id")
+        let deliveries = sqlx::query("SELECT w.group_message_id,w.bot_id,a.state,a.failure_reason FROM group_wakes w JOIN group_messages m ON m.id=w.group_message_id JOIN bot_messages a ON a.id=w.message_id WHERE m.group_id=?1 AND m.seq BETWEEN ?2 AND ?3 AND a.failure_reason IS NOT ?4 ORDER BY w.bot_id")
             .bind(id).bind(oldest.seq).bind(newest.seq).bind(rounds::STOPPED).fetch_all(&mut *conn).await?;
         let mut by_post: std::collections::HashMap<String, Vec<Delivery>> =
             std::collections::HashMap::new();
@@ -202,7 +202,7 @@ async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<G
     let working = sqlx::query(
         "SELECT w.bot_id,w.task_id, \
            CASE WHEN a.state='pending' AND a.not_before IS NOT NULL THEN 'retrying' ELSE a.state END AS state \
-         FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+         FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
          WHERE w.root_operator_id=? AND w.cancelled=0 AND a.state IN ('pending','processing') \
          ORDER BY a.state DESC,w.created_at",
     )
@@ -315,7 +315,7 @@ async fn carry_over(
            SELECT a.from_agent, \
              CASE WHEN a.kind IN ('request','handoff') THEN '@'||t.slug||' '||a.content ELSE a.content END, \
              a.created_at \
-           FROM agent_messages a JOIN bots f ON f.id=a.from_agent JOIN bots t ON t.id=a.to_agent \
+           FROM bot_messages a JOIN bots f ON f.id=a.from_agent JOIN bots t ON t.id=a.to_agent \
            WHERE a.mission_id=?2 OR a.root_chat_conversation_id=?1 \
          ) WHERE trim(body)<>'' ORDER BY created_at",
     )
@@ -439,7 +439,7 @@ pub(super) async fn update(
             .bind(&b)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE agent_messages SET state='failed', failure_reason='removed from group' WHERE state IN ('pending','processing') AND id IN (SELECT message_id FROM group_wakes WHERE group_id=?1 AND bot_id=?2)").bind(id).bind(&b).execute(&mut *tx).await?;
+        sqlx::query("UPDATE bot_messages SET state='failed', failure_reason='removed from group' WHERE state IN ('pending','processing') AND id IN (SELECT message_id FROM group_wakes WHERE group_id=?1 AND bot_id=?2)").bind(id).bind(&b).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM group_members WHERE group_id=?1 AND bot_id=?2")
             .bind(id)
             .bind(&b)

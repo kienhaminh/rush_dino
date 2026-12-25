@@ -80,7 +80,7 @@ impl ChoiceInput {
 fn resolve_target(ctx: &ToolContext) -> (bool, Option<String>, Option<String>) {
     let peer_home = crate::operator_chat::home_id(&ctx.actor_id);
     let direct_peer = ctx.desktop_turn
-        && ctx.turn == crate::caller::Turn::Agent
+        && ctx.turn == crate::caller::TurnAuthority::Agent
         && ctx.delegation_depth == 0
         && ctx.root_chat.is_none()
         && ctx.operator_chat_id.as_deref() == Some(peer_home.as_str());

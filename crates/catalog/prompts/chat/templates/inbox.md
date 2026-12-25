@@ -1,6 +1,6 @@
 # Message
 
-You received an inter-agent inbox message.
+You received an inter-bot inbox message.
 
 From: {}
 Kind: {}
@@ -24,7 +24,7 @@ This is a reply to your earlier message. Continue only if follow-up work is trul
 
 # Reply
 
-Your final answer is delivered back to {} as your reply automatically. Do not send a duplicate reply with `message_agent`; use `message_agent` only when you need to assign work to or ask a different teammate.
+Your final answer is delivered back to {} as your reply automatically. Do not send a duplicate reply with `message_bot`; use `message_bot` only when you need to assign work to or ask a different teammate.
 
 # Kind request
 

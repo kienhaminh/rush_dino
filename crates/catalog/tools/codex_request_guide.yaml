@@ -1,4 +1,4 @@
-name: capabilities
+name: codex_request_guide
 description: Explain explicitly requested desktop Codex operations.
 parameters:
   additionalProperties: false

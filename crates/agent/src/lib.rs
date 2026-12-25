@@ -1,13 +1,13 @@
 pub mod memory;
 pub(crate) use memory::channel as channel_memory;
 pub use memory::import as memory_import;
-pub use memory::mission_folders::{self, SpaceBinding};
 pub use memory::observations;
 pub use memory::pinned_instructions;
 pub use memory::recall;
 pub(crate) use memory::repo_context;
 pub use memory::scope as memory_scope;
 pub use memory::task_memory as agent_task_memory;
+pub use sandbox::space_binding::{self, SpaceBinding};
 pub mod safety;
 pub use safety::action_origin;
 pub(crate) use safety::action_review;
@@ -46,7 +46,6 @@ pub use conversation::checkpoint;
 pub(crate) use conversation::compaction;
 pub(crate) use conversation::completion as conversation_completion;
 pub use conversation::context_policy;
-pub(crate) use conversation::context_window as context;
 pub use conversation::handoff as context_handoff;
 pub(crate) use conversation::idle_compaction;
 pub use conversation::idle_compaction::ContextMeasurement;
@@ -108,7 +107,7 @@ pub mod tool_registry;
 mod tool_router;
 mod tool_search;
 pub mod tools;
-pub use tools::computer::ClientTask;
+pub use system_broker::ClientTask;
 pub mod tracing;
 pub(crate) use tracing::usage_accounting;
 pub(crate) use tracing::usage_metrics_store;
@@ -147,9 +146,9 @@ pub use event_triggers::{
     TestEventTriggerOutcome, UpdateEventTriggerInput,
 };
 pub use runtime::heartbeat::{
-    reconcile_runtime_and_tasks, Goal, HeartbeatSettings, HeartbeatStore, ReconcileReport,
-    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS,
-    STALL_TASK_HOURS, STUCK_RUN_MINUTES,
+    reconcile_runtime_and_tasks, HeartbeatSettings, HeartbeatStore, ReconcileReport,
+    StalledRunFailure, TaskFollowUp, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES,
+    MIN_RECONCILE_INTERVAL_SECS, STALL_TASK_HOURS, STUCK_RUN_MINUTES,
 };
 pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{

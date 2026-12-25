@@ -263,7 +263,7 @@ impl BrowserService {
 
     /// Runs `action` in the calling bot's tab.
     pub async fn run(&self, ctx: &ToolContext, action: BrowserAction) -> Result<Value> {
-        if ctx.turn == rushdino_agent::caller::Turn::Background {
+        if ctx.turn == rushdino_agent::caller::TurnAuthority::Background {
             return Err(AppError::forbidden(
                 "background_turn_read_only",
                 "a background session cannot use the browser",

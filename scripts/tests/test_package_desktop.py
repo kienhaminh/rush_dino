@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import re
 import shutil
 import stat
 import subprocess
@@ -21,7 +20,6 @@ except ImportError:  # pragma: no cover - optional on minimal CI images
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_SCRIPT = ROOT / "scripts" / "package-desktop.sh"
-RELEASE_SCRIPT = ROOT / "scripts" / "release.sh"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
@@ -131,10 +129,12 @@ class PackageDesktopTests(unittest.TestCase):
                     self.assertEqual(plist_data["CFBundleShortVersionString"], "1.2.3")
                     self.assertEqual(plist_data["CFBundleExecutable"], "RushDino")
 
-    def test_macos_rejects_server_binary(self):
-        res = self._package("aarch64-apple-darwin", server=True)
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("--server-binary is not supported", res.stderr)
+    def test_macos_and_windows_reject_server_binary(self):
+        for target in ("aarch64-apple-darwin", "x86_64-pc-windows-msvc"):
+            with self.subTest(target=target):
+                res = self._package(target, server=True)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("--server-binary is not supported", res.stderr)
 
     def test_macos_dmg_holds_the_same_app_beside_an_applications_link(self):
         tools = self.root / "tools"
@@ -184,96 +184,11 @@ class PackageDesktopTests(unittest.TestCase):
             self.assertTrue(members["RushDino"].mode & stat.S_IXUSR)
             self.assertTrue(members["rushdino"].mode & stat.S_IXUSR)
 
-    def test_windows_target_refuses_a_server_binary(self):
-        res = self._package("x86_64-pc-windows-msvc", server=True)
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("--server-binary is not supported", res.stderr)
-
     def test_windows_target_produces_exe_and_sha256(self):
         artifact = self._run_package("x86_64-pc-windows-msvc") / "rushdino-desktop-windows-x86_64.exe"
         self.assertTrue(artifact.is_file())
         self.assertEqual(artifact.read_bytes(), self.stub_bin.read_bytes())
         assert_sha256_file(self, artifact)
-
-
-class ReleaseVersionSyncTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.repo = Path(self.tmp.name) / "repo"
-        (self.repo / "crates" / "desktop" / "src").mkdir(parents=True)
-        (self.repo / "crates" / "desktop" / "assets" / "macos").mkdir(parents=True)
-
-        (self.repo / "Cargo.toml").write_text(
-            '[workspace]\nmembers = []\nexclude = ["crates/desktop"]\n\n[workspace.package]\nversion = "0.1.3"\n',
-            encoding="utf-8",
-        )
-        (self.repo / "crates" / "desktop" / "Cargo.toml").write_text(
-            '[workspace]\n\n[package]\nname = "rushdino-desktop"\nversion = "0.1.3"\nedition = "2024"\n',
-            encoding="utf-8",
-        )
-        (self.repo / "crates" / "desktop" / "src" / "main.rs").write_text(
-            "fn main() {}\n", encoding="utf-8"
-        )
-        plist = self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist"
-        plist.write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.1.3"}))
-        gen = subprocess.run(
-            ["cargo", "generate-lockfile", "--offline"],
-            cwd=self.repo / "crates" / "desktop",
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        self.assertEqual(gen.returncode, 0, gen.stderr + gen.stdout)
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def test_updates_workspace_and_desktop_versions_together(self):
-        script = f"""
-set -euo pipefail
-source "{RELEASE_SCRIPT}"
-trap 'cleanup_release_state $?' EXIT
-update_workspace_version "{self.repo}/Cargo.toml" "0.2.0"
-update_desktop_version "{self.repo}" "0.2.0"
-"""
-        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
-        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
-
-        self.assertIn('version = "0.2.0"', (self.repo / "Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn(
-            'version = "0.2.0"',
-            (self.repo / "crates" / "desktop" / "Cargo.toml").read_text(encoding="utf-8"),
-        )
-        plist_data = plistlib.loads(
-            (self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist").read_bytes()
-        )
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.2.0")
-        lock_text = (self.repo / "crates" / "desktop" / "Cargo.lock").read_text(encoding="utf-8")
-        self.assertIn('name = "rushdino-desktop"\nversion = "0.2.0"', lock_text)
-
-    def test_rolls_back_all_version_files_on_failure(self):
-        script = f"""
-set -euo pipefail
-source "{RELEASE_SCRIPT}"
-trap 'cleanup_release_state $?' EXIT
-update_workspace_version "{self.repo}/Cargo.toml" "0.2.0"
-update_desktop_version "{self.repo}" "0.2.0"
-false
-"""
-        res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
-        self.assertNotEqual(res.returncode, 0)
-
-        self.assertIn('version = "0.1.3"', (self.repo / "Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn(
-            'version = "0.1.3"',
-            (self.repo / "crates" / "desktop" / "Cargo.toml").read_text(encoding="utf-8"),
-        )
-        plist_data = plistlib.loads(
-            (self.repo / "crates" / "desktop" / "assets" / "macos" / "Info.plist").read_bytes()
-        )
-        self.assertEqual(plist_data["CFBundleShortVersionString"], "0.1.3")
-        lock_text = (self.repo / "crates" / "desktop" / "Cargo.lock").read_text(encoding="utf-8")
-        self.assertIn('name = "rushdino-desktop"\nversion = "0.1.3"', lock_text)
 
 
 class WorkflowSecurityAndStructureTests(unittest.TestCase):

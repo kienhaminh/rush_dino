@@ -136,7 +136,7 @@ pub(crate) async fn cancel(pool: &SqlitePool, owner: &str, id: &str) -> Result<(
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE agent_messages SET state='failed',read=1,failure_reason='Wait cancelled' WHERE state='pending' AND id=(SELECT reminder_id FROM task_waits WHERE task_id=?)")
+    sqlx::query("UPDATE bot_messages SET state='failed',read=1,failure_reason='Wait cancelled' WHERE state='pending' AND id=(SELECT reminder_id FROM task_waits WHERE task_id=?)")
         .bind(id).execute(&mut *tx).await?;
     note(
         &mut tx,
@@ -216,7 +216,7 @@ const DUE:&str="SELECT w.task_id FROM task_waits w
  JOIN bot_tasks t ON t.id=w.task_id AND t.assigned_agent=w.owner AND (t.status='in_progress' OR (t.status='needs_you' AND w.waiting_for='operator'))
  LEFT JOIN bot_tasks d ON d.id=w.dependency_id
  LEFT JOIN document_reviews r ON r.id=w.review_id
- LEFT JOIN agent_messages last ON last.id=t.last_message_id
+ LEFT JOIN bot_messages last ON last.id=t.last_message_id
  WHERE w.state IN ('waiting','overdue') AND (last.state IS NULL OR last.state NOT IN ('processing','pending'))
  AND (w.note_id IS NOT NULL OR d.status='completed' OR r.status IN ('approved','changes_requested')
  OR (w.state='waiting' AND julianday(w.due_at)<=julianday('now'))
@@ -258,7 +258,7 @@ async fn reconcile(store: &AgentMessageStore, id: &str) -> Result<()> {
       FROM task_waits w JOIN bot_tasks t ON t.id=w.task_id AND (t.status='in_progress' OR (t.status='needs_you' AND w.waiting_for='operator')) AND t.assigned_agent=w.owner
       LEFT JOIN bots b ON b.id=w.owner LEFT JOIN document_reviews r ON r.id=w.review_id LEFT JOIN bot_tasks d ON d.id=w.dependency_id
       WHERE w.task_id=? AND t.updated_at=? AND w.state IN ('waiting','overdue')
-      AND NOT EXISTS(SELECT 1 FROM agent_messages WHERE id=t.last_message_id AND state IN ('pending','processing'))")
+      AND NOT EXISTS(SELECT 1 FROM bot_messages WHERE id=t.last_message_id AND state IN ('pending','processing'))")
       .bind(id).bind(&task.updated_at).fetch_optional(&mut *tx).await?;
     let Some(row) = row else { return Ok(()) };
     let read = |key: &str| row.get::<Option<String>, _>(key);

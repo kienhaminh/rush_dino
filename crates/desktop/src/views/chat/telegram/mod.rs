@@ -1,5 +1,5 @@
 //! The per-bot Telegram dialog: connect a BotFather token, pair one private chat,
-//! disconnect (web `BotTelegramDialog`, routes `/api/agents/:id/telegram`).
+//! disconnect (web `BotTelegramDialog`, routes `/api/bots/:id/telegram`).
 
 pub mod model;
 

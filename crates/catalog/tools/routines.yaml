@@ -30,7 +30,7 @@ parameters:
       type:
         - integer
         - 'null'
-    agent_id:
+    bot_id:
       description: Target bot id (`list`, `create`; peer bots are scoped to themselves)
       type:
         - string
@@ -141,7 +141,7 @@ parameters:
       type:
         - string
         - 'null'
-    parent_loop_id:
+    parent_routine_id:
       description: Optional previous one-shot check-in ID when chaining a follow-up check-in
       type:
         - string

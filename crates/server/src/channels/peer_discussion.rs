@@ -6,7 +6,7 @@ use sqlx::{Row, SqlitePool};
 use crate::runtime_state::RuntimeState;
 
 use super::{
-    card::{self, CardInput, TelegramGroupMessage},
+    channel_header::{self, CardInput, TelegramGroupMessage},
     records::{self, ChannelRow},
     routing::Attention,
     ChannelPlatformRegistry,
@@ -108,7 +108,7 @@ pub(super) async fn dispatch(
                     .iter()
                     .any(|s| s.bot_id == target && s.role != "observer")
             {
-                let card = card::build(&CardInput {
+                let card = channel_header::build(&CardInput {
                     platform: platforms.get(&channel.platform).map(|p| p.as_ref()),
                     channel: &channel,
                     seats: &seats,

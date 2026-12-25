@@ -37,54 +37,56 @@ fn at(rfc3339: &str) -> DateTime<Utc> {
 }
 
 #[test]
-fn a_recent_reading_without_error_is_available() {
-    let mut entry = entry();
-    apply_cached_row(
-        &mut entry,
-        Some(&row("2026-12-10T07:20:00+00:00", None)),
-        at("2026-12-10T07:21:00Z"),
-    );
-    assert_eq!(entry.status, "available");
-    assert_eq!(entry.windows.len(), 1);
-}
-
-#[test]
-fn a_reading_that_stopped_refreshing_is_stale_even_without_error() {
-    let mut entry = entry();
-    apply_cached_row(
-        &mut entry,
-        Some(&row("2026-12-02T10:22:18+00:00", None)),
-        at("2026-12-10T07:20:00Z"),
-    );
-    assert_eq!(entry.status, "stale");
-    assert_eq!(entry.error, None);
-    assert_eq!(
-        entry.windows[0].used_percent, 83.0,
-        "the last reading stays visible, marked out of date"
-    );
-}
-
-#[test]
-fn a_reading_with_a_failed_refresh_is_stale_with_the_reason() {
-    let mut entry = entry();
-    apply_cached_row(
-        &mut entry,
-        Some(&row("2026-12-10T07:20:00+00:00", Some("rate limited"))),
-        at("2026-12-10T07:21:00Z"),
-    );
-    assert_eq!(entry.status, "stale");
-    assert_eq!(entry.error.as_deref(), Some("rate limited"));
-}
-
-#[test]
-fn a_reading_of_unknown_age_is_stale() {
-    let mut entry = entry();
-    let mut cached = row("not a time", None);
-    apply_cached_row(&mut entry, Some(&cached), at("2026-12-10T07:21:00Z"));
-    assert_eq!(entry.status, "stale");
-    cached.observed_at = None;
-    apply_cached_row(&mut entry, Some(&cached), at("2026-12-10T07:21:00Z"));
-    assert_eq!(entry.status, "stale");
+fn apply_cached_row_classifies_fresh_and_stale_readings() {
+    for (label, observed_at, error, expected_status, expected_error, expected_pct) in [
+        (
+            "recent without error",
+            Some("2026-12-10T07:20:00+00:00"),
+            None,
+            "available",
+            None,
+            Some(83.0),
+        ),
+        (
+            "old without error",
+            Some("2026-12-02T10:22:18+00:00"),
+            None,
+            "stale",
+            None,
+            Some(83.0),
+        ),
+        (
+            "failed refresh",
+            Some("2026-12-10T07:20:00+00:00"),
+            Some("rate limited"),
+            "stale",
+            Some("rate limited"),
+            Some(83.0),
+        ),
+        (
+            "unparseable timestamp",
+            Some("not a time"),
+            None,
+            "stale",
+            None,
+            Some(83.0),
+        ),
+        ("missing timestamp", None, None, "stale", None, Some(83.0)),
+    ] {
+        let mut entry = entry();
+        let mut cached = row(observed_at.unwrap_or("2026-12-10T07:20:00+00:00"), error);
+        if observed_at.is_none() {
+            cached.observed_at = None;
+        }
+        apply_cached_row(&mut entry, Some(&cached), at("2026-12-10T07:21:00Z"));
+        assert_eq!(entry.status, expected_status, "{label}");
+        assert_eq!(entry.error.as_deref(), expected_error, "{label}");
+        assert_eq!(
+            entry.windows.first().map(|w| w.used_percent),
+            expected_pct,
+            "{label}"
+        );
+    }
 }
 
 #[test]

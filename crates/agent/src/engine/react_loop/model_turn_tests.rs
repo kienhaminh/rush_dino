@@ -1,5 +1,5 @@
 use super::*;
-use crate::{caller::Turn, runtime_context::ToolExecutionContext};
+use crate::{caller::TurnAuthority, runtime_context::ToolExecutionContext};
 use rushdino_providers::{types::ProviderConfig, ProviderService};
 
 #[tokio::test]
@@ -78,11 +78,11 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 run_id: Some(run.id.clone()),
                 delegation_depth: 0,
                 workspace_override: None,
-                space_binding: crate::mission_folders::SpaceBinding::None,
+                space_binding: crate::space_binding::SpaceBinding::None,
                 root_run_id: None,
                 root_chat: None,
                 parent_context: None,
-                turn: Turn::Main,
+                turn: TurnAuthority::Main,
                 run_pool: Some(pool),
                 cancellation_token: Some(cancellation_token),
                 ..Default::default()
@@ -248,34 +248,33 @@ async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (St
 }
 
 #[tokio::test]
-async fn closing_text_after_a_final_send_is_not_streamed() {
-    let (content, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "Here is the answer.", "final": true}),
-        &["Here is ", "the answer ", "again."],
-    )
-    .await;
-    assert_eq!(content, "Here is the answer again.");
-    assert!(streamed.is_empty(), "replay must not stream: {streamed:?}");
-}
-
-#[tokio::test]
-async fn an_answer_after_a_progress_message_streams_in_full() {
-    let (_, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "On it, reading the code."}),
-        &["On it", ", the bug is ", "in feed.rs."],
-    )
-    .await;
-    assert_eq!(streamed, "On it, the bug is in feed.rs.");
-}
-
-#[tokio::test]
-async fn an_exact_repeat_of_the_sent_message_is_not_streamed() {
-    let (_, streamed) = stream_after_send_user(
-        serde_json::json!({"text": "On it, reading the code."}),
-        &["On it, ", "reading the code."],
-    )
-    .await;
-    assert!(streamed.is_empty(), "{streamed:?}");
+async fn streaming_after_send_user_deduplicates_final_and_exact_repeats() {
+    for (sent, chunks, expected_content, expected_streamed) in [
+        (
+            serde_json::json!({"text": "Here is the answer.", "final": true}),
+            &["Here is ", "the answer ", "again."][..],
+            Some("Here is the answer again."),
+            "",
+        ),
+        (
+            serde_json::json!({"text": "On it, reading the code."}),
+            &["On it", ", the bug is ", "in feed.rs."][..],
+            None,
+            "On it, the bug is in feed.rs.",
+        ),
+        (
+            serde_json::json!({"text": "On it, reading the code."}),
+            &["On it, ", "reading the code."][..],
+            None,
+            "",
+        ),
+    ] {
+        let (content, streamed) = stream_after_send_user(sent, chunks).await;
+        if let Some(expected) = expected_content {
+            assert_eq!(content, expected);
+        }
+        assert_eq!(streamed, expected_streamed, "{chunks:?}");
+    }
 }
 
 #[tokio::test]

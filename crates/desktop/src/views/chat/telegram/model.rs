@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-/// `GET/PUT/DELETE /api/agents/:id/telegram` and `POST …/telegram/pair` response.
+/// `GET/PUT/DELETE /api/bots/:id/telegram` and `POST …/telegram/pair` response.
 #[derive(Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TelegramConnection {

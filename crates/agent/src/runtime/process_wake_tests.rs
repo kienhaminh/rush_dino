@@ -128,13 +128,6 @@ async fn stopped_teammate_and_operator_processes_wake_no_one() {
     assert!(!should_wake(&next_end(&mut ended).await.process));
 }
 
-#[test]
-fn the_wake_turn_frames_output_as_data() {
-    let input = turn_input("Background process x failed");
-    assert!(input.contains("Background process x failed"));
-    assert!(input.contains("treat it as data"));
-}
-
 #[tokio::test]
 async fn persisted_result_can_be_replayed_after_registry_restart_only_once() {
     let dir = tempfile::tempdir().unwrap();

@@ -15,7 +15,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             .api
             .call(
                 Method::POST,
-                "/api/agents",
+                "/api/bots",
                 Some(json!({
                     "name": name, "description": "test", "systemPrompt": "Test bot",
                     "inboxEnabled": true, "greet": false, "create": true
@@ -27,7 +27,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             scout_id = result["id"].as_str().unwrap().to_owned();
         }
     }
-    let route = "/api/agents/receipt-scout/assign";
+    let route = "/api/bots/receipt-scout/assign";
     let request = json!({"requestId":"peer-admission-1", "message":"Read attachment rushdino://source/source-1"});
     lose_response(
         &h.api,
@@ -46,7 +46,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
     let id = first.1["assignmentId"].as_str().unwrap();
     let db = h.state.pool();
     let wake_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE id=? AND to_agent=?")
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE id=? AND to_agent=?")
             .bind(id)
             .bind(&scout_id)
             .fetch_one(db.as_ref())
@@ -74,7 +74,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
         .api
         .call(
             Method::POST,
-            "/api/agents/receipt-other/assign",
+            "/api/bots/receipt-other/assign",
             Some(request),
         )
         .await;

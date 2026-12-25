@@ -110,7 +110,7 @@ async fn fenced_grep_rejects_escape_outside_workspace_override() {
     let tool = GrepSearchTool::new(outside.path().to_path_buf());
     let ctx = ToolContext {
         workspace_override: Some(space.path().to_path_buf()),
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-grep", space.path()),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-grep", space.path()),
         ..Default::default()
     };
     let escaped = TypedTool::call(

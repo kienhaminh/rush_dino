@@ -905,7 +905,7 @@ fn render_form_panel(
             rush,
         ))
         .child(form_field(
-            "Device name",
+            "Computer name",
             field_control(Input::new(&view.device_name_input)),
             rush,
         ))

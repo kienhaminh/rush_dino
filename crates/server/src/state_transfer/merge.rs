@@ -26,6 +26,7 @@ pub(super) const KEPT_AS_IS: &[&str] = &[
     "dream_skill_checkpoints",
     "fresh_install_bootstrap",
     "heartbeat_settings",
+    "kg_meta",
     "memory_file_import",
     "operator",
     "task_retention_policy",
@@ -51,17 +52,17 @@ const FIRST: &[&str] = &["conversations", "messages", "dream_proposals"];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
-    ("agent_loops", "origin_chat_id"),
-    ("context_hub_sources", "conversation_id"),
+    ("routines", "origin_chat_id"),
+    ("context_sources", "conversation_id"),
     ("context_handoff_source_grants", "target_conversation"),
     ("context_handoff_snapshots", "scope_chat"),
     ("context_policy_turns", "conversation_id"),
-    ("agent_messages", "root_chat_conversation_id"),
+    ("bot_messages", "root_chat_conversation_id"),
     ("channels", "conversation_id"),
     ("conversation_feed_generations", "conversation_id"),
     ("conversations", "parent_id"),
     ("guidance_measurements", "conversation_id"),
-    ("heartbeat_goals", "chat_id"),
+    ("task_follow_ups", "chat_id"),
     ("messages", "conversation_id"),
     ("peer_assignment_receipts", "conversation_id"),
     ("pinned_instructions", "conversation_id"),
@@ -95,12 +96,12 @@ pub(super) const MATCHES: &[Match] = &[
         pairs: "SELECT s.id, MIN(m.id) FROM src.spaces s JOIN main.spaces m ON m.path = s.path \
                 WHERE m.path != '' AND m.id <> s.id AND s.id NOT IN (SELECT id FROM main.spaces) GROUP BY s.id",
         refs: &[
-            ("knowledge_revisions", "space_id"),
+            ("policy_revisions", "space_id"),
             ("document_reviews", "space_id"),
             ("context_policy_bindings", "space_id"),
             ("bot_task_log", "space_id"),
             ("group_chats", "space_id"),
-            ("mission_folders", "space_id"),
+            ("space_bindings", "space_id"),
             ("space_files", "space_id"),
             ("space_local_catalogs", "space_id"),
             ("space_local_entries", "space_id"),
@@ -164,8 +165,8 @@ pub(super) const MATCHES: &[Match] = &[
         pairs: "SELECT s.id, MIN(m.id) FROM src.derived_records s JOIN main.derived_records m \
                 ON m.kind = s.kind AND m.subject = s.subject AND m.attribute = s.attribute \
                 AND m.text = s.text AND m.target IS s.target \
-                AND m.memory_scope = CASE WHEN s.memory_scope LIKE 'project:%' THEN \
-                    'project:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr(s.memory_scope, 9)), substr(s.memory_scope, 9)) \
+                AND m.memory_scope = CASE WHEN s.memory_scope LIKE 'space:%' THEN \
+                    'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr(s.memory_scope, 7)), substr(s.memory_scope, 7)) \
                     ELSE s.memory_scope END \
                 AND m.team_delivery_eligible = s.team_delivery_eligible \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.derived_records) \
@@ -423,14 +424,14 @@ fn mapped_expr(
     refs: &HashMap<(&str, &str), &str>,
 ) -> String {
     match (table, column) {
-        ("context_hub_sources", "conversation_id") => format!(
+        ("context_sources", "conversation_id") => format!(
             "CASE WHEN {alias}.\"conversation_id\" LIKE 'okf-resource:%' THEN \
              'okf-resource:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"conversation_id\", 14)), substr({alias}.\"conversation_id\", 14)) \
              ELSE COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.\"conversation_id\"), {alias}.\"conversation_id\") END"
         ),
         ("derived_records", "memory_scope") => format!(
-            "CASE WHEN {alias}.\"memory_scope\" LIKE 'project:%' THEN \
-             'project:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"memory_scope\", 9)), substr({alias}.\"memory_scope\", 9)) \
+            "CASE WHEN {alias}.\"memory_scope\" LIKE 'space:%' THEN \
+             'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"memory_scope\", 7)), substr({alias}.\"memory_scope\", 7)) \
              ELSE {alias}.\"memory_scope\" END"
         ),
         ("context_handoffs", "scope_id") => format!(
@@ -461,14 +462,14 @@ async fn reject_conflicting_hub_evidence(
     refs: &HashMap<(&str, &str), &str>,
 ) -> Result<()> {
     for table in [
-        "context_hub_sources",
-        "context_hub_pieces",
+        "context_sources",
+        "context_source_pieces",
         "context_handoffs",
         "context_handoff_revisions",
         "context_handoff_snapshots",
         "context_handoff_run_events",
         "context_policy_turns",
-        "knowledge_revisions",
+        "policy_revisions",
     ] {
         let columns = sqlx::query(&format!("PRAGMA main.table_info(\"{table}\")"))
             .fetch_all(&mut *conn)
@@ -563,7 +564,7 @@ async fn merge_table(
         }
         // A copied bundle has its heartbeat switched off. Importing it into an already
         // running installation must not start the source's watches on a second server.
-        let expr = if table == "heartbeat_goals" && column == "status" {
+        let expr = if table == "task_follow_ups" && column == "status" {
             "CASE WHEN s.status = 'active' AND (SELECT enabled FROM src.heartbeat_settings WHERE id = 1) = 0 \
              THEN 'paused' ELSE s.status END".to_owned()
         } else {

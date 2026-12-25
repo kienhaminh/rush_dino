@@ -159,8 +159,8 @@ async fn system_capabilities_reports_layers_clis_and_redacts_secrets() {
     let engine = state.engine().expect("engine");
     let caps_tool = engine
         .tool_registry()
-        .get("capabilities")
-        .expect("capabilities tool");
+        .get("codex_request_guide")
+        .expect("codex_request_guide tool");
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: "forge".to_owned(),
         conversation_id: Some("inbox-forge@desktop".to_owned()),

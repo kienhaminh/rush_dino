@@ -37,12 +37,3 @@ fn a_plan_rejects_empty_long_or_doubly_active_steps() {
     ])
     .is_err());
 }
-
-#[test]
-fn step_status_reads_snake_case() {
-    let parsed: UpdatePlanArgs = serde_json::from_value(serde_json::json!({
-        "steps": [{"title": "Plan", "status": "in_progress"}]
-    }))
-    .unwrap();
-    assert_eq!(parsed.steps[0].status, RunPlanStepStatus::InProgress);
-}

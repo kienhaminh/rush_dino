@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use support::signed::{serve, Signed};
 
 const SECRET: &str = "model-tiers-secret";
-const INBOX_INTRO: &str = "You received an inter-agent inbox message.";
+const INBOX_INTRO: &str = "You received an inter-bot inbox message.";
 const DEFAULT_MODEL: &str = "gpt-6.3-astra";
 /// Operator-assigned work reaches the bot as the plain message, without the inbox intro.
 const ASSIGNED_WORK: &str = "assigned work: hello";
@@ -95,12 +95,14 @@ async fn seed_tier_agent(
     home: &Path,
     name: &str,
     model_tier: Option<&str>,
+    profile_id: Option<&str>,
     model: Option<&str>,
     inbox: bool,
 ) {
     let mut tpl = crate::support::bot_template(name, "probe agent", &format!("You are {name}."));
     tpl.inbox_enabled = inbox;
     tpl.model_tier = model_tier.map(str::to_owned);
+    tpl.profile_id = profile_id.map(str::to_owned);
     tpl.model = model.map(str::to_owned);
     crate::support::seed_bot_at_home(home, tpl).await;
 }
@@ -120,13 +122,22 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     )
     .await;
     rushdino_common::init::ensure_rushdino_dir_at(home).expect("create home");
-    seed_tier_agent(home, "scout", Some("fast"), None, true).await;
-    seed_tier_agent(home, "thinker", Some("deep"), None, true).await;
-    seed_tier_agent(home, "plain", None, None, true).await;
-    seed_tier_agent(home, "pinned", Some("fast"), Some("gpt-4.1"), true).await;
-    seed_tier_agent(home, "greedy", None, Some("gpt-6.2-astra"), true).await;
-    seed_tier_agent(home, "typo", Some("medium"), None, true).await;
-    seed_tier_agent(home, "mailer", Some("fast"), None, true).await;
+    seed_tier_agent(home, "scout", Some("fast"), None, None, true).await;
+    seed_tier_agent(home, "thinker", Some("deep"), None, None, true).await;
+    seed_tier_agent(home, "plain", None, None, None, true).await;
+    seed_tier_agent(home, "pinned", Some("fast"), None, Some("gpt-4.1"), true).await;
+    seed_tier_agent(
+        home,
+        "pinned-profile",
+        None,
+        Some("tiers-mock"),
+        Some("gpt-4.1"),
+        true,
+    )
+    .await;
+    seed_tier_agent(home, "greedy", None, None, Some("gpt-6.2-astra"), true).await;
+    seed_tier_agent(home, "typo", Some("medium"), None, None, true).await;
+    seed_tier_agent(home, "mailer", Some("fast"), None, None, true).await;
 
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("load config");
     config.profiles = vec![ProviderProfile {
@@ -160,6 +171,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         ("thinker", DEFAULT_MODEL),
         ("plain", DEFAULT_MODEL),
         ("pinned", DEFAULT_MODEL),
+        ("pinned-profile", "gpt-4.1"),
         ("greedy", DEFAULT_MODEL),
         ("typo", DEFAULT_MODEL),
     ] {
@@ -167,7 +179,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         api.turn(
             "desktop",
             &format!(
-                "call message_agent {}",
+                "call message_bot {}",
                 json!({"to": agent, "content": "task:1"})
             ),
         )
@@ -184,11 +196,8 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     )
     .await;
     let before = mock.bodies("inbox").len();
-    api.post(
-        "/api/agents/mailer/assign",
-        json!({"message": ASSIGNED_WORK}),
-    )
-    .await;
+    api.post("/api/bots/mailer/assign", json!({"message": ASSIGNED_WORK}))
+        .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
     assert_eq!(
         inbox["model"], DEFAULT_MODEL,
@@ -196,7 +205,49 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     );
     evidence.insert("inbox:mailer".into(), inbox["model"].clone());
 
-    let listed = api.get("/api/agents").await;
+    let before = mock.bodies("inbox").len();
+    let assigned_pinned = api
+        .post(
+            "/api/bots/pinned-profile/assign",
+            json!({"message": ASSIGNED_WORK}),
+        )
+        .await;
+    let inbox_pinned = mock.wait_for("inbox", before + 1).await[before].clone();
+    assert_eq!(
+        inbox_pinned["model"], "gpt-4.1",
+        "a worker pinned with both profile_id and model keeps its model on /assign"
+    );
+    let pool = crate::support::server::open_db(home).await;
+    let stored_tier: Option<String> =
+        sqlx::query_scalar("SELECT assignment_tier FROM bot_messages WHERE id = ?")
+            .bind(
+                assigned_pinned["assignmentId"]
+                    .as_str()
+                    .expect("assignment id"),
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("assignment_tier");
+    assert_eq!(stored_tier, None);
+    let pinned_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug = 'pinned-profile'")
+        .fetch_one(&pool)
+        .await
+        .expect("pinned-profile id");
+    let trace_model = crate::support::server::wait_until("pinned-profile trace span", || async {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT model FROM trace_spans WHERE name = 'inbox: pinned-profile' AND agent_id = ? AND status = 'ok' ORDER BY started_at DESC LIMIT 1",
+        )
+        .bind(&pinned_id)
+        .fetch_optional(&pool)
+        .await
+        .expect("trace query")
+        .flatten()
+    })
+    .await;
+    assert_eq!(trace_model, "gpt-4.1");
+    pool.close().await;
+
+    let listed = api.get("/api/bots").await;
     let item = |id: &str| {
         listed["items"]
             .as_array()
@@ -230,7 +281,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 async fn queued_assignment_uses_the_originating_main_profile() {
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
-    seed_tier_agent(home.path(), "profile-worker", None, None, true).await;
+    seed_tier_agent(home.path(), "profile-worker", None, None, None, true).await;
 
     let (origin, origin_server) = support::tool_llm::serve_llm().await;
     let barrier = origin.pause_request_containing("originating Main turn");
@@ -290,11 +341,11 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         .expect("Main reaches provider");
     let marker = "origin profile assignment";
     let engine = state.engine().expect("engine");
-    let main_id = api.get("/api/agents/main").await["id"]
+    let main_id = api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let worker_id = api.get("/api/agents/profile-worker").await["id"]
+    let worker_id = api.get("/api/bots/profile-worker").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -345,7 +396,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     }, Option::is_some).await.expect("completed assignment trace");
     assert_eq!(trace.1.as_deref(), Some("gpt-6.2-astra"));
     let profile: Option<String> =
-        sqlx::query_scalar("SELECT assignment_profile_id FROM agent_messages WHERE id=?")
+        sqlx::query_scalar("SELECT assignment_profile_id FROM bot_messages WHERE id=?")
             .bind(&assigned.assignment_id)
             .fetch_one(state.pool().as_ref())
             .await

@@ -18,7 +18,7 @@ const FILE: &str = "hand-over.json";
 /// The tables whose `enabled` switch a pause turns off, and their key column.
 const SWITCHED: [(&str, &str); 3] = [
     ("bot_telegram_connections", "agent_id"),
-    ("agent_loops", "id"),
+    ("routines", "id"),
     ("event_triggers", "id"),
 ];
 
@@ -53,7 +53,7 @@ impl HandOver {
     fn ids(&self, table: &str) -> &[String] {
         match table {
             "bot_telegram_connections" => &self.telegram,
-            "agent_loops" => &self.routines,
+            "routines" => &self.routines,
             _ => &self.triggers,
         }
     }

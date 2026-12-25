@@ -50,9 +50,9 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         conversation_id: Some(conversation.into()),
         run_id: None,
         delegation_depth: 0,
-        turn: crate::caller::Turn::Agent,
+        turn: crate::caller::TurnAuthority::Agent,
         workspace_override: None,
-        space_binding: crate::mission_folders::SpaceBinding::None,
+        space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -74,7 +74,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
             .unwrap();
     }
     let mut keys: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent='ankylo'")
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM bot_messages WHERE to_agent='ankylo'")
             .fetch_all(pool.as_ref())
             .await
             .unwrap();
@@ -158,7 +158,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO agent_loops \
+        "INSERT INTO routines \
          (id, agent_id, name, prompt, interval_secs, cron_expr, enabled, model_tier, \
           timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, last_error, created_at, updated_at) \
          VALUES ('loop-1', 'ankylo', 'check', 'run', 60, NULL, 1, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
@@ -167,7 +167,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO agent_loop_runs \
+        "INSERT INTO routine_runs \
          (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) \
          VALUES ('loop-run-1', 'loop-1', 'ankylo', ?1, 'dispatched', NULL, NULL, '2026-01-01T00:00:00Z', NULL)",
     )
@@ -194,6 +194,13 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
         .await
         .unwrap();
     assert_eq!(count, 1);
+    assert_eq!(
+        store
+            .reconcile_interrupted_processing("server restarted again")
+            .await
+            .unwrap(),
+        0
+    );
 
     let after_processing = store.get(&processing.id).await.unwrap().unwrap();
     assert_eq!(after_processing.state, super::AgentMessageState::Failed);
@@ -206,7 +213,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
 
     // The interrupted task is not replayed; Main is asked to finish it instead.
     let blockers: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT from_agent, state, content FROM agent_messages \
+        "SELECT from_agent, state, content FROM bot_messages \
          WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
     )
     .fetch_all(pool.as_ref())
@@ -230,7 +237,7 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     );
 
     let loop_status: String =
-        sqlx::query_scalar("SELECT status FROM agent_loop_runs WHERE id = 'loop-run-1'")
+        sqlx::query_scalar("SELECT status FROM routine_runs WHERE id = 'loop-run-1'")
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
@@ -349,7 +356,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
         .unwrap();
 
     let mut queue_keys: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT queue_key FROM agent_messages WHERE to_agent=(SELECT id FROM bots WHERE is_main=1)")
+        sqlx::query_scalar("SELECT DISTINCT queue_key FROM bot_messages WHERE to_agent=(SELECT id FROM bots WHERE is_main=1)")
             .fetch_all(pool.as_ref())
             .await
             .unwrap();
@@ -434,7 +441,7 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
         .unwrap();
     assert_eq!(count, 2);
     let blockers: Vec<(String, String)> = sqlx::query_as(
-        "SELECT from_agent, content FROM agent_messages WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
+        "SELECT from_agent, content FROM bot_messages WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
     )
     .fetch_all(pool.as_ref())
     .await
@@ -479,7 +486,7 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
     };
     let blockers = || async {
         sqlx::query_as::<_, (String, String, Option<String>, String)>(
-            "SELECT from_agent, to_agent, reply_to_message_id, content FROM agent_messages \
+            "SELECT from_agent, to_agent, reply_to_message_id, content FROM bot_messages \
              WHERE kind = 'blocker' ORDER BY created_at",
         )
         .fetch_all(pool.as_ref())
@@ -613,7 +620,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .await
         .unwrap()
         .is_none());
-    let untouched: (String, i64, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'gated'), (SELECT COUNT(*) FROM agent_messages WHERE id = 'gated') FROM channel_messages WHERE id = 'gated'")
+    let untouched: (String, i64, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'gated'), (SELECT COUNT(*) FROM bot_messages WHERE id = 'gated') FROM channel_messages WHERE id = 'gated'")
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(untouched, ("received".into(), 0, 0));
     sqlx::query(
@@ -716,7 +723,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
             .unwrap()
             .is_none());
     }
-    sqlx::query("CREATE TRIGGER reject_test_message BEFORE INSERT ON agent_messages WHEN NEW.id = 'failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    sqlx::query("CREATE TRIGGER reject_test_message BEFORE INSERT ON bot_messages WHEN NEW.id = 'failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     assert!(store
         .send_channel_once(
@@ -731,7 +738,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
     let counts: (i64, i64, String) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM channel_message_turns WHERE inbound_id = 'failure'), (SELECT COUNT(*) FROM conversations WHERE id = 'channel-failure'), state FROM channel_messages WHERE id = 'failure'")
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(counts, (0, 0, "received".into()));
-    sqlx::query("CREATE TRIGGER reject_test_reply BEFORE INSERT ON agent_messages WHEN NEW.id = 'reject-reply' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    sqlx::query("CREATE TRIGGER reject_test_reply BEFORE INSERT ON bot_messages WHEN NEW.id = 'reject-reply' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
         .execute(pool.as_ref()).await.unwrap();
     let reply = |id: &str| SendMessageOptions {
         id: Some(id.into()),
@@ -744,7 +751,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .complete_channel_request("single", reply("reject-reply"))
         .await
         .is_err());
-    let state: String = sqlx::query_scalar("SELECT state FROM agent_messages WHERE id = 'single'")
+    let state: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id = 'single'")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -757,7 +764,7 @@ async fn channel_receipts_are_atomic_and_unique_per_bot() {
         .complete_channel_request("single", reply("answer-again"))
         .await
         .unwrap();
-    let completed: (String, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM agent_messages WHERE reply_to_message_id = 'single' AND state = 'processed') FROM agent_messages WHERE id = 'single'")
+    let completed: (String, i64) = sqlx::query_as("SELECT state, (SELECT COUNT(*) FROM bot_messages WHERE reply_to_message_id = 'single' AND state = 'processed') FROM bot_messages WHERE id = 'single'")
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(completed, ("processed".into(), 1));
 }
@@ -844,7 +851,7 @@ async fn peer_turns_require_confirmed_posts_and_share_a_root_limit() {
     );
     let ids: Vec<_> = [a.unwrap(), b.unwrap()].into_iter().flatten().collect();
     assert_eq!(ids.len(), 1);
-    let content: String = sqlx::query_scalar("SELECT content FROM agent_messages WHERE id=?1")
+    let content: String = sqlx::query_scalar("SELECT content FROM bot_messages WHERE id=?1")
         .bind(&ids[0])
         .fetch_one(pool.as_ref())
         .await
@@ -1097,7 +1104,7 @@ async fn complete_request_deduplicates_matching_trailing_peer_progress() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO agent_messages(id, from_agent, to_agent, content, read, state, created_at, root_chat_conversation_id, root_run_id, kind) \
+        "INSERT INTO bot_messages(id, from_agent, to_agent, content, read, state, created_at, root_chat_conversation_id, root_run_id, kind) \
          VALUES ('prog-1', 'writer', 'operator', 'Checking files now', 1, 'processed', '2026-12-16T00:00:01Z', 'desktop-peer:writer', 'root-run-9', 'progress'), \
                 ('prog-2', 'writer', 'operator', 'Adjust the slider.', 1, 'processed', '2026-12-16T00:00:02Z', 'desktop-peer:writer', 'root-run-9', 'progress')",
     )
@@ -1133,7 +1140,7 @@ async fn complete_request_deduplicates_matching_trailing_peer_progress() {
         .unwrap();
 
     let rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT content, kind, rich_content FROM agent_messages \
+        "SELECT content, kind, rich_content FROM bot_messages \
          WHERE from_agent = 'writer' AND to_agent = 'operator' AND root_run_id = 'root-run-9' \
          ORDER BY created_at ASC, rowid ASC",
     )

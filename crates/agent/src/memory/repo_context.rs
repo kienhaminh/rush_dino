@@ -117,7 +117,6 @@ fn target_path(tool: &str, args: &Value, ctx: &ToolExecutionContext) -> Option<P
         "bash" => named("cwd")
             .map(str::to_owned)
             .or_else(|| leading_cd(named("command")?)),
-        "background_process" => named("cwd").map(str::to_owned),
         _ => return None,
     };
     match raw {

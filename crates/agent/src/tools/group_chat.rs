@@ -95,7 +95,7 @@ fn current_group(ctx: &ToolContext) -> Option<&str> {
 
 fn internal_assignment(ctx: &ToolContext) -> bool {
     ctx.internal_peer_assignment
-        && ctx.turn == crate::caller::Turn::Agent
+        && ctx.turn == crate::caller::TurnAuthority::Agent
         && !ctx.actor_id.is_empty()
         && !ctx.is_main()
         && ctx.delegation_depth == 0
@@ -129,7 +129,7 @@ impl TypedTool for GroupChatTool {
             || internal_assignment(ctx)
             || ((current_group(ctx).is_some() || ctx.group_task_receipt.is_some())
                 && ctx.delegation_depth == 0
-                && ctx.turn != crate::caller::Turn::Background
+                && ctx.turn != crate::caller::TurnAuthority::Background
                 && ctx.channel_receipt_id.is_none()
                 && !ctx.channel_group
                 && ctx.telegram_card_dm_id.is_none()

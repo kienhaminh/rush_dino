@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use rushdino_agent::{caller::Turn, runtime_context::RootChat};
+use rushdino_agent::{caller::TurnAuthority, runtime_context::RootChat};
 use sqlx::SqlitePool;
 
 use super::*;
@@ -208,7 +208,7 @@ async fn observers_strangers_office_and_background_turns_cannot_change_it() {
         ),
         (
             ToolExecutionContext {
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..turn("00000000-0000-4000-8000-000000000011", "vip", None)
             },
             "background_turn_read_only",

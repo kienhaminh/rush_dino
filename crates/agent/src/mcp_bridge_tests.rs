@@ -368,12 +368,12 @@ printf '%s\n' '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_toke
 
     let space_turn = ToolExecutionContext {
         workspace_override: Some(space.clone()),
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-mcp", space.clone()),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-mcp", space.clone()),
         ..test_exec_ctx()
     };
     let background_turn = ToolExecutionContext {
         workspace_override: Some(space.clone()),
-        turn: crate::caller::Turn::Background,
+        turn: crate::caller::TurnAuthority::Background,
         ..test_exec_ctx()
     };
     let space_arg = space.display().to_string();
@@ -491,7 +491,7 @@ async fn steered_main_turn() -> (Arc<sqlx::SqlitePool>, ToolExecutionContext) {
     let context = ToolExecutionContext {
         actor_id: "main".into(),
         actor_is_main: true,
-        turn: crate::caller::Turn::Main,
+        turn: crate::caller::TurnAuthority::Main,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),
         run_pool: Some(pool.clone()),
@@ -538,7 +538,7 @@ async fn a_message_sent_while_the_cli_works_reaches_it_in_its_next_tool_result()
 
     assert_eq!(
         read(temp.path(), "tool-1"),
-        "echoed:from-cli\n\n<system-reminder>\nThe user sent this in the chat while you were \
+        "echoed:from-cli\n\n<system-reminder>\nThe operator sent this in the chat while you were \
          working. Take it into account and keep going with the task unless it asks you to stop \
          or change course:\nUse Korean.\n</system-reminder>"
     );

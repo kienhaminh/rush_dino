@@ -504,7 +504,8 @@ async fn drive(
         }
 
         if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed = crate::context::completed_tool_history(&messages);
+            let mut completed =
+                crate::conversation::context_window::completed_tool_history(&messages);
             mark_rolling_cache_breakpoint(&mut completed);
             *snap = Some(Arc::new(completed));
         }
@@ -625,7 +626,8 @@ async fn drive_cli_headless(
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
         if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed = crate::context::completed_tool_history(&messages);
+            let mut completed =
+                crate::conversation::context_window::completed_tool_history(&messages);
             mark_rolling_cache_breakpoint(&mut completed);
             *snap = Some(Arc::new(completed));
         }
@@ -718,7 +720,7 @@ fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
         || exec_ctx.telegram_card_dm_id.is_some()
         || matches!(
             exec_ctx.space_binding,
-            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
+            crate::space_binding::SpaceBinding::DesktopSpace { .. }
         )
     {
         return CliSandbox::ChannelRestricted;
@@ -727,7 +729,7 @@ fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
         return CliSandbox::Scratch;
     }
     match &exec_ctx.workspace_override {
-        Some(root) if exec_ctx.turn != crate::caller::Turn::Background => {
+        Some(root) if exec_ctx.turn != crate::caller::TurnAuthority::Background => {
             CliSandbox::Workspace { root: root.clone() }
         }
         _ => CliSandbox::Scratch,

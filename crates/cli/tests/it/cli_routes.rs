@@ -294,11 +294,11 @@ fn every_cli_api_call_names_a_registered_route() {
     // The scan must see the paths built each way the commands build them.
     for expected in [
         "/api/runs/*/abort",
-        "/api/sessions/*/runs",
+        "/api/conversations/*/runs",
         "/api/background-processes/*/logs",
         "/api/search/memory",
         "/api/search/history",
-        "/api/agents/*",
+        "/api/bots/*",
     ] {
         assert!(
             calls.iter().any(|call| call.path == expected),
@@ -454,7 +454,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
         ("POST", "/api/search/:kind", &["args"], &["args"]),
         (
             "POST",
-            "/api/agents",
+            "/api/bots",
             &[
                 "name",
                 "displayName",
@@ -474,7 +474,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
         ),
         (
             "PATCH",
-            "/api/agents/:id",
+            "/api/bots/:id",
             &[
                 "displayName",
                 "description",
@@ -492,7 +492,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             ],
             &[],
         ),
-        ("POST", "/api/agents/:id/assign", &["message"], &["message"]),
+        ("POST", "/api/bots/:id/assign", &["message"], &["message"]),
         (
             "POST",
             "/api/runs",
@@ -509,11 +509,11 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             &["message"],
         ),
         ("POST", "/api/runs/:id/abort", &[], &[]),
-        ("POST", "/api/sessions/:id/reset", &[], &[]),
+        ("POST", "/api/conversations/:id/reset", &[], &[]),
         ("PATCH", "/api/config", &[], &[]),
         (
             "POST",
-            "/api/agent-loops",
+            "/api/routines",
             &[
                 "agentId",
                 "name",
@@ -532,7 +532,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
         ),
         (
             "PATCH",
-            "/api/agent-loops/:id",
+            "/api/routines/:id",
             &[
                 "name",
                 "prompt",
@@ -545,7 +545,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             ],
             &[],
         ),
-        ("POST", "/api/agent-loops/:id/run", &[], &[]),
+        ("POST", "/api/routines/:id/run", &[], &[]),
         ("PATCH", "/api/channels/:id", &["state", "notes"], &[]),
         (
             "POST",

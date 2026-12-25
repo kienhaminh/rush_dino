@@ -188,7 +188,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     let context = ToolExecutionContext {
         actor_id: "main".into(),
         actor_is_main: true,
-        turn: crate::caller::Turn::Main,
+        turn: crate::caller::TurnAuthority::Main,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),
         run_pool: Some(pool.clone()),
@@ -216,15 +216,15 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
         );
     }
     for (turn, fenced) in [
-        (crate::caller::Turn::Agent, false),
-        (crate::caller::Turn::Main, true),
+        (crate::caller::TurnAuthority::Agent, false),
+        (crate::caller::TurnAuthority::Main, true),
     ] {
         let unsafe_context = ToolExecutionContext {
             turn,
             space_binding: if fenced {
-                crate::mission_folders::SpaceBinding::legacy_pinned("m-fenced", "/tmp/fenced")
+                crate::space_binding::SpaceBinding::legacy_pinned("m-fenced", "/tmp/fenced")
             } else {
-                crate::mission_folders::SpaceBinding::None
+                crate::space_binding::SpaceBinding::None
             },
             desktop_turn: true,
             desktop_cli_closed: Default::default(),
@@ -240,7 +240,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     }
     let space_context = ToolExecutionContext {
         mission_id: Some("space-file-note".into()),
-        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-note"),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-note"),
         operator_messages: Default::default(),
         ..context.clone()
     };
@@ -284,7 +284,7 @@ fn desktop_file_content_is_dropped_from_archived_and_final_messages() {
 fn artifact_chat_disables_provider_shell_with_or_without_bridge() {
     let ctx = ToolExecutionContext {
         mission_id: Some("space-file-notes".into()),
-        space_binding: crate::mission_folders::SpaceBinding::desktop("space-file-notes"),
+        space_binding: crate::space_binding::SpaceBinding::desktop("space-file-notes"),
         workspace_override: Some("/tmp/example".into()),
         ..Default::default()
     };

@@ -30,7 +30,7 @@ pub(crate) async fn operator_channel_request(
            JOIN channel_seats s ON s.channel_id=c.id AND s.bot_id=?2 AND s.role IN ('lead','member')
            JOIN bots b ON b.id=s.bot_id AND (b.is_main=1 OR b.inbox_enabled=1)
            JOIN bot_telegram_connections conn ON conn.agent_id=b.id AND conn.enabled=1
-           JOIN agent_messages a ON a.id=?1 AND a.to_agent=b.id
+           JOIN bot_messages a ON a.id=?1 AND a.to_agent=b.id
            WHERE c.id=?3 AND c.platform='telegram' AND c.state='active'
              AND m.direction='in' AND m.state='routed' AND m.error IS NULL AND m.indirect=0
              AND COALESCE(m.platform_message_id,'') NOT GLOB 'callback:*'

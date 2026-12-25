@@ -6,7 +6,7 @@
 //!
 //! Hard boundaries:
 //! - Depth cap of 1 (`parent.delegation_depth > 0` is refused).
-//! - Always runs as `Turn::Background` with `actor_is_main: false` and cleared operator/authority fields.
+//! - Always runs as `TurnAuthority::Background` with `actor_is_main: false` and cleared operator/authority fields.
 //! - Preserves parent outside-source taint (`source_reads`) and Space binding (`workspace_override` + `space_binding`).
 //! - Runs strictly through `run_and_complete_turn` under `Safety::subagent_gate` and spend budget checks.
 
@@ -29,11 +29,11 @@ use uuid::Uuid;
 use crate::{
     agent_manager::AgentManager,
     background_processes::{BackgroundProcesses, DelegationProcessGuard},
-    caller::Turn,
+    caller::TurnAuthority,
     conversation::ConversationManager,
     engine::{
         assistant_runs::history_ids,
-        bootstrap::{title_from, Audience, TurnContext, TurnScope},
+        bootstrap::{title_from, Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
             TurnExecutionInput,
@@ -91,12 +91,12 @@ pub const DENIED_SUBAGENT_TOOLS: &[&str] = &[
     "send_user",
     "request_user_input",
     "render_ui",
-    "render_preview",
+    "preview_html",
     "follow_up",
     "group_chat",
     "manage_bots",
     "routines",
-    "message_agent",
+    "message_bot",
     "team_tasks",
     "runtime",
     "channel_send",
@@ -293,7 +293,7 @@ impl SubagentRunner {
             && parent_ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(parent_ctx).is_none()
             && !crate::agent_loops::is_provisional_context(parent_ctx)
-            && parent_ctx.turn != Turn::Background
+            && parent_ctx.turn != TurnAuthority::Background
     }
 
     pub fn validate_spawn_context(parent_ctx: &ToolExecutionContext) -> Result<()> {
@@ -315,7 +315,7 @@ impl SubagentRunner {
             });
         }
         if crate::agent_loops::is_provisional_context(parent_ctx)
-            || parent_ctx.turn == Turn::Background
+            || parent_ctx.turn == TurnAuthority::Background
         {
             return Err(AppError::Refused {
                 kind: RefusalKind::Forbidden,
@@ -402,7 +402,7 @@ impl SubagentRunner {
             root_chat: None,
             operator_chat_id: None,
             parent_context: Some(format!("Subagent ({}) of {}", mode.as_str(), parent_conv)),
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             mission_id: parent_ctx.mission_id.clone(),
             hop_count: parent_ctx.hop_count,
             turn_provider: Some(provider),
@@ -415,6 +415,11 @@ impl SubagentRunner {
             turn_prefix_snapshot: Arc::new(RwLock::new(None)),
             prompt_cache_key_override: (mode == SubagentMode::Fork).then(|| parent_conv.to_owned()),
             subagent_read_only: read_only,
+            context_map_event_key: if mode == SubagentMode::Fork {
+                parent_ctx.context_map_event_key.clone()
+            } else {
+                Some(subagent_conv_id.to_owned())
+            },
         }
     }
 
@@ -468,6 +473,7 @@ impl SubagentRunner {
                     parent_ctx,
                     subagent_conv_id,
                     child_session_ctx,
+                    task,
                     &mut history,
                 )
                 .await?;
@@ -480,6 +486,7 @@ impl SubagentRunner {
                 parent_ctx,
                 subagent_conv_id,
                 child_session_ctx,
+                task,
                 &mut history,
             )
             .await?;
@@ -491,6 +498,7 @@ impl SubagentRunner {
         parent_ctx: &ToolExecutionContext,
         subagent_conv_id: &str,
         child_session_ctx: &SessionToolContext,
+        task: &str,
         history: &mut Vec<Message>,
     ) -> Result<Message> {
         let actor_id = parent_ctx.actor_or_main();
@@ -508,13 +516,15 @@ impl SubagentRunner {
         let turn_ctx = TurnContext {
             bot: &bot,
             tools: child_session_ctx,
-            scope: TurnScope {
+            scope: TurnEnvelope {
                 event: subagent_conv_id,
                 policy_key: subagent_conv_id,
                 chat: subagent_conv_id,
                 mission: parent_ctx.mission_id.as_deref(),
                 space: &parent_ctx.space_binding,
                 receipt: None,
+                trigger_text: Some(task),
+                trigger_node_id: None,
                 audience,
             },
             source: Some("subagent"),

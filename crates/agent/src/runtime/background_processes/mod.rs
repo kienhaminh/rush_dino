@@ -454,7 +454,7 @@ impl BackgroundProcesses {
                     if !watched.running() {
                         break;
                     }
-                    if crate::mission_folders::ensure_live(Some(&mission_id)).is_err() {
+                    if crate::space_binding::ensure_live(Some(&mission_id)).is_err() {
                         supervisor::stop_entry(&watched, reason::STOPPED).await;
                         break;
                     }

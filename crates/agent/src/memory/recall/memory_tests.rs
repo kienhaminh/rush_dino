@@ -111,10 +111,10 @@ async fn search_returns_only_the_scopes_the_turn_may_recall() {
     record(&pool, "general", "general", "We deploy on Fridays.").await;
     record(&pool, "scout", "bot:scout", "Scout checks deploy logs.").await;
     record(&pool, "other-bot", "bot:builder", "Builder deploy secret.").await;
-    record(&pool, "p1", "project:p1", "P1 deploy uses fly.").await;
-    record(&pool, "p2", "project:p2", "P2 deploy uses vercel.").await;
+    record(&pool, "p1", "space:p1", "P1 deploy uses fly.").await;
+    record(&pool, "p2", "space:p2", "P2 deploy uses vercel.").await;
     sqlx::query(
-        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m1','/tmp/x','p1')",
+        "INSERT INTO space_bindings (mission_id, folder, space_id) VALUES ('m1','/tmp/x','p1')",
     )
     .execute(pool.as_ref())
     .await
@@ -276,4 +276,60 @@ async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
     assert!(result["tasks"].as_array().unwrap().is_empty());
     assert!(result["instructions"].as_array().unwrap().is_empty());
     assert!(result["memory"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn search_memory_falls_back_to_conversation_space_and_clips_long_self_notes() {
+    use crate::agent_task_memory::AgentTaskMemory;
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    sqlx::query(
+        "INSERT INTO spaces (id, name, path, created_at, updated_at) \
+         VALUES ('sp-alpha', 'Alpha', '/tmp/alpha', 'now', 'now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO conversations (id, title, kind, source, created_at, updated_at) \
+         VALUES ('chat-sp', 'Alpha chat', 'user', 'desktop', 'now', 'now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id, created_at, updated_at) \
+         VALUES ('sf-alpha', 'sp-alpha', 'spec.md', 'chat-sp', 'm-sp-alpha', 'now', 'now')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    record(
+        &pool,
+        "alpha-mem",
+        "space:sp-alpha",
+        "Alpha deploy uses blue-green.",
+    )
+    .await;
+
+    let long_note = format!("{} deploy needle {}", "a".repeat(2000), "b".repeat(2000));
+    AgentTaskMemory::new(pool.clone())
+        .save_bot_memory("main", &long_note, "self")
+        .await
+        .unwrap();
+
+    let recall = MemoryRecall::new(ObservationStore::new(pool));
+    let ctx = ToolExecutionContext {
+        actor_id: "main".into(),
+        conversation_id: Some("chat-sp".into()),
+        mission_id: None,
+        ..Default::default()
+    };
+    let out: Value =
+        serde_json::from_str(&recall.run(&ctx, json!({"query": "deploy"})).await.unwrap()).unwrap();
+    assert_eq!(out["memory"][0]["id"], "alpha-mem", "{out}");
+    assert_eq!(out["self"]["notes"]["truncated"], true, "{out}");
+    let snippet = out["self"]["notes"]["text"].as_str().unwrap();
+    assert!(snippet.contains("deploy needle"), "{snippet}");
+    assert!(snippet.chars().count() < 1000, "{snippet}");
 }

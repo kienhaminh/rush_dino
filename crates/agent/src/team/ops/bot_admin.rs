@@ -72,6 +72,7 @@ impl BotSummary {
 }
 
 pub struct BotAdmin {
+    pool: Arc<SqlitePool>,
     manager: Arc<AgentManager>,
     hierarchy: HierarchyStore,
     messages: Arc<AgentMessageStore>,
@@ -86,12 +87,60 @@ impl BotAdmin {
         manager: Arc<AgentManager>,
     ) -> Self {
         Self {
+            hierarchy: HierarchyStore::new(pool.clone()),
+            pool,
             manager,
-            hierarchy: HierarchyStore::new(pool),
             messages,
             skills: None,
             provider: None,
         }
+    }
+
+    async fn auto_paused_agents(&self) -> Result<std::collections::HashSet<String>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT item_id FROM auto_pause WHERE item_kind = 'agent' AND paused_reason IS NOT NULL",
+        )
+        .fetch_all(self.pool.as_ref())
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Public roster listing for any internal turn.
+    pub async fn list_roster(&self) -> Result<serde_json::Value> {
+        let org = self.hierarchy.org().await?;
+        let paused = self.auto_paused_agents().await?;
+        let items: Vec<serde_json::Value> = std::iter::once(self.manager.get_main())
+            .chain(self.manager.list())
+            .map(|agent| {
+                let is_paused = paused.contains(&agent.id);
+                let mut value = json!(BotSummary::of(agent, &org));
+                value["auto_paused"] = json!(is_paused);
+                value
+            })
+            .collect();
+        Ok(json!({ "items": items }))
+    }
+
+    /// Public roster profile for a single bot on non-operator internal turns.
+    pub async fn get_roster(&self, raw_id: &str) -> Result<serde_json::Value> {
+        let id = super::normalize_agent_name(raw_id);
+        let bot = self
+            .manager
+            .get(&id)
+            .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+        let org = self.hierarchy.org().await?;
+        let paused = self.auto_paused_agents().await?;
+        let is_paused = paused.contains(&bot.id);
+        let mut value = json!(BotSummary::of(bot, &org));
+        value["auto_paused"] = json!(is_paused);
+        Ok(value)
+    }
+
+    /// Current activity and pending inter-bot requests across the team.
+    pub async fn team_status(&self) -> Result<serde_json::Value> {
+        let tasks = crate::bot_tasks::BotTaskStore::new(self.pool.clone());
+        let items = crate::team_board::team_now_lines(&tasks, &self.messages).await?;
+        Ok(json!({ "items": items }))
     }
 
     /// Checks requested skills against `skills` and gives a new bot a default model from

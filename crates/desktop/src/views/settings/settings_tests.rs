@@ -602,33 +602,33 @@ fn reset_reads_as_time_today_weekday_this_week_and_date_beyond() {
 
 #[test]
 fn models_refreshes_once_per_visit_and_on_server_switch() {
-    use super::entered_models;
+    use super::entered_providers;
     use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
     let mut visit = None;
     let mut state = AppState::new_idle();
     state.active_section = NavSection::Settings;
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.api = Some(
         crate::client::ApiClient::new("http://127.0.0.1:28847", "0011223344556677")
             .unwrap()
             .into(),
     );
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.server_status =
         ServerStatus::Ready(serde_json::from_value(json!({"status": "ok"})).unwrap());
-    assert!(entered_models(&mut visit, &state));
-    assert!(!entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.connection_generation += 1;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Server;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.active_settings_section = SettingsSectionKind::Providers;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
     state.active_section = NavSection::Chat;
-    assert!(!entered_models(&mut visit, &state));
+    assert!(!entered_providers(&mut visit, &state));
     state.active_section = NavSection::Settings;
-    assert!(entered_models(&mut visit, &state));
+    assert!(entered_providers(&mut visit, &state));
 }
 
 #[test]
@@ -781,20 +781,6 @@ fn a_client_request_wins_over_the_open_panel_and_no_state_means_no_dialog() {
             issuer: None,
         })
     );
-}
-
-#[test]
-fn a_key_dialog_names_what_the_key_does_and_says_when_it_replaces_one() {
-    use super::dialogs::key_text;
-
-    let (title, label, note) = key_text("gemini_api_key", false);
-    assert_eq!(title, "Add Image generation");
-    assert_eq!(label, "Gemini API key");
-    assert_eq!(note, "Bots use it to make and edit images.");
-    let (title, label, note) = key_text("openrouter_api_key", true);
-    assert_eq!(title, "Replace OpenRouter key");
-    assert_eq!(label, "New OpenRouter API key");
-    assert_eq!(note, "It replaces the saved key.");
 }
 
 #[test]

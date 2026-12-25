@@ -69,7 +69,7 @@ async fn file_turns_never_use_a_server_folder() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": "scout",
                 "description": "Runs shell commands",
@@ -89,7 +89,7 @@ async fn file_turns_never_use_a_server_folder() {
         )
     };
     let scout_task = json!({"steps":[shell("scout.txt")]}).to_string();
-    let main_task = json!({"steps":[shell("main.txt"),step("message_agent",json!({"to":"scout","content":scout_task}))]});
+    let main_task = json!({"steps":[shell("main.txt"),step("message_bot",json!({"to":"scout","content":scout_task}))]});
     let (status, sent) = h
         .api
         .call(
@@ -122,14 +122,14 @@ async fn file_turns_never_use_a_server_folder() {
     let mission = sent["file"]["missionId"].as_str().unwrap();
     let pool = h.state.pool();
     assert!(!sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id=?)"
+        "SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id=?)"
     )
     .bind(mission)
     .fetch_one(pool.as_ref())
     .await
     .unwrap());
     // An existing legacy pin cannot be repurposed as a new local chat.
-    sqlx::query("INSERT INTO mission_folders(mission_id,folder) VALUES (?,?)")
+    sqlx::query("INSERT INTO space_bindings(mission_id,folder) VALUES (?,?)")
         .bind(mission)
         .bind(base.path().to_str().unwrap())
         .execute(pool.as_ref())

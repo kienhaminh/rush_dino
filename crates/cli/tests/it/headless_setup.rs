@@ -214,4 +214,35 @@ fn cli_sets_up_remote_https_without_external_commands() {
         !stdout.contains(&secret) && !String::from_utf8_lossy(&output.stderr).contains(&secret),
         "init must never print api_secret"
     );
+
+    let with_url = rushdino(
+        home,
+        bin.path(),
+        &[
+            "init",
+            "--remote",
+            "--url",
+            "https://rushdino.example.com:28843/",
+        ],
+        None,
+    );
+    assert!(with_url.status.success(), "{with_url:?}");
+    assert!(
+        String::from_utf8_lossy(&with_url.stdout).contains("rushdino connect-code"),
+        "{with_url:?}"
+    );
+    let remote = config(home).remote;
+    assert_eq!(remote.mode, RemoteMode::Tls);
+    assert_eq!(
+        remote.public_url.as_deref(),
+        Some("https://rushdino.example.com:28843")
+    );
+
+    let plain = rushdino(
+        home,
+        bin.path(),
+        &["init", "--remote", "--url", "http://x.example"],
+        None,
+    );
+    assert!(!plain.status.success(), "an http:// address is refused");
 }

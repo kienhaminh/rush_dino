@@ -308,7 +308,7 @@ pub(crate) async fn check_scope(
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
     match &call.context.space_binding {
-        crate::mission_folders::SpaceBinding::DesktopSpace { .. } => {
+        crate::space_binding::SpaceBinding::DesktopSpace { .. } => {
             if matches!(tool.name(), "read" | "write" | "edit") {
                 if !tool.metadata().source.is_client() {
                     return Err(
@@ -326,7 +326,7 @@ pub(crate) async fn check_scope(
                 }
             }
         }
-        crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
             if matches!(tool.name(), "glob" | "grep") {
                 let Some(workspace) = call.context.pinned_folder() else {
                     return Err("Missing pinned Space workspace.");
@@ -355,7 +355,7 @@ pub(crate) async fn check_scope(
                 }
             }
         }
-        crate::mission_folders::SpaceBinding::None => {}
+        crate::space_binding::SpaceBinding::None => {}
     }
     if crate::tool_registry::unavailable_in_space(&call.context.space_binding, tool.name()) {
         return Err("Use the space tool for files on the desktop. Backend file operations are disabled in a Space chat.");

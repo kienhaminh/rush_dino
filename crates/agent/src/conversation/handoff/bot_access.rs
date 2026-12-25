@@ -200,7 +200,7 @@ pub async fn read_notes(
 /// Whether `source` is a ready Context Hub source of chat `chat`.
 async fn owns_source(pool: &SqlitePool, source: &str, chat: Option<&str>) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM context_hub_sources WHERE id=? AND ready=1 AND conversation_id=?)",
+        "SELECT EXISTS(SELECT 1 FROM context_sources WHERE id=? AND ready=1 AND conversation_id=?)",
     )
     .bind(source)
     .bind(chat)

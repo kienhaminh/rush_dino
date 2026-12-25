@@ -89,10 +89,10 @@ async fn claim(
 ) -> Result<Option<(String, i64, String)>> {
     let row = sqlx::query(
         "UPDATE telegram_card_replies SET state='claimed' WHERE assignment_id = (\
-         SELECT r.assignment_id FROM telegram_card_replies r JOIN agent_messages a ON a.id=r.assignment_id \
+         SELECT r.assignment_id FROM telegram_card_replies r JOIN bot_messages a ON a.id=r.assignment_id \
          WHERE r.bot_id=?1 AND r.account_id=?2 AND r.state='pending' AND \
          (a.state='failed' OR (a.state='processed' AND EXISTS \
-         (SELECT 1 FROM agent_messages reply WHERE reply.reply_to_message_id=a.id AND reply.to_agent='.telegram-card'))) \
+         (SELECT 1 FROM bot_messages reply WHERE reply.reply_to_message_id=a.id AND reply.to_agent='.telegram-card'))) \
          ORDER BY a.created_at, a.id LIMIT 1) AND state='pending' RETURNING assignment_id, chat_id",
     ).bind(bot).bind(account.to_string()).fetch_optional(pool).await?;
     let Some(row) = row else { return Ok(None) };
@@ -100,9 +100,9 @@ async fn claim(
     let chat = row.get("chat_id");
     let text: String = sqlx::query_scalar(
         "SELECT CASE WHEN a.state='failed' THEN 'Failed to reach ' || a.to_agent || ': ' || COALESCE(a.failure_reason, 'task failed') \
-         ELSE (SELECT reply.content FROM agent_messages reply WHERE reply.reply_to_message_id=a.id \
+         ELSE (SELECT reply.content FROM bot_messages reply WHERE reply.reply_to_message_id=a.id \
                AND reply.to_agent='.telegram-card' ORDER BY reply.created_at DESC LIMIT 1) END \
-         FROM agent_messages a WHERE a.id=?1",
+         FROM bot_messages a WHERE a.id=?1",
     ).bind(&id).fetch_one(pool).await?;
     Ok(Some((id, chat, text)))
 }

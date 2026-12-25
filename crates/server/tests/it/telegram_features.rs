@@ -225,7 +225,7 @@ async fn paired_dm_can_create_list_and_cancel_a_scheduled_message() {
         }
         let input = support::text_of(last);
         let args = if input.contains("Create the reminder") {
-            json!({"action":"create", "text":"Scheduled tea", "due_time":due})
+            json!({"action":"create", "text":"Scheduled tea", "run_at":due})
         } else if input.contains("List the reminders") {
             json!({"action":"list"})
         } else if input.contains("Cancel the reminder") {
@@ -287,7 +287,7 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
             let (status, body) = api
                 .call(
                     Method::POST,
-                    "/api/agents",
+                    "/api/bots",
                     Some(json!({
                         "name":id,"greet":false,"rules":"Original rules."
                     })),
@@ -463,13 +463,13 @@ async fn telegram_dm_photo_and_pdf_reach_model_without_polluting_context_hub() {
         has_user_pdf(&pdf_req),
         "expected direct Role::User native PDF in Telegram DM turn 1: {pdf_req}"
     );
-    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_sources")
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
     assert_eq!(
         hub_count, 0,
-        "Telegram attachments must not pollute context_hub_sources"
+        "Telegram attachments must not pollute context_sources"
     );
 }
 
@@ -542,13 +542,13 @@ async fn telegram_active_group_photo_is_readable_only_by_that_channel() {
         .collect();
     assert_eq!(media_id.len(), 32);
 
-    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_sources")
         .fetch_one(state.pool().as_ref())
         .await
         .unwrap();
     assert_eq!(
         hub_count, 0,
-        "Telegram group photo must not pollute context_hub_sources"
+        "Telegram group photo must not pollute context_sources"
     );
 
     // Pasting -500's media link into another active group (-501) must NOT hydrate the image.

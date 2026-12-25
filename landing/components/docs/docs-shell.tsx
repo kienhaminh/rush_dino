@@ -205,7 +205,7 @@ export function DocsShell({ tabs, searchIndex, basePath, children }: Props) {
           </a>
         </div>
 
-        {/* Top section tab bar (OpenClaw style) */}
+        {/* Top section tab bar */}
         <nav aria-label="Documentation sections" className="hidden border-t border-hair lg:block">
           <div className="mx-auto flex max-w-[1400px] items-center gap-1 px-8">
             {tabs.map((tab) => {

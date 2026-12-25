@@ -35,7 +35,7 @@ pub async fn live_receipt(
          JOIN channel_seats s ON s.channel_id=c.id AND s.bot_id=t.bot_id AND s.role IN ('lead','member')
          JOIN bots b ON b.id=t.bot_id AND (b.is_main=1 OR b.inbox_enabled=1)
          JOIN bot_telegram_connections conn ON conn.agent_id=b.id AND conn.enabled=1
-         JOIN agent_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id
+         JOIN bot_messages a ON a.id=t.agent_message_id AND a.to_agent=t.bot_id
          LEFT JOIN telegram_group_dialogue d ON d.position=m.rowid AND d.direction='in' AND d.message_number>0
          WHERE t.agent_message_id=?1 AND t.bot_id=?2 AND c.id=?3
            AND a.from_agent='channel:' || c.id AND a.kind='request' AND a.loop_id IS NULL AND a.state='processing'

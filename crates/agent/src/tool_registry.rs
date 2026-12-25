@@ -324,35 +324,28 @@ fn dedup_tools<I: IntoIterator<Item = Arc<dyn Tool>>>(iter: I) -> Vec<Arc<dyn To
 
 pub(crate) fn is_workspace_work_tool(tool: &dyn Tool) -> bool {
     matches!(tool.metadata().source, ToolSource::BuiltIn)
-        && matches!(
-            tool.name(),
-            "write" | "edit" | "glob" | "grep" | "background_process"
-        )
+        && matches!(tool.name(), "write" | "edit" | "glob" | "grep")
 }
 
 /// File chats must never fall back to a bot's backend working directory.
-pub(crate) fn unavailable_in_space(
-    space: &crate::mission_folders::SpaceBinding,
-    name: &str,
-) -> bool {
+pub(crate) fn unavailable_in_space(space: &crate::space_binding::SpaceBinding, name: &str) -> bool {
     match space {
-        crate::mission_folders::SpaceBinding::DesktopSpace { .. } => matches!(
+        crate::space_binding::SpaceBinding::DesktopSpace { .. } => matches!(
             name,
             "bash"
-                | "background_process"
                 | "glob"
                 | "grep"
                 | "git_remote"
                 | "github"
                 | "build"
-                | "capabilities"
+                | "codex_request_guide"
                 | "generate_image"
                 | "view_image"
-                | "render_preview"
+                | "preview_html"
                 | "runtime"
         ),
-        crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. }
-        | crate::mission_folders::SpaceBinding::None => false,
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. }
+        | crate::space_binding::SpaceBinding::None => false,
     }
 }
 
@@ -555,10 +548,10 @@ impl SessionToolContext {
         scoped.repo_context = registry.repo_context.clone();
         scoped.runtimes = registry.runtimes.clone();
         scoped.background_process_available = self.tools.iter().any(|tool| {
-            tool.name() == "background_process"
+            tool.name() == "bash"
                 && matches!(tool.metadata().source, ToolSource::BuiltIn)
-                && !registry.is_disabled(tool.name())
-        });
+                && !registry.is_disabled("bash")
+        }) && !registry.is_disabled("background_process");
         let external = self
             .external
             .as_ref()
@@ -606,10 +599,7 @@ impl SessionToolContext {
 
     /// The prompt guides of this context's own tools, in tool-name order
     /// ([`Tool::prompt_guide`]).
-    pub fn active_prompt_guides(
-        &self,
-        space: &crate::mission_folders::SpaceBinding,
-    ) -> Vec<String> {
+    pub fn active_prompt_guides(&self, space: &crate::space_binding::SpaceBinding) -> Vec<String> {
         let mut tools = dedup_tools(
             self.visible_tools()
                 .filter(|tool| !unavailable_in_space(space, tool.name()))
@@ -697,6 +687,10 @@ impl SessionToolContext {
         if crate::team_ops::is_peer_operator_turn(ctx) {
             if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
                 crate::tools::manage_bots::peer_actions(bots);
+            }
+        } else if !crate::team_ops::is_main_operator_turn(ctx) {
+            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
+                crate::tools::manage_bots::roster_actions(bots);
             }
         }
         let outside = ctx.telegram_card_dm_id.is_some()

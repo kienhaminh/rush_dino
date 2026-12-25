@@ -39,8 +39,8 @@ impl MessageKindArg {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct MessageAgentArgs {
-    /// Bot UUID from team_tasks list_agents. The address 'main' also selects Main.
+pub struct MessageBotArgs {
+    /// Bot UUID from manage_bots list. The address 'main' also selects Main.
     pub to: String,
     /// Clear task brief, handoff note, question, or deliverable
     pub content: String,
@@ -56,11 +56,11 @@ pub struct MessageAgentArgs {
 }
 
 /// Unified actor messaging tool: sends a structured asynchronous message to a teammate or `main`.
-pub struct MessageAgentTool {
+pub struct MessageBotTool {
     inbox: TeamInbox,
 }
 
-impl MessageAgentTool {
+impl MessageBotTool {
     pub fn new(store: Arc<AgentMessageStore>, agent_manager: Arc<AgentManager>) -> Self {
         Self {
             inbox: TeamInbox::new(store, agent_manager),
@@ -69,11 +69,11 @@ impl MessageAgentTool {
 }
 
 #[async_trait]
-impl TypedTool for MessageAgentTool {
-    type Args = MessageAgentArgs;
+impl TypedTool for MessageBotTool {
+    type Args = MessageBotArgs;
     type Output = String;
 
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MESSAGE_AGENT;
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MESSAGE_BOT;
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
         crate::ActionScope::Conversation

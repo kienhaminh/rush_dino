@@ -41,6 +41,12 @@ fn cron_schedule_computes_next_utc_occurrence_and_rejects_invalid_expressions() 
     for bad in ["* * *", "60 * * * *", "* 25 * * *", "* * * * */0", ""] {
         assert!(CronSchedule::parse(bad).is_err(), "{bad:?}");
     }
+
+    let cron = CronSchedule::parse("* * * * *").unwrap();
+    let now = DateTime::parse_from_rfc3339("2026-11-01T08:30:15Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    assert!(cron.next_after_local(now) > now);
 }
 
 #[tokio::test]
@@ -162,18 +168,24 @@ async fn dispatch_due_enqueues_messages_and_skips_auto_paused_agents() {
 }
 
 #[test]
-fn quiet_reply_detection_and_local_cron_monotonic() {
-    assert!(super::is_quiet_reply("[NO_UPDATE]"));
-    assert!(super::is_quiet_reply("  `[no_update]`  "));
-    assert!(super::is_quiet_reply("NO_UPDATE"));
-    assert!(super::is_quiet_reply("   "));
+fn quiet_reply_detection() {
+    for token in [
+        "[NO_UPDATE]",
+        "  `[no_update]`  ",
+        "NO_UPDATE",
+        "[NO_REPLY]",
+        "no_reply",
+        "[quiet]",
+        "  `[QUIET]`  ",
+        "   ",
+        "",
+    ] {
+        assert!(super::is_quiet_reply(token), "expected quiet for {token:?}");
+    }
     assert!(!super::is_quiet_reply("3 new PRs need review."));
-
-    let cron = CronSchedule::parse("* * * * *").unwrap();
-    let now = DateTime::parse_from_rfc3339("2026-11-01T08:30:15Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    assert!(cron.next_after_local(now) > now);
+    assert!(!super::is_quiet_reply(
+        "Deploy finished; p95 dropped to 240ms."
+    ));
 }
 
 #[tokio::test]
@@ -251,7 +263,7 @@ async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
     });
     let mut due_loop = store.get(&created.id).await.unwrap().unwrap();
     due_loop.next_run_at = Some(now.to_rfc3339());
-    sqlx::query("UPDATE agent_loops SET next_run_at = ?1 WHERE id = ?2")
+    sqlx::query("UPDATE routines SET next_run_at = ?1 WHERE id = ?2")
         .bind(&due_loop.next_run_at)
         .bind(&due_loop.id)
         .execute(pool.as_ref())
@@ -377,7 +389,7 @@ async fn at_most_20_routines_are_on_and_old_fast_ones_keep_working() {
 
     // A routine saved every minute before the floor: edits that keep its schedule work, a new
     // schedule must meet the floor.
-    sqlx::query("UPDATE agent_loops SET interval_secs = 60 WHERE id = ?1")
+    sqlx::query("UPDATE routines SET interval_secs = 60 WHERE id = ?1")
         .bind(&off.id)
         .execute(pool.as_ref())
         .await
@@ -405,22 +417,6 @@ async fn at_most_20_routines_are_on_and_old_fast_ones_keep_working() {
         )
         .await
         .is_err());
-}
-
-#[test]
-fn quiet_reply_recognizes_watch_mode_tokens() {
-    for token in [
-        "[NO_UPDATE]",
-        "NO_UPDATE",
-        "[NO_REPLY]",
-        "no_reply",
-        "[quiet]",
-        "  `[QUIET]`  ",
-        "",
-    ] {
-        assert!(is_quiet_reply(token), "expected quiet for {token:?}");
-    }
-    assert!(!is_quiet_reply("Deploy finished; p95 dropped to 240ms."));
 }
 
 #[tokio::test]
@@ -859,7 +855,7 @@ async fn goal_loops_enforce_budget_expiry_scope_and_prevent_peer_escalation() {
     let running_ctx = crate::runtime_context::ToolExecutionContext {
         actor_id: builder_id.clone(),
         actor_is_main: false,
-        turn: crate::caller::Turn::Agent,
+        turn: crate::caller::TurnAuthority::Agent,
         loop_id: Some(goal_a.id.clone()),
         ..Default::default()
     };
@@ -883,7 +879,7 @@ async fn goal_loops_enforce_budget_expiry_scope_and_prevent_peer_escalation() {
     let peer_ctx = crate::runtime_context::ToolExecutionContext {
         actor_id: builder_id.clone(),
         actor_is_main: false,
-        turn: crate::caller::Turn::Agent,
+        turn: crate::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let peer_routines = BotRoutines::for_turn(&store, &manager, &peer_ctx);

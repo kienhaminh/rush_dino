@@ -191,7 +191,7 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
                 CASE WHEN c.platform='telegram' AND c.kind IN ('group','topic')
                      THEN CASE trigger.direction WHEN 'in' THEN trigger.id ELSE trigger.discussion_root_id END END AS root_id,
                 choice.receipt_id, choice.next_bot_id, choice.reply_to_message_id AS telegram_reply_to
-         FROM agent_messages am JOIN channels c ON am.to_agent = 'channel:' || c.id
+         FROM bot_messages am JOIN channels c ON am.to_agent = 'channel:' || c.id
          LEFT JOIN channel_message_turns turn ON turn.agent_message_id=am.reply_to_message_id AND turn.bot_id=am.from_agent
          LEFT JOIN channel_messages trigger ON trigger.channel_id=c.id AND trigger.id=COALESCE(turn.inbound_id,
              (SELECT legacy.id FROM channel_messages legacy WHERE legacy.channel_id=c.id AND legacy.direction='in'

@@ -714,7 +714,7 @@ impl EventTriggerStore {
                 );
                 let card = with_more_events(card.as_deref(), &mut tx, &message_id).await?;
                 sqlx::query(
-                    "UPDATE agent_messages SET content = content || ?2, channel_card = ?3 \
+                    "UPDATE bot_messages SET content = content || ?2, channel_card = ?3 \
                      WHERE id = ?1 AND state = 'pending'",
                 )
                 .bind(&message_id)
@@ -979,7 +979,7 @@ async fn waiting_wake(
     trigger: &EventTrigger,
 ) -> Result<Option<(String, Option<String>)>> {
     let Some((message_id, card)) = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT id, channel_card FROM agent_messages \
+        "SELECT id, channel_card FROM bot_messages \
          WHERE from_agent = ?1 AND to_agent = ?2 AND state = 'pending' AND kind = 'event_trigger' \
          ORDER BY created_at DESC LIMIT 1",
     )

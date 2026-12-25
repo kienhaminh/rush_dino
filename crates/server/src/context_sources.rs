@@ -42,7 +42,7 @@ fn source(row: sqlx::sqlite::SqliteRow) -> Source {
         generation: row.get("generation"),
     }
 }
-const SELECT: &str = "SELECT id, conversation_id, name, size, sha256, written, ready, generation FROM context_hub_sources WHERE id = ?";
+const SELECT: &str = "SELECT id, conversation_id, name, size, sha256, written, ready, generation FROM context_sources WHERE id = ?";
 pub async fn metadata(pool: &SqlitePool, id: &str) -> Result<Source> {
     sqlx::query(SELECT)
         .bind(id)
@@ -89,11 +89,9 @@ pub async fn start(pool: &SqlitePool, req: StartRequest) -> Result<Source> {
     let id = hex::encode(hash.finalize());
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     // The FK cascade removes abandoned pieces with their unfinished upload.
-    sqlx::query(
-        "DELETE FROM context_hub_sources WHERE ready = 0 AND updated_at < unixepoch() - 86400",
-    )
-    .execute(&mut *tx)
-    .await?;
+    sqlx::query("DELETE FROM context_sources WHERE ready = 0 AND updated_at < unixepoch() - 86400")
+        .execute(&mut *tx)
+        .await?;
     if let Some(row) = sqlx::query(SELECT)
         .bind(&id)
         .fetch_optional(&mut *tx)
@@ -105,24 +103,23 @@ pub async fn start(pool: &SqlitePool, req: StartRequest) -> Result<Source> {
                 "source size differs from previous request".into(),
             ));
         }
-        sqlx::query("UPDATE context_hub_sources SET updated_at = unixepoch() WHERE id = ?")
+        sqlx::query("UPDATE context_sources SET updated_at = unixepoch() WHERE id = ?")
             .bind(&id)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
         return Ok(existing);
     }
-    let total: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(size), 0) FROM context_hub_sources WHERE ready = 0",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    let total: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM context_sources WHERE ready = 0")
+            .fetch_one(&mut *tx)
+            .await?;
     if total + req.size as i64 > TOTAL_MAX {
         return Err(AppError::Conflict(
             "context hub storage quota exceeded".into(),
         ));
     }
-    sqlx::query("INSERT INTO context_hub_sources (id, conversation_id, name, size, sha256, updated_at) VALUES (?, ?, ?, ?, ?, unixepoch())")
+    sqlx::query("INSERT INTO context_sources (id, conversation_id, name, size, sha256, updated_at) VALUES (?, ?, ?, ?, ?, unixepoch())")
         .bind(&id).bind(&req.conversation_id).bind(&req.name).bind(req.size as i64).bind(&req.sha256).execute(&mut *tx).await?;
     tx.commit().await?;
     metadata(pool, &id).await
@@ -132,7 +129,7 @@ pub async fn write_piece(pool: &SqlitePool, id: &str, offset: u64, bytes: &[u8])
         return Err(AppError::Validation("invalid piece size or offset".into()));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    sqlx::query("UPDATE context_hub_sources SET updated_at = unixepoch() WHERE id = ?")
+    sqlx::query("UPDATE context_sources SET updated_at = unixepoch() WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -144,7 +141,7 @@ pub async fn write_piece(pool: &SqlitePool, id: &str, offset: u64, bytes: &[u8])
         .ok_or(AppError::NotFound("context hub source".into()))?;
     if offset < item.written {
         let old: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT bytes FROM context_hub_pieces WHERE source_id = ? AND offset = ?",
+            "SELECT bytes FROM context_source_pieces WHERE source_id = ? AND offset = ?",
         )
         .bind(id)
         .bind(offset as i64)
@@ -164,13 +161,15 @@ pub async fn write_piece(pool: &SqlitePool, id: &str, offset: u64, bytes: &[u8])
                 "piece offset or size conflicts with source".into(),
             ));
         }
-        sqlx::query("INSERT INTO context_hub_pieces (source_id, offset, bytes) VALUES (?, ?, ?)")
-            .bind(id)
-            .bind(offset as i64)
-            .bind(bytes)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE context_hub_sources SET written = written + ? WHERE id = ?")
+        sqlx::query(
+            "INSERT INTO context_source_pieces (source_id, offset, bytes) VALUES (?, ?, ?)",
+        )
+        .bind(id)
+        .bind(offset as i64)
+        .bind(bytes)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE context_sources SET written = written + ? WHERE id = ?")
             .bind(bytes.len() as i64)
             .bind(id)
             .execute(&mut *tx)
@@ -181,12 +180,10 @@ pub async fn write_piece(pool: &SqlitePool, id: &str, offset: u64, bytes: &[u8])
 }
 pub async fn finish(pool: &SqlitePool, id: &str) -> Result<Source> {
     // Keep an active finish from being collected as an abandoned upload.
-    sqlx::query(
-        "UPDATE context_hub_sources SET updated_at = unixepoch() WHERE id = ? AND ready = 0",
-    )
-    .bind(id)
-    .execute(pool)
-    .await?;
+    sqlx::query("UPDATE context_sources SET updated_at = unixepoch() WHERE id = ? AND ready = 0")
+        .bind(id)
+        .execute(pool)
+        .await?;
     let item = metadata(pool, id).await?;
     if item.ready {
         return Ok(item);
@@ -195,7 +192,7 @@ pub async fn finish(pool: &SqlitePool, id: &str) -> Result<Source> {
         return Err(AppError::Conflict("source is incomplete".into()));
     }
     let mut rows = sqlx::query(
-        "SELECT offset, bytes FROM context_hub_pieces WHERE source_id = ? ORDER BY offset",
+        "SELECT offset, bytes FROM context_source_pieces WHERE source_id = ? ORDER BY offset",
     )
     .bind(id)
     .fetch(pool);
@@ -213,10 +210,10 @@ pub async fn finish(pool: &SqlitePool, id: &str) -> Result<Source> {
     drop(rows);
     if seen != item.size || hex::encode(digest.finalize()) != item.sha256 {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let reset = sqlx::query("UPDATE context_hub_sources SET written = 0, generation = generation + 1, updated_at = unixepoch() WHERE id = ? AND ready = 0 AND generation = ?")
+        let reset = sqlx::query("UPDATE context_sources SET written = 0, generation = generation + 1, updated_at = unixepoch() WHERE id = ? AND ready = 0 AND generation = ?")
             .bind(id).bind(item.generation).execute(&mut *tx).await?;
         if reset.rows_affected() != 0 {
-            sqlx::query("DELETE FROM context_hub_pieces WHERE source_id = ?")
+            sqlx::query("DELETE FROM context_source_pieces WHERE source_id = ?")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -226,7 +223,7 @@ pub async fn finish(pool: &SqlitePool, id: &str) -> Result<Source> {
             "source checksum or size mismatch; retry upload".into(),
         ));
     }
-    let updated = sqlx::query("UPDATE context_hub_sources SET ready = 1, updated_at = unixepoch() WHERE id = ? AND written = size AND generation = ?").bind(id).bind(item.generation).execute(pool).await?;
+    let updated = sqlx::query("UPDATE context_sources SET ready = 1, updated_at = unixepoch() WHERE id = ? AND written = size AND generation = ?").bind(id).bind(item.generation).execute(pool).await?;
     if updated.rows_affected() == 0 {
         return Err(AppError::Conflict(
             "source changed during verification; retry".into(),
@@ -242,7 +239,7 @@ pub async fn read_piece(pool: &SqlitePool, id: &str, offset: u64) -> Result<Vec<
     if offset > i64::MAX as u64 {
         return Err(AppError::NotFound("context hub source".into()));
     }
-    sqlx::query_scalar("SELECT bytes FROM context_hub_pieces WHERE source_id = ? AND offset = ?")
+    sqlx::query_scalar("SELECT bytes FROM context_source_pieces WHERE source_id = ? AND offset = ?")
         .bind(id)
         .bind(offset as i64)
         .fetch_optional(pool)
@@ -268,8 +265,8 @@ pub async fn read_range(
     // Start at the piece containing the first requested byte. Later pages of a large
     // attachment should not have to revisit all of its earlier pieces.
     let mut rows = sqlx::query(
-        "SELECT offset, bytes FROM context_hub_pieces WHERE source_id = ?1
-         AND offset >= (SELECT MAX(offset) FROM context_hub_pieces WHERE source_id = ?1 AND offset <= ?2)
+        "SELECT offset, bytes FROM context_source_pieces WHERE source_id = ?1
+         AND offset >= (SELECT MAX(offset) FROM context_source_pieces WHERE source_id = ?1 AND offset <= ?2)
          AND offset < ?3 ORDER BY offset",
     )
     .bind(&item.id)

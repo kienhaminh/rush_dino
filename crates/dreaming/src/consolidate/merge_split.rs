@@ -355,8 +355,8 @@ mod tests {
             calibration_tripped: false,
         };
         let mut known = vec![
-            memory_record("r1", "project:space-a"),
-            memory_record("r2", "project:space-b"),
+            memory_record("r1", "space:space-a"),
+            memory_record("r2", "space:space-b"),
         ];
         let mut record_labels = HashMap::new();
         record_labels.insert("R1".to_owned(), "r1".to_owned());

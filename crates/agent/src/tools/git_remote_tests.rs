@@ -279,7 +279,7 @@ async fn a_pinned_subfolder_does_not_grant_the_parent_repository() {
     let space = root.join("space");
     std::fs::create_dir(&space).unwrap();
     let ctx = ToolContext {
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-git", &space),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-git", &space),
         ..ctx_in(&space)
     };
     let tool = GitRemoteTool::new(root.join("runtime"));
@@ -306,7 +306,7 @@ async fn a_gitdir_pointer_escaping_the_pinned_space_is_refused() {
     )
     .unwrap();
     let ctx = ToolContext {
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-git", &space),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-git", &space),
         ..ctx_in(&space)
     };
     let tool = GitRemoteTool::new(root.join("runtime"));

@@ -1,13 +1,13 @@
 //! Settings › Background: live runtime status, dynamic concurrency limits, quiet hours &
 //! attention guard policy, heartbeat watchdog controls, unified long-horizon goals (from
-//! `/api/agent-loops`), and Board assignment follow-ups (from `/api/heartbeat/goals`).
+//! `/api/routines`), and Board assignment follow-ups (from `/api/task-follow-ups`).
 
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::views::chat::routines::model::RoutineLoop;
+use crate::views::chat::routines::model::Routine;
 
 use super::super::components::DotTone;
 
@@ -131,7 +131,7 @@ pub struct BackgroundState {
     pub status: Option<Result<BackgroundStatusEntry, String>>,
     pub policy: Option<Result<RuntimePolicyConfig, String>>,
     pub settings: Option<Result<HeartbeatSettingsEntry, String>>,
-    pub goal_loops: Option<Result<Vec<RoutineLoop>, String>>,
+    pub goal_loops: Option<Result<Vec<Routine>, String>>,
     pub follow_ups: Option<Result<Vec<BoardFollowUpEntry>, String>>,
     pub loading: bool,
     pub busy: bool,
@@ -199,8 +199,8 @@ pub fn parse_runtime_policy(value: &Value) -> Result<RuntimePolicyConfig, String
     })
 }
 
-pub fn parse_goal_loops(value: &Value) -> Result<Vec<RoutineLoop>, String> {
-    let items: Vec<RoutineLoop> = value
+pub fn parse_goal_loops(value: &Value) -> Result<Vec<Routine>, String> {
+    let items: Vec<Routine> = value
         .get("items")
         .cloned()
         .and_then(|v| serde_json::from_value(v).ok())

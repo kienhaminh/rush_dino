@@ -29,7 +29,7 @@ impl InboxDispatcher {
             std::collections::HashMap::new();
         for message in interrupted {
             let queue_key: Option<String> = match sqlx::query_scalar(
-                "SELECT queue_key FROM agent_messages WHERE id=?1",
+                "SELECT queue_key FROM bot_messages WHERE id=?1",
             )
             .bind(&message.id)
             .fetch_optional(pool.as_ref())
@@ -93,7 +93,7 @@ impl InboxDispatcher {
 
     pub(super) async fn fail_claimed_messages(&self, queue_key: &str, error: &str) -> Result<()> {
         let messages: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM agent_messages WHERE queue_key=? AND state='processing'",
+            "SELECT id FROM bot_messages WHERE queue_key=? AND state='processing'",
         )
         .bind(queue_key)
         .fetch_all(self.turn.conversation.pool().as_ref())
@@ -165,7 +165,7 @@ impl InboxDispatcher {
 
     pub(super) async fn pending_agents(&self) -> Result<Vec<String>> {
         let pending = sqlx::query(
-            "SELECT DISTINCT queue_key, to_agent FROM agent_messages \
+            "SELECT DISTINCT queue_key, to_agent FROM bot_messages \
              WHERE state='pending' AND (not_before IS NULL OR not_before <= ?)",
         )
         .bind(chrono::Utc::now().to_rfc3339())

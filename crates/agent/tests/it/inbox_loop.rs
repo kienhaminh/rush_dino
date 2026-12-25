@@ -24,7 +24,7 @@ fn context(actor: &str) -> ToolExecutionContext {
         conversation_id: None,
         run_id: None,
         delegation_depth: 0,
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         workspace_override: None,
         space_binding: rushdino_agent::SpaceBinding::None,
         root_run_id: None,
@@ -90,7 +90,7 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
     };
     let states = || async {
         sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT state, failure_reason FROM agent_messages \
+            "SELECT state, failure_reason FROM bot_messages \
              WHERE reply_to_message_id IS NULL ORDER BY rowid",
         )
         .fetch_all(pool.as_ref())
@@ -312,10 +312,10 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
                 .unwrap()
         }
     };
-    use rushdino_agent::caller::Turn;
+    use rushdino_agent::caller::TurnAuthority;
     // The operator's own turn starts it; Main then answers each new message from echo with a
     // new one of its own, each time in a turn echo's message woke.
-    assert!(send(&main_id, &echo_id, Turn::Main)
+    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
         .await
         .contains("queued"));
     for round in 0..7 {
@@ -324,13 +324,15 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
         } else {
             (&main_id, &echo_id)
         };
-        assert!(send(from, to, Turn::Agent).await.contains("queued"));
+        assert!(send(from, to, TurnAuthority::Agent)
+            .await
+            .contains("queued"));
     }
-    let held = send(&main_id, &echo_id, Turn::Agent).await;
+    let held = send(&main_id, &echo_id, TurnAuthority::Agent).await;
     assert!(held.contains("Not delivered"), "{held}");
     assert!(held.contains("tell the operator"), "{held}");
     // The operator asking Main directly is never held.
-    assert!(send(&main_id, &echo_id, Turn::Main)
+    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
         .await
         .contains("queued"));
 }
@@ -363,7 +365,7 @@ async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
         send.await.unwrap();
     }
     let delivered: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND state='pending'",
+        "SELECT COUNT(*) FROM bot_messages WHERE from_agent=? AND state='pending'",
     )
     .bind(&gamma)
     .fetch_one(pool.as_ref())

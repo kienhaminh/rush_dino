@@ -384,11 +384,6 @@ impl RuntimeState {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn update_redactor_secrets(redactor: &SecretRedactor, credentials: &CredentialsConfig) {
-    redactor.update_secrets(credentials.clone().with_env_fallbacks().secret_values());
-}
-
 pub(crate) fn update_redactor_secrets_if_changed(
     redactor: &SecretRedactor,
     last_secrets: &std::sync::Mutex<Option<Vec<String>>>,

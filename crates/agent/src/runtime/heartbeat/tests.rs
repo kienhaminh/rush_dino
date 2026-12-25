@@ -37,8 +37,8 @@ async fn losing_one_destination_blocks_only_its_own_check() {
     }
     assert_eq!(store.enqueue_due(&inbox, now, 8).await.unwrap(), 2);
     let messages: Vec<String> = sqlx::query_scalar(
-        "SELECT h.message_id FROM heartbeat_checks h
-            JOIN heartbeat_goals g ON g.id=h.goal_id ORDER BY g.chat_id",
+        "SELECT h.message_id FROM task_follow_up_checks h
+            JOIN task_follow_ups g ON g.id=h.goal_id ORDER BY g.chat_id",
     )
     .fetch_all(&pool)
     .await
@@ -71,8 +71,8 @@ async fn losing_one_destination_blocks_only_its_own_check() {
         0
     );
     let blocked: (String, String) = sqlx::query_as(
-        "SELECT g.blocker,h.state FROM heartbeat_goals g
-        JOIN heartbeat_checks h ON h.goal_id=g.id WHERE g.chat_id='a' AND g.status='waiting_input'",
+        "SELECT g.blocker,h.state FROM task_follow_ups g
+        JOIN task_follow_up_checks h ON h.goal_id=g.id WHERE g.chat_id='a' AND g.status='waiting_input'",
     )
     .fetch_one(&pool)
     .await
@@ -117,7 +117,7 @@ async fn durable_receipts_reject_stale_results_and_publish_once() {
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 0);
     let first: String =
-        sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
+        sqlx::query_scalar("SELECT message_id FROM task_follow_up_checks WHERE goal_id=?")
             .bind(&goal.id)
             .fetch_one(&pool)
             .await
@@ -139,7 +139,7 @@ async fn durable_receipts_reject_stale_results_and_publish_once() {
         1
     );
     let second: String = sqlx::query_scalar(
-        "SELECT message_id FROM heartbeat_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
+        "SELECT message_id FROM task_follow_up_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
     )
     .bind(&goal.id)
     .fetch_one(&pool)
@@ -207,11 +207,12 @@ async fn disabled_work_recovers_once_and_recurring_reports_only_changes() {
         .await
         .unwrap();
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
-    let old: String = sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
-        .bind(&goal.id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let old: String =
+        sqlx::query_scalar("SELECT message_id FROM task_follow_up_checks WHERE goal_id=?")
+            .bind(&goal.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     store.set_enabled("chat", false).await.unwrap();
     store.set_enabled("chat", true).await.unwrap();
     assert!(!store
@@ -226,7 +227,7 @@ async fn disabled_work_recovers_once_and_recurring_reports_only_changes() {
     );
     assert_eq!(a.unwrap() + b.unwrap(), 1);
     let first: String = sqlx::query_scalar(
-        "SELECT message_id FROM heartbeat_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
+        "SELECT message_id FROM task_follow_up_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
     )
     .bind(&goal.id)
     .fetch_one(&pool)
@@ -251,7 +252,7 @@ async fn disabled_work_recovers_once_and_recurring_reports_only_changes() {
         1
     );
     let second: String = sqlx::query_scalar(
-        "SELECT message_id FROM heartbeat_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
+        "SELECT message_id FROM task_follow_up_checks WHERE goal_id=? ORDER BY generation DESC LIMIT 1",
     )
     .bind(&goal.id)
     .fetch_one(&pool)
@@ -353,7 +354,7 @@ async fn reviews_share_the_hour_and_timers_remain_precise() {
         store.enqueue_due(&inbox, time(11, 0, 0), 10).await.unwrap(),
         2
     );
-    let timer: (String, String) = sqlx::query_as("SELECT h.goal_id, h.message_id FROM heartbeat_checks h JOIN heartbeat_goals g ON g.id=h.goal_id WHERE g.request_key='timer'")
+    let timer: (String, String) = sqlx::query_as("SELECT h.goal_id, h.message_id FROM task_follow_up_checks h JOIN task_follow_ups g ON g.id=h.goal_id WHERE g.request_key='timer'")
         .fetch_one(&pool).await.unwrap();
     store
         .retry(&timer.1, "unavailable", time(11, 10, 0))
@@ -381,14 +382,14 @@ async fn reviews_share_the_hour_and_timers_remain_precise() {
     assert_eq!(receipt.due_at, time(10, 45, 0).to_rfc3339());
     assert_eq!(receipt.queued_at, time(10, 45, 0).to_rfc3339());
     assert_eq!(receipt.attempt, 2);
-    let first: String = sqlx::query_scalar("SELECT h.message_id FROM heartbeat_checks h JOIN heartbeat_goals g ON g.id=h.goal_id WHERE g.request_key='early'")
+    let first: String = sqlx::query_scalar("SELECT h.message_id FROM task_follow_up_checks h JOIN task_follow_ups g ON g.id=h.goal_id WHERE g.request_key='early'")
         .fetch_one(&pool).await.unwrap();
     assert!(store
         .finish(&conversations, &first, "{}", None, time(11, 4, 0), false)
         .await
         .unwrap());
     let deadline: String =
-        sqlx::query_scalar("SELECT wake_at FROM heartbeat_goals WHERE request_key='early'")
+        sqlx::query_scalar("SELECT wake_at FROM task_follow_ups WHERE request_key='early'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -457,7 +458,7 @@ async fn desktop_peer_check_delivers_once_and_blocks_when_peer_disabled() {
     let goal = store.create(input.clone()).await.unwrap();
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
     let message: String =
-        sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
+        sqlx::query_scalar("SELECT message_id FROM task_follow_up_checks WHERE goal_id=?")
             .bind(&goal.id)
             .fetch_one(&pool)
             .await
@@ -498,7 +499,7 @@ async fn desktop_peer_check_delivers_once_and_blocks_when_peer_disabled() {
         .unwrap();
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 1);
     let missing: String =
-        sqlx::query_scalar("SELECT message_id FROM heartbeat_checks WHERE goal_id=?")
+        sqlx::query_scalar("SELECT message_id FROM task_follow_up_checks WHERE goal_id=?")
             .bind(&second.id)
             .fetch_one(&pool)
             .await
@@ -515,7 +516,7 @@ async fn desktop_peer_check_delivers_once_and_blocks_when_peer_disabled() {
         .await
         .unwrap());
     let blocker: Option<String> =
-        sqlx::query_scalar("SELECT blocker FROM heartbeat_goals WHERE id=?")
+        sqlx::query_scalar("SELECT blocker FROM task_follow_ups WHERE id=?")
             .bind(&second.id)
             .fetch_one(&pool)
             .await
@@ -539,7 +540,7 @@ async fn desktop_peer_check_delivers_once_and_blocks_when_peer_disabled() {
         .unwrap();
     assert_eq!(store.enqueue_due(&inbox, now, 10).await.unwrap(), 0);
     let state: (String, Option<String>) =
-        sqlx::query_as("SELECT status,blocker FROM heartbeat_goals WHERE id=?")
+        sqlx::query_as("SELECT status,blocker FROM task_follow_ups WHERE id=?")
             .bind(third.id)
             .fetch_one(&pool)
             .await

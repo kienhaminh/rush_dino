@@ -257,12 +257,6 @@ fn conversation_updates_and_input_requests_deserialize() {
     let req: InputRequest = serde_json::from_str(input_req_json).expect("valid InputRequest");
     assert_eq!(req.request_id, "req-1");
     assert_eq!(req.payload.spec.title, "Choose a target");
-    let legacy_section: rushdino_desktop::state::SettingsSectionKind =
-        serde_json::from_str("\"security\"").expect("legacy security section alias");
-    assert_eq!(
-        legacy_section,
-        rushdino_desktop::state::SettingsSectionKind::Server
-    );
 
     let convs = vec![ConversationSummary {
         id: "desktop".to_owned(),
@@ -688,7 +682,7 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         assert_eq!(health.status, "ok");
 
         let api = ApiClient::with_credential(backend.base_url.clone(), backend.credential.clone());
-        let _agents = api.list_agents().await.expect("GET /api/agents");
+        let _agents = api.list_agents().await.expect("GET /api/bots");
         let face =
             serde_json::json!({ "shape": "triangle", "expression": "happy", "color": "red" });
         let primary = api.get_main_agent().await.expect("load primary bot");

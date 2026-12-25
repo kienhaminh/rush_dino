@@ -28,13 +28,13 @@ parameters:
       type:
         - integer
         - 'null'
-    at:
+    run_at:
       description: Alternative to after_seconds, an absolute RFC 3339 timestamp with timezone.
       type:
         - string
         - 'null'
-    goal_id:
-      description: Existing goal for reschedule, pause, resume, or cancel.
+    follow_up_id:
+      description: Existing follow-up for reschedule, pause, resume, or cancel.
       type:
         - string
         - 'null'

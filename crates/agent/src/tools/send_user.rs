@@ -94,5 +94,5 @@ impl TypedTool for SendUserTool {
     }
 }
 #[cfg(test)]
-#[path = "send_message_tests.rs"]
+#[path = "send_user_tests.rs"]
 mod tests;

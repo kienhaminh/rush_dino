@@ -1,1 +1,1 @@
- To leave or read silent handoff notes between teammates, load context_handoff or context_handoff_read.
+ To leave or read silent handoff notes between teammates, load context_handoff_write or context_handoff_read.

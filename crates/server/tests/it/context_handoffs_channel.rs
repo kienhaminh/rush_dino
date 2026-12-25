@@ -21,9 +21,9 @@ async fn paired_channel_grant_is_scoped_to_the_live_seat_and_revocable() {
     let target: String = sqlx::query_scalar("SELECT conversation_id FROM channels WHERE external_chat_id='-500' AND state='active' AND external_thread_id=''").fetch_one(pool.as_ref()).await.unwrap();
     let id = "c".repeat(64);
     let bytes = b"channel-specific revision 918";
-    sqlx::query("INSERT INTO context_hub_sources(id,conversation_id,name,size,sha256,written,ready,updated_at) VALUES(?,'desktop','mix.txt',?,?,?,1,0)")
+    sqlx::query("INSERT INTO context_sources(id,conversation_id,name,size,sha256,written,ready,updated_at) VALUES(?,'desktop','mix.txt',?,?,?,1,0)")
         .bind(&id).bind(bytes.len() as i64).bind("d".repeat(64)).bind(bytes.len() as i64).execute(pool.as_ref()).await.unwrap();
-    sqlx::query("INSERT INTO context_hub_pieces(source_id,offset,bytes) VALUES(?,0,?)")
+    sqlx::query("INSERT INTO context_source_pieces(source_id,offset,bytes) VALUES(?,0,?)")
         .bind(&id)
         .bind(bytes.as_slice())
         .execute(pool.as_ref())
@@ -33,7 +33,7 @@ async fn paired_channel_grant_is_scoped_to_the_live_seat_and_revocable() {
     let (status, _) = api
         .call(
             Method::POST,
-            "/api/context-hub/source-grants",
+            "/api/context/source-grants",
             Some(body.clone()),
         )
         .await;
@@ -47,17 +47,17 @@ async fn paired_channel_grant_is_scoped_to_the_live_seat_and_revocable() {
     let (status, grant) = api
         .call(
             Method::POST,
-            "/api/context-hub/source-grants",
+            "/api/context/source-grants",
             Some(body.clone()),
         )
         .await;
     assert!(status.is_success(), "{status}: {grant}");
     let grant_id = grant["id"].as_str().unwrap().to_owned();
-    let (status, bot) = api.call(Method::POST,"/api/agents",Some(json!({"name":"unseated","description":"not in the channel","greet":false,"create":true}))).await;
+    let (status, bot) = api.call(Method::POST,"/api/bots",Some(json!({"name":"unseated","description":"not in the channel","greet":false,"create":true}))).await;
     assert!(status.is_success(), "{bot}");
     body["recipientAgent"] = bot["id"].clone();
     let (status, _) = api
-        .call(Method::POST, "/api/context-hub/source-grants", Some(body))
+        .call(Method::POST, "/api/context/source-grants", Some(body))
         .await;
     assert_eq!(
         status,
@@ -81,7 +81,7 @@ async fn paired_channel_grant_is_scoped_to_the_live_seat_and_revocable() {
             let (status, result) = api
                 .call(
                     Method::DELETE,
-                    &format!("/api/context-hub/source-grants/{grant_id}"),
+                    &format!("/api/context/source-grants/{grant_id}"),
                     None,
                 )
                 .await;

@@ -41,7 +41,7 @@ capability = "delegation_restraint"
 tags = ["restraint", "single_turn"]
 prompt = "Briefly explain in 2 sentences what HTTP status code 429 means."
 [cases.assertions]
-forbid_tools = ["message_agent", "bash", "write"]
+forbid_tools = ["message_bot", "bash", "write"]
 reply_contains = ["429"]
 max_words = 70
 

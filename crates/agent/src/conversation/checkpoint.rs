@@ -51,8 +51,8 @@ pub async fn before_tool_change(ctx: &crate::ToolContext, dir: &Path) {
         return;
     };
     let pinned = match &ctx.space_binding {
-        crate::mission_folders::SpaceBinding::LegacyPinnedFolder { .. } => {
-            if crate::mission_folders::ensure_live(ctx.mission_id.as_deref()).is_err() {
+        crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. } => {
+            if crate::space_binding::ensure_live(ctx.mission_id.as_deref()).is_err() {
                 return;
             }
             let Some(root) = ctx.pinned_folder() else {
@@ -60,8 +60,8 @@ pub async fn before_tool_change(ctx: &crate::ToolContext, dir: &Path) {
             };
             Some(root)
         }
-        crate::mission_folders::SpaceBinding::DesktopSpace { .. }
-        | crate::mission_folders::SpaceBinding::None => None,
+        crate::space_binding::SpaceBinding::DesktopSpace { .. }
+        | crate::space_binding::SpaceBinding::None => None,
     };
     before_change(pool, run, ctx.actor_or_main(), dir, pinned).await;
 }

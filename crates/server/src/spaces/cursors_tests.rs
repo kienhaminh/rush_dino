@@ -63,7 +63,7 @@ fn a_bot_rests_on_the_last_frame_it_touched_while_doing_something_else() {
             now,
             true,
         ),
-        call(3, "message_agent", &[("to", "pixel")], now, false),
+        call(3, "message_bot", &[("to", "pixel")], now, false),
     ];
     let list = cursors(vec![("main", calls)], &["main"], now);
     assert_eq!(list.len(), 1);

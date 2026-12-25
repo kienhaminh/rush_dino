@@ -1,5 +1,5 @@
 use super::*;
-use crate::caller::Turn;
+use crate::caller::TurnAuthority;
 use crate::{runtime_context::ToolExecutionContext, tool_contract::Tool};
 
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn memory_tool_searches_memory_and_blocks_background_inbox() {
             &ToolExecutionContext {
                 actor_id: "main".to_owned(),
                 actor_is_main: true,
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..Default::default()
             },
             json!({ "action": "inbox" }),
@@ -202,7 +202,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     let main_ctx = ToolExecutionContext {
         actor_id: agent_manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     };
     tool.execute_with_context(
@@ -240,7 +240,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
 
     let builder_ctx = ToolExecutionContext {
         actor_id: agent_manager.resolve("builder").unwrap(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         ..Default::default()
     };
     tool.execute_with_context(
@@ -361,7 +361,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             &ToolExecutionContext {
                 actor_id: agent_manager.resolve("main").unwrap(),
                 actor_is_main: true,
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..Default::default()
             },
             json!({ "action": "read_self" }),
@@ -393,7 +393,7 @@ async fn a_channel_turn_reads_itself_but_cannot_change_rules_or_notes() {
         let ctx = ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             conversation_id: Some(conversation.to_owned()),
             root_chat: root.map(|id| crate::runtime_context::RootChat {
                 session_id: Some(id.to_owned()),
@@ -740,7 +740,7 @@ async fn note_observation_provenance_idempotency_and_rate_limit() {
         run_id: Some("sub-run-1".to_owned()),
         conversation_id: Some("subagent:sub-run-1".to_owned()),
         delegation_depth: 1,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         ..Default::default()
     };
     assert!(tool
@@ -755,7 +755,7 @@ async fn note_observation_provenance_idempotency_and_rate_limit() {
         actor_id: "main".to_owned(),
         run_id: Some("bg-run-1".to_owned()),
         conversation_id: Some("routine:m1".to_owned()),
-        turn: Turn::Background,
+        turn: TurnAuthority::Background,
         ..Default::default()
     };
     assert!(tool

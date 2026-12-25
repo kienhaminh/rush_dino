@@ -146,7 +146,7 @@ async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
     use std::{sync::Mutex, time::Duration};
 
     use crate::{
-        caller::Turn,
+        caller::TurnAuthority,
         client_gateway::{ClientGateway, RemoteClientTool},
         tool_contract::ToolContext,
     };
@@ -183,12 +183,12 @@ async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
     );
 
     let main_ctx = ToolContext {
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         delegation_depth: 0,
         ..Default::default()
     };
     let teammate_ctx = ToolContext {
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         delegation_depth: 1,
         actor_id: "pm".into(),
         ..Default::default()

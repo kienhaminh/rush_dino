@@ -230,7 +230,7 @@ impl AgentMessageStore {
             ));
         }
         let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_messages WHERE id=?1)")
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM bot_messages WHERE id=?1)")
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -273,7 +273,7 @@ impl AgentMessageStore {
     ) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let state: Option<String> =
-            sqlx::query_scalar("SELECT state FROM agent_messages WHERE id = ?1")
+            sqlx::query_scalar("SELECT state FROM bot_messages WHERE id = ?1")
                 .bind(request_id)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -297,7 +297,7 @@ impl AgentMessageStore {
                 reply.root_run_id.as_deref(),
             ) {
                 let latest_progress: Option<(String, String)> = sqlx::query_as(
-                    "SELECT id, content FROM agent_messages \
+                    "SELECT id, content FROM bot_messages \
                      WHERE from_agent = ?1 AND to_agent = ?2 AND root_chat_conversation_id = ?3 \
                      AND root_run_id = ?4 AND kind = 'progress' \
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
@@ -310,7 +310,7 @@ impl AgentMessageStore {
                 .await?;
                 if let Some((prog_id, prog_content)) = latest_progress {
                     if prog_content.trim() == reply.content.trim() {
-                        sqlx::query("DELETE FROM agent_messages WHERE id = ?1")
+                        sqlx::query("DELETE FROM bot_messages WHERE id = ?1")
                             .bind(prog_id)
                             .execute(&mut *tx)
                             .await?;
@@ -320,7 +320,7 @@ impl AgentMessageStore {
         }
         insert_structured(&mut tx, reply).await?;
         sqlx::query(
-            "UPDATE agent_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",
+            "UPDATE bot_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",
         )
         .bind(request_id)
         .execute(&mut *tx)
@@ -547,7 +547,7 @@ pub(crate) async fn insert_structured(
         .and_then(|rc| serde_json::to_string(rc).ok());
 
     sqlx::query(
-            "INSERT INTO agent_messages \
+            "INSERT INTO bot_messages \
              (id, from_agent, to_agent, content, read, created_at, state, reply_to_message_id, \
               failure_reason, queue_key, assignment_tier, \
               assignment_profile_id, assignment_model, mission_id, root_chat_conversation_id, \

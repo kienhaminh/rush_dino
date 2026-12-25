@@ -6,13 +6,13 @@ use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
 use rushdino_common::{AppError, Result};
 
 pub mod browser;
-pub mod capabilities;
 pub mod channel_history;
 mod channel_profile;
 mod channel_react;
 mod channel_schedule;
 mod channel_send;
 pub mod channels;
+pub mod codex_request_guide;
 mod context_source;
 mod preview_render;
 pub mod spaces;
@@ -51,7 +51,7 @@ impl ToolContributor for ServerCoreToolContributor {
                 crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
                 self.audio_transcriber.clone(),
             )),
-            Arc::new(capabilities::CapabilitiesTool),
+            Arc::new(codex_request_guide::CodexRequestGuideTool),
             Arc::new(vision::ViewImage(self.data_dir.clone())),
             Arc::new(vision::RenderPreview(self.data_dir.clone())),
             Arc::new(channels::ChannelMemoryTool::new(
@@ -102,7 +102,7 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
 fn yaml_matches_tool_arguments() {
     use rushdino_agent::tool_catalog::check_schema;
     check_schema::<browser::BrowserTool>();
-    check_schema::<capabilities::CapabilitiesTool>();
+    check_schema::<codex_request_guide::CodexRequestGuideTool>();
     check_schema::<channel_history::ChannelHistoryTool>();
     check_schema::<channels::ChannelMemoryTool>();
     check_schema::<channel_profile::ChannelProfileTool>();

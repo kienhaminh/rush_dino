@@ -82,7 +82,7 @@ async fn chat_turn_provider_error_is_shown_and_not_saved() {
     assert!(message.contains("provider error (rejected)"), "{outcome}");
     assert!(message.contains("400"), "{outcome}");
 
-    let session = get(&client, format!("{base}/api/sessions/desktop")).await;
+    let session = get(&client, format!("{base}/api/conversations/desktop/summary")).await;
     let messages = session["messages"].as_array().cloned().unwrap_or_default();
     assert!(
         messages

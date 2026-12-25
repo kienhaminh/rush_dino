@@ -59,4 +59,4 @@ See [Models & Providers](../models/providers.md) for full details on model selec
 
 ## Desktop app settings
 
-**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.
+**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces, **Brain › Learning**, and diagnostic tabs.

@@ -22,9 +22,9 @@ pub enum TaskAction {
     List {
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(STATUSES))]
         status: Option<String>,
-        #[arg(long)]
+        #[arg(long, alias = "bot")]
         agent: Option<String>,
-        #[arg(long)]
+        #[arg(long, alias = "query")]
         q: Option<String>,
         #[arg(long)]
         json: bool,
@@ -45,7 +45,7 @@ pub enum TaskAction {
         status: Option<String>,
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(PRIORITIES))]
         priority: Option<String>,
-        #[arg(long)]
+        #[arg(long, alias = "bot")]
         agent: Option<String>,
         #[arg(long)]
         proof: Option<String>,
@@ -66,7 +66,7 @@ pub enum TaskAction {
         status: Option<String>,
         #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(PRIORITIES))]
         priority: Option<String>,
-        #[arg(long)]
+        #[arg(long, alias = "bot")]
         agent: Option<String>,
         #[arg(long)]
         proof: Option<String>,
@@ -79,7 +79,7 @@ pub enum TaskAction {
     /// Dispatch a board task to a bot's inbox
     Dispatch {
         id: String,
-        #[arg(long)]
+        #[arg(long, alias = "bot")]
         agent: Option<String>,
         #[arg(long)]
         json: bool,

@@ -29,7 +29,7 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
         let request = json!({"spaceId":space,"path":page["path"],"revision":page["revision"],"topic":"language","subjectKind":"team","subjectId":"","scopeKind":scope,"scopeId":target,"locked":locked,"publishToScope":true});
         let (status, binding) = h
             .api
-            .call(Method::POST, "/api/context-hub/policies", Some(request))
+            .call(Method::POST, "/api/context/policies", Some(request))
             .await;
         assert!(status.is_success(), "{binding}");
         ids.push(binding["id"].as_str().unwrap().to_owned());
@@ -64,7 +64,7 @@ async fn local_policies_pin_revisions_and_isolate_groups_with_identical_titles()
         .api
         .call(
             Method::DELETE,
-            &format!("/api/context-hub/policies/{}", ids.last().unwrap()),
+            &format!("/api/context/policies/{}", ids.last().unwrap()),
             None,
         )
         .await;
@@ -84,7 +84,7 @@ async fn replacing_a_rule_is_atomic_retriable_and_preserves_earlier_turns() {
     let text = |code: &str| format!("---\ntype: policy\ntitle: Language\n---\nUse {code}.");
     let v1 = legacy_policy(&h.state.pool(), &id, "Language.md", &text("VI")).await;
     let v2 = legacy_policy(&h.state.pool(), &id, "Language.md", &text("EN")).await;
-    let route = "/api/context-hub/policies";
+    let route = "/api/context/policies";
     let pool = h.state.pool();
     let main = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
@@ -135,7 +135,7 @@ async fn legacy_policy(
     content: &str,
 ) -> serde_json::Value {
     let revision = rushdino_common::digest::sha256_hex(content);
-    sqlx::query("INSERT INTO knowledge_revisions(space_id,path,revision,content) VALUES (?,?,?,?)")
+    sqlx::query("INSERT INTO policy_revisions(space_id,path,revision,content) VALUES (?,?,?,?)")
         .bind(id)
         .bind(path)
         .bind(&revision)

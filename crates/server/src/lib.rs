@@ -1,6 +1,5 @@
 mod agent_runtime_view;
 mod agent_tools;
-mod agent_workspace_service;
 #[cfg(feature = "test-support")]
 pub mod antigravity_images;
 #[cfg(not(feature = "test-support"))]
@@ -24,6 +23,7 @@ mod cli_providers;
 mod cli_setup;
 pub mod client_gateway;
 mod codex;
+mod workspace_services;
 #[cfg(target_os = "macos")]
 pub(crate) use codex::app_server as codex_app_server;
 #[cfg(feature = "test-support")]
@@ -35,7 +35,7 @@ pub(crate) use rushdino_auth::codex as codex_oauth;
 mod config_service;
 mod config_store;
 mod context_admin;
-pub mod context_hub;
+pub mod context_sources;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;

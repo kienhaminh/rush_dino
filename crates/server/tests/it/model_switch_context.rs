@@ -84,7 +84,7 @@ fn user_texts(request: &Value) -> Vec<String> {
 
 async fn stored_message_count(client: &reqwest::Client, base: &str) -> usize {
     let session: Value = client
-        .get(format!("{base}/api/sessions/desktop"))
+        .get(format!("{base}/api/conversations/desktop/summary"))
         .send()
         .await
         .expect("get session")

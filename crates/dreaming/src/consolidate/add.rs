@@ -513,7 +513,7 @@ pub(crate) async fn team_source(
 ) -> Result<TeamSource> {
     use rushdino_agent::observations::Provenance;
     let scope = infer_memory_scope(pool, "memory", None, &[observation]).await?;
-    if scope.starts_with("project:") {
+    if scope.starts_with("space:") {
         return Ok(TeamSource::Space);
     }
     if observation.provenance == Provenance::System {
@@ -591,7 +591,7 @@ pub(crate) async fn team_source(
     })
 }
 
-/// Infers `derived_records.memory_scope` (`general`, `project:<id>`, or `bot:<id>`) from
+/// Infers `derived_records.memory_scope` (`general`, `space:<id>`, or `bot:<id>`) from
 /// target and supporting Observations.
 pub(crate) async fn infer_memory_scope(
     pool: &SqlitePool,
@@ -625,7 +625,7 @@ pub(crate) async fn infer_memory_scope(
     }
     if all_have_space && space_ids.len() == 1 {
         if let Some(space_id) = space_ids.into_iter().next() {
-            return Ok(rushdino_agent::memory_scope::project_scope(&space_id));
+            return Ok(rushdino_agent::memory_scope::space_scope(&space_id));
         }
     }
 
@@ -709,7 +709,7 @@ mod tests {
             infer_memory_scope(&pool, "memory", None, &[&peer_obs])
                 .await
                 .unwrap(),
-            "project:sp-doc"
+            "space:sp-doc"
         );
         assert!(matches!(
             team_source(&pool, &peer_obs).await.unwrap(),
@@ -721,7 +721,7 @@ mod tests {
             infer_memory_scope(&pool, "memory", None, &[&main_obs, &peer_obs])
                 .await
                 .unwrap(),
-            "project:sp-doc"
+            "space:sp-doc"
         );
 
         let subagent_obs = make_obs("subagent:r1", Some("scout"));
@@ -729,7 +729,7 @@ mod tests {
             infer_memory_scope(&pool, "memory", None, &[&subagent_obs])
                 .await
                 .unwrap(),
-            "project:sp-doc"
+            "space:sp-doc"
         );
         assert!(matches!(
             team_source(&pool, &subagent_obs).await.unwrap(),
@@ -745,7 +745,7 @@ mod tests {
             infer_memory_scope(&pool, "memory", None, &[&peer_obs])
                 .await
                 .unwrap(),
-            "project:sp-doc"
+            "space:sp-doc"
         );
         assert!(matches!(
             team_source(&pool, &peer_obs).await.unwrap(),
@@ -755,7 +755,7 @@ mod tests {
             infer_memory_scope(&pool, "memory", None, &[&subagent_obs])
                 .await
                 .unwrap(),
-            "project:sp-doc"
+            "space:sp-doc"
         );
         assert!(matches!(
             team_source(&pool, &subagent_obs).await.unwrap(),

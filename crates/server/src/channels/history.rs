@@ -4,7 +4,7 @@
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 
-use rushdino_agent::{caller::Turn, channel_turn::channel_of_context, ToolContext};
+use rushdino_agent::{caller::TurnAuthority, channel_turn::channel_of_context, ToolContext};
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
 const PAGE_SIZE: usize = 10;
@@ -68,7 +68,7 @@ pub(crate) async fn read_history(
     ctx: &ToolContext,
     query: HistoryQuery,
 ) -> Result<HistoryPage> {
-    if ctx.turn == Turn::Background {
+    if ctx.turn == TurnAuthority::Background {
         return Err(refused());
     }
     let channel_id = channel_of_context(ctx).ok_or_else(refused)?;
@@ -115,23 +115,53 @@ pub(crate) async fn read_history(
         EXCERPT_CHARS
     };
     // Recheck the seat in the retrieval query as it may have changed after the initial check.
-    let rows = sqlx::query(
-        "SELECT d.platform_message_id, COALESCE(d.telegram_reply_to,d.reply_to_platform_message_id) AS reply_to_platform_message_id, d.visible_at, \
-         d.direction, d.speaker, d.speaker_id, substr(d.text, 1, ?7) AS text \
-         FROM telegram_group_dialogue d JOIN channel_seats s ON s.channel_id=d.channel_id \
-         WHERE d.channel_id=?1 AND s.bot_id=?2 AND d.message_number BETWEEN ?3 AND ?4 \
-         AND (?5 IS NULL OR instr(d.text, ?5) > 0) \
-         ORDER BY d.message_number DESC, d.position DESC LIMIT ?6",
-    )
-    .bind(&channel_id)
-    .bind(ctx.actor_id.trim())
-    .bind(lower)
-    .bind(upper)
-    .bind(&query.query)
-    .bind((PAGE_SIZE + 1) as i64)
-    .bind((text_limit + 1) as i64)
-    .fetch_all(pool)
-    .await?;
+    let unicode_query = query
+        .query
+        .as_deref()
+        .filter(|q| !q.is_ascii())
+        .map(str::to_lowercase);
+    let rows = if let Some(q_lower) = unicode_query {
+        let fetched = sqlx::query(
+            "SELECT d.platform_message_id, COALESCE(d.telegram_reply_to,d.reply_to_platform_message_id) AS reply_to_platform_message_id, d.visible_at, \
+             d.direction, d.speaker, d.speaker_id, substr(d.text, 1, ?5) AS text \
+             FROM telegram_group_dialogue d JOIN channel_seats s ON s.channel_id=d.channel_id \
+             WHERE d.channel_id=?1 AND s.bot_id=?2 AND d.message_number BETWEEN ?3 AND ?4 \
+             ORDER BY d.message_number DESC, d.position DESC LIMIT 2000",
+        )
+        .bind(&channel_id)
+        .bind(ctx.actor_id.trim())
+        .bind(lower)
+        .bind(upper)
+        .bind(FULL_TEXT_CHARS as i64)
+        .fetch_all(pool)
+        .await?;
+        fetched
+            .into_iter()
+            .filter(|row| {
+                let text: String = row.get("text");
+                text.to_lowercase().contains(&q_lower)
+            })
+            .take(PAGE_SIZE + 1)
+            .collect::<Vec<_>>()
+    } else {
+        sqlx::query(
+            "SELECT d.platform_message_id, COALESCE(d.telegram_reply_to,d.reply_to_platform_message_id) AS reply_to_platform_message_id, d.visible_at, \
+             d.direction, d.speaker, d.speaker_id, substr(d.text, 1, ?7) AS text \
+             FROM telegram_group_dialogue d JOIN channel_seats s ON s.channel_id=d.channel_id \
+             WHERE d.channel_id=?1 AND s.bot_id=?2 AND d.message_number BETWEEN ?3 AND ?4 \
+             AND (?5 IS NULL OR instr(lower(d.text), lower(?5)) > 0) \
+             ORDER BY d.message_number DESC, d.position DESC LIMIT ?6",
+        )
+        .bind(&channel_id)
+        .bind(ctx.actor_id.trim())
+        .bind(lower)
+        .bind(upper)
+        .bind(&query.query)
+        .bind((PAGE_SIZE + 1) as i64)
+        .bind((text_limit + 1) as i64)
+        .fetch_all(pool)
+        .await?
+    };
     let has_more = rows.len() > PAGE_SIZE;
     let mut messages: Vec<HistoryMessage> = rows
         .into_iter()

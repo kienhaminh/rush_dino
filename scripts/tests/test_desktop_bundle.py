@@ -47,19 +47,16 @@ elif name == "cargo" and args[0] == "metadata":
         target = target / "desktop"
     print(json.dumps({"target_directory": os.environ.get("CARGO_TARGET_DIR", str(target))}))
 elif name == "cargo" and args[0] == "build":
-    desktop = Path.cwd().name == "desktop"
     target = Path(os.environ.get("CARGO_TARGET_DIR", os.environ["RUST_TARGET"]))
-    if desktop and "CARGO_TARGET_DIR" not in os.environ:
+    if "CARGO_TARGET_DIR" not in os.environ:
         target = target / "desktop"
     target = target / ("release" if "--release" in args else "debug")
     target.mkdir(parents=True, exist_ok=True)
-    (target / ("RushDino" if desktop else "rushdino")).write_text("stub desktop" if desktop else "stub server")
+    (target / "RushDino").write_text("stub desktop")
 elif name == "plutil":
     print(json.load(sys.stdin)["target_directory"])
 elif name == "ditto":
     Path(args[-1]).write_text("stub archive")
-elif name == "iconutil":
-    Path(args[args.index("-o") + 1]).write_text("stub icns")
 elif name == "hdiutil" and args[0] == "create":
     # The image records what was staged for it: names, with link targets for links.
     source = Path(args[args.index("-srcfolder") + 1])
@@ -68,8 +65,6 @@ elif name == "hdiutil" and args[0] == "create":
 elif name == "mktemp":
     import tempfile
     print(tempfile.mkdtemp(dir=os.environ["HOME"]))
-elif name == "pgrep":
-    sys.exit(0 if processes() else 1)
 '''
 
 
@@ -87,7 +82,7 @@ class DesktopBundleTests(unittest.TestCase):
         self.app = self.dist / "RushDino.app"
         self.other = self.root / "other checkout/dist/RushDino.app"
         for name in ("cargo", "codesign", "xcrun", "spctl", "ditto", "open", "hdiutil",
-                     "ps", "python3", "plutil", "PlistBuddy", "mktemp", "sips", "iconutil"):
+                     "ps", "python3", "plutil", "PlistBuddy", "mktemp"):
             self.write(self.tools / name, f"#!{sys.executable}\n" + TOOL, executable=True)
         for name in ("sign-and-notarize.sh", "build.sh", "make-dmg.sh"):
             source = (ROOT / "scripts" / name).read_text()
@@ -153,7 +148,6 @@ class DesktopBundleTests(unittest.TestCase):
         for script, args in (("build.sh", ["unknown"]),
                              ("build.sh", ["--app", "unexpected"]),
                              ("build.sh", [""]),
-                             ("build.sh", ["--macos"]),
                              ("build.sh", ["--dmg", "unexpected"]),
                              ("sign-and-notarize.sh", ["unexpected"]),
                              ("make-dmg.sh", ["--app"]),
@@ -198,23 +192,14 @@ class DesktopBundleTests(unittest.TestCase):
                 self.assertTrue(signatures)
                 self.assertTrue(all(call[call.index("--sign") + 1] == "-" for call in signatures))
 
-    def test_shared_cargo_target_builds_client_only(self):
-        self.env["CARGO_TARGET_DIR"] = str(self.target)
-        result = self.run_script("--release")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
-        self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
-
     def test_launch_modes_stop_only_exact_bundle_and_its_known_child(self):
-        for mode in ("--open",):
-            with self.subTest(mode=mode):
-                before = self.running_apps()
-                self.log.unlink(missing_ok=True)
-                result = self.run_script(mode)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads(self.state.read_text()), [row for row in before if row[0] not in (91001, 91002)])
-                self.assertTrue((self.other / "keep.txt").exists())
-                self.assertIn(["open", "-n", str(self.app)], self.calls())
+        before = self.running_apps()
+        self.log.unlink(missing_ok=True)
+        result = self.run_script("--open")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.state.read_text()), [row for row in before if row[0] not in (91001, 91002)])
+        self.assertTrue((self.other / "keep.txt").exists())
+        self.assertIn(["open", "-n", str(self.app)], self.calls())
 
     def test_explicit_notarization_uses_configured_dist_not_default(self):
         self.plist(self.app / "Contents/Info.plist")

@@ -10,9 +10,9 @@ use rushdino_agent::{AgentLoop, AgentMessage, CreateAgentLoopInput, UpdateAgentL
 use rushdino_common::Result;
 
 use crate::{
-    agent_workspace_service,
     routes::common::{DeleteAck, LimitQuery},
     state::AppState,
+    workspace_services,
 };
 
 #[derive(Debug, Deserialize)]
@@ -137,7 +137,7 @@ pub async fn list_loops(
     State(state): State<AppState>,
     Query(query): Query<ListAgentLoopsQuery>,
 ) -> Result<Json<serde_json::Value>> {
-    let items = agent_workspace_service::list_loops(&state, query.agent_id.as_deref()).await?;
+    let items = workspace_services::list_loops(&state, query.agent_id.as_deref()).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }
 
@@ -145,7 +145,7 @@ pub async fn get_loop(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<AgentLoop>> {
-    Ok(Json(agent_workspace_service::get_loop(&state, &id).await?))
+    Ok(Json(workspace_services::get_loop(&state, &id).await?))
 }
 
 pub async fn create_loop(
@@ -153,7 +153,7 @@ pub async fn create_loop(
     Json(input): Json<CreateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
     Ok(Json(
-        agent_workspace_service::create_loop(&state, input.into()).await?,
+        workspace_services::create_loop(&state, input.into()).await?,
     ))
 }
 
@@ -163,7 +163,7 @@ pub async fn update_loop(
     Json(input): Json<UpdateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
     Ok(Json(
-        agent_workspace_service::update_loop(&state, &id, input.into()).await?,
+        workspace_services::update_loop(&state, &id, input.into()).await?,
     ))
 }
 
@@ -171,7 +171,7 @@ pub async fn delete_loop(
     Path(id): Path<String>,
     State(state): State<AppState>,
 ) -> Result<Json<DeleteAck>> {
-    agent_workspace_service::delete_loop(&state, &id).await?;
+    workspace_services::delete_loop(&state, &id).await?;
     Ok(Json(DeleteAck::new(id)))
 }
 
@@ -189,7 +189,6 @@ pub async fn list_loop_runs(
     State(state): State<AppState>,
     Query(query): Query<LimitQuery>,
 ) -> Result<Json<serde_json::Value>> {
-    let items =
-        agent_workspace_service::list_loop_runs(&state, &id, query.limit.unwrap_or(20)).await?;
+    let items = workspace_services::list_loop_runs(&state, &id, query.limit.unwrap_or(20)).await?;
     Ok(Json(serde_json::json!({ "items": items })))
 }

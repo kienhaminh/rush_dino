@@ -33,7 +33,7 @@ use crate::{
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
     tool_registry::{SessionToolContext, Tool, ToolRegistry},
     tools::{
-        message_agent::MessageAgentArgs, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
+        message_bot::MessageBotArgs, skill_load::SkillLoadTool, skill_search::SkillSearchTool,
     },
 };
 
@@ -349,10 +349,10 @@ struct EvalDelegateTool {
 
 #[async_trait]
 impl TypedTool for EvalDelegateTool {
-    type Args = MessageAgentArgs;
+    type Args = MessageBotArgs;
     type Output = String;
 
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MESSAGE_AGENT;
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MESSAGE_BOT;
 
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Agents)
@@ -490,7 +490,7 @@ impl TypedTool for EvalDelegateTool {
             actor_id: peer.id.clone(),
             actor_is_main: peer.is_main,
             workspace_override: Some(self.workspace_dir.clone()),
-            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
                 "",
                 self.workspace_dir.clone(),
             ),
@@ -674,7 +674,7 @@ impl super::AgentEngine {
             actor_id: req.bot.id.clone(),
             actor_is_main: req.bot.is_main,
             workspace_override: Some(req.workspace_dir.clone()),
-            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
                 "",
                 req.workspace_dir.clone(),
             ),

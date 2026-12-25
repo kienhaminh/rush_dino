@@ -1660,8 +1660,46 @@ field CellEdits.cells
 field Job.cells
 field JobRequest.into
 
+[level 14]
+# Canonical Tier 3 domain routes replacing legacy agents, agent-loops, heartbeat/goals, context-hub and sessions paths.
+route /api/bots
+route /api/bots/main
+route /api/bots/{}
+route /api/bots/{}/assign
+route /api/bots/{}/telegram{}
+route /api/context/sources
+route /api/context/sources/{}
+route /api/context/sources/{}/finish
+route /api/context/sources/{}/pieces/{}
+route /api/conversations/export{}
+route /api/routines
+route /api/routines/{}
+route /api/routines/{}/runs
+route /api/routines/{}{}
+route /api/task-follow-ups
+route /api/task-follow-ups/{}
+
 [renamed]
-# None yet.
+field Routine.agent_id
+field Routine.cron_expr
+field Routine.delivery_mode
+field Routine.enabled
+field Routine.goal
+field Routine.id
+field Routine.interval_secs
+field Routine.last_error
+field Routine.last_run_at
+field Routine.last_status
+field Routine.model_tier
+field Routine.name
+field Routine.next_run_at
+field Routine.playbook_settings
+field Routine.prompt
+field Routine.quiet_if_empty
+field Routine.run_at
+field Routine.schedule_kind
+field Routine.skill_name
+field Routine.timezone
 
 [local]
 # Files the app keeps on this computer.

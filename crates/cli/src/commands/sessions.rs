@@ -38,6 +38,7 @@ pub enum SessionsAction {
         json: bool,
     },
     /// List runs for a session
+    #[command(alias = "runs")]
     History {
         id: String,
         #[arg(long, default_value = "20")]
@@ -75,7 +76,7 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
             super::search::history(query, limit, json).await
         }
         SessionsAction::List { json } => {
-            let data = client()?.get("/api/sessions").await?;
+            let data = client()?.get("/api/conversations/summaries").await?;
             if json {
                 return print_json(&data);
             }
@@ -102,7 +103,7 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         }
         SessionsAction::Get { id, json } => {
             let data = client()?
-                .get(&format!("/api/sessions/{}", segment(&id)))
+                .get(&format!("/api/conversations/{}/summary", segment(&id)))
                 .await?;
             if json {
                 return print_json(&data);
@@ -121,7 +122,7 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         }
         SessionsAction::History { id, limit, json } => {
             let path = with_query(
-                &format!("/api/sessions/{}/runs", segment(&id)),
+                &format!("/api/conversations/{}/runs", segment(&id)),
                 &[("limit", limit.to_string())],
             );
             let data = client()?.get(&path).await?;
@@ -157,7 +158,10 @@ pub async fn run(args: SessionsArgs) -> Result<()> {
         } => export(bot, since, until, out).await,
         SessionsAction::Reset { id, json } => {
             let data = client()?
-                .post(&format!("/api/sessions/{}/reset", segment(&id)), json!({}))
+                .post(
+                    &format!("/api/conversations/{}/reset", segment(&id)),
+                    json!({}),
+                )
                 .await?;
             if json {
                 return print_json(&data);
@@ -215,7 +219,7 @@ async fn export(
     if let Some(until) = until {
         query.push(("until", range_end(&until, true)?));
     }
-    let path = with_query("/api/sessions/export", &query);
+    let path = with_query("/api/conversations/export", &query);
     let mut response = client()?.download(&path, EXPORT_TIMEOUT).await?;
     let chats: u64 = response
         .headers()

@@ -1,7 +1,7 @@
 //! Message trace browser for Developer mode.
 
 pub mod model;
-mod trace;
+mod view;
 
 #[cfg(test)]
 mod dev_tests;
@@ -18,7 +18,7 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{RADIUS_PILL, RushTheme, TYPE_MICRO};
 
-pub use trace::open_trace;
+pub use view::open_trace;
 
 pub const SERVER_NOT_READY: &str = "The local server is not ready yet.";
 

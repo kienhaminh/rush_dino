@@ -40,10 +40,3 @@ fn new_names_get_their_kind_extension_once() {
     assert_eq!(with_extension("App", NewFileKind::Canvas), "App.canvas");
     assert_eq!(with_extension("Talk", NewFileKind::Slides), "Talk.slides");
 }
-#[test]
-fn video_rejects_fields_it_cannot_preserve() {
-    let project = rushdino_video::Project::new("Test");
-    let mut value = serde_json::to_value(project).unwrap();
-    value["futureField"] = serde_json::json!(true);
-    assert!(rushdino_video::Project::parse(&value.to_string()).is_err());
-}

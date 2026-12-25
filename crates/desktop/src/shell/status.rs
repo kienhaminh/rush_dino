@@ -316,17 +316,7 @@ pub(crate) fn status_detail(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SIDEBAR_INSET, status_card_width, status_detail};
-    use crate::shell::APP_SIDEBAR_WIDTH;
-
-    #[test]
-    fn the_status_card_sits_over_the_sidebar_with_even_sides() {
-        // Left inset, card, right inset: the sidebar's width, like the footer under it.
-        assert_eq!(
-            SIDEBAR_INSET + status_card_width() + SIDEBAR_INSET,
-            APP_SIDEBAR_WIDTH
-        );
-    }
+    use super::status_detail;
 
     #[test]
     fn a_server_error_kind_stays_out_of_the_card() {

@@ -63,36 +63,36 @@ api_routes! {
     "/api/dictation/capabilities" {
         GET routes::dictation::capabilities => "Dictation engines available here",
     }
-    "/api/context-hub/sources" {
-        POST routes::context_hub::start [body crate::context_hub::StartRequest] => "Start or resume a Context Hub source",
+    "/api/context/sources" {
+        POST routes::context_sources::start [body crate::context_sources::StartRequest] => "Start or resume a Context Hub source",
     }
-    "/api/context-hub/sources/:id" {
-        GET routes::context_hub::metadata => "Get Context Hub source metadata",
+    "/api/context/sources/:id" {
+        GET routes::context_sources::metadata => "Get Context Hub source metadata",
     }
-    "/api/context-hub/sources/:id/pieces/:offset" {
-        PUT routes::context_hub::write_piece => "Write a Context Hub source piece",
-        GET routes::context_hub::read_piece => "Read a Context Hub source piece",
+    "/api/context/sources/:id/pieces/:offset" {
+        PUT routes::context_sources::write_piece => "Write a Context Hub source piece",
+        GET routes::context_sources::read_piece => "Read a Context Hub source piece",
     }
-    "/api/context-hub/sources/:id/finish" {
-        POST routes::context_hub::finish => "Verify and finish a Context Hub source",
+    "/api/context/sources/:id/finish" {
+        POST routes::context_sources::finish => "Verify and finish a Context Hub source",
     }
     "/api/conversations" {
         GET routes::conversations::list_conversations => "List conversations",
         POST routes::conversations::create_conversation => "Create a conversation",
     }
-    "/api/sessions" {
+    "/api/conversations/summaries" {
         GET routes::runs::list_sessions => "List chat sessions",
     }
-    "/api/sessions/export" {
+    "/api/conversations/export" {
         GET routes::runs::export_sessions => "Download chats as JSON Lines, one conversation per line",
     }
-    "/api/sessions/:id" {
+    "/api/conversations/:id/summary" {
         GET routes::runs::get_session => "Get a session with its messages",
     }
-    "/api/sessions/:id/reset" {
+    "/api/conversations/:id/reset" {
         POST routes::runs::reset_session [body crate::routes::common::EmptyBody] => "Clear a session's history",
     }
-    "/api/sessions/:id/runs" {
+    "/api/conversations/:id/runs" {
         GET routes::runs::list_session_runs => "List a session's runs",
     }
     "/api/logs" {
@@ -142,7 +142,7 @@ api_routes! {
         GET routes::metrics::bottlenecks => "Slowest tools and steps",
     }
     "/api/images" {
-        POST routes::agents::generate_image [body rushdino_agent::images::ImageRequest] => "Generate an image as the calling agent",
+        POST routes::bots::generate_image [body rushdino_agent::images::ImageRequest] => "Generate an image as the calling agent",
     }
     "/api/input-requests" {
         GET routes::input_requests::list_input_requests => "Questions waiting for the user",
@@ -227,16 +227,16 @@ api_routes! {
     "/api/system/tools" {
         GET routes::system::get_registered_tools => "Registered agent tools",
     }
-    "/api/agents" {
-        GET routes::agents::list_agents => "List agents",
-        POST routes::agents::persist_agent [body rushdino_agent::PersistTeammateInput] => "Create or update a peer bot",
+    "/api/bots" {
+        GET routes::bots::list_agents => "List agents",
+        POST routes::bots::persist_agent [body rushdino_agent::PersistTeammateInput] => "Create or update a peer bot",
     }
-    "/api/agents/:id/service-identities" {
-        GET routes::agents::list_service_identities => "List the service identities of this bot account",
+    "/api/bots/:id/service-identities" {
+        GET routes::bots::list_service_identities => "List the service identities of this bot account",
     }
-    "/api/agents/main" {
-        GET routes::agents::get_main_agent => "Get primary bot (main)",
-        DELETE routes::agents::delete_main_agent => "Reject deleting primary bot (main)",
+    "/api/bots/main" {
+        GET routes::bots::get_main_agent => "Get primary bot (main)",
+        DELETE routes::bots::delete_main_agent => "Reject deleting primary bot (main)",
     }
     "/api/team-activity" {
         GET routes::team_activity::list_team_activity => "List agent team messages",
@@ -244,20 +244,20 @@ api_routes! {
     "/api/attention" {
         GET routes::system::get_attention => "Unified operator attention inbox across questions, bots, blockers, routines, and spend",
     }
-    "/api/agent-loops" {
-        GET routes::agent_loops::list_loops => "List recurring agent loops",
-        POST routes::agent_loops::create_loop [body crate::routes::agent_loops::CreateAgentLoopBody] => "Create a recurring agent loop",
+    "/api/routines" {
+        GET routes::routines::list_loops => "List recurring agent loops",
+        POST routes::routines::create_loop [body crate::routes::routines::CreateAgentLoopBody] => "Create a recurring agent loop",
     }
-    "/api/agent-loops/:id" {
-        GET routes::agent_loops::get_loop => "Get a recurring agent loop",
-        PATCH routes::agent_loops::update_loop [body crate::routes::agent_loops::UpdateAgentLoopBody] => "Update a recurring agent loop",
-        DELETE routes::agent_loops::delete_loop => "Delete a recurring agent loop",
+    "/api/routines/:id" {
+        GET routes::routines::get_loop => "Get a recurring agent loop",
+        PATCH routes::routines::update_loop [body crate::routes::routines::UpdateAgentLoopBody] => "Update a recurring agent loop",
+        DELETE routes::routines::delete_loop => "Delete a recurring agent loop",
     }
-    "/api/agent-loops/:id/run" {
-        POST routes::agent_loops::run_loop [body crate::routes::common::EmptyBody] => "Trigger a recurring agent loop immediately",
+    "/api/routines/:id/run" {
+        POST routes::routines::run_loop [body crate::routes::common::EmptyBody] => "Trigger a recurring agent loop immediately",
     }
-    "/api/agent-loops/:id/runs" {
-        GET routes::agent_loops::list_loop_runs => "List execution history of a recurring agent loop",
+    "/api/routines/:id/runs" {
+        GET routes::routines::list_loop_runs => "List execution history of a recurring agent loop",
     }
     "/api/background/status" {
         GET routes::background::get_status => "Read live background worker concurrency, active runs, and proactive delivery counters",
@@ -265,12 +265,12 @@ api_routes! {
     "/api/background/flush-deferred" {
         POST routes::background::flush_deferred => "Deliver queued quiet-hours digest notices immediately",
     }
-    "/api/heartbeat/goals" {
-        GET routes::heartbeat::list_goals => "List Board assignment follow-ups",
+    "/api/task-follow-ups" {
+        GET routes::task_follow_ups::list_goals => "List Board assignment follow-ups",
     }
-    "/api/heartbeat/goals/:id" {
-        PATCH routes::heartbeat::update_goal [body crate::routes::heartbeat::UpdateHeartbeatGoalBody] => "Update a Board assignment follow-up status",
-        DELETE routes::heartbeat::delete_goal => "Delete a Board assignment follow-up",
+    "/api/task-follow-ups/:id" {
+        PATCH routes::task_follow_ups::update_goal [body crate::routes::task_follow_ups::UpdateHeartbeatGoalBody] => "Update a Board assignment follow-up status",
+        DELETE routes::task_follow_ups::delete_goal => "Delete a Board assignment follow-up",
     }
     "/api/heartbeat/settings" {
         GET routes::heartbeat::get_settings => "Read global heartbeat and reconciler settings",
@@ -293,19 +293,19 @@ api_routes! {
     "/api/event-triggers/:id/deliveries" {
         GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
     }
-    "/api/agents/:id" {
-        GET routes::agents::get_agent => "Get a single agent",
-        PATCH routes::agents::update_agent [body crate::routes::agents::UpdateAgentRequest] => "Update an existing agent",
-        DELETE routes::agents::delete_agent => "Delete an agent",
+    "/api/bots/:id" {
+        GET routes::bots::get_agent => "Get a single agent",
+        PATCH routes::bots::update_agent [body crate::routes::bots::UpdateAgentRequest] => "Update an existing agent",
+        DELETE routes::bots::delete_agent => "Delete an agent",
     }
-    "/api/agents/:id/assign" {
-        POST routes::agents::assign_agent_work [body crate::routes::agents::AssignWorkRequest] => "Assign work to a peer bot",
+    "/api/bots/:id/assign" {
+        POST routes::bots::assign_agent_work [body crate::routes::bots::AssignWorkRequest] => "Assign work to a peer bot",
     }
-    "/api/agents/:id/resume" {
-        POST routes::agents::resume_agent => "Resume a paused agent",
+    "/api/bots/:id/resume" {
+        POST routes::bots::resume_agent => "Resume a paused agent",
     }
-    "/api/agents/:id/runtime" {
-        GET routes::agents::get_agent_runtime => "Agent runtime state",
+    "/api/bots/:id/runtime" {
+        GET routes::bots::get_agent_runtime => "Agent runtime state",
     }
     "/api/tasks" {
         GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
@@ -381,12 +381,12 @@ api_routes! {
     "/api/groups/:id/tasks" {
         POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban; one with an owner starts at once",
     }
-    "/api/agents/:id/telegram" {
+    "/api/bots/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
         PUT routes::telegram::connect => "Connect a bot to Telegram with a BotFather token",
         DELETE routes::telegram::disconnect => "Disconnect a bot from Telegram and remove its token",
     }
-    "/api/agents/:id/telegram/pair" {
+    "/api/bots/:id/telegram/pair" {
         POST routes::telegram::regenerate_pairing => "Generate a fresh one-time Telegram pairing code for a bot",
     }
     "/api/channels" {
@@ -570,17 +570,17 @@ api_routes! {
         GET routes::context_handoffs::list => "List handoffs visible in a Space",
         POST routes::context_handoffs::write [body crate::routes::context_handoffs::HandoffRequest] => "Leave context for a recipient",
     }
-    "/api/context-hub/policies" {
+    "/api/context/policies" {
         GET routes::context_policies::list => "List approved policy bindings",
         POST routes::context_policies::activate [body crate::routes::context_policies::Activation] => "Activate a pinned Knowledge policy for a scope",
     }
-    "/api/context-hub/policies/:id" {
+    "/api/context/policies/:id" {
         DELETE routes::context_policies::revoke => "Revoke a policy binding",
     }
-    "/api/context-hub/source-grants" {
+    "/api/context/source-grants" {
         POST routes::context_policies::grant [body crate::routes::context_policies::Grant] => "Grant scoped access to an immutable source",
     }
-    "/api/context-hub/source-grants/:id" {
+    "/api/context/source-grants/:id" {
         DELETE routes::context_policies::revoke_grant => "Revoke a scoped source grant",
     }
     "/api/spaces" {

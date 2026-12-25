@@ -64,7 +64,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                     )),
             )
             .child(form_field(
-                "Choose a look",
+                "Choose a portrait",
                 v_flex()
                     .gap_1p5()
                     .child(note("Optional. We’ll choose one if you skip this.", &rush))

@@ -163,7 +163,7 @@ pub struct ChatView {
     bot_editor: Option<BotEditorState>,
     /// Whether the New bot dialog is open, so a render opens or closes it once.
     pub(crate) bot_editor_dialog_open: bool,
-    pub(crate) identity_edit: Option<super::main_name::IdentityEdit>,
+    pub(crate) identity_edit: Option<super::bot_name::IdentityEdit>,
 
     visible_turn_limit: usize,
     creating_chat: bool,

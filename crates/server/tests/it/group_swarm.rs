@@ -16,7 +16,7 @@ use crate::support::{
 async fn bot(api: &Signed, name: &str, role: &str) -> String {
     let result = api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": name, "description": role, "systemPrompt": format!("You are {name}."),
                 "inboxEnabled": true, "greet": false, "create": true
@@ -333,7 +333,7 @@ esac
     h.api
         .send(
             Method::PATCH,
-            "/api/agents/conductor",
+            "/api/bots/conductor",
             json!({"profileId":"cli:codex","model":"gpt-6.2-astra"}),
         )
         .await;
@@ -521,7 +521,7 @@ async fn a_card_the_operator_gives_a_member_starts_at_once() {
         )
         .await;
     let sent: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE to_agent=? AND content LIKE '%Announcement%'",
+        "SELECT COUNT(*) FROM bot_messages WHERE to_agent=? AND content LIKE '%Announcement%'",
     )
     .bind(&writer)
     .fetch_one(h.state.pool().as_ref())

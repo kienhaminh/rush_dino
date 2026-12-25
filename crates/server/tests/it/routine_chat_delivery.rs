@@ -8,7 +8,7 @@ use crate::support::{server::wait_until, tool_llm::ToolHarness};
 async fn routines_deliver_only_useful_results_to_the_original_chat() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let scout = h.api.post("/api/agents", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
+    let scout = h.api.post("/api/bots", json!({"name":"scout", "description":"Scout", "systemPrompt":"Report findings", "inboxEnabled":true, "greet":false, "create":true})).await;
     let scout_id = scout["id"].as_str().expect("created bot UUID").to_owned();
     let chat = h
         .api
@@ -41,10 +41,10 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|_| Some("Useful routine finding".into())));
     for id in &ids {
         h.api
-            .post(&format!("/api/agent-loops/{id}/run"), json!({}))
+            .post(&format!("/api/routines/{id}/run"), json!({}))
             .await;
         wait_until("useful routine", || async {
-            let row: Option<(String, Option<String>)> = sqlx::query_as("SELECT status,error FROM agent_loop_runs WHERE loop_id=? ORDER BY started_at DESC LIMIT 1").bind(id).fetch_optional(pool.as_ref()).await.unwrap();
+            let row: Option<(String, Option<String>)> = sqlx::query_as("SELECT status,error FROM routine_runs WHERE loop_id=? ORDER BY started_at DESC LIMIT 1").bind(id).fetch_optional(pool.as_ref()).await.unwrap();
             if let Some((status, error)) = row {
                 assert_ne!(status, "failed", "routine failed: {error:?}");
                 assert_ne!(status, "blocked", "routine blocked: {error:?}");
@@ -62,12 +62,12 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         let barrier = h.llm.pause_request_containing("Check the marker.");
         let dispatched = h
             .api
-            .post(&format!("/api/agent-loops/{id}/run"), json!({}))
+            .post(&format!("/api/routines/{id}/run"), json!({}))
             .await;
         barrier.wait_for_request().await;
         let receipt = dispatched["message"]["id"].as_str().unwrap();
         let (mut source_stream, _) = bus.subscribe(&format!("routine:{receipt}"));
-        sqlx::query("UPDATE agent_loops SET quiet_if_empty=0 WHERE id=?")
+        sqlx::query("UPDATE routines SET quiet_if_empty=0 WHERE id=?")
             .bind(id)
             .execute(pool.as_ref())
             .await
@@ -75,7 +75,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         barrier.release();
         wait_until("quiet routine", || async {
             let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM agent_loop_runs WHERE loop_id=? AND status='quiet'",
+                "SELECT COUNT(*) FROM routine_runs WHERE loop_id=? AND status='quiet'",
             )
             .bind(id)
             .fetch_one(pool.as_ref())
@@ -84,7 +84,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
             (count == 1).then_some(())
         })
         .await;
-        sqlx::query("UPDATE agent_loops SET quiet_if_empty=1 WHERE id=?")
+        sqlx::query("UPDATE routines SET quiet_if_empty=1 WHERE id=?")
             .bind(id)
             .execute(pool.as_ref())
             .await
@@ -99,7 +99,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     }
     for id in &ids {
         let runs = wait_until("routine run history usage and traces", || async {
-            let history = h.api.get(&format!("/api/agent-loops/{id}/runs")).await;
+            let history = h.api.get(&format!("/api/routines/{id}/runs")).await;
             let runs = history["items"].as_array()?;
             (runs.len() == 2
                 && runs.iter().all(|run| {
@@ -137,20 +137,14 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     }
     // Stored metrics may be estimates. If the trace says a call had no provider-reported
     // usage, history must not present those metric numbers as reported usage.
-    let history = h
-        .api
-        .get(&format!("/api/agent-loops/{}/runs", ids[0]))
-        .await;
+    let history = h.api.get(&format!("/api/routines/{}/runs", ids[0])).await;
     let first = &history["items"][0];
     let receipt = first["messageId"].as_str().unwrap().to_owned();
     let trace = first["traceId"].as_str().unwrap();
     let changed = sqlx::query("UPDATE trace_spans SET attributes_json=json_set(attributes_json, '$.breakdownScaled', json('false')) WHERE trace_id=? AND kind='llm_call' AND status='ok'")
         .bind(trace).execute(pool.as_ref()).await.unwrap();
     assert!(changed.rows_affected() > 0);
-    let history = h
-        .api
-        .get(&format!("/api/agent-loops/{}/runs", ids[0]))
-        .await;
+    let history = h.api.get(&format!("/api/routines/{}/runs", ids[0])).await;
     let run = history["items"]
         .as_array()
         .unwrap()
@@ -204,7 +198,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         };
         let prior = messages.iter().filter(|m| m["role"] == "tool").count();
         let calls = [
-            json!({"tool":"message_agent", "args":{"to":target, "content":"provisional escape"}}),
+            json!({"tool":"message_bot", "args":{"to":target, "content":"provisional escape"}}),
             json!({"tool":"group_chat", "args":{"action":"create", "title":"escape", "members":[target]}}),
             json!({"tool":"team_tasks", "args":{"action":"dispatch", "id":"missing"}}),
             json!({"tool":"bash", "args":{"process":{"action":"start"}, "command":"true"}}),
@@ -217,11 +211,11 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     }));
     for id in &probe_ids {
         h.api
-            .post(&format!("/api/agent-loops/{id}/run"), json!({}))
+            .post(&format!("/api/routines/{id}/run"), json!({}))
             .await;
         wait_until("quiet routine with rejected handoffs", || async {
             let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM agent_loop_runs WHERE loop_id=? AND status='quiet'",
+                "SELECT COUNT(*) FROM routine_runs WHERE loop_id=? AND status='quiet'",
             )
             .bind(id)
             .fetch_one(pool.as_ref())
@@ -232,12 +226,11 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         .await;
     }
     *h.llm.tool_responder.lock().unwrap() = None;
-    let escaped: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM agent_messages WHERE content='provisional escape'",
-    )
-    .fetch_one(pool.as_ref())
-    .await
-    .unwrap();
+    let escaped: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE content='provisional escape'")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
     assert_eq!(escaped, 0);
     let notifications: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM user_notifications WHERE text='provisional escape'",
@@ -277,7 +270,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     let barrier = h.llm.pause_request_containing("Check the marker.");
     let failed_run = h
         .api
-        .post(&format!("/api/agent-loops/{}/run", ids[0]), json!({}))
+        .post(&format!("/api/routines/{}/run", ids[0]), json!({}))
         .await;
     let failed_receipt = failed_run["message"]["id"].as_str().unwrap().to_owned();
     barrier.wait_for_request().await;
@@ -310,12 +303,12 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     for (index, id) in ids.iter().enumerate() {
         if index != 0 {
             h.api
-                .post(&format!("/api/agent-loops/{id}/run"), json!({}))
+                .post(&format!("/api/routines/{id}/run"), json!({}))
                 .await;
         }
         wait_until("blocked routine", || async {
             let count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM agent_loop_runs WHERE loop_id=? AND status='blocked'",
+                "SELECT COUNT(*) FROM routine_runs WHERE loop_id=? AND status='blocked'",
             )
             .bind(id)
             .fetch_one(pool.as_ref())
@@ -337,7 +330,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         "the disappearing-origin case must exercise a model failure"
     );
     for (index, id) in ids.iter().enumerate() {
-        let history = h.api.get(&format!("/api/agent-loops/{id}/runs")).await;
+        let history = h.api.get(&format!("/api/routines/{id}/runs")).await;
         let blocked = history["items"]
             .as_array()
             .unwrap()
@@ -385,10 +378,10 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
             None
         }
     }));
-    let legacy = h.api.post("/api/agent-loops", json!({"agentId":"main", "name":"Legacy", "prompt":"Legacy check", "intervalSecs":3600})).await;
+    let legacy = h.api.post("/api/routines", json!({"agentId":"main", "name":"Legacy", "prompt":"Legacy check", "intervalSecs":3600})).await;
     let legacy_id = legacy["id"].as_str().unwrap();
     h.api
-        .post(&format!("/api/agent-loops/{legacy_id}/run"), json!({}))
+        .post(&format!("/api/routines/{legacy_id}/run"), json!({}))
         .await;
     wait_until("legacy default delivery", || async {
         let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id='desktop' AND content='Result after deletion'").fetch_one(pool.as_ref()).await.unwrap();
@@ -400,13 +393,13 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         "non-quiet legacy routine retains explicit progress"
     );
     *h.llm.tool_responder.lock().unwrap() = None;
-    let legacy_peer = h.api.post("/api/agent-loops", json!({"agentId":"scout", "name":"Legacy peer", "prompt":"Legacy peer check", "intervalSecs":3600})).await;
+    let legacy_peer = h.api.post("/api/routines", json!({"agentId":"scout", "name":"Legacy peer", "prompt":"Legacy peer check", "intervalSecs":3600})).await;
     let legacy_peer_id = legacy_peer["id"].as_str().unwrap();
     h.api
-        .post(&format!("/api/agent-loops/{legacy_peer_id}/run"), json!({}))
+        .post(&format!("/api/routines/{legacy_peer_id}/run"), json!({}))
         .await;
     wait_until("legacy peer operator delivery", || async {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent=? AND to_agent='operator' AND content='Result after deletion'").bind(&scout_id).fetch_one(pool.as_ref()).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE from_agent=? AND to_agent='operator' AND content='Result after deletion'").bind(&scout_id).fetch_one(pool.as_ref()).await.unwrap();
         (count == 1).then_some(())
     }).await;
     h.stop().await;

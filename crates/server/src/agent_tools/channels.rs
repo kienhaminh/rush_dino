@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, tool_contract::snake_case_keys, ToolCategory,
-    ToolContext, ToolMetadata, TypedTool,
+    caller::TurnAuthority, channel_turn::channel_of_context, tool_contract::snake_case_keys,
+    ToolCategory, ToolContext, ToolMetadata, TypedTool,
 };
 use rushdino_common::{AppError, Result};
 
@@ -94,7 +94,7 @@ impl TypedTool for ChannelMemoryTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.turn != Turn::Background && channel_of_context(ctx).is_some()
+        ctx.turn != TurnAuthority::Background && channel_of_context(ctx).is_some()
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
@@ -180,9 +180,9 @@ pub struct ChannelRolesArgs {
     /// The person's platform, as `people` lists it (`set_person`)
     #[serde(default)]
     pub platform: Option<String>,
-    /// The person's user id, as `people` lists it (`set_person`)
-    #[serde(default)]
-    pub user_id: Option<String>,
+    /// The person's platform user id, as `people` lists it (`set_person`)
+    #[serde(default, alias = "user_id")]
+    pub platform_user_id: Option<String>,
     /// `lead`, `member` or `observer` (`set_seat`); `staff`, `customer` or `blocked` (`set_person`)
     #[serde(default)]
     pub role: Option<ChannelRole>,
@@ -249,12 +249,14 @@ impl TypedTool for ChannelRolesTool {
             ChannelRolesAction::SetPerson => {
                 ensure_roles_caller(ctx)?;
                 let platform = require_non_empty(args.platform, "platform")?;
-                let user_id = require_non_empty(args.user_id, "user_id")?;
+                let platform_user_id =
+                    require_non_empty(args.platform_user_id, "platform_user_id")?;
                 let role = required_role(args.role)?;
                 let platforms = self.platforms.get().map(Arc::as_ref);
                 let operators = platform_operator_ids(pool, platforms, &platform).await?;
                 Ok(json!(
-                    set_person_for_main(pool, ctx, &platform, &user_id, role, &operators).await?
+                    set_person_for_main(pool, ctx, &platform, &platform_user_id, role, &operators)
+                        .await?
                 ))
             }
         }

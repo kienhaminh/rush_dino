@@ -5,7 +5,7 @@ use rushdino_agent::{AgentMessage, AgentMessageState};
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{agent_workspace_service, routes::common::TimestampCursor, state::AppState};
+use crate::{routes::common::TimestampCursor, state::AppState, workspace_services};
 
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
@@ -127,7 +127,7 @@ pub(crate) async fn list_team_activity(
     let before = cursor
         .as_ref()
         .map(|cursor| (cursor.created_at.as_str(), cursor.id.as_str()));
-    let mut items = agent_workspace_service::list_team_activity(
+    let mut items = workspace_services::list_team_activity(
         &state,
         i64::from(limit) + 1,
         before,

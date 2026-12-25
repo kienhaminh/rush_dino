@@ -32,7 +32,7 @@ impl AvailableModel {
     }
 }
 
-/// Partial bot update sent as `POST /api/agents` with `create: false`; empty strings clear
+/// Partial bot update sent as `POST /api/bots` with `create: false`; empty strings clear
 /// a field (`effort: ""` returns the bot to the Medium default). There is no Auto model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

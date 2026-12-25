@@ -236,7 +236,7 @@ impl Consolidator<'_> {
                             && !r.target.as_deref().is_some_and(|t| t.starts_with("agent:"))
                     } else {
                         (r.memory_scope == rushdino_agent::memory_scope::bot_scope(owner)
-                            || r.memory_scope.starts_with("project:"))
+                            || r.memory_scope.starts_with("space:"))
                             && (r.kind != "guidance"
                                 || r.target.as_deref() == Some(&format!("agent:{owner}")))
                     })
@@ -254,7 +254,7 @@ impl Consolidator<'_> {
             }
             if record.target.as_deref() != Some("team") {
                 if owner != self.routes.main_id()
-                    && record.memory_scope.starts_with("project:")
+                    && record.memory_scope.starts_with("space:")
                     && record.evidence.is_empty()
                 {
                     continue;
@@ -749,15 +749,19 @@ impl Consolidator<'_> {
         // This also covers waiting drafts and all outputs of a split in this transaction.
         if !plan.cases.is_empty() {
             let tested: Vec<_> = plan.cases.iter().map(|(id, _, _, _, _, _)| id).collect();
-            sqlx::query(
+            let updated_ids: Vec<String> = sqlx::query_scalar(
                 "UPDATE derived_records SET team_delivery_eligible=1 \
                  WHERE kind='guidance' AND target='team' AND status='proposed' \
                  AND claim_scope='global' AND memory_scope='general' \
-                 AND id IN (SELECT value FROM json_each(?1))",
+                 AND id IN (SELECT value FROM json_each(?1)) \
+                 RETURNING id",
             )
             .bind(json!(tested).to_string())
-            .execute(&mut *tx)
+            .fetch_all(&mut *tx)
             .await?;
+            for id in updated_ids {
+                rushdino_context::sync_derived_record_by_id_in(&mut tx, &id, None).await?;
+            }
         }
         let applying = plan
             .changes

@@ -707,7 +707,7 @@ async fn operator_direct_turn_keeps_memory_on_demand_and_records_usage() {
     dispatcher.poll_once().await.unwrap();
 
     let req = captured.lock().unwrap()[0].clone();
-    assert!(!req.contains("You received an inter-agent inbox message."));
+    assert!(!req.contains("You received an inter-bot inbox message."));
     assert!(req.contains("You are Writer."));
     assert!(!req.contains("## Peer Bots"));
     assert!(!req.contains("zephyr_protocol uses cargo test"));

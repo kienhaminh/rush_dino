@@ -37,7 +37,7 @@ async fn wait(h: &ToolHarness, run: &str) -> Value {
 async fn reset(h: &ToolHarness) {
     let (status, _) = h
         .api
-        .call(Method::POST, "/api/sessions/desktop/reset", None)
+        .call(Method::POST, "/api/conversations/desktop/reset", None)
         .await;
     assert!(status.is_success(), "{status}");
 }

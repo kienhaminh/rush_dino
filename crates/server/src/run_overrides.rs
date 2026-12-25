@@ -4,8 +4,6 @@ use rushdino_agent::engine::AssistantRunOverrides;
 use rushdino_common::CredentialsConfig;
 use rushdino_providers::{types::ThinkingLevel, ProviderService};
 
-#[cfg(test)]
-use crate::gateway_catalog::GatewayCatalogs;
 use crate::{
     provider_runtime::{
         provider_kind_label, resolve_selected_provider_with_deps, ProviderResolveDeps,
@@ -97,44 +95,16 @@ pub(crate) async fn resolve_profile_override(
     model: Option<&str>,
     thinking_mode: Option<ThinkingLevel>,
 ) -> rushdino_common::Result<AssistantRunOverrides> {
-    resolve_profile_override_with_catalogs(
-        config,
-        credentials_path,
-        None,
-        None,
-        profile_id,
-        model,
-        thinking_mode,
-    )
-    .await
-}
-
-#[cfg(test)]
-pub(crate) async fn resolve_profile_override_with_catalogs(
-    config: &rushdino_common::AppConfig,
-    credentials_path: &std::path::Path,
-    catalogs: Option<&GatewayCatalogs>,
-    redactor: Option<&rushdino_security::SecretRedactor>,
-    profile_id: &str,
-    model: Option<&str>,
-    thinking_mode: Option<ThinkingLevel>,
-) -> rushdino_common::Result<AssistantRunOverrides> {
     let credentials = CredentialsConfig::load_from_path(credentials_path)?.with_env_fallbacks();
     let resolved = resolve_selected_provider_with_deps(
         config,
         &credentials,
         credentials_path,
-        ProviderResolveDeps {
-            catalogs,
-            ..ProviderResolveDeps::default()
-        },
+        ProviderResolveDeps::default(),
         profile_id,
         model,
     )
     .await?;
-    if let Some(redactor) = redactor {
-        crate::runtime_state::update_redactor_secrets(redactor, &credentials);
-    }
     build_run_overrides(resolved, thinking_mode)
 }
 

@@ -6,7 +6,7 @@
 //! - a scope with no activity since its checkpoint is dreamed again instead of skipped;
 //! - the retired manual trigger still accepts production API requests.
 //!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_runs.json` and `dreaming_read_only.json`.
+//! Writes `$CARGO_TARGET_TMPDIR/dreaming_runs.json`.
 use serde_json::json;
 
 use crate::support::{dreaming::DreamEnv, server::write_artifact};
@@ -34,6 +34,15 @@ async fn dreams_skip_idle_scopes_and_advance_from_the_checkpoint() {
     let caught_up = env.dream().await;
     assert_eq!(caught_up["status"], "skipped", "{caught_up}");
 
+    let (post_status, _) = api
+        .call(
+            reqwest::Method::POST,
+            "/api/dreams",
+            Some(json!({"scope": "global"})),
+        )
+        .await;
+    assert_eq!(post_status, 405);
+
     let runs = api.get("/api/dreams").await;
     let statuses: Vec<&str> = runs["runs"]
         .as_array()
@@ -47,27 +56,6 @@ async fn dreams_skip_idle_scopes_and_advance_from_the_checkpoint() {
         "newest first"
     );
     write_artifact("dreaming_runs.json", &json!({"runs": runs}));
-}
-
-#[tokio::test]
-async fn manual_dreams_are_not_a_production_api() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |config| config.profiles.clear()).await;
-    let (status, _) = env
-        .api()
-        .call(
-            reqwest::Method::POST,
-            "/api/dreams",
-            Some(json!({"scope": "global"})),
-        )
-        .await;
-    assert_eq!(status, 405);
-    let history = env.api().get("/api/dreams").await;
-    assert_eq!(history["runs"], json!([]));
-    write_artifact(
-        "dreaming_read_only.json",
-        &json!({"postStatus": status.as_u16(), "history": history}),
-    );
 }
 
 #[tokio::test]

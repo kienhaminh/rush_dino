@@ -762,12 +762,11 @@ async fn run_peer_turn(
             conversation_id,
         )
         .await?;
-    let queue_key: String =
-        sqlx::query_scalar("SELECT queue_key FROM agent_messages WHERE id = ?1")
-            .bind(&record.assignment_id)
-            .fetch_optional(runtime.pool().as_ref())
-            .await?
-            .unwrap_or_default();
+    let queue_key: String = sqlx::query_scalar("SELECT queue_key FROM bot_messages WHERE id = ?1")
+        .bind(&record.assignment_id)
+        .fetch_optional(runtime.pool().as_ref())
+        .await?
+        .unwrap_or_default();
     let peer_conv_id =
         rushdino_agent::agent_message_store::inbox_conversation_id(agent_id, &queue_key);
     let wait = wait_for_assignment(runtime, agent_id, &record.assignment_id);
@@ -794,7 +793,7 @@ async fn wait_for_assignment(
         let notified = notify.notified();
         tokio::pin!(notified);
         if let Some(content) = sqlx::query_scalar::<_, String>(
-            "SELECT content FROM agent_messages
+            "SELECT content FROM bot_messages
              WHERE reply_to_message_id = ?1
              ORDER BY created_at DESC LIMIT 1",
         )
@@ -806,7 +805,7 @@ async fn wait_for_assignment(
         }
 
         if let Some((msg_state, failure_reason)) = sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT state, failure_reason FROM agent_messages WHERE id = ?1",
+            "SELECT state, failure_reason FROM bot_messages WHERE id = ?1",
         )
         .bind(assignment_id)
         .fetch_optional(runtime.pool().as_ref())

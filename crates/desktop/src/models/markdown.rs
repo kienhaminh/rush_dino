@@ -74,7 +74,7 @@ pub fn linked_file(document: &str, href: &str) -> Option<String> {
     }
     let mut parts: Vec<&str> = document.split('/').collect();
     parts.pop();
-    // A top-level knowledge/ directory forms its own OKF bundle.
+    // A top-level knowledge/ directory forms its own policy bundle.
     let floor = usize::from(parts.first() == Some(&"knowledge"));
     if path.starts_with('/') {
         parts.truncate(floor);

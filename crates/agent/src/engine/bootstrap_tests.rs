@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 
-const NO_SPACE: crate::mission_folders::SpaceBinding = crate::mission_folders::SpaceBinding::None;
+const NO_SPACE: crate::space_binding::SpaceBinding = crate::space_binding::SpaceBinding::None;
 
 #[test]
 fn title_from_does_not_panic_on_multibyte_utf8() {
@@ -159,13 +159,15 @@ async fn context_map_is_ephemeral_and_tracks_bots_open_assignments() {
     TurnContext {
         bot: &bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: "wake:bot-a-1",
             policy_key: "wake:bot-a-1",
             chat: "inbox:bot-a",
             mission: None,
             space: &NO_SPACE,
             receipt: None,
+            trigger_text: None,
+            trigger_node_id: None,
             audience: Audience::Team,
         },
         source: Some("inbox"),
@@ -273,13 +275,15 @@ async fn prepare_places_roster_and_self_rules_before_history_and_context_map_at_
         ..crate::agent_manager::default_main_template()
     };
     let tools = workspace_tools(&["team_tasks"]);
-    let scope = |event: &'static str| TurnScope {
+    let scope = |event: &'static str| TurnEnvelope {
         event,
         policy_key: event,
         chat: "inbox:dev",
         mission: None,
         space: &NO_SPACE,
         receipt: None,
+        trigger_text: None,
+        trigger_node_id: None,
         audience: Audience::Team,
     };
 
@@ -390,13 +394,15 @@ async fn prepare_gates_internal_work_sections_by_audience_and_source() {
     let internal_sys = TurnContext {
         bot: &bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: "internal-1",
             policy_key: "internal-1",
             chat: "inbox:dev",
             mission: None,
             space: &NO_SPACE,
             receipt: None,
+            trigger_text: None,
+            trigger_node_id: None,
             audience: Audience::Team,
         },
         source: None,
@@ -440,13 +446,15 @@ async fn prepare_gates_internal_work_sections_by_audience_and_source() {
         let sys = TurnContext {
             bot: &bot,
             tools: &tools,
-            scope: TurnScope {
+            scope: TurnEnvelope {
                 event,
                 policy_key: event,
                 chat: "channel:1",
                 mission: None,
                 space: &NO_SPACE,
                 receipt: None,
+                trigger_text: None,
+                trigger_node_id: None,
                 audience,
             },
             source,
@@ -500,13 +508,15 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
         let sys = TurnContext {
             bot,
             tools: &tools,
-            scope: TurnScope {
+            scope: TurnEnvelope {
                 event: label,
                 policy_key: label,
                 chat: "desktop",
                 mission: None,
                 space: &NO_SPACE,
                 receipt: None,
+                trigger_text: None,
+                trigger_node_id: None,
                 audience,
             },
             source,
@@ -554,10 +564,10 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
             "send_user",
             "request_user_input",
             "render_ui",
-            "message_agent",
+            "message_bot",
             "team_tasks",
             "group_chat",
-            "context_handoff",
+            "context_handoff_write",
         ] {
             assert!(
                 !section.contains(forbidden_tool),
@@ -573,13 +583,15 @@ async fn direct_desktop_chats_include_live_progress_guidance_without_narrate_ban
     let group_sys = TurnContext {
         bot: &peer_bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: "group",
             policy_key: "group",
             chat: "group:1",
             mission: None,
             space: &NO_SPACE,
             receipt: None,
+            trigger_text: None,
+            trigger_node_id: None,
             audience: Audience::Team,
         },
         source: Some("group"),
@@ -622,13 +634,15 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
         ..crate::agent_manager::default_main_template()
     };
     let tools = SessionToolContext::new(Vec::new());
-    let scope = TurnScope {
+    let scope = TurnEnvelope {
         event: "wake:ev-map-1",
         policy_key: "wake:ev-map-1",
         chat: "inbox:coder",
         mission: None,
         space: &NO_SPACE,
         receipt: None,
+        trigger_text: None,
+        trigger_node_id: None,
         audience: Audience::Team,
     };
 
@@ -640,13 +654,15 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
     let first_sys = TurnContext {
         bot: &bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: scope.event,
             policy_key: scope.policy_key,
             chat: scope.chat,
             mission: scope.mission,
             space: &NO_SPACE,
             receipt: scope.receipt,
+            trigger_text: scope.trigger_text,
+            trigger_node_id: scope.trigger_node_id,
             audience: Audience::Team,
         },
         source: Some("inbox"),
@@ -684,13 +700,15 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
     let second_sys = TurnContext {
         bot: &bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: scope.event,
             policy_key: scope.policy_key,
             chat: scope.chat,
             mission: scope.mission,
             space: &NO_SPACE,
             receipt: scope.receipt,
+            trigger_text: scope.trigger_text,
+            trigger_node_id: scope.trigger_node_id,
             audience: Audience::Team,
         },
         source: Some("inbox"),
@@ -712,18 +730,20 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
     assert_eq!(second_map.is_ephemeral, Some(true));
     assert_eq!(second_map.content, snap.rendered_text);
 
-    // Outside audience isolates internal team task nodes.
+    // Outside audience skips context map injection/persistence because `context_map` is withheld there.
     let mut outside_history = vec![Message::new("u2", Role::User, "Hello")];
     TurnContext {
         bot: &bot,
         tools: &tools,
-        scope: TurnScope {
+        scope: TurnEnvelope {
             event: "wake:ev-outside-1",
             policy_key: "wake:ev-outside-1",
             chat: "telegram:123",
             mission: None,
             space: &NO_SPACE,
             receipt: None,
+            trigger_text: None,
+            trigger_node_id: None,
             audience: Audience::Outside,
         },
         source: Some("telegram"),
@@ -738,10 +758,189 @@ async fn context_map_freezes_snapshot_at_tail_without_mutating_system_prompt() {
     .unwrap();
     let outside_snap = rushdino_context::get_snapshot(&pool, "wake:ev-outside-1", "peer-coder")
         .await
+        .unwrap();
+    assert!(
+        outside_snap.is_none(),
+        "outside turns must not persist or inject context maps"
+    );
+    assert!(
+        !outside_history
+            .iter()
+            .any(|m| m.id.starts_with("context-map:")),
+        "outside turns must not inject context-map message"
+    );
+    let _ = &created;
+}
+
+#[tokio::test]
+async fn fresh_wake_uses_scope_trigger_and_keeps_roster_status_out_of_prefix() {
+    const DEV_ID: &str = "00000000-0000-0000-0000-000000000011";
+    const QA_ID: &str = "00000000-0000-0000-0000-000000000012";
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
+    seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
+    sqlx::query(
+        "INSERT INTO auto_pause (item_kind, item_id, paused_reason, paused_at, updated_at) \
+         VALUES ('agent', ?1, 'auto_paused_failures', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .bind(QA_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_notes (bot_id, version, text, source, created_at) \
+         VALUES (?1, 1, 'Check migrations before pushing.', 'self', '2026-01-01T00:00:00Z')",
+    )
+    .bind(DEV_ID)
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO derived_records \
+         (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) \
+         VALUES ('mem-wake-1', 'memory', 'deploy', 'window', 'global', 'general', 'positive', 'Deploy freezes start Friday.', 'active', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        rushdino_context::sync_derived_record_by_id_in(&mut conn, "mem-wake-1", None)
+            .await
+            .unwrap();
+    }
+
+    let bot = AgentTemplate {
+        id: DEV_ID.into(),
+        slug: "dev".into(),
+        is_main: false,
+        display_name: Some("Dev".into()),
+        description: "Backend developer".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = workspace_tools(&["team_tasks"]);
+    let mut empty_history = Vec::new();
+    TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnEnvelope {
+            event: "inbox:fresh-1",
+            policy_key: "inbox:fresh-1",
+            chat: "inbox:dev",
+            mission: None,
+            space: &NO_SPACE,
+            receipt: None,
+            trigger_text: Some("Check deploy window before release"),
+            trigger_node_id: Some("msg:fresh-1"),
+            audience: Audience::Team,
+        },
+        source: None,
+        selected: &[],
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut empty_history,
+    )
+    .await
+    .unwrap();
+
+    // Prefix roster must omit volatile `status` field.
+    let roster = empty_history
+        .iter()
+        .find(|m| m.id == format!("roster:{DEV_ID}"))
+        .expect("prefix roster");
+    assert!(!roster.content.contains("\"status\""), "{}", roster.content);
+
+    // Paused peer and seat-notes hint appear as tail ephemerals.
+    let paused = empty_history
+        .iter()
+        .find(|m| m.id == format!("roster-paused:{DEV_ID}"))
+        .expect("paused tail hint");
+    assert!(paused.content.contains("@qa"), "{}", paused.content);
+    assert!(empty_history
+        .iter()
+        .any(|m| m.id == format!("seat-notes-hint:{DEV_ID}")));
+
+    // Context map seeded from scope.trigger_text even with empty prior_history.
+    let snap = rushdino_context::get_snapshot(&pool, "inbox:fresh-1", DEV_ID)
+        .await
         .unwrap()
-        .expect("outside snapshot persisted");
-    assert!(!outside_snap
-        .manifest
-        .node_ids
-        .contains(&rushdino_context::task_node_id(&created.id)));
+        .expect("context map snapshot");
+    assert!(
+        snap.manifest.node_ids.contains(&"mem:mem-wake-1".into()),
+        "expected realtime-synced memory node in fresh map: {:?}",
+        snap.manifest.node_ids
+    );
+}
+
+#[tokio::test]
+async fn channel_relay_receives_channel_memory_without_receipt() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    sqlx::query(
+        "INSERT INTO channels (id, platform, external_chat_id, kind, state, conversation_id, headline) \
+         VALUES ('vip', 'telegram', '-99', 'group', 'active', 'channel-vip', 'VIP launch thread')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO channel_memory_items (id, channel_id, kind, text, created_at, updated_at) \
+         VALUES ('cm-1', 'vip', 'decided', 'Ship beta on Tuesday', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(pool.as_ref())
+    .await
+    .unwrap();
+
+    let bot = AgentTemplate {
+        id: "peer-helper".into(),
+        slug: "helper".into(),
+        is_main: false,
+        display_name: Some("Helper".into()),
+        description: "Support peer".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    let tools = SessionToolContext::new(Vec::new());
+    let mut history = Vec::new();
+    TurnContext {
+        bot: &bot,
+        tools: &tools,
+        scope: TurnEnvelope {
+            event: "inbox:relay-1",
+            policy_key: "inbox:relay-1",
+            chat: "inbox-helper@channel-vip",
+            mission: None,
+            space: &NO_SPACE,
+            receipt: None,
+            trigger_text: Some("Check launch date"),
+            trigger_node_id: Some("msg:relay-1"),
+            audience: Audience::Outside,
+        },
+        source: None,
+        selected: &[],
+    }
+    .prepare(
+        &pool,
+        PinnedInstructions::new(pool.clone(), 1000),
+        &mut history,
+    )
+    .await
+    .unwrap();
+
+    let mem = history
+        .iter()
+        .find(|m| m.id == crate::channel_memory::MEMORY_ID)
+        .expect("channel relay must receive channel memory");
+    assert_eq!(mem.is_ephemeral, Some(true));
+    assert!(mem.content.contains("VIP launch thread"), "{}", mem.content);
+    assert!(
+        mem.content.contains("Ship beta on Tuesday"),
+        "{}",
+        mem.content
+    );
+    assert!(
+        !history.iter().any(|m| m.id.starts_with("context-map:")),
+        "outside channel turns must not inject context-map when context_map tool is withheld"
+    );
 }

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
-use rushdino_agent::{caller::Turn, ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{caller::TurnAuthority, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::Result;
 
 use crate::channels::{reaction::react_to_turn_message, ChannelPlatformSlot};
@@ -50,7 +50,9 @@ impl TypedTool for ChannelReactTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.channel_group && ctx.channel_receipt_id.is_some() && ctx.turn != Turn::Background
+        ctx.channel_group
+            && ctx.channel_receipt_id.is_some()
+            && ctx.turn != TurnAuthority::Background
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {

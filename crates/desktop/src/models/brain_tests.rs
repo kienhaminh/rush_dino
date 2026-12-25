@@ -142,7 +142,7 @@ fn filter_by_kind_status_actor_scope_and_query() {
         "Tests run with bun",
         "2026-11-15T09:00:00Z",
     );
-    project.scope = "project:rushdino".to_owned();
+    project.scope = "space:rushdino".to_owned();
     let records = vec![
         record(
             "r1",
@@ -198,7 +198,7 @@ fn filter_by_kind_status_actor_scope_and_query() {
     );
     assert_eq!(
         ids(&MemoryFilter {
-            scope: Some("project:rushdino".to_owned()),
+            scope: Some("space:rushdino".to_owned()),
             ..all.clone()
         }),
         ["r4"]
@@ -247,7 +247,7 @@ fn most_used_puts_measured_guidance_first() {
 #[test]
 fn scopes_count_shown_entries_general_first() {
     let mut project = record("r4", "memory", "active", "x", "2026-11-15T09:00:00Z");
-    project.scope = "project:rushdino".to_owned();
+    project.scope = "space:rushdino".to_owned();
     let records = vec![
         record("r1", "memory", "active", "a", "2026-11-13T09:00:00Z"),
         record("r2", "memory", "retired", "b", "2026-11-13T09:00:00Z"),
@@ -264,7 +264,7 @@ fn scopes_count_shown_entries_general_first() {
         [
             (None, "All", 3),
             (Some("general"), "General", 2),
-            (Some("project:rushdino"), "rushdino", 1)
+            (Some("space:rushdino"), "rushdino", 1)
         ]
     );
     let groups = group_by_scope(
@@ -285,18 +285,18 @@ fn scopes_read_and_sort_by_project_and_bot_names() {
         r
     };
     let records = vec![
-        scoped("r1", "project:p-1"),
+        scoped("r1", "space:p-1"),
         scoped("r2", "bot:ankylo"),
-        scoped("r3", "project:p-gone"),
+        scoped("r3", "space:p-gone"),
         scoped("r4", "general"),
     ];
     let names = ScopeNames::new(
         [("p-1".to_owned(), "Zebra app".to_owned())],
         [("ankylo".to_owned(), "Ankylo".to_owned())],
     );
-    assert_eq!(names.label("project:p-1"), "Zebra app");
+    assert_eq!(names.label("space:p-1"), "Zebra app");
     assert_eq!(names.label("bot:ankylo"), "Ankylo");
-    assert_eq!(names.label("project:p-gone"), "p-gone");
+    assert_eq!(names.label("space:p-gone"), "p-gone");
     assert_eq!(names.label("global"), "General");
     let entries = memory_entries(&records, &[], &[]);
     let labels: Vec<String> = scope_counts(&entries, StatusFilter::InUse, &names)
@@ -327,7 +327,7 @@ fn who_can_use_it_follows_scope_and_target() {
     let general = scope_audience("general", &names, &bots);
     assert_eq!(general.bots, ["main", "ankylo"]);
     assert_eq!(general.label, "Whole team");
-    let project = scope_audience("project:p-1", &names, &bots);
+    let project = scope_audience("space:p-1", &names, &bots);
     assert!(project.bots.is_empty());
     assert_eq!(project.label, "Work in RushDino");
     let own = scope_audience("bot:ankylo", &names, &bots);

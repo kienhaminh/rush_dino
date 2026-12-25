@@ -62,13 +62,13 @@ pub enum StateCommand {
         #[arg(long)]
         merge: bool,
         /// Skip the confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
     /// Bring back the state from before the last import, merge or undo
     Undo {
         /// Skip the confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
     /// Whether an import waits for a restart, and what the last one did

@@ -4,7 +4,8 @@
 use sqlx::SqlitePool;
 
 use rushdino_agent::{
-    caller::Turn, channel_receipt::live_receipt, channel_turn::channel_of_context, ToolContext,
+    caller::TurnAuthority, channel_receipt::live_receipt, channel_turn::channel_of_context,
+    ToolContext,
 };
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
@@ -36,7 +37,7 @@ fn standard_emoji(raw: &str) -> Result<String> {
 
 /// The chat and message a reaction goes on: the visible human message of this turn's live receipt.
 async fn reaction_target(pool: &SqlitePool, ctx: &ToolContext) -> Result<(String, String)> {
-    if ctx.turn == Turn::Background {
+    if ctx.turn == TurnAuthority::Background {
         return Err(unavailable());
     }
     let channel = channel_of_context(ctx).ok_or_else(unavailable)?;

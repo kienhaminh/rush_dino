@@ -74,7 +74,7 @@ impl AgentLoopStore {
         let rows = match agent_id.map(normalize_agent_name).filter(|s| !s.is_empty()) {
             Some(agent_id) => {
                 sqlx::query(&format!(
-                    "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC"
+                    "SELECT {LOOP_COLUMNS} FROM routines WHERE agent_id = ?1 ORDER BY created_at DESC, name ASC"
                 ))
                 .bind(agent_id)
                 .fetch_all(self.pool.as_ref())
@@ -82,7 +82,7 @@ impl AgentLoopStore {
             }
             None => {
                 sqlx::query(&format!(
-                    "SELECT {LOOP_COLUMNS} FROM agent_loops ORDER BY created_at DESC, name ASC"
+                    "SELECT {LOOP_COLUMNS} FROM routines ORDER BY created_at DESC, name ASC"
                 ))
                 .fetch_all(self.pool.as_ref())
                 .await?
@@ -101,7 +101,7 @@ impl AgentLoopStore {
 
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
         let row = sqlx::query(&format!(
-            "SELECT {LOOP_COLUMNS} FROM agent_loops WHERE id = ?1"
+            "SELECT {LOOP_COLUMNS} FROM routines WHERE id = ?1"
         ))
         .bind(id)
         .fetch_optional(self.pool.as_ref())
@@ -358,7 +358,7 @@ impl AgentLoopStore {
 
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
-            "INSERT INTO agent_loops \
+            "INSERT INTO routines \
              (id, agent_id, name, prompt, schedule_kind, run_at, delivery_mode, skill_name, \
               playbook_settings_json, parent_loop_id, rearm_count, max_rearms, \
               interval_secs, cron_expr, enabled, model_tier, \
@@ -558,7 +558,7 @@ impl AgentLoopStore {
         let now_str = format_utc(now);
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET name = ?2, prompt = ?3, run_at = ?4, delivery_mode = ?5, skill_name = ?6, \
                  playbook_settings_json = ?7, max_rearms = ?8, \
                  interval_secs = ?9, cron_expr = ?10, enabled = ?11, \
@@ -593,7 +593,7 @@ impl AgentLoopStore {
     async fn ensure_room_for_enabled(&self) -> Result<()> {
         let max_routines = self.max_enabled_routines();
         let enabled: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'recurring'",
+            "SELECT COUNT(*) FROM routines WHERE enabled = 1 AND schedule_kind = 'recurring'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
@@ -614,7 +614,7 @@ impl AgentLoopStore {
     ) -> Result<()> {
         let max_one_shots = self.max_active_one_shots();
         let total: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM agent_loops WHERE enabled = 1 AND schedule_kind = 'once'",
+            "SELECT COUNT(*) FROM routines WHERE enabled = 1 AND schedule_kind = 'once'",
         )
         .fetch_one(self.pool.as_ref())
         .await?;
@@ -627,7 +627,7 @@ impl AgentLoopStore {
             let active_in_chat: i64 = match scoped_agent_id {
                 Some(agent_id) => {
                     sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM agent_loops \
+                        "SELECT COUNT(*) FROM routines \
                          WHERE enabled = 1 AND schedule_kind = 'once' \
                            AND origin_chat_id = ?1 AND agent_id = ?2",
                     )
@@ -638,7 +638,7 @@ impl AgentLoopStore {
                 }
                 None => {
                     sqlx::query_scalar(
-                        "SELECT COUNT(*) FROM agent_loops \
+                        "SELECT COUNT(*) FROM routines \
                          WHERE enabled = 1 AND schedule_kind = 'once' \
                            AND origin_chat_id = ?1",
                     )
@@ -715,7 +715,7 @@ impl AgentLoopStore {
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {
-        let result = sqlx::query("DELETE FROM agent_loops WHERE id = ?1")
+        let result = sqlx::query("DELETE FROM routines WHERE id = ?1")
             .bind(id)
             .execute(self.pool.as_ref())
             .await?;
@@ -751,7 +751,7 @@ impl AgentLoopStore {
     ) -> Result<()> {
         let now_str = format_utc(now);
         sqlx::query(
-            "UPDATE agent_loop_runs \
+            "UPDATE routine_runs \
              SET status = ?2, summary = ?3, error = ?4, finished_at = ?5 \
              WHERE message_id = ?1",
         )
@@ -764,7 +764,7 @@ impl AgentLoopStore {
         .await?;
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET last_status = ?2, last_error = ?3, updated_at = ?4 \
              WHERE id = ?1",
         )
@@ -785,7 +785,7 @@ impl AgentLoopStore {
         let rows = sqlx::query(
             "WITH history AS ( \
                  SELECT id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at \
-                 FROM agent_loop_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2 \
+                 FROM routine_runs WHERE loop_id = ?1 ORDER BY started_at DESC LIMIT ?2 \
              ) \
              SELECT h.*, r.id AS run_id, t.trace_id AS trace_id, \
                  u.prompt_tokens, u.completion_tokens, u.total_tokens \
@@ -880,7 +880,7 @@ impl AgentLoopStore {
         let now_str = format_utc(now);
 
         sqlx::query(
-            "UPDATE agent_loops \
+            "UPDATE routines \
              SET enabled = ?20, next_run_at = ?2, last_run_at = ?3, last_message_id = ?4, \
                  last_status = ?5, last_error = ?6, updated_at = ?7 \
              WHERE id = ?1 AND next_run_at IS ?8 AND enabled = ?9 AND updated_at = ?10 \

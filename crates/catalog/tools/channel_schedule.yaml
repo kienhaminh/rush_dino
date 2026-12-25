@@ -8,8 +8,12 @@ parameters:
   properties:
     action:
       description: One of create, list, cancel.
+      enum:
+        - create
+        - list
+        - cancel
       type: string
-    due_time:
+    run_at:
       description: Exact future date and time in RFC 3339, including UTC offset, for create only.
       type:
         - string

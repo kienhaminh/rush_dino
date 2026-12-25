@@ -19,8 +19,6 @@ use crate::spaces::{
 pub enum SpaceAction {
     /// Queue a metadata-only availability check on the linked device. Requires path and operation_id.
     EnqueueLocalCheck,
-    /// Read linked text (up to 32 KiB a time). Requires path and operation_id.
-    EnqueueLocalRead,
     /// Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
     EnqueueLocalRender,
     /// Get a queued job and its result using operation_id.
@@ -71,7 +69,6 @@ impl SpaceAction {
             | Self::ListFiles
             | Self::ReadFile
             | Self::ViewPage
-            | Self::EnqueueLocalRead
             | Self::EnqueueLocalCheck
             | Self::LocalJobStatus => true,
             Self::WriteFile
@@ -326,7 +323,6 @@ impl SpaceTool {
             SpaceAction::ListSpaces | SpaceAction::DefaultSpace => unreachable!("handled above"),
             SpaceAction::ReadFile
             | SpaceAction::EnqueueLocalCheck
-            | SpaceAction::EnqueueLocalRead
             | SpaceAction::EnqueueLocalRender
             | SpaceAction::LocalJobStatus
             | SpaceAction::CancelLocalJob => {
@@ -346,9 +342,7 @@ impl SpaceTool {
                 };
                 let chat = ctx.conversation_id.as_deref().unwrap_or_default();
                 match args.action {
-                    SpaceAction::ReadFile
-                    | SpaceAction::EnqueueLocalRead
-                    | SpaceAction::EnqueueLocalRender => {
+                    SpaceAction::ReadFile | SpaceAction::EnqueueLocalRender => {
                         if chat.trim().is_empty() {
                             return Err(AppError::Validation(
                                 "Local content requires a chat".into(),

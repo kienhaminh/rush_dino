@@ -47,7 +47,7 @@ fn main_operator_turn() -> ToolExecutionContext {
         actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
         actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         desktop_turn: true,
         ..Default::default()
     }
@@ -75,12 +75,12 @@ async fn roles_change_only_for_main_in_an_operator_turn() {
             actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
             actor_is_main: true,
             conversation_id: Some("channel-vip".to_owned()),
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             ..Default::default()
         },
         // An operator conversation whose root is a channel.
         ToolExecutionContext {
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             actor_is_main: true,
             ..channel_turn("00000000-0000-4000-8000-000000000010", "vip")
         },
@@ -92,7 +92,7 @@ async fn roles_change_only_for_main_in_an_operator_turn() {
                 session_id: None,
                 conversation_id: "channel-vip".to_owned(),
             }),
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             ..Default::default()
         },
         // A teammate, Main's inbox turn, a delegate, and a background session.
@@ -102,7 +102,7 @@ async fn roles_change_only_for_main_in_an_operator_turn() {
             ..Default::default()
         },
         ToolExecutionContext {
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             ..main_operator_turn()
         },
         ToolExecutionContext {
@@ -110,7 +110,7 @@ async fn roles_change_only_for_main_in_an_operator_turn() {
             ..main_operator_turn()
         },
         ToolExecutionContext {
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             ..main_operator_turn()
         },
     ];

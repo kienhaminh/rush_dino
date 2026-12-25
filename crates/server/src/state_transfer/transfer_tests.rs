@@ -146,14 +146,14 @@ async fn source() -> Server {
         format!(
             "INSERT INTO spaces (id, name, path, managed) VALUES ('s1', 'Notes', '{space}', 1)"
         ),
-        format!("INSERT INTO mission_folders (mission_id, folder) VALUES ('m1', '{space}')"),
+        format!("INSERT INTO space_bindings (mission_id, folder) VALUES ('m1', '{space}')"),
         "INSERT INTO operator_devices (id, name, public_key, created_at) \
          VALUES ('dev_source', 'Mac', 'pk-source', 1)"
             .to_owned(),
         "INSERT INTO bot_telegram_connections (agent_id, enabled, state) \
          VALUES ('22222222-2222-4222-8222-222222222222', 1, 'connected')"
             .to_owned(),
-        "INSERT INTO agent_loops (id, agent_id, name, prompt, created_at, updated_at) \
+        "INSERT INTO routines (id, agent_id, name, prompt, created_at, updated_at) \
          VALUES ('r1', '22222222-2222-4222-8222-222222222222', 'Daily', 'Report', '2026-12-01', '2026-12-01')"
             .to_owned(),
         "INSERT INTO trace_spans (span_id, trace_id, kind, name, status, started_at, created_at) \
@@ -265,7 +265,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     let target = target().await;
     for (server, goal_id) in [(&source, "source-watch"), (&target, "target-watch")] {
         let pool = server.pool().await;
-        sqlx::query("INSERT INTO heartbeat_goals
+        sqlx::query("INSERT INTO task_follow_ups
             (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
             VALUES (?1, ?1, 'desktop','board-task','Check','once','unassigned','2026-12-01','2026-12-01','active','now','now')")
             .bind(goal_id).execute(&pool).await.unwrap();
@@ -356,7 +356,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
         count(&pool, "SELECT enabled FROM bot_telegram_connections").await,
         0
     );
-    assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(count(&pool, "SELECT enabled FROM routines").await, 0);
     assert_eq!(
         count(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
@@ -364,7 +364,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     assert_eq!(
         scalar(
             &pool,
-            "SELECT status FROM heartbeat_goals WHERE id='source-watch'"
+            "SELECT status FROM task_follow_ups WHERE id='source-watch'"
         )
         .await,
         "paused"
@@ -372,7 +372,7 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     assert_eq!(
         scalar(
             &pool,
-            "SELECT status FROM heartbeat_goals WHERE id='target-watch'"
+            "SELECT status FROM task_follow_ups WHERE id='target-watch'"
         )
         .await,
         "active"
@@ -500,14 +500,14 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     let moved = format!("{}/space-files/s1", target.real_home());
     assert_eq!(scalar(&pool, "SELECT path FROM spaces").await, moved);
     assert_eq!(
-        scalar(&pool, "SELECT folder FROM mission_folders").await,
+        scalar(&pool, "SELECT folder FROM space_bindings").await,
         moved
     );
     assert_eq!(
         count(&pool, "SELECT enabled FROM bot_telegram_connections").await,
         0
     );
-    assert_eq!(count(&pool, "SELECT enabled FROM agent_loops").await, 0);
+    assert_eq!(count(&pool, "SELECT enabled FROM routines").await, 0);
     assert_eq!(
         count(&pool, "SELECT enabled FROM heartbeat_settings").await,
         0
@@ -772,9 +772,9 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
     let target = target().await;
     let key = random_key();
     let enabled = "SELECT (SELECT COUNT(*) FROM bot_telegram_connections WHERE enabled = 1) \
-                   + (SELECT COUNT(*) FROM agent_loops WHERE enabled = 1)";
+                   + (SELECT COUNT(*) FROM routines WHERE enabled = 1)";
     let pool = source.pool().await;
-    sqlx::query("UPDATE agent_loops SET enabled = 1")
+    sqlx::query("UPDATE routines SET enabled = 1")
         .execute(&pool)
         .await
         .unwrap();
@@ -874,14 +874,14 @@ async fn a_hand_over_pauses_the_source_carries_its_work_on_and_resume_turns_it_b
 
 #[tokio::test]
 async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals() {
-    use crate::context_hub;
+    use crate::context_sources;
     let home = source().await;
     let pool = home.pool().await;
     let bytes = b"the original mix";
     let digest = rushdino_common::digest::sha256_hex(bytes);
-    let file = context_hub::start(
+    let file = context_sources::start(
         &pool,
-        context_hub::StartRequest {
+        context_sources::StartRequest {
             conversation_id: "c1".into(),
             name: "mix.bin".into(),
             size: bytes.len() as u64,
@@ -890,14 +890,14 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     )
     .await
     .unwrap();
-    context_hub::write_piece(&pool, &file.id, 0, bytes)
+    context_sources::write_piece(&pool, &file.id, 0, bytes)
         .await
         .unwrap();
-    context_hub::finish(&pool, &file.id).await.unwrap();
+    context_sources::finish(&pool, &file.id).await.unwrap();
     sqlx::query("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by) VALUES ('review',?,'22222222-2222-4222-8222-222222222222','desktop','operator')").bind(&file.id).execute(&pool).await.unwrap();
     let page = "---\ntype: note\n---\nReview the mix";
     let revision = rushdino_common::digest::sha256_hex(page);
-    sqlx::query("INSERT INTO knowledge_revisions VALUES ('s1','notes.md',?,?)")
+    sqlx::query("INSERT INTO policy_revisions VALUES ('s1','notes.md',?,?)")
         .bind(&revision)
         .bind(page)
         .execute(&pool)
@@ -918,7 +918,9 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
     apply_pending(&dest.home, &dest.db()).await.unwrap();
     let pool = dest.pool().await;
     assert_eq!(
-        context_hub::read_piece(&pool, &file.id, 0).await.unwrap(),
+        context_sources::read_piece(&pool, &file.id, 0)
+            .await
+            .unwrap(),
         bytes
     );
     pool.close().await;
@@ -949,14 +951,14 @@ async fn context_backup_restores_exact_bytes_and_keeps_post_backup_withdrawals()
         0
     );
     assert_eq!(
-        count(&pool, "SELECT count(*) FROM knowledge_revisions").await,
+        count(&pool, "SELECT count(*) FROM policy_revisions").await,
         1
     );
     pool.close().await;
 
     // Encrypting a backup does not make pre-existing damage in its database valid.
     let pool = home.pool().await;
-    sqlx::query("DELETE FROM context_hub_pieces")
+    sqlx::query("DELETE FROM context_source_pieces")
         .execute(&pool)
         .await
         .unwrap();
@@ -1314,31 +1316,15 @@ async fn undo_rejects_dot_and_dotdot_and_fresh_merge_strips_non_portable_rows() 
     pool.close().await;
 }
 
-#[tokio::test]
-async fn remove_export_rejects_running_job() {
-    use std::sync::Arc;
+#[test]
+fn remove_export_rejects_running_job() {
     let dir = tempfile::tempdir().unwrap();
-    let pool = Arc::new(
-        db::open_and_migrate(&dir.path().join("data.db"))
-            .await
-            .unwrap(),
-    );
-    let jobs = Arc::new(TransferJobs::default());
-    let (job, _rx) = jobs
-        .start_export(
-            dir.path().to_path_buf(),
-            pool,
-            BundleKey::Raw(random_key()),
-            ExportOptions::default(),
-            "mac".into(),
-        )
-        .unwrap();
-    // Immediately attempting to remove while still Running must fail with Conflict.
+    let jobs = TransferJobs::default();
+    let job = jobs.begin_for_tests("export", "exp").unwrap();
     let err = jobs.remove_export(dir.path(), &job.id);
-    if matches!(jobs.get(&job.id).map(|j| j.status), Ok(JobStatus::Running)) {
-        assert!(
-            matches!(err, Err(rushdino_common::AppError::Conflict(_))),
-            "{err:?}"
-        );
-    }
+    assert!(
+        matches!(err, Err(rushdino_common::AppError::Conflict(_))),
+        "{err:?}"
+    );
+    assert_eq!(jobs.get(&job.id).unwrap().status, JobStatus::Running);
 }

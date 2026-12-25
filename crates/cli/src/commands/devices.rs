@@ -41,9 +41,11 @@ pub enum DevicesCommand {
         /// Device id (dev_…), from `rushdino devices list`
         id: String,
         /// Skip the confirmation
-        #[arg(long)]
+        #[arg(short, long)]
         yes: bool,
     },
+    /// Make a one-time code that connects one more RushDino Desktop to this server
+    ConnectCode(ConnectCodeArgs),
 }
 
 pub async fn connect_code(args: ConnectCodeArgs) -> Result<()> {
@@ -157,6 +159,7 @@ pub async fn run(args: DevicesArgs) -> Result<()> {
                 device["name"].as_str().unwrap_or(&id).bold()
             );
         }
+        DevicesCommand::ConnectCode(args) => return connect_code(args).await,
     }
     Ok(())
 }

@@ -226,7 +226,7 @@ mod fenced_tests {
         let tool = FileReadTool::new(home, Arc::default());
         let ctx = ToolContext {
             workspace_override: Some(space.canonicalize().unwrap()),
-            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
                 "m1",
                 space.canonicalize().unwrap(),
             ),

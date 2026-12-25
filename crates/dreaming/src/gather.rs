@@ -500,7 +500,7 @@ const LOGGED_COLUMNS: &str = "rowid, id, conversation_id, role, content, tool_ca
      (SELECT json_object('target', a.to_agent, 'queue', a.queue_key, 'root', a.root_chat_conversation_id, \
          'content', a.content, 'root_valid', EXISTS(SELECT 1 FROM conversations c \
          WHERE c.id=a.root_chat_conversation_id AND c.source='telegram_dm' AND c.kind='user' \
-         AND c.owner_id='local')) FROM agent_messages a \
+         AND c.owner_id='local')) FROM bot_messages a \
       WHERE messages.id GLOB 'inbox-user:*' AND a.id=substr(messages.id,12) \
         AND a.from_agent='operator' \
         AND a.kind='request' AND a.reply_to_message_id IS NULL) AS operator_receipt";

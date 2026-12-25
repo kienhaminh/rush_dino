@@ -224,7 +224,7 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn steering_during_truncation_discards_the_stale_partial_answer() {
-    use rushdino_agent::{caller::Turn, runtime_context::ToolExecutionContext};
+    use rushdino_agent::{caller::TurnAuthority, runtime_context::ToolExecutionContext};
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run','assistant','running','desktop','test','p','m','now','now')")
         .execute(pool.as_ref()).await.unwrap();
@@ -249,7 +249,7 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
         root_run_id: None,
         root_chat: None,
         parent_context: None,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         run_pool: Some(pool.clone()),
         ..Default::default()
     };
@@ -427,7 +427,8 @@ async fn only_output_limits_request_continuation() {
 #[tokio::test]
 async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
     use rushdino_agent::{
-        caller::Turn, runtime_context::ToolExecutionContext, tools::send_message::SendUserTool,
+        caller::TurnAuthority, runtime_context::ToolExecutionContext,
+        tools::send_user::SendUserTool,
     };
     for repeated_tool in [None, Some("send_user"), Some("write")] {
         let home = tempfile::tempdir().unwrap();
@@ -471,7 +472,7 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             root_run_id: None,
             root_chat: None,
             parent_context: None,
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             ..Default::default()
         };
         let result = fixture.run(registry, &context, 2).await;

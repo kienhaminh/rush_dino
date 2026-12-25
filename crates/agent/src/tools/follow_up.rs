@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 use crate::{
-    caller::Turn,
+    caller::TurnAuthority,
     heartbeat::{CreateGoal, HeartbeatStore},
     runtime_context::OperatorMessage,
     tool_contract::{ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool},
@@ -31,8 +31,9 @@ pub enum FollowUpAction {
 #[serde(deny_unknown_fields)]
 pub struct FollowUpArgs {
     action: FollowUpAction,
-    /// Existing goal for reschedule, pause, resume, or cancel.
-    goal_id: Option<String>,
+    /// Existing follow-up for reschedule, pause, resume, or cancel.
+    #[serde(alias = "goal_id")]
+    follow_up_id: Option<String>,
     /// Existing Board task being checked. Look it up with team_tasks if needed.
     task_id: Option<String>,
     /// Optional excerpt, retained for compatibility; authorization uses the whole operator message.
@@ -48,7 +49,8 @@ pub struct FollowUpArgs {
     /// Relative delay from the operator message, e.g. 7200 for two hours.
     after_seconds: Option<i64>,
     /// Alternative to after_seconds, an absolute RFC 3339 timestamp with timezone.
-    at: Option<String>,
+    #[serde(alias = "at")]
+    run_at: Option<String>,
 }
 
 pub struct FollowUpTool(pub SqlitePool);
@@ -65,8 +67,8 @@ fn private_operator_turn(ctx: &ToolContext) -> bool {
             .is_some_and(|chat| crate::operator_chat::is_dm(&ctx.actor_id, chat))
         && !ctx.is_workspace_fenced()
         && crate::channel_turn::channel_of_context(ctx).is_none()
-        && ((ctx.is_main() && ctx.turn == Turn::Main)
-            || (!ctx.is_main() && ctx.turn == Turn::Agent && ctx.desktop_turn))
+        && ((ctx.is_main() && ctx.turn == TurnAuthority::Main)
+            || (!ctx.is_main() && ctx.turn == TurnAuthority::Agent && ctx.desktop_turn))
 }
 
 fn source(ctx: &ToolContext, id: Option<&str>) -> Result<OperatorMessage> {
@@ -81,7 +83,7 @@ fn source(ctx: &ToolContext, id: Option<&str>) -> Result<OperatorMessage> {
         .iter()
         .rev()
         .find(|m| {
-            if ctx.turn == Turn::Main {
+            if ctx.turn == TurnAuthority::Main {
                 Some(m.conversation_id.as_str()) == ctx.conversation_id.as_deref()
             } else {
                 m.conversation_id == crate::operator_chat::home_id(&ctx.actor_id)
@@ -113,9 +115,9 @@ async fn authorize(
     let input = json!({
         "operator_message": operator.text,
         "operator_said_at": operator.said_at.to_rfc3339(),
-        "proposed_action": { "action": action, "task_id": args.task_id, "goal_id": args.goal_id,
+        "proposed_action": { "action": action, "task_id": args.task_id, "follow_up_id": args.follow_up_id,
             "mode": (args.action == FollowUpAction::Create).then(|| args.mode.as_deref().unwrap_or("once")), "notify_when": args.notify_when,
-            "after_seconds": args.after_seconds, "at": args.at }
+            "after_seconds": args.after_seconds, "run_at": args.run_at }
     });
     crate::operator_intent::authorize(
         ctx,
@@ -129,9 +131,11 @@ async fn authorize(
 }
 
 fn due_at(args: &FollowUpArgs, base: DateTime<Utc>, recurring: bool) -> Result<DateTime<Utc>> {
-    let due = match (&args.at, args.after_seconds) {
-        (Some(at), None) => DateTime::parse_from_rfc3339(at)
-            .map_err(|_| AppError::Validation("at requires a timestamp with a timezone".into()))?
+    let due = match (&args.run_at, args.after_seconds) {
+        (Some(run_at), None) => DateTime::parse_from_rfc3339(run_at)
+            .map_err(|_| {
+                AppError::Validation("run_at requires a timestamp with a timezone".into())
+            })?
             .with_timezone(&Utc),
         (None, None) if recurring => crate::heartbeat::next_review(base),
         (None, Some(delay)) => Duration::try_seconds(delay)
@@ -177,7 +181,7 @@ impl TypedTool for FollowUpTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         let operator = source(ctx, args.source_message_id.as_deref())?;
         let chat = &operator.conversation_id;
-        if ctx.turn != Turn::Main
+        if ctx.turn != TurnAuthority::Main
             && matches!(
                 args.action,
                 FollowUpAction::Enable | FollowUpAction::Disable
@@ -188,18 +192,18 @@ impl TypedTool for FollowUpTool {
             ));
         }
         let store = HeartbeatStore::new(self.0.clone());
-        if ctx.turn != Turn::Main {
+        if ctx.turn != TurnAuthority::Main {
             store.require_peer_source(&ctx.actor_id, &operator).await?;
         }
         if args.action != FollowUpAction::List {
             store.require_chat(chat).await?;
             authorize(ctx, &operator, &args).await?;
         }
-        let goal_id = || {
-            args.goal_id
+        let follow_up_id = || {
+            args.follow_up_id
                 .as_deref()
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| AppError::Validation("goal_id is required".into()))
+                .ok_or_else(|| AppError::Validation("follow_up_id is required".into()))
         };
         let goal = match args.action {
             FollowUpAction::Create => {
@@ -225,7 +229,7 @@ impl TypedTool for FollowUpTool {
                     condition,
                     request,
                 ]);
-                let key = if ctx.turn == Turn::Agent {
+                let key = if ctx.turn == TurnAuthority::Agent {
                     format!(
                         "peer-v1:{}",
                         serde_json::to_string(&(&operator.id, &key)).map_err(|e| {
@@ -260,12 +264,16 @@ impl TypedTool for FollowUpTool {
             }
             FollowUpAction::Reschedule => {
                 store
-                    .reschedule(chat, goal_id()?, due_at(&args, operator.said_at, false)?)
+                    .reschedule(
+                        chat,
+                        follow_up_id()?,
+                        due_at(&args, operator.said_at, false)?,
+                    )
                     .await?
             }
-            FollowUpAction::Pause => store.set_status(chat, goal_id()?, "paused").await?,
-            FollowUpAction::Resume => store.set_status(chat, goal_id()?, "active").await?,
-            FollowUpAction::Cancel => store.set_status(chat, goal_id()?, "cancelled").await?,
+            FollowUpAction::Pause => store.set_status(chat, follow_up_id()?, "paused").await?,
+            FollowUpAction::Resume => store.set_status(chat, follow_up_id()?, "active").await?,
+            FollowUpAction::Cancel => store.set_status(chat, follow_up_id()?, "cancelled").await?,
         };
         Ok(
             json!({"goal":goal, "enabled":store.enabled().await?, "requires_desktop_open":rushdino_common::server_lifetime::desktop_bound()}),

@@ -258,13 +258,13 @@ struct DraftedPlaybook {
 async fn draft_eligible_playbooks(pool: &SqlitePool, home: &Path) -> Result<Vec<DraftedPlaybook>> {
     let rows: Vec<EligibleRoutineRow> = sqlx::query_as(
         "SELECT l.id, l.agent_id, l.name, l.prompt, l.interval_secs, l.cron_expr, \
-                (SELECT COUNT(*) FROM agent_loop_runs r WHERE r.loop_id = l.id AND r.status = 'completed') AS completed_runs \
-         FROM agent_loops l \
+                (SELECT COUNT(*) FROM routine_runs r WHERE r.loop_id = l.id AND r.status = 'completed') AS completed_runs \
+         FROM routines l \
          WHERE l.skill_name IS NULL \
            AND l.schedule_kind = 'recurring' \
            AND l.enabled = 1 \
-           AND NOT EXISTS (SELECT 1 FROM agent_loop_goals g WHERE g.loop_id = l.id) \
-           AND (SELECT COUNT(*) FROM agent_loop_runs r WHERE r.loop_id = l.id AND r.status = 'completed') >= 3 \
+           AND NOT EXISTS (SELECT 1 FROM routine_goals g WHERE g.loop_id = l.id) \
+           AND (SELECT COUNT(*) FROM routine_runs r WHERE r.loop_id = l.id AND r.status = 'completed') >= 3 \
          ORDER BY l.created_at ASC \
          LIMIT 20",
     )
@@ -1088,7 +1088,7 @@ mod tests {
             .await
             .unwrap();
         sqlx::query(
-            "INSERT INTO agent_loops(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+            "INSERT INTO routines(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
              VALUES ('l-mature','main','Weekly Sync','Review weekly progress.','recurring',86400,1,?1,?1,?1), \
                     ('l-goal','main','One Goal','Finish migration.','recurring',3600,1,?1,?1,?1), \
                     ('l-young','main','Young Check','Too few runs.','recurring',3600,1,?1,?1,?1), \
@@ -1100,20 +1100,20 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO agent_loop_goals(loop_id,desired_outcome,completion_criteria,current_state,next_step,goal_status,checks_done,max_checks,expires_at,updated_at) \
+            "INSERT INTO routine_goals(loop_id,desired_outcome,completion_criteria,current_state,next_step,goal_status,checks_done,max_checks,expires_at,updated_at) \
              VALUES ('l-goal','Done','CI green','pending','check','active',0,5,NULL,?1)",
         )
         .bind(&now)
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("UPDATE agent_loops SET skill_name = 'existing' WHERE id = 'l-bound'")
+        sqlx::query("UPDATE routines SET skill_name = 'existing' WHERE id = 'l-bound'")
             .execute(&pool)
             .await
             .unwrap();
         for i in 0..3 {
             sqlx::query(
-                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-goal','main','completed',?2)",
+                "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-goal','main','completed',?2)",
             )
             .bind(format!("r-g-{i}"))
             .bind(&now)
@@ -1121,7 +1121,7 @@ mod tests {
             .await
             .unwrap();
             sqlx::query(
-                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-mature','main','completed',?2)",
+                "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-mature','main','completed',?2)",
             )
             .bind(format!("r-m-{i}"))
             .bind(&now)
@@ -1129,7 +1129,7 @@ mod tests {
             .await
             .unwrap();
             sqlx::query(
-                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-once','main','completed',?2)",
+                "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-once','main','completed',?2)",
             )
             .bind(format!("r-o-{i}"))
             .bind(&now)
@@ -1137,7 +1137,7 @@ mod tests {
             .await
             .unwrap();
             sqlx::query(
-                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-bound','main','completed',?2)",
+                "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-bound','main','completed',?2)",
             )
             .bind(format!("r-b-{i}"))
             .bind(&now)
@@ -1146,7 +1146,7 @@ mod tests {
             .unwrap();
         }
         sqlx::query(
-            "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES('r-y-1','l-young','main','completed',?1),('r-y-2','l-young','main','completed',?1)",
+            "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES('r-y-1','l-young','main','completed',?1),('r-y-2','l-young','main','completed',?1)",
         )
         .bind(&now)
         .execute(&pool)
@@ -1200,7 +1200,7 @@ mod tests {
         // and `propose_playbooks_from_routines` so idle dreaming cannot loop forever.
         let huge_prompt = "x".repeat(MAX_SKILL_BYTES + 100);
         sqlx::query(
-            "INSERT INTO agent_loops(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+            "INSERT INTO routines(id,agent_id,name,prompt,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
              VALUES ('l-huge','main','Huge Routine',?1,'recurring',14400,1,?2,?2,?2)",
         )
         .bind(&huge_prompt)
@@ -1210,7 +1210,7 @@ mod tests {
         .unwrap();
         for i in 0..3 {
             sqlx::query(
-                "INSERT INTO agent_loop_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-huge','main','completed',?2)",
+                "INSERT INTO routine_runs(id,loop_id,agent_id,status,started_at) VALUES(?1,'l-huge','main','completed',?2)",
             )
             .bind(format!("r-h-{i}"))
             .bind(&now)

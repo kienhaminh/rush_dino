@@ -23,7 +23,7 @@ Dino and teammates reply concisely in their own voices, group related thoughts i
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the instructions. Click the row to read or edit the full text.
+Select a bot in the left sidebar, then click its name above the chat to open the right sidebar. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. When work starts, the portrait switches back to the bot's activity.
 
@@ -35,12 +35,12 @@ The sidebar ends with **Configuration** (Personality, Telegram, and Model when a
 
 ## Creating a teammate
 
-Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. Each bot in your roster has four core settings:
+Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. In Desktop, **New bot** sets the bot's name and portrait; you then refine its role, personality, sources, rules, model tier, and assigned skills in chat or bot settings:
 
-1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*.
-2. **Instructions** — plain-language rules describing what the bot owns and how it should respond. Teammates can also maintain persistent self-rules learned from recurring lessons across turns.
-3. **Model tier** — assign a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
-4. **Tool permissions & assigned skills** — choose which tools and folders the bot can access, plus assigned skills it loads on demand when relevant.
+1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*, plus a portrait and color.
+2. **Personality & Bot Rules** — a concise personality alongside plain-language rules describing what the bot owns, what it may decide, and when it should escalate. Teammates also maintain private Bot Notes learned across turns.
+3. **Model tier & profile** — configure a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
+4. **Assigned skills** — attach installed skills the bot loads on demand when relevant.
 
 ## Connecting tools
 

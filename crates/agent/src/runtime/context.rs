@@ -73,8 +73,8 @@ pub struct ToolExecutionContext {
     /// relative paths against this directory instead of the engine's default.
     pub workspace_override: Option<PathBuf>,
     /// First-class binding between this turn and a Space or legacy pinned folder
-    /// (`crate::mission_folders::SpaceBinding`).
-    pub space_binding: crate::mission_folders::SpaceBinding,
+    /// (`crate::space_binding::SpaceBinding`).
+    pub space_binding: crate::space_binding::SpaceBinding,
     /// The top-level run an actor context acts for; limits on that run apply to its
     /// teammate turns too.
     pub root_run_id: Option<String>,
@@ -86,7 +86,7 @@ pub struct ToolExecutionContext {
     pub parent_context: Option<String>,
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
     /// for another agent from this one never copies it.
-    pub turn: crate::caller::Turn,
+    pub turn: crate::caller::TurnAuthority,
     /// Linked chain identifier for inter-agent messages started from one turn.
     pub mission_id: Option<String>,
     /// Number of inter-agent message hops taken within the current mission.
@@ -116,6 +116,8 @@ pub struct ToolExecutionContext {
     /// When `true` on a `subagent:` context, `ToolRouter` enforces `READ_ONLY_TOOLS` at dispatch
     /// time so `fork` subagents can keep parent tool definitions byte-identical for cache hits.
     pub subagent_read_only: bool,
+    /// Exact event key under which this turn's frozen Context Map snapshot was saved.
+    pub context_map_event_key: Option<String>,
 }
 
 impl ToolExecutionContext {

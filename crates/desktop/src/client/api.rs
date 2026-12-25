@@ -296,7 +296,7 @@ impl ApiClient {
         save_response(response, dest, progress).await
     }
 
-    /// Saves the chats `GET /api/sessions/export` sends for `query` (its `?…` part, or empty)
+    /// Saves the chats `GET /api/conversations/export` sends for `query` (its `?…` part, or empty)
     /// as JSON Lines at `dest`, replacing a file the person chose to replace, and returns how
     /// many chats it holds. With none, nothing is written. A failed or cut-off download leaves
     /// `dest` as it was.
@@ -308,7 +308,7 @@ impl ApiClient {
     ) -> Result<u64, ApiError> {
         const EXPORT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
         let response = self
-            .download_response(&format!("/api/sessions/export{query}"), EXPORT_TIMEOUT)
+            .download_response(&format!("/api/conversations/export{query}"), EXPORT_TIMEOUT)
             .await?;
         let chats = response
             .headers()
@@ -576,7 +576,7 @@ impl ApiClient {
         request_id: &str,
     ) -> Result<Value, ApiError> {
         self.post_json(
-            &format!("/api/agents/{}/assign", Self::path_segment(agent_id)),
+            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
             Some(&json!({"message": message, "requestId": request_id})),
         )
         .await
@@ -728,7 +728,7 @@ impl ApiClient {
     // --- Team / Agents ---
 
     pub async fn list_agents(&self) -> Result<AgentListResponse, ApiError> {
-        self.get("/api/agents").await
+        self.get("/api/bots").await
     }
 
     pub async fn task_retention(&self) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
@@ -818,7 +818,7 @@ impl ApiClient {
         self.get(&Self::telegram_path(agent_id, "")).await
     }
 
-    /// `PUT /api/agents/:id/telegram` with a new token or an empty body object to reuse the server’s token.
+    /// `PUT /api/bots/:id/telegram` with a new token or an empty body object to reuse the server’s token.
     pub async fn connect_agent_telegram<T: serde::de::DeserializeOwned>(
         &self,
         agent_id: &str,
@@ -832,7 +832,7 @@ impl ApiClient {
             .await
     }
 
-    /// `POST /api/agents/:id/telegram/pair`: a new one-time pairing code.
+    /// `POST /api/bots/:id/telegram/pair`: a new one-time pairing code.
     pub async fn pair_agent_telegram<T: serde::de::DeserializeOwned>(
         &self,
         agent_id: &str,
@@ -841,7 +841,7 @@ impl ApiClient {
             .await
     }
 
-    /// `DELETE /api/agents/:id/telegram`: removes the token and the pairing.
+    /// `DELETE /api/bots/:id/telegram`: removes the token and the pairing.
     pub async fn disconnect_agent_telegram<T: serde::de::DeserializeOwned>(
         &self,
         agent_id: &str,
@@ -852,7 +852,7 @@ impl ApiClient {
 
     pub fn telegram_path(agent_id: &str, suffix: &str) -> String {
         format!(
-            "/api/agents/{}/telegram{suffix}",
+            "/api/bots/{}/telegram{suffix}",
             Self::path_segment(agent_id)
         )
     }
@@ -876,7 +876,7 @@ impl ApiClient {
     ) -> Result<AgentSummary, ApiError> {
         let body =
             serde_json::to_value(patch).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json("/api/agents", Some(&body)).await
+        self.post_json("/api/bots", Some(&body)).await
     }
 
     /// Updates a bot without touching unrelated fields. Main's dedicated route is read-only.
@@ -920,14 +920,14 @@ impl ApiClient {
     }
 
     pub async fn get_main_agent(&self) -> Result<AgentSummary, ApiError> {
-        let mut main: AgentSummary = self.get("/api/agents/main").await?;
+        let mut main: AgentSummary = self.get("/api/bots/main").await?;
         main.is_main = true;
         Ok(main)
     }
 
     pub async fn rename_main_bot(&self, display_name: &str) -> Result<AgentSummary, ApiError> {
         let body = json!({ "name": "main", "displayName": display_name });
-        self.post_json("/api/agents", Some(&body)).await
+        self.post_json("/api/bots", Some(&body)).await
     }
 
     pub async fn persist_agent(
@@ -936,7 +936,7 @@ impl ApiClient {
     ) -> Result<AgentSummary, ApiError> {
         let body =
             serde_json::to_value(request).map_err(|e| ApiError::new(e.to_string(), None, None))?;
-        self.post_json("/api/agents", Some(&body)).await
+        self.post_json("/api/bots", Some(&body)).await
     }
 
     pub async fn list_team_activity(
@@ -962,7 +962,7 @@ impl ApiClient {
     ) -> Result<Value, ApiError> {
         let body = json!({ "message": message });
         self.post_json(
-            &format!("/api/agents/{}/assign", Self::path_segment(agent_id)),
+            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
             Some(&body),
         )
         .await
@@ -1121,11 +1121,11 @@ fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, V
             .as_object_mut()
             .expect("agent fields are an object")
             .insert("name".into(), json!("main"));
-        (Method::POST, "/api/agents".into(), fields)
+        (Method::POST, "/api/bots".into(), fields)
     } else {
         (
             Method::PATCH,
-            format!("/api/agents/{}", ApiClient::path_segment(agent_id)),
+            format!("/api/bots/{}", ApiClient::path_segment(agent_id)),
             fields,
         )
     }
@@ -1145,12 +1145,12 @@ mod agent_update_tests {
         ] {
             let (method, path, body) = agent_update_request("main", field.clone());
             assert_eq!(method, Method::POST);
-            assert_eq!(path, "/api/agents");
+            assert_eq!(path, "/api/bots");
             assert_eq!(body.get("name"), Some(&json!("main")));
             assert_eq!(body.as_object().unwrap().len(), 2);
             let (method, path, body) = agent_update_request("peer/a", field.clone());
             assert_eq!(method, Method::PATCH);
-            assert_eq!(path, "/api/agents/peer%2Fa");
+            assert_eq!(path, "/api/bots/peer%2Fa");
             assert_eq!(body, field);
         }
     }

@@ -161,9 +161,9 @@ pub async fn pin(pool: &SqlitePool, mission_id: &str, folder: &Path) -> Result<(
     // A retired mission keeps an empty folder; pinning it again would revive a removed file's work.
     ensure_live(Some(mission_id))?;
     let pinned = sqlx::query(
-        "INSERT INTO mission_folders (mission_id, folder) VALUES (?1, ?2)
+        "INSERT INTO space_bindings (mission_id, folder) VALUES (?1, ?2)
          ON CONFLICT(mission_id) DO UPDATE SET folder = excluded.folder
-         WHERE mission_folders.folder <> ''",
+         WHERE space_bindings.folder <> ''",
     )
     .bind(mission_id)
     .bind(folder.to_string_lossy().as_ref())
@@ -194,7 +194,7 @@ pub async fn retire(pool: &SqlitePool, mission_id: &str) -> Result<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(mission_id.to_owned());
     sqlx::query(&format!(
-        "INSERT INTO mission_folders (mission_id, folder) VALUES (?1, '')
+        "INSERT INTO space_bindings (mission_id, folder) VALUES (?1, '')
          ON CONFLICT(mission_id) DO UPDATE SET
            retired_folder = CASE WHEN folder <> '' THEN folder ELSE retired_folder END,
            retired_at = CASE WHEN folder <> '' THEN {NOW} ELSE retired_at END,
@@ -225,7 +225,7 @@ pub fn ensure_live(mission_id: Option<&str>) -> Result<()> {
 /// Loads the missions retired before this start into the set [`ensure_live`] checks.
 pub async fn load_retired(pool: &SqlitePool) -> Result<()> {
     let retired: Vec<String> =
-        sqlx::query_scalar("SELECT mission_id FROM mission_folders WHERE folder = ''")
+        sqlx::query_scalar("SELECT mission_id FROM space_bindings WHERE folder = ''")
             .fetch_all(pool)
             .await?;
     RETIRED
@@ -262,7 +262,7 @@ pub async fn folder_for(pool: &SqlitePool, mission_id: Option<&str>) -> Result<O
         return Ok(None);
     };
     let folder: Option<String> =
-        sqlx::query_scalar("SELECT folder FROM mission_folders WHERE mission_id = ?1")
+        sqlx::query_scalar("SELECT folder FROM space_bindings WHERE mission_id = ?1")
             .bind(mission_id)
             .fetch_optional(pool)
             .await?;
@@ -348,7 +348,7 @@ fn resolve_existing_prefix(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "mission_folders_tests.rs"]
+#[path = "space_binding_tests.rs"]
 mod tests;
 
 pub(crate) fn desktop_mission(id: Option<&str>) -> bool {

@@ -43,7 +43,7 @@ pub async fn load_dictionary_terms(pool: &SqlitePool) -> Result<DictionaryTerms>
     .fetch_all(pool)
     .await?;
     let missions: Vec<String> =
-        sqlx::query_scalar("SELECT DISTINCT mission_id FROM mission_folders")
+        sqlx::query_scalar("SELECT DISTINCT mission_id FROM space_bindings")
             .fetch_all(pool)
             .await?;
     let bot_slugs: Vec<String> = sqlx::query_scalar("SELECT slug FROM bots")
@@ -247,7 +247,7 @@ pub async fn backfill_all(pool: &SqlitePool) -> Result<BackfillReport> {
     let msg_rows = sqlx::query(
         "SELECT id, from_agent, to_agent, content, kind, reply_to_message_id, mission_id,
                 artifact_refs_json, root_chat_conversation_id, created_at
-         FROM agent_messages",
+         FROM bot_messages",
     )
     .fetch_all(&mut *tx)
     .await?;

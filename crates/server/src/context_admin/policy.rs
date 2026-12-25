@@ -38,7 +38,7 @@ async fn valid_scope(pool: &SqlitePool, kind: &str, id: &str) -> Result<bool> {
         "bot" => "SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)",
         "space" => "SELECT EXISTS(SELECT 1 FROM spaces WHERE id=?)",
         "conversation" => "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND archived_at IS NULL)",
-        "mission" => "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id=? AND retired_at IS NULL)",
+        "mission" => "SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id=? AND retired_at IS NULL)",
         "channel" => "SELECT EXISTS(SELECT 1 FROM channels WHERE id=?)",
         "channel_group" => "SELECT EXISTS(SELECT 1 FROM channels WHERE id=? AND external_thread_id='' AND kind='group')",
         _=>return Ok(false),
@@ -55,25 +55,25 @@ async fn load_policy_revision(
     crate::spaces::require_personal(space_id)?;
     let path = crate::spaces::clean_path(path)?;
     let content: Option<String> = sqlx::query_scalar(
-        "SELECT content FROM knowledge_revisions WHERE space_id=? AND path=? AND revision=?",
+        "SELECT content FROM policy_revisions WHERE space_id=? AND path=? AND revision=?",
     )
     .bind(space_id)
     .bind(&path)
     .bind(revision)
     .fetch_optional(pool)
     .await?;
-    let content = content.ok_or_else(|| AppError::NotFound("Knowledge revision".into()))?;
+    let content = content.ok_or_else(|| AppError::NotFound("Policy revision".into()))?;
     if rushdino_common::digest::sha256_hex(&content) != revision {
         return Err(AppError::Validation(
-            "Knowledge revision checksum mismatch".into(),
+            "Policy revision checksum mismatch".into(),
         ));
     }
     let mut lines = content.split_inclusive('\n');
     let first = lines
         .next()
-        .ok_or_else(|| AppError::Validation("not an OKF page".into()))?;
+        .ok_or_else(|| AppError::Validation("not a policy page".into()))?;
     if first.trim_end() != "---" {
-        return Err(AppError::Validation("not an OKF page".into()));
+        return Err(AppError::Validation("not a policy page".into()));
     }
     let mut offset = first.len();
     let mut yaml_end = None;
@@ -85,9 +85,9 @@ async fn load_policy_revision(
         offset += line.len();
     }
     let yaml_end =
-        yaml_end.ok_or_else(|| AppError::Validation("invalid OKF frontmatter".into()))?;
+        yaml_end.ok_or_else(|| AppError::Validation("invalid policy frontmatter".into()))?;
     let metadata: serde_yaml::Value = serde_yaml::from_str(&content[first.len()..yaml_end])
-        .map_err(|_| AppError::Validation("invalid OKF frontmatter".into()))?;
+        .map_err(|_| AppError::Validation("invalid policy frontmatter".into()))?;
     let is_policy = metadata
         .get("type")
         .and_then(|v| v.as_str())
@@ -104,7 +104,7 @@ pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Va
     let pool = state.pool();
     if req.subject_kind == "bot" {
         req.subject_id =
-            crate::agent_workspace_service::validate_assigned_agent(state, &req.subject_id).await?;
+            crate::workspace_services::validate_assigned_agent(state, &req.subject_id).await?;
     }
     if !matches!(req.subject_kind.as_str(), "team" | "bot")
         || !matches!(
@@ -209,8 +209,7 @@ pub struct Grant {
 pub(crate) async fn grant(state: &AppState, mut req: Grant) -> Result<Value> {
     let pool = state.pool();
     req.recipient_agent =
-        crate::agent_workspace_service::validate_assigned_agent(state, &req.recipient_agent)
-            .await?;
+        crate::workspace_services::validate_assigned_agent(state, &req.recipient_agent).await?;
     if let Some(channel) =
         rushdino_agent::channel_turn::channel_of_conversation(&req.target_conversation)
     {
@@ -225,7 +224,7 @@ pub(crate) async fn grant(state: &AppState, mut req: Grant) -> Result<Value> {
         ));
     }
     let id:Option<String>=sqlx::query_scalar("INSERT INTO context_handoff_source_grants(id,source_id,recipient_agent,target_conversation,granted_by)
-        SELECT ?,id,?,?,(SELECT operator_id FROM operator WHERE singleton=1) FROM context_hub_sources WHERE id=? AND conversation_id=? AND ready=1
+        SELECT ?,id,?,?,(SELECT operator_id FROM operator WHERE singleton=1) FROM context_sources WHERE id=? AND conversation_id=? AND ready=1
         ON CONFLICT DO UPDATE SET source_id=excluded.source_id RETURNING id")
         .bind(Uuid::new_v4().to_string()).bind(req.recipient_agent).bind(req.target_conversation).bind(req.source_id).bind(req.source_conversation).fetch_optional(pool.as_ref()).await?;
     Ok(

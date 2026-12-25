@@ -103,7 +103,7 @@ impl AgentLoopStore {
              interval_secs, cron_expr, enabled, \
              model_tier, timezone, quiet_if_empty, next_run_at, last_run_at, last_message_id, last_status, \
              last_error, created_at, updated_at, origin_chat_id \
-             FROM agent_loops \
+             FROM routines \
              WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1 \
              ORDER BY next_run_at ASC",
         )
@@ -157,7 +157,7 @@ impl AgentLoopStore {
                 .is_paused(ItemKind::Agent, &loop_item.agent_id)
                 .await?
         {
-            sqlx::query("UPDATE agent_loops SET last_status='skipped_paused', last_error='agent is auto-paused', updated_at=?2 WHERE id=?1")
+            sqlx::query("UPDATE routines SET last_status='skipped_paused', last_error='agent is auto-paused', updated_at=?2 WHERE id=?1")
                 .bind(&loop_item.id).bind(format_utc(now)).execute(self.pool.as_ref()).await?;
             return Err(crate::safety::agent_paused(&loop_item.agent_id));
         }
@@ -277,7 +277,7 @@ impl AgentLoopStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if scheduled {
             let current: Option<String> = sqlx::query_scalar(
-                "SELECT next_run_at FROM agent_loops WHERE id = ?1 AND enabled = 1 AND updated_at = ?2 \
+                "SELECT next_run_at FROM routines WHERE id = ?1 AND enabled = 1 AND updated_at = ?2 \
                  AND agent_id = ?3 AND name = ?4 AND prompt = ?5 AND interval_secs IS ?6 \
                  AND cron_expr IS ?7 AND model_tier IS ?8 AND timezone IS ?9 AND quiet_if_empty = ?10 \
                  AND origin_chat_id IS ?11 AND schedule_kind = ?12 AND run_at IS ?13 \
@@ -304,14 +304,19 @@ impl AgentLoopStore {
             if current.as_deref() != loop_item.next_run_at.as_deref() || current.is_none() {
                 return Ok(CommitDispatch::Skipped);
             }
-            let seen: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_loop_occurrences WHERE loop_id=?1 AND due_at=?2)")
-                .bind(&loop_item.id).bind(&current).fetch_one(&mut *tx).await?;
+            let seen: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM routine_occurrences WHERE loop_id=?1 AND due_at=?2)",
+            )
+            .bind(&loop_item.id)
+            .bind(&current)
+            .fetch_one(&mut *tx)
+            .await?;
             if seen {
                 return Ok(CommitDispatch::Skipped);
             }
         } else {
             let exists: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_loops WHERE id=?1)")
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM routines WHERE id=?1)")
                     .bind(&loop_item.id)
                     .fetch_one(&mut *tx)
                     .await?;
@@ -328,12 +333,18 @@ impl AgentLoopStore {
         }
         let msg = crate::agent_message_store::insert_structured(&mut tx, opts).await?;
         let now_str = format_utc(now);
-        sqlx::query("INSERT INTO agent_loop_runs (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) VALUES (?1, ?2, ?3, ?4, 'dispatched', NULL, NULL, ?5, NULL)")
+        sqlx::query("INSERT INTO routine_runs (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) VALUES (?1, ?2, ?3, ?4, 'dispatched', NULL, NULL, ?5, NULL)")
             .bind(Uuid::new_v4().to_string()).bind(&loop_item.id).bind(&loop_item.agent_id)
             .bind(&msg.id).bind(&now_str).execute(&mut *tx).await?;
         if scheduled {
-            sqlx::query("INSERT INTO agent_loop_occurrences (loop_id, due_at, message_id) VALUES (?1, ?2, ?3)")
-                .bind(&loop_item.id).bind(&loop_item.next_run_at).bind(&msg.id).execute(&mut *tx).await?;
+            sqlx::query(
+                "INSERT INTO routine_occurrences (loop_id, due_at, message_id) VALUES (?1, ?2, ?3)",
+            )
+            .bind(&loop_item.id)
+            .bind(&loop_item.next_run_at)
+            .bind(&msg.id)
+            .execute(&mut *tx)
+            .await?;
         }
         let is_once = loop_item.schedule_kind == SCHEDULE_KIND_ONCE;
         let next = if is_once || !loop_item.enabled {
@@ -345,10 +356,10 @@ impl AgentLoopStore {
         };
         if scheduled {
             let next_enabled = i64::from(!is_once);
-            sqlx::query("UPDATE agent_loops SET enabled=?5, next_run_at=?2, last_run_at=?3, last_message_id=?4, last_status='dispatched', last_error=NULL, updated_at=?3 WHERE id=?1")
+            sqlx::query("UPDATE routines SET enabled=?5, next_run_at=?2, last_run_at=?3, last_message_id=?4, last_status='dispatched', last_error=NULL, updated_at=?3 WHERE id=?1")
                 .bind(&loop_item.id).bind(next).bind(&now_str).bind(&msg.id).bind(next_enabled).execute(&mut *tx).await?;
         } else {
-            sqlx::query("UPDATE agent_loops SET last_run_at=?2, last_message_id=?3, last_status='dispatched', last_error=NULL, updated_at=?2 WHERE id=?1")
+            sqlx::query("UPDATE routines SET last_run_at=?2, last_message_id=?3, last_status='dispatched', last_error=NULL, updated_at=?2 WHERE id=?1")
                 .bind(&loop_item.id).bind(&now_str).bind(&msg.id).execute(&mut *tx).await?;
         }
         tx.commit().await?;

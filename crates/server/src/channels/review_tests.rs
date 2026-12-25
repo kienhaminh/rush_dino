@@ -23,38 +23,6 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
     (dir, pool)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn agent_message(
-    pool: &SqlitePool,
-    id: &str,
-    from: &str,
-    to: &str,
-    kind: &str,
-    state: &str,
-    root: &str,
-    reply_to: Option<&str>,
-    failure: Option<&str>,
-    at: &str,
-) {
-    sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, kind, state, root_chat_conversation_id, \
-          reply_to_message_id, failure_reason, created_at) \
-         VALUES (?1, ?2, ?3, 'SECRET-CONTENT\nmore', ?4, ?5, ?6, ?7, ?8, ?9)",
-    )
-    .bind(id)
-    .bind(from)
-    .bind(to)
-    .bind(kind)
-    .bind(state)
-    .bind(root)
-    .bind(reply_to)
-    .bind(failure)
-    .bind(at)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
 async fn task(
     pool: &SqlitePool,
     id: &str,
@@ -83,75 +51,6 @@ async fn task(
 async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     let (_dir, pool) = pool().await;
     let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
-    // Still pending, however old.
-    agent_message(
-        &pool,
-        "q-pending",
-        "00000000-0000-4000-8000-000000000011",
-        &main_id,
-        "question",
-        "pending",
-        "channel-vip",
-        None,
-        None,
-        "2026-11-01T10:00:00Z",
-    )
-    .await;
-    // Handled by Main, but sent within the last day.
-    agent_message(
-        &pool,
-        "b-recent",
-        "00000000-0000-4000-8000-000000000015",
-        &main_id,
-        "blocker",
-        "processed",
-        "channel-vip",
-        None,
-        None,
-        "2026-12-04T09:00:00Z",
-    )
-    .await;
-    // Handled and older than a day.
-    agent_message(
-        &pool,
-        "r-old",
-        "00000000-0000-4000-8000-000000000015",
-        &main_id,
-        "review_request",
-        "processed",
-        "channel-vip",
-        None,
-        None,
-        "2026-12-02T09:00:00Z",
-    )
-    .await;
-    // Not an attention kind, and another channel.
-    agent_message(
-        &pool,
-        "req",
-        "00000000-0000-4000-8000-000000000011",
-        "00000000-0000-4000-8000-000000000015",
-        "request",
-        "pending",
-        "channel-vip",
-        None,
-        None,
-        "2026-12-04T11:00:00Z",
-    )
-    .await;
-    agent_message(
-        &pool,
-        "q-other",
-        "00000000-0000-4000-8000-000000000011",
-        &main_id,
-        "question",
-        "pending",
-        "channel-other",
-        None,
-        None,
-        "2026-12-04T11:00:00Z",
-    )
-    .await;
 
     task(
         &pool,

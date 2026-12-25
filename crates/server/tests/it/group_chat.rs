@@ -11,7 +11,7 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
     let result = h
         .api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": name, "description": "group test bot",
                 "systemPrompt": format!("You are {name}, a group test bot."),
@@ -160,7 +160,7 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
 
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let lead = h.api.get("/api/agents/main").await["id"]
+    let lead = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -271,7 +271,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
 
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let main = h.api.get("/api/agents/main").await["id"]
+    let main = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -299,7 +299,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         desktop_turn: true,
         conversation_id: Some(format!("desktop-peer:{actor}")),
         operator_chat_id: Some(format!("desktop-peer:{actor}")),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let member = tool
@@ -348,7 +348,7 @@ async fn group_tool_respects_membership_and_manage_permissions() {
     let group_ctx = ToolExecutionContext {
         actor_id: peer.clone(),
         conversation_id: Some(format!("group:{id}:{peer}")),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let denied = tool
@@ -488,7 +488,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         )
         .await;
     assert!(!status.is_success());
-    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE to_agent=? AND content LIKE '%card-consultation-trigger%'")
+    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE to_agent=? AND content LIKE '%card-consultation-trigger%'")
         .bind(&outsider).fetch_one(h.state.pool().as_ref()).await.unwrap();
     assert_eq!(leaked, 0, "rejected dispatch must not queue a brief");
     let dispatched = h
@@ -509,7 +509,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
             break post.clone();
         }
         if Instant::now() >= deadline {
-            let status: String = sqlx::query_scalar("SELECT state FROM agent_messages WHERE id=?")
+            let status: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id=?")
                 .bind(receipt)
                 .fetch_one(h.state.pool().as_ref())
                 .await
@@ -558,7 +558,7 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
     let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
         actor_id: peer.clone(),
         conversation_id: Some(format!("group:{}:{peer}", g["id"].as_str().unwrap())),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     assert!(tool
@@ -615,7 +615,7 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
     let ctx = |actor: &str| ToolExecutionContext {
         actor_id: actor.into(),
         group_task_receipt: Some(delivery.id.clone()),
-        turn: rushdino_agent::caller::Turn::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
     let args = json!({"action":"complete_task","status":"done","body":"Checked the result"});

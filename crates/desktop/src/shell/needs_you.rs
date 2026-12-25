@@ -68,7 +68,7 @@ fn kind_label(kind: NeedsYouKind) -> &'static str {
     }
 }
 
-/// The bot that asks: the card's own name, else the roster's, else Main.
+/// The bot that asks: the card's own name, else the roster's, else Dino.
 fn asker_name(request: &InputRequest, state: &AppState) -> String {
     if let Some(paused) = &request.paused {
         return paused.bot_name.clone();
@@ -80,7 +80,7 @@ fn asker_name(request: &InputRequest, state: &AppState) -> String {
         .and_then(|id| state.agents.iter().find(|agent| agent.matches_id(id)))
         .or_else(|| state.agents.iter().find(|agent| agent.is_main()))
         .map(|agent| agent.name.clone())
-        .unwrap_or_else(|| "Main".to_owned())
+        .unwrap_or_else(|| "Dino".to_owned())
 }
 
 /// The row's heading and the line under it.

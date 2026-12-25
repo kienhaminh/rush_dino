@@ -119,14 +119,21 @@ async fn author_of(
     .await?)
 }
 
+pub struct GroupTurnInput {
+    pub conversation_id: String,
+    pub prompt: String,
+    pub trigger_body: String,
+    pub ephemeral_context: Message,
+}
+
 /// None means the bot was removed or the wake no longer exists and must be skipped.
-pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(String, String)>> {
+pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<GroupTurnInput>> {
     let mut conn = pool.acquire().await?;
     let row = sqlx::query(
         "SELECT w.group_id,w.bot_id,w.phase,w.task_id,w.root_operator_id,b.slug,b.description,g.title,g.space_id, \
            s.name AS space_name,p.id AS post,p.body,p.parent_id,p.author,ab.slug AS author_slug,g.lead,lb.slug AS lead_slug \
          FROM group_wakes w \
-         JOIN agent_messages a ON a.id=w.message_id \
+         JOIN bot_messages a ON a.id=w.message_id \
          JOIN bots b ON b.id=w.bot_id \
          JOIN group_chats g ON g.id=w.group_id \
          LEFT JOIN bots lb ON lb.id=g.lead \
@@ -214,7 +221,8 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
     })
     .collect::<Vec<_>>()
     .join("\n\n");
-    let input = format!(
+    let trigger_body = clip(&row.get::<String, _>("body"), 8000);
+    let prompt = format!(
         chat_prompt!(group.message),
         title = row.get::<String, _>("title"),
         mates = mates.join(", "),
@@ -229,13 +237,24 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<(Stri
         space = space,
         ask = ask,
         NO_REPLY = NO_REPLY,
-        parts = parts_block(&mut conn, &round, &bot).await?,
         author = author,
-        body = clip(&row.get::<String, _>("body"), 8000),
+        body = trigger_body,
         parent = parent,
+    );
+    let context_body = format!(
+        chat_prompt!(group.context),
+        parts = parts_block(&mut conn, &round, &bot).await?,
         history = history,
     );
-    Ok(Some((conversation_id(&group, &bot), input)))
+    let mut ephemeral_context =
+        Message::new(format!("group-context:{message}"), Role::User, context_body);
+    ephemeral_context.is_ephemeral = Some(true);
+    Ok(Some(GroupTurnInput {
+        conversation_id: conversation_id(&group, &bot),
+        prompt,
+        trigger_body,
+        ephemeral_context,
+    }))
 }
 
 fn speaker(slug: Option<String>, author: &str) -> String {
@@ -348,7 +367,7 @@ async fn parts_block(conn: &mut SqliteConnection, round: &str, bot: &str) -> Res
 /// with it instead of starting another turn after this one.
 pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str) -> Result<()> {
     let queued = "SELECT w.message_id,p.body FROM group_wakes w \
-         JOIN agent_messages a ON a.id=w.message_id JOIN group_messages p ON p.id=w.group_message_id \
+         JOIN bot_messages a ON a.id=w.message_id JOIN group_messages p ON p.id=w.group_message_id \
          WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.phase IN ('note','reply') AND w.cancelled=0 \
            AND a.state='pending' AND p.author='operator' ORDER BY p.seq";
     // Read first: most rounds of a turn find nothing, and need no writer lock.
@@ -376,7 +395,7 @@ pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str
             .bind(&message.id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE agent_messages SET state='processed',read=1 WHERE id=?")
+        sqlx::query("UPDATE bot_messages SET state='processed',read=1 WHERE id=?")
             .bind(&wake)
             .execute(&mut *tx)
             .await?;
@@ -394,7 +413,7 @@ pub(crate) async fn operator_words(
 ) -> Result<Vec<OperatorMessage>> {
     let posts: Vec<(String, String, String)> = sqlx::query_as(
         "SELECT id,body,created_at FROM group_messages WHERE author='operator' AND root_operator_id=( \
-           SELECT w.root_operator_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+           SELECT w.root_operator_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
            WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.cancelled=0 AND a.state='processing' \
            ORDER BY w.rowid DESC LIMIT 1) \
          ORDER BY seq DESC",
@@ -419,7 +438,7 @@ pub(crate) async fn operator_words(
 }
 
 pub async fn skip(store: &AgentMessageStore, message: &str) -> Result<()> {
-    sqlx::query("UPDATE agent_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state IN ('pending','processing')").bind(message).execute(store.pool().as_ref()).await?;
+    sqlx::query("UPDATE bot_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state IN ('pending','processing')").bind(message).execute(store.pool().as_ref()).await?;
     rounds::after_failure(store, message, false).await
 }
 
@@ -434,7 +453,7 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     let pool = store.pool();
     // Serialize completion with membership changes.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query("SELECT w.group_id,w.group_message_id,w.bot_id,w.root_operator_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id WHERE w.message_id=? AND w.cancelled=0 AND a.state IN ('pending','processing')")
+    let row = sqlx::query("SELECT w.group_id,w.group_message_id,w.bot_id,w.root_operator_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id WHERE w.message_id=? AND w.cancelled=0 AND a.state IN ('pending','processing')")
         .bind(message).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
         return Ok(());
@@ -443,7 +462,7 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     let asked_in: String = row.get("group_message_id");
     let bot: String = row.get("bot_id");
     let root: String = row.get("root_operator_id");
-    sqlx::query("UPDATE agent_messages SET state='processed',failure_reason=NULL WHERE id=?")
+    sqlx::query("UPDATE bot_messages SET state='processed',failure_reason=NULL WHERE id=?")
         .bind(message)
         .execute(&mut *tx)
         .await?;
@@ -456,8 +475,22 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     let mut asked_team = false;
     let post = Uuid::new_v4().to_string();
     if !silent {
+        let now = chrono::Utc::now().to_rfc3339();
         sqlx::query("INSERT INTO group_messages(id,group_id,seq,author,body,parent_id,root_operator_id,wake_message_id,created_at) SELECT ?,?,COALESCE(MAX(seq),0)+1,?,?,?,?,?,? FROM group_messages WHERE group_id=?")
-            .bind(&post).bind(&group).bind(&bot).bind(answer).bind(&asked_in).bind(&root).bind(message).bind(chrono::Utc::now().to_rfc3339()).bind(&group).execute(&mut *tx).await?;
+            .bind(&post).bind(&group).bind(&bot).bind(answer).bind(&asked_in).bind(&root).bind(message).bind(&now).bind(&group).execute(&mut *tx).await?;
+        rushdino_context::sync_group_message_in(
+            &mut tx,
+            &rushdino_context::GroupMessageGraphRecord {
+                id: post.clone(),
+                group_id: group.clone(),
+                author: bot.clone(),
+                body: answer.to_owned(),
+                parent_id: Some(asked_in.clone()),
+                created_at: now.clone(),
+            },
+            &rushdino_context::AnchorExtractor::default(),
+        )
+        .await?;
         let named = named(&mut tx, &group, answer, &bot).await?;
         asked_operator = named.operator;
         asked_team = !named.members.is_empty();
@@ -552,12 +585,38 @@ mod tests {
                 .fetch_one(pool.as_ref())
                 .await
                 .unwrap();
-        let (conversation, input) = turn_input(&pool, &wake).await.unwrap().unwrap();
-        assert_eq!(conversation, conversation_id(&group.id, &alice));
-        assert!(input.contains("@alice please help"));
-        assert!(input.contains("teammates @bob, @main."), "{input}");
-        assert!(input.contains("Group lead: @main."), "{input}");
-        assert!(input.contains(&format!("(member ID {alice})")), "{input}");
+        let group_input = turn_input(&pool, &wake).await.unwrap().unwrap();
+        assert_eq!(
+            group_input.conversation_id,
+            conversation_id(&group.id, &alice)
+        );
+        assert!(group_input.prompt.contains("@alice please help"));
+        assert!(
+            group_input.prompt.contains("teammates @bob, @main."),
+            "{}",
+            group_input.prompt
+        );
+        assert!(
+            group_input.prompt.contains("Group lead: @main."),
+            "{}",
+            group_input.prompt
+        );
+        assert!(
+            group_input.prompt.contains(&format!("(member ID {alice})")),
+            "{}",
+            group_input.prompt
+        );
+        assert!(
+            !group_input.prompt.contains("The chat so far"),
+            "history must be ephemeral: {}",
+            group_input.prompt
+        );
+        assert_eq!(group_input.ephemeral_context.is_ephemeral, Some(true));
+        assert!(group_input.ephemeral_context.content.contains("Parts:"));
+        assert!(group_input
+            .ephemeral_context
+            .content
+            .contains("The chat so far"));
         after_turn(&store, &wake, "@bob please review")
             .await
             .unwrap();

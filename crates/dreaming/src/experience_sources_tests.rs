@@ -14,9 +14,9 @@ async fn attributed_exchanges_are_isolated_delivered_and_backfillable() {
     sqlx::query("INSERT INTO bots(id,slug,created_at) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','alice','2000-01-01T00:00:00Z'),('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','bob','2000-01-01T00:00:00Z')")
         .execute(&pool).await.unwrap();
     // The peer history trigger creates the corresponding Home conversation.
-    sqlx::query("INSERT INTO agent_messages(id,from_agent,to_agent,content,state,kind,created_at) VALUES ('home','operator','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','Home question','processed','request','2026-01-01T00:00:00Z')")
+    sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,state,kind,created_at) VALUES ('home','operator','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','Home question','processed','request','2026-01-01T00:00:00Z')")
         .execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO agent_messages(id,from_agent,to_agent,content,state,kind,reply_to_message_id,created_at) VALUES ('home-answer','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','operator','Home answer','processed','deliverable','home','2026-01-01T00:00:01Z')")
+    sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,state,kind,reply_to_message_id,created_at) VALUES ('home-answer','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','operator','Home answer','processed','deliverable','home','2026-01-01T00:00:01Z')")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES ('group-conv','Group','channel','2026-01-01','2026-01-01')")
         .execute(&pool).await.unwrap();
@@ -27,11 +27,11 @@ async fn attributed_exchanges_are_isolated_delivered_and_backfillable() {
     for bot in [main.as_str(), "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"] {
         let request = format!("request-{bot}");
         let reply = format!("reply-{bot}");
-        sqlx::query("INSERT INTO agent_messages(id,from_agent,to_agent,content,state,kind,created_at) VALUES (?,'channel:group',?,'Group question','processed','request','2026-01-02T00:00:01Z')")
+        sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,state,kind,created_at) VALUES (?,'channel:group',?,'Group question','processed','request','2026-01-02T00:00:01Z')")
             .bind(&request).bind(bot).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('trigger',?,?)")
             .bind(bot).bind(&request).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO agent_messages(id,from_agent,to_agent,content,state,kind,reply_to_message_id,created_at) VALUES (?,?,'channel:group',?,'processed','deliverable',?,'2026-01-02T00:00:02Z')")
+        sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,state,kind,reply_to_message_id,created_at) VALUES (?,?,'channel:group',?,'processed','deliverable',?,'2026-01-02T00:00:02Z')")
             .bind(&reply).bind(bot).bind(format!("Answer from {bot}")).bind(&request).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,bot_id,text,state,source_ref) VALUES (?,'group','out',?, ?,?,'sent',?)")
             .bind(format!("sent-{bot}")).bind(format!("sent-id-{bot}")).bind(bot)
@@ -96,12 +96,12 @@ async fn attributed_exchanges_are_isolated_delivered_and_backfillable() {
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_messages SET content='[NO_REPLY]' WHERE id='home-answer'")
+    sqlx::query("UPDATE bot_messages SET content='[NO_REPLY]' WHERE id='home-answer'")
         .execute(&pool)
         .await
         .unwrap();
     assert!(!has_pending(&pool).await.unwrap());
-    sqlx::query("UPDATE agent_messages SET content='Home answer' WHERE id='home-answer'")
+    sqlx::query("UPDATE bot_messages SET content='Home answer' WHERE id='home-answer'")
         .execute(&pool)
         .await
         .unwrap();

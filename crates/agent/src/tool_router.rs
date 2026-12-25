@@ -25,7 +25,7 @@ pub(crate) const MAX_TOOL_IMAGES: usize = 4;
 /// Whether a call may put a picture in the model's view.
 pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "view_image" | "render_preview" | "context_source" => true,
+        "view_image" | "preview_html" | "context_source" => true,
         "browser" => arguments["action"] == "screenshot",
         "space" => arguments["action"] == "view_page",
         "video" => arguments["action"] == "look",

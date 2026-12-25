@@ -163,10 +163,6 @@ pub trait TypeScale: Styled + Sized {
 
 impl<T: Styled> TypeScale for T {}
 
-/// Maximum width of a chat bubble: `80%` of the column it sits in, however narrow.
-#[cfg(test)]
-pub const BUBBLE_MAX_SHARE: f32 = 0.8;
-
 /// 8-color chart palette. Fields are named for their hue; `indigo` matches the app accent.
 /// Adjacent slots slate, mist, indigo, magenta and green pass the dataviz validator
 /// (CVD ΔE >= 8, normal-vision ΔE >= 15) on `surface` in both themes.

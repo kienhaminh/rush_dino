@@ -35,10 +35,15 @@ impl AgentActivity {
                 | "channel_history" | "video",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
-            Some("bash" | "background_process") => Self::Running,
+            Some("bash") => Self::Running,
             Some(
-                "message_agent" | "agent_inbox" | "send_user" | "channel_send" | "group_chat"
-                | "context_handoff" | "channel_react",
+                "message_bot"
+                | "agent_inbox"
+                | "send_user"
+                | "channel_send"
+                | "group_chat"
+                | "context_handoff_write"
+                | "channel_react",
             ) => Self::Talking,
             _ => Self::Thinking,
         }

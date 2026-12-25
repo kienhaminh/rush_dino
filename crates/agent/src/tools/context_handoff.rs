@@ -11,18 +11,18 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
-pub struct ContextHandoffTool {
+pub struct ContextHandoffWriteTool {
     pool: Arc<SqlitePool>,
     agents: Arc<AgentManager>,
 }
-impl ContextHandoffTool {
+impl ContextHandoffWriteTool {
     pub fn new(pool: Arc<SqlitePool>, agents: Arc<AgentManager>) -> Self {
         Self { pool, agents }
     }
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ContextHandoffArgs {
+pub struct ContextHandoffWriteArgs {
     /// Stable unique ID for this write, reused only for retries.
     operation_id: String,
     /// Omit for a new handoff; provide with parent_revision to update.
@@ -39,10 +39,11 @@ pub struct ContextHandoffArgs {
     source_ids: Vec<String>,
 }
 #[async_trait]
-impl TypedTool for ContextHandoffTool {
-    type Args = ContextHandoffArgs;
+impl TypedTool for ContextHandoffWriteTool {
+    type Args = ContextHandoffWriteArgs;
     type Output = Value;
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::CONTEXT_HANDOFF;
+    const SPEC: &'static crate::tool_catalog::ToolSpec =
+        &crate::tool_catalog::CONTEXT_HANDOFF_WRITE;
     fn action_scope(&self, _args: &Value) -> crate::ActionScope {
         crate::ActionScope::Conversation
     }

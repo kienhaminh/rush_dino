@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     agent_manager::AgentManager,
-    caller::{Caller, Turn},
+    caller::{Caller, TurnAuthority},
     skill_manager::SkillManager,
     team_ops::normalize_agent_name,
     tool_contract::ToolContext,
@@ -98,7 +98,7 @@ impl<'a> BotRoutines<'a> {
             skills,
             actor_id,
             is_main,
-            background: ctx.turn == Turn::Background,
+            background: ctx.turn == TurnAuthority::Background,
             running_loop_id: ctx.loop_id.clone(),
             channel_id,
             origin_chat,

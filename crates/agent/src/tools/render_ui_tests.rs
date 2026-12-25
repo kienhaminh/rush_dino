@@ -1,6 +1,6 @@
 use super::RenderUiTool;
 use crate::{
-    caller::Turn, engine::present_message::PresentMessageResult,
+    caller::TurnAuthority, engine::present_message::PresentMessageResult,
     runtime_context::ToolExecutionContext, tool_registry::Tool,
 };
 use rushdino_common::rich_content::RichContentBlock;
@@ -13,7 +13,7 @@ fn desktop_context() -> ToolExecutionContext {
         conversation_id: Some("desktop".into()),
         run_id: Some("run-1".into()),
         delegation_depth: 0,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     }
 }
@@ -70,7 +70,7 @@ async fn render_ui_works_for_peer_and_rejects_background_or_delegated_turns() {
     let peer_ctx = ToolExecutionContext {
         actor_id: "designer".into(),
         conversation_id: Some("inbox:designer:op".into()),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         delegation_depth: 0,
         ..desktop_context()
     };
@@ -93,7 +93,7 @@ async fn render_ui_works_for_peer_and_rejects_background_or_delegated_turns() {
 
     for bad_ctx in [
         ToolExecutionContext {
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             ..desktop_context()
         },
         ToolExecutionContext {

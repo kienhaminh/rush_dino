@@ -721,7 +721,7 @@ async fn blocked_and_review_mentions_wake_teammates_but_wait_resumes_only_once()
         .await
         .unwrap();
     let messages = || {
-        sqlx::query_scalar::<_, String>("SELECT to_agent FROM agent_messages ORDER BY rowid")
+        sqlx::query_scalar::<_, String>("SELECT to_agent FROM bot_messages ORDER BY rowid")
             .fetch_all(f.pool.as_ref())
     };
     assert_eq!(messages().await.unwrap(), std::slice::from_ref(&f.main_id));

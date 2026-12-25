@@ -230,7 +230,7 @@ mod tests {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
         let now = chrono::Utc::now().to_rfc3339();
         sqlx::query(
-            "INSERT INTO agent_loops(id,agent_id,name,prompt,skill_name,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
+            "INSERT INTO routines(id,agent_id,name,prompt,skill_name,schedule_kind,interval_secs,enabled,next_run_at,created_at,updated_at) \
              VALUES ('l-ro','main','RO','Inspect','ro-playbook','recurring',3600,1,?1,?1,?1), \
                     ('l-rw','main','RW','Run','rw-playbook','recurring',3600,1,?1,?1,?1)",
         )

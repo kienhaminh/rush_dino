@@ -4,41 +4,6 @@ use crate::{
 };
 
 #[tokio::test]
-async fn roster_tracks_inbox_pauses_and_resume_without_exposing_failure_details() {
-    use crate::safety::{AutoPause, ItemKind};
-
-    let (_dir, manager, _, _, tool) = setup_team_tasks_with_bots().await;
-    let mut peer = crate::agent_manager::default_main_template();
-    peer.id = "designer".into();
-    peer.inbox_enabled = true;
-    manager.save_bot(&peer).await.unwrap();
-    let id = manager.resolve("designer").unwrap();
-    let pauses = AutoPause::new(manager.pool.as_deref().unwrap().clone(), 2);
-    let get = json!({"action":"get_agent","id":id});
-    for (failure, expected) in [("private-run-1", false), ("private-run-2", true)] {
-        pauses
-            .record_failure(ItemKind::Agent, &id, failure)
-            .await
-            .unwrap();
-        let roster = run(&tool, "main", json!({"action":"list_agents"}))
-            .await
-            .unwrap();
-        let items = roster["items"].as_array().unwrap();
-        let agent = items.iter().find(|a| a["id"] == id).unwrap();
-        assert_eq!(agent["inbox_enabled"], true);
-        assert_eq!(agent["auto_paused"], expected);
-        assert_eq!(
-            items.iter().filter(|a| a["auto_paused"] == true).count(),
-            usize::from(expected)
-        );
-        assert_eq!(*agent, run(&tool, "main", get.clone()).await.unwrap());
-        assert!(!roster.to_string().contains(failure));
-    }
-    pauses.reset(ItemKind::Agent, &id).await.unwrap();
-    assert_eq!(run(&tool, "main", get).await.unwrap()["auto_paused"], false);
-}
-
-#[tokio::test]
 async fn team_tasks_tool_creates_updates_and_dispatches_in_process() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
@@ -139,58 +104,6 @@ async fn setup_team_tasks_with_bots() -> (
 }
 
 #[tokio::test]
-async fn main_and_peers_can_discover_the_full_roster_and_load_assigned_skills() {
-    let (_dir, manager, _registry, skills, tool) = setup_team_tasks_with_bots().await;
-    let mut main = manager.get_main();
-    main.description = "Coordinates work".into();
-    main.skills = Some("writing".into());
-    manager.save_bot(&main).await.unwrap();
-    let mut peer = crate::agent_manager::default_main_template();
-    peer.id = "writer".into();
-    peer.description = "Writes documentation".into();
-    peer.claim_tags = Some("docs,copy".into());
-    peer.skills = Some("writing".into());
-    manager.save_bot(&peer).await.unwrap();
-
-    for actor in ["main", "writer"] {
-        let roster = run(&tool, actor, json!({"action": "list_agents"}))
-            .await
-            .unwrap();
-        let items = roster["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
-        let main = items
-            .iter()
-            .find(|bot| bot["id"] == manager.get_main().id)
-            .unwrap();
-        assert_eq!(main["description"], "Coordinates work");
-        assert_eq!(main["skills"], "writing");
-        let writer = items
-            .iter()
-            .find(|bot| bot["id"] == manager.resolve("writer").unwrap())
-            .unwrap();
-        assert_eq!(writer["description"], "Writes documentation");
-        assert_eq!(writer["claim_tags"], "docs,copy");
-        assert_eq!(writer["skills"], "writing");
-        let found = run(&tool, actor, json!({"action": "get_agent", "id": "main"}))
-            .await
-            .unwrap();
-        assert_eq!(found["skills"], "writing");
-        let loader = crate::tools::skill_load::SkillLoadTool::new(skills.clone());
-        let loaded = loader
-            .execute_with_context(&as_bot(actor), json!({"name": "writing"}))
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&loaded).unwrap()["instructions"]
-                .as_str()
-                .unwrap()
-                .trim(),
-            "Write well."
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
     let dir = tempfile::tempdir().unwrap();
     let pool = Arc::new(
@@ -227,7 +140,7 @@ async fn a_task_created_in_a_channel_turn_records_that_channel_as_its_origin() {
     let office_turn = ToolExecutionContext {
         actor_id: "main".to_owned(),
         conversation_id: Some("desktop".to_owned()),
-        turn: crate::caller::Turn::Main,
+        turn: crate::caller::TurnAuthority::Main,
         ..Default::default()
     };
     let origin_of = |ctx: ToolExecutionContext, title: &'static str| {
@@ -544,7 +457,7 @@ async fn wait_for_resumes_once_after_dependency_and_rejects_cycles() {
         crate::agent_message_store::AgentMessageState::Pending
     );
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE from_agent='system:board'")
             .fetch_one(store.pool().as_ref())
             .await
             .unwrap();
@@ -585,7 +498,7 @@ async fn wait_for_ignores_wrong_note_escalates_once_and_can_be_cancelled() {
         run(&tool, "dev", get.clone()).await.unwrap()["wait"]["state"],
         "overdue"
     );
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages WHERE kind='blocker'")
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE kind='blocker'")
         .fetch_one(store.pool().as_ref())
         .await
         .unwrap();
@@ -645,7 +558,7 @@ async fn review_feedback_resumes_only_the_requester_and_preserves_group_scope() 
         .await
         .unwrap();
     sqlx::raw_sql("INSERT INTO spaces(id,name,path) VALUES('docs','Docs','/test-docs');
-        INSERT INTO knowledge_revisions(space_id,path,revision,content) VALUES('docs','brief.md','v1','Draft');").execute(pool).await.unwrap();
+        INSERT INTO policy_revisions(space_id,path,revision,content) VALUES('docs','brief.md','v1','Draft');").execute(pool).await.unwrap();
     sqlx::query("INSERT INTO document_reviews(id,space_id,path,revision,task_id,requested_by,reviewer,created_at) VALUES('r','docs','brief.md','v1',?,?,?,'now')")
         .bind(id).bind(&dev).bind(qa).execute(pool).await.unwrap();
     let wait = json!({"action":"wait_for","id":id,"review_id":"r","note":"Review the draft"});
@@ -816,7 +729,7 @@ async fn operator_wait_clears_on_cancel_and_resumes_once_on_reply() {
     assert_eq!(ready["wait"]["state"], "resumed");
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM agent_messages WHERE from_agent='system:board'"
+            "SELECT COUNT(*) FROM bot_messages WHERE from_agent='system:board'"
         )
         .fetch_one(store.pool().as_ref())
         .await

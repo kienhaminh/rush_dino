@@ -1,5 +1,5 @@
 //! A bot's routines in a dialog: list, create, edit, run, enable or disable, history and
-//! delete (web `AgentLoopsPanel` in the Bot Info panel, routes `/api/agent-loops`).
+//! delete (web `AgentLoopsPanel` in the Bot Info panel, routes `/api/routines`).
 
 pub mod model;
 
@@ -61,7 +61,7 @@ use crate::theme::{
 };
 
 use self::model::{
-    Cadence, Field, IntervalUnit, Items, PlaybookOption, RoutineDraft, RoutineLoop, RoutineRun,
+    Cadence, Field, IntervalUnit, Items, PlaybookOption, Routine, RoutineDraft, RoutineRun,
     ScheduleKind, Timezone, format_stamp, schedule_label, status_label,
 };
 use crate::theme::TypeScale as _;
@@ -81,7 +81,7 @@ enum Form {
 pub struct RoutinesDialog {
     app_state: Entity<AppState>,
     agent_id: String,
-    routines: Option<Result<Vec<RoutineLoop>, String>>,
+    routines: Option<Result<Vec<Routine>, String>>,
     skills: Vec<PlaybookOption>,
     loading: bool,
     form: Form,
@@ -188,7 +188,7 @@ impl RoutinesDialog {
         #[cfg(feature = "visual-snapshot")]
         if let Some(fixture) = snapshot::current() {
             // `{"items": [...], "runs": {"<id>": [...]}, "history": "<id>", "form": "new"|"<id>"}`
-            let list: Option<Items<RoutineLoop>> = serde_json::from_value(fixture.clone()).ok();
+            let list: Option<Items<Routine>> = serde_json::from_value(fixture.clone()).ok();
             dialog.routines = Some(Ok(list.map(|l| l.items).unwrap_or_default()));
             if let Some(runs) = fixture.get("runs").and_then(Value::as_object) {
                 for (id, items) in runs {
@@ -272,12 +272,12 @@ impl RoutinesDialog {
         self.list_generation += 1;
         let generation = self.list_generation;
         let path = format!(
-            "/api/agent-loops?agentId={}",
+            "/api/routines?agentId={}",
             ApiClient::path_segment(&self.agent_id)
         );
         self.run(
             cx,
-            async move { api.get::<Items<RoutineLoop>>(&path).await },
+            async move { api.get::<Items<Routine>>(&path).await },
             move |view, result, _| {
                 if generation != view.list_generation {
                     return;
@@ -327,7 +327,7 @@ impl RoutinesDialog {
         };
         self.runs_loading.insert(id.clone());
         let path = format!(
-            "/api/agent-loops/{}/runs?limit={RUN_HISTORY_LIMIT}",
+            "/api/routines/{}/runs?limit={RUN_HISTORY_LIMIT}",
             ApiClient::path_segment(&id)
         );
         self.run(
@@ -402,12 +402,12 @@ impl RoutinesDialog {
             Form::Closed => return,
             Form::New => (
                 Method::POST,
-                "/api/agent-loops".to_owned(),
+                "/api/routines".to_owned(),
                 self.draft.create_body(&self.agent_id),
             ),
             Form::Edit(id) => (
                 Method::PATCH,
-                format!("/api/agent-loops/{}", ApiClient::path_segment(id)),
+                format!("/api/routines/{}", ApiClient::path_segment(id)),
                 self.draft.update_body(),
             ),
         };
@@ -473,7 +473,7 @@ impl RoutinesDialog {
             cx.notify();
             return;
         };
-        let path = format!("/api/agent-loops/{}{suffix}", ApiClient::path_segment(&id));
+        let path = format!("/api/routines/{}{suffix}", ApiClient::path_segment(&id));
         self.busy_id = Some(id.clone());
         self.action_error = None;
         cx.notify();
@@ -497,7 +497,7 @@ fn text(value: impl Into<SharedString>, size: gpui::Pixels, color: gpui::Hsla) -
 
 /// What a routine row says under its name: the schedule, then when it runs next. A routine
 /// that is off or a one-shot check-in already shows its time in the schedule label.
-fn schedule_line(routine: &RoutineLoop) -> String {
+fn schedule_line(routine: &Routine) -> String {
     let schedule = schedule_label(routine);
     if routine.schedule_kind == "once" {
         return schedule;
@@ -510,7 +510,7 @@ fn schedule_line(routine: &RoutineLoop) -> String {
 
 /// The last run's outcome when it needs a look: a failure (with its error), or a skip. A
 /// routine that ran fine says nothing.
-fn outcome_line(routine: &RoutineLoop) -> Option<(String, bool)> {
+fn outcome_line(routine: &Routine) -> Option<(String, bool)> {
     let error = routine
         .last_error
         .as_deref()
@@ -861,7 +861,7 @@ impl RoutinesDialog {
     /// a ⋯ menu (runs, delete) and the on/off switch at the end of the row.
     fn render_routine(
         &self,
-        routine: &RoutineLoop,
+        routine: &Routine,
         ix: usize,
         rush: &RushTheme,
         cx: &mut Context<Self>,
@@ -1166,12 +1166,12 @@ impl Render for RoutinesDialog {
                     ));
                 }
                 if matches!(self.form, Form::Closed) {
-                    let recurring: Vec<(usize, &RoutineLoop)> = list
+                    let recurring: Vec<(usize, &Routine)> = list
                         .iter()
                         .enumerate()
                         .filter(|(_, r)| r.schedule_kind != "once")
                         .collect();
-                    let pending_once: Vec<(usize, &RoutineLoop)> = list
+                    let pending_once: Vec<(usize, &Routine)> = list
                         .iter()
                         .enumerate()
                         .filter(|(_, r)| r.schedule_kind == "once" && r.enabled)

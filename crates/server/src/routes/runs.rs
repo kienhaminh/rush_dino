@@ -361,8 +361,7 @@ pub async fn export_sessions(
     };
     use futures::StreamExt as _;
 
-    let bot =
-        crate::agent_workspace_service::optional_bot_filter(&state, query.bot.as_deref()).await?;
+    let bot = crate::workspace_services::optional_bot_filter(&state, query.bot.as_deref()).await?;
     let filter =
         crate::chat_export::Filter::new(bot, query.since.as_deref(), query.until.as_deref())?;
     let pool = state.pool();

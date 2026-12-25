@@ -555,7 +555,7 @@ pub fn trace_button_id(
         .icon(IconName::Search)
         .tooltip("View message trace")
         .on_click(cx.listener(move |this, _, window, cx| {
-            crate::views::chat::dev::open_trace(
+            crate::views::chat::trace::open_trace(
                 this.app_state().clone(),
                 trace_id.clone(),
                 window,

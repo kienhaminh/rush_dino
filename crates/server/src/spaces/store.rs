@@ -346,7 +346,7 @@ impl SpaceStore {
 
     /// The group every bot answers this file in. Its turns recall the Space's memory.
     async fn chat_of(&self, groups: &Groups, file: &SpaceFile) -> Result<String> {
-        rushdino_agent::memory_scope::set_project(
+        rushdino_agent::memory_scope::set_space_for_mission(
             self.pool(),
             &file.mission_id,
             Some(&file.space_id),
@@ -399,7 +399,7 @@ impl SpaceStore {
         let mut turns: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for batch in files.chunks(500) {
             let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-                "SELECT mission_id, to_agent, state FROM agent_messages \
+                "SELECT mission_id, to_agent, state FROM bot_messages \
                  WHERE state IN ('pending', 'processing') AND mission_id IN (",
             );
             let mut missions = query.separated(", ");
@@ -478,7 +478,7 @@ impl SpaceStore {
 /// Never resume a legacy server-folder mission, including a retired one.
 async fn ensure_local_mission(pool: &SqlitePool, mission: &str) -> Result<()> {
     let pinned: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id=?)")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id=?)")
             .bind(mission)
             .fetch_one(pool)
             .await?;

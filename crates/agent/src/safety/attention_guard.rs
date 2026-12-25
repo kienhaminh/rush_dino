@@ -956,7 +956,7 @@ mod tests {
 
         // desktop-peer must land in agent_messages as deliverable from peer -> operator.
         let (from, to, kind): (String, String, String) = sqlx::query_as(
-            "SELECT from_agent, to_agent, kind FROM agent_messages WHERE content LIKE '%Peer update%'",
+            "SELECT from_agent, to_agent, kind FROM bot_messages WHERE content LIKE '%Peer update%'",
         )
         .fetch_one(&pool)
         .await

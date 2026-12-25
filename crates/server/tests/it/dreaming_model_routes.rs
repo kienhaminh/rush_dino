@@ -44,7 +44,7 @@ async fn direct_subscription_uses_its_advertised_model_and_defers_an_empty_accou
     )
     .await;
     for (bot, account) in [("writer", "paid"), ("editor", "empty")] {
-        env.api().post("/api/agents", json!({
+        env.api().post("/api/bots", json!({
             "name":bot, "systemPrompt":"Review drafts.", "description":"Reviews drafts",
             "create":true,"inboxEnabled":true,"greet":false,"profileId":"recorded","model":WRITER_MODEL
         })).await;
@@ -53,7 +53,7 @@ async fn direct_subscription_uses_its_advertised_model_and_defers_an_empty_accou
             .api()
             .call(
                 reqwest::Method::PATCH,
-                &format!("/api/agents/{bot}"),
+                &format!("/api/bots/{bot}"),
                 Some(json!({"profileId":account,"model":"model-no-longer-offered"})),
             )
             .await;
@@ -113,7 +113,7 @@ esac
         config.local_clis.discover_system_paths = false;
     })
     .await;
-    env.api().post("/api/agents", json!({
+    env.api().post("/api/bots", json!({
         "name":"writer","description":"Reviews drafts","systemPrompt":"Review drafts.",
         "inboxEnabled":true,"greet":false,"create":true,"profileId":"recorded","model":WRITER_MODEL
     })).await;
@@ -122,7 +122,7 @@ esac
         .api()
         .call(
             reqwest::Method::PATCH,
-            "/api/agents/writer",
+            "/api/bots/writer",
             Some(json!({"profileId":"cli:codex","model":"removed-model"})),
         )
         .await;
@@ -161,7 +161,7 @@ async fn peer_say(env: &DreamEnv, home: &std::path::Path, bot: &str, message: &s
     .unwrap();
     env.api()
         .post(
-            &format!("/api/agents/{bot_id}/assign"),
+            &format!("/api/bots/{bot_id}/assign"),
             json!({"message":message}),
         )
         .await;
@@ -182,7 +182,7 @@ async fn one_dream_routes_each_bots_exchanges_to_its_own_model() {
     ] {
         env.api()
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({
                     "name":bot, "description":"Review drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":bot != "main",
@@ -306,7 +306,7 @@ async fn unavailable_peer_does_not_block_another_peers_experience() {
     for (bot, model) in [("writer", WRITER_MODEL), ("editor", EDITOR_MODEL)] {
         env.api()
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({
                     "name":bot, "description":"Review drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":true,
@@ -338,7 +338,7 @@ async fn unavailable_peer_does_not_block_another_peers_experience() {
         .api()
         .call(
             reqwest::Method::PATCH,
-            "/api/agents/writer",
+            "/api/bots/writer",
             Some(json!({
                 "profileId":profile, "model":"gpt-6.2-sol"
             })),

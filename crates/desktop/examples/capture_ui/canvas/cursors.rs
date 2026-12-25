@@ -161,7 +161,7 @@ pub(super) fn capture(
                 &step(
                     15,
                     CursorAction::Message,
-                    "message_agent",
+                    "message_bot",
                     None,
                     Some("builder"),
                     true,

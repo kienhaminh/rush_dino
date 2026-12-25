@@ -1,7 +1,7 @@
-name: context_handoff
+name: context_handoff_write
 description: >-
   Leave or revise a silent handoff note for another bot in the current chat, mission, or Space. This
-  does not wake the bot. Use message_agent to assign work immediately. Updating requires the current
+  does not wake the bot. Use message_bot to assign work immediately. Updating requires the current
   handoff ID and parent revision; retries must reuse the operation ID.
 parameters:
   additionalProperties: false

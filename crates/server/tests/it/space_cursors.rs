@@ -22,7 +22,7 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name": "pixel",
                 "description": "Draws frames",

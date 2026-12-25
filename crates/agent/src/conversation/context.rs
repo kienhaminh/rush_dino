@@ -148,7 +148,7 @@ impl ConversationManager {
             None => self.get_messages(id).await?,
         };
         if id == rushdino_common::models::DESKTOP_CONVERSATION_ID {
-            messages = crate::context::completed_tool_history(&messages);
+            messages = crate::conversation::context_window::completed_tool_history(&messages);
         }
         Ok(messages)
     }

@@ -5985,7 +5985,7 @@ fn brain_fixture() -> BrainData {
         .expect("03:10 today exists locally")
         .to_rfc3339();
     let in_project = |mut record: DerivedRecord| {
-        record.memory_scope = "project:repo-rushdino".to_owned();
+        record.memory_scope = "space:repo-rushdino".to_owned();
         record
     };
     let mut builder_only = record(
@@ -6309,7 +6309,7 @@ fn learning_fixture() -> BrainData {
             proposal_id: None,
             record_id: Some("rec-bun".to_owned()),
             issue_key: "wrong-package-manager".to_owned(),
-            target_scope: "project:rushdino".to_owned(),
+            target_scope: "space:rushdino".to_owned(),
             target_model: "claude-sonnet-4".to_owned(),
             edit_diff: "+ The web app uses bun, not npm.".to_owned(),
             rationale: "Corrected repeated npm usage.".to_owned(),

@@ -424,7 +424,7 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
     let client = reqwest::Client::new();
     post_json(
         &client,
-        format!("{base}/api/agents"),
+        format!("{base}/api/bots"),
         json!({
             "name": "looper",
             "description": "Gets stuck",
@@ -436,7 +436,7 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
 
     let assigned = post_json(
         &client,
-        format!("{base}/api/agents/looper/assign"),
+        format!("{base}/api/bots/looper/assign"),
         json!({"message": "Find the markdown files"}),
     )
     .await;

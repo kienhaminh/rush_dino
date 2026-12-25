@@ -21,7 +21,7 @@ When specialists are involved, let the designer shape that choice before freezin
 
 ## Build and inspect
 
-Share a working reference with the next owner (`design-handoff`). Discover `render_preview` for offline static HTML or `view_image` for captured screens using `tool_search`. For live interactions inspect the running state. Use `visual-critique` for review or `design-iteration` for a revision where relevant.
+Share a working reference with the next owner (`design-handoff`). Discover `preview_html` for offline static HTML or `view_image` for captured screens using `tool_search`. For live interactions inspect the running state. Use `visual-critique` for review or `design-iteration` for a revision where relevant.
 
 Implement the primary interaction with credible content. Mark illustrative data clearly. Prefer a recognizable product detail over decoration that could belong anywhere. Reuse existing type and spacing where they serve the design. Check glyph coverage, wrapping, optical alignment, density, contrast and the next visible action at realistic sizes.
 

@@ -119,7 +119,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         let (status, body) = send_json(
             &app,
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             json_body(json!({
                 "name": name,
                 "greet": false,
@@ -150,7 +150,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     .unwrap();
     for idx in 1..=2 {
         sqlx::query(
-            "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, created_at, queue_key) \
+            "INSERT INTO bot_messages (id, from_agent, to_agent, content, read, state, created_at, queue_key) \
              VALUES (?, 'operator', ?2, 'pending task', 0, 'pending', '2026-11-25T01:00:00Z', ?2)",
         )
         .bind(format!("forge-msg-{idx}"))
@@ -173,7 +173,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     // 3. collaborating: scribe sent a pending peer review_request to archivist, who can take it
     // (a recipient waiting on the operator, like warden below, would not keep scribe busy).
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, read, state, kind, created_at, queue_key) \
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, read, state, kind, created_at, queue_key) \
          VALUES ('collab-msg', ?1, ?2, 'Review release notes draft', 0, 'pending', 'review_request', '2026-11-25T01:00:00Z', ?2)",
     )
     .bind(scribe)
@@ -251,8 +251,8 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         .await
         .unwrap();
 
-    // Verify GET /api/agents exposes all 6 moods.
-    let (status, list_body) = send_json(&app, Method::GET, "/api/agents", None).await;
+    // Verify GET /api/bots exposes all 6 moods.
+    let (status, list_body) = send_json(&app, Method::GET, "/api/bots", None).await;
     assert_eq!(status, StatusCode::OK);
     let list_items = list_body["items"].as_array().unwrap();
 
@@ -277,11 +277,8 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
         let item = list_items
             .iter()
             .find(|a| a["slug"] == agent_id)
-            .unwrap_or_else(|| panic!("missing {agent_id} in /api/agents"));
-        assert_eq!(
-            item["mood"], expected_mood,
-            "{agent_id} /api/agents: {item}"
-        );
+            .unwrap_or_else(|| panic!("missing {agent_id} in /api/bots"));
+        assert_eq!(item["mood"], expected_mood, "{agent_id} /api/bots: {item}");
         assert_eq!(item["pendingInboxCount"], expected_pending, "{agent_id}");
         if let Some(task) = expected_task {
             assert_eq!(item["activeTask"], task, "{agent_id}");
@@ -293,7 +290,7 @@ async fn live_roster_and_progress_derive_all_six_working_moods() {
     let (status, resumed) = send_json(
         &app,
         Method::POST,
-        "/api/agents/pocket-rex/resume",
+        "/api/bots/pocket-rex/resume",
         Some(json!({})),
     )
     .await;
@@ -312,7 +309,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (status, scout) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         Some(json!({
             "name": "scout",
             "greet": false,
@@ -330,7 +327,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (bad_status, _) = send_json(
         &app,
         Method::POST,
-        "/api/agent-loops",
+        "/api/routines",
         Some(json!({
             "agentId": scout_id,
             "name": "Invalid loop",
@@ -343,7 +340,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (both_status, _) = send_json(
         &app,
         Method::POST,
-        "/api/agent-loops",
+        "/api/routines",
         Some(json!({
             "agentId": scout_id,
             "name": "Invalid loop",
@@ -359,7 +356,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (status, created) = send_json(
         &app,
         Method::POST,
-        "/api/agent-loops",
+        "/api/routines",
         Some(json!({
             "agentId": scout_id,
             "name": "Release tracker",
@@ -376,12 +373,12 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     assert_eq!(created["intervalSecs"], 1200);
 
     // List loops.
-    let (status, listed) = send_json(&app, Method::GET, "/api/agent-loops", None).await;
+    let (status, listed) = send_json(&app, Method::GET, "/api/routines", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
 
     // Backdate next_run_at so heartbeat tick dispatches into AgentMessageStore.
-    sqlx::query("UPDATE agent_loops SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = ?")
+    sqlx::query("UPDATE routines SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = ?")
         .bind(&loop_id)
         .execute(pool.as_ref())
         .await
@@ -390,7 +387,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     assert_eq!(dispatched, 1);
 
     let messages: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT from_agent, to_agent, content FROM agent_messages WHERE to_agent = ? ORDER BY created_at",
+        "SELECT from_agent, to_agent, content FROM bot_messages WHERE to_agent = ? ORDER BY created_at",
     )
     .bind(scout_id)
     .fetch_all(pool.as_ref())
@@ -405,7 +402,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
         .record_failure(ItemKind::Agent, scout_id, "fail-0")
         .await
         .unwrap();
-    sqlx::query("UPDATE agent_loops SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = ?")
+    sqlx::query("UPDATE routines SET next_run_at = '2020-01-01T00:00:00Z' WHERE id = ?")
         .bind(&loop_id)
         .execute(pool.as_ref())
         .await
@@ -416,7 +413,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (paused_run_status, _) = send_json(
         &app,
         Method::POST,
-        &format!("/api/agent-loops/{loop_id}/run"),
+        &format!("/api/routines/{loop_id}/run"),
         Some(json!({})),
     )
     .await;
@@ -426,7 +423,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (status, _) = send_json(
         &app,
         Method::POST,
-        "/api/agents/scout/resume",
+        "/api/bots/scout/resume",
         Some(json!({})),
     )
     .await;
@@ -434,7 +431,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (run_status, run_body) = send_json(
         &app,
         Method::POST,
-        &format!("/api/agent-loops/{loop_id}/run"),
+        &format!("/api/routines/{loop_id}/run"),
         Some(json!({})),
     )
     .await;
@@ -446,7 +443,7 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (patch_status, patched) = send_json(
         &app,
         Method::PATCH,
-        &format!("/api/agent-loops/{loop_id}"),
+        &format!("/api/routines/{loop_id}"),
         Some(json!({
             "intervalSecs": null,
             "cronExpr": "15 * * * *",
@@ -463,12 +460,12 @@ async fn recurring_agent_loops_crud_dispatch_and_respect_auto_pause() {
     let (del_status, _) = send_json(
         &app,
         Method::DELETE,
-        &format!("/api/agent-loops/{loop_id}"),
+        &format!("/api/routines/{loop_id}"),
         None,
     )
     .await;
     assert_eq!(del_status, StatusCode::OK);
-    let (_, after_del) = send_json(&app, Method::GET, "/api/agent-loops", None).await;
+    let (_, after_del) = send_json(&app, Method::GET, "/api/routines", None).await;
     assert_eq!(after_del["items"].as_array().unwrap().len(), 0);
 
     let _ = std::fs::remove_dir_all(&home);
@@ -523,9 +520,9 @@ async fn disconnected_provider_allows_read_routes() {
     uuid::Uuid::parse_str(&scout.id).expect("offline bots have UUIDs");
 
     for uri in [
-        "/api/agents",
-        "/api/agents/scout/runtime",
-        "/api/agent-loops",
+        "/api/bots",
+        "/api/bots/scout/runtime",
+        "/api/routines",
         "/api/team-activity",
         "/api/skills",
         "/api/runs",
@@ -539,7 +536,7 @@ async fn disconnected_provider_allows_read_routes() {
     let (create_status, created) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         Some(json!({
             "name": "Projects Manager",
             "rules": "Always coordinate deliverables cleanly.",
@@ -550,14 +547,14 @@ async fn disconnected_provider_allows_read_routes() {
     assert_eq!(
         create_status,
         StatusCode::OK,
-        "offline POST /api/agents returned {created}"
+        "offline POST /api/bots returned {created}"
     );
     assert!(uuid::Uuid::parse_str(created["id"].as_str().unwrap()).is_ok());
     assert_eq!(created["slug"], "projects-manager");
     assert_eq!(created["name"], "Projects Manager");
     assert_eq!(created["rules"], "Always coordinate deliverables cleanly.");
 
-    let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/agents", None).await;
+    let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/bots", None).await;
     assert_eq!(agents_status, StatusCode::OK);
     assert!(agents_body["items"]
         .as_array()
@@ -566,15 +563,10 @@ async fn disconnected_provider_allows_read_routes() {
         .any(|item| item["slug"] == "scout"));
 
     // The starter catalog is gone; `catalog` now reads as a bot id that does not exist.
-    let (cat_status, _) = send_json(&app, Method::GET, "/api/agents/catalog", None).await;
+    let (cat_status, _) = send_json(&app, Method::GET, "/api/bots/catalog", None).await;
     assert_eq!(cat_status, StatusCode::NOT_FOUND);
-    let (install_status, _) = send_json(
-        &app,
-        Method::POST,
-        "/api/agents/catalog/scout/install",
-        None,
-    )
-    .await;
+    let (install_status, _) =
+        send_json(&app, Method::POST, "/api/bots/catalog/scout/install", None).await;
     assert_eq!(install_status, StatusCode::NOT_FOUND);
 
     let _ = std::fs::remove_dir_all(&home);
@@ -591,11 +583,11 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
     let (_, scout) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         Some(json!({"name":"scout", "greet":false})),
     )
     .await;
-    let (_, main) = send_json(&app, Method::GET, "/api/agents/main", None).await;
+    let (_, main) = send_json(&app, Method::GET, "/api/bots/main", None).await;
     let scout_id = scout["id"].as_str().unwrap();
     let main_id = main["id"].as_str().unwrap();
     // Seed a paused bot, a blocker message, and a daily spend budget alert.
@@ -607,7 +599,7 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, kind, state, created_at) \
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, kind, state, created_at) \
          VALUES ('msg-blk-1', ?1, ?2, 'Missing API token', 'blocker', 'pending', ?3)",
     )
     .bind(scout_id)
@@ -821,11 +813,11 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     let home = std::env::temp_dir().join(format!("rushdino-board-tasks-{}", uuid::Uuid::new_v4()));
     let (app, state) = create_test_app(&home).await;
 
-    let (_, main) = send_json(&app, Method::GET, "/api/agents/main", None).await;
+    let (_, main) = send_json(&app, Method::GET, "/api/bots/main", None).await;
     let (_, scout) = send_json(
         &app,
         Method::POST,
-        "/api/agents",
+        "/api/bots",
         Some(json!({"name":"scout", "greet":false})),
     )
     .await;
@@ -875,7 +867,7 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert!(dispatched["messageId"].as_str().is_some());
 
     let (msg_count, from_agent): (i64, String) =
-        sqlx::query_as("SELECT COUNT(*), MAX(from_agent) FROM agent_messages WHERE id = ?1")
+        sqlx::query_as("SELECT COUNT(*), MAX(from_agent) FROM bot_messages WHERE id = ?1")
             .bind(dispatched["messageId"].as_str().unwrap())
             .fetch_one(state.pool().as_ref())
             .await
@@ -983,7 +975,7 @@ async fn owner_can_inspect_waits_and_revoke_temporary_board_access() {
         let (_, bot) = send_json(
             &app,
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({"name":name,"greet":false,"create":true})),
         )
         .await;

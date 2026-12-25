@@ -139,7 +139,7 @@ impl AgentEngine {
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
         let provisional = matches!(origin, AdmissionOrigin::Routine(true));
         let routine_loop_id = if routine {
-            sqlx::query_scalar::<_, Option<String>>("SELECT loop_id FROM agent_messages WHERE id=?")
+            sqlx::query_scalar::<_, Option<String>>("SELECT loop_id FROM bot_messages WHERE id=?")
                 .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
                 .fetch_optional(self.pool.as_ref())
                 .await?
@@ -149,7 +149,7 @@ impl AgentEngine {
         };
         let routine_destination = if routine && !provisional {
             sqlx::query_scalar::<_, Option<String>>(
-                "SELECT root_chat_conversation_id FROM agent_messages WHERE id=?",
+                "SELECT root_chat_conversation_id FROM bot_messages WHERE id=?",
             )
             .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
             .fetch_optional(self.pool.as_ref())
@@ -164,7 +164,7 @@ impl AgentEngine {
         {
             crate::groups::wakes::operator_words(&self.pool, &conversation_id, &user_msg_id).await?
         } else if origin == AdmissionOrigin::DirectOperator
-            && turn == crate::caller::Turn::Main
+            && turn == crate::caller::TurnAuthority::Main
             && !space_binding.is_pinned_folder()
             && crate::caller::agent_turn(user_input).is_none()
         {
@@ -248,13 +248,14 @@ impl AgentEngine {
                 .then(|| self.operator.clone())
                 .flatten(),
             loop_id: routine_loop_id,
+            context_map_event_key: Some(format!("run:{run_id}")),
             ..Default::default()
         };
         tool_context.channel_group =
             crate::channel_turn::serves_channel_group(&self.pool, &tool_context).await;
 
         let effective_config = AgentConfig {
-            max_iterations: crate::mission_folders::iteration_limit(
+            max_iterations: crate::space_binding::iteration_limit(
                 tool_context.space_binding.is_space(),
                 self.config.max_iterations,
             ),
@@ -288,7 +289,7 @@ impl AgentEngine {
         })
         .await?;
         if origin == AdmissionOrigin::DirectOperator
-            && turn == crate::caller::Turn::Main
+            && turn == crate::caller::TurnAuthority::Main
             && desktop_turn
             && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
         {

@@ -203,7 +203,6 @@ Bots pick up this tool when a task needs it, so say which file you mean. It need
 ## Document reviews
 
 - Teammates can request **document reviews** directly on drafts so you can inspect feedback and approve or request changes side by side with the content.
-- Files and outputs can also be attached directly into chat via **Context Hub** so bots can reference them without copying paths manually.
 
 <Tip>
 Audio and song projects inside a Space open in the built-in [Music Studio](music.md).

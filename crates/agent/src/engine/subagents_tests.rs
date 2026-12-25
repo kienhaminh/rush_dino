@@ -65,17 +65,16 @@ const NON_READ_ONLY_TOOLS: &[&str] = &[
     "write",
     "edit",
     "bash",
-    "background_process",
     "routines",
     "manage_bots",
-    "message_agent",
+    "message_bot",
     "team_tasks",
     "group_chat",
     "follow_up",
     "send_user",
     "request_user_input",
     "render_ui",
-    "render_preview",
+    "preview_html",
     "runtime",
     "channel_send",
     "channel_react",
@@ -231,12 +230,12 @@ fn depth_limit_and_channel_group_refused() {
 
     // Background turn refused.
     ctx.conversation_id = Some("conv-1".to_owned());
-    ctx.turn = Turn::Background;
+    ctx.turn = TurnAuthority::Background;
     assert!(!SubagentRunner::is_spawn_context_allowed(&ctx));
     assert!(SubagentRunner::validate_spawn_context(&ctx).is_err());
 
     // Provisional routine turn refused.
-    ctx.turn = Turn::Main;
+    ctx.turn = TurnAuthority::Main;
     ctx.root_chat = Some(crate::runtime_context::RootChat {
         session_id: Some("routine:abc".to_owned()),
         conversation_id: "routine:abc".to_owned(),
@@ -253,13 +252,13 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         actor_id: "main".to_owned(),
         actor_is_main: true,
         desktop_turn: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         delegation_depth: 0,
         conversation_id: Some("desktop".to_owned()),
         session_id: Some("desktop".to_owned()),
         run_id: Some("parent-run".to_owned()),
         workspace_override: Some(PathBuf::from("/tmp/space-a")),
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned("m-a", "/tmp/space-a"),
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned("m-a", "/tmp/space-a"),
         source_reads: reads,
         channel_receipt_id: Some("rcpt-1".to_owned()),
         telegram_card_dm_id: Some("tg-1".to_owned()),
@@ -299,7 +298,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
         ),
     );
 
-    assert_eq!(child.turn, Turn::Background);
+    assert_eq!(child.turn, TurnAuthority::Background);
     assert!(!child.actor_is_main);
     assert!(!child.desktop_turn);
     assert_eq!(child.delegation_depth, 1);
@@ -539,7 +538,7 @@ async fn subagent_and_routines_tools_hidden_and_refused_in_subagent_turns() {
     let child_ctx = ToolExecutionContext {
         conversation_id: Some("subagent:r1".to_owned()),
         delegation_depth: 1,
-        turn: Turn::Background,
+        turn: TurnAuthority::Background,
         ..Default::default()
     };
     let group_ctx = ToolExecutionContext {

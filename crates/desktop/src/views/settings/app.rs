@@ -81,7 +81,7 @@ fn render_avatar_row(view: &SettingsView, rush: &RushTheme, cx: &App) -> AnyElem
         Some(preview),
         "Your avatar",
         None,
-        Some("Shown next to your messages in Direct chat, Groups, and Team feed.".to_owned()),
+        Some("Shown next to your messages in Home, Groups, and File chats.".to_owned()),
         actions,
         rush,
     )

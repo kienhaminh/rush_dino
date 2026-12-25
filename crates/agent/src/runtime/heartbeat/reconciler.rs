@@ -141,7 +141,7 @@ async fn reconcile_stuck_runs(
         // which do not insert into `peer_inbox_runs`.
         if let Some(routine_msg_id) = conv_id.as_deref().and_then(|c| c.strip_prefix("routine:")) {
             let linked_routine: Option<(Option<String>, String)> = sqlx::query_as(
-                "SELECT loop_id, state FROM agent_messages WHERE id = ?1 AND state = 'processing'",
+                "SELECT loop_id, state FROM bot_messages WHERE id = ?1 AND state = 'processing'",
             )
             .bind(routine_msg_id)
             .fetch_optional(pool)
@@ -166,7 +166,7 @@ async fn reconcile_stuck_runs(
         // Fail any linked still-processing teammate inbox message so existing recovery notifies Main.
         let linked: Option<(String, String)> = sqlx::query_as(
             "SELECT m.id, m.to_agent FROM peer_inbox_runs p \
-             JOIN agent_messages m ON m.id = p.message_id \
+             JOIN bot_messages m ON m.id = p.message_id \
              WHERE p.run_id = ?1 AND m.state = 'processing'",
         )
         .bind(&run_id)
@@ -236,7 +236,7 @@ async fn reconcile_stalled_tasks(
                 AND r.state NOT IN ('completed', 'failed', 'aborted')
           )
           AND NOT EXISTS (
-              SELECT 1 FROM agent_messages m
+              SELECT 1 FROM bot_messages m
               WHERE (m.id = t.last_message_id OR m.to_agent = t.assigned_agent)
                 AND m.state IN ('pending', 'processing')
           )
@@ -306,7 +306,7 @@ async fn reconcile_stalled_tasks(
             Some(prev_id) => sqlx::query(
                 "SELECT to_agent, root_chat_conversation_id, mission_id, root_run_id, \
                  outside_sources_json, artifact_refs_json \
-                 FROM agent_messages WHERE id = ?1",
+                 FROM bot_messages WHERE id = ?1",
             )
             .bind(prev_id)
             .fetch_optional(&mut *tx)
@@ -473,7 +473,7 @@ mod tests {
         .unwrap();
 
         sqlx::query(
-            "INSERT INTO agent_messages(id, queue_key, from_agent, to_agent, content, state, kind, created_at) \
+            "INSERT INTO bot_messages(id, queue_key, from_agent, to_agent, content, state, kind, created_at) \
              VALUES ('m-orphan', 'builder', 'main', 'builder', 'work', 'processing', 'request', ?)",
         )
         .bind(&stale)
@@ -489,7 +489,7 @@ mod tests {
 
         // Seed orphaned routine run (no `peer_inbox_runs` row).
         sqlx::query(
-            "INSERT INTO agent_loops(id, agent_id, name, prompt, interval_secs, enabled, created_at, updated_at) \
+            "INSERT INTO routines(id, agent_id, name, prompt, interval_secs, enabled, created_at, updated_at) \
              VALUES ('loop-1', 'builder', 'Routine', 'do work', 3600, 1, ?, ?)",
         )
         .bind(&stale)
@@ -498,7 +498,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO agent_messages(id, queue_key, from_agent, to_agent, content, state, kind, loop_id, created_at) \
+            "INSERT INTO bot_messages(id, queue_key, from_agent, to_agent, content, state, kind, loop_id, created_at) \
              VALUES ('m-routine', 'builder', 'loop', 'builder', 'routine work', 'processing', 'request', 'loop-1', ?)",
         )
         .bind(&stale)
@@ -506,7 +506,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO agent_loop_runs(id, loop_id, agent_id, message_id, status, started_at) \
+            "INSERT INTO routine_runs(id, loop_id, agent_id, message_id, status, started_at) \
              VALUES ('lr-1', 'loop-1', 'builder', 'm-routine', 'dispatched', ?)",
         )
         .bind(&stale)
@@ -548,19 +548,19 @@ mod tests {
             RunState::Failed
         );
         let msg_state: String =
-            sqlx::query_scalar("SELECT state FROM agent_messages WHERE id='m-orphan'")
+            sqlx::query_scalar("SELECT state FROM bot_messages WHERE id='m-orphan'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(msg_state, "failed");
         let routine_msg_state: String =
-            sqlx::query_scalar("SELECT state FROM agent_messages WHERE id='m-routine'")
+            sqlx::query_scalar("SELECT state FROM bot_messages WHERE id='m-routine'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_eq!(routine_msg_state, "failed");
         let loop_run_status: String =
-            sqlx::query_scalar("SELECT status FROM agent_loop_runs WHERE id='lr-1'")
+            sqlx::query_scalar("SELECT status FROM routine_runs WHERE id='lr-1'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -585,7 +585,7 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO agent_messages(id, queue_key, from_agent, to_agent, content, state, kind, \
+            "INSERT INTO bot_messages(id, queue_key, from_agent, to_agent, content, state, kind, \
              mission_id, root_run_id, root_chat_conversation_id, outside_sources_json, artifact_refs_json, created_at) \
              VALUES ('m-prev', ?, 'main', ?, 'orig', 'processed', 'handoff', \
              'mis-1', 'run-1', 'channel-tg-1', '[\"channel:tg-1\"]', '[\"docs/a.md\"]', ?)",

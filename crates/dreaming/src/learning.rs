@@ -62,7 +62,7 @@ pub(super) async fn eligible(conn: &mut SqliteConnection, id: &str) -> Result<bo
         AND (SELECT status FROM dream_calibration_checks WHERE route_key=json_extract(q.data_json,'$.route')
             ORDER BY id DESC LIMIT 1)='passed'
         AND NOT EXISTS (SELECT 1 FROM runtime_runs WHERE state NOT IN ('completed','failed','aborted'))
-        AND NOT EXISTS (SELECT 1 FROM agent_messages WHERE state IN ('pending','processing'))")
+        AND NOT EXISTS (SELECT 1 FROM bot_messages WHERE state IN ('pending','processing'))")
         .bind(id).fetch_optional(&mut *conn).await?;
     let Some(row) = row else { return Ok(false) };
     let data: Value = serde_json::from_str(row.get("data_json")).unwrap_or_default();

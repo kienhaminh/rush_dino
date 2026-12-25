@@ -448,7 +448,7 @@ async fn a_files_chat_holds_every_bot_except_those_removed_there() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,kind,state,mission_id,created_at) \
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,kind,state,mission_id,created_at) \
          SELECT 'a',m.id,l.id,'write it','request','processed','space-file-f','2026-01-01T00:00:04Z' \
          FROM bots m, bots l WHERE m.is_main=1 AND l.slug='lyrics' \
          UNION ALL \
@@ -517,13 +517,17 @@ async fn a_files_chat_holds_every_bot_except_those_removed_there() {
         .await
         .unwrap();
     let (wake, mission): (String, Option<String>) = sqlx::query_as(
-        "SELECT a.id,a.mission_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id WHERE w.group_message_id=?",
+        "SELECT a.id,a.mission_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id WHERE w.group_message_id=?",
     )
     .bind(&post.id)
     .fetch_one(pool.as_ref())
     .await
     .unwrap();
     assert_eq!(mission.as_deref(), Some("space-file-f"));
-    let (_, input) = wakes::turn_input(&pool, &wake).await.unwrap().unwrap();
+    let input = wakes::turn_input(&pool, &wake)
+        .await
+        .unwrap()
+        .unwrap()
+        .prompt;
     assert!(input.contains("Songs/One.song"), "{input}");
 }

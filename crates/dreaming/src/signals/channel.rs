@@ -72,7 +72,7 @@ turns AS MATERIALIZED (
         ON ?2 = COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') AND n.run_id = t.run AND n.conversation_id = t.conversation_id
         AND upper(trim(n.text, char(9,10,13,32))) <> ?3
     UNION ALL
-    SELECT t.trace, 'agent_message:' || a.id FROM turns t JOIN agent_messages a
+    SELECT t.trace, 'agent_message:' || a.id FROM turns t JOIN bot_messages a
         ON a.reply_to_message_id = t.receipt AND a.from_agent = ?2 AND a.to_agent = 'channel:' || t.id
         AND upper(trim(a.content, char(9,10,13,32))) <> ?3
     UNION ALL

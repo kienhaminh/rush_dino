@@ -64,7 +64,7 @@ async fn active_run_or_pending_inbox_blocks_silent_commit() {
         .unwrap();
     // Writer has a pending inbox message (or active run); main is completely idle.
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, state, created_at) \
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, state, created_at) \
          VALUES ('msg-1', 'main', 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'write draft', 'pending', '2026-12-03T00:00:00Z')",
     )
     .execute(pool.as_ref())
@@ -285,7 +285,7 @@ async fn hot_cache_cooldown_defers_commit_until_bot_sleeps() {
         ("applied", "active")
     );
 
-    let inbox_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_messages")
+    let inbox_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages")
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -409,13 +409,13 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
         .unwrap();
 
     sqlx::query(
-        "INSERT INTO mission_folders (mission_id, folder, space_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
+        "INSERT INTO space_bindings (mission_id, folder, space_id) VALUES ('m-alpha', '/tmp/alpha', 'proj-alpha')",
     )
     .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO agent_messages (id, from_agent, to_agent, content, mission_id, root_chat_conversation_id, created_at) \
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, mission_id, root_chat_conversation_id, created_at) \
          VALUES ('am-1', 'main', 'coder', 'fix build', 'm-alpha', 'desktop', '2026-12-03T00:00:00Z')",
     )
     .execute(&pool)
@@ -451,13 +451,13 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
         "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     );
 
-    // Case B: Memory supported only by project-pinned conversation -> project:<id>.
+    // Case B: Memory supported only by project-pinned conversation -> space:<id>.
     let proj_obs = obs(Some("inbox-coder@desktop"), Some("coder"));
     assert_eq!(
         infer_memory_scope(&pool, "memory", None, &[&proj_obs])
             .await
             .unwrap(),
-        "project:proj-alpha"
+        "space:proj-alpha"
     );
 
     // Case C: Memory supported only by one peer bot with no project -> bot:<id>.

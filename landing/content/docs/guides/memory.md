@@ -1,6 +1,6 @@
 ---
 title: "Memory & Knowledge"
-description: "How RushDino scopes memories across your workspace, per Space, and per bot, alongside the Knowledge base."
+description: "How RushDino scopes memories across your workspace, per Space, and per bot, alongside Policies and the Context Map."
 ---
 
 RushDino keeps one local memory store on your server so your team remembers context without you repeating the same instructions.
@@ -11,10 +11,10 @@ RushDino keeps one local memory store on your server so your team remembers cont
 2. **Per-Space memory** — project-specific decisions, file conventions, and context scoped to one [Space](spaces.md).
 3. **Per-bot memory** — lessons and operating notes belonging to a specific teammate.
 
-## Pinned instructions & Knowledge base
+## Pinned instructions & Policies
 
 - **Pinned instructions:** Durable preferences or rules you want bots to follow consistently stay pinned across turns.
-- **Knowledge base:** Longer reference notes and facts stored in the Knowledge base can be looked up on demand when a bot needs them for a task.
+- **Policies & Context Map:** Longer reference notes and versioned Policy pages can be discovered through the Context Map and loaded on demand when a bot needs them for a task.
 
 ## How memory is updated
 
@@ -26,4 +26,4 @@ Open **Brain** in the sidebar to see what your bots know and learn:
 
 - **Memory** lists records and pins grouped by scope. When Dreaming detects unresolved **Near collisions**, they appear at the top with **Keep newer**, **Keep older**, and **Keep both** actions (retirements remain undoable). **History** shows each change, with **Undo change** to take one back.
 - **Skills** lists skill updates and passive playbook proposals drafted by [Dreaming](dreaming.md), each with **Apply update** or **Dismiss**, above your installed skills.
-- **Learning** shows the improvement ledger, the learning gaps queued for research and the research briefs.
+- **Learning** (shown in **Developer mode**) shows the improvement ledger, the learning gaps queued for research and the research briefs.

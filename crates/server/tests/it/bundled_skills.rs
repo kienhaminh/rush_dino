@@ -264,7 +264,7 @@ async fn bundled_skills_install_and_survive_restarts() {
         .api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({"name": "note taker", "description": "Takes notes",
                         "systemPrompt": "You take notes.", "skills": "standup, cli-delegation"})),
         )

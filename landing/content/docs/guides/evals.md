@@ -3,7 +3,7 @@ title: "Evals & System Hill-Climb Tuning"
 description: "Import bot-agnostic TOML, JSON, or YAML eval suites, benchmark your current team from Main, and optimize bottlenecks with model selection and hard cost/token caps."
 ---
 
-**Settings › Evals** lets you evaluate your entire RushDino setup as a single system entering through your primary bot (`Main`) — whether you run 1 bot or a full team — and iteratively refine weak points with hill-climbing.
+**Settings › Evals** lets you evaluate your entire RushDino setup as a single system entering through your primary bot (**Main**, default display name **Dino**) — whether you run 1 bot or a full team — and iteratively refine weak points with hill-climbing.
 
 ## Workflow: Suites, Baseline, and Hill-Climb
 

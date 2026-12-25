@@ -199,8 +199,7 @@ impl TypedTool for ShellExecTool {
                     .process
                     .expect("process or async_after_ms was provided"),
             };
-            return super::background_process::BackgroundProcessTool::new(launcher.clone())
-                .run(ctx, process)
+            return super::background_process::run_process(launcher, ctx, process)
                 .await
                 .map(super::background_process::format_result);
         }

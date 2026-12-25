@@ -254,7 +254,7 @@ async fn search_unconsolidated_filters_past_checkpoint_and_respects_scopes() {
             10,
             &crate::memory_scope::RecallScopes {
                 bot: Some("scout".to_owned()),
-                project: None,
+                space: None,
             },
         )
         .await
@@ -303,7 +303,7 @@ async fn space_note_observation_never_leaks_to_other_space_or_non_space_chat() {
         let store = &store;
         let scopes = crate::memory_scope::RecallScopes {
             bot: bot.map(str::to_owned),
-            project: project.map(str::to_owned),
+            space: project.map(str::to_owned),
         };
         async move {
             store

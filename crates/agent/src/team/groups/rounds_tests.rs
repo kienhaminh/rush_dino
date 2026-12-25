@@ -102,7 +102,7 @@ impl Team {
     /// Queued turns as "bot phase", oldest first.
     async fn queue(&self) -> Vec<String> {
         sqlx::query_scalar(
-            "SELECT b.slug||' '||w.phase FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+            "SELECT b.slug||' '||w.phase FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
              JOIN bots b ON b.id=w.bot_id WHERE a.state='pending' AND w.cancelled=0 ORDER BY w.rowid",
         )
         .fetch_all(self.pool.as_ref())
@@ -112,14 +112,14 @@ impl Team {
 
     async fn begin(&self, slug: &str) -> String {
         let id: String = sqlx::query_scalar(
-            "SELECT w.message_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+            "SELECT w.message_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
              WHERE w.bot_id=? AND a.state='pending' AND w.cancelled=0 ORDER BY w.rowid LIMIT 1",
         )
         .bind(&self.bots[slug])
         .fetch_one(self.pool.as_ref())
         .await
         .unwrap_or_else(|_| panic!("{slug} has no turn queued"));
-        sqlx::query("UPDATE agent_messages SET state='processing' WHERE id=?")
+        sqlx::query("UPDATE bot_messages SET state='processing' WHERE id=?")
             .bind(&id)
             .execute(self.pool.as_ref())
             .await
@@ -228,7 +228,11 @@ async fn picked_bots_speak_in_turn_take_parts_and_the_lead_closes() {
     assert_eq!(team.queue().await, ["drums take"]);
 
     let turn = team.begin("drums").await;
-    let (_, input) = wakes::turn_input(&team.pool, &turn).await.unwrap().unwrap();
+    let input = wakes::turn_input(&team.pool, &turn)
+        .await
+        .unwrap()
+        .unwrap()
+        .prompt;
     assert!(input.contains("After you: @lyrics, @mixer."), "{input}");
     let drums = team.take("drums", "Chorus drums", &[]).await.unwrap();
     team.end(&turn, "I take the drums.").await;
@@ -236,7 +240,12 @@ async fn picked_bots_speak_in_turn_take_parts_and_the_lead_closes() {
     assert_eq!(team.queue().await, ["drums work", "lyrics take"]);
 
     let turn = team.begin("lyrics").await;
-    let (_, input) = wakes::turn_input(&team.pool, &turn).await.unwrap().unwrap();
+    let input = wakes::turn_input(&team.pool, &turn)
+        .await
+        .unwrap()
+        .unwrap()
+        .ephemeral_context
+        .content;
     assert!(input.contains("\"Chorus drums\""), "{input}");
     assert!(input.contains("@drums, under way"), "{input}");
     // One owner per part.
@@ -404,7 +413,7 @@ async fn a_failed_part_is_tried_again_then_moves_on_then_waits_for_the_operator(
 
 async fn conversation_queue(team: &Team, slug: &str) -> String {
     sqlx::query_scalar(
-        "SELECT a.queue_key FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT a.queue_key FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
          WHERE w.bot_id=? ORDER BY w.rowid DESC LIMIT 1",
     )
     .bind(&team.bots[slug])
@@ -426,7 +435,7 @@ async fn a_second_try_that_works_leaves_no_trace_of_the_failure() {
     team.end(&turn, "I take it.").await;
     team.fail("drums", "stream error").await;
     sqlx::query(
-        "UPDATE agent_messages SET not_before='2026-01-01T00:00:00+00:00' WHERE state='pending'",
+        "UPDATE bot_messages SET not_before='2026-01-01T00:00:00+00:00' WHERE state='pending'",
     )
     .execute(team.pool.as_ref())
     .await

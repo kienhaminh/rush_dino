@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::support::{self, signed::Signed, tool_llm::ToolHarness};
 
-const ROOT: &str = "/api/context-hub/sources";
+const ROOT: &str = "/api/context/sources";
 
 async fn start(api: &Signed, conversation: &str, name: &str, bytes: &[u8]) -> Value {
     let (status, result) = api
@@ -509,7 +509,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
         .api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({
                 "name":bot_slug, "description":"source reader", "systemPrompt":"Read the reference.",
                 "inboxEnabled":true, "greet":false, "create":true
@@ -543,7 +543,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    let assigned = h.api.post(&format!("/api/agents/{bot}/assign"), json!({
+    let assigned = h.api.post(&format!("/api/bots/{bot}/assign"), json!({
         "message":format!("Read this reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
     })).await;
     assert_eq!(assigned["conversationId"], bot);
@@ -792,13 +792,13 @@ async fn desktop_uploaded_image_reaches_model_without_polluting_context_hub() {
         "expected direct Role::User image_url from work/uploads without tool calls: {req}"
     );
 
-    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_hub_sources")
+    let hub_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM context_sources")
         .fetch_one(h.state.pool().as_ref())
         .await
         .unwrap();
     assert_eq!(
         hub_count, 0,
-        "Desktop chat image uploads must not pollute context_hub_sources"
+        "Desktop chat image uploads must not pollute context_sources"
     );
 
     h.stop().await;

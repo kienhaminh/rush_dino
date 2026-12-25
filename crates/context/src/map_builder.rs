@@ -1,7 +1,8 @@
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     fmt::Write as _,
+    sync::{Arc, Mutex, OnceLock},
     time::Instant,
 };
 
@@ -156,6 +157,51 @@ impl InMemoryGraph {
         }
 
         Ok(Self::from_parts(nodes, edges))
+    }
+
+    pub async fn load_cached(pool: &SqlitePool) -> Result<Arc<Self>> {
+        type GraphCache = Mutex<HashMap<String, (i64, Arc<InMemoryGraph>)>>;
+        static CACHE: OnceLock<GraphCache> = OnceLock::new();
+
+        let db_file: Option<String> = sqlx::query("PRAGMA database_list")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .find_map(|row| {
+                let name: String = row.try_get("name").ok()?;
+                (name == "main")
+                    .then(|| row.try_get::<String, _>("file").ok())
+                    .flatten()
+            });
+        let Some(db_file) = db_file.filter(|f| !f.is_empty()) else {
+            return Ok(Arc::new(Self::load_from_pool(pool).await?));
+        };
+        let version: Option<i64> = sqlx::query_scalar("SELECT version FROM kg_meta WHERE id = 1")
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+        let Some(version) = version else {
+            return Ok(Arc::new(Self::load_from_pool(pool).await?));
+        };
+
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some((cached_version, graph)) = guard.get(&db_file) {
+                if *cached_version == version {
+                    return Ok(Arc::clone(graph));
+                }
+            }
+        }
+
+        let loaded = Arc::new(Self::load_from_pool(pool).await?);
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() > 16 {
+                guard.clear();
+            }
+            guard.insert(db_file, (version, Arc::clone(&loaded)));
+        }
+        Ok(loaded)
     }
 
     pub fn node(&self, id: &str) -> Option<&KgNode> {
@@ -317,9 +363,14 @@ fn metapath_allowed(
 }
 
 fn tokenize_query(text: &str) -> BTreeSet<String> {
-    text.to_ascii_lowercase()
+    let lower = if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.to_lowercase()
+    };
+    lower
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-        .filter(|w| w.len() >= 3)
+        .filter(|w| w.chars().count() >= 3)
         .map(str::to_owned)
         .collect()
 }
@@ -1037,6 +1088,11 @@ fn render_with_budget(
                 let _ = writeln!(out, "- [{id}] has {count} more linked item(s)");
             }
         }
+        let tip = "\nTip: use `context_map` (inspect/expand/find) before broad searches; use `memory` for past dialogue/self notes.";
+        let with_tip = format!("{out}{tip}");
+        if estimate_tokens(&with_tip) <= max_tokens {
+            return with_tip.trim_end().to_owned();
+        }
 
         if estimate_tokens(&out) <= max_tokens {
             return out.trim_end().to_owned();
@@ -1075,7 +1131,7 @@ pub async fn build_context_map(
             }
         }
     }
-    let graph = InMemoryGraph::load_from_pool(pool).await?;
+    let graph = InMemoryGraph::load_cached(pool).await?;
     Ok(build_context_map_from_graph(
         &graph, &enriched, viewer, config,
     ))

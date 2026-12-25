@@ -111,7 +111,7 @@ async fn send(
 }
 
 async fn team(app: &axum::Router) -> Vec<Value> {
-    let (status, body) = request(app, "GET", "/api/agents").await;
+    let (status, body) = request(app, "GET", "/api/bots").await;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     serde_json::from_slice::<Value>(&body).expect("json")["items"]
         .as_array()

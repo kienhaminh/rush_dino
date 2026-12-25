@@ -117,7 +117,8 @@ pub struct RoutinesArgs {
     /// Routine id (`get`, `list_runs`, `update`, `delete`)
     pub id: Option<String>,
     /// Target bot id (`list`, `create`; peer bots are scoped to themselves)
-    pub agent_id: Option<String>,
+    #[serde(alias = "agent_id")]
+    pub bot_id: Option<String>,
     /// Routine or check-in display name (`create`, `update`)
     pub name: Option<String>,
     /// Prompt dispatched on each run (required unless `skill_name` is set)
@@ -138,7 +139,8 @@ pub struct RoutinesArgs {
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
     pub playbook_settings: Option<Option<serde_json::Map<String, serde_json::Value>>>,
     /// Optional previous one-shot check-in ID when chaining a follow-up check-in
-    pub parent_loop_id: Option<String>,
+    #[serde(alias = "parent_loop_id")]
+    pub parent_routine_id: Option<String>,
     /// Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
     pub max_rearms: Option<i64>,
     /// Optional long-horizon goal configuration (`create`; enforces recurring bounded checks)
@@ -236,7 +238,7 @@ impl TypedTool for RoutinesTool {
         // Routines and runs are the HTTP records, serialized in camelCase.
         Ok(snake_case_keys(match args.action {
             RoutineAction::List => {
-                let items = routines.list(args.agent_id.as_deref()).await?;
+                let items = routines.list(args.bot_id.as_deref()).await?;
                 json!({ "items": items })
             }
             RoutineAction::Get => json!(routines.get(args.id).await?),
@@ -247,7 +249,7 @@ impl TypedTool for RoutinesTool {
             RoutineAction::Create => json!(
                 routines
                     .create(NewRoutine {
-                        agent_id: args.agent_id,
+                        agent_id: args.bot_id,
                         name: args.name,
                         prompt: args.prompt,
                         schedule_kind: args.schedule_kind.map(|k| k.as_str().to_owned()),
@@ -259,7 +261,7 @@ impl TypedTool for RoutinesTool {
                             .playbook_settings
                             .flatten()
                             .map(serde_json::Value::Object),
-                        parent_loop_id: args.parent_loop_id,
+                        parent_loop_id: args.parent_routine_id,
                         max_rearms: args.max_rearms,
                         goal: args.goal.map(Into::into),
                         interval_secs: args.interval_secs.flatten(),

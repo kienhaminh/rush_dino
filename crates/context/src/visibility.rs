@@ -36,7 +36,7 @@ impl ViewerScope {
             return Ok(None);
         }
         let space: Option<Option<String>> =
-            sqlx::query_scalar("SELECT space_id FROM mission_folders WHERE mission_id = ?1")
+            sqlx::query_scalar("SELECT space_id FROM space_bindings WHERE mission_id = ?1")
                 .bind(mission)
                 .fetch_optional(pool)
                 .await?;
@@ -73,7 +73,7 @@ impl ViewerScope {
             }
             if let Some(msg_id) = current.strip_prefix("routine:") {
                 let row: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-                    "SELECT mission_id, root_chat_conversation_id FROM agent_messages WHERE id = ?1",
+                    "SELECT mission_id, root_chat_conversation_id FROM bot_messages WHERE id = ?1",
                 )
                 .bind(msg_id)
                 .fetch_optional(pool)
@@ -119,7 +119,7 @@ impl ViewerScope {
                     if !bot.is_empty() {
                         let mission_id: Option<String> = sqlx::query_scalar(
                             "SELECT a.mission_id \
-                             FROM agent_messages a \
+                             FROM bot_messages a \
                              WHERE lower(replace(a.to_agent, ' ', '-')) = ?1 \
                                AND a.root_chat_conversation_id = ?2 \
                                AND a.mission_id IS NOT NULL AND a.mission_id <> '' \

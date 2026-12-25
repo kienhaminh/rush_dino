@@ -28,7 +28,7 @@ async fn fresh_installation_has_heartbeat_enabled_without_idle_model_calls() {
     // Cover startup and real dispatcher ticks before any operator chat exists.
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     assert!(harness.requests.lock().unwrap().is_empty());
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM heartbeat_checks")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_follow_up_checks")
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
@@ -112,11 +112,11 @@ async fn a_board_follow_up_survives_restart_and_only_reports_a_matching_observat
             )
             .await;
     }
-    let goals: i64 = sqlx::query_scalar("SELECT count(*) FROM heartbeat_goals WHERE status='active' AND (julianday(wake_at)-julianday(created_at))*24 BETWEEN 1.9 AND 2.1")
+    let goals: i64 = sqlx::query_scalar("SELECT count(*) FROM task_follow_ups WHERE status='active' AND (julianday(wake_at)-julianday(created_at))*24 BETWEEN 1.9 AND 2.1")
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(goals, 3);
     let cancel_id: String =
-        sqlx::query_scalar("SELECT id FROM heartbeat_goals WHERE task_id='cancel-check'")
+        sqlx::query_scalar("SELECT id FROM task_follow_ups WHERE task_id='cancel-check'")
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
@@ -147,7 +147,7 @@ async fn a_board_follow_up_survives_restart_and_only_reports_a_matching_observat
     }));
     let blocked_request = second.llm.pause_request_containing("cancel-check");
     // Advance the persisted deadlines. The real scheduler discovers them after restart.
-    sqlx::query("UPDATE heartbeat_goals SET wake_at='2000-01-01T00:00:00Z'")
+    sqlx::query("UPDATE task_follow_ups SET wake_at='2000-01-01T00:00:00Z'")
         .execute(pool.as_ref())
         .await
         .unwrap();
@@ -159,7 +159,7 @@ async fn a_board_follow_up_survives_restart_and_only_reports_a_matching_observat
     blocked_request.release();
     wait_until("all three Board follow-ups settle", || async {
         let done: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM heartbeat_checks h JOIN agent_messages m
+            sqlx::query_scalar("SELECT count(*) FROM task_follow_up_checks h JOIN bot_messages m
                 ON m.id=h.message_id WHERE h.state IN ('completed','superseded') AND m.state='processed'")
                 .fetch_one(pool.as_ref())
                 .await
@@ -185,13 +185,13 @@ async fn a_board_follow_up_survives_restart_and_only_reports_a_matching_observat
         .contains("Board needs-review (Unassigned"));
     assert!(!updates.to_string().contains("Assigned to Alice"));
     let receipts: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM heartbeat_checks WHERE state='completed'")
+        sqlx::query_scalar("SELECT COUNT(*) FROM task_follow_up_checks WHERE state='completed'")
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
     assert_eq!(receipts, 2);
-    let superseded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM heartbeat_checks h
-        JOIN heartbeat_goals g ON g.id=h.goal_id WHERE g.status='cancelled' AND h.state='superseded'")
+    let superseded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM task_follow_up_checks h
+        JOIN task_follow_ups g ON g.id=h.goal_id WHERE g.status='cancelled' AND h.state='superseded'")
         .fetch_one(pool.as_ref()).await.unwrap();
     assert_eq!(superseded, 1);
     second.stop().await;

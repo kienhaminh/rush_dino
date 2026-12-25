@@ -99,10 +99,10 @@ fn routes_keep_the_token_in_the_body_and_escape_the_bot_id() {
     use crate::client::ApiClient;
     assert_eq!(
         ApiClient::telegram_path("main", ""),
-        "/api/agents/main/telegram"
+        "/api/bots/main/telegram"
     );
     assert_eq!(
         ApiClient::telegram_path("a/b", "/pair"),
-        "/api/agents/a%2Fb/telegram/pair"
+        "/api/bots/a%2Fb/telegram/pair"
     );
 }

@@ -42,14 +42,14 @@ generate_image	Create an illustration of a green dinosaur reading a book and sav
 generate_image	Make a watercolor landscape image for this Space project.
 generate_image	Illustrate a green dinosaur reading a book and save it as a PNG file.
 generate_image	Paint a watercolor landscape for this Space project.
-message_agent	Ask the security teammate to review the patch and send back evidence of any issues.
-message_agent	Send the designer a direct assignment with its scope and expected deliverable.
-message_agent	Ask the security teammate to review the patch and return evidence for any issues found.
-message_agent	Assign the design bot directly with the scope and expected deliverable.
-context_handoff	Leave a silent note for the next bot in this mission describing the unresolved findings, without waking it.
-context_handoff	Revise my existing frozen handoff note for the teammate with the latest evidence.
-context_handoff	Leave a silent handoff note for the next bot in this mission describing outstanding findings.
-context_handoff	Update the saved handoff note for the teammate with new evidence without waking the bot.
+message_bot	Ask the security teammate to review the patch and send back evidence of any issues.
+message_bot	Send the designer a direct assignment with its scope and expected deliverable.
+message_bot	Ask the security teammate to review the patch and return evidence for any issues found.
+message_bot	Assign the design bot directly with the scope and expected deliverable.
+context_handoff_write	Leave a silent note for the next bot in this mission describing the unresolved findings, without waking it.
+context_handoff_write	Revise my existing frozen handoff note for the teammate with the latest evidence.
+context_handoff_write	Leave a silent handoff note for the next bot in this mission describing outstanding findings.
+context_handoff_write	Update the saved handoff note for the teammate with new evidence without waking the bot.
 context_source	Read the exact revision of the file attached to this chat and cite its source link.
 context_source	Retrieve the next byte range of the uploaded attachment using its revision ID.
 context_source	Read the exact revision of the file attached to this conversation and cite its source link.
@@ -70,10 +70,10 @@ web_fetch	Extract the readable article from this exact public URL.
 web_fetch	Read the contents of the documentation link I supplied without using a browser session.
 web_fetch	Extract the readable article content from this public link.
 web_fetch	Read the documentation at the link I provided without a browser session.
-capabilities	Explain how I can request a coding CLI task on my own computer from desktop chat.
-capabilities	What is the supported route for asking the client machine to run a coding agent?
-capabilities	Explain how to request a coding command-line tool on my computer from desktop chat.
-capabilities	How can I request work from a coding agent on the client machine through the supported route?
+codex_request_guide	Explain how I can request a coding CLI task on my own computer from desktop chat.
+codex_request_guide	What is the supported route for asking the client machine to run a coding agent?
+codex_request_guide	Explain how to request a coding command-line tool on my computer from desktop chat.
+codex_request_guide	How can I request work from a coding agent on the client machine through the supported route?
 skill_load	Read the full instructions for the installed git-worktrees skill.
 skill_load	Load the enabled video-editing skill's procedure and referenced file path.
 skill_load	Read all instructions for the installed git-worktrees skill.
@@ -102,8 +102,6 @@ glob	Find files matching a filename pattern.
 glob	List source files with a given extension.
 grep	Search the code for a matching line.
 grep	Find text inside files using a regex.
-background_process	Start a development server in the background.
-background_process	Inspect logs or stop a running process.
 manage_bots	Delete a teammate from the team.
 manage_bots	Remove several teammates from my team.
 manage_bots	Remove the team of bots.
@@ -112,8 +110,8 @@ manage_bots	Inspect a bot's role responsibilities and instructions.
 manage_bots	Edit the bot instructions and responsibilities.
 view_image	Examine a local PNG screenshot and describe its colors.
 view_image	Look at this JPEG photograph to identify what is visible.
-render_preview	Preview the local HTML layout at a phone viewport.
-render_preview	Render the responsive design from index.html for review.
+preview_html	Preview the local HTML layout at a phone viewport.
+preview_html	Render the responsive design from index.html for review.
 render_ui	Build an interactive seat calculator widget with live controls inside chat.
 render_ui	Render a native chart and sortable table widget inside desktop chat.
 render_ui	Illustrate a clickable architecture diagram widget in the chat bubble.

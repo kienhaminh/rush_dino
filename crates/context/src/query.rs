@@ -14,8 +14,8 @@ use crate::{
     map_builder::{estimate_tokens, InMemoryGraph},
     store::{get_snapshot, record_telemetry, TelemetryRecord},
     types::{
-        mem_node_id, msg_node_id, truncate_summary, EdgeClass, KgNode, MapSelectedEdge, NodeKind,
-        TelemetrySignal, ViewerScope,
+        gmsg_node_id, mem_node_id, msg_node_id, note_node_id, task_node_id, truncate_summary,
+        EdgeClass, KgNode, MapSelectedEdge, NodeKind, TelemetrySignal, ViewerScope,
     },
 };
 
@@ -198,7 +198,7 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
             let row = sqlx::query(
                 "SELECT from_agent, to_agent, kind, content, reply_to_message_id, mission_id,
                         artifact_refs_json, created_at
-                 FROM agent_messages WHERE id = ?1",
+                 FROM bot_messages WHERE id = ?1",
             )
             .bind(mid)
             .fetch_optional(pool)
@@ -402,7 +402,7 @@ pub async fn inspect_nodes(
         )));
     }
 
-    let graph = InMemoryGraph::load_from_pool(pool).await?;
+    let graph = InMemoryGraph::load_cached(pool).await?;
     let snapshot_nodes: BTreeSet<String> = if let Some(ev) = event_key {
         get_snapshot(pool, ev, &viewer.bot_id)
             .await?
@@ -609,7 +609,7 @@ pub async fn expand_node(
         return Err(AppError::Validation("id is required".to_owned()));
     }
     let hops = hops.clamp(1, 2);
-    let graph = InMemoryGraph::load_from_pool(pool).await?;
+    let graph = InMemoryGraph::load_cached(pool).await?;
 
     let Some(root) = graph.node(id) else {
         return Ok(ExpandResult {
@@ -728,7 +728,7 @@ pub async fn expand_node(
     })
 }
 
-pub async fn find_nodes(
+pub async fn search_context_map(
     pool: &SqlitePool,
     query: &str,
     limit: Option<usize>,
@@ -740,10 +740,10 @@ pub async fn find_nodes(
         return Err(AppError::Validation("query is required".to_owned()));
     }
     let limit = limit.unwrap_or(8).clamp(1, 20);
-    let graph = InMemoryGraph::load_from_pool(pool).await?;
+    let graph = InMemoryGraph::load_cached(pool).await?;
 
     let terms: BTreeSet<String> = trimmed
-        .to_ascii_lowercase()
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
         .filter(|w| w.chars().count() >= 2)
         .map(str::to_owned)
@@ -754,7 +754,7 @@ pub async fn find_nodes(
         if !viewer.is_visible(node) || !is_active_display_node(node) {
             continue;
         }
-        let hay = format!("{} {}", node.id, node.summary).to_ascii_lowercase();
+        let hay = format!("{} {}", node.id, node.summary).to_lowercase();
         let hits = terms.iter().filter(|t| hay.contains(t.as_str())).count();
         if hits > 0 {
             let bonus = if node.kind == NodeKind::Task || node.kind == NodeKind::Mem {
@@ -767,6 +767,25 @@ pub async fn find_nodes(
     }
 
     if let Some(expr) = crate::types::build_fts5_match(trimmed, 2) {
+        if let Ok(kg_ids) = sqlx::query_scalar::<_, String>(
+            "SELECT n.id FROM kg_nodes_fts f
+             JOIN kg_nodes n ON f.rowid = n.rowid
+             WHERE kg_nodes_fts MATCH ?1
+             ORDER BY bm25(kg_nodes_fts) ASC LIMIT 16",
+        )
+        .bind(&expr)
+        .fetch_all(pool)
+        .await
+        {
+            for (rank, id) in kg_ids.into_iter().enumerate() {
+                if graph
+                    .node(&id)
+                    .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
+                {
+                    *score_map.entry(id).or_insert(0.0) += 1.6 - (rank as f64) * 0.05;
+                }
+            }
+        }
         if let Ok(mem_ids) = sqlx::query_scalar::<_, String>(
             "SELECT r.id FROM derived_records_fts f
              JOIN derived_records r ON f.rowid = r.rowid
@@ -779,25 +798,114 @@ pub async fn find_nodes(
         {
             for (rank, raw) in mem_ids.into_iter().enumerate() {
                 let id = mem_node_id(&raw);
-                if graph.node(&id).is_some_and(|n| viewer.is_visible(n)) {
+                if graph
+                    .node(&id)
+                    .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
+                {
                     *score_map.entry(id).or_insert(0.0) += 1.5 - (rank as f64) * 0.05;
                 }
             }
         }
-        if let Ok(msg_ids) = sqlx::query_scalar::<_, String>(
-            "SELECT m.id FROM messages_fts f
-             JOIN messages m ON f.rowid = m.rowid
-             WHERE messages_fts MATCH ?1
-             ORDER BY bm25(messages_fts) ASC LIMIT 12",
-        )
-        .bind(&expr)
-        .fetch_all(pool)
-        .await
-        {
-            for (rank, raw) in msg_ids.into_iter().enumerate() {
-                let id = msg_node_id(&raw);
-                if graph.node(&id).is_some_and(|n| viewer.is_visible(n)) {
-                    *score_map.entry(id).or_insert(0.0) += 1.2 - (rank as f64) * 0.05;
+    }
+
+    let mut body_terms: Vec<&str> = terms.iter().map(String::as_str).collect();
+    body_terms.sort_by(|a, b| {
+        b.chars()
+            .count()
+            .cmp(&a.chars().count())
+            .then_with(|| a.cmp(b))
+    });
+    body_terms.truncate(4);
+    for term in body_terms {
+        if term.is_ascii() {
+            let escaped = term
+                .replace('#', "##")
+                .replace('%', "#%")
+                .replace('_', "#_");
+            let pattern = format!("%{escaped}%");
+            for (sql, to_node_id, weight) in [
+                (
+                    "SELECT id FROM bot_tasks WHERE title LIKE ?1 ESCAPE '#' OR description LIKE ?1 ESCAPE '#' ORDER BY updated_at DESC LIMIT 8",
+                    task_node_id as fn(&str) -> String,
+                    1.0,
+                ),
+                (
+                    "SELECT id FROM bot_messages WHERE content LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
+                    msg_node_id as fn(&str) -> String,
+                    0.9,
+                ),
+                (
+                    "SELECT id FROM group_messages WHERE body LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
+                    gmsg_node_id as fn(&str) -> String,
+                    0.9,
+                ),
+                (
+                    "SELECT id FROM bot_task_notes WHERE body LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
+                    note_node_id as fn(&str) -> String,
+                    0.8,
+                ),
+            ] {
+                if let Ok(ids) = sqlx::query_scalar::<_, String>(sql)
+                    .bind(&pattern)
+                    .fetch_all(pool)
+                    .await
+                {
+                    for raw in ids {
+                        let id = to_node_id(&raw);
+                        if graph
+                            .node(&id)
+                            .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
+                        {
+                            *score_map.entry(id).or_insert(0.0) += weight;
+                        }
+                    }
+                }
+            }
+        } else {
+            // SQLite's built-in LIKE only case-folds ASCII; filter non-ASCII terms (e.g. Vietnamese) in Rust.
+            for (sql, to_node_id, weight) in [
+                (
+                    "SELECT id, COALESCE(title, '') || ' ' || COALESCE(description, '') FROM bot_tasks ORDER BY updated_at DESC LIMIT 200",
+                    task_node_id as fn(&str) -> String,
+                    1.0,
+                ),
+                (
+                    "SELECT id, COALESCE(content, '') FROM bot_messages ORDER BY created_at DESC LIMIT 200",
+                    msg_node_id as fn(&str) -> String,
+                    0.9,
+                ),
+                (
+                    "SELECT id, COALESCE(body, '') FROM group_messages ORDER BY created_at DESC LIMIT 200",
+                    gmsg_node_id as fn(&str) -> String,
+                    0.9,
+                ),
+                (
+                    "SELECT id, COALESCE(body, '') FROM bot_task_notes ORDER BY created_at DESC LIMIT 200",
+                    note_node_id as fn(&str) -> String,
+                    0.8,
+                ),
+            ] {
+                if let Ok(rows) = sqlx::query_as::<_, (String, String)>(sql)
+                    .fetch_all(pool)
+                    .await
+                {
+                    let mut matched = 0usize;
+                    for (raw, text) in rows {
+                        if !text.to_lowercase().contains(term) {
+                            continue;
+                        }
+                        let id = to_node_id(&raw);
+                        if graph
+                            .node(&id)
+                            .is_some_and(|n| viewer.is_visible(n) && is_active_display_node(n))
+                        {
+                            *score_map.entry(id).or_insert(0.0) += weight;
+                            matched += 1;
+                            if matched >= 8 {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }

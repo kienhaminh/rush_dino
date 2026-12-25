@@ -282,14 +282,8 @@ fn a_working_run_reports_what_the_bot_is_doing() {
     assert_eq!(activity(Some("edit")), Some(AgentActivity::Writing));
     assert_eq!(activity(Some("write")), Some(AgentActivity::Writing));
     assert_eq!(activity(Some("bash")), Some(AgentActivity::Running));
-    assert_eq!(
-        activity(Some("background_process")),
-        Some(AgentActivity::Running)
-    );
-    assert_eq!(
-        activity(Some("message_agent")),
-        Some(AgentActivity::Talking)
-    );
+    assert_eq!(activity(Some("bash")), Some(AgentActivity::Running));
+    assert_eq!(activity(Some("message_bot")), Some(AgentActivity::Talking));
     assert_eq!(activity(None), Some(AgentActivity::Thinking));
 
     // Nothing working, nothing to act out.

@@ -10,7 +10,10 @@ use crate::support::{
 };
 
 async fn export(h: &ToolHarness, query: &str) -> (usize, Vec<Value>) {
-    let response = h.api.get_raw(&format!("/api/sessions/export{query}")).await;
+    let response = h
+        .api
+        .get_raw(&format!("/api/conversations/export{query}"))
+        .await;
     assert_eq!(response.status(), StatusCode::OK, "{query}");
     assert_eq!(
         response.headers()["content-type"],
@@ -54,7 +57,7 @@ async fn an_export_holds_the_turn_its_tool_call_and_its_run() {
         .iter()
         .find(|line| line["conversation"]["id"] == "desktop")
         .expect("the desktop chat");
-    let main = h.api.get("/api/agents/main").await["id"].clone();
+    let main = h.api.get("/api/bots/main").await["id"].clone();
     assert_eq!(chat["bot"]["id"], main);
     let messages = chat["messages"].as_array().unwrap();
     let call = messages
@@ -96,7 +99,7 @@ async fn an_export_holds_the_turn_its_tool_call_and_its_run() {
         .api
         .call(
             reqwest::Method::GET,
-            "/api/sessions/export?since=yesterday",
+            "/api/conversations/export?since=yesterday",
             None,
         )
         .await;

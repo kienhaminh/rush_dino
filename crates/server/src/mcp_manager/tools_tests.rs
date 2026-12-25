@@ -531,7 +531,7 @@ async fn paired_group_request_routes_the_connector_question_to_private_desktop()
         "INSERT INTO channels(id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group')",
         "INSERT INTO channel_seats(channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','member')",
         "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('msg','group','in','42','Send this email','routed','11111111-1111-4111-8111-111111111111','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','Send this email','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','Send this email','processing','now')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }

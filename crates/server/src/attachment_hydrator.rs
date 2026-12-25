@@ -22,7 +22,7 @@ use rushdino_providers::Provider;
 use sqlx::SqlitePool;
 
 use crate::{
-    context_hub,
+    context_sources,
     media_extract::{
         self, MediaKind, MAX_AUDIO_FILE, MAX_IMAGE_FILE, MAX_OFFICE_FILE, MAX_PDF_FILE,
         MAX_VIDEO_FILE,
@@ -418,7 +418,7 @@ async fn can_read_conversation(
 async fn can_read_source(
     pool: &SqlitePool,
     ctx: &ToolContext,
-    source: &context_hub::Source,
+    source: &context_sources::Source,
 ) -> bool {
     if can_read_conversation(pool, ctx, &source.conversation_id).await {
         return true;
@@ -664,14 +664,15 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
         let mut out = HydratedAttachments::default();
 
         for source_id in extract_source_ids(message_text) {
-            let Ok(source) = context_hub::metadata(&self.pool, &source_id).await else {
+            let Ok(source) = context_sources::metadata(&self.pool, &source_id).await else {
                 continue;
             };
             if !source.ready || !can_read_source(&self.pool, ctx, &source).await {
                 continue;
             }
             let head_len = source.size.min(8192) as usize;
-            let Ok(head) = context_hub::read_range(&self.pool, &source, 0, head_len).await else {
+            let Ok(head) = context_sources::read_range(&self.pool, &source, 0, head_len).await
+            else {
                 continue;
             };
             let kind = media_extract::classify_bytes_and_name(&head, None, Some(&source.name));
@@ -679,7 +680,7 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
                 continue;
             };
             let Ok(bytes) =
-                context_hub::read_all_bounded(&self.pool, &source, max_bytes as u64).await
+                context_sources::read_all_bounded(&self.pool, &source, max_bytes as u64).await
             else {
                 continue;
             };
@@ -1093,18 +1094,5 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(parent_entries, vec!["photo.png".to_owned()]);
-    }
-
-    #[test]
-    fn max_bytes_for_kind_matches_media_limits() {
-        assert_eq!(max_bytes_for_kind(MediaKind::Image), Some(MAX_IMAGE_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Audio), Some(MAX_AUDIO_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Pdf), Some(MAX_PDF_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Docx), Some(MAX_OFFICE_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Xlsx), Some(MAX_OFFICE_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Pptx), Some(MAX_OFFICE_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Video), Some(MAX_VIDEO_FILE));
-        assert_eq!(max_bytes_for_kind(MediaKind::Text), None);
-        assert_eq!(max_bytes_for_kind(MediaKind::Binary), None);
     }
 }

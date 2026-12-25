@@ -9,7 +9,7 @@ use crate::agent_message_store::{insert_structured, AgentMessageStore, SendMessa
 use super::{MAX_RECONCILE_INTERVAL_SECS, MIN_RECONCILE_INTERVAL_SECS};
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct Goal {
+pub struct TaskFollowUp {
     pub id: String,
     pub request_key: String,
     pub chat_id: String,
@@ -69,7 +69,7 @@ const ELIGIBLE_CHAT: &str = "
         SELECT 1 FROM bots b WHERE c.id='desktop-peer:' || b.id AND b.is_main=0 AND b.inbox_enabled=1)))";
 
 const PEER_REQUEST: &str = "
-    SELECT content FROM agent_messages
+    SELECT content FROM bot_messages
     WHERE id=? AND from_agent='operator' AND to_agent=? AND kind='request'
       AND reply_to_message_id IS NULL AND root_chat_conversation_id IS NULL
       AND root_run_id IS NULL AND loop_id IS NULL AND hop_count=0
@@ -87,12 +87,12 @@ async fn valid_chat(conn: &mut SqliteConnection, chat: &str) -> Result<bool> {
 /// Recheck the exact generation under the same write lock used to consume its result.
 async fn block_lost_access(conn: &mut SqliteConnection, message: &str) -> Result<()> {
     sqlx::query(&format!(
-        "UPDATE heartbeat_goals AS g
+        "UPDATE task_follow_ups AS g
          SET status='waiting_input', blocker=CASE WHEN NOT EXISTS (
                  SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT}) THEN 'chat_unavailable'
                  ELSE 'board_task_unavailable' END, updated_at=?
          WHERE g.status='active' AND EXISTS (
-             SELECT 1 FROM heartbeat_checks h WHERE h.goal_id=g.id AND h.generation=g.generation
+             SELECT 1 FROM task_follow_up_checks h WHERE h.goal_id=g.id AND h.generation=g.generation
                AND h.message_id=? AND h.state='queued')
            AND (NOT EXISTS (SELECT 1 FROM bot_tasks t WHERE t.id=g.task_id)
              OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT}))",
@@ -145,7 +145,7 @@ impl HeartbeatStore {
         let next_self_heal = self_heal_enabled.unwrap_or(current.self_heal_enabled);
         let next_interval = reconcile_interval_secs.unwrap_or(current.reconcile_interval_secs);
         if current.enabled && !next_enabled {
-            sqlx::query("UPDATE heartbeat_goals SET generation=generation+1,updated_at=? WHERE status='active'")
+            sqlx::query("UPDATE task_follow_ups SET generation=generation+1,updated_at=? WHERE status='active'")
                 .bind(Utc::now().to_rfc3339())
                 .execute(&mut *tx)
                 .await?;
@@ -175,7 +175,7 @@ impl HeartbeatStore {
                 .fetch_one(&mut *tx)
                 .await?;
         if previous && !enabled {
-            sqlx::query("UPDATE heartbeat_goals SET generation=generation+1,updated_at=? WHERE status='active'")
+            sqlx::query("UPDATE task_follow_ups SET generation=generation+1,updated_at=? WHERE status='active'")
                 .bind(Utc::now().to_rfc3339())
                 .execute(&mut *tx)
                 .await?;
@@ -187,7 +187,7 @@ impl HeartbeatStore {
         tx.commit().await?;
         Ok(())
     }
-    pub(crate) async fn create(&self, input: CreateGoal) -> Result<Goal> {
+    pub(crate) async fn create(&self, input: CreateGoal) -> Result<TaskFollowUp> {
         if input.request_key.trim().is_empty()
             || input.request.trim().is_empty()
             || !["once", "until_assigned"].contains(&input.mode.as_str())
@@ -201,8 +201,8 @@ impl HeartbeatStore {
                 "heartbeat requires an active private operator chat".into(),
             ));
         }
-        let existing: Option<Goal> = sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM heartbeat_goals WHERE chat_id=? AND request_key=?"
+        let existing: Option<TaskFollowUp> = sqlx::query_as(&format!(
+            "SELECT {FIELDS} FROM task_follow_ups WHERE chat_id=? AND request_key=?"
         ))
         .bind(&input.chat_id)
         .bind(&input.request_key)
@@ -210,7 +210,7 @@ impl HeartbeatStore {
         .await?;
         if let Some(g) = existing {
             let initial: String =
-                sqlx::query_scalar("SELECT initial_wake_at FROM heartbeat_goals WHERE id=?")
+                sqlx::query_scalar("SELECT initial_wake_at FROM task_follow_ups WHERE id=?")
                     .bind(&g.id)
                     .fetch_one(&mut *tx)
                     .await?;
@@ -239,7 +239,7 @@ impl HeartbeatStore {
         let now = Utc::now().to_rfc3339();
         let id = Uuid::new_v4().to_string();
         sqlx::query(r#"
-            INSERT INTO heartbeat_goals(id,request_key,chat_id,task_id,request,mode,condition,wake_at,initial_wake_at,status,created_at,updated_at)
+            INSERT INTO task_follow_ups(id,request_key,chat_id,task_id,request,mode,condition,wake_at,initial_wake_at,status,created_at,updated_at)
             VALUES(?,?,?,?,?,?,?,?,?,'active',?,?)
             "#)
             .bind(&id)
@@ -254,7 +254,7 @@ impl HeartbeatStore {
             .bind(&now)
             .bind(&now)
             .execute(&mut *tx).await?;
-        let goal = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+        let goal = sqlx::query_as(&format!("SELECT {FIELDS} FROM task_follow_ups WHERE id=?"))
             .bind(&id)
             .fetch_one(&mut *tx)
             .await?;
@@ -306,8 +306,8 @@ impl HeartbeatStore {
              h.attempt, h.error, h.updated_at, \
              CAST(MAX(0, ROUND((julianday(h.queued_at)-julianday(h.due_at))*86400000)) AS INTEGER) AS queued_delay_ms, \
              CASE WHEN h.state='completed' THEN CAST(MAX(0, ROUND((julianday(h.updated_at)-julianday(h.queued_at))*86400000)) AS INTEGER) END AS completion_delay_ms \
-             FROM heartbeat_checks h \
-             JOIN heartbeat_goals g ON g.id=h.goal_id WHERE g.chat_id=? \
+             FROM task_follow_up_checks h \
+             JOIN task_follow_ups g ON g.id=h.goal_id WHERE g.chat_id=? \
              ORDER BY julianday(h.queued_at) DESC, h.rowid DESC LIMIT 20",
         )
         .bind(chat)
@@ -315,30 +315,30 @@ impl HeartbeatStore {
         .await?)
     }
 
-    pub(crate) async fn list(&self, chat: &str) -> Result<Vec<Goal>> {
+    pub(crate) async fn list(&self, chat: &str) -> Result<Vec<TaskFollowUp>> {
         let mut conn = self.pool.acquire().await?;
         if !valid_chat(&mut conn, chat).await? {
             return Err(AppError::Validation("chat unavailable".into()));
         }
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM heartbeat_goals WHERE chat_id=? ORDER BY created_at,id"
+            "SELECT {FIELDS} FROM task_follow_ups WHERE chat_id=? ORDER BY created_at,id"
         ))
         .bind(chat)
         .fetch_all(&mut *conn)
         .await?)
     }
-    pub async fn list_all(&self) -> Result<Vec<Goal>> {
+    pub async fn list_all(&self) -> Result<Vec<TaskFollowUp>> {
         Ok(sqlx::query_as(&format!(
-            "SELECT {FIELDS} FROM heartbeat_goals ORDER BY updated_at DESC, id"
+            "SELECT {FIELDS} FROM task_follow_ups ORDER BY updated_at DESC, id"
         ))
         .fetch_all(&self.pool)
         .await?)
     }
-    pub async fn list_all_with_titles(&self) -> Result<Vec<(Goal, Option<String>)>> {
+    pub async fn list_all_with_titles(&self) -> Result<Vec<(TaskFollowUp, Option<String>)>> {
         let goals = self.list_all().await?;
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT t.id, t.title FROM bot_tasks t \
-             JOIN heartbeat_goals g ON g.task_id = t.id",
+             JOIN task_follow_ups g ON g.task_id = t.id",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -359,14 +359,14 @@ impl HeartbeatStore {
                 .await?,
         )
     }
-    pub async fn update_status_operator(&self, id: &str, status: &str) -> Result<Goal> {
+    pub async fn update_status_operator(&self, id: &str, status: &str) -> Result<TaskFollowUp> {
         if !["active", "paused", "cancelled"].contains(&status) {
             return Err(AppError::Validation("invalid heartbeat status".into()));
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
             r#"
-            UPDATE heartbeat_goals
+            UPDATE task_follow_ups
             SET status=?,blocker=NULL,generation=generation+1,updated_at=?
             WHERE id=?
             AND status IN ('active','paused','waiting_input')
@@ -385,7 +385,7 @@ impl HeartbeatStore {
                 "goal unavailable or already in requested state".into(),
             ));
         }
-        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM task_follow_ups WHERE id=?"))
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
@@ -394,11 +394,11 @@ impl HeartbeatStore {
     }
     pub async fn delete(&self, id: &str) -> Result<bool> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query("DELETE FROM heartbeat_checks WHERE goal_id=?")
+        sqlx::query("DELETE FROM task_follow_up_checks WHERE goal_id=?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let deleted = sqlx::query("DELETE FROM heartbeat_goals WHERE id=?")
+        let deleted = sqlx::query("DELETE FROM task_follow_ups WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
             .await?
@@ -406,7 +406,12 @@ impl HeartbeatStore {
         tx.commit().await?;
         Ok(deleted > 0)
     }
-    pub(crate) async fn set_status(&self, chat: &str, id: &str, status: &str) -> Result<Goal> {
+    pub(crate) async fn set_status(
+        &self,
+        chat: &str,
+        id: &str,
+        status: &str,
+    ) -> Result<TaskFollowUp> {
         if !["active", "paused", "cancelled"].contains(&status) {
             return Err(AppError::Validation("invalid heartbeat status".into()));
         }
@@ -416,7 +421,7 @@ impl HeartbeatStore {
         }
         let changed = sqlx::query(
             r#"
-            UPDATE heartbeat_goals
+            UPDATE task_follow_ups
             SET status=?,blocker=NULL,generation=generation+1,updated_at=?
             WHERE id=?
             AND chat_id=?
@@ -437,7 +442,7 @@ impl HeartbeatStore {
                 "goal unavailable or already in requested state".into(),
             ));
         }
-        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM task_follow_ups WHERE id=?"))
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
@@ -449,12 +454,12 @@ impl HeartbeatStore {
         chat: &str,
         id: &str,
         wake: DateTime<Utc>,
-    ) -> Result<Goal> {
+    ) -> Result<TaskFollowUp> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if !valid_chat(&mut tx, chat).await? {
             return Err(AppError::Validation("chat unavailable".into()));
         }
-        let changed=sqlx::query("UPDATE heartbeat_goals SET wake_at=?,generation=generation+1,updated_at=? WHERE id=? AND chat_id=? AND status IN ('active','paused')")
+        let changed=sqlx::query("UPDATE task_follow_ups SET wake_at=?,generation=generation+1,updated_at=? WHERE id=? AND chat_id=? AND status IN ('active','paused')")
             .bind(wake.to_rfc3339())
             .bind(Utc::now().to_rfc3339())
             .bind(id)
@@ -463,7 +468,7 @@ impl HeartbeatStore {
         if changed == 0 {
             return Err(AppError::NotFound("active heartbeat goal not found".into()));
         }
-        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM heartbeat_goals WHERE id=?"))
+        let g = sqlx::query_as(&format!("SELECT {FIELDS} FROM task_follow_ups WHERE id=?"))
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
@@ -485,22 +490,22 @@ impl HeartbeatStore {
             return Ok(0);
         }
         sqlx::query(&format!(r#"
-            UPDATE heartbeat_goals
+            UPDATE task_follow_ups
             SET status='waiting_input', blocker=CASE WHEN NOT EXISTS (SELECT 1
             FROM bot_tasks t
-            WHERE t.id=heartbeat_goals.task_id) THEN 'board_task_unavailable' ELSE 'chat_unavailable' END, updated_at=?
+            WHERE t.id=task_follow_ups.task_id) THEN 'board_task_unavailable' ELSE 'chat_unavailable' END, updated_at=?
             WHERE status='active'
             AND julianday(wake_at)<=julianday(?)
-            AND (NOT EXISTS (SELECT 1 FROM bot_tasks t WHERE t.id=heartbeat_goals.task_id)
-              OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=heartbeat_goals.chat_id AND {ELIGIBLE_CHAT}))
+            AND (NOT EXISTS (SELECT 1 FROM bot_tasks t WHERE t.id=task_follow_ups.task_id)
+              OR NOT EXISTS (SELECT 1 FROM conversations c WHERE c.id=task_follow_ups.chat_id AND {ELIGIBLE_CHAT}))
             "#))
             .bind(now.to_rfc3339())
             .bind(now.to_rfc3339())
             .execute(&mut *tx).await?;
-        let goals: Vec<Goal> = sqlx::query_as(&format!(
+        let goals: Vec<TaskFollowUp> = sqlx::query_as(&format!(
             r#"
             SELECT {FIELDS}
-            FROM heartbeat_goals g
+            FROM task_follow_ups g
             WHERE g.status='active'
             AND julianday(g.wake_at)<=julianday(?)
             AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=g.chat_id AND {ELIGIBLE_CHAT})
@@ -508,7 +513,7 @@ impl HeartbeatStore {
             FROM bot_tasks t
             WHERE t.id=g.task_id)
             AND NOT EXISTS(SELECT 1
-            FROM heartbeat_checks h LEFT JOIN agent_messages m ON m.id=h.message_id
+            FROM task_follow_up_checks h LEFT JOIN bot_messages m ON m.id=h.message_id
             WHERE h.goal_id=g.id
             AND h.generation=g.generation
             AND (h.state='completed'
@@ -540,16 +545,16 @@ impl HeartbeatStore {
                 },
             )
             .await?;
-            sqlx::query("UPDATE agent_messages SET queue_key=? WHERE id=?")
+            sqlx::query("UPDATE bot_messages SET queue_key=? WHERE id=?")
                 .bind(format!("{}{}", super::QUEUE_PREFIX, goal.id))
                 .bind(&id)
                 .execute(&mut *tx)
                 .await?;
             sqlx::query(r#"
-            INSERT INTO heartbeat_checks(goal_id,generation,message_id,state,due_at,queued_at,updated_at)
+            INSERT INTO task_follow_up_checks(goal_id,generation,message_id,state,due_at,queued_at,updated_at)
             VALUES(?,?,?,'queued',?,?,?)
             ON CONFLICT(goal_id,generation) DO UPDATE
-            SET message_id=excluded.message_id,state='queued',attempt=heartbeat_checks.attempt+1,updated_at=excluded.updated_at
+            SET message_id=excluded.message_id,state='queued',attempt=task_follow_up_checks.attempt+1,updated_at=excluded.updated_at
             "#)
                 .bind(&goal.id)
             .bind(goal.generation)
@@ -566,14 +571,14 @@ impl HeartbeatStore {
         Ok(goals.len())
     }
     /// The returned scope is valid only until the next await; finish rechecks under lock.
-    pub(crate) async fn for_message(&self, id: &str) -> Result<Option<Goal>> {
+    pub(crate) async fn for_message(&self, id: &str) -> Result<Option<TaskFollowUp>> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM heartbeat_settings WHERE id=1")
             .fetch_one(&mut *tx)
             .await?;
         if !enabled {
             sqlx::query(
-                "UPDATE heartbeat_checks SET state='retry' WHERE message_id=? AND state='queued'",
+                "UPDATE task_follow_up_checks SET state='retry' WHERE message_id=? AND state='queued'",
             )
             .bind(id)
             .execute(&mut *tx)
@@ -586,7 +591,7 @@ impl HeartbeatStore {
         let goal = sqlx::query_as(
             "SELECT g.id, g.request_key, g.chat_id, g.task_id, g.request, g.mode, g.condition,
                     h.due_at AS wake_at, g.status, g.blocker, g.generation
-             FROM heartbeat_goals g JOIN heartbeat_checks h
+             FROM task_follow_ups g JOIN task_follow_up_checks h
                ON h.goal_id=g.id AND h.generation=g.generation
              WHERE g.status='active' AND h.message_id=? AND h.state='queued'",
         )
@@ -599,7 +604,7 @@ impl HeartbeatStore {
     pub(crate) async fn retry(&self, id: &str, error: &str, next: DateTime<Utc>) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let attempt: Option<i64> = sqlx::query_scalar(
-            "SELECT attempt FROM heartbeat_checks WHERE message_id=? AND state='queued'",
+            "SELECT attempt FROM task_follow_up_checks WHERE message_id=? AND state='queued'",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -612,13 +617,13 @@ impl HeartbeatStore {
         let next = next + Duration::minutes((5 * factor).min(60) - 5);
         sqlx::query(
             r#"
-            UPDATE heartbeat_goals
+            UPDATE task_follow_ups
             SET wake_at=?,updated_at=?
             WHERE status='active'
             AND EXISTS(SELECT 1
-            FROM heartbeat_checks h
-            WHERE h.goal_id=heartbeat_goals.id
-            AND h.generation=heartbeat_goals.generation
+            FROM task_follow_up_checks h
+            WHERE h.goal_id=task_follow_ups.id
+            AND h.generation=task_follow_ups.generation
             AND h.message_id=?
             AND h.state='queued')
             "#,
@@ -628,7 +633,7 @@ impl HeartbeatStore {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("UPDATE heartbeat_checks SET state='retry',error=?,updated_at=? WHERE message_id=? AND state='queued'")
+        sqlx::query("UPDATE task_follow_up_checks SET state='retry',error=?,updated_at=? WHERE message_id=? AND state='queued'")
             .bind(error)
             .bind(Utc::now().to_rfc3339())
             .bind(id)
@@ -640,13 +645,13 @@ impl HeartbeatStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             r#"
-            UPDATE heartbeat_goals
+            UPDATE task_follow_ups
             SET status='waiting_input', blocker=?, updated_at=?
             WHERE status='active'
             AND EXISTS (SELECT 1
-            FROM heartbeat_checks h
-            WHERE h.goal_id=heartbeat_goals.id
-            AND h.generation=heartbeat_goals.generation
+            FROM task_follow_up_checks h
+            WHERE h.goal_id=task_follow_ups.id
+            AND h.generation=task_follow_ups.generation
             AND h.message_id=?
             AND h.state='queued')
             "#,
@@ -700,7 +705,7 @@ impl HeartbeatStore {
             .await?;
         if !enabled {
             sqlx::query(
-                "UPDATE heartbeat_checks SET state='retry' WHERE message_id=? AND state='queued'",
+                "UPDATE task_follow_up_checks SET state='retry' WHERE message_id=? AND state='queued'",
             )
             .bind(id)
             .execute(&mut *tx)
@@ -709,13 +714,13 @@ impl HeartbeatStore {
             return Ok(false);
         }
         block_lost_access(&mut tx, id).await?;
-        let goal: Option<Goal> = sqlx::query_as(&format!(
+        let goal: Option<TaskFollowUp> = sqlx::query_as(&format!(
             r#"
             SELECT {FIELDS}
-            FROM heartbeat_goals g
+            FROM task_follow_ups g
             WHERE g.status='active'
             AND EXISTS(SELECT 1
-            FROM heartbeat_checks h
+            FROM task_follow_up_checks h
             WHERE h.goal_id=g.id
             AND h.generation=g.generation
             AND h.message_id=?
@@ -763,7 +768,7 @@ impl HeartbeatStore {
                 None
             };
             if source.is_none() {
-                sqlx::query("UPDATE heartbeat_goals SET status='waiting_input',blocker='operator_request_unavailable',updated_at=? WHERE id=?")
+                sqlx::query("UPDATE task_follow_ups SET status='waiting_input',blocker='operator_request_unavailable',updated_at=? WHERE id=?")
                     .bind(Utc::now().to_rfc3339()).bind(&goal.id).execute(&mut *tx).await?;
                 tx.commit().await?;
                 return Ok(false);
@@ -773,27 +778,27 @@ impl HeartbeatStore {
             None
         };
         let stamp = Utc::now().to_rfc3339();
-        sqlx::query("UPDATE heartbeat_checks SET state='completed',evidence=?,observed_at=?,updated_at=?,error=NULL WHERE message_id=?")
+        sqlx::query("UPDATE task_follow_up_checks SET state='completed',evidence=?,observed_at=?,updated_at=?,error=NULL WHERE message_id=?")
             .bind(evidence)
             .bind(observed_at.to_rfc3339())
             .bind(&stamp)
             .bind(id)
             .execute(&mut *tx).await?;
         if goal.mode == "once" || completed {
-            sqlx::query("UPDATE heartbeat_goals SET status='completed',updated_at=? WHERE id=?")
+            sqlx::query("UPDATE task_follow_ups SET status='completed',updated_at=? WHERE id=?")
                 .bind(&stamp)
                 .bind(&goal.id)
                 .execute(&mut *tx)
                 .await?;
         } else {
-            sqlx::query("UPDATE heartbeat_goals SET generation=generation+1,wake_at=?,updated_at=? WHERE id=?")
+            sqlx::query("UPDATE task_follow_ups SET generation=generation+1,wake_at=?,updated_at=? WHERE id=?")
             .bind(super::next_review(observed_at).to_rfc3339())
             .bind(&stamp)
             .bind(&goal.id)
             .execute(&mut *tx).await?;
         }
         let previously_notified: bool =
-            sqlx::query_scalar("SELECT notified FROM heartbeat_goals WHERE id=?")
+            sqlx::query_scalar("SELECT notified FROM task_follow_ups WHERE id=?")
                 .bind(&goal.id)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -853,7 +858,7 @@ impl HeartbeatStore {
                 }
             }
         }
-        sqlx::query("UPDATE heartbeat_goals SET notified=? WHERE id=?")
+        sqlx::query("UPDATE task_follow_ups SET notified=? WHERE id=?")
             .bind(next_notified)
             .bind(&goal.id)
             .execute(&mut *tx)
@@ -902,7 +907,7 @@ mod policy_tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO heartbeat_goals(id, request_key, task_id, chat_id, mode, condition, request, status, generation, wake_at, initial_wake_at, notified, created_at, updated_at) \
+            "INSERT INTO task_follow_ups(id, request_key, task_id, chat_id, mode, condition, request, status, generation, wake_at, initial_wake_at, notified, created_at, updated_at) \
              VALUES ('g-1', 'rk-1', 't-1', 'desktop', 'until_assigned', 'assigned', 'check', 'active', 1, ?1, ?1, 0, ?1, ?1)",
         )
         .bind(&now_str)
@@ -910,7 +915,7 @@ mod policy_tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO heartbeat_checks(goal_id, generation, message_id, state, due_at, queued_at, updated_at) \
+            "INSERT INTO task_follow_up_checks(goal_id, generation, message_id, state, due_at, queued_at, updated_at) \
              VALUES ('g-1', 1, 'm-1', 'queued', ?1, ?1, ?1)",
         )
         .bind(&now_str)
@@ -947,7 +952,7 @@ mod policy_tests {
             .unwrap();
         assert!(finished);
         let notified: bool =
-            sqlx::query_scalar("SELECT notified FROM heartbeat_goals WHERE id = 'g-1'")
+            sqlx::query_scalar("SELECT notified FROM task_follow_ups WHERE id = 'g-1'")
                 .fetch_one(pool.as_ref())
                 .await
                 .unwrap();

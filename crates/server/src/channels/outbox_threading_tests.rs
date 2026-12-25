@@ -14,7 +14,7 @@ async fn concurrent_messages_keep_their_threads_and_progress_does_not_hide_final
         "INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES ('r1','assistant','running','test','p','m','now','now'),('r2','assistant','running','test','p','m','now','now')",
         "INSERT INTO channel_turn_runs(run_id,inbound_id) VALUES ('r1','i1'),('r2','i2')",
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES ('n1','conv','r1','progress','Working','now'),('n2','conv','r2','progress','Second answer','now')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at) VALUES ('a1',(SELECT id FROM bots WHERE is_main=1),'channel:c','First answer','i1','now'),('a2',(SELECT id FROM bots WHERE is_main=1),'channel:c','Second answer','i2','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at) VALUES ('a1',(SELECT id FROM bots WHERE is_main=1),'channel:c','First answer','i1','now'),('a2',(SELECT id FROM bots WHERE is_main=1),'channel:c','Second answer','i2','now')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -69,7 +69,7 @@ async fn shared_inbound_keeps_each_bots_reply_once_and_in_the_same_thread() {
         "INSERT INTO runtime_runs(id,kind,state,title,provider,model,created_at,updated_at) VALUES ('r','assistant','running','test','p','m','now','now')",
         "INSERT INTO channel_turn_runs(run_id,inbound_id) VALUES ('r','i')",
         "INSERT INTO user_notifications(id,conversation_id,run_id,kind,text,created_at) VALUES ('n','conv','r','progress','same answer','now')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at) VALUES ('a1',(SELECT id FROM bots WHERE is_main=1),'channel:c','same answer','main-turn','now'),('a2','00000000-0000-4000-8000-000000000002','channel:c','same answer','member-turn','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,reply_to_message_id,created_at) VALUES ('a1',(SELECT id FROM bots WHERE is_main=1),'channel:c','same answer','main-turn','now'),('a2','00000000-0000-4000-8000-000000000002','channel:c','same answer','member-turn','now')",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }

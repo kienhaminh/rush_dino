@@ -149,7 +149,7 @@ pub async fn record_map_access_telemetry(
         });
     }
 
-    let graph = InMemoryGraph::load_from_pool(pool).await?;
+    let graph = InMemoryGraph::load_cached(pool).await?;
     let target_node = graph.node(accessed_node_id);
     let was_in_graph = target_node.is_some();
 
@@ -340,7 +340,7 @@ struct DerivedRowLite {
 }
 
 fn scope_for_derived(memory_scope: &str) -> (ScopeKind, String) {
-    if let Some(space) = memory_scope.strip_prefix("project:") {
+    if let Some(space) = memory_scope.strip_prefix("space:") {
         (ScopeKind::Space, space.to_owned())
     } else if let Some(bot) = memory_scope.strip_prefix("bot:") {
         (ScopeKind::Bot, bot.to_owned())

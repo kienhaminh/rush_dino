@@ -26,7 +26,7 @@ async fn event_trigger_wakes_sleeping_bot_with_untrusted_framing_and_suppresses_
         .api
         .call(
             Method::POST,
-            "/api/agents",
+            "/api/bots",
             Some(json!({
                 "name": "triage",
                 "greet": false,
@@ -102,7 +102,7 @@ async fn event_trigger_wakes_sleeping_bot_with_untrusted_framing_and_suppresses_
     let pool = open_db(home.path()).await;
     let mut processed = false;
     for _ in 0..100 {
-        let state: String = sqlx::query_scalar("SELECT state FROM agent_messages WHERE id = ?1")
+        let state: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id = ?1")
             .bind(&msg_id)
             .fetch_one(&pool)
             .await

@@ -52,7 +52,7 @@ async fn pauses_and_asks(agent: &str) {
     if agent != "main" {
         h.api
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({"name":agent, "description":"Scout", "systemPrompt":"Report findings",
                        "inboxEnabled":true, "greet":false, "create":true}),
             )
@@ -96,7 +96,7 @@ async fn pauses_and_asks(agent: &str) {
     }));
 
     h.api
-        .post(&format!("/api/agent-loops/{routine_id}/run"), json!({}))
+        .post(&format!("/api/routines/{routine_id}/run"), json!({}))
         .await;
 
     // At the limit, the question waits in the chat the routine reports to.
@@ -142,7 +142,7 @@ async fn pauses_and_asks(agent: &str) {
         .await;
     wait_until("the stopped routine's answer", || async {
         let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM agent_loop_runs WHERE loop_id=? ORDER BY started_at DESC LIMIT 1",
+            "SELECT status FROM routine_runs WHERE loop_id=? ORDER BY started_at DESC LIMIT 1",
         )
         .bind(&routine_id)
         .fetch_optional(pool.as_ref())

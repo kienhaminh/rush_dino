@@ -10,7 +10,7 @@ pub use reconciler::{
     MAX_STALL_NUDGES, MIN_RECONCILE_INTERVAL_SECS, STALL_TASK_HOURS, STUCK_RUN_MINUTES,
 };
 pub(crate) use store::CreateGoal;
-pub use store::{Goal, HeartbeatSettings, HeartbeatStore};
+pub use store::{HeartbeatSettings, HeartbeatStore, TaskFollowUp};
 
 /// The next installation-wide UTC review boundary, strictly after `now`.
 pub(crate) fn next_review(now: DateTime<Utc>) -> DateTime<Utc> {

@@ -18,15 +18,15 @@ pub(crate) enum TableClass {
 
 /// Every table of the current schema and its class. A table a migration adds must be listed.
 pub(crate) const TABLES: &[(&str, TableClass)] = &[
-    ("agent_loop_runs", TableClass::Carry),
-    ("agent_loops", TableClass::Carry),
-    ("agent_messages", TableClass::Carry),
+    ("routine_runs", TableClass::Carry),
+    ("routines", TableClass::Carry),
+    ("bot_messages", TableClass::Carry),
     ("auto_pause", TableClass::Carry),
     ("bot_experience_failures", TableClass::Carry),
     ("bot_experience_processed", TableClass::Carry),
     ("bot_experience_queue", TableClass::Carry),
     ("bot_personal_lessons", TableClass::Carry),
-    ("bot_seat_notes", TableClass::Carry),
+    ("bot_notes", TableClass::Carry),
     ("bot_self_rules", TableClass::Carry),
     ("bot_service_identities", TableClass::Carry),
     ("bot_task_log", TableClass::Carry),
@@ -61,13 +61,14 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("context_handoffs", TableClass::Carry),
     ("context_policy_bindings", TableClass::Carry),
     ("context_policy_turns", TableClass::Carry),
-    ("knowledge_revisions", TableClass::Carry),
+    ("policy_revisions", TableClass::Carry),
     ("kg_edges", TableClass::Carry),
     ("kg_map_snapshots", TableClass::RuntimeOnly),
     ("kg_map_telemetry", TableClass::Trace),
+    ("kg_meta", TableClass::Carry),
     ("kg_nodes", TableClass::Carry),
-    ("context_hub_pieces", TableClass::Carry),
-    ("context_hub_sources", TableClass::Carry),
+    ("context_source_pieces", TableClass::Carry),
+    ("context_sources", TableClass::Carry),
     ("conversation_change_meta", TableClass::Carry),
     ("conversation_changes", TableClass::Carry),
     ("conversation_feed_generations", TableClass::Carry),
@@ -107,14 +108,14 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("eval_suites", TableClass::Carry),
     ("event_trigger_deliveries", TableClass::Carry),
     ("event_trigger_receipts", TableClass::Carry),
-    ("agent_loop_occurrences", TableClass::Carry),
+    ("routine_occurrences", TableClass::Carry),
     // What this server saw of its connectors' tools: another server pins its own listing.
     ("mcp_tool_pins", TableClass::ServerIdentity),
     ("peer_inbox_runs", TableClass::Carry),
-    ("agent_loop_goals", TableClass::Carry),
+    ("routine_goals", TableClass::Carry),
     ("heartbeat_settings", TableClass::Carry),
-    ("heartbeat_goals", TableClass::Carry),
-    ("heartbeat_checks", TableClass::Carry),
+    ("task_follow_ups", TableClass::Carry),
+    ("task_follow_up_checks", TableClass::Carry),
     ("proactive_deliveries", TableClass::RuntimeOnly),
     ("task_stall_nudges", TableClass::RuntimeOnly),
     ("process_wakes", TableClass::RuntimeOnly),
@@ -126,7 +127,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("guidance_measurements", TableClass::Carry),
     ("memory_file_import", TableClass::Carry),
     ("messages", TableClass::Carry),
-    ("mission_folders", TableClass::Carry),
+    ("space_bindings", TableClass::Carry),
     ("observations", TableClass::Carry),
     // The operator's own id travels with the data, so earlier messages stay theirs.
     ("operator", TableClass::Carry),
@@ -187,14 +188,15 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
 
 /// Full-text indexes: carried with the tables they index (their shadow tables share the prefix).
 #[cfg(test)]
-pub(crate) const FULL_TEXT_INDEXES: &[&str] = &["derived_records_fts", "messages_fts"];
+pub(crate) const FULL_TEXT_INDEXES: &[&str] =
+    &["derived_records_fts", "kg_nodes_fts", "messages_fts"];
 
 /// Columns that may hold a path inside the runtime home; an import moves them to its own home.
 /// Only values under the old home change, so a folder outside it (a linked Space) stays as it is.
 pub(crate) const PATH_COLUMNS: &[(&str, &str)] = &[
     ("spaces", "path"),
-    ("mission_folders", "folder"),
-    ("mission_folders", "retired_folder"),
+    ("space_bindings", "folder"),
+    ("space_bindings", "retired_folder"),
 ];
 
 /// Runtime-home folders a bundle carries whole: the bots' workspaces, skills, documents and work

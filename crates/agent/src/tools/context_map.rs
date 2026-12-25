@@ -8,7 +8,7 @@ use sqlx::SqlitePool;
 
 use rushdino_common::{AppError, Result};
 use rushdino_context::{
-    expand_node, find_nodes, inspect_nodes, AudienceKind, ExpandMode, ViewerScope,
+    expand_node, inspect_nodes, search_context_map, AudienceKind, ExpandMode, ViewerScope,
 };
 
 use crate::{
@@ -77,7 +77,7 @@ fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
         || !ctx.source_reads.outside().is_empty()
     {
         AudienceKind::Outside
-    } else if ctx.turn == crate::caller::Turn::Background || ctx.delegation_depth > 0 {
+    } else if ctx.turn == crate::caller::TurnAuthority::Background || ctx.delegation_depth > 0 {
         AudienceKind::Team
     } else if ctx.desktop_turn {
         AudienceKind::DesktopMain
@@ -89,8 +89,9 @@ fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
 }
 
 fn event_key_for_context(ctx: &ToolContext) -> Option<&str> {
-    ctx.channel_receipt_id
+    ctx.context_map_event_key
         .as_deref()
+        .or(ctx.channel_receipt_id.as_deref())
         .or(ctx.group_task_receipt.as_deref())
         .or(ctx.conversation_id.as_deref())
 }
@@ -140,6 +141,10 @@ impl TypedTool for ContextMapTool {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Agents)
     }
 
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        channel_turn::channel_of_context(ctx).is_none() && ctx.telegram_card_dm_id.is_none()
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         let audience = audience_for_context(ctx);
         let viewer = ViewerScope::load_for_turn_with_conversation(
@@ -180,7 +185,7 @@ impl TypedTool for ContextMapTool {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| AppError::Validation("query is required for find".into()))?;
                 let limit = args.limit.map(|n| n.clamp(1, 20) as usize);
-                let res = find_nodes(&self.pool, query, limit, &viewer, event_key).await?;
+                let res = search_context_map(&self.pool, query, limit, &viewer, event_key).await?;
                 Ok(json!(res))
             }
         }
@@ -194,7 +199,7 @@ mod tests;
 #[cfg(test)]
 mod audience_tests {
     use super::*;
-    use crate::caller::Turn;
+    use crate::caller::TurnAuthority;
 
     #[test]
     fn outside_taint_background_and_delegation_restrict_context_map_audience() {
@@ -208,7 +213,7 @@ mod audience_tests {
         assert_eq!(audience_for_context(&ctx), AudienceKind::Team);
 
         ctx.delegation_depth = 0;
-        ctx.turn = Turn::Background;
+        ctx.turn = TurnAuthority::Background;
         assert_eq!(audience_for_context(&ctx), AudienceKind::Team);
 
         ctx.source_reads.record_outside("web_fetch");

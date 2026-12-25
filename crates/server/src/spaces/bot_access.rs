@@ -1,5 +1,5 @@
 //! My Space is unavailable to outside channels and server-folder missions.
-use rushdino_agent::{caller::Turn, channel_turn::channel_of_context, ToolContext};
+use rushdino_agent::{caller::TurnAuthority, channel_turn::channel_of_context, ToolContext};
 use rushdino_common::{AppError, Result};
 
 use super::{Space, SpaceStore};
@@ -48,7 +48,7 @@ impl SpaceStore {
         ctx: &ToolContext,
         space_id: &str,
     ) -> Result<()> {
-        if ctx.turn == Turn::Background {
+        if ctx.turn == TurnAuthority::Background {
             return Err(AppError::forbidden(
                 "background_turn_read_only",
                 "a background session cannot change Space files",

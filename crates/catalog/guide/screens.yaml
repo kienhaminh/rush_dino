@@ -17,7 +17,7 @@
 - id: brain
   name: Brain
   where: Sidebar › Brain (⌘2).
-  summary: What the bots remember and learn, in the Memory, Skills and Learning tabs.
+  summary: What the bots remember and learn, in the Memory, Skills, and (in Developer mode) Learning tabs.
   docs:
     - guides/memory.md
     - guides/skills.md
@@ -41,7 +41,7 @@
 - id: my_space
   name: My Space
   where: Sidebar › My Space (⌘5).
-  summary: The files you and the bots work on, in My Space and linked folders; each file opens in its own window with a team chat.
+  summary: The files you and the bots work on in My Space; each file opens in the same app window with a team chat.
   docs:
     - guides/spaces.md
     - guides/music.md

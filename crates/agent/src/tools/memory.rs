@@ -298,7 +298,7 @@ impl MemoryTool {
         const MAX_ATTR_CHARS: usize = 120;
         const MAX_NOTES_PER_RUN: i64 = 5;
 
-        if ctx.delegation_depth > 0 || ctx.turn == crate::caller::Turn::Background {
+        if ctx.delegation_depth > 0 || ctx.turn == crate::caller::TurnAuthority::Background {
             return Err(AppError::forbidden(
                 "note_observation_forbidden",
                 "note_observation is unavailable inside subagent or background turns",

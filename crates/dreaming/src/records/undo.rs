@@ -270,6 +270,7 @@ async fn restore(
     .bind(&now)
     .execute(&mut **tx)
     .await?;
+    rushdino_context::sync_derived_record_by_id_in(tx, &current.id, None).await?;
     Ok(())
 }
 
@@ -291,6 +292,7 @@ async fn detach(
         .bind(Utc::now().to_rfc3339())
         .execute(&mut **tx)
         .await?;
+    rushdino_context::sync_derived_record_by_id_in(tx, record_id, None).await?;
     Ok(())
 }
 

@@ -486,7 +486,7 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 
 #[tokio::test]
 async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming_watches() {
-    let goal = "INSERT INTO heartbeat_goals (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
+    let goal = "INSERT INTO task_follow_ups (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
         VALUES ('goal', 'request', 'desktop', 'task', 'Check', 'once', 'unassigned', '2026-12-01', '2026-12-01', 'active', '2026-12-01', '2026-12-01')";
     let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
         VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
@@ -503,7 +503,7 @@ async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming
         1
     );
     assert_eq!(
-        text(&pool, "SELECT status FROM heartbeat_goals WHERE id='goal'").await,
+        text(&pool, "SELECT status FROM task_follow_ups WHERE id='goal'").await,
         "paused"
     );
     assert_eq!(
@@ -684,7 +684,7 @@ async fn hub_scope_references_follow_matched_spaces_and_conversations() {
         "INSERT INTO context_handoffs VALUES ('handoff','writer','space','s-space','rev')",
         "INSERT INTO context_handoff_snapshots VALUES ('event','writer','tg-source',NULL)",
         "INSERT INTO context_handoff_source_grants VALUES ('grant','file','writer','tg-source','operator',NULL)",
-        "INSERT INTO knowledge_revisions VALUES ('s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','x')",
+        "INSERT INTO policy_revisions VALUES ('s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','x')",
         "INSERT INTO context_policy_bindings VALUES ('policy','bot','writer','channel','ch-source','topic',0,'s-space','note.md','2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881','operator',NULL)",
     ]);
     let (_dir, pool, _) = merge(TARGET, &incoming).await;
@@ -818,8 +818,8 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
         "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
          ('sf-t', 't-space', 'shared.md', 'c-file-t', 'm-t')",
         "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
-         ('r-t', 'memory', 'proj', 'stack', 'project', 'project:t-space', 'positive', 'Uses Rust', 'active', '2026-12-01', '2026-12-01')",
-        "INSERT INTO knowledge_revisions VALUES ('t-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
+         ('r-t', 'memory', 'proj', 'stack', 'project', 'space:t-space', 'positive', 'Uses Rust', 'active', '2026-12-01', '2026-12-01')",
+        "INSERT INTO policy_revisions VALUES ('t-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
     ];
     let source = [
         "INSERT INTO spaces (id, name, path, managed) VALUES \
@@ -832,11 +832,11 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
         "INSERT INTO space_files (id, space_id, path, conversation_id, mission_id) VALUES \
          ('sf-s', 's-space', 'shared.md', 'c-file-s', 'm-s')",
         "INSERT INTO derived_records (id, kind, subject, attribute, claim_scope, memory_scope, polarity, text, status, created_at, updated_at) VALUES \
-         ('r-s-dup', 'memory', 'proj', 'stack', 'project', 'project:s-space', 'positive', 'Uses Rust', 'active', '2026-12-02', '2026-12-02'), \
-         ('r-s-new', 'memory', 'proj', 'lang', 'project', 'project:s-space', 'positive', 'Edition 2021', 'active', '2026-12-02', '2026-12-02')",
-        "INSERT INTO context_hub_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
+         ('r-s-dup', 'memory', 'proj', 'stack', 'project', 'space:s-space', 'positive', 'Uses Rust', 'active', '2026-12-02', '2026-12-02'), \
+         ('r-s-new', 'memory', 'proj', 'lang', 'project', 'space:s-space', 'positive', 'Edition 2021', 'active', '2026-12-02', '2026-12-02')",
+        "INSERT INTO context_sources (id, conversation_id, name, size, sha256, ready, updated_at) VALUES \
          ('src-okf', 'okf-resource:s-space', 'doc.pdf', 0, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 1, 1)",
-        "INSERT INTO knowledge_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
+        "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body'), \
          ('s-empty', 'orphan.md', '8f6372a8b1509601faa57ff3a292cfcccb95aa2325c18b8e50b0c035ea1648fe', 'same body')",
     ];
     let (_dir, pool, _) = merge(&target, &source).await;
@@ -851,7 +851,7 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
         "t-empty"
     );
     assert_eq!(
-        number(&pool, "SELECT COUNT(*) FROM knowledge_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
+        number(&pool, "SELECT COUNT(*) FROM policy_revisions WHERE space_id = 't-empty' AND path = 'orphan.md'").await,
         0
     );
     // Project memory scope remaps and deduplicates.
@@ -869,13 +869,13 @@ async fn merge_skips_empty_space_path_remaps_scopes_and_merges_colliding_space_f
             "SELECT memory_scope FROM derived_records WHERE id = 'r-s-new'"
         )
         .await,
-        "project:t-space"
+        "space:t-space"
     );
     // okf-resource conversation_id remaps to target space.
     assert_eq!(
         text(
             &pool,
-            "SELECT conversation_id FROM context_hub_sources WHERE id = 'src-okf'"
+            "SELECT conversation_id FROM context_sources WHERE id = 'src-okf'"
         )
         .await,
         "okf-resource:t-space"
@@ -908,7 +908,7 @@ async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
         &main,
         &[
             "INSERT INTO spaces (id, name, path, managed) VALUES ('t-space', 'Notes', '/x/notes', 1)",
-            "INSERT INTO knowledge_revisions VALUES ('t-space', 'page.md', 'rev1', 'local body')",
+            "INSERT INTO policy_revisions VALUES ('t-space', 'page.md', 'rev1', 'local body')",
         ],
     )
     .await;
@@ -916,7 +916,7 @@ async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
         &src,
         &[
             "INSERT INTO spaces (id, name, path, managed) VALUES ('s-space', 'Notes', '/x/notes', 1)",
-            "INSERT INTO knowledge_revisions VALUES ('s-space', 'page.md', 'rev1', 'other body')",
+            "INSERT INTO policy_revisions VALUES ('s-space', 'page.md', 'rev1', 'other body')",
         ],
     )
     .await;
@@ -927,5 +927,5 @@ async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
         .await
         .unwrap();
     let error = merge_database(&mut conn).await.unwrap_err().to_string();
-    assert!(error.contains("knowledge_revisions"), "{error}");
+    assert!(error.contains("policy_revisions"), "{error}");
 }

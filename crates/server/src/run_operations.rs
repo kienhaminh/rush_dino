@@ -239,12 +239,11 @@ async fn start_with_mission(
                 "conversation belongs to a different Space mission".into(),
             ));
         }
-        let pinned: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1)",
-        )
-        .bind(&bound_mission)
-        .fetch_one(state.pool().as_ref())
-        .await?;
+        let pinned: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id = ?1)")
+                .bind(&bound_mission)
+                .fetch_one(state.pool().as_ref())
+                .await?;
         if pinned {
             return Err(AppError::forbidden(
                 "legacy_space_mission",
@@ -529,7 +528,7 @@ pub(crate) async fn steer_http_run(
         .await?;
         if let Some(bound_mission) = space_mission.filter(|s| !s.trim().is_empty()) {
             let pinned: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM mission_folders WHERE mission_id = ?1)",
+                "SELECT EXISTS(SELECT 1 FROM space_bindings WHERE mission_id = ?1)",
             )
             .bind(&bound_mission)
             .fetch_one(state.pool().as_ref())

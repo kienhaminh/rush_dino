@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "art-direction/SKILL.md",
-      "sha256": "fea82f7583be9a40648f608f1c38de820654fb00b1d6223e56225aa2bb47a786"
+      "sha256": "d0e7f049381733e6d9ae6f6183ece5a2fac5d4424071fc11a5f33fa09b7ea597"
     },
     {
       "path": "cli-delegation/SKILL.md",
@@ -15,7 +15,7 @@
     },
     {
       "path": "design-iteration/SKILL.md",
-      "sha256": "d7d2468186bafca59f7031b6ec4bb68827c26b9731e520a1933c808b78a89148"
+      "sha256": "235299dfdb8909de3223c671a5a65ea9daaafe06f7918666873f523741fad60d"
     },
     {
       "path": "emil-design-eng/LICENSE.txt",
@@ -35,7 +35,7 @@
     },
     {
       "path": "frontend-design/SKILL.md",
-      "sha256": "3cebb1cc63515f9fb9a6f33da82368e1d7ede1846a0de4e2464f42e1641f001a"
+      "sha256": "2c373cef8a4cf9d9d9bd27c1dadf3b62ed1f151ccb6b20124364002ffaf564a6"
     },
     {
       "path": "frontend-design/references/studio.md",
@@ -111,15 +111,15 @@
     },
     {
       "path": "visual-critique/SKILL.md",
-      "sha256": "a7d93daa35ca2034f2c132ebafaea3f0daa68a7f5cbd881b21d77268a956bbbe"
+      "sha256": "05a2b10ba4a5fba58d65b9fdaa46a24b3c054da78fb6bf49614384134ea04612"
     },
     {
       "path": "visual-design/SKILL.md",
-      "sha256": "d0a8b3ce6639f0c2721366318342bc32500927828495177f2f01be9c210e0c3c"
+      "sha256": "c0c8d99dc062ca229996c047997c460a6889f1b77f870f0d797eac55ec21f452"
     },
     {
       "path": "visual-research/SKILL.md",
-      "sha256": "cc412cc1bbc4392b821be90d6f3830f42797b740b8d83170235c7e24d727ec2f"
+      "sha256": "dfeb0b6f518f38ca89d850de6c74d392d40ab6a0deb5d367a9ab93205abec19f"
     }
   ]
 }

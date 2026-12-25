@@ -227,7 +227,7 @@ async fn offline_app_smoke_covers_core_routes() {
     expected.insert("smoke-skill");
     assert_eq!(skill_names, expected);
 
-    let (status, sessions) = send_empty(&app, Method::GET, "/api/sessions").await;
+    let (status, sessions) = send_empty(&app, Method::GET, "/api/conversations/summaries").await;
     assert_eq!(status, StatusCode::OK);
     let session_ids: Vec<&str> = sessions["items"]
         .as_array()
@@ -248,7 +248,7 @@ async fn offline_app_smoke_covers_core_routes() {
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri("/api/sessions")
+                .uri("/api/conversations/summaries")
                 .header("content-type", "application/json")
                 .body(Body::from(json!({ "title": "Extra" }).to_string()))
                 .expect("build request"),

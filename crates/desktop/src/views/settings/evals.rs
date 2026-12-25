@@ -1,4 +1,4 @@
-//! Settings › Evals: bot-agnostic system evals entered via Main (`Zulius`), 3-role model
+//! Settings › Evals: bot-agnostic system evals entered via Main (default display name `Dino`), 3-role model
 //! selection, USD/token cost controls, standalone baseline diagnosis, 2-tier hill-climb
 //! optimization across the live team, and bundle apply/rollback.
 

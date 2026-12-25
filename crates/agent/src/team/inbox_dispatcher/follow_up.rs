@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::InboxDispatcher;
 use crate::{
     bot_tasks::BotTaskStore,
-    heartbeat::{Goal, HeartbeatStore},
+    heartbeat::{HeartbeatStore, TaskFollowUp},
     tracing::{traced, Purpose},
 };
 
@@ -52,7 +52,7 @@ impl InboxDispatcher {
         &self,
         goals: &HeartbeatStore,
         message: &str,
-        goal: &Goal,
+        goal: &TaskFollowUp,
     ) -> Result<()> {
         self.safety.check_spend_budget().await?;
         let engine = self

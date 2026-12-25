@@ -125,7 +125,7 @@ async fn local_check_rejects_background_work_and_invalidates_revoked_grants() {
         ..args(SpaceAction::EnqueueLocalCheck, &space)
     };
     let background = ToolContext {
-        turn: rushdino_agent::caller::Turn::Background,
+        turn: rushdino_agent::caller::TurnAuthority::Background,
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -224,7 +224,7 @@ async fn linked_content_uses_active_link_and_same_bot_chat() {
         ..args(action, &space)
     };
     let queued = tool
-        .call(&ctx, request(SpaceAction::EnqueueLocalRead))
+        .call(&ctx, request(SpaceAction::ReadFile))
         .await
         .unwrap();
     assert_eq!(queued["state"], "waiting_for_device");
@@ -507,7 +507,6 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
         "default_space",
         "list_files",
         "read_file",
-        "enqueue_local_read",
         "enqueue_local_check",
         "local_job_status",
     ] {

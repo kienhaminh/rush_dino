@@ -23,12 +23,10 @@ async fn last_send_user_call_wins() {
         .await
         .unwrap();
     let registry = ToolRegistry::new();
-    registry.register(crate::tools::send_message::SendUserTool::new(Arc::new(
-        pool,
-    )));
+    registry.register(crate::tools::send_user::SendUserTool::new(Arc::new(pool)));
 
     let mut ctx = desktop_context();
-    ctx.turn = crate::caller::Turn::Main;
+    ctx.turn = crate::caller::TurnAuthority::Main;
     ctx.run_id = Some("run-1".to_owned());
     let outcome = dispatch_tool_calls(
         vec![
@@ -72,16 +70,14 @@ async fn other_tools_do_not_discard_a_sent_message() {
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
         .execute(&pool).await.unwrap();
     let registry = ToolRegistry::new();
-    registry.register(crate::tools::send_message::SendUserTool::new(Arc::new(
-        pool,
-    )));
+    registry.register(crate::tools::send_user::SendUserTool::new(Arc::new(pool)));
     registry.register(Scripted {
         name: "patient",
         timeout: None,
     });
 
     let mut ctx = desktop_context();
-    ctx.turn = crate::caller::Turn::Main;
+    ctx.turn = crate::caller::TurnAuthority::Main;
     ctx.run_id = Some("run-1".to_owned());
     let outcome = dispatch_tool_calls(
         vec![
@@ -124,9 +120,9 @@ fn desktop_context() -> ToolExecutionContext {
         conversation_id: Some("desktop".to_owned()),
         run_id: None,
         delegation_depth: 0,
-        turn: crate::caller::Turn::Agent,
+        turn: crate::caller::TurnAuthority::Agent,
         workspace_override: None,
-        space_binding: crate::mission_folders::SpaceBinding::None,
+        space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -315,8 +311,8 @@ async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
         crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
     assert!(tasks.concurrency_safe_for_args(&json!({"action": "list"})));
     assert!(tasks.concurrency_safe_for_args(&json!({"action": "get"})));
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "list_agents"})));
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "get_agent"})));
+    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
+    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "update"})));
     assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
 
     let routines = crate::tools::routines::RoutinesTool::new(pool, agents);
@@ -341,7 +337,7 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     let mut ctx = desktop_context();
     ctx.actor_id = "pixel".to_owned();
     ctx.mission_id = Some("space-file-1".to_owned());
-    ctx.space_binding = crate::mission_folders::SpaceBinding::desktop("space-file-1");
+    ctx.space_binding = crate::space_binding::SpaceBinding::desktop("space-file-1");
     dispatch_tool_calls(
         vec![ToolCall {
             id: "call-1".to_owned(),

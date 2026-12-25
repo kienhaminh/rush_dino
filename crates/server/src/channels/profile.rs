@@ -1,7 +1,7 @@
 //! Profile changes use the calling bot's linked account and never enter the message outbox.
 use super::{attachment::AttachmentArgs, ChannelPlatformSlot};
 use crate::telegram::{TelegramMediaKind, TelegramMediaSource};
-use rushdino_agent::{caller::Turn, channel_turn::channel_of_context, ToolContext};
+use rushdino_agent::{caller::TurnAuthority, channel_turn::channel_of_context, ToolContext};
 use rushdino_common::{AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -38,7 +38,7 @@ pub(crate) enum ProfileChange {
 
 pub(crate) fn can_manage(ctx: &ToolContext) -> bool {
     !ctx.actor_id.trim().is_empty()
-        && ctx.turn != Turn::Background
+        && ctx.turn != TurnAuthority::Background
         && !ctx.channel_group
         && ctx.channel_receipt_id.is_none()
         && ctx.telegram_card_dm_id.is_none()
@@ -171,7 +171,7 @@ mod tests {
             assert!(!can_manage(&ctx));
         }
         ctx.root_chat = None;
-        ctx.turn = Turn::Background;
+        ctx.turn = TurnAuthority::Background;
         assert!(!can_manage(&ctx));
     }
 

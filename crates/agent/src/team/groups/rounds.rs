@@ -348,7 +348,7 @@ pub(super) async fn try_again(
         return Ok(false);
     }
     sqlx::query(
-        "UPDATE agent_messages SET state='pending',failure_reason=NULL,not_before=? WHERE id=?",
+        "UPDATE bot_messages SET state='pending',failure_reason=NULL,not_before=? WHERE id=?",
     )
     .bind((chrono::Utc::now() + RETRY_AFTER).to_rfc3339())
     .bind(message)
@@ -370,7 +370,7 @@ pub(super) async fn has_turn_ahead(
     bot: &str,
 ) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
            WHERE w.root_operator_id=?1 AND w.bot_id=?2 AND w.cancelled=0 AND a.state='pending') \
          OR EXISTS(SELECT 1 FROM group_speakers WHERE round_id=?1 AND bot_id=?2)",
     )
@@ -416,7 +416,7 @@ async fn advance_round(conn: &mut SqliteConnection, round: &mut Round) -> Result
 
 async fn is_busy(conn: &mut SqliteConnection, round: &Round) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
            WHERE w.root_operator_id=?1 AND w.cancelled=0 AND a.state IN ('pending','processing')) \
          OR (?2 AND EXISTS(SELECT 1 FROM group_rounds WHERE id=?1 AND hearing_id IS NOT NULL)) \
          OR (?2 AND EXISTS(SELECT 1 FROM group_speakers WHERE round_id=?1))",
@@ -431,7 +431,7 @@ async fn is_busy(conn: &mut SqliteConnection, round: &Round) -> Result<bool> {
 /// holds nobody up.
 async fn speak_next(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     let speaking: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
          WHERE w.root_operator_id=? AND w.phase='take' AND w.cancelled=0 \
            AND (a.state='processing' OR a.state='pending' AND a.not_before IS NULL))",
     )
@@ -483,7 +483,7 @@ async fn finish(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
                 "SELECT EXISTS(SELECT 1 FROM group_messages p WHERE p.root_operator_id=?1 AND p.wake_message_id IS NOT NULL \
                    AND p.seq>(SELECT seq FROM group_messages WHERE id=?2)) \
                  OR EXISTS(SELECT 1 FROM group_messages WHERE id=?2 AND author=?3) \
-                 OR EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+                 OR EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
                    WHERE w.group_message_id=?2 AND (w.phase='lead' OR a.state='processed' AND (w.phase<>'take' OR w.bot_id=?3)))",
             )
             .bind(&round.id)
@@ -621,9 +621,9 @@ pub(super) async fn stop(store: &AgentMessageStore, group: &str) -> Result<Vec<S
     let mut tx = store.pool().begin_with("BEGIN IMMEDIATE").await?;
     // Cards handed over from the board work in the same chat.
     let deliveries = "SELECT message_id FROM group_wakes WHERE group_id=?1 AND cancelled=0 \
-                      UNION SELECT id FROM agent_messages WHERE root_chat_conversation_id LIKE 'group:'||?1||':%'";
+                      UNION SELECT id FROM bot_messages WHERE root_chat_conversation_id LIKE 'group:'||?1||':%'";
     let runs = sqlx::query(&format!(
-        "SELECT r.run_id FROM peer_inbox_runs r JOIN agent_messages a ON a.id=r.message_id \
+        "SELECT r.run_id FROM peer_inbox_runs r JOIN bot_messages a ON a.id=r.message_id \
          WHERE a.state='processing' AND a.id IN ({deliveries})"
     ))
     .bind(group)
@@ -633,7 +633,7 @@ pub(super) async fn stop(store: &AgentMessageStore, group: &str) -> Result<Vec<S
     .map(|row| row.get("run_id"))
     .collect();
     sqlx::query(&format!(
-        "UPDATE agent_messages SET state='failed',read=1,failure_reason=?2 \
+        "UPDATE bot_messages SET state='failed',read=1,failure_reason=?2 \
          WHERE state IN ('pending','processing') AND id IN ({deliveries})"
     ))
     .bind(group)
@@ -643,7 +643,7 @@ pub(super) async fn stop(store: &AgentMessageStore, group: &str) -> Result<Vec<S
     if let Some(mut round) = live(&mut tx, group).await? {
         sqlx::query(
             "UPDATE group_wakes SET cancelled=1 WHERE root_operator_id=? AND message_id IN \
-                     (SELECT id FROM agent_messages WHERE state='failed')",
+                     (SELECT id FROM bot_messages WHERE state='failed')",
         )
         .bind(&round.id)
         .execute(&mut *tx)

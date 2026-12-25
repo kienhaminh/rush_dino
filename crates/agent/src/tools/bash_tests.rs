@@ -69,9 +69,9 @@ async fn shell_exec_forwards_request_to_broker() {
         conversation_id: Some("conv-1".to_owned()),
         run_id: Some("run-1".to_owned()),
         delegation_depth: 0,
-        turn: crate::caller::Turn::Agent,
+        turn: crate::caller::TurnAuthority::Agent,
         workspace_override: None,
-        space_binding: crate::mission_folders::SpaceBinding::None,
+        space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
         parent_context: None,
@@ -256,7 +256,7 @@ mod lifting_the_guard {
     use rushdino_common::Result;
 
     use crate::{
-        caller::Turn,
+        caller::TurnAuthority,
         runtime_context::ToolExecutionContext,
         shell_runner::NESTED_SANDBOX,
         system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
@@ -317,7 +317,7 @@ mod lifting_the_guard {
             session_id: Some("session-1".to_owned()),
             conversation_id: Some("desktop".to_owned()),
             run_id: Some("run-1".to_owned()),
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             ..Default::default()
         }
     }
@@ -341,7 +341,7 @@ mod lifting_the_guard {
         let shell = Arc::new(NestedShell::default());
         let tool = tool(&shell);
         let ctx = ToolExecutionContext {
-            turn: Turn::Main,
+            turn: TurnAuthority::Main,
             desktop_turn: true,
             action_request: Some("Dùng Codex CLI để review the changes".into()),
             ..chat_turn()
@@ -408,7 +408,7 @@ mod lifting_the_guard {
             ..chat_turn()
         };
         let background = ToolExecutionContext {
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             ..chat_turn()
         };
         for (context, why) in [(&no_chat, "no chat"), (&background, "background session")] {
@@ -426,7 +426,7 @@ mod lifting_the_guard {
             ..chat_turn()
         };
         let space = ToolExecutionContext {
-            space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+            space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
                 "m-fenced",
                 "/tmp/fenced",
             ),
@@ -488,6 +488,7 @@ async fn supervised_operations_and_async_handoff_share_one_process() {
         super::ShellExecTool::new(30, Arc::new(MockBroker::default()), home.path().to_owned())
             .with_process_launcher(launcher);
     let ctx = ToolExecutionContext {
+        actor_id: "main".to_owned(),
         background_process_allowed: true,
         ..Default::default()
     };
@@ -576,15 +577,6 @@ async fn server_rejects_coding_cli_before_launch() {
                 "{error}"
             );
         }
-        let legacy = super::super::background_process::BackgroundProcessTool::new(launcher.clone());
-        let error = legacy
-            .execute_with_context(&ctx, json!({"command":command, "action":"start"}))
-            .await
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("connected desktop device"),
-            "{error}"
-        );
     }
     assert!(broker.last_request.lock().unwrap().is_none());
     for command in [
@@ -608,18 +600,20 @@ async fn server_rejects_coding_cli_before_launch() {
             .command,
         "echo codex"
     );
-    let legacy = super::super::background_process::BackgroundProcessTool::new(launcher);
-    let started = legacy
+    let started = tool
         .execute_with_context(
             &ctx,
-            json!({"command":"printf ordinary", "action":"start", "cwd":home.path()}),
+            json!({"command":"printf ordinary", "cwd":home.path(), "process":{"action":"start"}}),
         )
         .await
         .unwrap();
     let started: serde_json::Value = serde_json::from_str(&started).unwrap();
     let id = started["id"].as_str().unwrap();
-    let result = legacy
-        .execute_with_context(&ctx, json!({"action":"wait", "id":id, "timeout_secs":5}))
+    let result = tool
+        .execute_with_context(
+            &ctx,
+            json!({"process":{"action":"wait", "id":id, "timeout_secs":5}}),
+        )
         .await
         .unwrap();
     assert!(result.contains("ordinary"), "{result}");
@@ -640,7 +634,7 @@ mod sandbox_widen {
     };
 
     use crate::{
-        caller::Turn,
+        caller::TurnAuthority,
         runtime_context::ToolExecutionContext,
         sandbox::Blocked,
         system_broker::{ShellExecRequest, ShellExecResult, ShellExecutor, ShellLaunch},
@@ -695,7 +689,7 @@ mod sandbox_widen {
             session_id: Some("session-1".to_owned()),
             conversation_id: Some("desktop".to_owned()),
             run_id: Some(run.to_owned()),
-            turn: Turn::Agent,
+            turn: TurnAuthority::Agent,
             action_request: Some("Fetch the forecast and save it".into()),
             run_pool: Some(Arc::new(pool)),
             cancellation_token: Some(tokio_util::sync::CancellationToken::new()),
@@ -714,7 +708,7 @@ mod sandbox_widen {
         let mut ctx = turn("run-pinned").await;
         let widen = json!({"paths":["/srv/app/out"],"reason":"save results"});
         ctx.space_binding =
-            crate::mission_folders::SpaceBinding::legacy_pinned("run-pinned", "/srv/app");
+            crate::space_binding::SpaceBinding::legacy_pinned("run-pinned", "/srv/app");
         let result = tool
             .execute_with_context(&ctx, json!({"command":"make", "widen":widen}))
             .await
@@ -755,7 +749,7 @@ mod sandbox_widen {
         });
 
         let background = ToolExecutionContext {
-            turn: Turn::Background,
+            turn: TurnAuthority::Background,
             action_request: None,
             ..turn("run-background").await
         };
@@ -888,7 +882,7 @@ mod sandbox_widen {
 
 #[tokio::test]
 async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
-    use crate::engine::bootstrap::{Audience, TurnContext, TurnScope};
+    use crate::engine::bootstrap::{Audience, TurnContext, TurnEnvelope};
     use crate::pinned_instructions::PinnedInstructions;
     use crate::tool_registry::SessionToolContext;
 
@@ -915,20 +909,22 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
         for turn in 1..=2 {
             let event = format!("{actor}-{}-{turn}", mission.unwrap_or("chat"));
             let space = mission
-                .map(crate::mission_folders::SpaceBinding::desktop)
+                .map(crate::space_binding::SpaceBinding::desktop)
                 .unwrap_or_default();
             let system = TurnContext {
                 bot: &bot,
                 tools: &tools,
                 source: Some(source),
                 selected: &[],
-                scope: TurnScope {
+                scope: TurnEnvelope {
                     event: &event,
                     policy_key: &event,
                     chat: actor,
                     mission,
                     space: &space,
                     receipt: None,
+                    trigger_text: None,
+                    trigger_node_id: None,
                     audience: if actor == "main" {
                         Audience::DesktopMain
                     } else {

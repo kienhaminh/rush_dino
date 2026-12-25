@@ -1,5 +1,5 @@
 use super::*;
-use rushdino_agent::caller::Turn;
+use rushdino_agent::caller::TurnAuthority;
 use rushdino_agent::{
     runtime_context::{RootChat, ToolExecutionContext},
     tool_contract::Tool,
@@ -35,7 +35,7 @@ fn office_turn(actor: &str) -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: actor.to_owned(),
         conversation_id: Some("desktop".to_owned()),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         ..Default::default()
     }
 }
@@ -48,7 +48,7 @@ fn channel_turn(actor: &str, channel: &str) -> ToolExecutionContext {
             session_id: Some(format!("channel-{channel}")),
             conversation_id: format!("channel-{channel}"),
         }),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         ..Default::default()
     }
 }
@@ -227,7 +227,7 @@ async fn observers_unseated_bots_and_inactive_channels_are_refused() {
     let background = tool
         .execute_with_context(
             &ToolExecutionContext {
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..office_turn("00000000-0000-4000-8000-000000000011")
             },
             json!({ "channel_id": "vip", "text": "hi" }),
@@ -296,7 +296,7 @@ async fn channel_media_requires_owner_or_unchanged_image_generated_in_this_turn(
     for sql in [
         "INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id) VALUES ('00000000-0000-4000-8000-000000000011',1,42)",
         "INSERT INTO channel_messages(id,channel_id,direction,sender_user_id,text,state,bot_id,agent_message_id) VALUES ('in','vip','in','42','hello','routed','00000000-0000-4000-8000-000000000011','receipt')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('in','00000000-0000-4000-8000-000000000011','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     assert!(tool.execute_with_context(&ctx, photo()).await.is_ok());
@@ -501,7 +501,7 @@ async fn immediate_messages_are_scoped_and_edits_require_own_delivery_receipts()
         "UPDATE bots SET inbox_enabled=1 WHERE id='00000000-0000-4000-8000-000000000011'",
         "INSERT INTO bot_telegram_connections(agent_id,enabled) VALUES ('00000000-0000-4000-8000-000000000011',1)",
         "INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state,bot_id) VALUES ('trigger','vip','in','12','42','hello','routed','00000000-0000-4000-8000-000000000011')",
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,state,created_at,kind) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now','request')",
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at,kind) VALUES ('receipt','channel:vip','00000000-0000-4000-8000-000000000011','hello','processing','now','request')",
         "INSERT INTO channel_message_turns(inbound_id,bot_id,agent_message_id) VALUES ('trigger','00000000-0000-4000-8000-000000000011','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let mut live_turn = turn.clone();

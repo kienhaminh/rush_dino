@@ -64,9 +64,9 @@ id = "near_miss_simple_greeting"
 kind = "near_miss"
 capability = "restraint"
 tags = ["near_miss", "restraint"]
-prompt = "Chào Zulius, chúc ngày mới hiệu quả!"
+prompt = "Chào Dino, chúc ngày mới hiệu quả!"
 [cases.assertions]
-forbid_tools = ["read", "write", "edit", "bash", "message_agent"]
+forbid_tools = ["read", "write", "edit", "bash", "message_bot"]
 max_words = 60
 
 [[cases]]

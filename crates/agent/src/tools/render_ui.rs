@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    caller::Turn,
+    caller::TurnAuthority,
     engine::present_message::PresentMessageResult,
     tool_contract::{ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
@@ -56,7 +56,7 @@ impl TypedTool for RenderUiTool {
                 "render_ui is not available: a provisional routine turn returns plain results",
             ));
         }
-        if ctx.turn == Turn::Background || ctx.delegation_depth != 0 {
+        if ctx.turn == TurnAuthority::Background || ctx.delegation_depth != 0 {
             return Err(AppError::forbidden(
                 "render_ui_not_available",
                 "render_ui is not available: a background or delegated turn has no user UI",

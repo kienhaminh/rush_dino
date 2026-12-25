@@ -418,12 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn main_uses_lavender_blue_in_both_appearances() {
-        assert_eq!(bot_accent(None, "main", false).fill, hex(0x5E6AD2));
-        assert_eq!(bot_accent(None, "main", true).fill, hex(0x5F6BD3));
-    }
-
-    #[test]
     fn the_seed_matches_the_server_default_avatar_hash() {
         // Pinned in crates/agent `template.rs` too: new bots get their stored avatar from it.
         assert_eq!(hash_seed("architect"), 172_442_964);

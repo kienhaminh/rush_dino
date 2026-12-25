@@ -20,7 +20,7 @@ impl ShellExecutor for LocalSystemBroker {
         })?;
         // A removed Space file's turn may still be running; its next command stops here.
         if request.workspace_fenced {
-            rushdino_agent::mission_folders::ensure_live(
+            rushdino_agent::space_binding::ensure_live(
                 request
                     .caller
                     .as_ref()
@@ -83,7 +83,7 @@ impl ShellExecutor for LocalSystemBroker {
             )
             .await;
             if request.workspace_fenced {
-                rushdino_agent::mission_folders::ensure_live(caller.mission_id.as_deref())?;
+                rushdino_agent::space_binding::ensure_live(caller.mission_id.as_deref())?;
             }
         }
         Ok(ShellLaunch {
@@ -127,7 +127,7 @@ impl ShellExecutor for LocalSystemBroker {
             .workspace_fenced
             .then(|| request.caller.as_ref()?.mission_id.as_deref())
             .flatten();
-        let output = rushdino_agent::mission_folders::until_retired(mission, running).await?;
+        let output = rushdino_agent::space_binding::until_retired(mission, running).await?;
         if output.status == "timed out" {
             return Err(AppError::Agent("shell_exec timed out".to_owned()));
         }

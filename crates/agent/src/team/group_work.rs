@@ -67,7 +67,7 @@ pub(crate) async fn active_group_card(
     receipt: &str,
 ) -> Result<Option<(String, String)>> {
     Ok(sqlx::query_as(
-        "SELECT t.origin_group_id,t.id FROM agent_messages a
+        "SELECT t.origin_group_id,t.id FROM bot_messages a
          JOIN bot_tasks t ON t.last_message_id=a.id AND t.assigned_agent=a.to_agent
          JOIN group_members m ON m.group_id=t.origin_group_id AND m.bot_id=t.assigned_agent
          WHERE a.id=? AND a.to_agent=? AND a.state='processing' AND a.loop_id IS NULL

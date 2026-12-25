@@ -608,7 +608,7 @@ pub struct MemoryEntry {
     /// The record id or pin id.
     pub id: String,
     pub kind: EntryKind,
-    /// `general`, or the server's scope (`project:<id>`, `bot:<id>`).
+    /// `general`, or the server's scope (`space:<id>`, `bot:<id>`).
     pub scope: String,
     pub text: String,
     pub status: StatusFilter,
@@ -683,7 +683,7 @@ impl ScopeNames {
     /// "General", a project's or bot's name, else its id.
     pub fn label(&self, key: &str) -> String {
         let named = match key.split_once(':') {
-            Some(("project", id)) => self.projects.get(id),
+            Some(("space", id)) => self.projects.get(id),
             Some(("bot", id)) => self.bots.get(id),
             _ => None,
         };
@@ -706,7 +706,7 @@ pub struct Audience {
 
 pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
     match key.split_once(':') {
-        Some(("project", _)) => Audience {
+        Some(("space", _)) => Audience {
             bots: Vec::new(),
             label: format!("Work in {}", names.label(key)),
         },
@@ -1188,7 +1188,7 @@ fn sentence_case(text: &str) -> String {
 pub fn actor_label(actor: &str) -> String {
     match actor {
         "dreamer" => "Dreamer".to_owned(),
-        "main" => "Main".to_owned(),
+        "main" => "Dino".to_owned(),
         "operator" => "Operator".to_owned(),
         other => sentence_case(other),
     }

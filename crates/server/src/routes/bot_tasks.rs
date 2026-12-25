@@ -12,11 +12,11 @@ use rushdino_agent::{
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_workspace_service::{
-        decorate_board_tasks, dispatch_board_task, post_board_comment, validate_assigned_agent,
-    },
     routes::common::DeleteAck,
     state::AppState,
+    workspace_services::{
+        decorate_board_tasks, dispatch_board_task, post_board_comment, validate_assigned_agent,
+    },
 };
 
 #[derive(Debug, Default, Deserialize)]

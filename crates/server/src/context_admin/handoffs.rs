@@ -71,7 +71,7 @@ pub(crate) async fn write(state: &AppState, request: HandoffRequest) -> Result<V
         revision
     } else {
         for source in &note.source_ids {
-            let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_hub_sources s WHERE s.id=? AND s.ready=1 AND (s.conversation_id=? OR EXISTS(SELECT 1 FROM context_handoff_source_grants g WHERE g.source_id=s.id AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)))")
+            let allowed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM context_sources s WHERE s.id=? AND s.ready=1 AND (s.conversation_id=? OR EXISTS(SELECT 1 FROM context_handoff_source_grants g WHERE g.source_id=s.id AND g.recipient_agent=? AND g.target_conversation=? AND g.revoked_at IS NULL)))")
             .bind(source).bind(&request.target_conversation).bind(&note.recipient).bind(&request.target_conversation).fetch_one(pool.as_ref()).await?;
             if !allowed {
                 return Err(AppError::NotFound("context hub source".into()));

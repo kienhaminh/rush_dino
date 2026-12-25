@@ -16,7 +16,7 @@ async fn mutations_fail_closed_without_an_intent_provider() {
     let ctx = ToolExecutionContext {
         actor_id: main_id,
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         conversation_id: Some("chat".into()),
         ..Default::default()
     };
@@ -98,7 +98,7 @@ async fn peer_follow_up_requires_direct_desktop_origin_and_cannot_change_global_
     let tool = FollowUpTool(pool.clone());
     let mut ctx = ToolExecutionContext {
         actor_id: "11111111-1111-4111-8111-111111111111".into(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         desktop_turn: true,
         conversation_id: Some("inbox-11111111-1111-4111-8111-111111111111".into()),
         ..Default::default()
@@ -138,11 +138,10 @@ async fn peer_follow_up_requires_direct_desktop_origin_and_cannot_change_global_
         .await
         .is_err());
     ctx.desktop_turn = true;
-    ctx.space_binding =
-        crate::mission_folders::SpaceBinding::legacy_pinned("m-follow", "/tmp/space");
+    ctx.space_binding = crate::space_binding::SpaceBinding::legacy_pinned("m-follow", "/tmp/space");
     assert!(!tool.offered(&ctx));
-    ctx.space_binding = crate::mission_folders::SpaceBinding::None;
-    sqlx::query("UPDATE agent_messages SET loop_id='routine' WHERE id='request'")
+    ctx.space_binding = crate::space_binding::SpaceBinding::None;
+    sqlx::query("UPDATE bot_messages SET loop_id='routine' WHERE id='request'")
         .execute(&pool)
         .await
         .unwrap();

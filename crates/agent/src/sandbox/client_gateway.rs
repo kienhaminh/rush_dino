@@ -79,7 +79,7 @@ impl Tool for RemoteClientTool {
             && ctx.channel_receipt_id.is_none()
             && !ctx.channel_group
             && ctx.space_binding.allows_client_tool(&self.spec.name)
-            && ctx.turn != crate::caller::Turn::Background
+            && ctx.turn != crate::caller::TurnAuthority::Background
     }
 
     fn metadata(&self) -> ToolMetadata {

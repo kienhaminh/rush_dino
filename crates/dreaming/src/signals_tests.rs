@@ -205,7 +205,7 @@ async fn inbox_receipt_must_match_the_bot_lane_and_exclude_external_sources() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO agent_messages(id,from_agent,to_agent,content,created_at,queue_key,kind)
+        "INSERT INTO bot_messages(id,from_agent,to_agent,content,created_at,queue_key,kind)
       VALUES('q','operator','writer','Summarize the report',?1,'writer','request')",
     )
     .bind(&at)
@@ -239,18 +239,18 @@ async fn inbox_receipt_must_match_the_bot_lane_and_exclude_external_sources() {
             .await
             .unwrap();
     assert_eq!(result, ("writer".to_string(), "discovery_miss".to_string()));
-    sqlx::query("UPDATE agent_messages SET queue_key='other' WHERE id='q'")
+    sqlx::query("UPDATE bot_messages SET queue_key='other' WHERE id='q'")
         .execute(&pool)
         .await
         .unwrap();
     assert!(!inbox_owner(&pool, "trace", "inbox-writer", "writer")
         .await
         .unwrap());
-    sqlx::query("UPDATE agent_messages SET queue_key='writer',outside_sources_json=json_array('channel:abc') WHERE id='q'").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE bot_messages SET queue_key='writer',outside_sources_json=json_array('channel:abc') WHERE id='q'").execute(&pool).await.unwrap();
     assert!(!inbox_owner(&pool, "trace", "inbox-writer", "writer")
         .await
         .unwrap());
-    sqlx::query("UPDATE agent_messages SET outside_sources_json=NULL WHERE id='q'")
+    sqlx::query("UPDATE bot_messages SET outside_sources_json=NULL WHERE id='q'")
         .execute(&pool)
         .await
         .unwrap();

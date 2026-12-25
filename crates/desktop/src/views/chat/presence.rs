@@ -193,9 +193,11 @@ fn tool_status_label(tool: &str) -> String {
         | "channel_history" => "Reading files".to_owned(),
         "edit" | "write" => "Editing files".to_owned(),
         "video" => "Working on a video".to_owned(),
-        "bash" | "background_process" => "Running a command".to_owned(),
-        "render_ui" | "render_preview" | "generate_image" => "Building visual".to_owned(),
-        "message_agent" | "group_chat" | "context_handoff" => "Coordinating with team".to_owned(),
+        "bash" => "Running a command".to_owned(),
+        "render_ui" | "preview_html" | "generate_image" => "Building visual".to_owned(),
+        "message_bot" | "group_chat" | "context_handoff_write" => {
+            "Coordinating with team".to_owned()
+        }
         "memory" => "Checking memory".to_owned(),
         "team_tasks" => "Updating tasks".to_owned(),
         other => format!("Using {}", humanize_tool(other)),
@@ -351,12 +353,12 @@ impl<'a> Work<'a> {
             {
                 State::Reading
             } else if named(&[
-                "message_agent",
+                "message_bot",
                 "agent_inbox",
                 "send_user",
                 "channel_send",
                 "group_chat",
-                "context_handoff",
+                "context_handoff_write",
                 "channel_react",
             ]) {
                 State::Collaborating
@@ -751,7 +753,7 @@ mod tests {
             );
         }
         for name in [
-            "message_agent",
+            "message_bot",
             "send_user",
             "channel_send",
             "group_chat",

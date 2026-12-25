@@ -169,7 +169,7 @@ async fn two_applied_items(env: &DreamEnv) {
         .collect();
     assert_eq!(proposals.len(), 2, "{journal:#}");
     env.api()
-        .post("/api/sessions/desktop/reset", json!({}))
+        .post("/api/conversations/desktop/reset", json!({}))
         .await;
     // Every subsequent work turn explicitly recalls the learned summaries, so its
     // outcome can be measured against a real memory tool result.

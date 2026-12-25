@@ -156,7 +156,7 @@ pub(crate) async fn under_way(
 ) -> Result<Option<String>> {
     let open: Vec<String> = sqlx::query_scalar(
         "SELECT t.id FROM group_parts p JOIN group_rounds r ON r.id=p.round_id \
-         JOIN bot_tasks t ON t.id=p.task_id LEFT JOIN agent_messages a ON a.id=t.last_message_id \
+         JOIN bot_tasks t ON t.id=p.task_id LEFT JOIN bot_messages a ON a.id=t.last_message_id \
          WHERE r.group_id=? AND r.state IN ('open','pausing','paused') AND t.assigned_agent=? \
            AND t.status IN ('in_progress','needs_you') AND (? IS NULL OR t.id=?) \
          ORDER BY a.state='processing' DESC,p.position",
@@ -327,7 +327,7 @@ pub(super) async fn continue_open(conn: &mut SqliteConnection, round: &mut Round
         "SELECT t.id,t.assigned_agent FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
          WHERE p.round_id=? AND t.status='in_progress' \
            AND NOT EXISTS(SELECT 1 FROM task_waits w WHERE w.task_id=t.id AND w.state IN ('waiting','overdue')) \
-           AND NOT EXISTS(SELECT 1 FROM agent_messages a WHERE a.id=t.last_message_id AND a.state IN ('pending','processing')) \
+           AND NOT EXISTS(SELECT 1 FROM bot_messages a WHERE a.id=t.last_message_id AND a.state IN ('pending','processing')) \
          ORDER BY p.position",
     )
     .bind(&round.id)
@@ -410,10 +410,10 @@ pub(super) async fn settle(
     let open: Vec<String> = sqlx::query_scalar(
         "SELECT t.id FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
          WHERE p.round_id=?1 AND t.assigned_agent=?2 AND t.status='in_progress' \
-           AND EXISTS(SELECT 1 FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+           AND EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
              WHERE w.task_id=t.id AND w.bot_id=?2 AND (a.state='processed' OR a.id=?3)) \
            AND NOT EXISTS(SELECT 1 FROM task_waits w WHERE w.task_id=t.id AND w.state IN ('waiting','overdue')) \
-           AND NOT EXISTS(SELECT 1 FROM agent_messages a WHERE a.id=t.last_message_id AND a.id<>?3 \
+           AND NOT EXISTS(SELECT 1 FROM bot_messages a WHERE a.id=t.last_message_id AND a.id<>?3 \
              AND a.state IN ('pending','processing'))",
     )
     .bind(round)
@@ -447,7 +447,7 @@ struct FailedTurn {
 pub(super) async fn release_failed(conn: &mut SqliteConnection, round: &mut Round) -> Result<()> {
     // A bot paused or switched off after it was woken never gets to its queue.
     sqlx::query(&format!(
-        "UPDATE agent_messages SET state='failed',failure_reason='{NOT_AVAILABLE}' \
+        "UPDATE bot_messages SET state='failed',failure_reason='{NOT_AVAILABLE}' \
          WHERE state='pending' AND id IN (SELECT w.message_id FROM group_wakes w JOIN bots b ON b.id=w.bot_id \
            WHERE w.root_operator_id=? AND w.cancelled=0 AND NOT {AVAILABLE})"
     ))
@@ -456,7 +456,7 @@ pub(super) async fn release_failed(conn: &mut SqliteConnection, round: &mut Roun
     .await?;
     // A part that was finished or moved on the board is not tried again.
     sqlx::query(
-        "UPDATE agent_messages SET state='failed',failure_reason=?2 \
+        "UPDATE bot_messages SET state='failed',failure_reason=?2 \
          WHERE state='pending' AND not_before IS NOT NULL AND id IN ( \
            SELECT w.message_id FROM group_wakes w LEFT JOIN bot_tasks t ON t.id=w.task_id \
            WHERE w.root_operator_id=?1 AND w.phase='work' \
@@ -468,7 +468,7 @@ pub(super) async fn release_failed(conn: &mut SqliteConnection, round: &mut Roun
     .await?;
     let failed: Vec<FailedTurn> = sqlx::query_as(
         "SELECT w.message_id,w.bot_id,w.phase,t.id AS held,a.failure_reason AS reason FROM group_wakes w \
-         JOIN agent_messages a ON a.id=w.message_id \
+         JOIN bot_messages a ON a.id=w.message_id \
          LEFT JOIN bot_tasks t ON t.id=w.task_id AND t.status='in_progress' AND t.last_message_id=w.message_id \
          WHERE w.root_operator_id=? AND w.settled=0 AND a.state='failed'",
     )
@@ -576,7 +576,7 @@ async fn give_up(
 /// Bots whose turn on this part ended in an error.
 async fn tried(conn: &mut SqliteConnection, task: &str) -> Result<HashSet<String>> {
     Ok(sqlx::query_scalar(
-        "SELECT w.bot_id FROM group_wakes w JOIN agent_messages a ON a.id=w.message_id \
+        "SELECT w.bot_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
          WHERE w.task_id=? AND a.state='failed'",
     )
     .bind(task)

@@ -156,7 +156,7 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "read" => (CursorAction::View, path("path")),
         "write" | "edit" => (CursorAction::Edit, path("path")),
         "glob" | "grep" => (CursorAction::Search, path("path")),
-        "message_agent" => (CursorAction::Message, None),
+        "message_bot" => (CursorAction::Message, None),
         "group_chat" if call.arg("action") == Some("send_message") => (CursorAction::Message, None),
         "group_chat" => (CursorAction::Plan, None),
         "update_plan" | "team_tasks" => (CursorAction::Plan, None),
@@ -203,7 +203,7 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
             .and_then(|raw| relative(Path::new(""), raw))
     };
     match call.arg("action").unwrap_or_default() {
-        "read_file" | "view_page" | "enqueue_local_read" | "enqueue_local_check" => {
+        "read_file" | "view_page" | "enqueue_local_check" => {
             (CursorAction::View, path(call.arg("path")))
         }
         "enqueue_local_render" => (CursorAction::Run, path(call.arg("path"))),

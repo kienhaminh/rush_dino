@@ -8,7 +8,7 @@ metadata:
 
 # Visual critique
 
-Open the actual result before reading the maker's rationale when possible. Discover `view_image`, `render_preview` or `browser` with `tool_search`. Static previews omit scripts and online resources. For dynamic work inspect a real screenshot in the relevant state. If visual input is unavailable, identify the missing review explicitly. A file path, a DOM tree and layout metrics cannot establish appearance.
+Open the actual result before reading the maker's rationale when possible. Discover `view_image`, `preview_html` or `browser` with `tool_search`. Static previews omit scripts and online resources. For dynamic work inspect a real screenshot in the relevant state. If visual input is unavailable, identify the missing review explicitly. A file path, a DOM tree and layout metrics cannot establish appearance.
 
 At first glance, name the first subject you notice, what the audience can learn and the most likely next action. Compare that reading with the brief. At full scale inspect the point of greatest demand, the transition to the next section or state and the narrowest useful view. Check how scale, contrast, type, alignment and negative space help or compete. Which detail actually identifies this product or explanation?
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 use tracing::debug;
 
 use rushdino_agent::{
-    action_origin::channel_request_is_from_operator, boundary_review, caller::Turn,
+    action_origin::channel_request_is_from_operator, boundary_review, caller::TurnAuthority,
     channel_turn::channel_of_context, tool_registry::Tool, user_input::input_request_for,
     InputRequest, InputRequestSpec, SharedUserInputBroker, ToolContext,
 };
@@ -422,7 +422,7 @@ impl McpTool {
         if needed.requests.is_empty() {
             return Ok((retry, false));
         }
-        if ctx.turn == Turn::Background {
+        if ctx.turn == TurnAuthority::Background {
             return Err(cannot_ask("a background session cannot ask"));
         }
         let channel = channel_of_context(ctx);

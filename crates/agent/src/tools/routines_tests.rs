@@ -1,5 +1,5 @@
 use super::*;
-use crate::caller::Turn;
+use crate::caller::TurnAuthority;
 use crate::{
     agent_manager::AgentTemplate, runtime_context::ToolExecutionContext, tool_contract::Tool,
 };
@@ -58,7 +58,7 @@ async fn main_bot_creates_updates_lists_runs_and_deletes_routines() {
     let main_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     };
 
@@ -234,7 +234,7 @@ async fn peer_bots_manage_own_routines_only_and_background_turns_cannot_mutate()
             &ToolExecutionContext {
                 actor_id: manager.resolve("main").unwrap(),
                 actor_is_main: true,
-                turn: Turn::Background,
+                turn: TurnAuthority::Background,
                 ..Default::default()
             },
             json!({
@@ -263,7 +263,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     let main_operator_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
     };
@@ -307,7 +307,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
 
     // Main in an external channel turn cannot create, update, or delete routines (for self or peer),
     // and cannot inspect peer bots' routines.
-    for turn in [Turn::Agent, Turn::Main] {
+    for turn in [TurnAuthority::Agent, TurnAuthority::Main] {
         let channel_ctx = ToolExecutionContext {
             actor_id: manager.resolve("main").unwrap(),
             actor_is_main: true,
@@ -381,11 +381,11 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
         );
     }
 
-    // Main in an inbox turn (Turn::Agent) without Turn::Main cannot manage peer routines.
+    // Main in an inbox turn (TurnAuthority::Agent) without TurnAuthority::Main cannot manage peer routines.
     let main_inbox_ctx = ToolExecutionContext {
         actor_id: manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         conversation_id: Some("inbox-main@conv-1".to_owned()),
         ..Default::default()
     };
@@ -410,7 +410,7 @@ async fn external_channel_turns_cannot_mutate_routines_and_non_main_turns_are_sc
     // Peer bot in an external channel turn cannot mutate its own routine either.
     let peer_channel_ctx = ToolExecutionContext {
         actor_id: manager.resolve("builder").unwrap(),
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         conversation_id: Some("inbox-builder@channel-tg-1".to_owned()),
         ..Default::default()
     };
@@ -441,7 +441,7 @@ async fn goal_tool_uses_snake_case_and_enforces_scope_and_quiet_mode() {
     let main_ctx = ToolExecutionContext {
         actor_id: main_id.clone(),
         actor_is_main: true,
-        turn: Turn::Main,
+        turn: TurnAuthority::Main,
         ..Default::default()
     };
 
@@ -498,7 +498,7 @@ async fn goal_tool_uses_snake_case_and_enforces_scope_and_quiet_mode() {
     let running_ctx = ToolExecutionContext {
         actor_id: main_id,
         actor_is_main: true,
-        turn: Turn::Agent,
+        turn: TurnAuthority::Agent,
         loop_id: Some(loop_a.clone()),
         ..Default::default()
     };

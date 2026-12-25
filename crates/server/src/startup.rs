@@ -169,7 +169,7 @@ impl ServerServices {
             tracing::error!("failed to perform initial runtime refresh: {err}");
         }
         // Retired missions stay refused across a restart.
-        rushdino_agent::mission_folders::load_retired(runtime_state.pool().as_ref()).await?;
+        rushdino_agent::space_binding::load_retired(runtime_state.pool().as_ref()).await?;
         if let Some(unavailable_error) = runtime_state.status().unavailable_error.clone() {
             let _ = runtime_logs
                 .insert(

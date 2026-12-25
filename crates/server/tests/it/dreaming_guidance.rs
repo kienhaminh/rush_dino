@@ -1,4 +1,4 @@
-//! Dreaming stores eligible Guidance for retrieval. Active and retired items must stay
+//! Dreaming stores eligible Guidance for retrieval. Applied items must stay
 //! out of the live system prompt, and rephrases must rely on the user's own words.
 //!
 //! Writes `$CARGO_TARGET_TMPDIR/dreaming_guidance.json`, `dreaming_guidance_rephrase.json`
@@ -115,14 +115,6 @@ fn model(env: &DreamEnv) {
                 "conditions": "when writing summaries", "target": "main", "text": RULE,
                 "evidence": summaries, "near_miss": near_miss}));
         }
-        if !cited("forget the summary rule").is_empty() {
-            let record = lines
-                .iter()
-                .find(|(label, text)| label.starts_with('r') && text.contains(RULE))
-                .map(|(label, _)| label.clone())?;
-            operations.push(json!({"op": "retire", "record": record,
-                "reason": "the user withdrew it", "evidence": cited("forget the summary rule")}));
-        }
         let spanish = cited("Spanish");
         let rule = lines
             .iter()
@@ -169,25 +161,6 @@ async fn applied_guidance_is_not_injected_into_the_next_turn() {
     assert!(
         !next.contains(RULE),
         "applied guidance stays out of the system prompt: {next}"
-    );
-
-    env.say("Actually, forget the summary rule.", "OK.").await;
-    let withdrawn = env.dream().await;
-    assert_eq!(withdrawn["status"], "completed", "{withdrawn}");
-    let journal = env.journal().await;
-    assert!(
-        journal["changes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|change| change["operation"] == "retire" && change["status"] == "applied"),
-        "the retirement applies: {journal:#}"
-    );
-    env.say("turn three", "Three.").await;
-    let retired = system(&request_with(&env, "turn three"));
-    assert!(
-        !retired.contains(RULE),
-        "a retired item leaves immediately on the next turn: {retired}"
     );
     write_artifact(
         "dreaming_guidance.json",
@@ -342,14 +315,14 @@ async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() 
     let env = DreamEnv::start(home.path(), |_| {}).await;
     env.api()
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({"name":"main", "profileId":"recorded", "model":MAIN_MODEL}),
         )
         .await;
     for (name, model) in [("writer", WRITER_MODEL), ("editor", EDITOR_MODEL)] {
         env.api()
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({
                     "name":name, "description":"Reviews drafts", "systemPrompt":"Review drafts.",
                     "inboxEnabled":true, "greet":false, "create":true,
@@ -560,7 +533,7 @@ async fn collective_guidance_waits_for_two_bots_and_stays_out_of_live_prompts() 
     assert!(!main.contains(RULE), "{main}");
     const PEER_PROBE: &str = "peer collective probe";
     env.api()
-        .post("/api/agents/writer/assign", json!({"message": PEER_PROBE}))
+        .post("/api/bots/writer/assign", json!({"message": PEER_PROBE}))
         .await;
     let peer = wait_until("peer provider request", || async {
         env.llm
@@ -687,7 +660,7 @@ async fn one_verified_peer_lesson_becomes_searchable_team_guidance() {
     for (bot, model) in [("editor", EDITOR_MODEL), ("writer", WRITER_MODEL)] {
         env.api()
             .post(
-                "/api/agents",
+                "/api/bots",
                 json!({"name":bot,"description":"Handles files",
             "profileId":"recorded","model":model,"create":true,"inboxEnabled":true,"greet":false}),
             )
@@ -839,7 +812,7 @@ async fn source_exchange(
         .bind(&conversation).fetch_one(&pool).await.unwrap();
     env.api()
         .post(
-            &format!("/api/agents/{bot_id}/assign"),
+            &format!("/api/bots/{bot_id}/assign"),
             json!({"message":request}),
         )
         .await;

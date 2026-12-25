@@ -677,7 +677,7 @@ fn rejects_even_a_header_added_to_the_published_rich_content_migration() {
         .join("crates/common/migrations/20261224000000_agent_message_rich_content.sql");
     fs::write(
         path,
-        "-- Optional rich content\nALTER TABLE agent_messages ADD COLUMN rich_content TEXT;\n",
+        "-- Optional rich content\nALTER TABLE bot_messages ADD COLUMN rich_content TEXT;\n",
     )
     .unwrap();
     let errors = check_repo(dir.path());

@@ -81,6 +81,11 @@ impl TransferJobs {
         Ok(job)
     }
 
+    #[cfg(test)]
+    pub(super) fn begin_for_tests(&self, kind: &'static str, prefix: &str) -> Result<Job> {
+        self.begin(kind, prefix)
+    }
+
     pub fn get(&self, id: &str) -> Result<Job> {
         self.lock()
             .get(id)

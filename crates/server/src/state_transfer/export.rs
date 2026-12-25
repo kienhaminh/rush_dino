@@ -386,9 +386,9 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("tasks", "bot_tasks"),
     ("spaces", "spaces"),
     ("channels", "channels"),
-    ("routines", "agent_loops"),
-    ("contextSources", "context_hub_sources"),
-    ("knowledgeRevisions", "knowledge_revisions"),
+    ("routines", "routines"),
+    ("contextSources", "context_sources"),
+    ("knowledgeRevisions", "policy_revisions"),
     ("handoffRevisions", "context_handoff_revisions"),
 ];
 
@@ -450,8 +450,8 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
             .execute(&mut *tx)
             .await?;
         }
-        if present.iter().any(|table| table == "agent_loops") {
-            sqlx::query("UPDATE agent_loops SET enabled = 0")
+        if present.iter().any(|table| table == "routines") {
+            sqlx::query("UPDATE routines SET enabled = 0")
                 .execute(&mut *tx)
                 .await?;
         }

@@ -11,7 +11,7 @@ use rushdino_common::{AppError, Result};
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessage, AgentMessageState, AgentMessageStore, SendMessageOptions},
-    caller::Turn,
+    caller::TurnAuthority,
     runtime_context::ToolExecutionContext,
 };
 
@@ -84,7 +84,7 @@ impl TeamInbox {
         input: SendAgentMessageInput,
         board_task: Option<&str>,
     ) -> Result<SendAgentMessageResult> {
-        if context.turn == Turn::Background {
+        if context.turn == TurnAuthority::Background {
             return Err(AppError::Validation(
                 "background sessions cannot send team messages".into(),
             ));
@@ -233,7 +233,7 @@ impl TeamInbox {
         // Main trading new messages with that teammate is a loop like any other pair's.
         let looping = initial_state == AgentMessageState::Pending
             && from != to
-            && (!self.agent_manager.is_main(from) || context.turn != Turn::Main)
+            && (!self.agent_manager.is_main(from) || context.turn != TurnAuthority::Main)
             && !self.agent_manager.is_main(to)
             && {
                 let since = (chrono::Utc::now() - chrono::Duration::minutes(LOOP_WINDOW_MINUTES))
@@ -396,7 +396,7 @@ impl TeamInbox {
                 ))
             }
             "check" => {
-                if context.turn == Turn::Background {
+                if context.turn == TurnAuthority::Background {
                     return Err(AppError::Validation(
                         "a background session only reads; it has no inbox".to_owned(),
                     ));

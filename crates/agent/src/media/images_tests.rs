@@ -77,7 +77,7 @@ impl crate::system_broker::ImageGenerator for ImageBroker {
         match &self.0 {
             SaveAction::None => {}
             SaveAction::Retire(pool, mission) => {
-                crate::mission_folders::retire(pool, mission).await?
+                crate::space_binding::retire(pool, mission).await?
             }
             #[cfg(unix)]
             SaveAction::Replace(root, elsewhere) => {
@@ -201,7 +201,7 @@ fn image_save_does_not_replace_existing_file() {
 #[tokio::test]
 async fn tool_routes_delegated_space_context_and_refuses_background() {
     use crate::{
-        caller::Turn,
+        caller::TurnAuthority,
         runtime_context::ToolExecutionContext,
         tool_contract::TypedTool,
         tools::generate_image::{GenerateImageArgs, GenerateImageTool},
@@ -225,7 +225,7 @@ async fn tool_routes_delegated_space_context_and_refuses_background() {
         actor_id: "delegate".into(),
         delegation_depth: 1,
         workspace_override: Some(space.clone()),
-        space_binding: crate::mission_folders::SpaceBinding::legacy_pinned(
+        space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
             "image-tool-test",
             space.clone(),
         ),
@@ -236,9 +236,9 @@ async fn tool_routes_delegated_space_context_and_refuses_background() {
     let path = std::path::Path::new(output["path"].as_str().unwrap());
     assert_eq!(path.parent(), Some(space.as_path()));
     assert!(path.exists());
-    ctx.turn = Turn::Background;
+    ctx.turn = TurnAuthority::Background;
     assert!(tool.call(&ctx, args()).await.is_err());
-    ctx.turn = Turn::Agent;
+    ctx.turn = TurnAuthority::Agent;
     ctx.conversation_id = Some(crate::channel_turn::channel_conversation_id("external"));
     assert!(tool.call(&ctx, args()).await.is_err());
     assert_eq!(std::fs::read_dir(&space).unwrap().count(), 1);

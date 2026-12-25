@@ -18,7 +18,7 @@ async fn delivery_choice_is_bound_to_live_receipt_and_visible_topic() {
         "INSERT INTO channels (id,platform,external_chat_id,kind,state,conversation_id) VALUES ('group','telegram','-1','group','active','channel-group'),('other','telegram','-2','group','active','channel-other')",
         "INSERT INTO channel_seats (channel_id,bot_id,role) VALUES ('group','11111111-1111-4111-8111-111111111111','lead'),('group','22222222-2222-4222-8222-222222222222','member'),('group','33333333-3333-4333-8333-333333333333','observer'),('group','44444444-4444-4444-8444-444444444444','member')",
         "INSERT INTO channel_messages (id,channel_id,direction,platform_message_id,sender_user_id,text,state) VALUES ('trigger','group','in','12','human','hi','routed'),('other-msg','other','in','13','human','private','routed')",
-        "INSERT INTO agent_messages (id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hi','processing','now')",
+        "INSERT INTO bot_messages (id,from_agent,to_agent,content,state,created_at) VALUES ('receipt','channel:group','11111111-1111-4111-8111-111111111111','hi','processing','now')",
         "INSERT INTO channel_message_turns (inbound_id,bot_id,agent_message_id) VALUES ('trigger','11111111-1111-4111-8111-111111111111','receipt')",
     ] { sqlx::query(sql).execute(pool.as_ref()).await.unwrap(); }
     let tool = ChannelDeliveryTool::new(pool.clone());
@@ -93,12 +93,12 @@ async fn delivery_choice_is_bound_to_live_receipt_and_visible_topic() {
         ..ctx.clone()
     };
     assert!(!Tool::offered(&tool, &dm));
-    sqlx::query("UPDATE agent_messages SET state='processed' WHERE id='receipt'")
+    sqlx::query("UPDATE bot_messages SET state='processed' WHERE id='receipt'")
         .execute(pool.as_ref())
         .await
         .unwrap();
     assert!(tool.execute_with_context(&ctx, json!({})).await.is_err());
-    sqlx::query("UPDATE agent_messages SET state='processing' WHERE id='receipt'")
+    sqlx::query("UPDATE bot_messages SET state='processing' WHERE id='receipt'")
         .execute(pool.as_ref())
         .await
         .unwrap();

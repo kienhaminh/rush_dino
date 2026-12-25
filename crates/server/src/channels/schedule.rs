@@ -14,15 +14,24 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelScheduleAction {
+    Create,
+    List,
+    Cancel,
+}
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelScheduleArgs {
     /// One of create, list, cancel.
-    pub(crate) action: String,
+    pub(crate) action: ChannelScheduleAction,
     /// Message to send, for create only (up to 4000 characters).
     pub(crate) text: Option<String>,
     /// Exact future date and time in RFC 3339, including UTC offset, for create only.
-    pub(crate) due_time: Option<String>,
+    #[serde(alias = "due_time")]
+    pub(crate) run_at: Option<String>,
     /// Scheduled message ID, for cancel only.
     pub(crate) id: Option<String>,
 }
@@ -90,41 +99,47 @@ impl Scheduler {
             ));
         }
         let account = account.to_string();
-        match args.action.as_str() {
-            "create" if args.id.is_none() => {
+        match args.action {
+            ChannelScheduleAction::Create if args.id.is_none() => {
                 let text = args.text.as_deref().unwrap_or("").trim();
                 if text.is_empty() || text.chars().count() > 4000 {
                     return Err(AppError::Validation(
                         "text must contain 1 to 4000 characters".into(),
                     ));
                 }
-                let due_time = args.due_time.as_deref().ok_or_else(|| {
-                    AppError::Validation("due_time must include a date, time and UTC offset".into())
+                let run_at = args.run_at.as_deref().ok_or_else(|| {
+                    AppError::Validation("run_at must include a date, time and UTC offset".into())
                 })?;
-                let due = DateTime::parse_from_rfc3339(due_time).map_err(|_| {
+                let due = DateTime::parse_from_rfc3339(run_at).map_err(|_| {
                     AppError::Validation(
-                        "due_time must be RFC 3339 with an explicit UTC offset".into(),
+                        "run_at must be RFC 3339 with an explicit UTC offset".into(),
                     )
                 })?;
                 if due <= Utc::now() {
-                    return Err(AppError::Validation(
-                        "due_time must be in the future".into(),
-                    ));
+                    return Err(AppError::Validation("run_at must be in the future".into()));
                 }
                 let id = Uuid::new_v4().to_string();
                 let now = Utc::now().to_rfc3339();
                 sqlx::query("INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)")
-                    .bind(&id).bind(bot).bind(&account).bind(chat).bind(request_id).bind(text).bind(due.timestamp_millis()).bind(due_time).bind(now).execute(self.pool.as_ref()).await?;
+                    .bind(&id).bind(bot).bind(&account).bind(chat).bind(request_id).bind(text).bind(due.timestamp_millis()).bind(run_at).bind(now).execute(self.pool.as_ref()).await?;
                 self.outbox.notify_one();
-                Ok(json!({"id":id,"state":"pending","due_time":due_time}))
+                Ok(json!({"id":id,"state":"pending","run_at":run_at,"due_time":run_at}))
             }
-            "list" if args.id.is_none() && args.text.is_none() && args.due_time.is_none() => {
+            ChannelScheduleAction::List
+                if args.id.is_none() && args.text.is_none() && args.run_at.is_none() =>
+            {
                 let rows = sqlx::query("SELECT id,text,due_time,state,error FROM telegram_scheduled_messages WHERE bot_id=?1 AND account_id=?2 AND chat_id=?3 ORDER BY due_at DESC LIMIT 100")
                     .bind(bot).bind(&account).bind(chat).fetch_all(self.pool.as_ref()).await?;
-                let messages: Vec<Value> = rows.into_iter().map(|r| json!({"id":r.get::<String,_>("id"),"text":r.get::<String,_>("text"),"due_time":r.get::<String,_>("due_time"),"state":r.get::<String,_>("state"),"error":r.get::<Option<String>,_>("error")})).collect();
+                let messages: Vec<Value> = rows
+                    .into_iter()
+                    .map(|r| {
+                        let due_time = r.get::<String, _>("due_time");
+                        json!({"id":r.get::<String,_>("id"),"text":r.get::<String,_>("text"),"run_at":due_time,"due_time":due_time,"state":r.get::<String,_>("state"),"error":r.get::<Option<String>,_>("error")})
+                    })
+                    .collect();
                 Ok(json!({"messages":messages}))
             }
-            "cancel" if args.text.is_none() && args.due_time.is_none() => {
+            ChannelScheduleAction::Cancel if args.text.is_none() && args.run_at.is_none() => {
                 let id = args
                     .id
                     .as_deref()
@@ -135,7 +150,7 @@ impl Scheduler {
                 Ok(json!({"cancelled":changed == 1}))
             }
             _ => Err(AppError::Validation(
-                "choose create with text and due_time, list alone, or cancel with id".into(),
+                "choose create with text and run_at, list alone, or cancel with id".into(),
             )),
         }
     }

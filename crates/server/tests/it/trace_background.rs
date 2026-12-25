@@ -40,7 +40,7 @@ async fn mock_completions(Json(body): Json<Value>) -> Response {
         // operator's own message only, or every reply would re-delegate.
         if last_user.ends_with("ask the scout for facts") {
             return tool_call(
-                "message_agent",
+                "message_bot",
                 json!({"to": "scout", "content": "Find three facts"}),
             );
         }
@@ -66,14 +66,14 @@ async fn start_app(home: &std::path::Path) -> String {
 /// roots are the ones a test makes.
 async fn create_agent(client: &reqwest::Client, base: &str, mut body: Value) -> String {
     body["greet"] = json!(false);
-    let agent = post_json(client, format!("{base}/api/agents"), body).await;
+    let agent = post_json(client, format!("{base}/api/bots"), body).await;
     agent["id"].as_str().expect("created bot UUID").to_owned()
 }
 
 async fn assign(client: &reqwest::Client, base: &str, agent: &str, message: &str) -> Value {
     post_json(
         client,
-        format!("{base}/api/agents/{agent}/assign"),
+        format!("{base}/api/bots/{agent}/assign"),
         json!({"message": message}),
     )
     .await
@@ -149,7 +149,7 @@ async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
             "name": "courier",
             "description": "Carries mail",
             "systemPrompt": "You carry mail for the team.",
-            "tools": "message_agent",
+            "tools": "message_bot",
             "inboxEnabled": true
         }),
     )
@@ -169,7 +169,7 @@ async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
                     let tree = get(&client, format!("{base}/api/traces/{trace_id}")).await;
                     if children_of(&tree["root"]).iter().any(|child| {
                         child["span"]["kind"] == "tool_call"
-                            && child["span"]["name"] == "message_agent"
+                            && child["span"]["name"] == "message_bot"
                     }) {
                         return tree;
                     }

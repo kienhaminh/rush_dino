@@ -14,7 +14,7 @@ use crate::{
     background_processes::DelegationProcessGuard,
     engine::{
         assistant_runs::forward_runtime_events_with_live_stream,
-        bootstrap::{title_from, Audience, TurnContext, TurnScope},
+        bootstrap::{title_from, Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
             TurnExecutionInput,
@@ -207,8 +207,8 @@ impl InboxDispatcher {
         } else {
             None
         };
-        let conv_id = if let Some((id, _)) = &group_input {
-            id.clone()
+        let conv_id = if let Some(input) = &group_input {
+            input.conversation_id.clone()
         } else if message.loop_id.is_some() {
             format!("routine:{}", message.id)
         } else {
@@ -262,7 +262,7 @@ impl InboxDispatcher {
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
         let (space_binding_res, prior_res, other_channel) = tokio::join!(
-            crate::mission_folders::SpaceBinding::resolve(
+            crate::space_binding::SpaceBinding::resolve(
                 &pool,
                 message.mission_id.as_deref(),
                 message
@@ -288,12 +288,12 @@ impl InboxDispatcher {
         // A turn on a Space file's mission works in, and writes only to, the Space folder.
         let space_binding = space_binding_res?;
         let agent_workspace = match &space_binding {
-            crate::mission_folders::SpaceBinding::LegacyPinnedFolder { root, .. } => root.clone(),
-            crate::mission_folders::SpaceBinding::DesktopSpace { .. }
-            | crate::mission_folders::SpaceBinding::None => agent_workspace,
+            crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } => root.clone(),
+            crate::space_binding::SpaceBinding::DesktopSpace { .. }
+            | crate::space_binding::SpaceBinding::None => agent_workspace,
         };
         let child_config = AgentConfig {
-            max_iterations: crate::mission_folders::iteration_limit(
+            max_iterations: crate::space_binding::iteration_limit(
                 space_binding.is_space(),
                 child_config.max_iterations,
             ),
@@ -345,6 +345,9 @@ impl InboxDispatcher {
         if let Some(ctx) = &routine_ctx {
             prior_history.extend(ctx.ephemeral_messages.iter().cloned());
         }
+        if let Some(input) = &group_input {
+            prior_history.push(input.ephemeral_context.clone());
+        }
         // Channel inbox receipts identify their own public conversation. Never inherit an
         // unrelated root chat for an outside-channel delivery.
         let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
@@ -362,8 +365,8 @@ impl InboxDispatcher {
             message.content.clone()
         } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
             crate::bot_greeting::turn_input()
-        } else if let Some((_, input)) = &group_input {
-            input.to_owned()
+        } else if let Some(input) = &group_input {
+            input.prompt.clone()
         } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             crate::agent_message_store::telegram_card_input(&message.content)
         } else if from_trigger && channel.is_none() {
@@ -391,10 +394,15 @@ impl InboxDispatcher {
                 .agent_manager
                 .get_by_id(&message.from_agent)
                 .is_some();
+        let trigger_node_id = rushdino_context::msg_node_id(&message.id);
+        let trigger_text = group_input
+            .as_ref()
+            .map(|input| input.trigger_body.as_str())
+            .unwrap_or(message.content.as_str());
         let system_msg = TurnContext {
             bot: &template,
             tools: &scoped_ctx,
-            scope: TurnScope {
+            scope: TurnEnvelope {
                 event: &delivery_key,
                 policy_key: &delivery_key,
                 chat: handoff_chat,
@@ -402,6 +410,8 @@ impl InboxDispatcher {
                 space: &space_binding,
                 receipt: (message.loop_id.is_none() && channel_chat.is_some())
                     .then_some(message.id.as_str()),
+                trigger_text: Some(trigger_text),
+                trigger_node_id: Some(&trigger_node_id),
                 // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
                 audience: if outside || from_trigger || !message.outside_sources.is_empty() {
                     Audience::Outside
@@ -667,7 +677,7 @@ impl InboxDispatcher {
             conversation_id: Some(conv_id.clone()),
             run_id: Some(effective_run_id.clone()),
             delegation_depth: 0,
-            turn: crate::caller::Turn::Agent,
+            turn: crate::caller::TurnAuthority::Agent,
             workspace_override: Some(agent_workspace),
             space_binding,
             root_run_id: message.root_run_id.clone(),
@@ -689,6 +699,7 @@ impl InboxDispatcher {
                 .then(|| self.turn.operator.clone())
                 .flatten(),
             loop_id: message.loop_id.clone(),
+            context_map_event_key: Some(delivery_key.clone()),
             ..Default::default()
         };
         child_ctx.channel_group = crate::channel_turn::serves_channel_group(
@@ -884,7 +895,7 @@ impl InboxDispatcher {
 
     /// Appends a finished inbox turn to the bot's task log.
     async fn log_task(&self, agent_name: &str, message: &AgentMessage, task: &str, outcome: &str) {
-        let space = crate::memory_scope::project_for(
+        let space = crate::memory_scope::space_for_mission(
             self.store.pool().as_ref(),
             message.mission_id.as_deref(),
         )
@@ -1110,7 +1121,7 @@ impl InboxDispatcher {
         let is_goal = match loop_id {
             Some(id) => {
                 sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM agent_loop_goals WHERE loop_id = ?1)",
+                    "SELECT EXISTS(SELECT 1 FROM routine_goals WHERE loop_id = ?1)",
                 )
                 .bind(id)
                 .fetch_one(&mut *tx)

@@ -112,7 +112,7 @@ pub(crate) async fn bot_ready_for_silent_commit(
     }
 
     let inbox_busy: i64 = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE to_agent = ?1 AND state IN ('pending', 'processing'))",
+        "SELECT EXISTS(SELECT 1 FROM bot_messages WHERE to_agent = ?1 AND state IN ('pending', 'processing'))",
     )
     .bind(bot_id)
     .fetch_one(pool)

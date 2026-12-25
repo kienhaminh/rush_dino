@@ -28,7 +28,7 @@ Use the project's existing components and production workflow when they fit. Cho
 
 ## Verify visually
 
-Discover visual input with `tool_search`. Use `view_image` on local captures, `render_preview` on offline static HTML or an authorized `browser` screenshot for live states. Inspect alternatives together or consecutively before switching tools. A screenshot path alone gives you no visual evidence.
+Discover visual input with `tool_search`. Use `view_image` on local captures, `preview_html` on offline static HTML or an authorized `browser` screenshot for live states. Inspect alternatives together or consecutively before switching tools. A screenshot path alone gives you no visual evidence.
 
 Render or open the actual result and inspect it at a representative size and, when applicable, narrow and wide layouts, relevant states, themes, and export output. Look for clipping, overflow, collisions, weak contrast, inconsistent alignment or spacing, unreadable text, distorted assets, and broken interactions. Compare against the requirements and existing visual system. Fix material issues, then inspect the changed result again. Automated checks can supplement visual inspection but do not replace it.
 

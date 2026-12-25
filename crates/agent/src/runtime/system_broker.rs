@@ -7,6 +7,22 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Desktop client task payload used by `InputRequest.computer`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClientTask {
+    Capabilities,
+    Read {
+        path: String,
+        offset: u64,
+        limit: u64,
+    },
+    Codex {
+        task: String,
+        timeout_seconds: u64,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellExecRequest {
     pub command: String,
@@ -14,7 +30,7 @@ pub struct ShellExecRequest {
     pub workspace: PathBuf,
     /// The runtime home, passed for workspace resolution.
     pub runtime_home: PathBuf,
-    /// The workspace is a Space folder pinned to the mission (`crate::mission_folders`).
+    /// The workspace is a Space folder pinned to the mission (`crate::space_binding`).
     pub workspace_fenced: bool,
     pub host_cwd: Option<PathBuf>,
     pub timeout_secs: u64,

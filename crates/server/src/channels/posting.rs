@@ -8,7 +8,7 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_agent::{caller::Turn, channel_turn::channel_of_context, ToolContext};
+use rushdino_agent::{caller::TurnAuthority, channel_turn::channel_of_context, ToolContext};
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{attachment::AttachmentArgs, ChannelPlatformSlot};
@@ -791,7 +791,7 @@ impl Poster {
 /// The bot posting: never a background session, never a non-bot caller.
 fn poster(ctx: &ToolContext) -> Result<&str> {
     let bot_id = ctx.actor_id.trim();
-    if ctx.turn == Turn::Background || bot_id.is_empty() || bot_id.contains(':') {
+    if ctx.turn == TurnAuthority::Background || bot_id.is_empty() || bot_id.contains(':') {
         return Err(forbidden(
             "channel_send_not_available",
             "only a bot's own turn posts into channels; a background session cannot",

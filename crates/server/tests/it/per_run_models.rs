@@ -77,7 +77,7 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
     {
         return anthropic_reply(
             stream,
-            json!({"content": [{"type": "tool_use", "id": "message-selected", "name": "message_agent", "input": {"to": "software-engineer", "content": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
+            json!({"content": [{"type": "tool_use", "id": "message-selected", "name": "message_bot", "input": {"to": "software-engineer", "content": "reply from the selected provider"}}], "stop_reason": "tool_use", "usage": {"input_tokens": 10, "output_tokens": 2}}),
         );
     }
     anthropic_reply(

@@ -456,53 +456,36 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
-    fn codex_clean_eof_accepts_legacy_completed_answer() {
+    fn codex_clean_eof_accepts_legacy_unphased_answers() {
         use std::os::unix::process::ExitStatusExt;
 
-        let mut state = CodexState::default();
-        let started = Instant::now();
-        let mut first_token = None;
-        state
-            .on_line(
+        for (line, expected_delta, expect_empty_on_line) in [
+            (
                 r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done"}}"#,
-                started,
-                &mut first_token,
-            )
-            .unwrap();
-        let chunks = state.on_eof(
-            std::process::ExitStatus::from_raw(0),
-            "",
-            started,
-            first_token,
-        );
-        assert_eq!(chunks[0].delta, "Done");
-        assert!(chunks[1].done);
-        assert!(chunks[1].error.is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn codex_clean_eof_accepts_legacy_delta_only_answer() {
-        use std::os::unix::process::ExitStatusExt;
-
-        let mut state = CodexState::default();
-        let started = Instant::now();
-        let mut first_token = None;
-        assert!(state
-            .on_line(
+                "Done",
+                false,
+            ),
+            (
                 r#"{"type":"response.output_text.delta","item_id":"m1","delta":"Answer"}"#,
+                "Answer",
+                true,
+            ),
+        ] {
+            let mut state = CodexState::default();
+            let started = Instant::now();
+            let mut first_token = None;
+            let emitted = state.on_line(line, started, &mut first_token).unwrap();
+            if expect_empty_on_line {
+                assert!(emitted.is_empty(), "{line}");
+            }
+            let chunks = state.on_eof(
+                std::process::ExitStatus::from_raw(0),
+                "",
                 started,
-                &mut first_token
-            )
-            .unwrap()
-            .is_empty());
-        let chunks = state.on_eof(
-            std::process::ExitStatus::from_raw(0),
-            "",
-            started,
-            first_token,
-        );
-        assert_eq!(chunks[0].delta, "Answer");
-        assert!(chunks[1].done && chunks[1].error.is_none());
+                first_token,
+            );
+            assert_eq!(chunks[0].delta, expected_delta, "{line}");
+            assert!(chunks[1].done && chunks[1].error.is_none(), "{line}");
+        }
     }
 }

@@ -416,7 +416,7 @@ impl ImageDestination {
 
     fn check_root(&self) -> Result<()> {
         if self.fenced {
-            crate::mission_folders::ensure_live(self.mission.as_deref())?;
+            crate::space_binding::ensure_live(self.mission.as_deref())?;
             let canonical = self.root.canonicalize().map_err(|error| {
                 AppError::Validation(format!("Space folder is unavailable: {error}"))
             })?;
@@ -448,7 +448,7 @@ impl ImageDestination {
         let filename = format!("{timestamp}-{name}.png");
         let path = self.root.join(&filename);
         if self.fenced {
-            crate::mission_folders::check_write(&self.root, &path)?;
+            crate::space_binding::check_write(&self.root, &path)?;
         }
         self.save_new(&filename, bytes)?;
         Ok(path)

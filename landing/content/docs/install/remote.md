@@ -62,7 +62,7 @@ railway ssh -- rushdino connect-code
 ## Pair RushDino Desktop
 
 1. Choose **Remote server** on the RushDino Desktop connection screen. If already connected, choose **Settings → Server → Switch server**.
-2. Paste the one-time connect code, check the server address and device name, and click **Connect**.
+2. Paste the one-time connect code, check the server address and computer name, and click **Connect**.
 3. Keep the code private. It works once within 15 minutes. To pair another computer later, generate a fresh code with `rushdino connect-code` on the server.
 
 If a saved server disconnects, check that the server is running and its address is reachable, then click **Reconnect**. Choose **Other connections** to switch servers or pair again.

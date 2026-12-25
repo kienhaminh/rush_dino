@@ -31,7 +31,7 @@ const PINS: &str = "/api/pinned-instructions";
 
 async fn editor_system_prompt(h: &ToolHarness, probe: &str) -> String {
     h.api
-        .post("/api/agents/editor/assign", json!({"message":probe}))
+        .post("/api/bots/editor/assign", json!({"message":probe}))
         .await;
     wait_until("peer provider request", || async {
         let requests = h.llm.requests.lock().unwrap();
@@ -90,7 +90,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     }));
 
     h.api.turn("desktop", PERSONAL).await;
-    let main_id = h.api.get("/api/agents/main").await["id"]
+    let main_id = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -117,13 +117,13 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
 
     h.api
         .post(
-            "/api/agents",
+            "/api/bots",
             json!({
                 "name":"editor", "displayName":"Mai", "greet":false, "create":true
             }),
         )
         .await;
-    let editor_id = h.api.get("/api/agents/editor").await["id"]
+    let editor_id = h.api.get("/api/bots/editor").await["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -134,7 +134,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
 
     h.api
         .post(
-            "/api/agents/editor/assign",
+            "/api/bots/editor/assign",
             json!({"message":format!("{EDITOR} {TASK}")}),
         )
         .await;
@@ -178,7 +178,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             .any(|p| p["text"] == SPACE && p["scopeOwner"] == main_id),
         "{rows}"
     );
-    let (status, body) = h.api.call(Method::DELETE, "/api/agents/editor", None).await;
+    let (status, body) = h.api.call(Method::DELETE, "/api/bots/editor", None).await;
     assert!(status.is_success(), "{body}");
     let pins = h.api.get(PINS).await;
     let pins = pins["pins"].as_array().unwrap();

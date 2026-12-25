@@ -1,6 +1,5 @@
 """Isolated integration checks for stable release installation."""
 
-import hashlib
 import json
 import os
 from pathlib import Path

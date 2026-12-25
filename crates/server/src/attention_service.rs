@@ -121,7 +121,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     let pool = state.pool();
     // One blocker per Board follow-up awaiting restored access.
     for row in sqlx::query(
-        "SELECT g.id, g.updated_at, c.id AS chat_id FROM heartbeat_goals g
+        "SELECT g.id, g.updated_at, c.id AS chat_id FROM task_follow_ups g
          LEFT JOIN conversations c ON c.id=g.chat_id AND c.kind='user' AND c.owner_id='local'
            AND c.parent_id IS NULL AND c.archived_at IS NULL AND c.source IN ('desktop','session','desktop_peer')
          WHERE g.status='waiting_input' ORDER BY g.updated_at DESC LIMIT 50",
@@ -153,8 +153,8 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     // Blocked or expired long-horizon goal routines.
     for row in sqlx::query(
         "SELECT l.id, l.agent_id, l.name, l.origin_chat_id, g.goal_status, g.blocker, g.updated_at
-         FROM agent_loop_goals g
-         JOIN agent_loops l ON l.id = g.loop_id
+         FROM routine_goals g
+         JOIN routines l ON l.id = g.loop_id
          WHERE g.goal_status IN ('blocked', 'expired')
          ORDER BY g.updated_at DESC LIMIT 50",
     )
@@ -196,7 +196,7 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
         "SELECT id, agent_id, name, last_status, last_error, last_run_at, updated_at \
-         FROM agent_loops \
+         FROM routines \
          WHERE last_status IN ('failed', 'skipped_budget') \
          ORDER BY updated_at DESC LIMIT 20",
     )

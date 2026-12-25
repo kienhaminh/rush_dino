@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use rushdino_agent::{
-    caller::Turn, channel_turn::channel_of_context, ToolCategory, ToolContext, ToolMetadata,
-    TypedTool,
+    caller::TurnAuthority, channel_turn::channel_of_context, ToolCategory, ToolContext,
+    ToolMetadata, TypedTool,
 };
 use rushdino_common::{AppError, Result};
 
@@ -115,7 +115,7 @@ impl TypedTool for BrowserTool {
     /// The operator's browser is for the operator's own chats: a background session or a turn
     /// from an outside channel never gets it.
     fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.turn != Turn::Background && channel_of_context(ctx).is_none()
+        ctx.turn != TurnAuthority::Background && channel_of_context(ctx).is_none()
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
