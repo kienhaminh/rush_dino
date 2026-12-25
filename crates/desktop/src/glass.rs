@@ -72,6 +72,11 @@ mod mac {
                 let sheet = laid.get_or_insert_with(|| {
                     let sheet = Through::new(page.mtm());
                     sheet.setStyle(NSGlassEffectViewStyle::Regular);
+                    // Until it is told its new place in a page that takes another size.
+                    sheet.setAutoresizingMask(
+                        NSAutoresizingMaskOptions::ViewWidthSizable
+                            | NSAutoresizingMaskOptions::ViewMaxYMargin,
+                    );
                     if let Some(content) = page.contentView() {
                         content.addSubview_positioned_relativeTo(
                             &sheet,
