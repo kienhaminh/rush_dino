@@ -244,7 +244,7 @@ async fn watchdog_fails_only_orphaned_stuck_runs_and_preserves_waiting_and_live(
 }
 
 #[tokio::test]
-async fn wake_embeds_pending_summary_and_waits_for_stale_peer_todos() {
+async fn stale_peer_todo_dispatches_directly_and_running_process_suppresses_wake() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let now = Utc::now();
     let fresh = (now - Duration::minutes(1)).to_rfc3339();
@@ -253,15 +253,15 @@ async fn wake_embeds_pending_summary_and_waits_for_stale_peer_todos() {
 
     sqlx::query(
         "INSERT INTO bots (id, slug, display_name, description, system_prompt, inbox_enabled) \
-         VALUES (?1, 'coder', 'Coder', 'codes', 'code', 1)",
+         VALUES (?1, 'coder', 'Coder', 'Rust & SQLite', 'code', 1)",
     )
     .bind(peer_id)
     .execute(&pool)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO bot_tasks (id, title, status, assigned_agent, created_at, updated_at) \
-         VALUES ('t-fresh', 'Fresh card', 'todo', ?1, ?2, ?2)",
+        "INSERT INTO bot_tasks (id, title, description, status, assigned_agent, created_at, updated_at) \
+         VALUES ('t-fresh', 'Fresh card', 'Do work', 'todo', ?1, ?2, ?2)",
     )
     .bind(peer_id)
     .bind(&fresh)
@@ -277,14 +277,71 @@ async fn wake_embeds_pending_summary_and_waits_for_stale_peer_todos() {
         .execute(&pool)
         .await
         .unwrap();
+
+    // While the peer owns a running script/process, code skips waking it completely.
+    let running = std::collections::HashSet::from([peer_id.to_owned()]);
+    assert_eq!(
+        super::sweep_and_enqueue_wakes_with_processes(&pool, now, 8, &running)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // Once idle, stale peer todo dispatches directly as `system:board` (no Heartbeat wake!).
     assert_eq!(sweep_and_enqueue_wakes(&pool, now, 8).await.unwrap(), 1);
-    let content: String =
-        sqlx::query_scalar("SELECT content FROM bot_messages WHERE to_agent = ?1")
+    let (from, content): (String, String) =
+        sqlx::query_as("SELECT from_agent, content FROM bot_messages WHERE to_agent = ?1")
             .bind(peer_id)
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(content.contains("Pending items:"), "{content}");
-    assert!(content.contains("t-fresh"), "{content}");
+    assert_eq!(from, crate::team_board::BOARD_SENDER);
     assert!(content.contains("Fresh card"), "{content}");
+    let status: String = sqlx::query_scalar("SELECT status FROM bot_tasks WHERE id = 't-fresh'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "in_progress");
+}
+
+#[tokio::test]
+async fn main_unassigned_wake_hydrates_description_and_teammates() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let now = Utc::now();
+    let stale = (now - Duration::minutes(10)).to_rfc3339();
+    let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO bots (id, slug, display_name, description, system_prompt, inbox_enabled) \
+         VALUES ('00000000-0000-4000-8000-0000000000bb', 'reviewer', 'Reviewer', 'Reviews SQL', 'review', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO bot_tasks (id, title, description, status, created_at, updated_at) \
+         VALUES ('t-unassigned', 'Check query plan', 'Run EXPLAIN QUERY PLAN on search query', 'todo', ?1, ?1)",
+    )
+    .bind(&stale)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(sweep_and_enqueue_wakes(&pool, now, 8).await.unwrap(), 1);
+    let content: String =
+        sqlx::query_scalar("SELECT content FROM bot_messages WHERE to_agent = ?1")
+            .bind(&main_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        content.contains("Run EXPLAIN QUERY PLAN on search query"),
+        "{content}"
+    );
+    assert!(
+        content.contains("Available teammates: @reviewer"),
+        "{content}"
+    );
 }

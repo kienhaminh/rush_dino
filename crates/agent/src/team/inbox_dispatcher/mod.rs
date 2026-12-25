@@ -221,7 +221,19 @@ impl InboxDispatcher {
                             }
                         }
                         if hb_settings.enabled {
-                            match crate::heartbeat::sweep_and_enqueue_wakes(pool, now, 4).await {
+                            let running_bots = self
+                                .processes
+                                .as_deref()
+                                .map(|p| p.running_bot_ids())
+                                .unwrap_or_default();
+                            match crate::heartbeat::sweep_and_enqueue_wakes_with_processes(
+                                pool,
+                                now,
+                                4,
+                                &running_bots,
+                            )
+                            .await
+                            {
                                 Ok(count) if count > 0 => self.store.notify_pending(),
                                 Ok(_) => {}
                                 Err(error) => {

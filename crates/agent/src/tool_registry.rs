@@ -364,6 +364,7 @@ pub struct SessionToolContext {
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
     workspace_catalog: bool,
     group_operator: bool,
+    at_hand: Vec<&'static str>,
 }
 
 impl SessionToolContext {
@@ -375,6 +376,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -387,6 +389,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -403,7 +406,18 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: true,
             group_operator: false,
+            at_hand: Vec::new(),
         }
+    }
+
+    /// Pre-loads specific deferred tools for this turn so the model skips a `tool_search` hop.
+    pub fn with_at_hand(mut self, names: &[&'static str]) -> Self {
+        for &name in names {
+            if !self.at_hand.contains(&name) {
+                self.at_hand.push(name);
+            }
+        }
+        self
     }
 
     /// Creates a context with only the named built-in tools and no external tools or tool
@@ -421,6 +435,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -438,6 +453,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
+            at_hand: Vec::new(),
         }
     }
 
@@ -563,6 +579,7 @@ impl SessionToolContext {
                 cached_base_defs: OnceLock::new(),
                 workspace_catalog: self.workspace_catalog,
                 group_operator: false,
+                at_hand: self.at_hand.clone(),
             },
         )
     }
@@ -642,7 +659,7 @@ impl SessionToolContext {
         let discover = self.workspace_catalog
             && ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(ctx).is_none();
-        let mut at_hand = Vec::new();
+        let mut at_hand = self.at_hand.clone();
         if ctx
             .conversation_id
             .as_deref()

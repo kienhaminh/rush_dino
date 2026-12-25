@@ -198,6 +198,15 @@ impl BackgroundProcesses {
         self.entries().iter().any(|entry| entry.running())
     }
 
+    /// Bot IDs that currently own a running background process or script.
+    pub fn running_bot_ids(&self) -> std::collections::HashSet<String> {
+        self.entries()
+            .iter()
+            .filter(|entry| entry.running())
+            .filter_map(|entry| entry.owner.as_ref().map(|owner| owner.actor.clone()))
+            .collect()
+    }
+
     /// Record the intent before starting the command, so a server loss is reported honestly.
     pub async fn start_durable(self: &Arc<Self>, launch: Launch) -> Result<ProcessView> {
         let Some(pool) = &self.pool else {

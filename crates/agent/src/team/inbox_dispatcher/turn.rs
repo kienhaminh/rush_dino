@@ -184,7 +184,18 @@ impl InboxDispatcher {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
-        let scoped_ctx = session_ctx.workspace();
+        let mut scoped_ctx = session_ctx.workspace();
+        if message.from_agent == crate::team_board::BOARD_SENDER
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE last_message_id = ?1)",
+            )
+            .bind(&message.id)
+            .fetch_one(self.store.pool().as_ref())
+            .await
+            .unwrap_or(false)
+        {
+            scoped_ctx = scoped_ctx.with_at_hand(&["team_tasks"]);
+        }
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;

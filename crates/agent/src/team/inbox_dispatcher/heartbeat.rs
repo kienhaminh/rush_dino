@@ -81,7 +81,20 @@ impl InboxDispatcher {
             .create_agent_conversation_with_id(&conv_id, &format!("{}: heartbeat", template.slug))
             .await?;
 
-        let scoped_ctx = Arc::new(session_ctx.workspace());
+        let mut preloaded = Vec::new();
+        if message.content.contains("task") {
+            preloaded.push("team_tasks");
+        }
+        if message.content.contains("auto-paused bot") {
+            preloaded.push("manage_bots");
+        }
+        if message.content.contains("failed routine") {
+            preloaded.push("routines");
+        }
+        if message.content.contains("failed inbox message") {
+            preloaded.push("message_bot");
+        }
+        let scoped_ctx = Arc::new(session_ctx.workspace().with_at_hand(&preloaded));
         let agent_workspace = self.home_dir.join("agents").join(&bot_id).join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;

@@ -13,7 +13,11 @@ pub use settings::{
     MIN_RECONCILE_INTERVAL_SECS,
 };
 pub(crate) use wake::backlog_snapshot;
-pub use wake::{record_wake_outcome, sweep_and_enqueue_wakes, MIN_ACTED_COOLDOWN_SECS};
+#[cfg(test)]
+pub use wake::sweep_and_enqueue_wakes;
+pub use wake::{
+    record_wake_outcome, sweep_and_enqueue_wakes_with_processes, MIN_ACTED_COOLDOWN_SECS,
+};
 
 pub(crate) const SENDER: &str = "heartbeat";
 pub(crate) const KIND: &str = "heartbeat";
