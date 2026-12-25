@@ -24,8 +24,7 @@ use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, CONTROL_HEIGHT, POPOVER_TRAVEL, RADIUS_PILL, RushTheme,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura,
-    reveal_share,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, portrait_aura, reveal_share,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
@@ -1903,50 +1902,25 @@ fn render_transcript_header(
                         )
                     })
             });
-            hover_scope("chat-header-bot-scope", move |progress, _, _| {
-                div()
-                    .id("chat-header-bot-scope")
-                    .max_w_full()
-                    .min_w_0()
-                    .child(
-                        crate::theme::toolbar_face(
-                            crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
-                            &rush,
-                        )
-                        .flex_shrink_1()
-                        .max_w_full()
-                        .min_w_0()
-                        .items_center()
-                        .pl(px(3.0))
-                        .pr(px(14.0 - 6.0 * progress))
-                        .cursor_pointer()
-                        .smooth()
-                        .hover_bg(rush.raised)
-                        .hover_border(accent.fill.opacity(0.45))
-                        .active_bg(rush.selection)
-                        .on_click(on_click)
-                        .child(avatar_el)
-                        .child(name_el)
-                        .children(run_dot)
-                        .child(
-                            div()
-                                .w(px(16.0 * progress))
-                                .ml(px(4.0 * progress))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .overflow_hidden()
-                                .opacity(progress)
-                                .when(progress <= 0.01, |s| s.invisible())
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .size(crate::theme::ICON_LG)
-                                        .text_color(rush.text_muted),
-                                ),
-                        ),
-                    )
-            })
+            crate::theme::toolbar_face(
+                crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
+                &rush,
+            )
+            .flex_shrink_1()
+            .max_w_full()
+            .min_w_0()
+            .items_center()
+            .pl(px(3.0))
+            .pr(px(14.0))
+            .cursor_pointer()
+            .smooth()
+            .hover_bg(rush.raised)
+            .hover_border(accent.fill.opacity(0.45))
+            .active_bg(rush.selection)
+            .on_click(on_click)
+            .child(avatar_el)
+            .child(name_el)
+            .children(run_dot)
         })
         .into_any_element()
 }
