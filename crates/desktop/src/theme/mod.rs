@@ -7,7 +7,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, WindowAppearance, div, prelude::FluentBuilder as _,
     px, rgb,
 };
-use gpui_base::motion::Interpolate as _;
 use gpui_component::{
     Icon, IconName, Sizable, Size, Theme as ComponentTheme, ThemeColor, ThemeMode,
     ThemeStyled as _,
@@ -625,9 +624,9 @@ impl RushTheme {
         ]
     }
 
-    /// What floats just over the content it belongs to (the chat box, the name pill above a
-    /// conversation, "Jump to latest"): the same light as [`Self::shadow_float`], closer to the
-    /// page and without its ring, since these draw their own edge.
+    /// What floats just over the content it belongs to (the name pill above a conversation, "Jump
+    /// to latest"): the same light as [`Self::shadow_float`], closer to the page and without its
+    /// ring, since these draw their own edge.
     #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
     pub fn shadow_lift(&self) -> Vec<BoxShadow> {
         let ink = self.shadow_ink();
@@ -640,6 +639,25 @@ impl RushTheme {
             BoxShadow::new(px(0.0), px(1.0), ink.opacity(contact)).blur_radius(px(2.0)),
             BoxShadow::new(px(0.0), px(6.0), ink.opacity(soft))
                 .blur_radius(px(20.0))
+                .spread_radius(px(-6.0)),
+        ]
+    }
+
+    /// The chat box, which has no edge: all that parts it from the page is this, so it is denser
+    /// than [`Self::shadow_lift`] close to the box, and wider.
+    #[allow(clippy::disallowed_methods)] // Canonical elevation token in theme.rs.
+    pub fn shadow_edgeless(&self) -> Vec<BoxShadow> {
+        let ink = self.shadow_ink();
+        let [contact, near, far] = if self.is_dark {
+            [0.36, 0.28, 0.32]
+        } else {
+            [0.10, 0.06, 0.10]
+        };
+        vec![
+            BoxShadow::new(px(0.0), px(0.5), ink.opacity(contact)).blur_radius(px(2.0)),
+            BoxShadow::new(px(0.0), px(3.0), ink.opacity(near)).blur_radius(px(10.0)),
+            BoxShadow::new(px(0.0), px(10.0), ink.opacity(far))
+                .blur_radius(px(32.0))
                 .spread_radius(px(-6.0)),
         ]
     }
@@ -1132,12 +1150,12 @@ pub fn section_heading<T: Styled>(element: T) -> T {
 /// Height of list and palette rows.
 pub const LIST_ROW_HEIGHT: Pixels = px(40.0);
 
-/// A custom input frame. Reserve its edge at rest and paint it when the editor has focus.
+/// A custom input frame. It reserves its edge at rest and paints it when the editor has focus.
 #[derive(IntoElement)]
 pub struct EmbeddedField<T: Styled + IntoElement + 'static> {
     frame: T,
     editor: AnyInputState,
-    floating: Option<ElementId>,
+    floating: bool,
 }
 
 impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
@@ -1145,48 +1163,35 @@ impl<T: Styled + IntoElement + 'static> EmbeddedField<T> {
         Self {
             frame,
             editor: editor.into(),
-            floating: None,
+            floating: false,
         }
     }
 
-    /// For a field that floats over the content it writes into (the chat box): it sits on
-    /// [`RushTheme::shadow_lift`], and focus only firms up its edge, since this field holds focus
-    /// most of the time.
-    pub fn floating(mut self, id: impl Into<ElementId>) -> Self {
-        self.floating = Some(id.into());
+    /// For a field that floats over the content it writes into (the chat box): it has no edge,
+    /// focused or not, and stands apart by [`RushTheme::shadow_edgeless`].
+    pub fn floating(mut self) -> Self {
+        self.floating = true;
         self
     }
 }
 
 impl<T: Styled + IntoElement + 'static> gpui::RenderOnce for EmbeddedField<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focused = self.editor.focus_handle(cx).is_focused(window);
         let rush = *cx.rush_theme();
-        if self.floating.is_some() && glass_box::on_glass_box(window, cx) {
-            // The glass has an edge and a shadow of its own.
-            let frame = self
-                .frame
-                .bg(gpui::transparent_black())
-                .border_1()
-                .border_color(gpui::transparent_black());
-            return glass_box::cut_glass(frame, RADIUS_SHEET, window, cx);
-        }
-        let Some(id) = self.floating else {
+        if !self.floating {
+            let focused = self.editor.focus_handle(cx).is_focused(window);
             return self
                 .frame
                 .border_1()
                 .when(focused, |frame| frame.border_color(rush.focus_edge()))
                 .into_any_element();
-        };
-        let focus = transition_f32(id, if focused { 1.0 } else { 0.0 }, window, cx);
-        let edge = SmoothColor(rush.hair2)
-            .interpolate(&SmoothColor(rush.border_strong), focus)
-            .0;
-        self.frame
-            .border_1()
-            .border_color(edge)
-            .shadow(rush.shadow_lift())
-            .into_any_element()
+        }
+        if glass_box::on_glass_box(window, cx) {
+            // What light and shadow there is along its edge is the glass's own.
+            let frame = self.frame.bg(gpui::transparent_black());
+            return glass_box::cut_glass(frame, RADIUS_SHEET, window, cx);
+        }
+        self.frame.shadow(rush.shadow_edgeless()).into_any_element()
     }
 }
 

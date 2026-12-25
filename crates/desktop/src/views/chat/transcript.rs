@@ -1715,6 +1715,8 @@ pub fn render_transcript_area(
                     .size_full()
                     .pb(composer_inset + px(16.0)),
                 )
+                // What scrolls under the chat box fades out below it, as under the header.
+                .child(crate::theme::fade_below(composer_inset + px(16.0), &rush))
                 .vertical_scrollbar(&list_state)
                 .when(jump_share > 0.0, |this| {
                     this.child(

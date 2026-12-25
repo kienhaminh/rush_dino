@@ -2366,7 +2366,7 @@ impl Render for Composer {
                 field.into_any_element()
             } else {
                 EmbeddedField::new(field, self.input.clone())
-                    .floating(SharedString::from(format!("{}-focus", self.id)))
+                    .floating()
                     .into_any_element()
             })
     }

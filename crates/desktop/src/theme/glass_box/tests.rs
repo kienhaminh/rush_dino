@@ -57,7 +57,7 @@ mod in_a_window {
                 .w_full()
                 .p_1p5()
                 .child(Textarea::new(&self.field).appearance(false).bordered(false));
-            EmbeddedField::new(frame, self.field.clone()).floating("writing-focus")
+            EmbeddedField::new(frame, self.field.clone()).floating()
         }
     }
 

@@ -21,7 +21,7 @@ Rules for every RushDino UI surface (`crates/desktop/`, `landing/`, chat widgets
 - **Data over decoration**: Show numbers, charts, badges, and icons only when driving a decision from real data—skip hero stats, metric tiles, and sparklines.
 - **Color**: Neutral surfaces; accent for state and one primary button per view; status color beside its word. A chosen row is told by its fill alone; one-sided stripes only for quotes and status; shadows only on floating layers.
 - **Icons**: App icon set for chrome (a sidebar's icons take the accent colour), service logos for services (emoji for user content only); familiar glyphs (pencil, plus, chevron), text for ambiguous actions, icon tile only for a missing logo/picture.
-- **Focus**: A mouse press never outlines anything: rows, cards and links are `keyboard_stop()`, switches are `toggle()`, and only the keyboard shows where it is. Text fields firm up their neutral edge.
+- **Focus**: A mouse press never outlines anything: rows, cards and links are `keyboard_stop()`, switches are `toggle()`, and only the keyboard shows where it is. Text fields firm up their neutral edge; the chat box has none, and its caret says it has the keys.
 - **Motion**: Animate only for feedback, state change, or spatial origin: a panel slides from its edge, a part unfolds from its row, a choice glides to the next; spinners only for noticeably slow work; respect reduced motion.
 
 ## Copy and inline separators
