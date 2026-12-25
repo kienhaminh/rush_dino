@@ -545,10 +545,8 @@ pub struct Composer {
     drag_over: bool,
     drag_icon: KitIcon,
     drag_label: String,
-    /// The system's file window is open for an attachment.
-    picking_files: bool,
-    /// The @ menu opens under the box, for a box at the top of its window.
-    menu_below: bool,
+    /// The text and its buttons stand in one row, without the tools for files and tags.
+    one_row: bool,
     /// The box lies on a sheet of the system's glass.
     on_glass: bool,
     id: SharedString,
@@ -644,8 +642,7 @@ impl Composer {
             drag_over: false,
             drag_icon: KitIcon::Upload,
             drag_label: "Drop to attach".to_owned(),
-            picking_files: false,
-            menu_below: false,
+            one_row: false,
             on_glass: false,
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
@@ -687,25 +684,16 @@ impl Composer {
         self
     }
 
-    /// Open the @ menu under the box instead of over it.
-    pub(crate) fn menu_below(mut self) -> Self {
-        self.menu_below = true;
+    /// A box as small as a box can be, for a few quick words. Files still come in by pasting and
+    /// dropping them.
+    pub(crate) fn one_row(mut self) -> Self {
+        self.one_row = true;
         self
     }
 
     pub(crate) fn on_glass(mut self, on_glass: bool) -> Self {
         self.on_glass = on_glass;
         self
-    }
-
-    /// The @ menu is open.
-    pub(crate) fn menu_open(&self) -> bool {
-        self.mention.is_some()
-    }
-
-    /// The operator chooses files to attach in the system's own window.
-    pub(crate) fn picking_files(&self) -> bool {
-        self.picking_files
     }
 
     /// Restore a conversation's editable draft. Pending file copies continue for their
@@ -1244,11 +1232,11 @@ impl Composer {
     }
 
     fn refresh_mention_with_text(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
-        let query = if self.mention.is_none()
+        let no_tag = self.mention.is_none()
             && !text
                 .get(..cursor)
-                .is_some_and(|before| before.contains('@'))
-        {
+                .is_some_and(|before| before.contains('@'));
+        let query = if self.one_row || no_tag {
             None
         } else {
             mention_query(text, cursor)
@@ -1436,17 +1424,10 @@ impl Composer {
             multiple: true,
             prompt: Some("Attach".into()),
         });
-        self.picking_files = true;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let paths = paths.await;
-            let _ = this.update(cx, |this, cx| {
-                this.picking_files = false;
-                if let Ok(Ok(Some(paths))) = paths {
-                    this.add_attachments(paths, cx);
-                }
-                cx.notify();
-            });
+            if let Ok(Ok(Some(paths))) = paths.await {
+                let _ = this.update(cx, |this, cx| this.add_attachments(paths, cx));
+            }
         })
         .detach();
     }
@@ -1931,21 +1912,20 @@ impl Composer {
                     .into_any_element(),
             );
         }
-        let menu = v_flex()
-            .absolute()
-            .left_0()
-            .right_0()
-            .pb_1()
-            .rounded(RADIUS_LG)
-            .bg(rush.raised)
-            .shadow(rush.shadow_float())
-            .children(rows);
-        Some(if self.menu_below {
-            // Over what stands under the box, which is drawn after it.
-            gpui::deferred(menu.top_full().mt_1().occlude()).into_any_element()
-        } else {
-            menu.bottom_full().mb_1().into_any_element()
-        })
+        Some(
+            v_flex()
+                .absolute()
+                .bottom_full()
+                .left_0()
+                .right_0()
+                .mb_1()
+                .pb_1()
+                .rounded(RADIUS_LG)
+                .bg(rush.raised)
+                .shadow(rush.shadow_float())
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn render_dictation(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -2122,6 +2102,23 @@ impl Render for Composer {
         }
         let body = if self.dictation_phase.is_active() {
             self.render_dictation(rush, cx)
+        } else if self.one_row {
+            v_flex()
+                .w_full()
+                .gap_0p5()
+                .when(!self.attachments.is_empty(), |this| {
+                    this.child(self.render_chips(rush, cx))
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_0p5()
+                        .items_end()
+                        .child(self.render_textarea(rush).flex_1().pb_1())
+                        .child(self.render_mic(rush, cx))
+                        .child(self.render_send(rush, cx)),
+                )
+                .into_any_element()
         } else {
             v_flex()
                 .w_full()

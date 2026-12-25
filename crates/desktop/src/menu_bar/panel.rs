@@ -1,5 +1,6 @@
-//! The panel under the menu bar icon: the last words with Dino and a box to go on, what waits for
-//! the operator, who is at work, and what is left of each subscription.
+//! The panel under the menu bar icon, a board of how the work goes: the whole of it in one
+//! sentence, what is stuck or waits for the operator, what every bot is on, what was just done, and
+//! what is left of each subscription. Under it, one row to write to Dino.
 
 use chrono::Utc;
 use gpui::{
@@ -11,23 +12,22 @@ use gpui::{
 use gpui_component::{h_flex, input::Escape, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use super::model::{self, Busy, Exchange};
+use super::brief::{Brief, DINO, Line, Opens, bot_name, brief};
+use super::model;
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, NewConversation,
     OpenSettings, Quit,
 };
 use crate::client::dictation::DictationPhase;
-use crate::models::{AgentSummary, ChatMessage};
-use crate::state::{AppState, ServerStatus, SettingsSectionKind};
+use crate::models::AgentSummary;
+use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
 use crate::theme::{
-    self, ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    self, ActiveRushTheme as _, DotTone, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     TypeScale as _,
 };
-use crate::views::chat::message_row::message_clock_time;
-use crate::views::chat::presence::{
-    BotPresence, Work, render_presence_avatar, repaint_after, settle_presence,
-};
-use crate::views::chat::{group_bubble, parse_operator_message, renderable_message_markdown};
+use crate::views::chat::presence::{Work, render_presence_avatar};
+use crate::views::chat::renderable_message_markdown;
+use crate::views::chat::roster::clean_message_preview;
 use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 /// Wide enough for a reply to read well, narrow enough to leave the work under it in sight.
@@ -36,10 +36,6 @@ pub const PANEL_WIDTH: Pixels = px(380.0);
 const MAX_HEIGHT: Pixels = px(680.0);
 /// Before the content has been laid out once.
 pub(super) const FIRST_HEIGHT: Pixels = px(320.0);
-/// The talk with Dino scrolls past this, so the box and the bots stay in sight.
-const TALK_HEIGHT: Pixels = px(260.0);
-/// Room under the box for its @ menu.
-const MENU_ROOM: Pixels = px(290.0);
 /// Around the chat box.
 const SIDE: Pixels = px(12.0);
 /// Where words, faces and buttons start and end.
@@ -48,11 +44,17 @@ const INSET: Pixels = px(16.0);
 const ROW_SIDE: Pixels = px(8.0);
 /// The sheet of glass turns around the chat box in step with the box's own corners.
 pub const SHEET_RADIUS: Pixels = px(26.0);
-const DINO_SIZE: f32 = 36.0;
-const BOT_SIZE: f32 = 22.0;
-const BOT_ROW: Pixels = px(32.0);
-/// Resting bots stand in one line; the last place says how many more there are.
-const RESTING_SHOWN: usize = 11;
+/// The face of a line of two rows, and of a line of one.
+const FACE: f32 = 28.0;
+const SMALL_FACE: f32 = 20.0;
+const FACE_GAP: f32 = 10.0;
+const LINE_HEIGHT: Pixels = px(46.0);
+const SHORT_LINE_HEIGHT: Pixels = px(30.0);
+/// Lines of one kind before the last one says how many more the Board has.
+const SHOWN: usize = 4;
+const DONE_SHOWN: usize = 3;
+/// Resting bots stand in one row; the last place says how many more there are.
+const RESTING_SHOWN: usize = 9;
 
 /// A part of the panel that scrolls in its place, and shows where it goes on.
 #[derive(Default)]
@@ -98,13 +100,11 @@ pub struct PanelView {
     /// What the display leaves for the panel.
     room: Pixels,
     height: Pixels,
-    talk: Scrolls,
-    team: Scrolls,
-    /// The messages last shown, to go to the newest when they change.
-    shown: Vec<String>,
+    board: Scrolls,
+    /// Dino's last reply had not been seen when the panel opened.
+    news: bool,
     /// What went wrong with the last message, until the next one.
     send_error: Option<String>,
-    picking_files: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -125,15 +125,12 @@ impl PanelView {
                 cx,
             )
             .hold_until_sent()
-            .menu_below()
+            .one_row()
             .on_glass(on_glass)
         });
         let subscriptions = vec![
             cx.observe(&app_state, |_, _, cx| cx.notify()),
-            cx.observe(&composer, |this, composer, cx| {
-                this.follow_file_window(composer.read(cx).picking_files(), cx);
-                cx.notify();
-            }),
+            cx.observe(&composer, |_, _, cx| cx.notify()),
             cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
                 if let ComposerEvent::Send(message) = event {
                     this.send(message.clone(), cx);
@@ -158,11 +155,9 @@ impl PanelView {
             placeholder,
             room: MAX_HEIGHT,
             height: FIRST_HEIGHT,
-            talk: Scrolls::default(),
-            team: Scrolls::default(),
-            shown: Vec::new(),
+            board: Scrolls::default(),
+            news: false,
             send_error: None,
-            picking_files: false,
             _subscriptions: subscriptions,
         }
     }
@@ -172,11 +167,13 @@ impl PanelView {
         self.height
     }
 
-    /// About to show, with this much height left on the display.
-    pub(super) fn opens(&mut self, room: Pixels, cx: &mut Context<Self>) {
+    /// About to show, with this much height left on the display. `news` is that Dino has replied
+    /// since the operator last looked.
+    pub(super) fn opens(&mut self, room: Pixels, news: bool, cx: &mut Context<Self>) {
         self.room = room;
+        self.news = news;
         self.send_error = None;
-        self.shown.clear();
+        self.board.handle.set_offset(Default::default());
         cx.notify();
     }
 
@@ -202,18 +199,6 @@ impl PanelView {
             self.composer.read(cx).dictation_phase,
             DictationPhase::Checking | DictationPhase::Connecting
         )
-    }
-
-    fn follow_file_window(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.picking_files == open {
-            return;
-        }
-        self.picking_files = open;
-        if open {
-            super::make_room(cx);
-        } else {
-            super::come_back(cx);
-        }
     }
 
     fn send(&mut self, message: ComposerMessage, cx: &mut Context<Self>) {
@@ -247,8 +232,7 @@ impl PanelView {
 
     /// The content was laid out this tall.
     fn measured(&mut self, height: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let (talk, team) = (self.talk.measured(), self.team.measured());
-        if talk || team {
+        if self.board.measured() {
             let view = cx.entity_id();
             window.on_next_frame(move |_, cx| cx.notify(view));
         }
@@ -258,36 +242,21 @@ impl PanelView {
         }
     }
 
-    fn header(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.app_state.read(cx);
-        let dino = model::main_agent(state);
-        let work = Work::main(state);
-        let (presence, wake) = settle_presence("menu-bar-dino", BotPresence::of_main(state, dino));
-        let step = state
-            .conversation_state
-            .as_ref()
-            .and_then(|state| state.active_run.as_ref())
-            .and_then(|run| run.current_step());
-        let status = if state.server_status.is_ready() {
-            presence.status_line_with_work(step, work, dino)
-        } else {
-            String::new()
-        };
-        let row = h_flex()
+    /// How things stand, in one sentence, and the ways into the app.
+    fn header(&self, brief: Option<&Brief>, rush: &RushTheme, cx: &App) -> AnyElement {
+        let dino = model::main_name(self.app_state.read(cx));
+        let (first, rest) = brief.map_or_else(
+            || ("RushDino".to_owned(), String::new()),
+            |brief| brief.headline(&dino),
+        );
+        let app_state = self.app_state.clone();
+        h_flex()
             .w_full()
             .flex_shrink_0()
             .px(INSET)
             .pt(INSET)
             .gap_2p5()
             .items_center()
-            .child(render_presence_avatar(
-                "menu-bar-dino",
-                dino,
-                "main",
-                DINO_SIZE,
-                presence,
-                work,
-            ))
             .child(
                 v_flex()
                     .flex_1()
@@ -296,20 +265,10 @@ impl PanelView {
                         theme::toolbar_title(div())
                             .truncate()
                             .text_color(rush.text)
-                            .child(model::main_name(state)),
+                            .child(first),
                     )
-                    .when(!status.is_empty(), |lines| {
-                        lines.child(
-                            div()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .text_color(if presence.needs_you() {
-                                    rush.attention
-                                } else {
-                                    rush.text_muted
-                                })
-                                .child(status),
-                        )
+                    .when(!rest.is_empty(), |lines| {
+                        lines.child(theme::note(rest, rush).truncate())
                     }),
             )
             .child(
@@ -317,192 +276,309 @@ impl PanelView {
                     .flex_shrink_0()
                     .gap_1p5()
                     .child(
-                        theme::round_icon(
-                            "menu-bar-settings",
-                            KitIcon::Settings,
-                            "Settings",
-                            &rush,
-                        )
-                        .on_click(opens_settings(&self.app_state)),
+                        theme::round_icon("menu-bar-board", KitIcon::Columns3, "Board", rush)
+                            .on_click(move |_, _, cx| {
+                                app_state.update(cx, |state, cx| {
+                                    state.navigate(NavSection::Board, cx);
+                                });
+                                super::show_app(cx);
+                            }),
                     )
                     .child(
                         theme::round_icon(
-                            "menu-bar-open-chat",
+                            "menu-bar-open-app",
                             KitIcon::AppWindow,
-                            "Open in RushDino",
-                            &rush,
+                            "Open RushDino",
+                            rush,
                         )
-                        .on_click(opens_chat(&self.app_state, "main")),
+                        .on_click(|_, _, cx| super::show_app(cx)),
                     ),
             )
-            .into_any_element();
-        repaint_after(wake, cx);
-        row
-    }
-
-    /// What was asked last and what Dino said since, as the chat has it.
-    fn talk(&mut self, rush: RushTheme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let state = self.app_state.read(cx);
-        if !state.messages_loaded {
-            return Some(talk_on_its_way(&rush, cx));
-        }
-        let messages = state.messages.clone();
-        let exchange = model::exchange(&messages);
-        let failed = state
-            .conversation_state
-            .as_ref()
-            .and_then(|state| state.active_run.as_ref())
-            .filter(|run| run.is_failed())
-            .map(|run| match run.error.as_deref().map(str::trim) {
-                Some(error) if !error.is_empty() => theme::plain_reason(error),
-                _ => "The run failed.".to_owned(),
-            });
-        if exchange.is_empty() && failed.is_none() {
-            return None;
-        }
-        let Exchange { asked, replies } = exchange;
-        let ids: Vec<String> = asked
-            .iter()
-            .chain(&replies)
-            .map(|message| message.id.clone())
-            .collect();
-        let mut said: Vec<AnyElement> = Vec::new();
-        let mut last_time = asked.and_then(|asked| message_clock_time(asked.created_at.as_deref()));
-        said.extend(asked.map(|asked| asked_bubble(asked, last_time.clone(), &rush)));
-        for message in replies {
-            // Said once, until the clock has moved on.
-            let time = message_clock_time(message.created_at.as_deref());
-            let new_time = (time != last_time).then(|| time.clone()).flatten();
-            said.push(self.reply(message, new_time, &rush));
-            last_time = time;
-        }
-        said.extend(failed.map(|error| theme::error_line(&error, &rush).into_any_element()));
-        if self.shown != ids {
-            // A long reply is read from its first line, not from its last.
-            self.talk.handle.scroll_to_top_of_item(said.len() - 1);
-            self.shown = ids;
-        }
-        Some(
-            div()
-                .relative()
-                .w_full()
-                .flex_shrink_0()
-                .child(
-                    v_flex()
-                        .id("menu-bar-talk")
-                        .w_full()
-                        .max_h(TALK_HEIGHT)
-                        .overflow_y_scroll()
-                        .track_scroll(&self.talk.handle)
-                        .px(INSET)
-                        .gap_3()
-                        .children(said),
-                )
-                .children(self.talk.goes_on(self.on_glass, &rush))
-                .into_any_element(),
-        )
-    }
-
-    fn reply(&self, message: &ChatMessage, time: Option<String>, rush: &RushTheme) -> AnyElement {
-        let app_state = self.app_state.clone();
-        let words = renderable_message_markdown(message);
-        let widgets = message
-            .rich_content
-            .as_ref()
-            .map(|rich| rich.ui_widgets())
-            .unwrap_or_default();
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap_1()
-            .children(time.map(|time| said_at(time, rush)))
-            .when(!words.is_empty(), |said| {
-                let on_send = move |text: String, _: &mut Window, cx: &mut App| {
-                    app_state.update(cx, |state, cx| state.send_to_main(text, |_, _, _| {}, cx));
-                };
-                said.child(group_bubble(
-                    &message.id,
-                    &words,
-                    false,
-                    std::rc::Rc::new(on_send),
-                    *rush,
-                ))
-            })
-            // What a bot drew to be used needs the room of the app.
-            .children(widgets.into_iter().enumerate().map(|(index, widget)| {
-                h_flex().child(
-                    theme::secondary_button(SharedString::from(format!(
-                        "menu-bar-widget-{}-{index}",
-                        message.id
-                    )))
-                    .icon(KitIcon::AppWindow)
-                    .label(widget.title)
-                    .on_click(opens_chat(&self.app_state, "main")),
-                )
-            }))
             .into_any_element()
     }
 
-    fn needs_you(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
+    /// The lines of the board, the most pressing first.
+    fn board(&self, brief: &Brief, rush: RushTheme, cx: &App) -> Vec<AnyElement> {
         let state = self.app_state.read(cx);
-        if state.needs_you.is_empty() {
-            return None;
-        }
         let now = Utc::now();
-        let rows = state.needs_you.iter().enumerate().map(|(index, request)| {
-            crate::shell::needs_you::render_row(
-                &self.app_state,
-                state,
-                request,
-                index,
-                now,
-                rush,
-                cx,
+        let mut parts: Vec<AnyElement> = Vec::new();
+        let lines = |lines: &[Line], shown: usize, tone: Option<DotTone>| -> Vec<AnyElement> {
+            let shown = shown_of(lines.len(), shown);
+            let more = lines.len() - shown;
+            lines[..shown]
+                .iter()
+                .map(|line| self.line(line, tone, &rush, cx))
+                .chain((more > 0).then(|| self.more(more, &rush)))
+                .collect()
+        };
+        if !brief.stuck.is_empty() {
+            let rows = lines(&brief.stuck, SHOWN, Some(DotTone::Attention));
+            parts.push(section("Stuck", &rush).children(rows).into_any_element());
+        }
+        if brief.needs_you() > 0 {
+            let requests = state.needs_you.iter().enumerate().map(|(index, request)| {
+                crate::shell::needs_you::render_row(
+                    &self.app_state,
+                    state,
+                    request,
+                    index,
+                    (FACE, FACE_GAP),
+                    now,
+                    rush,
+                    cx,
+                )
+            });
+            let part = section("Needs you", &rush)
+                .children(requests)
+                .children(lines(&brief.reviews, SHOWN, None));
+            parts.push(part.into_any_element());
+        }
+        if !brief.working.is_empty() || !brief.waiting.is_empty() {
+            let part = section("In progress", &rush)
+                .children(lines(&brief.working, usize::MAX, Some(DotTone::Live)))
+                .children(lines(&brief.waiting, SHOWN, Some(DotTone::Idle)));
+            parts.push(part.into_any_element());
+        }
+        if !brief.done.is_empty() {
+            let rows = lines(&brief.done, DONE_SHOWN, None);
+            parts.push(section("Done", &rush).children(rows).into_any_element());
+        }
+        parts
+    }
+
+    /// A line opens what it is about. A dot of its tone tells work that moves from work that
+    /// rests; what is stuck says why in that colour.
+    fn line(&self, line: &Line, tone: Option<DotTone>, rush: &RushTheme, cx: &App) -> AnyElement {
+        let state = self.app_state.read(cx);
+        let stuck = tone == Some(DotTone::Attention);
+        let short = line.says.is_empty();
+        let size = if short { SMALL_FACE } else { FACE };
+        let (key, opens) = match &line.opens {
+            Opens::Task(id) => (id, self.opens_task(id.clone())),
+            Opens::Chat(bot) => (bot, self.opens_chat(bot.clone())),
+        };
+        let agent = line
+            .bot
+            .as_deref()
+            .and_then(|id| state.agents.iter().find(|agent| agent.matches_id(id)));
+        let face = render_presence_avatar(
+            SharedString::from(format!("menu-bar-face-{key}")),
+            agent,
+            line.bot.as_deref().unwrap_or_default(),
+            size,
+            line.presence,
+            if line.bot.as_deref() == Some(DINO) {
+                Work::main(state)
+            } else {
+                Work::default()
+            },
+        );
+        let row = h_flex()
+            .id(SharedString::from(format!("menu-bar-line-{key}")))
+            .w_full()
+            .h(if short {
+                SHORT_LINE_HEIGHT
+            } else {
+                LINE_HEIGHT
+            })
+            .px(INSET - ROW_SIDE)
+            .gap(px(FACE_GAP))
+            .items_center();
+        theme::pick_row(row, false, rush)
+            .on_click(opens)
+            .child(
+                h_flex()
+                    .w(px(FACE))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .when(line.bot.is_some(), |place| place.child(face))
+                    .when(line.bot.is_none(), |place| {
+                        place.child(theme::status_dot(DotTone::Attention, rush))
+                    }),
             )
-        });
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .type_size(TYPE_SECONDARY)
+                            .when(!short, |title| title.font_weight(gpui::FontWeight::MEDIUM))
+                            .text_color(rush.text)
+                            .child(line.title.clone()),
+                    )
+                    .when(!short, |lines| {
+                        lines.child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .gap_1p5()
+                                .type_size(TYPE_MICRO)
+                                .when(!line.who.is_empty(), |says| {
+                                    says.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(130.0))
+                                            .truncate()
+                                            .text_color(rush.text_muted)
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .child(line.who.clone()),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(if stuck {
+                                            rush.attention
+                                        } else {
+                                            rush.text_muted
+                                        })
+                                        .child(line.says.clone()),
+                                ),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1p5()
+                    .items_center()
+                    .type_size(TYPE_MICRO)
+                    .tabular_nums()
+                    .text_color(rush.text_subtle)
+                    .children(
+                        tone.filter(|_| !stuck)
+                            .map(|tone| theme::status_dot(tone, rush)),
+                    )
+                    .child(line.when.clone()),
+            )
+            .into_any_element()
+    }
+
+    /// The rest of a long list is on the Board.
+    fn more(&self, more: usize, rush: &RushTheme) -> AnyElement {
+        let app_state = self.app_state.clone();
+        h_flex()
+            .pl(INSET - ROW_SIDE + px(FACE + FACE_GAP))
+            .h(SHORT_LINE_HEIGHT)
+            .items_center()
+            .child(
+                theme::note(format!("{more} more on the Board"), rush)
+                    .id("menu-bar-more")
+                    .cursor_pointer()
+                    .hover(|note| note.text_color(rush.text))
+                    .on_click(move |_, _, cx| {
+                        app_state.update(cx, |state, cx| state.navigate(NavSection::Board, cx));
+                        super::show_app(cx);
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn opens_chat(&self, bot: String) -> Click {
+        let app_state = self.app_state.clone();
+        Box::new(move |_, _, cx| {
+            app_state.update(cx, |state, cx| state.open_bot_chat(bot.clone(), cx));
+            super::show_app(cx);
+        })
+    }
+
+    fn opens_task(&self, task: String) -> Click {
+        let app_state = self.app_state.clone();
+        Box::new(move |_, _, cx| {
+            app_state.update(cx, |state, cx| {
+                state.open_board_task(Some(task.clone()), cx);
+            });
+            super::show_app(cx);
+        })
+    }
+
+    /// Dino's last words, a few lines of them: the chat has the rest.
+    fn answer(&self, rush: &RushTheme, cx: &App) -> Option<AnyElement> {
+        let state = self.app_state.read(cx);
+        let reply = model::answer(&state.messages, self.news, Utc::now())?;
+        let words = clean_message_preview(&renderable_message_markdown(reply))
+            .unwrap_or_else(|| "Sent something to look at".to_owned());
+        let row = h_flex()
+            .id("menu-bar-answer")
+            .w_full()
+            .px(INSET - ROW_SIDE)
+            .py_1p5()
+            .gap(px(FACE_GAP))
+            .items_start();
         Some(
-            section("Needs you", None, &rush)
-                .children(rows)
+            theme::pick_row(row, false, rush)
+                .on_click(self.opens_chat(DINO.to_owned()))
+                .child(h_flex().w(px(FACE)).flex_shrink_0().justify_center().child(
+                    crate::views::chat::avatar::render_bot_avatar(
+                        model::main_agent(state),
+                        DINO,
+                        SMALL_FACE,
+                        cx,
+                    ),
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .line_clamp(3)
+                        .text_ellipsis()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(words),
+                )
                 .into_any_element(),
         )
     }
 
-    fn bots(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
+    /// The bots that are free, in one row.
+    fn resting(&self, brief: &Brief, rush: &RushTheme, cx: &App) -> Option<AnyElement> {
         let state = self.app_state.read(cx);
-        let team = model::team(state, Utc::now());
-        if team.is_empty() {
+        // Dino alone is no team; the sentence at the top says that it rests.
+        if state.agents.len() < 2 || brief.resting.is_empty() {
             return None;
         }
-        let bot = |id: &str| state.agents.iter().find(|agent| agent.id == id);
-        let quiet = team.busy.is_empty() && team.finished.is_empty();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for Busy { id, presence } in &team.busy {
-            let Some(agent) = bot(id) else { continue };
-            let status = presence.status_line_with_work(
-                agent.current_step.as_deref(),
-                Work::default(),
-                Some(agent),
-            );
-            rows.push(bot_row(&self.app_state, agent, *presence, status, &rush));
-        }
-        for (id, when) in &team.finished {
-            let Some(agent) = bot(id) else { continue };
-            rows.push(bot_row(
-                &self.app_state,
-                agent,
-                BotPresence::Idle,
-                when.clone(),
-                &rush,
-            ));
-        }
-        let resting: Vec<&AgentSummary> = team.resting.iter().filter_map(|id| bot(id)).collect();
-        if !resting.is_empty() {
-            rows.push(resting_line(&self.app_state, &resting, &rush, cx));
-        }
-        let aside = quiet.then_some("All resting");
+        let bots: Vec<&AgentSummary> = brief
+            .resting
+            .iter()
+            .filter_map(|id| state.agents.iter().find(|agent| agent.matches_id(id)))
+            .collect();
+        let shown = shown_of(bots.len(), RESTING_SHOWN);
+        let more = bots.len() - shown;
+        let faces = bots[..shown].iter().map(|agent| {
+            let name = SharedString::from(bot_name(agent));
+            let id = if agent.is_main() { DINO } else { &agent.id };
+            let face = h_flex()
+                .id(SharedString::from(format!("menu-bar-resting-{id}")))
+                .size(px(SMALL_FACE + 6.0))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center();
+            theme::pick_row(face, false, rush)
+                .on_click(self.opens_chat(id.to_owned()))
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                .child(crate::views::chat::avatar::render_bot_avatar(
+                    Some(agent),
+                    id,
+                    SMALL_FACE,
+                    cx,
+                ))
+        });
         Some(
-            section("Bots", aside, &rush)
-                .children(rows)
+            aside("Resting", rush)
+                .child(
+                    h_flex()
+                        // The last face ends where the times above it end.
+                        .mr(px(-3.0))
+                        .items_center()
+                        .children(faces)
+                        .when(more > 0, |row| {
+                            row.child(theme::note(format!("+{more}"), rush).pl_1().pr(px(3.0)))
+                        }),
+                )
                 .into_any_element(),
         )
     }
@@ -511,13 +587,7 @@ impl PanelView {
     fn quota(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
         let rings = crate::shell::quota::quota_rings(&self.app_state, rush, cx);
         (!rings.is_empty()).then(|| {
-            h_flex()
-                .w_full()
-                .flex_shrink_0()
-                .px(INSET)
-                .items_center()
-                .justify_between()
-                .child(theme::section_label("Quota", &rush))
+            aside("Quota", &rush)
                 .child(h_flex().gap(px(2.0)).children(rings))
                 .into_any_element()
         })
@@ -623,233 +693,40 @@ fn takes_messages(state: &AppState) -> bool {
 }
 
 fn placeholder(state: &AppState) -> String {
-    format!("Message {}…", model::main_name(state))
+    let name: String = model::main_name(state).chars().take(24).collect();
+    format!("Message {}…", name.trim_end())
 }
 
-fn opens_chat(
-    app_state: &Entity<AppState>,
-    bot: &str,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let (app_state, bot) = (app_state.clone(), bot.to_owned());
-    move |_, _, cx| {
-        app_state.update(cx, |state, cx| state.open_bot_chat(bot.clone(), cx));
-        super::show_app(cx);
+type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+/// How many of a list to show: a last place that says "1 more" could as well show that one.
+fn shown_of(all: usize, shown: usize) -> usize {
+    if all <= shown.saturating_add(1) {
+        all
+    } else {
+        shown
     }
 }
 
-fn opens_settings(
-    app_state: &Entity<AppState>,
-) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-    let app_state = app_state.clone();
-    move |_, _, cx| {
-        app_state.update(cx, |state, cx| {
-            state.navigate(crate::state::NavSection::Settings, cx);
-        });
-        super::show_app(cx);
-    }
-}
-
-/// A part of the panel under its label, with a few quiet words at the end of the label's line.
-fn section(label: &'static str, aside: Option<&'static str>, rush: &RushTheme) -> gpui::Div {
+/// A part of the board under its label.
+fn section(label: &'static str, rush: &RushTheme) -> gpui::Div {
     v_flex().w_full().px(ROW_SIDE).child(
         h_flex()
-            .w_full()
             .px(INSET - ROW_SIDE)
-            .pb_1()
-            .items_center()
-            .justify_between()
-            .child(theme::section_label(label, rush))
-            .children(aside.map(|aside| {
-                div()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(aside)
-            })),
+            .pb_0p5()
+            .child(theme::section_label(label, rush)),
     )
 }
 
-fn said_at(time: String, rush: &RushTheme) -> gpui::Div {
-    div()
+/// A quiet row under the board: its label, and what stands at its end.
+fn aside(label: &'static str, rush: &RushTheme) -> gpui::Div {
+    h_flex()
+        .w_full()
         .flex_shrink_0()
-        .type_size(TYPE_MICRO)
-        .text_color(rush.text_subtle)
-        .tabular_nums()
-        .child(time)
-}
-
-/// The operator's own words, a few lines of them: they know the rest. They stand on the other
-/// side, on a face of their own, so nobody has to be named.
-fn asked_bubble(message: &ChatMessage, time: Option<String>, rush: &RushTheme) -> AnyElement {
-    let asked = parse_operator_message(&crate::models::spaces::tags_as_text(&message.content));
-    let words = asked.text.trim().to_owned();
-    let files = asked.attachments.len();
-    h_flex()
-        .w_full()
-        .min_w_0()
-        .gap_2()
-        .items_end()
-        .justify_end()
-        .children(time.map(|time| said_at(time, rush).pb_2()))
-        .child(
-            v_flex()
-                .min_w_0()
-                .px_3()
-                .py_1p5()
-                .rounded(RADIUS_LG)
-                .bg(rush.tonal)
-                .when(!words.is_empty(), |said| {
-                    said.child(
-                        div()
-                            .line_clamp(3)
-                            .text_ellipsis()
-                            .prose_size(TYPE_BODY)
-                            .text_color(rush.text)
-                            .child(words),
-                    )
-                })
-                .when(files > 0, |said| {
-                    said.child(theme::note(
-                        crate::views::settings::count_noun(
-                            files,
-                            "file attached",
-                            "files attached",
-                        ),
-                        rush,
-                    ))
-                }),
-        )
-        .into_any_element()
-}
-
-fn talk_on_its_way(rush: &RushTheme, cx: &App) -> AnyElement {
-    v_flex()
-        .w_full()
         .px(INSET)
-        .gap_1()
-        .children(
-            [220.0, 300.0, 180.0]
-                .into_iter()
-                .enumerate()
-                .map(|(line, width)| {
-                    theme::skeleton_text(
-                        ("menu-bar-talk-line", line),
-                        px(width),
-                        TYPE_BODY,
-                        rush,
-                        cx,
-                    )
-                }),
-        )
-        .into_any_element()
-}
-
-fn bot_row(
-    app_state: &Entity<AppState>,
-    agent: &AgentSummary,
-    presence: BotPresence,
-    status: String,
-    rush: &RushTheme,
-) -> AnyElement {
-    let row = h_flex()
-        .id(SharedString::from(format!("menu-bar-bot-{}", agent.id)))
-        .w_full()
-        .h(BOT_ROW)
-        .px(INSET - ROW_SIDE)
-        .gap_2()
-        .items_center();
-    theme::pick_row(row, false, rush)
-        .on_click(opens_chat(app_state, &agent.id))
-        .child(render_presence_avatar(
-            SharedString::from(format!("menu-bar-bot-face-{}", agent.id)),
-            Some(agent),
-            &agent.id,
-            BOT_SIZE,
-            presence,
-            Work::default(),
-        ))
-        .child(
-            div()
-                .flex_shrink_0()
-                .max_w(px(150.0))
-                .truncate()
-                .type_size(TYPE_SECONDARY)
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rush.text)
-                .child(bot_name(agent)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_right()
-                .type_size(TYPE_MICRO)
-                .text_color(if presence.needs_you() {
-                    rush.attention
-                } else {
-                    rush.text_muted
-                })
-                .child(status),
-        )
-        .into_any_element()
-}
-
-fn bot_name(agent: &AgentSummary) -> String {
-    crate::views::chat::roster::split_bot_name_and_role(
-        &agent.name,
-        agent.team_role.as_deref(),
-        agent.is_main(),
-    )
-    .0
-}
-
-fn resting_line(
-    app_state: &Entity<AppState>,
-    bots: &[&AgentSummary],
-    rush: &RushTheme,
-    cx: &App,
-) -> AnyElement {
-    // A place that says "+1" could as well show that one.
-    let shown = if bots.len() <= RESTING_SHOWN + 1 {
-        bots.len()
-    } else {
-        RESTING_SHOWN
-    };
-    let more = bots.len() - shown;
-    h_flex()
-        .w_full()
-        .px(px(5.0))
         .items_center()
-        .children(bots[..shown].iter().map(|agent| {
-            let name = SharedString::from(bot_name(agent));
-            let face = h_flex()
-                .id(SharedString::from(format!("menu-bar-resting-{}", agent.id)))
-                .size(px(BOT_SIZE + 6.0))
-                .flex_shrink_0()
-                .items_center()
-                .justify_center();
-            theme::pick_row(face, false, rush)
-                .on_click(opens_chat(app_state, &agent.id))
-                .tooltip(move |window, cx| {
-                    Tooltip::new(format!("{name} is resting")).build(window, cx)
-                })
-                .child(crate::views::chat::avatar::render_bot_avatar(
-                    Some(agent),
-                    &agent.id,
-                    BOT_SIZE,
-                    cx,
-                ))
-        }))
-        .when(more > 0, |line| {
-            line.child(
-                div()
-                    .pl_1()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_subtle)
-                    .child(format!("+{more}")),
-            )
-        })
-        .into_any_element()
+        .justify_between()
+        .child(theme::section_label(label, rush))
 }
 
 impl Render for PanelView {
@@ -866,17 +743,40 @@ impl Render for PanelView {
             });
         }
         let way_back = self.way_back(rush, cx);
-        let talks = way_back.is_none();
-        let talk = talks.then(|| self.talk(rush, cx)).flatten();
         // Bots do not go away with the model, but nothing is known of them without a server.
         let state = self.app_state.read(cx);
-        let knows_bots = state.server_status.is_ready() && !state.server_gated();
-        let menu_open = self.composer.read(cx).menu_open();
-        let needs_you = knows_bots.then(|| self.needs_you(rush, cx)).flatten();
-        let bots = knows_bots.then(|| self.bots(rush, cx)).flatten();
+        let brief = (state.server_status.is_ready() && !state.server_gated())
+            .then(|| brief(state, Utc::now()));
+        let board = brief
+            .as_ref()
+            .map(|brief| self.board(brief, rush, cx))
+            .unwrap_or_default();
+        let resting = brief
+            .as_ref()
+            .and_then(|brief| self.resting(brief, &rush, cx));
         let quota = self.quota(rush, cx);
+        let talk = way_back.is_none().then(|| {
+            v_flex()
+                .w_full()
+                .flex_shrink_0()
+                .gap_1()
+                .children(
+                    self.answer(&rush, cx)
+                        .map(|answer| div().px(ROW_SIDE).child(answer)),
+                )
+                .child(
+                    v_flex()
+                        .px(SIDE)
+                        .gap_1p5()
+                        .child(self.composer.clone())
+                        .children(
+                            self.send_error
+                                .as_ref()
+                                .map(|error| theme::error_line(error, &rush)),
+                        ),
+                )
+        });
         let view = cx.weak_entity();
-        let error = self.send_error.clone();
 
         let content = v_flex()
             .absolute()
@@ -886,47 +786,40 @@ impl Render for PanelView {
             .max_h(self.room.min(MAX_HEIGHT))
             .pb(SIDE)
             .gap_3()
-            .child(self.header(rush, cx))
+            .child(self.header(brief.as_ref(), &rush, cx))
             .children(way_back)
-            .children(talk)
-            .when(talks, |content| {
+            .when(!board.is_empty(), |content| {
+                content.child(
+                    v_flex()
+                        .relative()
+                        .w_full()
+                        .flex_shrink(1.0)
+                        .min_h_0()
+                        .child(
+                            v_flex()
+                                .id("menu-bar-work")
+                                .w_full()
+                                .flex_shrink(1.0)
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.board.handle)
+                                .gap_3()
+                                .children(board),
+                        )
+                        .children(self.board.goes_on(self.on_glass, &rush)),
+                )
+            })
+            .when(resting.is_some() || quota.is_some(), |content| {
                 content.child(
                     v_flex()
                         .w_full()
                         .flex_shrink_0()
-                        .px(SIDE)
-                        .gap_1p5()
-                        .child(self.composer.clone())
-                        .children(error.map(|error| theme::error_line(&error, &rush))),
+                        .gap_1()
+                        .children(resting)
+                        .children(quota),
                 )
             })
-            .when(
-                menu_open || needs_you.is_some() || bots.is_some(),
-                |content| {
-                    content.child(
-                        v_flex()
-                            .relative()
-                            .w_full()
-                            .flex_shrink(1.0)
-                            .min_h_0()
-                            .when(menu_open, |team| team.min_h(MENU_ROOM))
-                            .child(
-                                v_flex()
-                                    .id("menu-bar-team")
-                                    .w_full()
-                                    .flex_shrink(1.0)
-                                    .min_h_0()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&self.team.handle)
-                                    .gap_3()
-                                    .children(needs_you)
-                                    .children(bots),
-                            )
-                            .children(self.team.goes_on(self.on_glass, &rush)),
-                    )
-                },
-            )
-            .children(quota)
+            .children(talk)
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -972,6 +865,7 @@ impl Render for PanelView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::RADIUS_LG;
 
     #[test]
     fn the_sheet_turns_in_step_with_the_chat_box() {

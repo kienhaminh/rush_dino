@@ -6,6 +6,7 @@
 //! only one call at a time, so those calls are made between two updates, in a spawned task, and
 //! never inside one.
 
+mod brief;
 mod icon;
 mod model;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
@@ -43,6 +44,17 @@ pub const SHORTCUT: &str = "⌥⇧Space";
 const SAME_PRESS: Duration = Duration::from_millis(250);
 /// The quota rings are read again when the panel opens, at most this often.
 const USAGE_AGE: Duration = Duration::from_secs(60);
+
+/// How closely the app follows the bots and their tasks for the menu bar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Watch {
+    #[default]
+    No,
+    /// For the icon.
+    Icon,
+    /// For the open panel.
+    Panel,
+}
 
 /// What the menu bar tells the app.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -249,7 +261,7 @@ fn apply(cx: &mut App) {
     // The app quits with its last window, and a hidden panel would count as one.
     let panel = if shows { None } else { bar.panel.take() };
     bar.app_state.clone().update(cx, |state, _| {
-        state.in_menu_bar = shows;
+        state.menu_bar = if shows { Watch::Icon } else { Watch::No };
     });
     if let Some(panel) = panel {
         let _ = panel
@@ -491,7 +503,9 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
         cx.global_mut::<MenuBar>().panel = Some(panel);
     }
     app_state.update(cx, |state, cx| {
+        state.menu_bar = Watch::Panel;
         state.refresh_agents(cx);
+        state.refresh_work(cx);
         state.refresh_needs_you(cx);
         if stale {
             state.refresh_usage(cx);
@@ -508,11 +522,12 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
     if let Some(icon) = &bar.icon {
         icon.set_open(true);
     }
+    let unread = bar.unread.get();
     let panel = bar.panel.as_ref()?;
     let (window, view) = (panel.window, panel.view.clone());
     refresh_look(cx);
     view.update(cx, |view, cx| {
-        view.opens(px(spot.height_left() as f32), cx);
+        view.opens(px(spot.height_left() as f32), unread, cx);
     });
     window
         .update(cx, |_, window, cx| window.draw(cx).clear(cx))
@@ -606,6 +621,9 @@ fn close_panel(cx: &mut AsyncApp) {
         bar.open.as_ref()?;
         let panel = bar.panel.as_ref()?;
         let (view, native) = (panel.view.clone(), panel.native.clone());
+        bar.app_state.clone().update(cx, |state, _| {
+            state.menu_bar = Watch::Icon;
+        });
         let bar = cx.global_mut::<MenuBar>();
         bar.open = None;
         bar.closed_at = Some(Instant::now());
@@ -633,20 +651,6 @@ fn fit(cx: &mut App) {
         }
     })
     .detach();
-}
-
-/// The system's file window opens for an attachment. It belongs to the app, so the app comes to
-/// the front, and the panel, which floats over everything, makes room.
-fn make_room(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        close_panel(cx);
-        cx.update(|cx| cx.activate(true));
-    })
-    .detach();
-}
-
-fn come_back(cx: &mut App) {
-    cx.spawn(async move |cx| open_panel(None, cx)).detach();
 }
 
 /// Works out the icon again and changes it only when it looks different.

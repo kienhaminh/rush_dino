@@ -2,22 +2,19 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::{
+    apply_base_fixture, clear_server_data, fixture_agent, glass, message, run, set_run, settle,
+    setup_home_empty, setup_home_failed, setup_home_needs_provider, setup_home_needs_you,
+};
 use gpui::{
     AnyView, AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
     Pixels, Render, Styled as _, VisualTestAppContext, Window, div, px, size,
 };
 use rushdino_desktop::{
     menu_bar::{PANEL_WIDTH, PanelView, SHEET_RADIUS},
-    models::{AgentActivity, AgentMood, ChatRole},
+    models::{AgentActivity, AgentMood, AgentSummary, BotTask, BotTaskWait, ChatRole},
     state::{AppState, ServerStatus},
     theme::{ActiveRushTheme as _, AppearancePreference},
-};
-use serde_json::json;
-
-use super::{
-    apply_base_fixture, clear_server_data, fixture_agent, glass, message, run, set_run, settle,
-    setup_home_empty, setup_home_failed, setup_home_needs_provider, setup_home_needs_you,
-    setup_home_table,
 };
 
 pub const SCENE: &str = "menu_bar";
@@ -29,18 +26,18 @@ type Shown = (&'static str, fn(&mut AppState), &'static str);
 
 const SCENES: [Shown; 18] = [
     ("resting", resting, ""),
-    ("asked", asked, ""),
     ("working", working, ""),
+    ("stuck", stuck, ""),
+    ("needs_you", needs_you, ""),
+    ("asked", asked, ""),
+    ("answered", answered, ""),
     (
         "typing",
         working,
         "Nhắc Builder chạy lại test cho PR 482 rồi gửi mình bản tóm tắt trước giờ họp chiều nay",
     ),
-    ("mention", working, "@"),
-    ("needs_you", needs_you, ""),
     ("long", long, ""),
-    ("table", table, ""),
-    ("widget", widget, ""),
+    ("many", many, ""),
     ("failed", setup_home_failed, ""),
     ("first", first, ""),
     ("loading", loading, ""),
@@ -53,7 +50,14 @@ const SCENES: [Shown; 18] = [
 ];
 
 /// The states that say most about reading on glass.
-const ON_GLASS: [&str; 6] = ["resting", "working", "typing", "needs_you", "long", "table"];
+const ON_GLASS: [&str; 6] = [
+    "resting",
+    "working",
+    "stuck",
+    "needs_you",
+    "answered",
+    "long",
+];
 /// How much of the desktop shows around the sheet.
 const AROUND: Pixels = px(28.0);
 
@@ -93,6 +97,7 @@ pub fn capture(
                 app.set_reduce_motion(true);
                 app_state.update(app, |state, cx| {
                     apply_base_fixture(state);
+                    state.runs_since.clear();
                     setup(state);
                     state.needs_you_open = false;
                     state.set_appearance(pref, None, cx);
@@ -156,100 +161,243 @@ fn close(cx: &mut VisualTestAppContext, window: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
+/// Nothing begun, nothing asked, and the last words of a day ago.
 fn resting(state: &mut AppState) {
-    // Up to the answer.
     Arc::make_mut(&mut state.messages).truncate(3);
+    state.bot_tasks.clear();
 }
 
-/// Asked, and Dino has only just begun.
-fn asked(state: &mut AppState) {
-    set_run(state, run("running", None, None));
+fn minutes_ago(minutes: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339()
 }
 
-fn working(state: &mut AppState) {
-    set_run(state, run("running", None, Some("web_search")));
-    busy(
-        state,
-        "architect",
-        AgentMood::Focused,
-        Some("Rà lại thứ tự khóa trong migration"),
-    );
-    busy(state, "builder", AgentMood::Focused, None);
-    let done = chrono::Utc::now() - chrono::Duration::minutes(4);
-    let reviewer = state.agents.iter_mut().find(|agent| agent.id == "reviewer");
-    reviewer.expect("reviewer").last_completed_at = Some(done.to_rfc3339());
+fn task(id: &str, title: &str, status: &str, bot: &str, touched: i64) -> BotTask {
+    BotTask {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        status: status.to_owned(),
+        assigned_agent: Some(bot.to_owned()),
+        updated_at: minutes_ago(touched),
+        completed_at: (status == "completed").then(|| minutes_ago(touched)),
+        ..Default::default()
+    }
 }
 
-fn busy(state: &mut AppState, id: &str, mood: AgentMood, step: Option<&str>) {
-    let agent = state
-        .agents
-        .iter_mut()
-        .find(|agent| agent.id == id)
-        .expect("a bot of the fixture");
-    agent.mood = mood;
+/// A bot at work since `minutes` ago.
+fn busy(state: &mut AppState, id: &str, step: Option<&str>, minutes: i64) {
+    let agent = agent(state, id);
+    agent.mood = AgentMood::Focused;
     agent.current_step = step.map(str::to_owned);
     if step.is_none() {
         agent.activity = Some(AgentActivity::Writing);
     }
+    state
+        .runs_since
+        .insert(format!("agent:{id}"), minutes_ago(minutes));
 }
 
-fn needs_you(state: &mut AppState) {
-    setup_home_needs_you(state);
+fn agent<'a>(state: &'a mut AppState, id: &str) -> &'a mut AgentSummary {
+    state
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == id)
+        .expect("a bot of the fixture")
+}
+
+fn working(state: &mut AppState) {
     resting(state);
     busy(
         state,
-        "builder",
-        AgentMood::Focused,
-        Some("Run web tests for PR #482"),
+        "linh-nguyen",
+        Some("Đối chiếu số liệu từ ba kho"),
+        12,
     );
-    busy(state, "architect", AgentMood::Blocked, None);
+    busy(state, "builder", None, 4);
+    state.bot_tasks = vec![
+        task(
+            "w1",
+            "Soạn báo cáo doanh thu quý 4",
+            "in_progress",
+            "linh-nguyen",
+            12,
+        ),
+        task(
+            "w2",
+            "Sửa lỗi đăng nhập bằng Google",
+            "in_progress",
+            "builder",
+            4,
+        ),
+        BotTask {
+            wait: Some(BotTaskWait {
+                state: "waiting".to_owned(),
+                waiting_for: "builder".to_owned(),
+                reason: "cần bản sửa đăng nhập".to_owned(),
+                ..Default::default()
+            }),
+            ..task(
+                "w3",
+                "Chạy lại toàn bộ test web",
+                "in_progress",
+                "reviewer",
+                26,
+            )
+        },
+        task(
+            "t1",
+            "Viết hướng dẫn cài trên Windows",
+            "todo",
+            "linh-nguyen",
+            200,
+        ),
+        task("t2", "Dọn các nhánh đã gộp", "todo", "builder", 210),
+        task("t3", "Kế hoạch quý 1", "todo", "architect", 220),
+        task(
+            "d1",
+            "Vá mất kết nối luồng sự kiện",
+            "completed",
+            "builder",
+            18,
+        ),
+        task(
+            "d2",
+            "Tóm tắt phản hồi của khách tuần này",
+            "completed",
+            "linh-nguyen",
+            95,
+        ),
+    ];
 }
 
-/// Long names, a long answer, and more bots than fit on a line.
-fn long(state: &mut AppState) {
+/// Every way for work to stop, beside work that goes on.
+fn stuck(state: &mut AppState) {
     working(state);
-    state.agents[0].name = "Dino Trợ Lý Điều Phối Công Việc Của Cả Nhóm Sản Phẩm".to_owned();
-    state.agents[1].name = "Chuyên viên phân tích dữ liệu khách hàng".to_owned();
-    for n in 0..16 {
-        let (id, name) = (format!("bot-{n}"), format!("Bot {n}"));
-        state.agents.push(fixture_agent(&id, &name, "", None, None));
-    }
-    state.messages = Arc::new(vec![
-        message(
-            "l1",
-            ChatRole::User,
-            "Tổng hợp giúp mình tình hình tuần này của cả nhóm: việc nào xong, việc nào kẹt, ai đang chờ ai, và những gì mình cần quyết trước cuộc họp sáng thứ Hai với bên khách hàng. Nhớ ghi cả các con số chi phí model của từng bot nữa nhé, càng gọn càng tốt.",
-            "2026-11-29T18:03:00Z",
+    let paused = agent(state, "architect");
+    paused.mood = AgentMood::Blocked;
+    paused.active_task = Some("auto_paused_failures".to_owned());
+    state.bot_tasks.extend([
+        task(
+            "s1",
+            "Chuyển dữ liệu bot sang SQLite",
+            "in_progress",
+            "architect",
+            70,
         ),
-        message(
-            "l2",
-            ChatRole::Assistant,
-            "Tuần này nhóm xong **9 việc**, còn **3 việc** đang làm.\n\n- PR #482 đã qua test web, đang chờ Reviewer xem lần cuối.\n- Migration khóa bảng bị kẹt vì chưa chốt thứ tự khóa.\n- Bản ghi chú 0.9.2 còn thiếu phần cài đặt trên Windows.\n\nBạn cần quyết hai chuyện trước sáng thứ Hai: có gộp PR #482 trước khi migration xong không, và có dời bản 0.9.2 sang thứ Tư không.\n\n```sh\nrushdino db status --locks\n```\n\nChi phí model tuần này thấp hơn tuần trước 12%.",
-            "2026-11-29T18:05:00Z",
+        BotTask {
+            wait: Some(BotTaskWait {
+                state: "overdue".to_owned(),
+                waiting_for: "linh-nguyen".to_owned(),
+                reason: "chờ bảng giá mới".to_owned(),
+                due_at: Some(minutes_ago(135)),
+                ..Default::default()
+            }),
+            ..task(
+                "s2",
+                "Gửi báo giá cho Minh Long",
+                "in_progress",
+                "build-lead",
+                400,
+            )
+        },
+        task(
+            "s3",
+            "Rà soát hợp đồng thuê kho",
+            "in_progress",
+            "reviewer",
+            190,
+        ),
+        task(
+            "n1",
+            "Bản nháp thông cáo ra mắt 0.9.2",
+            "needs_you",
+            "linh-nguyen",
+            35,
         ),
     ]);
 }
 
-fn table(state: &mut AppState) {
-    setup_home_table(state);
+fn needs_you(state: &mut AppState) {
+    working(state);
+    setup_home_needs_you(state);
+    state.bot_tasks.push(task(
+        "n1",
+        "Bản nháp thông cáo ra mắt 0.9.2",
+        "needs_you",
+        "linh-nguyen",
+        35,
+    ));
 }
 
-fn widget(state: &mut AppState) {
-    resting(state);
-    let last = Arc::make_mut(&mut state.messages)
-        .last_mut()
-        .expect("an answer");
-    last.content = "Mình làm sẵn một bảng tính nhỏ, bạn mở ra kéo thử nhé.".to_owned();
-    last.rich_content = serde_json::from_value(json!({"blocks": [{
-        "type": "ui_widget", "id": "w1", "title": "Model cost calculator",
-        "spec": {}, "summary": ""
-    }]}))
-    .ok();
+/// Asked, and Dino has only just begun.
+fn asked(state: &mut AppState) {
+    working(state);
+    let words = "Tuần này nhóm mình còn việc nào chưa xong?";
+    let sent = message("a1", ChatRole::User, words, &minutes_ago(0));
+    Arc::make_mut(&mut state.messages).push(sent);
+    set_run(state, run("running", None, None));
+}
+
+fn answered(state: &mut AppState) {
+    working(state);
+    Arc::make_mut(&mut state.messages).extend([
+        message(
+            "a1",
+            ChatRole::User,
+            "Tuần này nhóm mình còn việc nào chưa xong?",
+            &minutes_ago(3),
+        ),
+        message(
+            "a2",
+            ChatRole::Assistant,
+            "Còn **3 việc** đang làm, không việc nào kẹt:\n\n- Báo cáo quý 4 xong trong chiều nay.\n- Lỗi đăng nhập Google đã có bản sửa, đang chờ Reviewer chạy test.\n- Sáng mai mình gửi bạn bản tổng hợp để xem trước cuộc họp.",
+            &minutes_ago(2),
+        ),
+    ]);
+}
+
+/// Long names and titles in every place that takes them.
+fn long(state: &mut AppState) {
+    stuck(state);
+    state.agents[0].name = "Dino Trợ Lý Điều Phối Công Việc Của Cả Nhóm Sản Phẩm".to_owned();
+    agent(state, "linh-nguyen").name = "Chuyên viên phân tích dữ liệu khách hàng".to_owned();
+    for task in &mut state.bot_tasks {
+        task.title = format!(
+            "{} và gửi bản tổng hợp cho cả nhóm trước cuộc họp sáng thứ Hai",
+            task.title
+        );
+    }
+    answered_long(state);
+}
+
+fn answered_long(state: &mut AppState) {
+    let words = "Tổng hợp giúp mình tình hình tuần này của cả nhóm: việc nào xong, việc nào kẹt, ai đang chờ ai, và những gì mình cần quyết trước cuộc họp sáng thứ Hai với bên khách hàng.";
+    let sent = message("a1", ChatRole::User, words, &minutes_ago(1));
+    Arc::make_mut(&mut state.messages).push(sent);
+    set_run(state, run("running", None, Some("web_search")));
+}
+
+/// More of everything than the panel has room for.
+fn many(state: &mut AppState) {
+    stuck(state);
+    for n in 0..16 {
+        let (id, name) = (format!("bot-{n}"), format!("Bot {n}"));
+        state.agents.push(fixture_agent(&id, &name, "", None, None));
+        if n < 5 {
+            busy(state, &id, None, 30 + n);
+        }
+        let (stage, touched) =
+            [("in_progress", 300), ("needs_you", 50), ("completed", 40)][n as usize % 3];
+        let title = format!("Việc số {n} của tuần này");
+        state
+            .bot_tasks
+            .push(task(&format!("m{n}"), &title, stage, &id, touched + n));
+    }
 }
 
 /// A fresh install that has its model: Dino alone, and nothing said yet.
 fn first(state: &mut AppState) {
     setup_home_empty(state);
+    state.bot_tasks.clear();
     state.agents.retain(|agent| agent.id == "main");
 }
 

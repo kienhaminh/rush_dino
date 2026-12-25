@@ -109,8 +109,8 @@ fn strip_markdown_links(line: &str) -> String {
     out
 }
 
-/// Converts markdown or multi-line message text into a plain, single-line sidebar preview.
-fn clean_message_preview(raw: &str) -> Option<String> {
+/// Converts markdown or multi-line message text into plain text on a single line.
+pub(crate) fn clean_message_preview(raw: &str) -> Option<String> {
     let mut words = Vec::new();
     for raw_line in raw.lines() {
         let trimmed = raw_line.trim();

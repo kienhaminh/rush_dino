@@ -20,6 +20,7 @@ mod mac {
         NSAppearanceCustomization as _, NSAutoresizingMaskOptions, NSGlassEffectView,
         NSGlassEffectViewStyle, NSView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
     };
+    use objc2_quartz_core::kCACornerCurveContinuous;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     /// The AppKit window under a window gpui made.
@@ -54,7 +55,9 @@ mod mac {
         pub fn shape(&self, window: &NSWindow, corners: f64, dark: bool) {
             self.0.borrow_mut().get_or_insert_with(|| {
                 unframe(window);
-                lay(window, corners)
+                let sheet = lay(window, corners);
+                clip(window, corners);
+                sheet
             });
             self.follow(dark);
         }
@@ -82,6 +85,21 @@ mod mac {
         window.setHasShadow(true);
         window.makeFirstResponder(keys.as_deref());
         window.setIgnoresMouseEvents(false);
+    }
+
+    /// The sheet casts a shadow of its own, which a window without a frame would cut off square
+    /// around the corners. The window casts one already, shaped like what is left.
+    fn clip(window: &NSWindow, corners: f64) {
+        let Some(content) = window.contentView() else {
+            return;
+        };
+        content.setWantsLayer(true);
+        if let Some(layer) = content.layer() {
+            layer.setCornerRadius(corners);
+            // SAFETY: a constant of Core Animation.
+            layer.setCornerCurve(unsafe { kCACornerCurveContinuous });
+            layer.setMasksToBounds(true);
+        }
     }
 
     fn lay(window: &NSWindow, corners: f64) -> Retained<NSGlassEffectView> {
