@@ -1,9 +1,9 @@
-//! A box that floats over a page it lets shine through: the chat box. Glass shows only what is in
-//! the windows behind its own, so on a Mac with glass the box is drawn once more, in a clear
-//! window that lies over the page, on a sheet of the system's glass cut to its shape. The box in
-//! the page stays where it is, unseen, and goes on taking the mouse, the keys and the words, so
-//! nothing about writing depends on the glass. While something covers or moves the box, and
-//! wherever there is no glass, the one in the page is seen, on its opaque face.
+//! A box that floats over a page it lets shine through: the chat box. Glass lies in front of all
+//! that gpui draws in a window, so on a Mac with glass a sheet of the system's, cut to the shape of
+//! the box, lies over the page, and the box is drawn once more on top of it, in a clear window of
+//! its own. The box in the page stays where it is, unseen, and goes on taking the mouse, the keys
+//! and the words, so nothing about writing depends on the glass. While something covers or moves
+//! the box, and wherever there is no glass, the one in the page is seen, on its opaque face.
 
 use std::cell::Cell;
 use std::collections::HashMap;

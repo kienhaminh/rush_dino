@@ -3,7 +3,7 @@
 //! What is drawn on a sheet takes its colours from [`crate::theme::RushTheme::on_glass`].
 
 #[cfg(target_os = "macos")]
-pub use mac::{Glass, native_window};
+pub use mac::{Glass, bare, native_window};
 
 #[cfg(not(target_os = "macos"))]
 pub use elsewhere::Glass;
@@ -13,14 +13,14 @@ mod mac {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use objc2::MainThreadOnly as _;
     use objc2::rc::Retained;
     use objc2::runtime::AnyClass;
+    use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
     use objc2_app_kit::{
         NSAppearanceCustomization as _, NSAutoresizingMaskOptions, NSGlassEffectView,
         NSGlassEffectViewStyle, NSView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
     };
-    use objc2_foundation::NSRect;
+    use objc2_foundation::{NSPoint, NSRect};
     use objc2_quartz_core::kCACornerCurveContinuous;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -63,16 +63,22 @@ mod mac {
             self.follow(dark);
         }
 
-        /// Lies under a part of what the window shows and has its shape: `place` counts up from the
-        /// window's bottom left corner. The window has no frame, and this glass its own shadow.
-        pub fn lie_at(&self, window: &NSWindow, place: NSRect, corners: f64, dark: bool) {
+        /// Lies over a part of the page, in the page's own window: glass in a window without the
+        /// keys turns flat and grey, as Apple's controls do there. `place` counts up from the
+        /// window's bottom left corner. The mouse reaches what is under the sheet.
+        pub fn lie_over(&self, page: &NSWindow, place: NSRect, corners: f64, dark: bool) {
             {
                 let mut laid = self.0.borrow_mut();
                 let sheet = laid.get_or_insert_with(|| {
-                    unframe(window);
-                    window.setHasShadow(false);
-                    let sheet = lay(window, corners);
-                    sheet.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+                    let sheet = Through::new(page.mtm());
+                    sheet.setStyle(NSGlassEffectViewStyle::Regular);
+                    if let Some(content) = page.contentView() {
+                        content.addSubview_positioned_relativeTo(
+                            &sheet,
+                            NSWindowOrderingMode::Above,
+                            None,
+                        );
+                    }
                     sheet
                 });
                 sheet.setFrame(place);
@@ -102,6 +108,36 @@ mod mac {
                 sheet.removeFromSuperview();
             }
         }
+    }
+
+    define_class!(
+        /// A sheet that the mouse does not notice.
+        // SAFETY: a sheet may be subclassed, and this one has nothing to drop.
+        #[unsafe(super(NSGlassEffectView))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "RushGlassThrough"]
+        struct Through;
+
+        impl Through {
+            #[unsafe(method_id(hitTest:))]
+            fn hit_test(&self, _: NSPoint) -> Option<Retained<NSView>> {
+                None
+            }
+        }
+    );
+
+    impl Through {
+        fn new(mtm: MainThreadMarker) -> Retained<NSGlassEffectView> {
+            // SAFETY: the way every view is made.
+            let sheet: Retained<Self> = unsafe { msg_send![Self::alloc(mtm), init] };
+            sheet.into_super()
+        }
+    }
+
+    /// Leaves nothing of the window but what is drawn in it.
+    pub fn bare(window: &NSWindow) {
+        unframe(window);
+        window.setHasShadow(false);
     }
 
     fn unframe(window: &NSWindow) {

@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-use crate::glass::{Glass, native_window};
+use crate::glass::{Glass, bare, native_window};
 pub(super) use crate::theme::clear_window::has_glass;
 use crate::theme::clear_window::{draw_anew, join, on_screen, options, part};
 
@@ -61,9 +61,7 @@ impl Native {
     fn stand(&self, room: Size<Pixels>, cx: &App) {
         let this = self.clone();
         cx.spawn(async move |_| {
-            // Its glass waits for the box.
-            this.glass.lie_at(&this.native, NSRect::ZERO, 0.0, false);
-            this.glass.hide();
+            bare(&this.native);
             this.native.setIgnoresMouseEvents(true);
             this.native.setExcludedFromWindowsMenu(true);
             // SAFETY: both take a BOOL and answer nothing. What the window shows is in the page
@@ -115,7 +113,7 @@ impl Native {
         );
         cx.spawn(async move |_| {
             this.glass
-                .lie_at(&this.native, place, f64::from(corners), dark);
+                .lie_over(&this.page, place, f64::from(corners), dark);
         })
         .detach();
     }
@@ -126,6 +124,7 @@ impl Native {
     }
 
     pub(super) fn leave(&self) {
+        self.glass.lift();
         part(&self.native);
     }
 }
