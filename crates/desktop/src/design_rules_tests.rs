@@ -34,6 +34,7 @@ const THEME_ONLY_CALLS: &[(&str, &str)] = &[
     (".tab_index(", "theme::KeyboardStop"),
     ("gpui_component::menu", "theme::menu"),
     ("PopupMenu", "theme::menu::Menu"),
+    ("gpui_component::popover", "theme::popover::Popover"),
 ];
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -253,7 +254,12 @@ fn is_container(calls: &[String]) -> bool {
     corner && face && !tile
 }
 
-const CONTAINER_HELPERS: [&str; 3] = ["detail_list(", "floating_surface(", "dialog_surface("];
+const CONTAINER_HELPERS: [&str; 4] = [
+    "detail_list(",
+    "floating_surface(",
+    "sheet_surface(",
+    "dialog_surface(",
+];
 
 fn holds_container(text: &str) -> bool {
     CONTAINER_HELPERS.iter().any(|helper| text.contains(helper))
@@ -446,7 +452,7 @@ fn check_desktop_design_rules(desktop_root: &Path) -> Vec<String> {
             for (call, instead) in THEME_ONLY_CALLS {
                 if text.contains(call) {
                     errors.push(format!(
-                        "{rel}: `{call}..)` takes focus from a mouse press; use {instead}"
+                        "{rel}: `{call}` is for the theme alone; use {instead}"
                     ));
                 }
             }

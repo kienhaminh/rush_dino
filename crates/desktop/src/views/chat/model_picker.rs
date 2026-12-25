@@ -6,10 +6,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnimationExt as _, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    px, uniform_list,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px,
+    uniform_list,
 };
 use gpui_component::{
     Icon, IconName, h_flex,
@@ -26,9 +26,10 @@ use crate::models::{
 };
 use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
+use crate::theme::popover::popover_theme;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_LG, RADIUS_MD, RushTheme, SmoothDiv,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, embedded_search, segmented,
+    EmbeddedField, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, embedded_search, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -83,7 +84,6 @@ pub(crate) fn filter_indexed_models(models: &[IndexedModel], query_lower: &str) 
 pub struct ModelPicker {
     app_state: Entity<AppState>,
     open: bool,
-    open_generation: usize,
     /// Provider shown on the right; defaults to the chosen one, then the first.
     browsing: Option<String>,
     search: Entity<InputState>,
@@ -92,18 +92,13 @@ pub struct ModelPicker {
     cached_models: Arc<Vec<IndexedModel>>,
     cached_query: String,
     cached_filtered: Arc<Vec<usize>>,
-    _subscriptions: Vec<Subscription>,
+    _search: Subscription,
+    _state: Subscription,
 }
 
 impl ModelPicker {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
-        let search_sub = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && this.open {
-                this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                cx.notify();
-            }
-        });
+        let (search, on_search) = search_field(window, cx);
         let state_sub = cx.observe(&app_state, |this, _, cx| {
             if this.open {
                 cx.notify();
@@ -112,7 +107,6 @@ impl ModelPicker {
         Self {
             app_state,
             open: false,
-            open_generation: 0,
             browsing: None,
             search,
             list_scroll: UniformListScrollHandle::new(),
@@ -120,7 +114,8 @@ impl ModelPicker {
             cached_models: Arc::new(Vec::new()),
             cached_query: String::new(),
             cached_filtered: Arc::new(Vec::new()),
-            _subscriptions: vec![search_sub, state_sub],
+            _search: on_search,
+            _state: state_sub,
         }
     }
 
@@ -129,17 +124,13 @@ impl ModelPicker {
     }
 
     pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if open && !self.open {
-            self.open_generation += 1;
-        }
         self.open = open;
         if open {
             self.browsing = None;
             self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-            self.search.update(cx, |s, cx| {
-                s.set_value("", window, cx);
-                s.focus(window, cx);
-            });
+            // A field belongs to one window, and the picker may have one of its own.
+            (self.search, self._search) = search_field(window, cx);
+            self.search.update(cx, |s, cx| s.focus(window, cx));
         }
         cx.notify();
     }
@@ -208,9 +199,23 @@ impl ModelPicker {
     }
 }
 
+fn search_field(
+    window: &mut Window,
+    cx: &mut Context<ModelPicker>,
+) -> (Entity<InputState>, Subscription) {
+    let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
+    let on_search = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+        if matches!(event, InputEvent::Change) && this.open {
+            this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+        }
+    });
+    (search, on_search)
+}
+
 impl Render for ModelPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rush = *cx.rush_theme();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = popover_theme(window, cx);
         let state = self.app_state.read(cx);
         let agent_id = state
             .active_bot_id
@@ -405,14 +410,11 @@ impl Render for ModelPicker {
         });
 
         let has_effort = effort_row.is_some();
-        let panel = h_flex()
+        h_flex()
             .w(px(PICKER_WIDTH))
             .h(px(height))
             .flex_shrink_0()
             .items_stretch()
-            .rounded(RADIUS_LG)
-            .bg(rush.raised)
-            .shadow(rush.shadow_float())
             .overflow_hidden()
             .child(rail)
             .child(
@@ -453,23 +455,7 @@ impl Render for ModelPicker {
                             )
                             .child("Manage providers"),
                     ),
-            );
-
-        if !crate::theme::motion_allowed(cx) {
-            return panel.into_any_element();
-        }
-        panel
-            .with_animation(
-                ("model-picker-enter", self.open_generation),
-                crate::theme::popover_entrance(),
-                |panel, t| {
-                    panel
-                        .relative()
-                        .top(crate::theme::POPOVER_TRAVEL * (1.0 - t))
-                        .opacity(t)
-                },
             )
-            .into_any_element()
     }
 }
 

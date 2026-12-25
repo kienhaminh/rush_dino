@@ -24,6 +24,7 @@ use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme, RADIUS_MD, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
+    floating_surface,
 };
 use crate::views::settings::usage::{
     QuotaTone, format_remaining_whole, format_reset_relative, format_reset_timestamp,
@@ -397,14 +398,11 @@ fn quota_card(
                 .child(sub.profile_name.clone()),
         );
 
-    let mut card = v_flex()
+    let mut card = floating_surface(v_flex(), &rush)
         .min_w(px(QUOTA_CARD_MIN_WIDTH))
         .max_w(px(QUOTA_CARD_MAX_WIDTH))
         .gap_3()
         .p_3()
-        .rounded(RADIUS_MD)
-        .bg(rush.raised)
-        .shadow(rush.shadow_float())
         .child(header)
         .when(using_credits || balance.is_some(), |this| {
             this.child(

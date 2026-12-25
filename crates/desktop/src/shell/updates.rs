@@ -4,15 +4,14 @@
 
 use gpui::{
     Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, Styled, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Icon, Selectable as _, Sizable as _, h_flex, popover::Popover, spinner::Spinner, v_flex,
-};
+use gpui_component::{Icon, Selectable as _, Sizable as _, h_flex, spinner::Spinner, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
+use crate::theme::popover::{Popover, in_page, popover_theme};
 use crate::theme::{
     ActiveRushTheme, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ghost_button, primary_button,
     secondary_button,
@@ -84,21 +83,23 @@ fn render_button(
 
     let content_state = app_state.clone();
     let spec = view.popover;
-    let change_state = toggle;
-    Popover::new("sidebar-updates-popover")
-        .anchor(Anchor::BottomRight)
-        .appearance(false)
-        .open(open)
-        .on_open_change(move |open, _, cx| {
-            change_state.update(cx, |s, cx| s.set_updates_open(*open, cx));
-        })
-        .trigger(trigger)
-        .content(move |_, _, cx| popover_card(&content_state, &spec, cx))
-        .into_any_element()
+    Popover::new("sidebar-updates-popover", trigger, move |window, cx| {
+        popover_card(&content_state, &spec, window, cx)
+    })
+    .anchor(Anchor::BottomRight)
+    .open(open, move |open, _, cx| {
+        toggle.update(cx, |s, cx| s.set_updates_open(*open, cx));
+    })
+    .into_any_element()
 }
 
-fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> AnyElement {
-    let rush = *cx.rush_theme();
+fn popover_card(
+    app_state: &Entity<AppState>,
+    spec: &PopoverSpec,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let rush = popover_theme(window, cx);
     let title_icon = match spec.tone {
         Tone::Danger => state_icon(FooterState::Failed, &rush),
         Tone::Neutral => state_icon(FooterState::UpToDate, &rush),
@@ -156,16 +157,15 @@ fn popover_card(app_state: &Entity<AppState>, spec: &PopoverSpec, cx: &App) -> A
                     spec,
                 )
             }));
-    let card = v_flex()
+    v_flex()
         .id("sidebar-updates-card")
         .w(super::sidebar_state::APP_SIDEBAR_WIDTH - px(2.0 * POPOVER_MARGIN))
         .gap_4()
         .p_4()
         .child(header)
         .when(!spec.rows.is_empty(), |this| this.child(rows))
-        .child(buttons);
-    // A floating layer in the app's one raised surface.
-    crate::theme::floating_surface(card, &rush).into_any_element()
+        .child(buttons)
+        .into_any_element()
 }
 
 /// One part: its icon, its name over `from → to` and an optional hint, and on the right its own
@@ -267,7 +267,10 @@ pub(crate) fn action_button(
         .label(spec.label.clone())
         .on_click(move |_, window, cx| {
             if matches!(action, Action::DeployServer | Action::DeployBoth) {
-                confirm_hosted_update(state.clone(), action == Action::DeployBoth, window, cx);
+                let (state, both) = (state.clone(), action == Action::DeployBoth);
+                in_page(window, cx, move |window, cx| {
+                    confirm_hosted_update(state, both, window, cx);
+                });
                 return;
             }
             state.update(cx, |s, cx| s.run_update_action(action.clone(), cx));

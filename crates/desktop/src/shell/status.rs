@@ -9,7 +9,7 @@ use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, icon_button_xs, secondary_button,
+    ActiveRushTheme, TYPE_MICRO, TYPE_SECONDARY, floating_surface, icon_button_xs, secondary_button,
 };
 
 use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
@@ -203,13 +203,10 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             )
         });
 
-    let mut card = v_flex()
+    let mut card = floating_surface(v_flex(), &rush)
         .w(status_card_width())
         .gap_1p5()
         .p_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.raised)
-        .shadow(rush.shadow_float())
         .child(title)
         .when_some(detail, |this, detail| {
             this.child(

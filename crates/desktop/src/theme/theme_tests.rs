@@ -3,12 +3,12 @@ use gpui_base::motion::Interpolate as _;
 
 use super::{
     BUBBLE_MAX_SHARE, DIALOG_TRAVEL, DISABLED_OPACITY, FieldControl, ICON_LG, ICON_MD, ICON_SM,
-    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM,
-    ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW, TYPE_HEADING,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _, dialog_entrance,
-    dialog_surface, field_control, field_disabled, field_invalid, floating_surface, ghost_button,
-    line_height, motion_tokens, primary_button, prose_line_height, secondary_button, select_button,
-    style_field_area,
+    ICON_TILE, MOTION_FAST, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SHEET,
+    RADIUS_SM, ROW_NAME_INSET, RushTheme, SmoothColor, TAG_HEIGHT, TYPE_BODY, TYPE_EYEBROW,
+    TYPE_HEADING, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TypeScale as _,
+    capsule_surface, dialog_entrance, dialog_surface, field_control, field_disabled, field_invalid,
+    floating_surface, ghost_button, line_height, motion_tokens, primary_button, prose_line_height,
+    secondary_button, select_button, sheet_surface, style_field_area,
 };
 use super::{CONTROL_HEIGHT, icon_button};
 use super::{
@@ -84,22 +84,12 @@ fn avatar_accents_keep_their_foreground_and_fill_visible_in_both_themes() {
                 theme.selection,
                 theme.fill,
                 theme.canvas,
-                theme.bot_avatar_picker().raised,
+                theme.raised,
             ] {
                 let ratio = contrast_ratio(body, surface);
                 assert!(ratio >= 3.0, "{} silhouette contrast {ratio:.2}", color.id);
             }
         }
-    }
-}
-
-#[test]
-fn avatar_picker_preserves_the_panel_canvas_and_keeps_the_selection_visible() {
-    for theme in [RushTheme::light(), RushTheme::dark()] {
-        let picker = theme.bot_avatar_picker();
-        assert_eq!(picker.canvas, theme.canvas);
-        assert_ne!(picker.raised, picker.canvas);
-        assert!(contrast_ratio(picker.accent, picker.raised) >= 3.0);
     }
 }
 
@@ -154,9 +144,9 @@ fn light_theme_meets_wcag_contrast_floors() {
 
 #[test]
 fn radius_and_typography_scales_are_strictly_ordered() {
-    // One control corner and two container corners, nothing between them.
-    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_PILL];
-    assert_eq!(radii[..3], [px(6.0), px(10.0), px(14.0)]);
+    // One control corner and three container corners, nothing between them.
+    let radii = [RADIUS_SM, RADIUS_MD, RADIUS_LG, RADIUS_SHEET, RADIUS_PILL];
+    assert_eq!(radii[..4], [px(6.0), px(10.0), px(14.0), px(20.0)]);
     for pair in radii.windows(2) {
         assert!(pair[0] < pair[1], "radius order violated: {pair:?}");
     }
@@ -377,6 +367,13 @@ fn floating_surface_is_lg_raised_with_shadow_float() {
             style.background.as_ref().and_then(|fill| fill.color()),
             Some(rush.raised.into())
         );
+        for (mut shaped, corner) in [
+            (sheet_surface(gpui::div(), &rush), RADIUS_SHEET),
+            (dialog_surface(gpui::div(), &rush), RADIUS_SHEET),
+            (capsule_surface(gpui::div(), &rush), RADIUS_PILL),
+        ] {
+            assert_eq!(px_of(shaped.style().corner_radii.top_left), Some(corner));
+        }
     }
 }
 

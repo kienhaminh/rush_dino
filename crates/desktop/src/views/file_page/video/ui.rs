@@ -291,7 +291,7 @@ impl FilePage {
                     // The picture on screen stays while a new preview is made behind it.
                     .when(held && preparing, |stage| {
                         stage.child(
-                            crate::theme::floating_surface(div(), &rush)
+                            crate::theme::capsule_surface(div(), &rush)
                                 .absolute()
                                 .bottom_4()
                                 .px_3()

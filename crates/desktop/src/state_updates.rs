@@ -526,6 +526,7 @@ impl AppState {
         let Some(window) = cx
             .active_window()
             .or_else(|| cx.windows().into_iter().next())
+            .map(|window| crate::theme::popover::behind(window, cx))
         else {
             self.updates.app =
                 AppPhase::Failed("Could not open the restart confirmation. Try again.".to_owned());

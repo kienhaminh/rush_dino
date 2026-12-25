@@ -44,6 +44,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
     RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    floating_surface,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -1913,16 +1914,13 @@ impl Composer {
             );
         }
         Some(
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .absolute()
                 .bottom_full()
                 .left_0()
                 .right_0()
                 .mb_1()
                 .pb_1()
-                .rounded(RADIUS_LG)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(rows)
                 .into_any_element(),
         )

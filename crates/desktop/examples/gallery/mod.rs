@@ -726,7 +726,11 @@ impl Gallery {
             .child(
                 t::menu_button("size-toolbar-menu", "All files", r).dropdown_menu(|menu, _, _| {
                     menu.min_w(px(200.))
-                        .item(MenuItem::new("New folder").icon(IconName::Folder).keys("⇧⌘N"))
+                        .item(
+                            MenuItem::new("New folder")
+                                .icon(IconName::Folder)
+                                .keys("⇧⌘N"),
+                        )
                         .item(MenuItem::new("Copy").keys("⌘C"))
                 }),
             )

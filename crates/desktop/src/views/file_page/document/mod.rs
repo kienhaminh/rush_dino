@@ -43,9 +43,9 @@ use crate::models::markdown;
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
-    SmoothHoverExt as _, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone,
-    field_control, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
+    EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _,
+    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, capsule_surface, field_control,
+    floating_surface, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
 
 pub(super) struct DocumentState {
@@ -1409,17 +1409,12 @@ impl FilePage {
                 let outline = self.render_outline(rush, width, cx);
                 // Under the block being written, where the reader already looks.
                 let mut slash_menu = slash.map(|(suffix_len, items)| {
-                                        v_flex()
+                                        floating_surface(v_flex(), &rush)
                                             .id("slash-command-menu")
                                             .occlude()
                                             .w(px(280.0))
                                             .max_h(px(300.0))
                                             .overflow_y_scroll()
-                                            .bg(rush.surface)
-                                            .border_1()
-                                            .border_color(rush.hair)
-                                            .rounded(RADIUS_LG)
-                                            .shadow(rush.shadow_float())
                                             .p_1p5()
                                             .child(
                                                 div()
@@ -1869,7 +1864,7 @@ impl FilePage {
                                                         let menu_el = menu_open.then(|| {
                                                             let can_up = ix > 0;
                                                             let can_down = ix + 1 < total_blocks;
-                                                            v_flex()
+                                                            floating_surface(v_flex(), &rush)
                                                                 .id(SharedString::from(format!(
                                                                     "block-menu-{id}"
                                                                 )))
@@ -1880,11 +1875,6 @@ impl FilePage {
                                                                 .max_h(px(340.0))
                                                                 .overflow_y_scroll()
                                                                 .occlude()
-                                                                .bg(rush.surface)
-                                                                .border_1()
-                                                                .border_color(rush.hair)
-                                                                .rounded(RADIUS_LG)
-                                                                .shadow(rush.shadow_float())
                                                                 .p_1p5()
                                                                 .on_mouse_down(
                                                                     MouseButton::Left,
@@ -2126,7 +2116,7 @@ impl FilePage {
                                         };
                                     let link_rich = rich.clone();
                                     wrap.child(
-                                        h_flex()
+                                        capsule_surface(h_flex(), &rush)
                                             .id("doc-selection-toolbar")
                                             .absolute()
                                             .left(pos.x)
@@ -2136,11 +2126,6 @@ impl FilePage {
                                             .gap_0p5()
                                             .items_center()
                                             .occlude()
-                                            .bg(rush.surface)
-                                            .border_1()
-                                            .border_color(rush.hair)
-                                            .rounded(RADIUS_MD)
-                                            .shadow(rush.shadow_float())
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                             })
@@ -2279,7 +2264,7 @@ impl FilePage {
             })
             .when(is_doc && loaded && self.document.shortcuts_open, |root| {
                 root.child(
-                    v_flex()
+                    floating_surface(v_flex(), &rush)
                         .id("doc-shortcuts-popover")
                         .absolute()
                         .top(px(44.0))
@@ -2288,11 +2273,6 @@ impl FilePage {
                         .max_h(px(440.0))
                         .overflow_y_scroll()
                         .occlude()
-                        .bg(rush.surface)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .rounded(RADIUS_LG)
-                        .shadow(rush.shadow_float())
                         .p_4()
                         .gap_3()
                         .child(

@@ -16,8 +16,9 @@ use crate::models::InputRequest;
 use crate::state::{AppState, NeedsYouKind, needs_you_kind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DotTone, RADIUS_LG, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, icon_button_xs, secondary_button, section_heading, status_dot, toolbar_title,
+    ActiveRushTheme as _, DotTone, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button, icon_button_xs, secondary_button, section_heading, sheet_surface, status_dot,
+    toolbar_title,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::paused_run::{
@@ -126,7 +127,7 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
                     }),
             )
             .child(
-                v_flex()
+                sheet_surface(v_flex(), &rush)
                     .id("needs-you-sheet")
                     .occlude()
                     .absolute()
@@ -134,9 +135,6 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
                     .right(SHEET_INSET)
                     .bottom(SHEET_INSET)
                     .w(SHEET_WIDTH)
-                    .rounded(RADIUS_LG)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
                     .child(
                         h_flex()
                             .w_full()

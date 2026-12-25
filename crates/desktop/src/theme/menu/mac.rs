@@ -7,10 +7,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnyElement, App, AssetSource, Bounds, ClickEvent, Element, ElementId, Global,
-    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Point, Styled,
-    Window, point, px,
+    Anchor, AnyElement, App, AssetSource, Bounds, ClickEvent, ElementId, Global, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
+    Pixels, PlatformInput, Point, Styled, Window, point, px,
 };
 use gpui_component::{Disableable as _, Selectable as _};
 use objc2::rc::{Allocated, Retained};
@@ -26,6 +25,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSData, NSObjectNSDelayedPerforming as _, NSPoint, NSSize, NSString};
 
 use super::{Build, Line, Menu, MenuButton, MenuItem, OnClick};
+use crate::theme::placed::placed;
 use crate::theme::{ActiveRushTheme as _, ICON_MD, color_text};
 
 /// The app's menus are the system's.
@@ -357,11 +357,7 @@ pub(super) fn button(menu: MenuButton, window: &mut Window, cx: &mut App) -> Any
                 by_keys(window, cx);
             }
         });
-    Placed {
-        child: button.into_any_element(),
-        place,
-    }
-    .into_any_element()
+    placed(button, place).into_any_element()
 }
 
 /// `element`, with a menu where it is pressed with the right button.
@@ -384,61 +380,6 @@ where
             open(menu, spot, MouseButton::Right, window, cx, |_, _| {});
         });
     })
-}
-
-/// Keeps where its child came to stand, and is otherwise not there.
-struct Placed {
-    child: AnyElement,
-    place: Rc<Cell<Bounds<Pixels>>>,
-}
-
-impl Element for Placed {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.place.set(bounds);
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
 }
 
 #[cfg(test)]

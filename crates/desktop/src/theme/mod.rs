@@ -28,6 +28,9 @@ mod dialogs;
 mod focus;
 pub mod menu;
 mod motion;
+#[cfg(target_os = "macos")]
+mod placed;
+pub mod popover;
 mod sideways;
 mod sliders;
 mod stage;
@@ -73,8 +76,11 @@ impl AppearancePreference {
 pub const RADIUS_SM: Pixels = px(6.0);
 /// Fields, rows, menus items and small cards.
 pub const RADIUS_MD: Pixels = px(10.0);
-/// Lists, panels, popovers and dialogs.
+/// Lists, panels, menus, hover cards and notes that pass.
 pub const RADIUS_LG: Pixels = px(14.0);
+/// A sheet of its own over the page: a popover, a dialog, the "Needs you" list. Its corner turns
+/// in step with the rows, fields and round buttons set into it.
+pub const RADIUS_SHEET: Pixels = px(20.0);
 /// What is round from end to end: buttons, segmented controls, search fields and the capsules of
 /// a header row, as macOS draws its controls of [`CONTROL_HEIGHT`]; dots and portraits.
 pub const RADIUS_PILL: Pixels = px(999.0);
@@ -266,8 +272,6 @@ pub struct AvatarPaint {
 }
 
 const LINEAR_PRIMARY: u32 = 0x5E6AD2;
-const LINEAR_SURFACE_3: u32 = 0x18191A;
-const LINEAR_INVERSE_SURFACE_1: u32 = 0xF5F6F6;
 
 pub const BOT_AVATAR_COLORS: [BotAvatarColorSpec; 16] = [
     BotAvatarColorSpec::new("ink", 0x343642, 0x787988, 0x646884),
@@ -383,20 +387,6 @@ pub fn hex(value: u32) -> Hsla {
 }
 
 impl RushTheme {
-    /// Surface and selection ring for the avatar picker popover.
-    pub fn bot_avatar_picker(self) -> Self {
-        let raised = if self.is_dark {
-            LINEAR_SURFACE_3
-        } else {
-            LINEAR_INVERSE_SURFACE_1
-        };
-        Self {
-            raised: hex(raised),
-            accent: hex(LINEAR_PRIMARY),
-            ..self
-        }
-    }
-
     pub fn global(cx: &App) -> &Self {
         cx.global::<Self>()
     }
@@ -1419,7 +1409,7 @@ pub fn dialog_surface<T: Styled>(dialog: T, rush: &RushTheme) -> T {
     dialog
         .bg(rush.raised)
         .border_color(rush.float_ring())
-        .rounded(RADIUS_LG)
+        .rounded(RADIUS_SHEET)
 }
 
 /// A form textarea shares the single-line text inset and grows to fit its rows.
@@ -1458,12 +1448,22 @@ fn style_field_area<T: Styled + Sizable>(control: T) -> T {
         .text_size(TYPE_SECONDARY)
 }
 
-/// Floating layer (popover, menu): `lg` corners on `surfaceRaised` with `shadowFloat`.
+/// Floating layer (menu, hover card, note): `lg` corners on `surfaceRaised` with `shadowFloat`.
 pub fn floating_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
     surface
         .rounded(RADIUS_LG)
         .bg(rush.raised)
         .shadow(rush.shadow_float())
+}
+
+/// [`floating_surface`] with the wider corner of a sheet that holds controls ([`RADIUS_SHEET`]).
+pub fn sheet_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
+    floating_surface(surface, rush).rounded(RADIUS_SHEET)
+}
+
+/// [`floating_surface`] round from end to end, for one row of tools or words.
+pub fn capsule_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
+    floating_surface(surface, rush).rounded(RADIUS_PILL)
 }
 
 /// Gives a labelled theme button the one control size: height, corner, text and side inset.

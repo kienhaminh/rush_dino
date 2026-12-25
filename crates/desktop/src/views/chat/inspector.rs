@@ -3,8 +3,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
-    scroll::ScrollableElement as _, spinner::Spinner, v_flex,
+    Disableable as _, Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _,
+    spinner::Spinner, v_flex,
 };
 
 use crate::models::{
@@ -13,6 +13,7 @@ use crate::models::{
 };
 use crate::shell::panel_close;
 use crate::theme::TypeScale as _;
+use crate::theme::popover::Popover;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
     TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
@@ -405,24 +406,15 @@ fn setup_rows(
     let model_menu = {
         let picker = picker.clone();
         let open = picker.read(cx).is_open() && !locked;
-        Popover::new("inspector-setup-model-popover")
-            .anchor(Anchor::BottomRight)
-            .appearance(false)
-            .open(open)
-            .on_open_change({
-                let picker = picker.clone();
-                move |open, window, cx| {
-                    picker.update(cx, |p, cx| p.set_open(*open, window, cx));
-                }
-            })
-            .trigger(setup_select(
-                "inspector-setup-model",
-                model_label,
-                effort,
-                locked,
-                rush,
-            ))
-            .content(move |_, _, _| picker.clone())
+        let button = setup_select("inspector-setup-model", model_label, effort, locked, rush);
+        let content = picker.clone();
+        Popover::new("inspector-setup-model-popover", button, move |_, _| {
+            content.clone().into_any_element()
+        })
+        .anchor(Anchor::BottomRight)
+        .open(open, move |open, window, cx| {
+            picker.update(cx, |p, cx| p.set_open(*open, window, cx));
+        })
     };
 
     vec![
