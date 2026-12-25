@@ -373,6 +373,7 @@ impl Render for GroupsView {
             let compact = window.viewport_size().width < px(1020.);
             let show_details = self.inspector && !self.board && group.is_some();
             feed.update(cx, |view, cx| view.set_layout(self.board, show_details, cx));
+            let share = theme::side_panel_share("group-details-share", show_details, window, cx);
             let header = if self.board {
                 h_flex()
                     .w_full()
@@ -398,7 +399,7 @@ impl Render for GroupsView {
                     .child(theme::toolbar_title(div().truncate()).child("Board"))
                     .into_any_element()
             } else if let Some(group) = group.as_ref() {
-                self.group_header(group, window, cx)
+                self.group_header(group, share, window, cx)
             } else {
                 div().into_any_element()
             };
@@ -406,8 +407,18 @@ impl Render for GroupsView {
                 .size_full()
                 .child(header)
                 .child(div().flex_1().min_h_0().w_full().child(feed));
+            let toggle = (!self.board && group.is_some()).then(|| {
+                crate::shell::details_toggle(
+                    "group-details-toggle",
+                    show_details,
+                    &rush,
+                    cx.listener(|this, _, _, cx| {
+                        this.inspector = !this.inspector;
+                        cx.notify();
+                    }),
+                )
+            });
             // Beside the chat the details slide in; in a narrow window they take the whole page.
-            let share = theme::side_panel_share("group-details-share", show_details, window, cx);
             let page = crate::shell::page_width(self.app_state.read(cx), window);
             let panel = group
                 .filter(|_| share > 0.0 && (show_details || !compact))
@@ -421,6 +432,7 @@ impl Render for GroupsView {
                     }
                 });
             return h_flex()
+                .relative()
                 .size_full()
                 .when(!compact || !show_details, |v| {
                     v.child(crate::shell::notch::work_area(
@@ -429,6 +441,7 @@ impl Render for GroupsView {
                     ))
                 })
                 .children(panel)
+                .children(toggle)
                 .into_any_element();
         } else {
             let message = match &self.groups {

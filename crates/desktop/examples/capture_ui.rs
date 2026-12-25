@@ -130,7 +130,11 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "telegram_dialog_busy_escape",
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
+    "home_inspector_back",
 ];
+
+/// The button that shows and hides the details beside a chat, at the window's top right.
+const DETAILS_TOGGLE: ClickAt = |w, _| (w - 26.0, 26.0);
 
 /// The inspector's "Model" row.
 const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
@@ -586,6 +590,11 @@ fn scenes() -> Vec<Scene> {
         },
         scene("groups_chat", setup_groups, true),
         scene("groups_details", setup_groups_details, false),
+        click_scene(
+            "groups_details_hidden",
+            setup_groups_details,
+            DETAILS_TOGGLE,
+        ),
         steps_scene(
             "groups_new_invalid",
             setup_home,
@@ -628,8 +637,15 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("enter"),
         ),
-        // Inspector close button (top right).
-        click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
+        // The details button (top right) hides the inspector, and brings it back from the same spot.
+        click_scene("home_inspector_closed", setup_home, DETAILS_TOGGLE),
+        steps_scene(
+            "home_inspector_back",
+            setup_home,
+            Some(DETAILS_TOGGLE),
+            &[DETAILS_TOGGLE],
+            None,
+        ),
         // Inspector Work button opens that task's dialog on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.

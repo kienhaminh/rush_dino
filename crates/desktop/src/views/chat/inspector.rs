@@ -11,7 +11,6 @@ use crate::models::{
     AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
     task_status_label, telegram_summary, work_items,
 };
-use crate::shell::panel_close;
 use crate::theme::TypeScale as _;
 use crate::theme::popover::Popover;
 use crate::theme::{
@@ -281,11 +280,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                     rush,
                 )),
         )
-        .child(panel_close(
-            "chat-inspector-close",
-            &rush,
-            cx.listener(|this, _, _, cx| this.toggle_inspector(cx)),
-        ))
         .into_any_element()
 }
 

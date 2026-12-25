@@ -157,6 +157,8 @@ pub struct ChatView {
     /// Inspector Setup model picker (popover body).
     model_picker: Entity<ModelPicker>,
     inspector_open: bool,
+    /// How much of the inspector is on screen, from this render's slide.
+    pub(crate) inspector_share: f32,
     /// Work rows shown in the inspector; grows by [`WORK_PAGE_SIZE`] with "Show more".
     work_visible: usize,
     /// Inspector "Suggested" shortcuts folded away with Hide.
@@ -291,6 +293,7 @@ impl ChatView {
             search_open: false,
             model_picker,
             inspector_open: true,
+            inspector_share: 1.0,
             work_visible: WORK_PAGE_SIZE,
             suggested_hidden: false,
             bot_editor: None,
@@ -1068,8 +1071,10 @@ impl Render for ChatView {
                         )),
                 )
         });
+        self.inspector_share =
+            side_panel_share("chat-inspector-share", self.inspector_open, window, cx);
         let inspector = side_panel(
-            side_panel_share("chat-inspector-share", self.inspector_open, window, cx),
+            self.inspector_share,
             side_panel_width(crate::shell::page_width(self.app_state.read(cx), window)),
             self.inspector_view
                 .clone()
@@ -1156,7 +1161,13 @@ impl Render for ChatView {
                         .into_any_element(),
                     rush,
                 ))
-                .children(inspector),
+                .children(inspector)
+                .child(crate::shell::details_toggle(
+                    "chat-details-toggle",
+                    self.inspector_open,
+                    &rush,
+                    cx.listener(|this, _, _, cx| this.toggle_inspector(cx)),
+                )),
         )
     }
 }

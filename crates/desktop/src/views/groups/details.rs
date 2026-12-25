@@ -1,6 +1,6 @@
 //! Mirror the chat header and bot inspector. The group name opens the roster and shared work.
 use super::*;
-use crate::shell::{panel_close, stops_window_drag, window_drag};
+use crate::shell::{stops_window_drag, window_drag};
 use crate::theme::{
     ICON_LG, ICON_MD, ICON_TILE, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO, TypeScale as _,
     toolbar_face, toolbar_title,
@@ -36,17 +36,20 @@ impl GroupsView {
     pub(super) fn group_header(
         &self,
         group: &Group,
+        details_share: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let rush = *cx.rush_theme();
-        let pad = crate::shell::row_start(px(16.), self.app_state.read(cx), window);
+        let end = crate::shell::row_end(px(16.), details_share);
+        // As much on both sides, so the pill stays over the middle of the chat.
+        let start = crate::shell::row_start(end, self.app_state.read(cx), window);
         window_drag(h_flex().id("group-header"))
             .w_full()
             .h(crate::shell::WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pl(pad)
-            .pr_4()
+            .pl(start)
+            .pr(end)
             .items_center()
             .justify_center()
             .child(
@@ -258,14 +261,6 @@ impl GroupsView {
                         rush,
                     )),
             )
-            .child(panel_close(
-                "group-inspector-close",
-                &rush,
-                cx.listener(|this, _, _, cx| {
-                    this.inspector = false;
-                    cx.notify();
-                }),
-            ))
             .into_any_element()
     }
 }
