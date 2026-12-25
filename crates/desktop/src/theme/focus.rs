@@ -3,12 +3,16 @@
 //! field, which does take focus from a press, shows its caret and one neutral edge.
 
 use gpui::{
-    App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window, div,
+    App, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Sizable as _, switch::Switch};
+use gpui_base::{Switch, SwitchThumb, SwitchTrack};
+use gpui_component::{Sizable as _, ThemeStyled as _, checkbox::Checkbox, tooltip::Tooltip};
 
-use super::RushTheme;
+use super::{
+    DISABLED_OPACITY, RADIUS_PILL, RushTheme, TYPE_SECONDARY, TypeScale as _, slide_value,
+};
 
 /// A row, card or link of our own that Tab reaches. GPUI would also focus it on a press, and the
 /// next key (Esc closing the dialog that press opened, a shortcut) would then light its focus
@@ -34,46 +38,131 @@ pub trait KeyboardStop: InteractiveElement + Sized {
 
 impl<T: InteractiveElement> KeyboardStop for T {}
 
+/// A box to tick in a form, with its label in the form's text size.
+pub fn checkbox(id: impl Into<ElementId>) -> Checkbox {
+    Checkbox::new(id).small().type_size(TYPE_SECONDARY)
+}
+
+const SWITCH_WIDTH: Pixels = px(40.0);
+const SWITCH_HEIGHT: Pixels = px(18.0);
+const SWITCH_THUMB: Pixels = px(24.0);
+const SWITCH_INSET: Pixels = px(2.0);
+
 /// An on/off switch, the one size and colour. See [`toggle`].
 #[derive(IntoElement)]
-pub struct Toggle(Switch);
+pub struct Toggle {
+    id: ElementId,
+    checked: bool,
+    disabled: bool,
+    tooltip: Option<SharedString>,
+    label: Option<SharedString>,
+    on_change: Option<ChangeHandler>,
+    rush: RushTheme,
+}
 
-/// The switch every setting uses. Name it with [`Toggle::accessibility_label`] when no text
-/// beside it does.
+type ChangeHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// The switch every setting uses, long and with a wide thumb as macOS draws it. Name it with
+/// [`Toggle::accessibility_label`] when no text beside it does.
 pub fn toggle(id: impl Into<ElementId>, rush: &RushTheme) -> Toggle {
-    Toggle(Switch::new(id).small().color(rush.accent))
+    Toggle {
+        id: id.into(),
+        checked: false,
+        disabled: false,
+        tooltip: None,
+        label: None,
+        on_change: None,
+        rush: *rush,
+    }
 }
 
 impl Toggle {
-    pub fn checked(self, checked: bool) -> Self {
-        Self(self.0.checked(checked))
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
     }
 
-    pub fn disabled(self, disabled: bool) -> Self {
-        Self(self.0.disabled(disabled))
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
-    pub fn tooltip(self, text: impl Into<SharedString>) -> Self {
-        Self(self.0.tooltip(text))
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
+        self
     }
 
-    pub fn accessibility_label(self, label: impl Into<SharedString>) -> Self {
-        Self(self.0.accessibility_label(label))
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
     }
 
     /// The value the person asked for; the owner stores it and notifies.
-    pub fn on_change(self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
-        Self(self.0.on_change(handler))
+    pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Box::new(handler));
+        self
     }
 }
 
 impl RenderOnce for Toggle {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // The crate's switch takes focus on a press and marks it, unlike its button and checkbox.
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rush = self.rush;
+        let focus: FocusHandle = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let marked = window.last_input_was_keyboard() && focus.is_focused(window);
+        let travel = f32::from(SWITCH_WIDTH - SWITCH_THUMB - SWITCH_INSET * 2.0);
+        let along = slide_value(
+            SharedString::from(format!("{:?}-thumb", self.id)),
+            if self.checked { travel } else { 0.0 },
+            window,
+            cx,
+        );
+        let track = SwitchTrack::new((self.id.clone(), "track"))
+            .checked(self.checked)
+            .disabled(self.disabled)
+            .w(SWITCH_WIDTH)
+            .h(SWITCH_HEIGHT)
+            .flex_shrink_0()
+            .rounded(RADIUS_PILL)
+            .bg(if self.checked {
+                rush.accent
+            } else {
+                rush.border_strong
+            })
+            .when(marked, |track| track.focus_ring_style(window, cx))
+            .child(
+                SwitchThumb::new(self.checked)
+                    .absolute()
+                    .top(SWITCH_INSET)
+                    .left(SWITCH_INSET + px(along))
+                    .w(SWITCH_THUMB)
+                    .h(SWITCH_HEIGHT - SWITCH_INSET * 2.0)
+                    .rounded(RADIUS_PILL)
+                    .bg(gpui::white())
+                    .shadow(rush.shadow_control()),
+            )
+            .when_some(self.tooltip, |track, text| {
+                track.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+            });
+        // A press neither takes focus nor marks it.
         div()
             .flex_none()
+            .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .child(self.0)
+            .child(
+                Switch::new(self.id)
+                    .checked(self.checked)
+                    .disabled(self.disabled)
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .when_some(self.label, |this, label| this.accessibility_label(label))
+                    .when_some(self.on_change, |this, change| {
+                        this.on_change(move |next, _, window, cx| change(&next, window, cx))
+                    })
+                    .child(track),
+            )
     }
 }
 
@@ -112,6 +201,18 @@ mod tests {
                         })),
                 )
         }
+    }
+
+    // Failure cases: the thumb leaves its track, or is no farther from one end than the other.
+    #[test]
+    fn a_switch_holds_its_thumb_as_far_from_both_ends() {
+        let travel = SWITCH_WIDTH - SWITCH_THUMB - SWITCH_INSET * 2.0;
+        assert!(travel > SWITCH_THUMB / 3.0, "on and off lie apart");
+        assert_eq!(
+            SWITCH_INSET + travel + SWITCH_THUMB + SWITCH_INSET,
+            SWITCH_WIDTH
+        );
+        assert!(SWITCH_THUMB > SWITCH_HEIGHT - SWITCH_INSET * 2.0);
     }
 
     // Failure cases: a press moves focus onto a row or a switch (the next key then outlines it),

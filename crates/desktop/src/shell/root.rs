@@ -25,10 +25,10 @@ use crate::views::{
     SpacesView,
 };
 
-/// Root GPUI window shell: the `chrome` frame holding the 256px app sidebar (the traffic
-/// lights sit in its header row) and the flush `canvas` work area. With the app sidebar
-/// hidden the page fills the window edge to edge, and the "Show sidebar" button sits beside
-/// the lights on the page's own header row.
+/// Root GPUI window shell: the frame (glass, or `chrome`) holding the app sidebar, which runs to
+/// the window's edges with the traffic lights in its header row, and the flush `canvas` work
+/// area. With the app sidebar hidden the page fills the window edge to edge, and the "Show
+/// sidebar" button sits beside the lights on the page's own header row.
 pub struct RootShell {
     app_state: Entity<AppState>,
     connect_view: Option<Entity<ServerConnectView>>,
@@ -59,8 +59,11 @@ impl RootShell {
         // them on activation.
         let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
             crate::vibrancy::refresh(window, cx);
+            crate::menu_bar::main_window_active(window.is_window_active(), cx);
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            // Full screen comes and goes with the bounds.
+            crate::vibrancy::refresh(window, cx);
             let width = window.viewport_size().width;
             this.app_state
                 .update(cx, |state, cx| state.set_window_width(width, cx));
@@ -78,8 +81,14 @@ impl RootShell {
 
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            weak.update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
-                .unwrap_or(true)
+            let leaves = weak
+                .update(cx, |this, cx| this.may_leave(Leave::Window, window, cx))
+                .unwrap_or(true);
+            if leaves && crate::menu_bar::keeps_running(cx) {
+                crate::menu_bar::close_window(window, cx);
+                return false;
+            }
+            leaves
         });
 
         let width = window.viewport_size().width;
@@ -201,7 +210,7 @@ impl RootShell {
         if on_file && let Some(spaces) = &self.spaces_view {
             spaces.update(cx, |spaces, cx| spaces.leave_file(Leave::Back, window, cx));
         } else if self.may_leave(Leave::Window, window, cx) {
-            window.remove_window();
+            crate::menu_bar::close_window(window, cx);
         }
     }
 
@@ -218,6 +227,8 @@ impl RootShell {
         self.app_state
             .update(cx, |s, cx| s.show_section(NavSection::Spaces, cx));
         spaces.update(cx, |spaces, cx| spaces.leave_file(to, window, cx));
+        // Quit can come from the menu bar, with this window closed or behind other apps.
+        crate::menu_bar::show_app(cx);
         false
     }
 
@@ -254,21 +265,6 @@ impl RootShell {
             NavSection::Settings => self.ensure_settings_view(window, cx).into_any_element(),
         }
     }
-}
-
-/// Pages that paint their own `canvas` work panel (through `shell::work_area`). The shell
-/// paints it for any other view, such as the server connection page.
-fn paints_own_panel(section: NavSection) -> bool {
-    matches!(
-        section,
-        NavSection::Chat
-            | NavSection::Groups
-            | NavSection::Brain
-            | NavSection::Board
-            | NavSection::Channels
-            | NavSection::Spaces
-            | NavSection::Settings
-    )
 }
 
 impl Render for RootShell {
@@ -330,6 +326,7 @@ impl Render for RootShell {
             let sidebar_view =
                 self.ensure_sidebar_view(&chat_view, &groups_view, settings_view, cx);
             div()
+                .relative()
                 .flex_none()
                 .h_full()
                 .w(super::sidebar_width_for(shown))
@@ -342,12 +339,22 @@ impl Render for RootShell {
                             .flex_shrink_0(),
                     ),
                 )
+                // The edge between the sidebar and the page, which leaves with the slide.
+                .child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(1.0))
+                        .bg(rush.hair),
+                )
         });
         let notch_el = (!is_unconfigured
             && !gated
             && !covered
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
-        .then(|| notch::show_sidebar_notch(window));
+        .then(|| notch::show_sidebar_notch(&rush, window));
         // The connection state owns this dialog. A successful connection, a
         // cancelled switch and navigation to Settings all dismiss it here.
         if show_connect != self.connect_view.is_some() {
@@ -416,8 +423,8 @@ impl Render for RootShell {
                     this.app_state.update(cx, |s, cx| s.toggle_sidebar(cx));
                 }))
             })
-            // The one `chrome` layer: the app sidebar and page sidebars show it through, so a
-            // vibrant tint is never stacked twice.
+            // The one layer of the frame: the app sidebar shows it through, so a tint over the
+            // desktop is never stacked twice, and glass stays bare.
             .bg(rush.chrome_frame())
             .text_color(rush.text)
             .font_family(UI_FONT_FAMILY)
@@ -435,18 +442,13 @@ impl Render for RootShell {
                     .min_h_0()
                     .children(sidebar_el)
                     .child(
-                        // Flush work area. A page with a sidebar leaves it unpainted so the
-                        // sidebar shows the frame, and paints `canvas` on its own content.
+                        // Every page paints its own `canvas` (`shell::work_area`).
                         v_flex()
                             .relative()
                             .flex_1()
                             .min_w_0()
                             .h_full()
                             .when(is_unconfigured || gated, |page| page.bg(rush.canvas))
-                            .when(
-                                !is_unconfigured && !gated && !paints_own_panel(active_section),
-                                |page| rush.work_panel(page),
-                            )
                             .child(
                                 div()
                                     .flex_1()

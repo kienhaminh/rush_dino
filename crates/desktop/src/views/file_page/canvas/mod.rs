@@ -40,7 +40,7 @@ use gpui::{
 use gpui_component::{Disableable as _, Icon, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
-use super::{FilePage, piece_id, spawn_api};
+use super::{FilePage, header::KindActions, piece_id, spawn_api};
 use crate::client::ApiError;
 use crate::models::canvas::edit::{self, Property, ShapeKind};
 use crate::models::canvas::{
@@ -49,8 +49,8 @@ use crate::models::canvas::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    DOCK_CLEARANCE, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, action_icon, dock, dock_gap, dock_number, secondary_button,
+    DOCK_CLEARANCE, RADIUS_PILL, RADIUS_SM, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY,
+    TYPE_MICRO, TYPE_SECONDARY, action_icon, dock, dock_gap, dock_number, secondary_button,
 };
 use editor::Snapshot;
 use gpui::Window;
@@ -886,9 +886,9 @@ impl FilePage {
                     secondary_button("canvas-empty-create")
                         .icon(KitIcon::Plus)
                         .label(if self.is_deck() {
-                            "New slide"
+                            "New Slide"
                         } else {
-                            "New frame"
+                            "New Frame"
                         })
                         .disabled(self.canvas_is_creating())
                         .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx))),
@@ -907,9 +907,9 @@ impl FilePage {
 
     fn new_frame_button(&self) -> crate::theme::ThemeButton {
         let (icon, label) = if self.is_deck() {
-            (KitIcon::Presentation, "New slide")
+            (KitIcon::Presentation, "New Slide")
         } else {
-            (KitIcon::PanelsTopLeft, "New frame")
+            (KitIcon::PanelsTopLeft, "New Frame")
         };
         action_icon("canvas-add-frame", icon, label)
     }
@@ -1373,12 +1373,12 @@ impl FilePage {
     }
 
     /// The frame's history, undo and redo, in the page's header.
-    pub(super) fn canvas_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn canvas_actions(&self, cx: &mut Context<Self>) -> KindActions {
         if self.canvas.detail.is_none() {
-            return Vec::new();
+            return KindActions::default();
         }
-        let mut actions: Vec<_> = self.frame_history(cx).into_iter().collect();
-        actions.extend([
+        let mut tools: Vec<_> = self.frame_history(cx).into_iter().collect();
+        tools.extend([
             action_icon("canvas-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(!self.canvas_can_undo(false))
                 .on_click(cx.listener(|this, _, _, cx| this.canvas_undo(false, cx)))
@@ -1389,8 +1389,10 @@ impl FilePage {
                 .into_any_element(),
         ]);
         #[cfg(target_os = "macos")]
-        actions.extend(self.show_button(cx));
-        actions
+        let named = self.show_button(cx).into_iter().collect();
+        #[cfg(not(target_os = "macos"))]
+        let named = Vec::new();
+        KindActions { tools, named }
     }
 }
 
@@ -1542,7 +1544,7 @@ fn selection(
                 div()
                     .h(px(18.0))
                     .px_1p5()
-                    .rounded(RADIUS_SM)
+                    .rounded(RADIUS_PILL)
                     .bg(rush.accent)
                     .type_size(TYPE_MICRO)
                     .font_weight(FontWeight::MEDIUM)

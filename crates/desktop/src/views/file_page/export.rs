@@ -1,9 +1,9 @@
 //! Export: a file of My Space as one that others can open. Each kind has the types that fit it, in
 //! one menu of the header. The file is written while the user picks where it goes.
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use futures::future::BoxFuture;
 use gpui::{AnyElement, Context, IntoElement as _};
 use gpui_component::Disableable as _;
-use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header::notice_line;
@@ -67,10 +67,10 @@ impl FilePage {
         let button = action_icon("file-export", KitIcon::Download, "Export")
             .loading(running)
             .disabled(running)
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
+            .dropdown_menu(move |menu: Menu, _, _| {
                 formats.iter().fold(menu, |menu, &(format, label)| {
                     let page = page.clone();
-                    menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    menu.item(MenuItem::new(label).on_click(move |_, _, cx| {
                         let _ = page.update(cx, |this, cx| this.export(format, cx));
                     }))
                 })

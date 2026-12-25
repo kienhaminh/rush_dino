@@ -41,3 +41,12 @@ fn unicode_case_expanding_chars_do_not_panic_html_extraction() {
     let plain = strip_html(html);
     assert!(plain.contains("Content"));
 }
+
+#[test]
+fn only_a_page_longer_than_the_bot_takes_in_is_condensed() {
+    let page = "ă".repeat(PLAIN_PAGE_CHARS);
+    assert!(!needs_condensing(&page, None));
+    assert!(needs_condensing(&format!("{page}."), None));
+    assert!(!needs_condensing(&format!("{page}."), Some(50_000)));
+    assert!(needs_condensing(&page, Some(5_000)));
+}

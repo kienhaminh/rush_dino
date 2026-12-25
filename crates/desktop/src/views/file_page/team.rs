@@ -4,11 +4,7 @@ use gpui::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
     Styled as _, Window, div, px,
 };
-use gpui_component::{
-    Icon, h_flex,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::canvas::Panel;
@@ -16,6 +12,7 @@ use super::{FileKind, FilePage, spawn_api};
 use crate::models::spaces::PendingCheck;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{RushTheme, TYPE_MICRO, ghost_button, section_heading};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::groups::feed::{COLUMN_INSET, FileChat, GroupFeed};
@@ -181,12 +178,12 @@ impl FilePage {
                                 .text_color(rush.icon),
                         ),
                 )
-                .dropdown_menu(move |menu: PopupMenu, _, _| {
+                .dropdown_menu(move |menu: Menu, _, _| {
                     bots.iter().fold(menu, |menu, (id, name)| {
                         let here = members.contains(id);
                         let (team, id) = (team.clone(), id.clone());
                         menu.item(
-                            PopupMenuItem::new(name.clone())
+                            MenuItem::new(name.clone())
                                 .checked(here)
                                 .disabled(id == lead)
                                 .on_click(move |_, _, cx| {
@@ -222,8 +219,7 @@ impl FilePage {
                     .child(check.label()),
             )
             .child(
-                ghost_button("cancel-local-check")
-                    .label("Cancel")
+                crate::theme::cancel_button("cancel-local-check")
                     .on_click(cx.listener(move |this, _, _, cx| this.cancel_check(&job, cx))),
             )
             .into_any_element()

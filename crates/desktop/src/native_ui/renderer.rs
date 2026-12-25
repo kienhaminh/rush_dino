@@ -8,9 +8,9 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Icon, h_flex,
-    input::{Input, InputEvent, InputState},
-    slider::{Slider, SliderEvent, SliderState, SliderValue},
+    Icon, Selectable as _, h_flex,
+    input::{InputEvent, InputState},
+    slider::{SliderEvent, SliderState, SliderValue},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -26,7 +26,7 @@ use super::spec::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RADIUS_SM, RushTheme,
+    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RushTheme,
     SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
     data_table, ghost_button, primary_button, secondary_button, table_columns, table_text, toggle,
 };
@@ -372,6 +372,46 @@ fn run_action(
     }
 }
 
+/// One of a few choices a bot wrote: a segmented control while its names fit a narrow chat on one
+/// line, else a button each, which wrap.
+fn choice_bar(
+    id: String,
+    names: Vec<SharedString>,
+    chosen: Option<usize>,
+    rush: &RushTheme,
+    on_pick: impl Fn(usize, &mut App) + Clone + 'static,
+) -> AnyElement {
+    let letters: usize = names.iter().map(|name| name.chars().count()).sum();
+    if let (true, Some(chosen)) = (letters + names.len() * 4 <= ONE_LINE_LETTERS, chosen) {
+        let options = names.into_iter().enumerate().collect();
+        return h_flex()
+            .child(crate::theme::segmented_labeled(
+                id,
+                options,
+                chosen,
+                rush,
+                move |picked, _, cx| on_pick(picked, cx),
+            ))
+            .into_any_element();
+    }
+    h_flex()
+        .flex_wrap()
+        .gap_1()
+        .children(names.into_iter().enumerate().map(|(index, name)| {
+            let on_pick = on_pick.clone();
+            crate::theme::ghost_button(SharedString::from(format!("{id}-{index}")))
+                .label(name)
+                .selected(chosen == Some(index))
+                .toggled(chosen == Some(index))
+                .on_click(move |_, _, cx| on_pick(index, cx))
+        }))
+        .into_any_element()
+}
+
+/// How many letters a segmented control holds in a narrow chat, counting four for the room
+/// around each name.
+const ONE_LINE_LETTERS: usize = 56;
+
 fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
     let rush = ctx.rush;
     match node {
@@ -676,49 +716,26 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .copied()
                 .unwrap_or(0)
                 .min(tabs.len() - 1);
-            let bar = h_flex()
-                .flex_wrap()
-                .gap_1()
-                .p_0p5()
-                .rounded(RADIUS_MD)
-                .bg(rush.sunken)
-                .border_1()
-                .border_color(rush.border)
-                .children(tabs.iter().enumerate().map(|(t_idx, tab)| {
-                    let selected = t_idx == active;
-                    let se = ctx.state_entity.clone();
-                    let key = path.to_owned();
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-tab-{t_idx}",
-                            ctx.root_id
-                        )))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .smooth()
-                        .when(selected, |d| {
-                            d.bg(rush.surface).shadow(rush.shadow_control())
-                        })
-                        .when(!selected, |d| d.hover_bg(rush.fill))
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if selected { rush.text } else { rush.text_muted })
-                        .child(tab.label.clone())
-                        .on_click(move |_, _, cx| {
-                            se.update(cx, |s, cx| {
-                                s.active_tabs.insert(key.clone(), t_idx);
-                                cx.notify();
-                            });
-                        })
-                }));
+            let se = ctx.state_entity.clone();
+            let key = path.to_owned();
+            let bar = choice_bar(
+                format!("{}-{path}-tab", ctx.root_id),
+                tabs.iter().map(|tab| tab.label.clone().into()).collect(),
+                Some(active),
+                &rush,
+                move |picked, cx| {
+                    se.update(cx, |s, cx| {
+                        s.active_tabs.insert(key.clone(), picked);
+                        cx.notify();
+                    });
+                },
+            );
 
             let active_children = &tabs[active].children;
             v_flex()
                 .w_full()
                 .gap_2p5()
-                .child(div().flex().child(bar))
+                .child(bar)
                 .children(
                     active_children
                         .iter()
@@ -738,46 +755,24 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .map(StateVal::display_string)
                 .or_else(|| options.first().cloned())
                 .unwrap_or_default();
-            let bar = h_flex()
-                .flex_wrap()
-                .gap_0p5()
-                .p_0p5()
-                .rounded(RADIUS_MD)
-                .bg(rush.sunken)
-                .border_1()
-                .border_color(rush.border)
-                .children(options.iter().enumerate().map(|(o_idx, opt)| {
-                    let selected = *opt == current;
-                    let se = ctx.state_entity.clone();
-                    let sk = state_key.clone();
-                    let val = opt.clone();
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-seg-{o_idx}",
-                            ctx.root_id
-                        )))
-                        .px_2p5()
-                        .py_1()
-                        .rounded(RADIUS_SM)
-                        .cursor_pointer()
-                        .smooth()
-                        .when(selected, |d| d.bg(rush.accent))
-                        .when(!selected, |d| d.hover_bg(rush.fill))
-                        .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if selected {
-                            rush.on_accent
-                        } else {
-                            rush.text_muted
-                        })
-                        .child(opt.clone())
-                        .on_click(move |_, _, cx| {
-                            se.update(cx, |s, cx| {
-                                s.values.insert(sk.clone(), StateVal::String(val.clone()));
-                                cx.notify();
-                            });
-                        })
-                }));
+            let se = ctx.state_entity.clone();
+            let sk = state_key.clone();
+            let values = options.clone();
+            let bar = choice_bar(
+                format!("{}-{path}-seg", ctx.root_id),
+                options.iter().map(|option| option.clone().into()).collect(),
+                options.iter().position(|option| *option == current),
+                &rush,
+                move |picked, cx| {
+                    let Some(value) = values.get(picked).cloned() else {
+                        return;
+                    };
+                    se.update(cx, |s, cx| {
+                        s.values.insert(sk.clone(), StateVal::String(value));
+                        cx.notify();
+                    });
+                },
+            );
             v_flex()
                 .gap_1()
                 .when_some(label.as_ref(), |col, lbl| {
@@ -789,7 +784,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                             .child(lbl.clone()),
                     )
                 })
-                .child(div().flex().child(bar))
+                .child(bar)
                 .into_any_element()
         }
         UiNode::Slider {
@@ -820,20 +815,14 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         )
                         .child(
                             div()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(RADIUS_SM)
-                                .bg(rush.sunken)
-                                .border_1()
-                                .border_color(rush.border)
-                                .font(crate::fonts::mono_font(FontWeight::MEDIUM))
-                                .type_size(TYPE_MICRO)
-                                .text_color(rush.text)
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
                                 .child(display_val),
                         ),
                 )
                 .when_some(ctx.sliders.get(state_key), |col, slider_state| {
-                    col.child(Slider::new(slider_state))
+                    let name = label.clone().unwrap_or_else(|| state_key.clone());
+                    col.child(crate::theme::slider(name, slider_state, &rush))
                 })
                 .into_any_element()
         }
@@ -1146,16 +1135,14 @@ fn render_table(
                     .justify_between()
                     .gap_2()
                     .when_some(ctx.table_inputs.get(path), |row, input| {
-                        row.child(div().w(px(220.0)).child(Input::new(input)))
+                        row.child(
+                            div()
+                                .w(px(220.0))
+                                .child(crate::theme::search_field(input, &rush)),
+                        )
                     })
                     .child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded(RADIUS_PILL)
-                            .bg(rush.sunken)
-                            .border_1()
-                            .border_color(rush.border)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
                             .child(count_text),

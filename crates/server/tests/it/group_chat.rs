@@ -551,10 +551,12 @@ async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
         turn: rushdino_agent::caller::TurnAuthority::Agent,
         ..Default::default()
     };
+    // A group turn speaks in its own group only.
+    let other = group(&h, &peer, &[&author, &peer]).await;
     assert!(tool
         .execute_with_context(
             &ctx,
-            json!({"action":"send_message","body":"@card-author restart"})
+            json!({"action":"send_message","group_id":other["id"],"body":"@card-author restart"})
         )
         .await
         .is_err());
@@ -621,6 +623,12 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .is_err());
     let tasks = BotTaskStore::new(h.state.pool());
     assert!(tasks.notes(id).await.unwrap().is_empty());
+    // Nothing was said of what was checked: it comes back once, then the word is enough.
+    let back = tool.execute_with_context(&ctx(&worker), args.clone()).await;
+    assert!(back.unwrap_err().to_string().contains("`checked`"));
+    assert!(tasks.notes(id).await.unwrap().is_empty());
+    let mut args = args;
+    args["checked"] = json!("Added the column up again: 420, as in the source");
     tool.execute_with_context(&ctx(&worker), args.clone())
         .await
         .unwrap();
@@ -628,7 +636,11 @@ async fn completion_is_limited_to_the_active_group_card_and_assignee() {
         .execute_with_context(&ctx(&worker), args)
         .await
         .is_err());
-    assert_eq!(tasks.notes(id).await.unwrap().len(), 1);
+    let notes = tasks.notes(id).await.unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0]
+        .body
+        .ends_with("Checked: Added the column up again: 420, as in the source"));
     assert_eq!(
         tasks.get(id).await.unwrap().unwrap().status.as_str(),
         "completed"

@@ -60,6 +60,9 @@ for arg in "$@"; do
   prev="$arg"
 done
 printf '%s\n' '{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"thinking_delta","thinking":"plan "}}}}}}'
+printf '%s\n' '{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Let me look."}}}}}}'
+printf '%s\n' '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Let me look."}}]}}}}'
+printf '%s\n' '{{"type":"stream_event","event":{{"type":"content_block_start","content_block":{{"type":"tool_use","name":"mcp__rushdino__read"}}}}}}'
 printf '%s\n' '{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Hello "}}}}}}'
 printf '%s\n' '{{"type":"stream_event","event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"world"}}}}}}'
 printf '%s\n' '{{"type":"result","is_error":false,"result":"Hello world","usage":{{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":4,"cache_creation_input_tokens":2}}}}'
@@ -442,6 +445,8 @@ async fn opencode_headless_streams_events_and_surfaces_errors() {
             r#"printf '%s\n' "$@" > "{args}"
 cp "opencode.json" "{mcopy}"
 printf '%s\n' '{{"type":"reasoning","part":{{"text":"thought"}}}}'
+printf '%s\n' '{{"type":"text","part":{{"text":"Let me look."}}}}'
+printf '%s\n' '{{"type":"tool_use","part":{{"tool":"rushdino_read"}}}}'
 printf '%s\n' '{{"type":"text","part":{{"text":"OpenCode reply"}}}}'
 printf '%s\n' '{{"type":"step_finish","part":{{"tokens":{{"input":5,"output":4,"cache":{{"read":1,"write":0}}}}}}}}'
 "#,

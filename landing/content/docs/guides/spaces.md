@@ -143,6 +143,7 @@ Every file in a Space has its own group chat. Click the chat button in the page 
 - Each bot at work has a named cursor on the page. It rests on the place the bot took on, such as *Drums* or a heading, and moves to what the bot just changed.
 - All your bots are in the chat. Click the faces at the top of it to take a bot out of this file, or to bring it back.
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.
+- Bots can run code to check their work, such as adding a table up again. The code runs on the server, in a folder that is cleared later. It can't change your files.
 
 ## Retouch faces in a video
 
@@ -173,7 +174,7 @@ The text and pages a bot reads go to the provider of the model it runs on, like 
 
 ## Have a bot work on your files
 
-Ask in any chat while the RushDino app is open on the linked computer. It can stay behind your other windows:
+Ask in any chat while the RushDino app is open on the linked computer. It can stay behind your other windows, and on a Mac its window can be closed as long as its icon is in the menu bar:
 
 - **Change an Office file**: "Put the new price in `offer.docx`", "Add June to `budget.xlsx`", "Fix the typos in `pitch.pptx`". Fonts, colors and layout stay as they are, and formulas are worked out again with the new numbers.
 - **Make one**: "Write the contract as a Word file", "Give me the price list as Excel". Any document, table, page, canvas or deck in My Space can also become one of the types under [Export a file](#export-a-file), beside the original.

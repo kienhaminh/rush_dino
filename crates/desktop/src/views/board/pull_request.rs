@@ -245,8 +245,8 @@ pub(super) fn open(
             .auto_grow(2, 8)
     });
     let title = match pull_repo_and_number(&url) {
-        Some((_, number)) => format!("Pull request #{number}"),
-        None => "Pull request".to_owned(),
+        Some((_, number)) => format!("Pull Request #{number}"),
+        None => "Pull Request".to_owned(),
     };
     let review = cx.new(|cx| {
         cx.observe(&app, |_: &mut Review, _, cx| cx.notify())
@@ -285,7 +285,7 @@ pub(super) fn open(
             cx,
         )
         .overlay_closable(false)
-        .close_button(!busy)
+        .close_button(false)
         .keyboard(!busy)
         .child(review.clone())
     });
@@ -494,6 +494,7 @@ impl Review {
                 theme::DialogWidth::Medium,
                 cx,
             )
+            .close_button(false)
             .child(confirm.clone())
         });
     }
@@ -587,9 +588,9 @@ impl Review {
         let fix = if !open || !pr.supports_review() {
             None
         } else if pr.draft {
-            Some(("pr-ready", "Ready for review", Action::Ready))
+            Some(("pr-ready", "Ready for Review", Action::Ready))
         } else if pr.mergeable_state == "behind" {
-            Some(("pr-update", "Update branch", Action::UpdateBranch))
+            Some(("pr-update", "Update Branch", Action::UpdateBranch))
         } else {
             None
         };
@@ -675,9 +676,9 @@ impl Review {
                             .text_color(rush.accent_text)
                             .hover(|s| s.underline())
                             .child(if open {
-                                "Show less"
+                                "Show Less"
                             } else {
-                                "Show full description"
+                                "Show Full Description"
                             })
                             .on_click(
                                 cx.listener(|view, _, _, cx| view.toggle(Part::Description, cx)),
@@ -838,8 +839,7 @@ impl Review {
             .items_center()
             .justify_end()
             .child(
-                theme::ghost_button("pr-review-cancel")
-                    .label("Cancel")
+                theme::cancel_button("pr-review-cancel")
                     .disabled(busy)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.composing = false;
@@ -851,7 +851,7 @@ impl Review {
             actions = actions
                 .child(button(
                     "pr-changes",
-                    "Request changes",
+                    "Request Changes",
                     Action::RequestChanges,
                 ))
                 .child(button("pr-approve", "Approve", Action::Approve));
@@ -874,7 +874,7 @@ impl Review {
                     rush,
                 ))
             })
-            .child(theme::field_area(&self.reply))
+            .child(theme::field_area(&self.reply, rush))
             .child(actions)
     }
 
@@ -996,7 +996,7 @@ impl Render for Review {
             .type_size(theme::TYPE_SECONDARY)
             .text_color(rush.text);
         let mut footer = theme::dialog_footer().child(
-            theme::ghost_button("pr-cancel")
+            theme::secondary_button("pr-cancel")
                 .label("Close")
                 .disabled(busy)
                 .on_click(|_, window, cx| window.close_dialog(cx)),

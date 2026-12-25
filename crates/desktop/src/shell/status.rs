@@ -9,7 +9,7 @@ use crate::client::state_transfer::HandOverState;
 use crate::state::{AppState, ServerStatus};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, icon_button_xs, secondary_button,
+    ActiveRushTheme, TYPE_MICRO, TYPE_SECONDARY, floating_surface, icon_button_xs, secondary_button,
 };
 
 use super::sidebar_state::{APP_SIDEBAR_WIDTH, SIDEBAR_INSET};
@@ -157,7 +157,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 None => "A move from here didn't finish".to_owned(),
             },
             Some("Telegram, routines and scheduled Dreaming are off here."),
-            Some(("Resume here", CardAction::Resume)),
+            Some(("Resume Here", CardAction::Resume)),
         ),
     };
     let detail = raw.map(status_detail).filter(|d| !d.is_empty());
@@ -203,13 +203,10 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
             )
         });
 
-    let mut card = v_flex()
+    let mut card = floating_surface(v_flex(), &rush)
         .w(status_card_width())
         .gap_1p5()
         .p_3()
-        .rounded(RADIUS_LG)
-        .bg(rush.raised)
-        .shadow(rush.shadow_float())
         .child(title)
         .when_some(detail, |this, detail| {
             this.child(
@@ -266,7 +263,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .when(guidance.is_some(), |this| {
                     this.child(
                         secondary_button("status-banner-switch-server")
-                            .label("Switch server")
+                            .label("Switch Server")
                             .on_click(move |_, _, cx| {
                                 state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
                             }),

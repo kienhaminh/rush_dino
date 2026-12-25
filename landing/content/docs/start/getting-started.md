@@ -27,7 +27,7 @@ rushdino start
 rushdino status
 ```
 
-Open **RushDino Desktop** and choose **This computer**. Desktop checks for the local server every few seconds. When it appears, click **Use local server**. Closing the Desktop window leaves the background service running so scheduled tasks and Telegram messages keep working.
+Open **RushDino Desktop** and choose **This computer**. Desktop checks for the local server every few seconds. When it appears, click **Use local server**. Closing or quitting Desktop leaves the background service running so scheduled tasks and Telegram messages keep working.
 
 <Tip>
 Want your team running 24/7 while your laptop is asleep? Skip the local server and follow the [Remote Server guide](/install/remote) for Linux VPS, Docker, or Railway.
@@ -59,4 +59,4 @@ See [Models & Providers](../models/providers.md) for full details on model selec
 
 ## Desktop app settings
 
-**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces, **Brain › Learning**, and diagnostic tabs.
+**Settings → App** holds settings for this desktop alone, whichever server it connects to: **Appearance** (System, Light or Dark), your avatar, on a Mac the menu bar icon and its shortcut, the app version with **Check for desktop updates**, and **Developer mode**, which adds message traces and diagnostic tabs.

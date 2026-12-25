@@ -43,13 +43,31 @@ async fn fixture(bots: &[(&str, Option<&str>)]) -> Fixture {
 
 impl Fixture {
     async fn task(&self, title: &str, agent: &str, priority: &str, areas: &[&str]) -> BotTask {
+        self.task_by(
+            "00000000-0000-4000-8000-000000000003",
+            title,
+            agent,
+            priority,
+            areas,
+        )
+        .await
+    }
+
+    async fn task_by(
+        &self,
+        creator: &str,
+        title: &str,
+        agent: &str,
+        priority: &str,
+        areas: &[&str],
+    ) -> BotTask {
         self.tasks
             .create(CreateBotTaskInput {
                 title: title.to_owned(),
                 assigned_agent: Some(agent.to_owned()),
                 priority: Some(priority.to_owned()),
                 areas: areas.iter().map(|a| (*a).to_owned()).collect(),
-                created_by: Some("00000000-0000-4000-8000-000000000003".to_owned()),
+                created_by: Some(creator.to_owned()),
                 ..CreateBotTaskInput::default()
             })
             .await
@@ -403,7 +421,8 @@ async fn overlapping_work_is_flagged_once_to_both_bots_and_their_manager() {
         .await;
     f.mark(&qa, "in_progress").await;
     let dev = f
-        .task(
+        .task_by(
+            "00000000-0000-4000-8000-000000000001",
             "Rework login",
             "00000000-0000-4000-8000-000000000001",
             "medium",

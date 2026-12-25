@@ -103,10 +103,10 @@ mod native {
         let window = open(&mut cx, &state, "Guide.mdx");
         // Each click must visibly change the page, so a moved hit target cannot give a false pass.
         let read = body_pixels(&mut cx, window);
-        click(&mut cx, window, 1147.0, 23.0);
+        click(&mut cx, window, 1075.0, 26.0);
         let source = body_pixels(&mut cx, window);
         assert!(read != source, "Edit source must open the Markdown source");
-        click(&mut cx, window, 1147.0, 23.0);
+        click(&mut cx, window, 1075.0, 26.0);
         assert!(
             source != body_pixels(&mut cx, window),
             "Reading view must reopen"

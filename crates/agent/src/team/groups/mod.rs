@@ -167,6 +167,16 @@ impl Groups {
     pub async fn post(&self, actor: &str, id: &str, req: PostMessage) -> Result<GroupMessage> {
         store::post(self, actor, id, req).await
     }
+    /// A message a member posts while its turn in the group goes on: it wakes only whom it
+    /// names, or the teammate it replies to.
+    pub(crate) async fn say(
+        &self,
+        actor: &str,
+        id: &str,
+        req: PostMessage,
+    ) -> Result<GroupMessage> {
+        store::post(self, actor, id, req).await
+    }
     /// Stops every bot in the group. Returns the runs to abort.
     pub async fn stop(&self, id: &str) -> Result<Vec<String>> {
         wakes::stop(&self.messages, id).await

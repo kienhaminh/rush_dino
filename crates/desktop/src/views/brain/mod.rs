@@ -14,7 +14,7 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
-    Icon, h_flex,
+    h_flex,
     input::{InputEvent, InputState},
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -24,12 +24,12 @@ use crate::models::AgentSummary;
 use crate::models::brain::{
     BrainData, BrainTab, EscapeStep, MemoryFilter, ScopeNames, escape_step, tab_count,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, window_drag};
+use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, EmbeddedField, RADIUS_SM, RushTheme, TYPE_MICRO, embedded_search,
-    icon_button, segmented_labeled, side_panel_share, toolbar_title,
+    ActiveRushTheme as _, RushTheme, TYPE_MICRO, segmented_labeled, side_panel_share,
+    toolbar_group, toolbar_search, toolbar_title,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -256,20 +256,17 @@ impl BrainView {
 
     /// The search field in the header row.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
-        let field = embedded_search(&self.search, &rush).bg(rush.item).suffix(
+        let field = toolbar_search(&self.search, &rush).suffix(
             div()
                 .font_family(MONO_FONT_FAMILY)
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child("/"),
         );
-        div()
-            .w(px(220.0))
-            .child(EmbeddedField::new(field, self.search.clone()))
-            .into_any_element()
+        div().w(px(220.0)).child(field).into_any_element()
     }
 
-    /// The first header row (46px, drags the window): the page's name and the tabs with their
+    /// The first header row (drags the window): the page's name and the tabs with their
     /// counts at the left, the search at the right.
     pub(super) fn top_row(
         &self,
@@ -300,28 +297,28 @@ impl BrainView {
             move |tab, window, cx| {
                 brain.update(cx, |this, cx| this.set_tab(tab, window, cx));
             },
-        );
+        )
+        .toolbar();
         let search = if self.search_shown() {
             self.search_field(rush)
         } else {
-            icon_button("brain-search")
-                .w(px(28.0))
-                .h(px(28.0))
-                .p_0()
-                .rounded(RADIUS_SM)
-                .tooltip(search_label(self.tab))
-                .child(Icon::new(KitIcon::Search).size(crate::theme::ICON_LG))
-                .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)))
-                .into_any_element()
+            let open = header_icon_button("brain-search", KitIcon::Search, search_label(self.tab))
+                .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)));
+            toolbar_group([open], &rush).into_any_element()
         };
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .pl(start)
             .pr(pad)
-            .gap_3()
+            .gap_2()
             .items_center()
-            .child(toolbar_title(div()).text_color(rush.text).child("Brain"))
+            .child(
+                toolbar_title(div())
+                    .pr_1()
+                    .text_color(rush.text)
+                    .child("Brain"),
+            )
             .child(tabs)
             .child(window_drag(div().id("brain-drag")).flex_1().h_full())
             .child(search)
@@ -410,12 +407,7 @@ impl Render for BrainView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(crate::shell::work_area(
-                content,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(content, rush))
     }
 }
 

@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px, size,
+    AnyView, AnyWindowHandle, AppContext as _, Entity, Modifiers, VisualTestAppContext, point, px,
+    size,
 };
 use gpui_component::Root;
 use rushdino_desktop::assets::RushAssets;
@@ -41,6 +42,7 @@ use rushdino_desktop::state::{
     ActiveServerInfo, AppState, NavSection, ServerStatus, SettingsSectionKind, TransferServer,
 };
 use rushdino_desktop::theme::{self, AppearancePreference};
+use rushdino_desktop::vibrancy::{self, Backdrop};
 use rushdino_desktop::views::file_page::snapshot::{
     self as page_snapshot, Contents as FileContents,
 };
@@ -52,7 +54,7 @@ use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
     chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
     chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
-    github_sign_in::snapshot as github_sign_in_snapshot,
+    github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -61,8 +63,12 @@ mod canvas;
 #[path = "capture_ui/file_page.rs"]
 mod file_page;
 mod gallery;
+#[path = "capture_ui/glass.rs"]
+mod glass;
 #[path = "capture_ui/media.rs"]
 mod media;
+#[path = "capture_ui/menu_bar.rs"]
+mod menu_bar;
 #[path = "capture_ui/song.rs"]
 mod song;
 #[path = "capture_ui/team.rs"]
@@ -70,6 +76,11 @@ mod team;
 
 const LARGE: (f32, f32) = (1240.0, 820.0);
 const SMALL: (f32, f32) = (960.0, 680.0);
+
+/// Scenes captured on a plain frame too, as Windows, Linux, full screen and Reduce transparency
+/// draw it.
+const ON_OPAQUE: [&str; 2] = ["home", "board"];
+const OPAQUE: &str = "_opaque";
 
 /// A click point in window coordinates, given the window's width and height, so
 /// right- and bottom-anchored controls stay hit. (Pages run to the window's top edge.)
@@ -125,6 +136,9 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
 ];
+
+/// The inspector's "Model" row.
+const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
 
 /// The composer's text area, above the window's bottom edge.
 const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
@@ -575,6 +589,8 @@ fn scenes() -> Vec<Scene> {
             small: true,
             ..click_scene("groups_new", setup_home, NEW_GROUP)
         },
+        scene("groups_chat", setup_groups, true),
+        scene("groups_details", setup_groups_details, false),
         steps_scene(
             "groups_new_invalid",
             setup_home,
@@ -622,7 +638,28 @@ fn scenes() -> Vec<Scene> {
         // Inspector Work button opens that task's dialog on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
-        click_scene("home_setup_model", setup_home, |w, _| (w - 80.0, 691.0)),
+        click_scene("home_setup_model", setup_home, SETUP_MODEL),
+        // The picker with many providers: what bots use first, one of them out of quota, a long
+        // catalog folded. Then a search over all of them, the arrow keys, and what did not load.
+        click_scene("home_models", setup_home_models, SETUP_MODEL),
+        Scene {
+            text: Some("opus 5"),
+            ..click_scene("home_models_search", setup_home_models, SETUP_MODEL)
+        },
+        Scene {
+            text: Some("sonata"),
+            ..click_scene("home_models_none", setup_home_models, SETUP_MODEL)
+        },
+        steps_scene(
+            "home_models_all",
+            setup_home_models,
+            Some(SETUP_MODEL),
+            &[],
+            Some(
+                "down down down down down down down down down down down down down down down down enter",
+            ),
+        ),
+        click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
         // Board: view picker, columns, dialog, empty, loading and error; the small window
         // scrolls sideways.
         scene("board", setup_board, true),
@@ -1639,12 +1676,12 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "settings_usage_tabs_keyboard",
             setup_metrics_bottlenecks,
-            Some(|w, _| (446.0 + shift(w) / 2.0, 122.0)),
+            Some(|w, _| (755.0 + shift(w) / 2.0, 126.0)),
             &[],
             Some("left"),
         ),
         Scene {
-            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 251.0)),
+            final_hover: Some(|w, _| (951.0 + shift(w) / 2.0, 203.0)),
             ..scene(
                 "settings_usage_bottlenecks_trace_tooltip",
                 setup_metrics_bottlenecks,
@@ -1654,7 +1691,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_usage_bottlenecks_trace",
             setup_metrics_bottlenecks,
-            |w, _| (951.0 + shift(w) / 2.0, 251.0),
+            |w, _| (951.0 + shift(w) / 2.0, 203.0),
         ),
         scene(
             "settings_usage_bottlenecks_empty",
@@ -1701,6 +1738,8 @@ fn main() {
         gpui_component::init(app);
         markdown_editor::init(app);
         theme::init_theme(app);
+        // The window as current macOS draws it: on glass (`glass` paints what stands in for it).
+        vibrancy::pretend(Backdrop::Glass, app);
         // Paint where the macOS traffic lights sit, so a header under them shows, and draw the
         // macOS window on every OS (a Linux capture would add its own title bar).
         rushdino_desktop::shell::use_macos_chrome();
@@ -1709,6 +1748,8 @@ fn main() {
         ));
         // The app's shortcuts (⌘\ toggles the app sidebar), as the menu bar binds them.
         app.bind_keys(rushdino_desktop::app_menu::key_bindings());
+        // Settings › App offers the menu bar icon as it does on macOS.
+        app.set_global(rushdino_desktop::menu_bar::MenuBarPrefs::default());
         app.new(|_| {
             let mut state = AppState::new_idle();
             apply_base_fixture(&mut state);
@@ -1742,8 +1783,17 @@ fn main() {
             if scene.name == "board_task" {
                 sizes.push(((780., 680.), "_narrow"));
             }
+            if ON_OPAQUE.contains(&scene.name) {
+                sizes.push((LARGE, OPAQUE));
+            }
             for (dims, suffix) in sizes {
                 let file = format!("{}_{mode}{suffix}.png", scene.name);
+                let backdrop = if suffix == OPAQUE {
+                    Backdrop::Opaque
+                } else {
+                    Backdrop::Glass
+                };
+                cx.update(|app| vibrancy::pretend(backdrop, app));
                 let effective = capture_scene(
                     &mut cx,
                     &app_state,
@@ -1836,14 +1886,14 @@ fn main() {
                     cx.update(|app| page_snapshot::versions(&page, versions, earlier, app));
                     settle(&mut cx);
                     if menu {
-                        // The header's third control from the right on macOS, the second
-                        // elsewhere: only macOS runs pages and so offers their source.
+                        // The control before the page's own group; on macOS another one follows
+                        // it there, since only macOS runs pages and so offers their source.
                         let x = if cfg!(target_os = "macos") {
-                            1114.
+                            1071.
                         } else {
-                            1146.
+                            1101.
                         };
-                        click(&mut cx, window, x, 22.);
+                        click(&mut cx, window, x, 26.);
                     }
                 }
                 window
@@ -1871,6 +1921,12 @@ fn main() {
             .is_none_or(|only| song::SCENE.starts_with(only))
         {
             saved.extend(song::capture(&mut cx, &app_state, pref, mode, &out_dir));
+        }
+        if only
+            .as_deref()
+            .is_none_or(|only| only.starts_with(menu_bar::SCENE))
+        {
+            saved.extend(menu_bar::capture(&mut cx, &app_state, pref, mode, &out_dir));
         }
         if only
             .as_deref()
@@ -1946,7 +2002,12 @@ fn capture_scene(
     let window: AnyWindowHandle = cx
         .open_offscreen_window(size(px(width), px(height)), |window, app| {
             let shell = app.new(|cx| RootShell::new(app_state.clone(), window, cx));
-            app.new(|cx| Root::new(shell, window, cx))
+            let shown: AnyView = if vibrancy::current(app) == Backdrop::Glass {
+                app.new(|_| glass::OnGlass(shell.into())).into()
+            } else {
+                shell.into()
+            };
+            app.new(|cx| Root::new(shown, window, cx))
         })
         .expect("open offscreen RushDino window")
         .into();
@@ -2111,6 +2172,98 @@ fn settle(cx: &mut VisualTestAppContext) {
 // ---------------------------------------------------------------------------------------------
 
 fn setup_home(_: &mut AppState) {}
+
+/// Four providers as people have them: two sign-ins, a CLI, and a router with hundreds of models.
+fn setup_home_models(state: &mut AppState) {
+    let profile = |id: &str, name: &str, kind: &str, model: &str| ProviderProfileSummary {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        provider_kind: kind.to_owned(),
+        auth_method: None,
+        base_url: None,
+        default_model: model.to_owned(),
+    };
+    state.provider_profiles.extend([
+        profile("cli:opencode", "OpenCode", "opencode", "big-pickle"),
+        profile(
+            "openrouter",
+            "OpenRouter",
+            "openrouter",
+            "deepseek/deepseek-v4",
+        ),
+    ]);
+    let efforts = ["low", "medium", "high"];
+    let models = |list: serde_json::Value| -> Vec<AvailableModel> {
+        serde_json::from_value(list).expect("models")
+    };
+    state.provider_models.insert(
+        "codex-prolite".to_owned(),
+        models(json!([
+            { "id": "gpt-6.3-astra", "name": "GPT-6.3 Astra", "reasoning_efforts": efforts,
+              "description": "Flagship for complex coding, design and research" },
+            { "id": "gpt-6.2-astra", "name": "GPT-6.2 Astra", "reasoning_efforts": efforts },
+            { "id": "gpt-6.2-sol", "name": "GPT-6.2 Sol", "reasoning_efforts": efforts },
+        ])),
+    );
+    state.provider_models.insert(
+        "claude-max".to_owned(),
+        models(json!([
+            { "id": "claude-opus-5-5", "name": "Claude Opus 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoning_efforts": efforts },
+            { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "reasoning_efforts": [] },
+        ])),
+    );
+    state.provider_models.insert(
+        "cli:opencode".to_owned(),
+        models(json!([
+            { "id": "big-pickle", "name": "Big Pickle", "is_free": true },
+            { "id": "kimi-k3", "name": "Kimi K3" },
+        ])),
+    );
+    let mut router = vec![
+        json!({ "id": "anthropic/claude-opus-5.5", "name": "Anthropic: Claude Opus 5.5", "released_at": 90 }),
+        json!({ "id": "anthropic/claude-opus-4.6", "name": "Anthropic: Claude Opus 4.6", "released_at": 40 }),
+        json!({ "id": "deepseek/deepseek-v4", "name": "DeepSeek: DeepSeek V4", "released_at": 80 }),
+        json!({ "id": "google/gemini-3.5-pro", "name": "Google: Gemini 3.5 Pro", "released_at": 95 }),
+        json!({ "id": "qwen/qwen3.5-coder-480b:free", "name": "Qwen: Qwen3.5 Coder 480B (free)", "is_free": true, "released_at": 92 }),
+    ];
+    router.extend((0..340).map(|n| {
+        json!({ "id": format!("meta/llama-{n}b"), "name": format!("Meta: Llama 3.{} {n}B", n % 4) })
+    }));
+    state
+        .provider_models
+        .insert("openrouter".to_owned(), models(router.into()));
+    for (bot, profile, model) in [
+        ("main", "codex-prolite", "gpt-6.2-sol"),
+        ("architect", "claude-max", "claude-opus-5-5"),
+        ("builder", "claude-max", "claude-opus-5-5"),
+        ("reviewer", "claude-max", "claude-opus-5-5"),
+        ("build-lead", "openrouter", "google/gemini-3.5-pro"),
+    ] {
+        if let Some(agent) = state.agents.iter_mut().find(|agent| agent.id == bot) {
+            agent.profile_id = Some(profile.to_owned());
+            agent.model = Some(model.to_owned());
+        }
+    }
+    if let Some(usage) = state
+        .subscriptions
+        .iter_mut()
+        .find(|usage| usage.profile_id == "claude-max")
+    {
+        usage.windows[0].used_percent = 100.0;
+        usage.windows[0].resets_at =
+            Some((chrono::Utc::now() + chrono::Duration::minutes(95)).to_rfc3339());
+    }
+}
+
+/// One provider did not answer, and one has not yet.
+fn setup_home_models_failed(state: &mut AppState) {
+    setup_home_models(state);
+    state.provider_models.remove("claude-max");
+    state.provider_models.remove("cli:opencode");
+    state.failed_provider_models.insert("claude-max".to_owned());
+    state.subscriptions.clear();
+}
 
 /// A widget with a tone alias (`warning`), an unknown tone, a misspelt name in an
 /// expression and a node type the desktop does not have, then a ```ui fence with a tone alias.
@@ -4219,7 +4372,7 @@ fn channel_header_end(w: f32) -> f32 {
 }
 const CHANNEL_STATE_MENU: ClickAt = |w, _| (channel_header_end(w) - 45.0, 32.0);
 const CHANNEL_STATE_BLOCKED: ClickAt = |w, _| (channel_header_end(w) - 55.0, 146.0);
-/// The first list row of the list column, under its 46 px header and the 28 px "To review" label.
+/// The first list row of the list column, under its 46 px header and the 28 px "To Review" label.
 const CHANNEL_FIRST_ROW: ClickAt = |w, _| (side_width(w) + 140.0, 100.0);
 /// The "My Space" crumb at the left of an open Space's trail, and the overview's search field.
 const SPACES_CRUMB_HOME: ClickAt = |w, _| (side_width(w) + 56.0, 23.0);
@@ -4339,6 +4492,17 @@ fn channels_fixture() -> serde_json::Value {
               "text": "<b>not bold</b> **not bold either**", "state": "held", "createdAt": "2026-12-04T09:14:00Z" },
         ],
     })
+}
+
+/// A group's chat while its bots work.
+fn setup_groups(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(false)));
+}
+
+fn setup_groups_details(state: &mut AppState) {
+    state.active_section = NavSection::Groups;
+    groups_snapshot::set(Some(team::page(true)));
 }
 
 /// The pending chat (first in the list): its held messages, nothing done yet.
@@ -5560,7 +5724,7 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 
 // Gmail's overflow button sits at the right edge of the full-width content row.
 const CONNECTORS_GMAIL_MORE: ClickAt =
-    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 13.0, 181.0);
+    |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 191.0);
 
 // 30d segment: 57 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_30D: ClickAt = |w, _| {
@@ -6284,6 +6448,7 @@ fn apply_base_fixture(state: &mut AppState) {
     telegram_snapshot::set(None);
     routines_snapshot::set(None);
     channels_snapshot::set(None);
+    groups_snapshot::set(None);
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
     pull_request_snapshot::set(None);
@@ -6518,7 +6683,7 @@ fn apply_base_fixture(state: &mut AppState) {
                 .map(str::to_owned)
                 .to_vec(),
         ),
-        is_free: None,
+        ..AvailableModel::default()
     };
     state.provider_models.insert(
         "codex-prolite".to_owned(),

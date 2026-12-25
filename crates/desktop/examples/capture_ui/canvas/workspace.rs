@@ -189,7 +189,7 @@ pub(super) fn capture(
             );
         }
         if width < 1092.0 {
-            click(cx, window, width - PROPERTIES, 22.0);
+            click(cx, window, width - PROPERTIES, HEADER);
         }
         assert_eq!(
             panel(cx),
@@ -243,8 +243,8 @@ pub(super) fn capture(
                     // region come from the curved path, and in the second from the text.
                     // Scale coordinates to the screenshot's device-pixel dimensions.
                     for (label, (x0, y0, x1, y1)) in [
-                        ("curve", (600, 80, 850, 140)),
-                        ("text", (650, 255, 840, 315)),
+                        ("curve", (600, 86, 850, 146)),
+                        ("text", (650, 261, 840, 321)),
                     ] {
                         let (width, height) = screenshot.dimensions();
                         let mut dark = 0;
@@ -285,7 +285,7 @@ pub(super) fn capture(
             let original = source(cx);
             let original_shape = rushdino_desktop::models::canvas::edit::inspect(&original, "12")
                 .expect("original sun");
-            drag(cx, window, (727.0, 322.0), (739.0, 330.0));
+            drag(cx, window, (727.0, 328.0), (739.0, 336.0));
             let resized = source(cx);
             let resized_shape = rushdino_desktop::models::canvas::edit::inspect(&resized, "12")
                 .expect("resized sun");
@@ -299,13 +299,13 @@ pub(super) fn capture(
                     && (resized_shape.y.unwrap() - original_shape.y.unwrap()).abs() < 0.01,
                 "resize keeps the opposite corner fixed"
             );
-            click(cx, window, width - UNDO, 22.0);
+            click(cx, window, width - UNDO, HEADER);
             assert_eq!(
                 source(cx),
                 original,
                 "undo restores the SVG before resizing"
             );
-            drag(cx, window, (674.0, 270.0), (686.0, 278.0));
+            drag(cx, window, (674.0, 276.0), (686.0, 284.0));
             let moved = source(cx);
             let moved_shape =
                 rushdino_desktop::models::canvas::edit::inspect(&moved, "12").expect("moved sun");
@@ -313,13 +313,13 @@ pub(super) fn capture(
                 moved_shape.x > original_shape.x && moved_shape.y > original_shape.y,
                 "drag moves the selected layer"
             );
-            click(cx, window, width - UNDO, 22.0);
+            click(cx, window, width - UNDO, HEADER);
             assert_eq!(
                 source(cx),
                 original,
                 "undo restores the SVG before dragging"
             );
-            click(cx, window, 1090.0, 136.0);
+            click(cx, window, 1090.0, 142.0);
             cx.simulate_keystrokes(window, "cmd-a");
             cx.simulate_input(window, "900");
             cx.simulate_keystrokes(window, "enter");
@@ -337,17 +337,17 @@ pub(super) fn capture(
                 edited.matches("<rect").count() + 1,
                 "one rectangle was inserted"
             );
-            click(cx, window, width - UNDO, 22.0);
+            click(cx, window, width - UNDO, HEADER);
             assert_eq!(
                 source(cx),
                 edited,
                 "undo restores the exact SVG before insertion"
             );
-            click(cx, window, width - REDO, 22.0);
+            click(cx, window, width - REDO, HEADER);
             assert_eq!(source(cx), inserted, "redo restores the inserted rectangle");
         }
         let before_team = svg_source(&state(cx));
-        click(cx, window, width - TEAM, 22.0);
+        click(cx, window, width - TEAM, HEADER);
         assert_eq!(
             panel(cx),
             Some("Team"),
@@ -371,13 +371,13 @@ pub(super) fn capture(
                 .expect("save canvas team");
             files.push(team);
         }
-        click(cx, window, width - PROPERTIES, 22.0);
+        click(cx, window, width - PROPERTIES, HEADER);
         assert_eq!(
             panel(cx),
             Some("Properties"),
             "Properties header button remains reachable"
         );
-        click(cx, window, width - TEAM, 22.0);
+        click(cx, window, width - TEAM, HEADER);
         assert_eq!(
             panel(cx),
             Some("Team"),
@@ -433,10 +433,12 @@ pub(super) fn capture(
 }
 
 /// The page header's buttons, from the window's right edge.
-const TEAM: f32 = 62.0;
-const PROPERTIES: f32 = 94.0;
-const REDO: f32 = 126.0;
-const UNDO: f32 = 158.0;
+const TEAM: f32 = 65.0;
+const PROPERTIES: f32 = 95.0;
+const REDO: f32 = 169.0;
+const UNDO: f32 = 199.0;
+/// The middle of the header row.
+const HEADER: f32 = 26.0;
 /// The dock's tools, from the middle of the board.
 const LAYERS: f32 = -152.0;
 const ADD_RECTANGLE: f32 = -81.0;

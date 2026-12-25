@@ -168,14 +168,14 @@ impl FilePage {
         let label = version_label(&earlier.version, self, cx);
         let actions = vec![
             ghost_button("file-version-close")
-                .label("Back to now")
+                .label("Back to Now")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.canvas_editor.versions_of_frame.close();
                     cx.notify();
                 }))
                 .into_any_element(),
             ghost_button("file-version-restore")
-                .label("Restore this version")
+                .label("Restore This Version")
                 .on_click(cx.listener(|this, _, _, cx| this.restore_frame_version(cx)))
                 .into_any_element(),
         ];

@@ -933,10 +933,10 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The app sidebar's body while Settings shows: "Back to app", then the settings pages, Providers
+    /// The app sidebar's body while Settings shows: "Back to App", then the settings pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rush = *cx.rush_theme();
+        let rush = cx.rush_theme().on_frame();
         let state = self.app_state.read(cx);
         let active = state.active_settings_section;
         let waiting_computers = if devices::devices_visible(state) {
@@ -1001,18 +1001,14 @@ impl SettingsView {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
             .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
-            .child("Back to app");
+            .child("Back to App");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active
                 || (kind == SettingsSectionKind::Connectors
                     && active == SettingsSectionKind::McpServers);
             crate::theme::sidebar_row(id, selected, &rush)
                 .on_click(cx.listener(move |this, _, _, cx| this.select_section(kind, cx)))
-                .child(
-                    icon.size(crate::theme::ICON_LG)
-                        .flex_shrink_0()
-                        .text_color(if selected { rush.text } else { rush.icon }),
-                )
+                .child(crate::theme::sidebar_icon(icon, &rush))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(count > 0, |row| {
                     row.child(
@@ -1125,8 +1121,6 @@ impl Render for SettingsView {
                 .child(scroller)
                 .into_any_element(),
             rush,
-            self.app_state.read(cx),
-            window,
         );
 
         h_flex().size_full().relative().child(page)

@@ -15,9 +15,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Icon, IconName, h_flex,
+    Icon, h_flex,
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -29,9 +28,11 @@ use crate::models::spaces::{
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, field_control, menu_button, primary_button, secondary_button,
+    TYPE_SECONDARY, field_control, menu_button, primary_button, secondary_button, toolbar_group,
+    toolbar_search,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -315,7 +316,7 @@ impl SpacesView {
         let entity = cx.entity().downgrade();
         let header = format!("New in {}", display_local_path(&self.target_folder));
         let item = |label: &'static str, icon: KitIcon, keys: &'static str| {
-            crate::theme::menu_item(label, Some(icon), keys)
+            MenuItem::new(label).icon(icon).keys(keys)
         };
         primary_button("spaces-new")
             .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
@@ -356,7 +357,7 @@ impl SpacesView {
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))),
                     )
                     .item(
-                        item("Markdown document", KitIcon::FileText, "")
+                        item("Markdown Document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
                     )
                     .item(
@@ -365,7 +366,7 @@ impl SpacesView {
                     )
                     .separator()
                     .item(
-                        item("Copy files here…", KitIcon::Upload, "⌘O")
+                        item("Copy Files Here…", KitIcon::Upload, "⌘O")
                             .on_click(on(|this, window, cx| this.copy_files(window, cx))),
                     )
             })
@@ -381,7 +382,7 @@ impl SpacesView {
         let selected = self.filter;
         let label = |filter: FileFilter| {
             if filter == FileFilter::All {
-                "All files"
+                "All Files"
             } else {
                 filter.label()
             }
@@ -390,10 +391,10 @@ impl SpacesView {
             .dropdown_menu(move |menu, _, _| {
                 filters
                     .iter()
-                    .fold(menu.label("File type"), |menu, &(filter, count)| {
+                    .fold(menu.label("File Type"), |menu, &(filter, count)| {
                         let entity = entity.clone();
                         menu.item(
-                            PopupMenuItem::new(format!("{} ({count})", label(filter)))
+                            MenuItem::new(format!("{} ({count})", label(filter)))
                                 .checked(filter == selected)
                                 .on_click(move |_, _, cx| {
                                     let _ = entity.update(cx, |this, cx| {
@@ -593,7 +594,7 @@ impl SpacesView {
                             v_flex()
                                 .gap(px(SECTION_GAP))
                                 .child(
-                                    crate::theme::section_label("Files and folders", &rush)
+                                    crate::theme::section_label("Files and Folders", &rush)
                                         .px(px(2.0)),
                                 )
                                 .child(v_flex().w_full().gap_0p5().children(rows)),
@@ -743,8 +744,6 @@ impl Render for SpacesView {
                 .child(crate::shell::work_area(
                     file.clone().into_any_element(),
                     rush,
-                    self.app_state.read(cx),
-                    window,
                 ))
                 .into_any_element();
         }
@@ -795,6 +794,19 @@ impl Render for SpacesView {
                     .into_any_element(),
             },
         };
+        let finder =
+            self.target_available(FolderSpace::PERSONAL_ID, cx)
+                .then(|| {
+                    header_icon_button("spaces-finder", KitIcon::FolderOpen, "Open in Finder")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let path = if this.library_search.read(cx).value().trim().is_empty() {
+                                &this.target_folder
+                            } else {
+                                ROOT
+                            };
+                            open_in_finder(&this.app_state, path, cx);
+                        }))
+                });
         let header = window_drag(h_flex().id("spaces-header"))
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
@@ -817,37 +829,27 @@ impl Render for SpacesView {
             ))
             .when(search_available, |row| {
                 row.child(
-                    div().w(px(220.0)).flex_shrink_0().child(
-                        field_control(Input::new(&self.library_search))
-                            .cleanable(true)
-                            .prefix(
-                                Icon::new(IconName::Search)
-                                    .size(crate::theme::ICON_MD)
-                                    .text_color(rush.icon),
-                            ),
-                    ),
+                    div()
+                        .w(px(220.0))
+                        .flex_shrink_0()
+                        .child(toolbar_search(&self.library_search, &rush)),
                 )
             })
-            .child(
-                header_icon_button("spaces-refresh", KitIcon::RotateCw, "Refresh My Space")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |state, cx| state.refresh_spaces(cx));
-                    })),
-            )
-            .when(self.target_available(FolderSpace::PERSONAL_ID, cx), |row| {
-                row.child(
-                    header_icon_button("spaces-finder", KitIcon::FolderOpen, "Open in Finder")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let path = if this.library_search.read(cx).value().trim().is_empty() {
-                                &this.target_folder
-                            } else {
-                                ROOT
-                            };
-                            open_in_finder(&this.app_state, path, cx);
-                        })),
-                )
-            });
+            .child(toolbar_group(
+                [
+                    Some(
+                        header_icon_button("spaces-refresh", KitIcon::RotateCw, "Refresh My Space")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.app_state
+                                    .update(cx, |state, cx| state.refresh_spaces(cx));
+                            })),
+                    ),
+                    finder,
+                ]
+                .into_iter()
+                .flatten(),
+                &rush,
+            ));
         let sync_issue = match &sync_status {
             SyncStatus::NeedsRelink { reason } => Some((reason.as_str(), true)),
             SyncStatus::Error { message } => Some((message.as_str(), false)),
@@ -864,12 +866,7 @@ impl Render for SpacesView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
-            .child(crate::shell::work_area(
-                content,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(content, rush))
             .into_any_element()
     }
 }

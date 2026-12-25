@@ -10,12 +10,12 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
 
 use super::{
-    RADIUS_PILL, RADIUS_SM, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton,
-    TypeScale as _, line_height, motion_allowed, secondary_button, skeleton_pulse,
+    RADIUS_PILL, RushTheme, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, TypeScale as _,
+    line_height, motion_allowed, secondary_button, skeleton_pulse,
 };
 
 /// The label of every control that asks again after a failure.
-pub const TRY_AGAIN: &str = "Try again";
+pub const TRY_AGAIN: &str = "Try Again";
 
 /// The widest a notice's explanation runs before it wraps.
 pub const NOTICE_TEXT_MAX_WIDTH: gpui::Pixels = px(420.0);
@@ -27,7 +27,7 @@ pub enum DotTone {
     Ok,
     /// Nothing happening: drawn as a ring, not a fill.
     Idle,
-    /// Running right now (`accent`).
+    /// Running right now (`live`).
     Live,
     /// Waits for the person: sign in, approve, review (`attention_fill`).
     Attention,
@@ -43,7 +43,7 @@ impl DotTone {
         match self {
             Self::Ok => rush.success_fill,
             Self::Idle => rush.icon,
-            Self::Live => rush.accent,
+            Self::Live => rush.live,
             Self::Attention => rush.attention_fill,
             Self::Bad => rush.danger,
             Self::Stopped => rush.icon,
@@ -77,16 +77,16 @@ impl TagTone {
     }
 }
 
-/// A short label beside a name: 18px tall, `RADIUS_SM` corners, 12px text on a tinted face.
+/// A short label beside a name: 18px tall, round at both ends, 12px text on a tinted face.
 pub fn tag(label: impl Into<SharedString>, tone: TagTone, rush: &RushTheme) -> Div {
     let (face, ink) = tone.colors(rush);
     div()
         .flex_shrink_0()
         .h(TAG_HEIGHT)
-        .px(px(6.0))
+        .px(px(7.0))
         .flex()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .bg(face)
         .text_color(ink)
         .type_size(TYPE_MICRO)
@@ -101,10 +101,10 @@ pub fn truncating_tag(label: impl Into<SharedString>, tone: TagTone, rush: &Rush
         .min_w_0()
         .overflow_hidden()
         .h(TAG_HEIGHT)
-        .px(px(6.0))
+        .px(px(7.0))
         .flex()
         .items_center()
-        .rounded(RADIUS_SM)
+        .rounded(RADIUS_PILL)
         .bg(face)
         .text_color(ink)
         .type_size(TYPE_MICRO)
@@ -307,7 +307,7 @@ pub fn error_line(message: &str, rush: &RushTheme) -> Div {
         )
 }
 
-/// The one way to ask again after a failure: a Secondary "Try again", beside an error in a row
+/// The one way to ask again after a failure: a Secondary "Try Again", beside an error in a row
 /// ([`section_error`]), under a page's [`notice`] or in a dialog footer.
 pub fn retry_button(id: impl Into<ElementId>) -> ThemeButton {
     secondary_button(id).label(TRY_AGAIN)
@@ -359,7 +359,7 @@ pub fn notice(
         .children(action.map(|action| div().pt_2().child(action)))
 }
 
-/// A page or panel that could not load: the notice with a plain reason and "Try again".
+/// A page or panel that could not load: the notice with a plain reason and "Try Again".
 pub fn load_failed(
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,

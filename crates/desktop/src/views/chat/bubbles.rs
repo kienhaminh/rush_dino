@@ -12,7 +12,6 @@ use gpui_component::{
     Icon, IconName,
     clipboard::Clipboard,
     h_flex,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
     text::{TextView, TextViewStyle},
     v_flex,
 };
@@ -23,6 +22,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::models::spaces::{MessageLink, message_link};
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{ContextMenu as _, Menu, MenuItem};
 use crate::theme::{
     ICON_LG, ICON_SM, RADIUS_LG, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, TableCells,
     data_table, table_columns, table_text,
@@ -623,7 +623,7 @@ fn render_single_bubble(
     }
 }
 
-type BubbleMenuBuilder = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+type BubbleMenuBuilder = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
 
 /// One message part's own actions (a table's CSV, a code block's file). Right-clicking the part
 /// opens them; the message's More menu lists them under `label`. No part shows a button of its
@@ -637,7 +637,7 @@ pub(crate) struct PartActions {
 impl PartActions {
     fn new(
         label: impl Into<String>,
-        build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        build: impl Fn(Menu, &mut Window, &mut App) -> Menu + 'static,
     ) -> Self {
         Self {
             label: label.into(),
@@ -681,18 +681,14 @@ pub(crate) fn message_menu(
     Some(Rc::new(move |menu, window, cx| {
         let mut menu = menu.min_w(px(200.0));
         if let Some(text) = copy_text.clone() {
-            menu = menu.item(
-                PopupMenuItem::new("Copy message").on_click(move |_, _, cx| {
-                    copy_to_clipboard(text.clone(), cx);
-                }),
-            );
+            menu = menu.item(MenuItem::new("Copy Message").on_click(move |_, _, cx| {
+                copy_to_clipboard(text.clone(), cx);
+            }));
         }
         menu = menu.separator();
         for part in &parts {
-            let build = part.build.clone();
-            menu = menu.submenu(part.label.clone(), window, cx, move |menu, window, cx| {
-                build(menu.min_w(px(176.0)), window, cx)
-            });
+            let actions = Menu::default().min_w(px(176.0));
+            menu = menu.submenu(part.label.clone(), (part.build)(actions, window, cx));
         }
         menu
     }))
@@ -739,28 +735,22 @@ fn table_actions(headers: &[String], rows: &[Vec<String>], raw_markdown: String)
         let csv_save = csv.clone();
         let tsv = tsv.clone();
         let json = json.clone();
-        menu.item(
-            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                copy_to_clipboard(raw_markdown.clone(), cx);
-            }),
-        )
-        .item(PopupMenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
+        menu.item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+            copy_to_clipboard(raw_markdown.clone(), cx);
+        }))
+        .item(MenuItem::new("Copy as CSV").on_click(move |_, _, cx| {
             copy_to_clipboard(csv_copy.clone(), cx);
         }))
-        .item(PopupMenuItem::new("Copy as TSV").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy as TSV").on_click(move |_, _, cx| {
             copy_to_clipboard(tsv.clone(), cx);
         }))
-        .item(
-            PopupMenuItem::new("Copy as JSON").on_click(move |_, _, cx| {
-                copy_to_clipboard(json.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Copy as JSON").on_click(move |_, _, cx| {
+            copy_to_clipboard(json.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as CSV…").on_click(move |_, _, cx| {
-                save_text_to_file("table.csv".to_owned(), csv_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as CSV…").on_click(move |_, _, cx| {
+            save_text_to_file("table.csv".to_owned(), csv_save.clone(), cx);
+        }))
     })
 }
 
@@ -788,34 +778,30 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
         let raw_save = raw.clone();
         let fenced = fenced.clone();
         let default_name = default_name.clone();
-        let mut menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+        let mut menu = menu.item(MenuItem::new("Copy").on_click(move |_, _, cx| {
             copy_to_clipboard(raw_copy.clone(), cx);
         }));
         if let Some(pretty) = pretty_json.clone() {
-            menu = menu.item(PopupMenuItem::new("Copy formatted JSON").on_click(
-                move |_, _, cx| {
+            menu = menu.item(
+                MenuItem::new("Copy Formatted JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(pretty.clone(), cx);
-                },
-            ));
+                }),
+            );
         }
         if let Some(compact) = compact_json.clone() {
             menu = menu.item(
-                PopupMenuItem::new("Copy minified JSON").on_click(move |_, _, cx| {
+                MenuItem::new("Copy Minified JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(compact.clone(), cx);
                 }),
             );
         }
-        menu.item(
-            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                copy_to_clipboard(fenced.clone(), cx);
-            }),
-        )
+        menu.item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+            copy_to_clipboard(fenced.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as file…").on_click(move |_, _, cx| {
-                save_text_to_file(default_name.clone(), raw_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
+            save_text_to_file(default_name.clone(), raw_save.clone(), cx);
+        }))
     })
 }
 
@@ -829,20 +815,16 @@ fn code_actions(language: Option<&str>, code: &str) -> PartActions {
         let code_save = code.clone();
         let fenced = fenced.clone();
         let default_name = default_name.clone();
-        menu.item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+        menu.item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code_copy.clone(), cx);
         }))
-        .item(
-            PopupMenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
-                copy_to_clipboard(fenced.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
+            copy_to_clipboard(fenced.clone(), cx);
+        }))
         .separator()
-        .item(
-            PopupMenuItem::new("Save as file…").on_click(move |_, _, cx| {
-                save_text_to_file(default_name.clone(), code_save.clone(), cx);
-            }),
-        )
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
+            save_text_to_file(default_name.clone(), code_save.clone(), cx);
+        }))
     })
 }
 
@@ -853,14 +835,14 @@ fn image_actions(source: &str) -> PartActions {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
-            menu.item(PopupMenuItem::new("Open link").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
                 crate::views::links::open_message_link(&link_open, cx);
             }))
-            .item(PopupMenuItem::new("Copy link").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         } else {
-            menu.item(PopupMenuItem::new("Copy path").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Copy Path").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         }
@@ -886,7 +868,7 @@ pub(crate) fn widget_actions(
         let widget_id = widget_id.clone();
         let code = code.clone();
         menu.item(
-            PopupMenuItem::new(if show_code { "Show view" } else { "View code" }).on_click(
+            MenuItem::new(if show_code { "Show View" } else { "View Code" }).on_click(
                 move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.toggle_widget_code(widget_id.clone(), cx)
@@ -894,7 +876,7 @@ pub(crate) fn widget_actions(
                 },
             ),
         )
-        .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code.clone(), cx);
         }))
     })
@@ -1336,7 +1318,7 @@ fn render_web_image_card(element_id: &SharedString, url: String, rush: RushTheme
             crate::theme::secondary_button(SharedString::from(format!(
                 "{element_id}-open-web-image"
             )))
-            .label("Open in browser")
+            .label("Open in Browser")
             .on_click(move |_, _, cx| crate::views::links::open_message_link(&url, cx)),
         )
         .into_any_element()
@@ -1650,15 +1632,15 @@ fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
         let spec = code_text.clone();
         let menu = menu
             .item(
-                PopupMenuItem::new(if show_code { "Show view" } else { "View code" })
+                MenuItem::new(if show_code { "Show View" } else { "View Code" })
                     .on_click(move |_, window, cx| toggle(window, cx)),
             )
-            .item(PopupMenuItem::new("Copy code").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
                 copy_to_clipboard(spec.clone(), cx);
             }));
         if can_reset {
             menu.separator()
-                .item(PopupMenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)))
+                .item(MenuItem::new("Reset").on_click(move |_, window, cx| reset(window, cx)))
         } else {
             menu
         }

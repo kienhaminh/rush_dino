@@ -14,13 +14,16 @@ use rushdino_agent::{
 };
 use rushdino_common::{AppError, Result};
 
-use crate::browser::{BrowserAction, BrowserService, ScrollDirection};
+use crate::browser::{BrowserAction, BrowserService, Screen, ScrollDirection};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserToolAction {
-    /// Open `url` in your tab (opens your tab first if needed).
+    /// Open `url` in your tab (opens your tab first if needed). With `private`, `width` or
+    /// `height` it opens in a private tab.
     Open,
+    /// Change the screen of your private tab to `width` by `height`.
+    Resize,
     /// The page as text: elements with refs such as `e3` to act on.
     Snapshot,
     /// Click `target`.
@@ -60,6 +63,15 @@ pub struct BrowserArgs {
     pub action: BrowserToolAction,
     /// Web address (open)
     pub url: Option<String>,
+    /// Use a private tab: no window, none of the operator's sign-ins (open)
+    #[serde(default)]
+    pub private: bool,
+    /// Screen width in CSS pixels, such as 375 for a phone or 1440 for a desktop (open, resize)
+    #[schemars(range(min = 240, max = 2560))]
+    pub width: Option<u32>,
+    /// Screen height in CSS pixels (open, resize)
+    #[schemars(range(min = 240, max = 2560))]
+    pub height: Option<u32>,
     /// Element ref from your latest snapshot, such as `e3` (click, fill, type, select, check,
     /// uncheck, hover, get_text)
     pub target: Option<String>,
@@ -142,7 +154,11 @@ fn to_action(args: BrowserArgs) -> Result<BrowserAction> {
     Ok(match args.action {
         BrowserToolAction::Open => BrowserAction::Open {
             url: need(args.url.clone(), "url")?,
+            screen: (args.private || args.width.is_some() || args.height.is_some())
+                .then(|| Screen::new(args.width, args.height))
+                .transpose()?,
         },
+        BrowserToolAction::Resize => BrowserAction::Resize(Screen::new(args.width, args.height)?),
         BrowserToolAction::Snapshot => BrowserAction::Snapshot {
             interactive_only: args.interactive_only.unwrap_or(true),
         },

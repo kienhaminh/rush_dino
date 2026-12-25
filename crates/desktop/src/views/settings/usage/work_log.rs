@@ -375,7 +375,7 @@ impl UsagePanel {
                                         crate::theme::ghost_button(SharedString::from(format!(
                                             "task-trace-{i}-{j}"
                                         )))
-                                        .label("Open trace")
+                                        .label("Open Trace")
                                         .on_click(
                                             move |_, window, cx| {
                                                 open_trace(

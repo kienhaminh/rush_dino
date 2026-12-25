@@ -22,7 +22,7 @@ impl FilePage {
                 formats.push((Format::PowerPoint, "PowerPoint (.pptx)"));
                 formats.push((Format::Pdf, "PDF (.pdf)"));
             } else {
-                formats.push((Format::Pdf, "All frames as PDF (.pdf)"));
+                formats.push((Format::Pdf, "All Frames as PDF (.pdf)"));
             }
         }
         let Some((_, kind)) = self.frame_out() else {
@@ -179,7 +179,7 @@ mod tests {
             ("Home/look.css", "rect { fill: teal }"),
         ];
         let (canvas, cx) = Canvas::open_file(cx, "Export.canvas", &files, 2);
-        let all = "All frames as PDF (.pdf)";
+        let all = "All Frames as PDF (.pdf)";
         let picture = "This frame as a picture (.png)";
         assert_eq!(labels(&canvas, cx), [all]);
         let pick = |cx: &mut gpui::VisualTestContext, frames: &[&str]| {

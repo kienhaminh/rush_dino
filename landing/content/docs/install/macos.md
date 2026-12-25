@@ -27,9 +27,27 @@ rushdino status
 
 Open **RushDino Desktop** and select the local server when it appears.
 
+## RushDino in the menu bar
+
+RushDino's icon stands in the menu bar, so you can see how your bots are doing without leaving the app you are in. Click it, or press `⌥⇧Space` anywhere, and a small panel opens under it. The first line says how things stand, and the rest follows with the most pressing first:
+
+- **Stuck**: work that doesn't go on by itself, and why. A bot was paused, a task waits longer than it was meant to, or its bot stopped before it was done and has left it for an hour.
+- **Needs you**: questions you can answer right there, and tasks left for you to check.
+- **In progress**: every bot at work with its task, the step it is on and how long it has been at it, then the tasks that wait for something.
+- **Done**: the last tasks finished in the past few hours.
+- **Resting** and **Quota**: the bots that are free, and what is left of each subscription.
+
+Click a line to open its task or its bot's chat. The row at the bottom writes to Dino: type or dictate, press `Return`, and the answer appears above it. Press `Esc` or click anywhere else to close the panel. What you were writing stays in the row.
+
+The icon says the same at a glance. Dino is awake while a bot works and asleep when all of them rest. A number counts what is stuck or needs you, and a dot means Dino answered and you haven't looked yet. The icon is dimmed while the app has no server.
+
+**Closing the window keeps RushDino running.** Your bots can still work on the files of this Mac, and the icon or the Dock brings the window back. To quit, press `⌘Q`, or right-click the icon and choose **Quit RushDino**.
+
+In **Settings → App** you can switch off the shortcut, or the icon. Without the icon, closing the window quits RushDino.
+
 ## Managing the background service
 
-Closing Desktop leaves the background service running so scheduled routines and Telegram channels stay active.
+Quitting Desktop leaves the background service running so scheduled routines and Telegram channels stay active.
 
 - Check status: `rushdino status`
 - Stop the server: `rushdino stop`

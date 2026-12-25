@@ -159,6 +159,7 @@ CREATE TABLE bot_tasks (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     completed_at TEXT,
+    check_asked_at TEXT,
     origin_channel_id TEXT REFERENCES channels(id) ON DELETE SET NULL,
     parent_id TEXT REFERENCES bot_tasks(id) ON DELETE SET NULL,
     areas_json TEXT NOT NULL DEFAULT '[]'
@@ -1180,6 +1181,7 @@ CREATE TABLE task_evidence (
     urls_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(urls_json)),
     merged_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(merged_json)),
     verification_pending INTEGER NOT NULL DEFAULT 0,
+    checked TEXT,
     recorded_at TEXT NOT NULL
 );
 

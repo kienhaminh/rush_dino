@@ -58,13 +58,22 @@ parameters:
       type:
         - string
         - 'null'
+    checked:
+      description: >-
+        What you tested in the result itself, what came out, and what you could not check
+        (`complete_task` with status completed).
+      type:
+        - string
+        - 'null'
     description:
       description: Task details.
       type:
         - string
         - 'null'
     evidence:
-      description: Links supporting the result (`complete_task`)
+      description: >-
+        HTTP(S) or Space file links supporting the result (`complete_task`). Name other files and
+        commits in `body`.
       items:
         type: string
       type:

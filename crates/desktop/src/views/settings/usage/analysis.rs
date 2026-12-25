@@ -869,7 +869,7 @@ impl BottlenecksResponse {
         let note = Some(self.skills.note.clone()).filter(|n| !n.trim().is_empty());
         vec![
             RankedSection {
-                title: "Prompt parts",
+                title: "Prompt Parts",
                 note: None,
                 rows: parts,
                 traces: self
@@ -895,7 +895,7 @@ impl BottlenecksResponse {
                 traces: Vec::new(),
             },
             RankedSection {
-                title: "Cache breaks",
+                title: "Cache Breaks",
                 note: None,
                 rows: breaks,
                 traces: Vec::new(),

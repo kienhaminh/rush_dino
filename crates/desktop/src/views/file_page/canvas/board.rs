@@ -170,7 +170,7 @@ impl FilePage {
     ) -> Option<AnyElement> {
         if let Some(failed) = &self.live.failed {
             let again = ghost_button("canvas-run-again")
-                .label("Run again")
+                .label("Run Again")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.live.try_again();
                     cx.notify();
@@ -197,7 +197,7 @@ impl FilePage {
         };
         let actions = vec![
             ghost_button("canvas-problems-ask")
-                .label("Ask the team to fix it")
+                .label("Ask the Team to Fix It")
                 .on_click(cx.listener(|this, _, window, cx| {
                     let problems = this.live.problems().join("\n");
                     let text = this.said("Fix what fails in these frames:") + "\n" + &problems;

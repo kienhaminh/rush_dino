@@ -157,7 +157,7 @@ jobs:
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --label "org.opencontainers.image.version=${IMAGE_TAG}" \
             -t "haminhkien98/dinobot:${IMAGE_TAG}" \
-            -f deploy/railway/Dockerfile.prebuilt \
+            --target prebuilt -f deploy/railway/Dockerfile \
             docker-ctx
       - name: Smoke test Docker image
         env:

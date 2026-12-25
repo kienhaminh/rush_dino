@@ -979,7 +979,7 @@ async fn space_round_trip(api: &ApiClient, home: &std::path::Path) {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn embedded_fonts_register_layout_and_rasterize_nonzero_glyphs() {
+fn every_font_resolves_and_rasterizes_nonzero_glyphs() {
     use gpui::PlatformTextSystem as _;
 
     let text_system = gpui_apple::AppleTextSystem::new();
@@ -1032,22 +1032,18 @@ fn embedded_fonts_register_layout_and_rasterize_nonzero_glyphs() {
     ] {
         let font_id = text_system
             .font_id(&descriptor)
-            .expect("embedded font family should resolve");
+            .expect("font family should resolve");
         match kind {
             Kind::Ui => {
                 assert!(
                     ui_font_ids.insert(font_id),
-                    "each Inter UI font face (Regular/Medium/SemiBold/Italic) must resolve to a distinct face"
+                    "each UI face (Regular/Medium/SemiBold/Italic) must resolve to a face of its own"
                 );
             }
             Kind::Display => {
                 assert!(
                     display_font_ids.insert(font_id),
-                    "each Inter Display font face (Medium/SemiBold) must resolve to a distinct face"
-                );
-                assert!(
-                    !ui_font_ids.contains(&font_id),
-                    "Inter Display must resolve distinctly from Inter"
+                    "each display face (Medium/SemiBold) must resolve to a face of its own"
                 );
             }
             Kind::Other => {}

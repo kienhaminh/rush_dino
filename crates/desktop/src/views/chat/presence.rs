@@ -17,7 +17,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
 use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use rushdino_dino::portrait::State;
-pub(super) use transition::{render_presence_avatar, static_presence_avatar};
+pub(crate) use transition::render_presence_avatar;
+pub(super) use transition::static_presence_avatar;
 
 /// Main waits on the operator only for its own questions. A teammate's question shows up in the
 /// same chat but comes from the teammate's run; that teammate is the one waiting.
@@ -49,7 +50,7 @@ pub enum BotPresence {
 }
 
 impl BotPresence {
-    pub(super) fn of_main(
+    pub(crate) fn of_main(
         app_state: &crate::state::AppState,
         main_agent: Option<&AgentSummary>,
     ) -> Self {
@@ -317,7 +318,7 @@ impl<'a> Work<'a> {
         }
     }
 
-    pub(super) fn main(app: &'a crate::state::AppState) -> Self {
+    pub(crate) fn main(app: &'a crate::state::AppState) -> Self {
         let tool = app
             .conversation_state
             .as_ref()

@@ -522,9 +522,11 @@ impl AppState {
         version: String,
         cx: &mut Context<Self>,
     ) {
+        crate::menu_bar::show_app_if_closed(cx);
         let Some(window) = cx
             .active_window()
             .or_else(|| cx.windows().into_iter().next())
+            .map(|window| crate::theme::popover::behind(window, cx))
         else {
             self.updates.app =
                 AppPhase::Failed("Could not open the restart confirmation. Try again.".to_owned());
@@ -538,7 +540,7 @@ impl AppState {
                 Some(
                     "Save any open edits. RushDino will restart if it can install the update here.",
                 ),
-                &["Continue update", "Cancel"],
+                &["Continue Update", "Cancel"],
                 cx,
             );
             cx.spawn(async move |cx| {

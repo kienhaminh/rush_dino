@@ -312,6 +312,17 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
     assert_eq!(folder["path"], "Cuts");
     assert_eq!(folder["space_id"], space);
     assert!(folder.get("link").is_none());
+    let by_path = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("Rough cuts/".into()),
+                ..args(SpaceAction::CreateFolder, &space)
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_path["path"], "Rough cuts");
     let doc = tool.call(&ctx, create(NewFileKind::Doc)).await.unwrap();
     assert_eq!(doc["path"], "Demo.md");
     assert_eq!(doc["space_id"], space);

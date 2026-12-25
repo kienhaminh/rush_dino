@@ -1680,6 +1680,11 @@ route /api/task-follow-ups
 route /api/task-follow-ups/{}
 
 [renamed]
+# In a model's entry since before level 1; the model picker began to read them later.
+field AvailableModel.description
+field AvailableModel.openrouter
+field AvailableModel.released_at
+field OpenRouterFacts.created_at
 field Routine.agent_id
 field Routine.cron_expr
 field Routine.delivery_mode
@@ -1711,6 +1716,7 @@ struct DraftRecord in src/client/source_drafts.rs
 struct KeptVersion in src/client/local_versions.rs
 struct LocalConfig in src/client/backend.rs
 struct LocalCredentials in src/client/backend.rs
+struct MenuBarPrefs in src/menu_bar/prefs.rs
 struct PageVersion in src/models/spaces.rs
 struct PageVersions in src/client/local_versions.rs
 struct PreparedDraft in src/client/source_drafts.rs

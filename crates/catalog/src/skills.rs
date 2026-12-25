@@ -27,6 +27,7 @@ pub const BUNDLED_SKILL_PATHS: &[&str] = &[
     "modern-web-guidance/guides/size-aware-styling.md",
     "modern-web-guidance/guides/typography.md",
     "product-marketing/SKILL.md",
+    "verify-work/SKILL.md",
     "visual-critique/SKILL.md",
     "visual-design/SKILL.md",
     "visual-research/SKILL.md",

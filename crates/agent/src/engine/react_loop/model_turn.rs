@@ -196,10 +196,35 @@ impl ModelTurns<'_> {
         if !crate::channel_turn::serves_telegram(self.exec_ctx) {
             self.exec_ctx.source_reads.cite(&mut rich_content);
         }
-        response.content = rich_content.fallback_text.clone();
+        // A group reads Markdown, and its messages keep only this text.
+        let in_group = self
+            .exec_ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some());
+        response.content = if in_group {
+            rich_content.markdown()
+        } else {
+            rich_content.fallback_text.clone()
+        };
+        // Main heard from its team and has nothing new for the operator: the chat gets no message.
+        let is_silent = !in_group
+            && self.exec_ctx.is_main()
+            && self.exec_ctx.turn == crate::caller::TurnAuthority::Agent
+            && self.exec_ctx.loop_id.is_none()
+            && !crate::channel_turn::serves_telegram(self.exec_ctx)
+            && response
+                .content
+                .trim()
+                .eq_ignore_ascii_case(crate::channel_turn::NO_REPLY);
+        if is_silent {
+            response.content.clear();
+            rich_content = RichContent::plain_text("");
+        }
         response.rich_content = Some(rich_content);
         response.usage = self.total_usage.clone();
         messages.push(Message {
+            is_ephemeral: is_silent.then_some(true),
             rich_content: response.rich_content.clone(),
             thinking: response.thinking.clone(),
             anthropic_content: response.anthropic_content.clone(),
@@ -258,6 +283,7 @@ async fn collect_and_stream_chunks(
     let mut seen_sent = current_sent_reply(sent_reply);
     let mut text_so_far = String::new();
     let mut holding = true;
+    let mut aside = String::new();
     // Pre-expire so the very first token flushes immediately for minimum perceived TTFT.
     let mut last_flush = Instant::now() - STREAM_COALESCE_INTERVAL;
 
@@ -273,6 +299,16 @@ async fn collect_and_stream_chunks(
                     .any(|b| b.get("type").and_then(|v| v.as_str()) == Some("tool_use"))
             });
 
+        if chunk.was_aside {
+            // The draft keeps nothing of it either; what follows starts over.
+            aside = std::mem::take(&mut response.content);
+            text_so_far.clear();
+            pending_text.clear();
+            holding = true;
+            if let Some(tx) = event_tx {
+                let _ = tx.send(StreamingEvent::DraftReset).await;
+            }
+        }
         response.content.push_str(&chunk.delta);
         response.tool_calls.extend(chunk.tool_calls);
         if let Some(delta) = &chunk.thinking_delta {
@@ -340,6 +376,10 @@ async fn collect_and_stream_chunks(
         }
 
         if chunk.done {
+            // A bot that said everything beside its last tool call has answered.
+            if response.content.trim().is_empty() && current_sent_reply(sent_reply).is_none() {
+                response.content = aside;
+            }
             response.total_ms = chunk.total_ms;
             response.ttft_ms = chunk.ttft_ms;
             return Ok(response);

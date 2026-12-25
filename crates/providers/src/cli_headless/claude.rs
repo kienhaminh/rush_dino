@@ -140,9 +140,24 @@ fn claude_effort_arg(level: &ThinkingLevel) -> Option<&'static str> {
 
 #[derive(Default)]
 struct ClaudeState {
+    /// The answer so far, without what came before a tool call.
     streamed_text: String,
-    streamed_thinking: String,
+    /// The CLI streams parts of messages, so its whole messages only repeat them.
+    partial: bool,
     finished: bool,
+}
+
+impl ClaudeState {
+    fn text(&mut self, text: &str, started: Instant, first_token: &mut Option<i64>) -> ChatChunk {
+        record_ttft(first_token, started);
+        self.streamed_text.push_str(text);
+        ChatChunk::text(text)
+    }
+
+    /// A tool call makes the text before it an aside.
+    fn tool_call(&mut self) -> Option<ChatChunk> {
+        (!std::mem::take(&mut self.streamed_text).is_empty()).then(ChatChunk::aside)
+    }
 }
 
 impl NdjsonCliHandler for ClaudeState {
@@ -162,58 +177,51 @@ impl NdjsonCliHandler for ClaudeState {
         let mut chunks = Vec::new();
         match value.get("type").and_then(Value::as_str) {
             Some("stream_event") => {
+                self.partial = true;
                 let event = &value["event"];
-                if event.get("type").and_then(Value::as_str) == Some("content_block_delta") {
-                    let delta = &event["delta"];
-                    match delta.get("type").and_then(Value::as_str) {
-                        Some("text_delta") => {
-                            if let Some(text) = delta.get("text").and_then(Value::as_str) {
-                                if !text.is_empty() {
-                                    record_ttft(first_token, started);
-                                    self.streamed_text.push_str(text);
-                                    chunks.push(ChatChunk::text(text));
-                                }
-                            }
-                        }
-                        Some("thinking_delta") => {
-                            if let Some(thinking) = delta.get("thinking").and_then(Value::as_str) {
-                                if !thinking.is_empty() {
-                                    self.streamed_thinking.push_str(thinking);
-                                    chunks.push(ChatChunk::thinking(thinking));
-                                }
-                            }
-                        }
-                        _ => {}
+                match event["type"].as_str() {
+                    Some("content_block_start")
+                        if event["content_block"]["type"].as_str() == Some("tool_use") =>
+                    {
+                        chunks.extend(self.tool_call());
                     }
+                    Some("content_block_delta") => {
+                        let delta = &event["delta"];
+                        let text = |key: &str| delta[key].as_str().filter(|text| !text.is_empty());
+                        match delta["type"].as_str() {
+                            Some("text_delta") => {
+                                if let Some(delta) = text("text") {
+                                    chunks.push(self.text(delta, started, first_token));
+                                }
+                            }
+                            Some("thinking_delta") => {
+                                chunks.extend(text("thinking").map(ChatChunk::thinking));
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
                 }
             }
-            Some("assistant") => {
-                if let Some(content) = value.pointer("/message/content").and_then(Value::as_array) {
-                    if self.streamed_text.is_empty() && self.streamed_thinking.is_empty() {
-                        for block in content {
-                            match block.get("type").and_then(Value::as_str) {
-                                Some("text") => {
-                                    if let Some(text) = block.get("text").and_then(Value::as_str) {
-                                        if !text.is_empty() {
-                                            record_ttft(first_token, started);
-                                            self.streamed_text.push_str(text);
-                                            chunks.push(ChatChunk::text(text));
-                                        }
-                                    }
-                                }
-                                Some("thinking") => {
-                                    if let Some(thinking) =
-                                        block.get("thinking").and_then(Value::as_str)
-                                    {
-                                        if !thinking.is_empty() {
-                                            self.streamed_thinking.push_str(thinking);
-                                            chunks.push(ChatChunk::thinking(thinking));
-                                        }
-                                    }
-                                }
-                                _ => {}
+            Some("assistant") if !self.partial => {
+                for block in value
+                    .pointer("/message/content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let text = |key: &str| block[key].as_str().filter(|text| !text.is_empty());
+                    match block["type"].as_str() {
+                        Some("text") => {
+                            if let Some(delta) = text("text") {
+                                chunks.push(self.text(delta, started, first_token));
                             }
                         }
+                        Some("thinking") => {
+                            chunks.extend(text("thinking").map(ChatChunk::thinking));
+                        }
+                        Some("tool_use") => chunks.extend(self.tool_call()),
+                        _ => {}
                     }
                 }
             }
@@ -231,12 +239,9 @@ impl NdjsonCliHandler for ClaudeState {
                 }
 
                 if self.streamed_text.is_empty() {
-                    if let Some(result_text) = value.get("result").and_then(Value::as_str) {
-                        if !result_text.is_empty() {
-                            record_ttft(first_token, started);
-                            self.streamed_text.push_str(result_text);
-                            chunks.push(ChatChunk::text(result_text));
-                        }
+                    let result = value["result"].as_str().filter(|text| !text.is_empty());
+                    if let Some(text) = result {
+                        chunks.push(self.text(text, started, first_token));
                     }
                 }
 

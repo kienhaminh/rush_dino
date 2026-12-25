@@ -3,19 +3,21 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex, popover::Popover,
-    scroll::ScrollableElement as _, spinner::Spinner, v_flex,
+    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner,
+    v_flex,
 };
 
 use crate::models::{
     AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
     task_status_label, telegram_summary, work_items,
 };
+use crate::shell::panel_close;
 use crate::theme::TypeScale as _;
+use crate::theme::popover::Popover;
 use crate::theme::{
     ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, icon_button,
-    portrait_aura, reveal, secondary_button,
+    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
+    secondary_button,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::avatar_picker::avatar_picker;
@@ -102,7 +104,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
     if let Some(agent) = agent.clone() {
         let app = view.app_state().clone();
         let summary = if agent.system_prompt.trim().is_empty() {
-            "Add personality".to_owned()
+            "Add Personality".to_owned()
         } else {
             agent
                 .system_prompt
@@ -234,7 +236,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                         }),
                 )
                 .child(inspector_section(
-                    "Task queue",
+                    "Task Queue",
                     v_flex().w_full().children(
                         work_rows
                             .into_iter()
@@ -256,7 +258,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                                     .justify_center()
                                     .child(
                                         ghost_button("inspector-work-more")
-                                            .label("Show more")
+                                            .label("Show More")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.show_more_work(cx);
                                             })),
@@ -279,27 +281,13 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                     rush,
                 )),
         )
-        .child(
-            // Close floats over the panel as it scrolls, on the row of the chat's bot pill.
-            div()
-                .absolute()
-                .top(px(CLOSE_INSET))
-                .right(px(CLOSE_INSET))
-                .child(
-                    icon_button("chat-inspector-close")
-                        .icon(IconName::Close)
-                        .tooltip("Close panel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_inspector(cx);
-                        })),
-                ),
-        )
+        .child(panel_close(
+            "chat-inspector-close",
+            &rush,
+            cx.listener(|this, _, _, cx| this.toggle_inspector(cx)),
+        ))
         .into_any_element()
 }
-
-/// Top and right inset of the close control: centres the 28px button on the bot pill's row
-/// (the header's top room plus half of the 46px row, less half the button).
-const CLOSE_INSET: f32 = super::transcript::HEADER_PILL_TOP + (46.0 - 28.0) / 2.0;
 
 const INSPECTOR_AVATAR_SIZE: f32 = 144.0;
 
@@ -418,24 +406,15 @@ fn setup_rows(
     let model_menu = {
         let picker = picker.clone();
         let open = picker.read(cx).is_open() && !locked;
-        Popover::new("inspector-setup-model-popover")
-            .anchor(Anchor::BottomRight)
-            .appearance(false)
-            .open(open)
-            .on_open_change({
-                let picker = picker.clone();
-                move |open, window, cx| {
-                    picker.update(cx, |p, cx| p.set_open(*open, window, cx));
-                }
-            })
-            .trigger(setup_select(
-                "inspector-setup-model",
-                model_label,
-                effort,
-                locked,
-                rush,
-            ))
-            .content(move |_, _, _| picker.clone())
+        let button = setup_select("inspector-setup-model", model_label, effort, locked, rush);
+        let content = picker.clone();
+        Popover::new("inspector-setup-model-popover", button, move |_, _| {
+            content.clone().into_any_element()
+        })
+        .anchor(Anchor::BottomRight)
+        .open(open, move |open, window, cx| {
+            picker.update(cx, |p, cx| p.set_open(*open, window, cx));
+        })
     };
 
     vec![
@@ -472,11 +451,7 @@ fn setup_select(
                             .child(label),
                     )
                 })
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
 }
 

@@ -1,7 +1,8 @@
 name: web_fetch
 description: >-
-  Fetch and extract readable content from a URL (HTML, JSON, or plain text). Use for lightweight page
-  access without browser automation.
+  Fetch the readable text of a URL (HTML, JSON, or plain text) without a browser. An HTML page over
+  20,000 characters comes back condensed by a model, which takes longer; set max_chars up to
+  50000 to get a page of that length word for word.
 parameters:
   additionalProperties: false
   properties:

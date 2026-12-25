@@ -1,5 +1,9 @@
 //! Board task handoff, manager notes, on-demand team status and task completion.
-use std::{collections::HashSet, fmt::Write as _, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    sync::Arc,
+};
 
 use sqlx::SqlitePool;
 
@@ -67,7 +71,7 @@ pub fn task_brief_for_card(task: &BotTask, is_group_card: bool) -> String {
              tagging `@<bot>` to work through it with teammates first; only tag `@operator` when teammates \
              cannot resolve it or user input is required. \
              When you finish, mark this task yourself using its completion action (default: `team_tasks` action `complete`) \
-             with a one-line result note and evidence links when available.",
+             with a one-line result note, what you tested in `checked`, and evidence links when available.",
         );
     }
     prompt
@@ -159,7 +163,8 @@ pub async fn board_context(
 
 /// Flags active tasks that look like the same work as `task`: a note on both tasks, and a
 /// message to the nearest manager of both bots so it can split or merge the work. Each pair is
-/// flagged once. Returns the overlapping tasks.
+/// flagged once. Cards that one bot made for others are its own plan: it reads the overlap in the
+/// returned tasks, and nobody else is asked about it.
 pub async fn flag_overlaps(
     pool: Arc<SqlitePool>,
     messages: &AgentMessageStore,
@@ -181,8 +186,14 @@ pub async fn flag_overlaps(
         .filter(|n| n.author == "system")
         .map(|n| n.body)
         .collect();
+    let slugs = slugs(messages.pool()).await?;
+    let slug = |id: &str| slugs.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    let mine = slug(&mine);
     for other in &overlaps {
-        let other_bot = other.assigned_agent.clone().unwrap_or_default();
+        if other.created_by == task.created_by && task.created_by != crate::team_ops::OPERATOR_ID {
+            continue;
+        }
+        let other_bot = slug(other.assigned_agent.as_deref().unwrap_or_default());
         let marker = format!("may overlap with task {}", other.id);
         if flagged.iter().any(|b| b.contains(&marker)) {
             continue;
@@ -207,16 +218,27 @@ pub async fn flag_overlaps(
                 ),
             )
             .await?;
-        notify_manager_of_overlap(&org, messages, task, other).await?;
+        notify_manager_of_overlap(&org, messages, (task, &mine), (other, &other_bot)).await?;
     }
     Ok(overlaps)
+}
+
+/// How bots name each other, by bot id.
+async fn slugs(pool: &SqlitePool) -> Result<HashMap<String, String>> {
+    Ok(
+        sqlx::query_as("SELECT id, slug FROM bots WHERE COALESCE(slug,'')<>''")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect(),
+    )
 }
 
 async fn notify_manager_of_overlap(
     org: &Org,
     messages: &AgentMessageStore,
-    a: &BotTask,
-    b: &BotTask,
+    (a, slug_a): (&BotTask, &str),
+    (b, slug_b): (&BotTask, &str),
 ) -> Result<()> {
     let (Some(bot_a), Some(bot_b)) = (a.assigned_agent.as_deref(), b.assigned_agent.as_deref())
     else {
@@ -231,7 +253,7 @@ async fn notify_manager_of_overlap(
             from: bot_a.to_owned(),
             to: manager,
             content: format!(
-                "Possible overlap on the team board: {bot_a} started \"{}\" (task {}) while {bot_b} holds \
+                "Possible overlap on the team board: {slug_a} started \"{}\" (task {}) while {slug_b} holds \
                  \"{}\" (task {}). Both bots were told. If they should not both do this, split or \
                  reassign the work with `team_tasks` (`split`, `update`, `add_note`).",
                 a.title, a.id, b.title, b.id
@@ -472,19 +494,44 @@ pub fn resolve_comment_wake_targets(
     (Vec::new(), false)
 }
 
-/// Short `system:board` wake prompt for a new board comment.
-pub fn comment_wake_brief(task: &BotTask, author_label: &str, comment_body: &str) -> String {
-    format!(
+/// The `system:board` wake prompt of a new board comment for `target`: the bot whose card it is
+/// goes on with the card, any other bot only answers.
+pub async fn comment_wake_brief(
+    pool: &SqlitePool,
+    task: &BotTask,
+    target: &str,
+    author_label: &str,
+    comment_body: &str,
+) -> Result<String> {
+    let holder = task.assigned_agent.as_deref() == Some(target);
+    let at_work = holder
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM agent_messages WHERE id=? AND to_agent=? \
+             AND state='processing')",
+        )
+        .bind(&task.last_message_id)
+        .bind(target)
+        .fetch_one(pool)
+        .await?;
+    let card = if at_work {
+        "Another turn of yours is working on this card right now: answer here and leave the work to it."
+    } else if holder {
+        "Update or complete the task when done."
+    } else {
+        "The card is not yours, so leave its work to the bot that holds it."
+    };
+    Ok(format!(
         "[Board comment on: {}]\nTask ID: {}\nFrom: {}\n\n{}\n\n\
          Check this board task and its comments with `team_tasks` (action `get`). \
-         Reply on the task with `team_tasks` action `add_note`: tag `@<bot>` to discuss and resolve issues with teammates first, \
-         and only tag `@operator` if the team cannot resolve it or needs the user's decision. \
-         Update or complete the task when done.",
+         If the comment asks something of you, or you know better, reply on the task with `team_tasks` \
+         action `add_note`; if it only informs you, no reply is needed. A tagged `@<bot>` is woken, so tag \
+         a teammate only to discuss or resolve something, and `@operator` only if the team cannot \
+         resolve it or needs the user's decision. {card}",
         task.title,
         task.id,
         author_label,
         comment_body.trim(),
-    )
+    ))
 }
 
 #[cfg(test)]

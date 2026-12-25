@@ -13,7 +13,6 @@ use gpui_component::{
     color_picker::{ColorPickerEvent, ColorPickerState},
     h_flex,
     input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -28,6 +27,7 @@ use crate::models::canvas::board::{Arrange, Field, Put};
 use crate::models::canvas::{FrameContent, FrameKind, PlacedFrame, frame_key, index};
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     CONTROL_HEIGHT, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, color_text, field_control,
     growing_field, secondary_button, section_heading, segmented_control, select_button,
@@ -653,7 +653,7 @@ fn render_control(
 ) -> AnyElement {
     match control {
         Control::Line(state) => {
-            let input = field_control(Input::new(state)).aria_label(field.label());
+            let input = field_control(Input::new(state), rush).aria_label(field.label());
             let pair = matches!(field, Field::X | Field::Y | Field::Width | Field::Height);
             if pair {
                 let short = match field {
@@ -673,7 +673,7 @@ fn render_control(
                 input.into_any_element()
             }
         }
-        Control::Lines(state) => growing_field(Textarea::new(state))
+        Control::Lines(state) => growing_field(Textarea::new(state), rush)
             .aria_label(field.label())
             .into_any_element(),
         Control::Color(state) => {
@@ -717,7 +717,7 @@ fn render_control(
                         let menu = menu.min_w(px(160.0));
                         options.iter().fold(menu, |menu, (choice, name)| {
                             let (page, choice) = (page.clone(), *choice);
-                            let item = PopupMenuItem::new(*name).checked(choice == value);
+                            let item = MenuItem::new(*name).checked(choice == value);
                             menu.item(item.on_click(move |_, _, cx| {
                                 let _ = page.update(cx, |this, cx| {
                                     this.commit_field(field, choice.to_owned(), cx);

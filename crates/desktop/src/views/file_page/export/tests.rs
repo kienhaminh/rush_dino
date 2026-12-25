@@ -116,7 +116,7 @@ fn part(file: &[u8], name: &str) -> String {
 fn a_table_leaves_as_it_is_on_the_screen(cx: &mut TestAppContext) {
     let shop = "Item,Price\nDesk,120\nAll,=B2*2\n";
     let (opened, cx) = Opened::open(cx, "export-table", &[("Shop.csv", shop)]);
-    let formats = ["Excel (.xlsx)", "Results without formulas (.csv)"];
+    let formats = ["Excel (.xlsx)", "Results Without Formulas (.csv)"];
     assert_eq!(opened.formats(cx), formats);
     opened.page.update_in(cx, |page, window, cx| {
         page.switch_table_source(window, cx);

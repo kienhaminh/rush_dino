@@ -1,6 +1,6 @@
-//! While the app sidebar is hidden, a page's `canvas` work panel fills the whole window: the
-//! traffic lights and the "Show sidebar" button sit on the page's own header row, which starts
-//! after them (see [`super::row_start`]).
+//! While the app sidebar is hidden, a page's `canvas` fills the whole window: the traffic lights
+//! and the "Show sidebar" button sit on the page's own header row, which starts after them (see
+//! [`super::row_start`]).
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window, div,
@@ -12,26 +12,14 @@ use gpui_kit_assets::IconName as KitIcon;
 use super::sidebar_state::notch_width;
 use super::{WINDOW_HEADER_HEIGHT, lights_padding, window_drag};
 use crate::app_menu::ToggleSidebar;
-use crate::state::AppState;
-use crate::theme::RushTheme;
+use crate::theme::{RushTheme, toolbar_group};
 
-/// A page's `canvas` work panel for a page that starts at the window's left edge (nothing of
-/// its own between it and the app sidebar). Shown sidebar: a plain `work_panel` that fills
-/// the room. Hidden: the canvas fills the window edge to edge, with no frame around it, and
-/// the page's header row should start at [`super::row_start`] to clear the lights.
-pub fn work_area(
-    content: AnyElement,
-    rush: RushTheme,
-    state: &AppState,
-    _window: &Window,
-) -> AnyElement {
-    // Framed while any of the sidebar is on screen, so the frame leaves with the slide's end.
-    let panel = if state.sidebar.shown(std::time::Instant::now()) > 0.0 {
-        rush.work_panel(div())
-    } else {
-        div().bg(rush.canvas)
-    };
-    panel
+/// The `canvas` a page paints its content on, flush with the app sidebar's edge or, while that is
+/// hidden, with the window's. The page's header row starts at [`super::row_start`] to clear the
+/// lights.
+pub fn work_area(content: AnyElement, rush: RushTheme) -> AnyElement {
+    div()
+        .bg(rush.canvas)
         .relative()
         .flex_1()
         .min_w_0()
@@ -44,7 +32,7 @@ pub fn work_area(
 /// The hidden sidebar's corner: drags the window and holds the "Show sidebar" button just
 /// past the traffic lights, on the page's own background. The shell lays it over the page's
 /// top left corner.
-pub fn show_sidebar_notch(window: &Window) -> AnyElement {
+pub fn show_sidebar_notch(rush: &RushTheme, window: &Window) -> AnyElement {
     let fullscreen = super::traffic_lights_hidden(window);
     window_drag(h_flex().id("sidebar-notch"))
         .absolute()
@@ -54,7 +42,7 @@ pub fn show_sidebar_notch(window: &Window) -> AnyElement {
         .h(WINDOW_HEADER_HEIGHT)
         .pl(lights_padding(px(12.0), px(0.0), fullscreen))
         .items_center()
-        .child(sidebar_toggle("sidebar-show", false))
+        .child(toolbar_group([sidebar_toggle("sidebar-show", false)], rush))
         .into_any_element()
 }
 

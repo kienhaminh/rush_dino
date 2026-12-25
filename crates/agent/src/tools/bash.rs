@@ -1,4 +1,8 @@
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
@@ -88,6 +92,42 @@ impl ShellExecTool {
     }
 }
 
+/// What only commands outside the chat of a My Space file can use.
+const NOT_IN_FILE_CHATS: [&str; 3] = ["process", "async_after_ms", "widen"];
+
+/// Describes bash for the chat of a My Space file, where it runs checks and nothing else.
+pub(crate) fn for_file_chat(bash: &mut rushdino_providers::types::ToolDefinition) {
+    bash.description = include_str!("../../../catalog/prompts/tools/bash-file-chat.md").into();
+    if let Some(fields) = bash.parameters["properties"].as_object_mut() {
+        for name in NOT_IN_FILE_CHATS {
+            fields.remove(name);
+        }
+    }
+}
+
+/// How long the check folder of a file chat is kept after its last new file.
+const CHECKS_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The folder where the chat of the My Space file `mission` runs its checks, the only one its
+/// commands write besides temp. Folders of other chats nobody used for a day go.
+fn checks_folder(home: &Path, mission: &str) -> Result<PathBuf> {
+    let all = rushdino_common::init::work_dir(home).join(".file-checks");
+    let name = rushdino_common::digest::sha256_hex(mission)[..16].to_owned();
+    let folder = all.join(&name);
+    std::fs::create_dir_all(&folder)?;
+    for other in std::fs::read_dir(&all)?.flatten() {
+        let unused = other
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > CHECKS_KEPT));
+        if unused && other.file_name() != name.as_str() {
+            let _ = std::fs::remove_dir_all(other.path());
+        }
+    }
+    // The write fence takes real paths only.
+    Ok(folder.canonicalize()?)
+}
+
 #[async_trait]
 impl TypedTool for ShellExecTool {
     type Args = ShellExecArgs;
@@ -112,6 +152,16 @@ impl TypedTool for ShellExecTool {
         });
         if !control && args.command.trim().is_empty() {
             return Err(AppError::Validation("command is required".into()));
+        }
+        let file_chat = ctx.is_desktop_space();
+        if file_chat
+            && (args.process.is_some() || args.async_after_ms.is_some() || args.widen.is_some())
+        {
+            return Err(AppError::Validation(
+                "In the chat of a My Space file, bash runs foreground checks only: process, \
+                 async_after_ms and widen are not available."
+                    .into(),
+            ));
         }
         if args.widen.is_some() && (args.process.is_some() || args.async_after_ms.is_some()) {
             return Err(AppError::Validation(
@@ -208,10 +258,12 @@ impl TypedTool for ShellExecTool {
         }
         let cwd = args.cwd.map(PathBuf::from);
         let caller = Caller::from_context(ctx);
-        let workspace = ctx
-            .workspace_override
-            .clone()
-            .unwrap_or_else(|| rushdino_common::init::work_dir(&self.home));
+        let workspace = match (&ctx.workspace_override, ctx.space_binding.mission_id()) {
+            (_, Some(mission)) if file_chat => checks_folder(&self.home, mission)?,
+            (Some(folder), _) => folder.clone(),
+            (None, _) => rushdino_common::init::work_dir(&self.home),
+        };
+        let fenced = file_chat || ctx.is_workspace_fenced();
 
         guard_sensitive_file(&args.command)?;
         let widened = match args.widen {
@@ -225,7 +277,7 @@ impl TypedTool for ShellExecTool {
             command: args.command.clone(),
             workspace,
             runtime_home: self.home.clone(),
-            workspace_fenced: ctx.is_workspace_fenced(),
+            workspace_fenced: fenced,
             host_cwd: cwd,
             timeout_secs,
             session_id: ctx.session_id.clone(),
@@ -267,13 +319,13 @@ impl TypedTool for ShellExecTool {
             clip_output(&result.stdout, OUTPUT_MAX_CHARS),
             clip_output(&result.stderr, OUTPUT_MAX_CHARS),
             timeout_hint,
-            blocked_note(&result.blocked, ctx.is_workspace_fenced()),
+            blocked_note(&result.blocked, fenced, file_chat),
         ))
     }
 }
 
 /// What the result says when the sandbox refused the command something.
-fn blocked_note(blocked: &crate::sandbox::Blocked, pinned: bool) -> String {
+fn blocked_note(blocked: &crate::sandbox::Blocked, fenced: bool, file_chat: bool) -> String {
     if blocked.is_empty() {
         return String::new();
     }
@@ -289,11 +341,17 @@ fn blocked_note(blocked: &crate::sandbox::Blocked, pinned: bool) -> String {
     if !blocked.hosts.is_empty() {
         note.push_str(&format!("\n  reach: {}", blocked.hosts.join(", ")));
     }
-    if pinned && !blocked.paths.is_empty() {
+    if file_chat {
+        note.push_str(
+            "\nChecks write only in their own folder. Change files of My Space with space.",
+        );
+        return note;
+    }
+    if fenced && !blocked.paths.is_empty() {
         note.push_str("\nKeep writes inside the pinned Space or temporary folders.");
     }
-    if !pinned || !blocked.hosts.is_empty() {
-        let scope = if pinned { "hosts" } else { "paths or hosts" };
+    if !fenced || !blocked.hosts.is_empty() {
+        let scope = if fenced { "hosts" } else { "paths or hosts" };
         note.push_str(&format!("\nIf required for the task, retry with `widen` for the needed {scope} and explain why."));
     }
     note

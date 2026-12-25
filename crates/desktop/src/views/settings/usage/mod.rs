@@ -658,7 +658,7 @@ fn bot_usage(
                 .pb_2()
                 .border_b_1()
                 .border_color(rush.hair)
-                .child(div().flex_1().child(heading("Model usage by bot", rush)))
+                .child(div().flex_1().child(heading("Model Usage by Bot", rush)))
                 .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
                 .child(div().w(px(28.)).flex_shrink_0()),
         )
@@ -801,7 +801,7 @@ fn overview(
             .items_start()
             .when(tokens, |this| {
                 this.child(chart_section(
-                    "Token usage",
+                    "Token Usage",
                     data.has_token_timeline()
                         .then(|| token_chart(data, developer, rush)),
                     rush,
@@ -868,7 +868,7 @@ fn overview(
                                 .flex_1()
                                 .min_w_0()
                                 .gap_2()
-                                .child(heading("Tokens by model", rush))
+                                .child(heading("Tokens by Model", rush))
                                 .children(top.iter().enumerate().map(|(i, (m, share))| {
                                     let card = format!("{}: {}", m.provider, m.model);
                                     h_flex()
@@ -1024,27 +1024,7 @@ impl Render for UsagePanel {
             (Some(data), err) => v_flex()
                 .gap_4()
                 .when_some(err, |this, e| this.child(error_block(e, false, cx)))
-                .child({
-                    let entity = cx.entity();
-                    segmented(
-                        "usage-section",
-                        &[(false, "Overview"), (true, "Dreaming")],
-                        self.show_dream,
-                        &rush,
-                        move |next, _, cx| {
-                            entity.update(cx, |panel, cx| {
-                                panel.show_dream = next;
-                                if next {
-                                    panel.load_dream(false, cx);
-                                }
-                                cx.notify();
-                            })
-                        },
-                    )
-                })
-                .when(developer && !self.show_dream, |this| {
-                    this.child(self.tab_bar(tab, cx))
-                })
+                .child(self.view_control(tab, developer, &rush, cx))
                 .child(if self.show_dream {
                     self.dream_view(&rush, cx)
                 } else if tab == analysis::UsageTab::Overview && self.log.agent.is_some() {

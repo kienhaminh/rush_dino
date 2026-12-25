@@ -76,9 +76,9 @@ pub(crate) fn render_client_request<V: ClientRequestHost>(
         let run = choice_row(
             SharedString::from(format!("client-run-{}", req.request_id)),
             if has_output {
-                "Retry sending"
+                "Retry Sending"
             } else {
-                "Choose file…"
+                "Choose File…"
             },
             None,
             false,

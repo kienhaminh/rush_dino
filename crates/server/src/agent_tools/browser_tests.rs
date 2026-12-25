@@ -12,9 +12,22 @@ fn maps_tool_arguments_to_browser_actions() {
         ))
         .unwrap(),
         BrowserAction::Open {
-            url: "example.com".into()
+            url: "example.com".into(),
+            screen: None,
         }
     );
+    for private in [
+        serde_json::json!({"action": "open", "url": "localhost:5173", "private": true}),
+        serde_json::json!({"action": "open", "url": "localhost:5173", "width": 1440}),
+    ] {
+        assert_eq!(
+            to_action(args(private)).unwrap(),
+            BrowserAction::Open {
+                url: "localhost:5173".into(),
+                screen: Some(Screen::new(Some(1440), Some(900)).unwrap()),
+            }
+        );
+    }
     assert_eq!(
         to_action(args(serde_json::json!({"action": "snapshot"}))).unwrap(),
         BrowserAction::Snapshot {

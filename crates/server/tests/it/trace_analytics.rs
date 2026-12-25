@@ -169,7 +169,12 @@ async fn serve_pages(big_chars: usize) -> String {
         Router::new()
             .route(
                 "/page.html",
-                get(|| async { ([(header::CONTENT_TYPE, "text/html")], PAGE_HTML) }),
+                // Long enough that the page is condensed before the bot reads it.
+                get(|| async {
+                    let more = "<p>Smaller fixes in every part of the app.</p>".repeat(1_000);
+                    let page = PAGE_HTML.replace("</main>", &format!("{more}</main>"));
+                    ([(header::CONTENT_TYPE, "text/html")], page)
+                }),
             )
             .route(
                 "/big.txt",

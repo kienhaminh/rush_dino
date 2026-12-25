@@ -14,8 +14,8 @@ use gpui::{
     size,
 };
 use gpui_component::{
-    Icon, IconName, VirtualListScrollHandle, h_flex, input::Input, scroll::ScrollableElement as _,
-    tooltip::Tooltip, v_flex, v_virtual_list,
+    Icon, VirtualListScrollHandle, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip,
+    v_flex, v_virtual_list,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -26,7 +26,7 @@ use crate::state::NavSection;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    field_control, section_label,
+    search_field, section_label,
 };
 use crate::views::chat::helpers::{
     filter_conversations, is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids,
@@ -109,8 +109,8 @@ fn strip_markdown_links(line: &str) -> String {
     out
 }
 
-/// Converts markdown or multi-line message text into a plain, single-line sidebar preview.
-fn clean_message_preview(raw: &str) -> Option<String> {
+/// Converts markdown or multi-line message text into plain text on a single line.
+pub(crate) fn clean_message_preview(raw: &str) -> Option<String> {
     let mut words = Vec::new();
     for raw_line in raw.lines() {
         let trimmed = raw_line.trim();
@@ -342,7 +342,7 @@ impl RosterRow {
 
 /// The whole Bots section: it fills the height it is given, and only the list scrolls.
 pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) -> AnyElement {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let scroll = window.use_keyed_state("roster-scroll", cx, |_, _| VirtualListScrollHandle::new());
     let scroll = scroll.read(cx).clone();
     let app_state = view.app_state().read(cx);
@@ -532,8 +532,11 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             .truncate()
                             .type_size(TYPE_BODY)
                             .text_color(rush.text)
-                            .when(selected || presence.needs_you(), |label| {
+                            .when(presence.needs_you(), |label| {
                                 label.font_weight(gpui::FontWeight::MEDIUM)
+                            })
+                            .when(selected, |label| {
+                                label.font_weight(gpui::FontWeight::SEMIBOLD)
                             })
                             .child(display_name);
                         h_flex()
@@ -684,15 +687,10 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
         )
         .when(view.search_open(), |this| {
             this.child(
-                div().px_3().pb_2().child(
-                    field_control(Input::new(view.search_input()))
-                        .cleanable(true)
-                        .prefix(
-                            Icon::new(IconName::Search)
-                                .size(crate::theme::ICON_MD)
-                                .text_color(rush.icon),
-                        ),
-                ),
+                div()
+                    .px_3()
+                    .pb_2()
+                    .child(search_field(view.search_input(), &rush)),
             )
         })
         .child(

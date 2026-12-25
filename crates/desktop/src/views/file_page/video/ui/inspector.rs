@@ -177,7 +177,7 @@ impl FilePage {
                 h_flex().child(
                     self.edit_button(
                         "video-grade",
-                        "Talking head",
+                        "Talking Head",
                         Edit::SetGrade {
                             index,
                             exposure: if graded { 0. } else { -5. },

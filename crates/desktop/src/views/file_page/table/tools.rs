@@ -7,10 +7,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
     ParentElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
-use gpui_component::{
-    input::{InputEvent, InputState},
-    menu::PopupMenu,
-};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
@@ -18,9 +15,10 @@ use super::{FilePage, Moves, Selection, TableState, Whole};
 use crate::models::sheet::{
     Block, Place, Results, Sheet, Summary, Value, formula::is_formula, without_accents,
 };
+use crate::theme::menu::{Menu, MenuItem};
 use crate::theme::{
     RushTheme, TYPE_MICRO, TypeScale as _, action_icon, dock, dock_gap, dock_number,
-    embedded_search, ghost_button, menu_item,
+    embedded_search, ghost_button,
 };
 
 /// The widest a formula or its fault is written in the dock.
@@ -516,7 +514,7 @@ impl FilePage {
             let name = table.name_of(only.col);
             let said = format!("Showing {} of {rows}, where {name} {is}", only.rows.len());
             let all = ghost_button("table-show-all")
-                .label("Show all rows")
+                .label("Show All Rows")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.show_all_rows(cx);
                     this.focus_table(window, cx);
@@ -532,7 +530,7 @@ impl FilePage {
 }
 
 /// The menu of the picked cells.
-pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App) -> PopupMenu {
+pub(super) fn table_menu(menu: Menu, page: &WeakEntity<FilePage>, cx: &App) -> Menu {
     let Some(page_now) = page.upgrade() else {
         return menu;
     };
@@ -542,12 +540,14 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
     };
     let with_keys = |label: String, keys: &'static str, act: Act| {
         let page = page.clone();
-        menu_item(label, None, keys).on_click(move |_, window, cx| {
-            let _ = page.update(cx, |this, cx| {
-                this.act_on_table(act, cx);
-                this.focus_table(window, cx);
-            });
-        })
+        MenuItem::new(label)
+            .keys(keys)
+            .on_click(move |_, window, cx| {
+                let _ = page.update(cx, |this, cx| {
+                    this.act_on_table(act, cx);
+                    this.focus_table(window, cx);
+                });
+            })
     };
     let item = |label: String, act: Act| with_keys(label, "", act);
     let can_edit = this.can_edit_table();
@@ -571,9 +571,9 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
             short.push('…');
         }
         let label = if short.trim().is_empty() {
-            "Show only empty ones".to_owned()
+            "Show Only Empty Ones".to_owned()
         } else {
-            format!("Show only “{short}”")
+            format!("Show Only “{short}”")
         };
         menu.separator().item(item(label, Act::ShowOnly))
     } else {
@@ -592,29 +592,29 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
                 .item(item("Sort A to Z".to_owned(), Act::Sort { down: false }))
                 .item(item("Sort Z to A".to_owned(), Act::Sort { down: true }));
         }
-        let word = many(cols, "column", "columns");
+        let word = many(cols, "Column", "Columns");
         menu = menu
             .separator()
             .item(item(
-                format!("Insert {word} on the left"),
+                format!("Insert {word} on the Left"),
                 Act::ColsIn { right: false },
             ))
             .item(item(
-                format!("Insert {word} on the right"),
+                format!("Insert {word} on the Right"),
                 Act::ColsIn { right: true },
             ))
             .item(item(format!("Delete {word}"), Act::ColsOut));
     }
     if picked.whole != Whole::Cols {
-        let word = many(rows, "row", "rows");
+        let word = many(rows, "Row", "Rows");
         menu = menu
             .separator()
             .item(item(
-                format!("Insert {word} above"),
+                format!("Insert {word} Above"),
                 Act::RowsIn { below: false },
             ))
             .item(item(
-                format!("Insert {word} below"),
+                format!("Insert {word} Below"),
                 Act::RowsIn { below: true },
             ))
             .item(item(format!("Delete {word}"), Act::RowsOut));
@@ -622,7 +622,7 @@ pub(super) fn table_menu(menu: PopupMenu, page: &WeakEntity<FilePage>, cx: &App)
     if area.from.row == 0 && area.to.row == 0 {
         menu = menu
             .separator()
-            .item(item("First row is names".to_owned(), Act::Names).checked(table.has_names()));
+            .item(item("First Row Is Names".to_owned(), Act::Names).checked(table.has_names()));
     }
     menu
 }

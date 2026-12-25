@@ -115,7 +115,7 @@ pub fn activity_subtitle(tz_offset_minutes: i32) -> String {
     )
 }
 
-/// The tool picker: "All tools" (empty) first, then every recorded tool and the chosen one.
+/// The tool picker: "All Tools" (empty) first, then every recorded tool and the chosen one.
 pub fn tool_options(tools: &[String], chosen: &str) -> Vec<String> {
     let mut list: Vec<String> = tools
         .iter()
@@ -280,10 +280,10 @@ impl ToolGroup {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All tools",
-            Self::Errors => "Error-prone (≥20% failed)",
+            Self::All => "All Tools",
+            Self::Errors => "Error-Prone (≥20% Failed)",
             Self::Slow => "Slow (p95 ≥10s)",
-            Self::Rare => "Rarely used (≤10 calls)",
+            Self::Rare => "Rarely Used (≤10 Calls)",
         }
     }
 }

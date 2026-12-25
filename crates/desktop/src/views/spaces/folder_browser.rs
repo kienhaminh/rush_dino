@@ -106,13 +106,11 @@ impl SpacesView {
                 let (app_state, id, path) = (app_state.clone(), id.clone(), path.clone());
                 menu.map(|menu| {
                     let (entity, id, path) = (entity.clone(), id.clone(), path.clone());
-                    menu.item(
-                        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-                            let _ = entity.update(cx, |this, cx| {
-                                this.start_rename(id.clone(), path.clone(), !folder, window, cx)
-                            });
-                        }),
-                    )
+                    menu.item(MenuItem::new("Rename…").on_click(move |_, window, cx| {
+                        let _ = entity.update(cx, |this, cx| {
+                            this.start_rename(id.clone(), path.clone(), !folder, window, cx)
+                        });
+                    }))
                 })
                 .map(|menu| {
                     let app = app_state.clone();
@@ -121,21 +119,17 @@ impl SpacesView {
                     } else {
                         parent_path(&path).to_owned()
                     };
-                    menu.item(
-                        PopupMenuItem::new("Show in Finder").on_click(move |_, _, cx| {
-                            open_in_finder(&app, &directory, cx);
-                        }),
-                    )
+                    menu.item(MenuItem::new("Show in Finder").on_click(move |_, _, cx| {
+                        open_in_finder(&app, &directory, cx);
+                    }))
                     .separator()
                 })
                 .map(|menu| {
-                    menu.item(
-                        PopupMenuItem::new("Move to trash").on_click(move |_, _, cx| {
-                            app_state.update(cx, |state, cx| {
-                                state.space_delete_entry(&id, path.clone(), cx)
-                            });
-                        }),
-                    )
+                    menu.item(MenuItem::new("Move to Trash").on_click(move |_, _, cx| {
+                        app_state.update(cx, |state, cx| {
+                            state.space_delete_entry(&id, path.clone(), cx)
+                        });
+                    }))
                 })
             })
             .into_any_element()
@@ -314,7 +308,7 @@ impl SpacesView {
             .child(
                 div()
                     .w(px(280.0))
-                    .child(field_control(Input::new(&draft.input))),
+                    .child(field_control(Input::new(&draft.input), &rush)),
             )
             .child(div().flex_1())
             .child(
@@ -367,14 +361,14 @@ impl SpacesView {
                         .gap_2()
                         .child(
                             secondary_button("spaces-empty-file")
-                                .label("New file")
+                                .label("New File")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_new_entry(true, window, cx)
                                 })),
                         )
                         .child(
                             secondary_button("spaces-empty-folder")
-                                .label("New folder")
+                                .label("New Folder")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_new_folder(window, cx)
                                 })),
@@ -565,7 +559,7 @@ impl SpacesView {
                         .gap_2()
                         .child(div().flex_1().min_w_0().px(px(2.0)).child(
                             crate::theme::section_label(
-                                if at_root { "Files" } else { "In this folder" },
+                                if at_root { "Files" } else { "In This Folder" },
                                 &rush,
                             ),
                         ))

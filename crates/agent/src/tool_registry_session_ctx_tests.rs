@@ -273,7 +273,7 @@ fn workspace_omits_legacy_tool_guides() {
 }
 
 #[test]
-fn artifact_chat_omits_command_tools_for_main_and_peers() {
+fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
     let tools = [
         "bash",
         "git_remote",
@@ -300,7 +300,7 @@ fn artifact_chat_omits_command_tools_for_main_and_peers() {
             .into_iter()
             .map(|t| t.name)
             .collect::<Vec<_>>();
-        assert_eq!(names, ["edit", "read", "space", "write"]);
+        assert_eq!(names, ["bash", "edit", "read", "space", "write"]);
     }
     assert_eq!(
         session.offered_definitions(&ToolContext::default()).len(),

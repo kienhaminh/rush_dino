@@ -110,6 +110,10 @@
       "sha256": "eb0c14964cc24ce2cbe618a990bd3d514e4f8b91283385a87a8336ee399805b6"
     },
     {
+      "path": "verify-work/SKILL.md",
+      "sha256": "b8b8678864487b09b651287820221f30f6c43c2ba04081c3906996b599a96180"
+    },
+    {
       "path": "visual-critique/SKILL.md",
       "sha256": "05a2b10ba4a5fba58d65b9fdaa46a24b3c054da78fb6bf49614384134ea04612"
     },

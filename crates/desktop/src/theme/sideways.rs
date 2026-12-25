@@ -32,6 +32,13 @@ pub(super) fn more_beside(offset: Pixels, room: Pixels) -> (bool, bool) {
     (scrolled >= px(1.0), room - scrolled >= px(1.0))
 }
 
+/// How much a part of the page that scrolls down in its place still holds below, up to what
+/// [`fade_below`] reaches.
+pub fn left_below(handle: &ScrollHandle) -> Pixels {
+    let left = handle.max_offset().y + handle.offset().y;
+    left.clamp(px(0.0), EDGE_FADE).round()
+}
+
 /// Keeps `state` up to date once its scrolling part has been laid out, and draws again when the
 /// room to scroll or the part that shows has changed.
 pub(super) fn measure(
@@ -71,17 +78,35 @@ pub(super) fn on_surface(
         })
 }
 
+/// From `surface` to clear, `angle` degrees round from upwards.
+#[allow(clippy::disallowed_methods)] // The one fade at a cut-off side; pages take it from here.
+fn clearing(angle: f32, surface: Hsla) -> gpui::Background {
+    gpui::linear_gradient(
+        angle,
+        gpui::linear_color_stop(surface, 0.0),
+        gpui::linear_color_stop(surface.opacity(0.0), 1.0),
+    )
+}
+
 /// A fade towards the side that holds more.
 pub(super) fn fade(left: bool, surface: Option<Hsla>, rush: &RushTheme) -> Div {
-    #[allow(clippy::disallowed_methods)] // The one fade at a cut-off side; pages take it from here.
-    let over = |surface: Hsla| {
-        gpui::linear_gradient(
-            if left { 90.0 } else { 270.0 },
-            gpui::linear_color_stop(surface, 0.0),
-            gpui::linear_color_stop(surface.opacity(0.0), 1.0),
-        )
-    };
-    on_surface(div().w(EDGE_FADE), surface, rush, over)
+    let angle = if left { 90.0 } else { 270.0 };
+    on_surface(div().w(EDGE_FADE), surface, rush, |surface| {
+        clearing(angle, surface)
+    })
+}
+
+/// A fade over the bottom edge of a part of the page that scrolls down in its place and goes on
+/// below ([`left_below`]). It is no taller than what is left, so the last line reads clear, or
+/// than the room that is kept free there for a box that floats over the page.
+pub fn fade_below(left: Pixels, rush: &RushTheme) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(left)
+        .bg(clearing(0.0, rush.canvas))
 }
 
 /// [`fade`], laid over a part's side above its scrollbar.

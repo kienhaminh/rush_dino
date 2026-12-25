@@ -42,8 +42,9 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SHEET,
     RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    floating_surface,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -545,6 +546,10 @@ pub struct Composer {
     drag_over: bool,
     drag_icon: KitIcon,
     drag_label: String,
+    /// The text and its buttons stand in one row, without the tools for files and tags.
+    one_row: bool,
+    /// The box lies on a sheet of the system's glass.
+    on_glass: bool,
     id: SharedString,
 
     pub(crate) dictation_phase: DictationPhase,
@@ -638,6 +643,8 @@ impl Composer {
             drag_over: false,
             drag_icon: KitIcon::Upload,
             drag_label: "Drop to attach".to_owned(),
+            one_row: false,
+            on_glass: false,
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
             dictation_error: None,
@@ -675,6 +682,18 @@ impl Composer {
     /// Keep the text until the host calls [`Self::finish_send_for`].
     pub fn hold_until_sent(mut self) -> Self {
         self.hold_until_sent = true;
+        self
+    }
+
+    /// A box as small as a box can be, for a few quick words. Files still come in by pasting and
+    /// dropping them.
+    pub(crate) fn one_row(mut self) -> Self {
+        self.one_row = true;
+        self
+    }
+
+    pub(crate) fn on_glass(mut self, on_glass: bool) -> Self {
+        self.on_glass = on_glass;
         self
     }
 
@@ -1214,11 +1233,11 @@ impl Composer {
     }
 
     fn refresh_mention_with_text(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
-        let query = if self.mention.is_none()
+        let no_tag = self.mention.is_none()
             && !text
                 .get(..cursor)
-                .is_some_and(|before| before.contains('@'))
-        {
+                .is_some_and(|before| before.contains('@'));
+        let query = if self.one_row || no_tag {
             None
         } else {
             mention_query(text, cursor)
@@ -1497,6 +1516,10 @@ impl Composer {
             .into_any_element()
     }
 
+    fn has_content(&self) -> bool {
+        self.has_text || !self.attachments.is_empty()
+    }
+
     /// The toolbar's last button. Send stays put: tonal while the box is empty, indigo once there
     /// is something to send. While the team works and the box is empty, Stop takes its place.
     fn render_send(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -1511,7 +1534,7 @@ impl Composer {
                 .items_center()
                 .justify_center()
         };
-        let has_content = self.has_text || !self.attachments.is_empty();
+        let has_content = self.has_content();
         if self.working && !has_content {
             return base("stop")
                 .cursor_pointer()
@@ -1610,7 +1633,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(RADIUS_SM)
+                .rounded(RADIUS_PILL)
                 .cursor_pointer()
                 .text_color(rush.icon)
                 .smooth()
@@ -1895,16 +1918,13 @@ impl Composer {
             );
         }
         Some(
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .absolute()
                 .bottom_full()
                 .left_0()
                 .right_0()
                 .mb_1()
                 .pb_1()
-                .rounded(RADIUS_LG)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(rows)
                 .into_any_element(),
         )
@@ -1981,7 +2001,9 @@ impl Composer {
         v_flex()
             .w_full()
             .gap_0p5()
-            .child(self.render_textarea(rush))
+            .when(!self.one_row || self.has_text, |rows| {
+                rows.child(self.render_textarea(rush))
+            })
             .child(
                 h_flex()
                     .h(px(ROUND))
@@ -2069,7 +2091,11 @@ impl Drop for Composer {
 
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rush = *cx.rush_theme();
+        let mut rush = *cx.rush_theme();
+        let page = rush;
+        if self.on_glass || crate::theme::glass_box::on_glass_box(window, cx) {
+            rush = rush.on_glass();
+        }
         if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
             self.dictation_started = Some(Instant::now());
         } else if !self.dictation_phase.is_active() {
@@ -2081,6 +2107,27 @@ impl Render for Composer {
         }
         let body = if self.dictation_phase.is_active() {
             self.render_dictation(rush, cx)
+        } else if self.one_row {
+            v_flex()
+                .w_full()
+                .gap_0p5()
+                .when(!self.attachments.is_empty(), |this| {
+                    this.child(self.render_chips(rush, cx))
+                })
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_0p5()
+                        .items_end()
+                        .child(self.render_textarea(rush).flex_1().pl_2().pb_1())
+                        // One button: to speak while there is nothing to send, then to send.
+                        .child(if self.has_content() || self.working {
+                            self.render_send(rush, cx)
+                        } else {
+                            self.render_mic(rush, cx)
+                        }),
+                )
+                .into_any_element()
         } else {
             v_flex()
                 .w_full()
@@ -2114,12 +2161,17 @@ impl Render for Composer {
             .id(SharedString::from(format!("{}-field", self.id)))
             .relative()
             .w_full()
-            .bg(rush.surface)
+            .map(|field| {
+                if self.one_row {
+                    crate::theme::capsule_field(field, &rush).p_1()
+                } else {
+                    // Its corners turn around the centres of the round buttons in them.
+                    field.bg(rush.surface).rounded(RADIUS_SHEET).p_1p5()
+                }
+            })
             .border_color(rush.hair2)
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rush.accent))
             .when(drag_over, |s| s.bg(rush.accent_surface))
-            .rounded(RADIUS_LG)
-            .p_1p5()
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -2206,7 +2258,11 @@ impl Render for Composer {
                         .gap_2()
                         .items_center()
                         .justify_center()
-                        .rounded(RADIUS_LG)
+                        .rounded(if self.one_row {
+                            crate::theme::RADIUS_CAPSULE
+                        } else {
+                            RADIUS_LG
+                        })
                         .bg(rush.accent_surface)
                         .type_size(TYPE_SECONDARY)
                         .text_color(rush.accent_text)
@@ -2214,7 +2270,8 @@ impl Render for Composer {
                         .child(label),
                 )
             })
-            .children(self.render_mention(rush, cx));
+            // The list floats over the page, on a face of its own.
+            .children(self.render_mention(if self.on_glass { rush } else { page }, cx));
 
         v_flex()
             .w_full()
@@ -2282,7 +2339,7 @@ impl Render for Composer {
                             .py_0p5()
                             .gap_1()
                             .items_center()
-                            .rounded(RADIUS_SM)
+                            .rounded(RADIUS_PILL)
                             .bg(rush.item)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
@@ -2305,10 +2362,13 @@ impl Render for Composer {
                     ),
                 )
             })
-            .child(
+            .child(if self.one_row {
+                field.into_any_element()
+            } else {
                 EmbeddedField::new(field, self.input.clone())
-                    .floating(SharedString::from(format!("{}-focus", self.id))),
-            )
+                    .floating()
+                    .into_any_element()
+            })
     }
 }
 

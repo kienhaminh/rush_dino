@@ -49,6 +49,8 @@ Desktop connects over HTTPS on port `28843` and signs requests with its own devi
 
 ## Railway
 
+For automatic upgrades, use the `haminhkien98/dinobot:latest` image with **Image Auto Updates** enabled. On Linux x86-64, set `RUSHDINO_INSTALL_CLIS=1` to download Codex, Claude Code, Antigravity and OpenCode outside the volume at startup. Set `RUSHDINO_DAILY_BACKUP=1` to keep three daily SQLite copies on the volume. Use separate storage for recovery if the volume is lost.
+
 1. Deploy from the repository's [Railway guide](https://github.com/kienhaminh/rush_dino/blob/main/deploy/railway/README.md).
 2. Mount a persistent volume at `/data`.
 3. Generate a public domain for the service.

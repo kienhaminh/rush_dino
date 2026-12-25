@@ -36,16 +36,16 @@ use markdown_editor::{
 };
 
 use super::buffer::FileBuffer;
-use super::header::notice_line;
+use super::header::{KindActions, notice_line};
 use super::table::{Held, TableState};
 use super::{FilePage, spawn_api};
 use crate::models::markdown;
 use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    EmbeddedField, ICON_MD, ICON_SM, RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme,
-    SmoothHoverExt as _, TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone,
-    field_control, ghost_button, hover_scope, secondary_button, skeleton_text, tag,
+    EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
+    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, capsule_surface, field_control,
+    floating_surface, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
 
 pub(super) struct DocumentState {
@@ -1207,20 +1207,21 @@ impl FilePage {
     }
 
     /// What the text can be shown as, besides the editor, and Save for what was typed.
-    pub(super) fn document_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut actions = self.page_actions(cx);
+    pub(super) fn document_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
+        let tools = self.page_actions(cx);
+        let mut named = Vec::new();
         let partial = self.document.is_partial();
         if self.kind == FileKind::Doc
             && self.document.is_loaded()
             && (self.document.rich_unavailable || partial)
         {
             let label = match (self.document.preview, partial) {
-                (true, true) => "View source",
-                (true, false) => "Edit source",
-                (false, _) => "Reading view",
+                (true, true) => "View Source",
+                (true, false) => "Edit Source",
+                (false, _) => "Reading View",
             };
-            actions.push(
-                ghost_button("file-text-preview")
+            named.push(
+                toolbar_button("file-text-preview", &rush)
                     .label(label)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.document.link_selection = None;
@@ -1231,8 +1232,8 @@ impl FilePage {
             );
         }
         if self.document.dirty(cx) {
-            actions.push(
-                secondary_button("file-text-save")
+            named.push(
+                toolbar_button("file-text-save", &rush)
                     .label("Save")
                     .tooltip("Save  ⌘S")
                     .loading(self.document.is_saving())
@@ -1240,7 +1241,7 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        actions
+        KindActions { tools, named }
     }
 
     pub(super) fn document_notice(
@@ -1253,7 +1254,7 @@ impl FilePage {
         if text.has_conflict() {
             actions.push(
                 ghost_button("file-text-reload")
-                    .label("Load the new version")
+                    .label("Load the New Version")
                     .on_click(cx.listener(|this, _, _, cx| this.discard_document(cx)))
                     .into_any_element(),
             );
@@ -1408,17 +1409,12 @@ impl FilePage {
                 let outline = self.render_outline(rush, width, cx);
                 // Under the block being written, where the reader already looks.
                 let mut slash_menu = slash.map(|(suffix_len, items)| {
-                                        v_flex()
+                                        floating_surface(v_flex(), &rush)
                                             .id("slash-command-menu")
                                             .occlude()
                                             .w(px(280.0))
                                             .max_h(px(300.0))
                                             .overflow_y_scroll()
-                                            .bg(rush.surface)
-                                            .border_1()
-                                            .border_color(rush.hair)
-                                            .rounded(RADIUS_LG)
-                                            .shadow(rush.shadow_float())
                                             .p_1p5()
                                             .child(
                                                 div()
@@ -1531,7 +1527,7 @@ impl FilePage {
                                     }))
                                     .child(
                                         div().flex_1().child(
-                                            field_control(Input::new(&link_input))
+                                            field_control(Input::new(&link_input), &rush)
                                                 .aria_label("Link URL"),
                                         ),
                                     )
@@ -1540,7 +1536,7 @@ impl FilePage {
                                             this.finish_link(true, window, cx)
                                         }),
                                     ))
-                                    .child(ghost_button("link-cancel").label("Cancel").on_click(
+                                    .child(crate::theme::cancel_button("link-cancel").on_click(
                                         cx.listener(|this, _, window, cx| {
                                             this.finish_link(false, window, cx)
                                         }),
@@ -1711,7 +1707,7 @@ impl FilePage {
                                                                 "block-add-{id}"
                                                             )))
                                                             .p(px(3.0))
-                                                            .rounded(RADIUS_SM)
+                                                            .rounded(RADIUS_PILL)
                                                             .cursor_pointer()
                                                             .smooth()
                                                             .hover_bg(rush.fill)
@@ -1735,7 +1731,7 @@ impl FilePage {
                                                             )))
                                                             .px(px(3.0))
                                                             .py(px(1.0))
-                                                            .rounded(RADIUS_SM)
+                                                            .rounded(RADIUS_PILL)
                                                             .cursor_grab()
                                                             .bg(if menu_open {
                                                                 rush.fill
@@ -1868,7 +1864,7 @@ impl FilePage {
                                                         let menu_el = menu_open.then(|| {
                                                             let can_up = ix > 0;
                                                             let can_down = ix + 1 < total_blocks;
-                                                            v_flex()
+                                                            floating_surface(v_flex(), &rush)
                                                                 .id(SharedString::from(format!(
                                                                     "block-menu-{id}"
                                                                 )))
@@ -1879,11 +1875,6 @@ impl FilePage {
                                                                 .max_h(px(340.0))
                                                                 .overflow_y_scroll()
                                                                 .occlude()
-                                                                .bg(rush.surface)
-                                                                .border_1()
-                                                                .border_color(rush.hair)
-                                                                .rounded(RADIUS_LG)
-                                                                .shadow(rush.shadow_float())
                                                                 .p_1p5()
                                                                 .on_mouse_down(
                                                                     MouseButton::Left,
@@ -2095,7 +2086,7 @@ impl FilePage {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .rounded(RADIUS_SM)
+                                                .rounded(RADIUS_PILL)
                                                 .cursor_pointer()
                                                 .bg(if active {
                                                     rush.fill
@@ -2125,7 +2116,7 @@ impl FilePage {
                                         };
                                     let link_rich = rich.clone();
                                     wrap.child(
-                                        h_flex()
+                                        capsule_surface(h_flex(), &rush)
                                             .id("doc-selection-toolbar")
                                             .absolute()
                                             .left(pos.x)
@@ -2135,11 +2126,6 @@ impl FilePage {
                                             .gap_0p5()
                                             .items_center()
                                             .occlude()
-                                            .bg(rush.surface)
-                                            .border_1()
-                                            .border_color(rush.hair)
-                                            .rounded(RADIUS_MD)
-                                            .shadow(rush.shadow_float())
                                             .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation();
                                             })
@@ -2216,7 +2202,7 @@ impl FilePage {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .rounded(RADIUS_SM)
+                                                    .rounded(RADIUS_PILL)
                                                     .cursor_pointer()
                                                     .bg(if link_on {
                                                         rush.fill
@@ -2278,7 +2264,7 @@ impl FilePage {
             })
             .when(is_doc && loaded && self.document.shortcuts_open, |root| {
                 root.child(
-                    v_flex()
+                    floating_surface(v_flex(), &rush)
                         .id("doc-shortcuts-popover")
                         .absolute()
                         .top(px(44.0))
@@ -2287,11 +2273,6 @@ impl FilePage {
                         .max_h(px(440.0))
                         .overflow_y_scroll()
                         .occlude()
-                        .bg(rush.surface)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .rounded(RADIUS_LG)
-                        .shadow(rush.shadow_float())
                         .p_4()
                         .gap_3()
                         .child(
@@ -2309,7 +2290,7 @@ impl FilePage {
                                     div()
                                         .id("doc-shortcuts-close")
                                         .p_1()
-                                        .rounded(RADIUS_SM)
+                                        .rounded(RADIUS_PILL)
                                         .cursor_pointer()
                                         .smooth()
                                         .hover_bg(rush.fill)

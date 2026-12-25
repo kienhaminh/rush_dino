@@ -1366,3 +1366,142 @@ async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_bind
         .is_none());
     restarted.stop().await;
 }
+
+/// Main splits a card over two bots and ends its turn: each result wakes it, and only the last
+/// one is worth a message to the operator. The parts share the card's name and areas, which is
+/// no overlap.
+#[tokio::test]
+async fn a_split_card_reaches_the_operator_as_one_answer() {
+    use crate::support::{server::wait_until, tool_llm::ToolHarness};
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
+    let mut bots = Vec::new();
+    for name in ["lyrics", "drums"] {
+        let bot = h
+            .api
+            .post(
+                "/api/agents",
+                json!({"name": name, "systemPrompt": format!("You are {name}."),
+                    "inboxEnabled": true, "greet": false, "create": true}),
+            )
+            .await;
+        bots.push(bot["id"].as_str().unwrap().to_owned());
+    }
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(|request: &Value| {
+        let messages = request["messages"].as_array()?;
+        let last = crate::support::text_of(messages.last()?);
+        last.contains("Incoming team").then(|| {
+            if last.contains("Other teammates are still working") {
+                "[NO_REPLY]".to_owned()
+            } else {
+                "The song kit is ready.".to_owned()
+            }
+        })
+    }));
+    // The drums take longer than the words.
+    let drums = h.llm.pause_request_containing("You are drums.");
+
+    let results = h
+        .steps(
+            "desktop",
+            vec![
+                vec![("tool_search", json!({"query": "team_tasks"}))],
+                vec![(
+                    "team_tasks",
+                    json!({"action": "create", "title": "Song kit", "assigned_agent": "main",
+                        "status": "in_progress", "areas": ["songs/rain"]}),
+                )],
+            ],
+        )
+        .await;
+    let card: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+    let results = h
+        .steps(
+            "desktop",
+            vec![vec![(
+                "team_tasks",
+                json!({"action": "split", "id": card["id"], "subtasks": [
+                    {"title": "Song kit words", "assigned_agent": bots[0]},
+                    {"title": "Song kit drums", "assigned_agent": bots[1]}]}),
+            )]],
+        )
+        .await;
+    let split: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
+    let part = |n: usize| split["subtasks"][n]["id"].clone();
+    h.api
+        .post(
+            "/api/chat",
+            json!({"message": json!({"steps": [[
+                {"tool": "team_tasks", "args": {"action": "dispatch", "id": part(0)}},
+                {"tool": "team_tasks", "args": {"action": "dispatch", "id": part(1)}},
+            ]]}).to_string()}),
+        )
+        .await;
+
+    let pool = h.state.pool();
+    let updates = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM agent_messages m JOIN bots b ON b.id=m.to_agent \
+             WHERE b.is_main=1 AND m.state='processed'",
+        )
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap()
+    };
+    let said = || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT content FROM messages WHERE conversation_id='desktop' AND role='assistant' \
+             AND (content LIKE '%NO_REPLY%' OR content LIKE '%song kit is ready%')",
+        )
+        .fetch_all(pool.as_ref())
+        .await
+        .unwrap()
+    };
+    wait_until("the first result", || async {
+        (updates().await == 1).then_some(())
+    })
+    .await;
+    assert_eq!(said().await, Vec::<String>::new());
+    drums.release();
+    wait_until("the second result", || async {
+        (updates().await == 2).then_some(())
+    })
+    .await;
+    assert_eq!(said().await, ["The song kit is ready."]);
+
+    // Cards that Main makes one by one are its plan just as well.
+    let made = h
+        .steps(
+            "desktop",
+            vec![bots
+                .iter()
+                .zip(["Rain video cover", "Rain video cuts"])
+                .map(|(bot, title)| {
+                    (
+                        "team_tasks",
+                        json!({"action": "create", "title": title, "assigned_agent": bot,
+                            "areas": ["videos/rain"]}),
+                    )
+                })
+                .collect()],
+        )
+        .await;
+    for card in &made {
+        let card: Value = serde_json::from_str(card["content"].as_str().unwrap()).unwrap();
+        h.tool(
+            "desktop",
+            "team_tasks",
+            json!({"action": "dispatch", "id": card["id"]}),
+        )
+        .await;
+    }
+    let overlaps: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM bot_task_notes WHERE body LIKE '%may overlap%') \
+              + (SELECT COUNT(*) FROM agent_messages WHERE content LIKE 'Possible overlap%')",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(overlaps, 0);
+    h.stop().await;
+}

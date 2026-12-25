@@ -1,6 +1,7 @@
 //! Fetching one web page for a bot: the address and every redirect checked against private
 //! networks (a turn from an outside chat gets no allowed private hosts), the body bounded,
-//! and an HTML page reduced to its readable text by a model when one is available.
+//! and an HTML page reduced to its readable text. A model condenses a page that is longer than
+//! what the bot takes in, when one is available.
 
 use std::sync::Arc;
 
@@ -22,6 +23,9 @@ use crate::tool_contract::ToolContext;
 const DEFAULT_MAX_CHARS: usize = 50_000;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 2_000_000;
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
+/// An HTML page up to this length goes to the bot as it is, unless the bot asks for another
+/// length. A model takes longer to condense a page than the bot takes to read it.
+const PLAIN_PAGE_CHARS: usize = 20_000;
 const LLM_INPUT_LIMIT: usize = 40_000;
 const LLM_EXTRACT_MAX_TOKENS: u32 = 2048;
 
@@ -78,6 +82,7 @@ impl PageFetcher {
         max_chars: Option<u64>,
     ) -> Result<FetchedPage> {
         let url_str = url;
+        let asked_chars = max_chars.map(|n| n as usize);
         let max_chars = max_chars
             .map(|n| n as usize)
             .unwrap_or(self.max_chars)
@@ -214,6 +219,7 @@ impl PageFetcher {
                 .turn_provider
                 .clone()
                 .or_else(|| self.provider.clone())
+                .filter(|_| needs_condensing(&plain, asked_chars))
                 .filter(|provider| !(from_channel && provider.is_cli_headless()));
             extracted = if let Some(provider) = provider {
                 match extract_with_llm(&provider, url_str, &plain, ctx).await {
@@ -252,6 +258,14 @@ impl PageFetcher {
             },
         })
     }
+}
+
+/// Whether the page is longer than what the bot takes in as it is.
+fn needs_condensing(plain: &str, asked_chars: Option<usize>) -> bool {
+    plain
+        .chars()
+        .nth(asked_chars.unwrap_or(PLAIN_PAGE_CHARS))
+        .is_some()
 }
 
 fn extract_main_content(html: &str) -> String {

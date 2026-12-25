@@ -228,19 +228,8 @@ async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
 
 #[tokio::test]
 async fn reads_extracted_text_from_pdf_and_office_and_hints_view_image_for_png() {
-    use zip::write::SimpleFileOptions;
-
-    fn write_zip(path: &Path, parts: &[(&str, &str)]) {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            for (name, body) in parts {
-                zip.start_file(*name, SimpleFileOptions::default()).unwrap();
-                zip.write_all(body.as_bytes()).unwrap();
-            }
-            zip.finish().unwrap();
-        }
-        fs::write(path, buf.into_inner()).unwrap();
+    fn write_office(path: &Path, parts: &[(&str, &str)]) {
+        fs::write(path, rushdino_documents::office(parts)).unwrap();
     }
 
     let home = tempfile::tempdir().unwrap();
@@ -248,7 +237,7 @@ async fn reads_extracted_text_from_pdf_and_office_and_hints_view_image_for_png()
     fs::create_dir_all(&work).unwrap();
     let tool = make_tool(home.path().to_owned());
 
-    write_zip(
+    write_office(
         &work.join("note.docx"),
         &[(
             "word/document.xml",
@@ -259,7 +248,7 @@ async fn reads_extracted_text_from_pdf_and_office_and_hints_view_image_for_png()
     assert!(docx_out.contains("[Extracted from DOCX]"), "{docx_out}");
     assert!(docx_out.contains("Docx body line"), "{docx_out}");
 
-    write_zip(
+    write_office(
         &work.join("sheet.xlsx"),
         &[(
             "xl/worksheets/sheet1.xml",
@@ -270,7 +259,7 @@ async fn reads_extracted_text_from_pdf_and_office_and_hints_view_image_for_png()
     assert!(xlsx_out.contains("[Extracted from XLSX]"), "{xlsx_out}");
     assert!(xlsx_out.contains("CellA\t99"), "{xlsx_out}");
 
-    write_zip(
+    write_office(
         &work.join("deck.pptx"),
         &[(
             "ppt/slides/slide1.xml",

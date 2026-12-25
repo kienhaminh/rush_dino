@@ -24,9 +24,9 @@ impl Range {
     fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
-            Self::Last7 => "Last 7 days",
-            Self::Last30 => "Last 30 days",
-            Self::All => "All time",
+            Self::Last7 => "Last 7 Days",
+            Self::Last30 => "Last 30 Days",
+            Self::All => "All Time",
         }
     }
 
@@ -149,25 +149,26 @@ impl BoardView {
             &rush,
             move |page, _, cx| board.update(cx, |this, cx| this.switch_page(page, cx)),
         )
+        .toolbar()
         .into_any_element()
     }
 
     pub(super) fn range_picker(&self, rush: RushTheme, cx: &Context<Self>) -> AnyElement {
         let board = cx.entity();
         let selected = self.range;
-        ghost_button("board-created-range")
-            .child(
+        theme::toolbar_button("board-created-range", &rush)
+            .child(theme::menu_label(
                 h_flex()
                     .gap_1p5()
                     .child(div().text_color(rush.text_muted).child("Created"))
-                    .child(selected.label())
-                    .child(Icon::new(IconName::ChevronDown).size(ICON_SM)),
-            )
+                    .child(selected.label()),
+                &rush,
+            ))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for range in [Range::Today, Range::Last7, Range::Last30, Range::All] {
                     let board = board.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(range.label())
+                        MenuItem::new(range.label())
                             .checked(range == selected)
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {
@@ -189,12 +190,7 @@ impl BoardView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = [
-            rush.icon,
-            rush.accent,
-            rush.attention_fill,
-            rush.success_fill,
-        ];
+        let colors = [rush.icon, rush.live, rush.attention_fill, rush.success_fill];
         let mut bar = h_flex().w_full().gap(px(2.)).h(px(4.));
         let mut legend = h_flex().w_full().gap_1().flex_wrap().items_center();
         for (i, column) in BOARD_COLUMNS.iter().enumerate() {
@@ -329,33 +325,30 @@ impl BoardView {
             } else {
                 format!("Filters ({n})")
             })
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, window, cx| {
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
                 for (label, options) in &sections {
                     let options = options.clone();
                     let board = board.clone();
                     let filter = filter.clone();
-                    menu = menu.submenu(*label, window, cx, move |mut sub, _, _| {
-                        for (name, choice) in &options {
-                            let selected = choice.selected(&filter);
-                            let board = board.clone();
-                            let choice = choice.clone();
-                            sub = sub.item(
-                                PopupMenuItem::new(name.clone()).checked(selected).on_click(
-                                    move |_, _, cx| {
-                                        board.update(cx, |this, cx| {
-                                            choice.toggle(&mut this.filter);
-                                            cx.notify()
-                                        });
-                                    },
-                                ),
-                            );
-                        }
-                        sub
-                    });
+                    let mut sub = Menu::default();
+                    for (name, choice) in &options {
+                        let selected = choice.selected(&filter);
+                        let board = board.clone();
+                        let choice = choice.clone();
+                        sub = sub.item(MenuItem::new(name.clone()).checked(selected).on_click(
+                            move |_, _, cx| {
+                                board.update(cx, |this, cx| {
+                                    choice.toggle(&mut this.filter);
+                                    cx.notify()
+                                });
+                            },
+                        ));
+                    }
+                    menu = menu.submenu(*label, sub);
                 }
                 let board = board.clone();
                 menu.item(
-                    PopupMenuItem::new("Unassigned")
+                    MenuItem::new("Unassigned")
                         .checked(filter.unassigned)
                         .on_click(move |_, _, cx| {
                             board.update(cx, |this, cx| {
@@ -388,7 +381,7 @@ impl BoardView {
                 .child(
                     div()
                         .w(px(SEARCH_WIDTH).min(available * 0.30))
-                        .child(field_control(Input::new(&self.search)).cleanable(true)),
+                        .child(search_field(&self.search, &rush)),
                 )
                 .child(self.filters_menu(tasks, cx))
                 .child(picker)
