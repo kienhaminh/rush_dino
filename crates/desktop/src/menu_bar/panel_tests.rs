@@ -118,6 +118,29 @@ mod moves {
         assert_eq!((whole.solid, whole.content), (1.0, 1.0));
     }
 
+    // Failure cases: an empty sheet stands there before its text comes, or the sheet closes over
+    // text that can still be read.
+    #[gpui::test]
+    fn its_text_comes_early_and_goes_first(cx: &mut TestAppContext) {
+        let (_, view, cx) = panel(cx);
+        view.update(cx, |view, cx| view.unfold(cx));
+        draw(cx);
+        let out = frames(&view, 400, cx);
+        assert!(out[5].0.content > 0.3, "{out:?}");
+
+        view.update(cx, |view, cx| view.closes(cx));
+        draw(cx);
+        let whole = out.last().unwrap().0.sheet.size.height;
+        let back = frames(&view, 260, cx);
+        for (outline, _) in &back {
+            assert!(
+                outline.content < 0.1 || outline.sheet.size.height > whole * 0.8,
+                "{back:?}"
+            );
+        }
+        assert_eq!(back.last().unwrap().0.solid, 0.0);
+    }
+
     // Failure case: someone who asked macOS for less motion still sees the panel move.
     #[gpui::test]
     fn with_less_motion_it_is_simply_there(cx: &mut TestAppContext) {

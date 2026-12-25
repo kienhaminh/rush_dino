@@ -14,7 +14,7 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use super::brief::{Brief, DINO, Line, Opens, bot_name, brief};
 use super::model;
-use super::shape::{Outline, PANEL_WIDTH, ground, sheet_origin};
+use super::shape::{Outline, PANEL_WIDTH, Trail, ground, sheet_origin};
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, NewConversation,
     OpenSettings, Quit,
@@ -109,6 +109,9 @@ pub struct PanelView {
     arrow: Pixels,
     open: bool,
     outline: Outline,
+    /// What the glass under it has been told, on its way to the outline.
+    glass: Outline,
+    trail: Trail,
     board: Scrolls,
     /// Dino's last reply had not been seen when the panel opened.
     news: bool,
@@ -155,6 +158,7 @@ impl PanelView {
                 super::fit(cx);
             }),
         ];
+        let folded = Outline::new((0.0, 0.0), FIRST_HEIGHT, PANEL_WIDTH / 2.0);
         Self {
             app_state,
             composer,
@@ -167,7 +171,9 @@ impl PanelView {
             fits: FIRST_HEIGHT,
             arrow: PANEL_WIDTH / 2.0,
             open: false,
-            outline: Outline::new(0.0, FIRST_HEIGHT, PANEL_WIDTH / 2.0),
+            outline: folded,
+            glass: folded,
+            trail: Trail::new(folded),
             board: Scrolls::default(),
             news: false,
             send_error: None,
@@ -183,6 +189,10 @@ impl PanelView {
     /// What the sheet looks like now.
     pub fn outline(&self) -> Outline {
         self.outline
+    }
+
+    pub(super) fn glass(&self) -> Outline {
+        self.glass
     }
 
     /// About to show, with this much height left on the display. `news` is that Dino has replied
@@ -296,9 +306,13 @@ impl PanelView {
         };
         let height = follow("menu-bar-height", self.height, window, cx);
         let arrow = follow("menu-bar-arrow", self.arrow, window, cx);
-        let open = theme::unfold_share("menu-bar-unfold", self.open, window, cx);
+        let open = theme::unfold_shares(self.open, window, cx);
         self.outline = Outline::new(open, height, arrow);
-        super::shape(&self.outline, cx);
+        self.glass = self.trail.follow(self.outline);
+        super::shape(&self.glass, cx);
+        if self.glass != self.outline {
+            window.request_animation_frame();
+        }
         let fits = if height == self.height {
             height
         } else {
