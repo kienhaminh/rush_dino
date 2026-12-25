@@ -122,7 +122,7 @@ pub(super) fn render(
                     proposal_row(proposal, is_selected, rush, cx)
                 })
                 .collect();
-            sections.push(parts::group("Proposals to review", Some(count), rows, rush));
+            sections.push(parts::group("Proposals to Review", Some(count), rows, rush));
         }
         for (label, items) in [("Yours", yours), ("Built-in", built_in)] {
             if items.is_empty() {
@@ -267,7 +267,7 @@ fn render_proposal_inspector(
     body.push(parts::section("Proposal", rows, rush));
     if !proposal.diff.trim().is_empty() {
         body.push(parts::section(
-            "Proposed diff",
+            "Proposed Diff",
             vec![
                 div()
                     .w_full()
@@ -311,9 +311,9 @@ fn render_proposal_inspector(
                                 "Applying…"
                             }
                         } else if is_new_playbook {
-                            "Install playbook"
+                            "Install Playbook"
                         } else {
-                            "Apply update"
+                            "Apply Update"
                         })
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
@@ -338,7 +338,7 @@ fn render_proposal_inspector(
     let shadow = cx.rush_theme().shadow_float();
     parts::inspector(
         "brain-skill-proposal-inspector",
-        "Skill proposal".to_owned(),
+        "Skill Proposal".to_owned(),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),
@@ -391,10 +391,10 @@ fn render_inspector(
     if !skill.description.is_empty() {
         body.push(parts::body_text(skill.description.clone(), rush));
     }
-    body.push(parts::section("Who can use it", rows, rush));
+    body.push(parts::section("Who Can Use It", rows, rush));
     if !skill.path.is_empty() {
         body.push(parts::section(
-            "Where it lives",
+            "Where It Lives",
             vec![
                 div()
                     .text_color(rush.text_muted)

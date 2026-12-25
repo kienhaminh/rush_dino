@@ -287,10 +287,10 @@ impl SignInStep {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Start => "Sign in",
-            Self::Waiting => "Signing in…",
-            Self::PasteCode { .. } => "Finish sign-in",
-            Self::Retry => "Try again",
+            Self::Start => "Sign In",
+            Self::Waiting => "Signing In…",
+            Self::PasteCode { .. } => "Finish Sign-In",
+            Self::Retry => "Try Again",
         }
     }
 

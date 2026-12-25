@@ -164,11 +164,11 @@ impl FilePage {
         };
         let actions = vec![
             ghost_button("file-version-close")
-                .label("Back to now")
+                .label("Back to Now")
                 .on_click(cx.listener(|this, _, _, cx| this.close_office_version(cx)))
                 .into_any_element(),
             ghost_button("file-version-restore")
-                .label("Restore this version")
+                .label("Restore This Version")
                 .on_click(cx.listener(|this, _, _, cx| this.restore_office_version(cx)))
                 .into_any_element(),
         ];

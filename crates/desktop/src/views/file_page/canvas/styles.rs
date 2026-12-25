@@ -176,7 +176,7 @@ pub(super) fn color_control(
             };
             let pick = pick.clone();
             menu.separator().item(
-                MenuItem::new("A color of its own")
+                MenuItem::new("A Color of Its Own")
                     .on_click(move |_, _, cx| pick(custom.clone(), cx)),
             )
         }
@@ -408,7 +408,7 @@ impl FilePage {
             }
             return out;
         }
-        let mut out = vec![heading("Shared styles")];
+        let mut out = vec![heading("Shared Styles")];
         out.push(
             muted(if self.is_deck() {
                 "A change here shows on every slide that uses it."
@@ -429,7 +429,7 @@ impl FilePage {
         v_flex()
             .gap_2()
             .items_start()
-            .child(section_label("Shared styles", rush))
+            .child(section_label("Shared Styles", rush))
             .child(
                 div()
                     .type_size(TYPE_MICRO)
@@ -441,7 +441,7 @@ impl FilePage {
             )
             .child(
                 secondary_button("canvas-ask-styles")
-                    .label("Ask the team to set it up")
+                    .label("Ask the Team to Set It Up")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.team.update(cx, |team, cx| {
                             team.suggest(ASK_FOR_STYLES.to_owned(), window, cx);
@@ -519,8 +519,8 @@ impl FilePage {
             .into_any_element();
         std::iter::once(head)
             .chain(group("Colors", colors))
-            .chain(group("Text styles", styles))
-            .chain(group("Other values", others))
+            .chain(group("Text Styles", styles))
+            .chain(group("Other Values", others))
             .collect()
     }
 

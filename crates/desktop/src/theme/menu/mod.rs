@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_menu_with_nothing_to_choose_is_empty() {
-        assert!(Menu::default().label("File type").separator().is_empty());
+        assert!(Menu::default().label("File Type").separator().is_empty());
         assert!(!Menu::default().item(MenuItem::new("Copy")).is_empty());
     }
 
@@ -429,7 +429,7 @@ mod tests {
                 Menu::default()
                     .min_w(px(200.0))
                     .item(MenuItem::new("Cut").keys("⌘X"))
-                    .item(MenuItem::new("Copy files here…").keys("⌘O"))
+                    .item(MenuItem::new("Copy Files Here…").keys("⌘O"))
                     .draw(popup, window, cx)
             });
             gpui_component::Root::new(menu, window, cx)

@@ -655,7 +655,7 @@ fn render_blocked(blocked: &[BlockedAddress], rush: &RushTheme) -> AnyElement {
         .into_any_element()
     });
     settings_group(
-        Some("Shut out for now"),
+        Some("Shut Out for Now"),
         None,
         Some("An address that fails to sign in 20 times in 5 minutes waits 15 minutes."),
         rows.collect::<Vec<_>>(),
@@ -677,7 +677,7 @@ fn render_add_computer(
         .as_ref()
         .filter(|code| code.made_at.elapsed().as_secs() < code.expires_in_secs);
     let Some(code) = live_code else {
-        return settings_add_row("device-code-make", "Add a computer", rush)
+        return settings_add_row("device-code-make", "Add a Computer", rush)
             .on_click(cx.listener(|this, _, _, cx| this.make_connect_code(cx)))
             .into_any_element();
     };

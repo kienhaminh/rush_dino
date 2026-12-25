@@ -7,8 +7,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, h_flex, scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, Icon, Selectable as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -122,11 +121,7 @@ fn render_header(
                         .text_color(rush.icon),
                 )
                 .children(label)
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
             let set = |change: fn(&mut BrainView)| {
@@ -152,7 +147,7 @@ fn render_header(
                         }),
                 );
             }
-            menu = menu.separator().label("Learned by").item(
+            menu = menu.separator().label("Learned By").item(
                 MenuItem::new("Anyone")
                     .checked(filter.actor.is_none())
                     .on_click(set(|view| view.filter.actor = None)),
@@ -254,11 +249,7 @@ fn scope_picker(
                 .text_color(rush.text)
                 .child(div().text_color(rush.text_muted).child("Scope"))
                 .child(div().child(current_label))
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
             let mut menu = menu.min_w(px(200.0));
@@ -481,7 +472,7 @@ fn render_collisions_section(
                         .items_center()
                         .child(
                             crate::theme::secondary_button(("col-keep-new", idx))
-                                .label("Keep newer")
+                                .label("Keep Newer")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_new.update(cx, |s, cx| {
@@ -491,7 +482,7 @@ fn render_collisions_section(
                         )
                         .child(
                             crate::theme::secondary_button(("col-keep-old", idx))
-                                .label("Keep older")
+                                .label("Keep Older")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_old.update(cx, |s, cx| {
@@ -505,7 +496,7 @@ fn render_collisions_section(
                         )
                         .child(
                             ghost_button(("col-keep-both", idx))
-                                .label("Keep both")
+                                .label("Keep Both")
                                 .disabled(pending)
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     app_both.update(cx, |s, cx| {
@@ -518,7 +509,7 @@ fn render_collisions_section(
         })
         .collect();
     Some(parts::group(
-        "Near collisions",
+        "Near Collisions",
         Some(collisions.len()),
         rows,
         rush,
@@ -915,7 +906,7 @@ fn render_inspector(
         .into_iter()
         .map(|change| change_step(view, data, context, change, now, rush, cx))
         .collect();
-    // The avatars in "Who can use it" ring in the panel's own face.
+    // The avatars in "Who Can Use It" ring in the panel's own face.
     let face = if floating { rush.raised } else { rush.canvas };
     let names = &context.names;
 
@@ -990,11 +981,11 @@ fn render_inspector(
         }
         body.push(parts::stats(stats, rush));
         body.push(parts::section(
-            "Where it came from",
+            "Where It Came From",
             parts::trail(steps, rush),
             rush,
         ));
-        body.push(parts::section("Who can use it", who, rush));
+        body.push(parts::section("Who Can Use It", who, rush));
 
         let mut title = vec![names.label(scope)];
         if guidance {
@@ -1045,8 +1036,8 @@ fn render_inspector(
                 ],
                 rush,
             ),
-            parts::section("Where it came from", parts::trail(steps, rush), rush),
-            parts::section("Who can use it", who, rush),
+            parts::section("Where It Came From", parts::trail(steps, rush), rush),
+            parts::section("Who Can Use It", who, rush),
         ];
         (
             vec![names.label(&scope), EntryKind::Pinned.label().to_owned()],

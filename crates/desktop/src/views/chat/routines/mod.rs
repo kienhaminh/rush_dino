@@ -53,7 +53,7 @@ use crate::theme::error_line;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    detail_heading, detail_list, field_control, ghost_button, list_row, primary_button, toggle,
+    detail_heading, detail_list, field_control, list_row, primary_button, toggle,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -581,7 +581,7 @@ impl RoutinesDialog {
             .skill_name
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or("None (custom prompt)")
+            .unwrap_or("None (Custom Prompt)")
             .to_owned();
         let playbook_options = self.skills.clone();
         let is_new = !editing;
@@ -593,7 +593,7 @@ impl RoutinesDialog {
                 move |menu, _, _| {
                     let entity_none = entity.clone();
                     let mut menu = menu.min_w(px(220.0)).item(
-                        MenuItem::new("None (custom prompt)")
+                        MenuItem::new("None (Custom Prompt)")
                             .checked(selected.is_none())
                             .on_click(move |_, _, cx| {
                                 entity_none.update(cx, |this, cx| {
@@ -772,9 +772,9 @@ impl RoutinesDialog {
             .gap_3()
             .child(detail_heading(
                 if editing {
-                    "Edit routine"
+                    "Edit Routine"
                 } else {
-                    "New routine"
+                    "New Routine"
                 },
                 rush,
             ))
@@ -837,8 +837,7 @@ impl RoutinesDialog {
             .child(
                 crate::theme::dialog_footer()
                     .child(
-                        ghost_button("routine-cancel")
-                            .label("Cancel")
+                        crate::theme::cancel_button("routine-cancel")
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.close_form(cx))),
                     )
@@ -847,8 +846,8 @@ impl RoutinesDialog {
                             .label(match (self.saving, editing) {
                                 (true, true) => "Saving…",
                                 (true, false) => "Creating…",
-                                (false, true) => "Save changes",
-                                (false, false) => "Create routine",
+                                (false, true) => "Save Changes",
+                                (false, false) => "Create Routine",
                             })
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
@@ -931,7 +930,7 @@ impl RoutinesDialog {
                         })),
                 )
                 .child(
-                    action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit routine")
+                    action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit Routine")
                         .disabled(busy || self.saving)
                         .on_click(cx.listener({
                             let id = id.clone();
@@ -955,21 +954,21 @@ impl RoutinesDialog {
                             let (runs_id, delete_id) = (id.clone(), id.clone());
                             menu.min_w(px(160.0))
                                 .item(
-                                    MenuItem::new(if history { "Hide runs" } else { "Show runs" })
+                                    MenuItem::new(if history { "Hide Runs" } else { "Show Runs" })
                                         .on_click(move |_, _, cx| {
                                             show.update(cx, |this, cx| {
                                                 this.toggle_runs(runs_id.clone(), cx)
                                             });
                                         }),
                                 )
-                                .item(MenuItem::new("Delete routine").destructive().on_click(
+                                .item(MenuItem::new("Delete Routine").destructive().on_click(
                                     move |_, window, cx| {
                                         let (view, id) = (hide.clone(), delete_id.clone());
                                         crate::theme::confirm_dialog(
                                             crate::theme::Confirm {
                                                 title: "Delete this routine?".into(),
                                                 body: "It won't run again.".into(),
-                                                action: "Delete routine".into(),
+                                                action: "Delete Routine".into(),
                                                 destructive: true,
                                             },
                                             move |_, cx| {
@@ -1115,7 +1114,7 @@ impl RoutinesDialog {
             }))
             .type_size(TYPE_SECONDARY)
             .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
-            .child("New routine")
+            .child("New Routine")
             .into_any_element()
     }
 }
@@ -1171,7 +1170,7 @@ impl Render for RoutinesDialog {
                             .map(|(ix, routine)| self.render_routine(routine, ix, &rush, cx))
                             .collect();
                         sections = sections
-                            .child(detail_heading("Pending check-ins", &rush))
+                            .child(detail_heading("Pending Check-Ins", &rush))
                             .child(detail_list(rows, &rush));
                     }
                     let mut recurring_rows: Vec<AnyElement> =

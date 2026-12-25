@@ -1004,7 +1004,7 @@ fn render_transcript_row(
             let label = if *hidden_turns > 0 {
                 format!("Show earlier turns ({hidden_turns})")
             } else {
-                "Show earlier turns".to_owned()
+                "Show Earlier Turns".to_owned()
             };
             h_flex()
                 .w_full()
@@ -1755,7 +1755,7 @@ pub fn render_transcript_area(
                                             .type_size(TYPE_SECONDARY)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rush.text)
-                                            .child("Jump to latest"),
+                                            .child("Jump to Latest"),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll_to_bottom(cx);
@@ -1880,7 +1880,7 @@ fn render_transcript_header(
                 let dot_color = if waiting {
                     rush.attention_fill
                 } else {
-                    rush.accent
+                    rush.live
                 };
                 h_flex()
                     .ml_2()

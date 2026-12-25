@@ -145,7 +145,7 @@ fn server_row(
         let target = server.name.clone();
         trailing.push(
             secondary_button(("mcp-server-sign-in", idx))
-                .label("Sign in")
+                .label("Sign In")
                 .disabled(state.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sign_in_connector(target.clone(), cx);
@@ -173,7 +173,7 @@ fn server_row(
             if tools_changed {
                 let (target, view) = (name.clone(), entity.clone());
                 menu = menu.item(
-                    MenuItem::new("Mark tools reviewed").on_click(move |_, _, cx| {
+                    MenuItem::new("Mark Tools Reviewed").on_click(move |_, _, cx| {
                         let target = target.clone();
                         view.update(cx, |this, cx| {
                             this.mark_connector_tools_reviewed(target, cx)
@@ -183,14 +183,14 @@ fn server_row(
             }
             if can_sign_out {
                 let (target, view) = (name.clone(), entity.clone());
-                menu = menu.item(MenuItem::new("Sign out").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Sign Out").on_click(move |_, _, cx| {
                     let target = target.clone();
                     view.update(cx, |this, cx| this.sign_out_connector(target, cx));
                 }));
             }
             let (target, view) = (name.clone(), entity.clone());
             menu.item(
-                MenuItem::new("Remove server")
+                MenuItem::new("Remove Server")
                     .destructive()
                     .on_click(move |_, _, cx| {
                         let target = target.clone();

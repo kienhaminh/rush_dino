@@ -302,7 +302,7 @@ impl FilePage {
             let edited = self.document.dirty(cx);
             let mut actions = vec![
                 ghost_button("file-version-close")
-                    .label("Back to now")
+                    .label("Back to Now")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.document.page.earlier = None;
                         cx.notify();
@@ -312,7 +312,7 @@ impl FilePage {
             if !edited {
                 actions.push(
                     ghost_button("file-version-restore")
-                        .label("Restore this version")
+                        .label("Restore This Version")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.restore_version(window, cx)),
                         )
@@ -328,7 +328,7 @@ impl FilePage {
         }
         if let Some(failed) = &state.failed {
             let again = ghost_button("file-page-again")
-                .label("Run again")
+                .label("Run Again")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.document.page.failed = None;
                     cx.notify();
@@ -346,7 +346,7 @@ impl FilePage {
         };
         let actions = vec![
             ghost_button("file-page-ask")
-                .label("Ask the team to fix it")
+                .label("Ask the Team to Fix It")
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_a_fix(window, cx)))
                 .into_any_element(),
             action_icon("file-page-problems-hide", KitIcon::X, "Hide")

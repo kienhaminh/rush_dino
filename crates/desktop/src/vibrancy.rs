@@ -93,7 +93,7 @@ pub fn pretend(backdrop: Backdrop, cx: &mut App) {
 }
 
 /// Re-reads Reduce transparency (on window activation) and full screen, changes what lies under
-/// the frame, and follows Reduce Motion. A window that never opted in (screenshot windows, which
+/// the frame, and follows Reduce Motion and the accent picked for the whole Mac. A window that never opted in (screenshot windows, which
 /// set their own motion) is left alone.
 pub fn refresh(window: &mut Window, cx: &mut App) {
     let Some(frame) = cx.try_global::<WindowFrame>() else {
@@ -101,6 +101,7 @@ pub fn refresh(window: &mut Window, cx: &mut App) {
     };
     let (was, glass) = (frame.backdrop, frame.glass.clone());
     crate::theme::sync_reduce_motion(cx);
+    let recolored = crate::theme::accent::follow_system(cx);
     let now = backdrop(
         cfg!(target_os = "macos"),
         glass.is_some(),
@@ -108,6 +109,11 @@ pub fn refresh(window: &mut Window, cx: &mut App) {
         window.is_fullscreen(),
     );
     if now == was {
+        if recolored {
+            let preference = crate::theme::RushTheme::global(cx).preference;
+            crate::theme::apply_appearance(preference, Some(window), cx);
+            window.refresh();
+        }
         return;
     }
     cx.set_global(WindowFrame {

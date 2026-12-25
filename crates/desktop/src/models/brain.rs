@@ -528,7 +528,7 @@ impl KindFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All kinds",
+            Self::All => "All Kinds",
             Self::Memory => "Memory",
             Self::Guidance => "Guidance",
             Self::Pinned => "Pinned",
@@ -564,7 +564,7 @@ pub enum StatusFilter {
 impl StatusFilter {
     pub fn label(self) -> &'static str {
         match self {
-            Self::InUse => "In use",
+            Self::InUse => "In Use",
             Self::Retired => "Retired",
         }
     }
@@ -581,7 +581,7 @@ impl Order {
     pub fn label(self) -> &'static str {
         match self {
             Self::Recent => "Recent",
-            Self::MostUsed => "Most used",
+            Self::MostUsed => "Most Used",
         }
     }
 }
@@ -1151,9 +1151,9 @@ pub fn can_undo(change: &BrainChange, state: Option<&UndoState>) -> bool {
 
 /// The three reasons the server takes for an undo, with their menu labels.
 pub const UNDO_REASONS: [(&str, &str); 3] = [
-    ("wrong", "Undo: it is wrong"),
-    ("unclear", "Undo: it is unclear"),
-    ("not_now", "Undo: not now"),
+    ("wrong", "Undo: It Is Wrong"),
+    ("unclear", "Undo: It Is Unclear"),
+    ("not_now", "Undo: Not Now"),
 ];
 
 /// A refused undo as one sentence: 409 means the change can no longer be undone.

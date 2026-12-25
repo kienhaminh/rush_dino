@@ -886,9 +886,9 @@ impl FilePage {
                     secondary_button("canvas-empty-create")
                         .icon(KitIcon::Plus)
                         .label(if self.is_deck() {
-                            "New slide"
+                            "New Slide"
                         } else {
-                            "New frame"
+                            "New Frame"
                         })
                         .disabled(self.canvas_is_creating())
                         .on_click(cx.listener(|this, _, _, cx| this.create_canvas_frame(cx))),
@@ -907,9 +907,9 @@ impl FilePage {
 
     fn new_frame_button(&self) -> crate::theme::ThemeButton {
         let (icon, label) = if self.is_deck() {
-            (KitIcon::Presentation, "New slide")
+            (KitIcon::Presentation, "New Slide")
         } else {
-            (KitIcon::PanelsTopLeft, "New frame")
+            (KitIcon::PanelsTopLeft, "New Frame")
         };
         action_icon("canvas-add-frame", icon, label)
     }

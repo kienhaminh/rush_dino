@@ -473,13 +473,13 @@ impl FilePage {
             if draft.buffer.has_conflict() {
                 actions.extend([
                     ghost_button("canvas-copy-draft")
-                        .label("Save draft copy")
+                        .label("Save Draft Copy")
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.export_canvas_draft(&copy, cx)),
                         )
                         .into_any_element(),
                     ghost_button("canvas-use-latest")
-                        .label("Use latest")
+                        .label("Use Latest")
                         .on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.reload_canvas_draft(&reload, cx)
@@ -490,7 +490,7 @@ impl FilePage {
             } else {
                 actions.push(
                     ghost_button("canvas-retry")
-                        .label("Retry save")
+                        .label("Retry Save")
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.flush_canvas_frame(&retry, cx)),
                         )

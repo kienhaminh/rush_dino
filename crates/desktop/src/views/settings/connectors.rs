@@ -31,8 +31,8 @@ use crate::client::{ApiClient, ApiError, loopback_redirect::LoopbackRedirect};
 use crate::state::{NavSection, SettingsSectionKind};
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_MICRO, TYPE_SECONDARY, action_icon, search_field, secondary_button,
+    self, KeyboardStop as _, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, action_icon, search_field, secondary_button,
 };
 
 use super::components::{DotTone, inline_feedback, page_title_row};
@@ -400,7 +400,7 @@ pub fn client_form_text(issuer: Option<&str>) -> (&'static str, &'static str) {
         ),
         _ => (
             "This server does not register apps by itself. Paste the OAuth client ID (or client file) you made for RushDino there, with its secret on the next line if it has one.",
-            "Open setup page",
+            "Open Setup Page",
         ),
     }
 }
@@ -1026,7 +1026,7 @@ pub fn render_connectors_section(
         "connector-source",
         &[
             (SettingsSectionKind::Connectors, "Apps"),
-            (SettingsSectionKind::McpServers, "MCP servers"),
+            (SettingsSectionKind::McpServers, "MCP Servers"),
         ],
         active,
         rush,
@@ -1135,7 +1135,7 @@ fn render_lists(
         .map(|(idx, connector)| connector_row(view, idx, connector, rush, cx))
         .collect();
     if !added.is_empty() {
-        sections.push(section("Your connectors", added, None, rush));
+        sections.push(section("Your Connectors", added, None, rush));
     }
 
     let mut offered: Vec<AnyElement> = Vec::new();
@@ -1167,9 +1167,19 @@ pub(super) fn section(
     v_flex()
         .w_full()
         .gap_2()
-        .child(theme::detail_heading(title.to_owned(), rush))
-        // Rows reach past the section by their inset, so their logos line up with its title.
-        .child(v_flex().mx(px(-ROW_INSET)).children(rows))
+        .child(theme::detail_heading(title.to_owned(), rush).px(theme::GROUP_INSET))
+        .child(theme::grouped_rows(
+            // Rows reach past the sheet's inset by their own, so their logos line up with the
+            // title.
+            rows.into_iter().map(|row| {
+                div()
+                    .mx(px(-ROW_INSET))
+                    .py(px(3.0))
+                    .child(row)
+                    .into_any_element()
+            }),
+            rush,
+        ))
         .children(panel.map(|panel| div().w_full().pt_2().child(panel)))
         .into_any_element()
 }
@@ -1211,7 +1221,7 @@ fn connector_row(
     {
         actions.push(
             secondary_button(("connector-sign-in", idx))
-                .label("Sign in")
+                .label("Sign In")
                 .disabled(state.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.sign_in_github(window, cx)))
                 .into_any_element(),
@@ -1220,7 +1230,7 @@ fn connector_row(
         let target = connector.name.clone();
         actions.push(
             secondary_button(("connector-sign-in", idx))
-                .label("Sign in")
+                .label("Sign In")
                 .disabled(state.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.sign_in_connector(target.clone(), cx);
@@ -1244,7 +1254,7 @@ fn connector_row(
             if tools_changed {
                 let (entity, name) = (view_entity.clone(), target.clone());
                 menu = menu.item(
-                    MenuItem::new("Mark tools reviewed").on_click(move |_, _, cx| {
+                    MenuItem::new("Mark Tools Reviewed").on_click(move |_, _, cx| {
                         let name = name.clone();
                         entity.update(cx, |this, cx| this.mark_connector_tools_reviewed(name, cx));
                     }),
@@ -1252,14 +1262,14 @@ fn connector_row(
             }
             if can_sign_out {
                 let (entity, name) = (view_entity.clone(), target.clone());
-                menu = menu.item(MenuItem::new("Sign out").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Sign Out").on_click(move |_, _, cx| {
                     let name = name.clone();
                     entity.update(cx, |this, cx| this.sign_out_connector(name, cx));
                 }));
             }
             let (entity, name) = (view_entity.clone(), target.clone());
             menu.item(
-                MenuItem::new("Remove connector")
+                MenuItem::new("Remove Connector")
                     .destructive()
                     .on_click(move |_, _, cx| {
                         let name = name.clone();
@@ -1408,7 +1418,7 @@ impl RowView {
             let hover = if self.selected {
                 rush.selection
             } else {
-                rush.item
+                rush.fill
             };
             row = row
                 .keyboard_stop()
@@ -1429,8 +1439,7 @@ impl RowView {
                     .child(
                         div()
                             .truncate()
-                            .type_size(TYPE_BODY)
-                            .font_weight(FontWeight::MEDIUM)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(self.title),
                     )

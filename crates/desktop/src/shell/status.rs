@@ -263,7 +263,7 @@ pub fn render_status_banner(app_state: &Entity<AppState>, cx: &App) -> Option<An
                 .when(guidance.is_some(), |this| {
                     this.child(
                         secondary_button("status-banner-switch-server")
-                            .label("Switch server")
+                            .label("Switch Server")
                             .on_click(move |_, _, cx| {
                                 state_for_switch.update(cx, |s, cx| s.open_server_connect(cx))
                             }),

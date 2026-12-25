@@ -509,7 +509,7 @@ fn render_accounts(
         let add = has_subscription.then(|| {
             secondary_button(("add-subscription", idx))
                 .icon(KitIcon::Plus)
-                .label("Add account")
+                .label("Add Account")
                 .disabled(busy || view.subscription_pending())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_add_subscription(provider, window, cx)
@@ -530,7 +530,7 @@ fn render_accounts(
                 ));
             } else {
                 let sign_in = secondary_button(("add-plan-sign-in", idx))
-                    .label("Sign in")
+                    .label("Sign In")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.start_subscription_sign_in(
@@ -568,7 +568,7 @@ fn render_accounts(
     if !list.subscriptions.is_empty() {
         groups.push(
             settings_group(
-                Some("Other subscriptions"),
+                Some("Other Subscriptions"),
                 None,
                 None,
                 rows_of(&list.subscriptions, cx),
@@ -609,7 +609,7 @@ fn render_accounts(
 
     let keys = rows_of(&list.keys, cx);
     if !keys.is_empty() {
-        groups.push(settings_group(Some("API keys"), None, None, keys, rush).into_any_element());
+        groups.push(settings_group(Some("API Keys"), None, None, keys, rush).into_any_element());
     }
     groups
 }
@@ -688,7 +688,7 @@ fn account_row(
         let profile = account.key.clone();
         trailing.push(
             secondary_button(("account-sign-in", idx))
-                .label("Sign in")
+                .label("Sign In")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.start_subscription_sign_in(
@@ -715,7 +715,7 @@ fn account_row(
         if cli.install_command.is_some() {
             trailing.push(
                 secondary_button(("account-install", idx))
-                    .label(if failed { "Try again" } else { "Install…" })
+                    .label(if failed { "Try Again" } else { "Install…" })
                     .loading(installing)
                     .disabled(busy || installing || other_installing)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -750,7 +750,7 @@ fn account_row(
         let id = cli.id.clone();
         trailing.push(
             secondary_button(("account-cli-sign-in", idx))
-                .label("Sign in…")
+                .label("Sign In…")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open_cli_dialog(CliDialog::SignIn(id.clone()), cx)
@@ -799,7 +799,7 @@ fn account_row(
                     let profile = profile_id.clone();
                     menu = match *item {
                         AccountAction::SignInAgain(kind, name) => menu.item(
-                            MenuItem::new("Sign in again").on_click(move |_, window, cx| {
+                            MenuItem::new("Sign In Again").on_click(move |_, window, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.start_subscription_sign_in(
                                         kind,
@@ -812,7 +812,7 @@ fn account_row(
                             }),
                         ),
                         AccountAction::ReplaceKey(field) => {
-                            menu.item(MenuItem::new("Replace key").on_click(move |_, _, cx| {
+                            menu.item(MenuItem::new("Replace Key").on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {
                                     this.connectors.panel = Some(Panel::Key(field));
                                     cx.notify();
@@ -820,7 +820,7 @@ fn account_row(
                             }))
                         }
                         AccountAction::RemoveKey(field) => {
-                            menu.item(MenuItem::new("Remove key").destructive().on_click(
+                            menu.item(MenuItem::new("Remove Key").destructive().on_click(
                                 move |_, window, cx| {
                                     entity.update(cx, |this, cx| {
                                         this.save_credential_field(field, true, Some(window), cx);
@@ -920,14 +920,14 @@ fn key_menu(
             let replace = view_entity.clone();
             let remove = view_entity.clone();
             menu.min_w(px(160.0))
-                .item(MenuItem::new("Replace key").on_click(move |_, _, cx| {
+                .item(MenuItem::new("Replace Key").on_click(move |_, _, cx| {
                     replace.update(cx, |this, cx| {
                         this.connectors.panel = Some(Panel::Key(field));
                         cx.notify();
                     });
                 }))
                 .item(
-                    MenuItem::new("Remove key")
+                    MenuItem::new("Remove Key")
                         .destructive()
                         .on_click(move |_, window, cx| {
                             remove.update(cx, |this, cx| {

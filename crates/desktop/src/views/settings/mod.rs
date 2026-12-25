@@ -941,7 +941,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The app sidebar's body while Settings shows: "Back to app", then the settings pages, Providers
+    /// The app sidebar's body while Settings shows: "Back to App", then the settings pages, Providers
     /// first (it is what chat needs). Pairing codes waiting for an answer count on Server.
     pub fn render_sidebar_nav(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let rush = cx.rush_theme().on_frame();
@@ -1016,7 +1016,7 @@ impl SettingsView {
                 app_state.update(cx, |s, cx| s.leave_settings(cx));
             })
             .child(Icon::new(IconName::ChevronLeft).size(crate::theme::ICON_LG))
-            .child("Back to app");
+            .child("Back to App");
         let rows = pages.into_iter().map(|(kind, id, label, icon, count)| {
             let selected = kind == active
                 || (kind == SettingsSectionKind::Connectors

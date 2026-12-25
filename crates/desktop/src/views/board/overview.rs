@@ -24,9 +24,9 @@ impl Range {
     fn label(self) -> &'static str {
         match self {
             Self::Today => "Today",
-            Self::Last7 => "Last 7 days",
-            Self::Last30 => "Last 30 days",
-            Self::All => "All time",
+            Self::Last7 => "Last 7 Days",
+            Self::Last30 => "Last 30 Days",
+            Self::All => "All Time",
         }
     }
 
@@ -190,12 +190,7 @@ impl BoardView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = [
-            rush.icon,
-            rush.accent,
-            rush.attention_fill,
-            rush.success_fill,
-        ];
+        let colors = [rush.icon, rush.live, rush.attention_fill, rush.success_fill];
         let mut bar = h_flex().w_full().gap(px(2.)).h(px(4.));
         let mut legend = h_flex().w_full().gap_1().flex_wrap().items_center();
         for (i, column) in BOARD_COLUMNS.iter().enumerate() {

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::fonts::{MONO_FONT_FAMILY, UI_FONT_FAMILY};
 use crate::vibrancy::Backdrop;
 
+pub mod accent;
 mod animation;
 mod choices;
 mod dialogs;
@@ -105,8 +106,8 @@ pub const ICON_TILE: Pixels = px(20.0);
 pub const CONTROL_HEIGHT: Pixels = px(28.0);
 /// Side inset of a labelled button, clear of its round ends.
 const BUTTON_INSET: Pixels = px(12.0);
-/// Label size of buttons and segments: 12px keeps a 28px button light beside 12-14px text.
-const BUTTON_TEXT: Pixels = TYPE_MICRO;
+/// Label size of buttons and segments, the one macOS gives its own controls.
+const BUTTON_TEXT: Pixels = TYPE_SECONDARY;
 /// Text size inside fields and selects: what people type and read back stays 13px.
 const FIELD_TEXT: Pixels = TYPE_SECONDARY;
 
@@ -120,11 +121,14 @@ const ROOT_REM: Pixels = px(16.0);
 /// until the next action, because they ask the user to do something.
 pub const NOTE_HIDE_AFTER: Duration = Duration::from_secs(4);
 
-/// Type scale in points/pixels; `type_size()` pairs each with its line height.
-pub const TYPE_HEADING: Pixels = px(24.0);
-pub const TYPE_TITLE: Pixels = px(20.0);
+/// Type scale in points, the sizes of macOS's own text styles (Large Title, Title 1, Title 3,
+/// Body, Callout, Subheadline); `type_size()` pairs each with its line height.
+pub const TYPE_HEADING: Pixels = px(26.0);
+pub const TYPE_TITLE: Pixels = px(22.0);
 pub const TYPE_HEADLINE: Pixels = px(15.0);
+/// What is read at length, a step above macOS's body: messages and documents.
 pub const TYPE_BODY: Pixels = px(14.0);
+/// macOS's body: controls, rows, forms.
 pub const TYPE_SECONDARY: Pixels = px(13.0);
 pub const TYPE_MICRO: Pixels = px(12.0);
 pub const TYPE_EYEBROW: Pixels = px(11.0);
@@ -136,8 +140,8 @@ pub fn line_height(size: Pixels) -> Pixels {
         12 => px(16.0),
         13 => px(18.0),
         14 | 15 => px(20.0),
-        20 => px(26.0),
-        24 => px(30.0),
+        22 => px(26.0),
+        26 => px(32.0),
         other => px((other as f32 * 1.3).round()),
     }
 }
@@ -342,6 +346,11 @@ pub struct RushTheme {
     pub accent_text: Hsla,
     pub accent_surface: Hsla,
 
+    /// At work right now: a state, so it keeps its colour whatever accent the user picked.
+    pub live: Hsla,
+    pub live_text: Hsla,
+    pub live_surface: Hsla,
+
     pub user_bubble: Hsla,
     pub on_user_bubble: Hsla,
 
@@ -395,7 +404,7 @@ impl RushTheme {
 
     pub fn dark() -> Self {
         let text = hex(0xF2F2F5);
-        // Indigo: primary actions and the state/focus accent share it.
+        // The app's own accent, until the user picks one for the whole Mac (`accent`).
         let indigo = hex(0x5B5BD6);
         let indigo_hover = hex(0x6461DE);
         let attention = hex(0xF19D2C);
@@ -440,6 +449,10 @@ impl RushTheme {
             accent_text: hex(0x8B93FF),
             accent_surface: hex(0x1D1E3D),
 
+            live: indigo,
+            live_text: hex(0x8B93FF),
+            live_surface: hex(0x1D1E3D),
+
             user_bubble: hex(0x292A52),
             on_user_bubble: text,
 
@@ -468,7 +481,7 @@ impl RushTheme {
 
     pub fn light() -> Self {
         let text = hex(0x1A1A20);
-        // Indigo: primary actions and the state/focus accent share it.
+        // The app's own accent, until the user picks one for the whole Mac (`accent`).
         let indigo = hex(0x4F46E5);
         let indigo_hover = hex(0x4338CA);
         let attention = hex(0x884A00);
@@ -512,6 +525,10 @@ impl RushTheme {
             accent_hover: indigo_hover,
             accent_text: indigo,
             accent_surface: hex(0xEEF0FE),
+
+            live: indigo,
+            live_text: indigo,
+            live_surface: hex(0xEEF0FE),
 
             user_bubble: indigo,
             on_user_bubble: hex(0xFFFFFF),
@@ -799,7 +816,7 @@ impl RushTheme {
         c.button_warning_active = self.attention_surface.blend(self.attention.alpha(0.11));
 
         c.success = self.success;
-        c.success_foreground = self.on_accent;
+        c.success_foreground = hex(0xFFFFFF);
         c.success_hover = self.success;
         c.success_active = self.success;
         c.button_success = self.success_surface;
@@ -808,7 +825,7 @@ impl RushTheme {
         c.button_success_active = self.success_surface.blend(self.success.alpha(0.11));
 
         c.danger = self.danger;
-        c.danger_foreground = self.on_accent;
+        c.danger_foreground = hex(0xFFFFFF);
         c.danger_hover = self.danger;
         c.danger_active = self.danger;
         c.button_danger = self.danger_surface;
@@ -862,9 +879,9 @@ impl RushTheme {
 
         c.progress_bar = self.accent;
         c.slider_bar = self.primary;
-        c.slider_thumb = self.on_primary;
+        c.slider_thumb = hex(0xFFFFFF);
         c.switch = self.border_strong;
-        c.switch_thumb = self.on_accent;
+        c.switch_thumb = hex(0xFFFFFF);
         c.skeleton = self.fill;
 
         c.link = self.accent_text;
@@ -944,6 +961,9 @@ pub fn apply_appearance(
     };
 
     let mut rush = RushTheme::for_mode(is_dark, preference);
+    if let Some(accent) = accent::current(cx) {
+        rush = rush.with_accent(accent);
+    }
     rush.backdrop = crate::vibrancy::current(cx);
     cx.set_global(rush);
     crate::vibrancy::follow(is_dark, cx);
@@ -1107,7 +1127,7 @@ pub fn page_title<T: Styled>(element: T) -> T {
 pub fn section_heading<T: Styled>(element: T) -> T {
     element
         .type_size(TYPE_SECONDARY)
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
 }
 
 /// Height of list and palette rows.
@@ -1200,8 +1220,16 @@ pub fn embedded_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         )
 }
 
-/// A dropdown, sized and faced like a field (`field_face`, `hair2` edge): its current choice,
-/// then a chevron at the end. Add `.dropdown_menu(..)`.
+/// Says that a button opens a list of choices and shows the one that is on. A button whose menu
+/// only acts has no mark, or the crate's own caret.
+pub fn choice_mark(rush: &RushTheme) -> Icon {
+    Icon::new(gpui_kit_assets::IconName::ChevronsUpDown)
+        .size(ICON_SM)
+        .text_color(rush.icon)
+}
+
+/// A choice that fills in a form, faced like a button as macOS has its pop-up buttons: what is
+/// chosen now, then a [`choice_mark`] at the end. Add `.dropdown_menu(..)`.
 pub fn select_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -1217,7 +1245,7 @@ pub fn select_button_led(
     label: impl Into<SharedString>,
     rush: &RushTheme,
 ) -> ThemeButton {
-    field_control(ThemeButton::select(id)).child(select_choice(lead, label, rush))
+    sized(ThemeButton::secondary(id)).child(select_choice(lead, label, rush))
 }
 
 fn select_choice(
@@ -1230,15 +1258,11 @@ fn select_choice(
         .min_w_0()
         .gap_1p5()
         .items_center()
-        // A button sets its own text size, a step above that of the fields beside it.
+        // A button sets its own text size, a step below that of the fields beside it.
         .text_size(FIELD_TEXT)
         .children(lead)
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .size(crate::theme::ICON_SM)
-                .text_color(rush.icon),
-        )
+        .child(choice_mark(rush))
 }
 
 /// Any color, chosen from a palette or by its hex value, faced like a [`select_button`] with a
@@ -1266,11 +1290,9 @@ pub fn color_select(
         .child(
             h_flex()
                 .h(CONTROL_HEIGHT)
-                .px(FIELD_INSET)
-                .rounded(RADIUS_SM)
-                .border_1()
-                .border_color(rush.hair2)
-                .bg(rush.field_face())
+                .px(BUTTON_INSET)
+                .rounded(RADIUS_PILL)
+                .bg(rush.tonal)
                 .text_size(FIELD_TEXT)
                 .text_color(rush.text)
                 .when(marked, |this| this.focus_ring_style(window, cx))
@@ -1311,7 +1333,7 @@ pub fn swatch(color: Hsla, rush: &RushTheme) -> Div {
 }
 
 /// A button that opens a menu to choose from (a filter, a period): its current choice on the
-/// secondary face, then a chevron at the end. A choice that fills in a form is a
+/// secondary face, then a [`choice_mark`] at the end. A choice that fills in a form is a
 /// [`select_button`]. Add `.dropdown_menu(..)`.
 pub fn menu_button(
     id: impl Into<ElementId>,
@@ -1321,18 +1343,14 @@ pub fn menu_button(
     secondary_button(id).child(menu_label(label.into(), rush))
 }
 
-/// What a button that opens a menu reads: its current choice, then a chevron.
+/// What a button that opens a menu reads: its current choice, then a [`choice_mark`].
 pub fn menu_label(choice: impl IntoElement, rush: &RushTheme) -> Div {
     h_flex()
         .min_w_0()
         .gap_1p5()
         .items_center()
         .child(div().min_w_0().truncate().child(choice))
-        .child(
-            Icon::new(IconName::ChevronDown)
-                .size(ICON_SM)
-                .text_color(rush.icon),
-        )
+        .child(choice_mark(rush))
 }
 
 /// Marks a field whose value stopped a save: its edge turns `danger`, focused or not, until the
@@ -1464,7 +1482,7 @@ pub fn capsule_surface<T: Styled>(surface: T, rush: &RushTheme) -> T {
 
 /// Gives a labelled theme button the one control size: height, corner, text and side inset.
 fn sized(button: ThemeButton) -> ThemeButton {
-    // `XSmall` sets the label's own size (12px); `type_size` alone does not reach it.
+    // `XSmall` sets the size of the icon and the spinner; the label brings its own ([`ThemeButton`]).
     button
         .with_size(Size::XSmall)
         .border_1()
@@ -1475,7 +1493,7 @@ fn sized(button: ThemeButton) -> ThemeButton {
 }
 
 // Buttons come in one size (`DESIGN_RULES.md` "Controls") and five kinds; the place never picks a
-// size. Cancel is a ghost.
+// size. Cancel is a [`cancel_button`].
 
 /// Indigo Primary. At most one primary per view.
 pub fn primary_button(id: impl Into<ElementId>) -> ThemeButton {
@@ -1601,7 +1619,7 @@ pub fn sidebar_icon(icon: impl Into<Icon>, rush: &RushTheme) -> Icon {
         .text_color(rush.accent_text)
 }
 
-/// Section label above a list: Secondary 13/18, `textSubtle`, sentence case.
+/// Section label above a list: Secondary 13/18, `textSubtle`.
 pub fn section_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
     section_heading(div())
         .text_color(rush.text_subtle)
@@ -1620,10 +1638,27 @@ pub fn detail_list(rows: impl IntoIterator<Item = AnyElement>, rush: &RushTheme)
         }))
 }
 
+/// Space beside the rows of [`grouped_rows`].
+pub const GROUP_INSET: Pixels = px(14.0);
+
+/// Rows of settings that belong together, on one quiet sheet with a hairline between them, as
+/// System Settings has them. The heading stands above it, a note below.
+pub fn grouped_rows(rows: impl IntoIterator<Item = AnyElement>, rush: &RushTheme) -> Div {
+    v_flex()
+        .w_full()
+        .px(GROUP_INSET)
+        .rounded(RADIUS_LG)
+        .bg(rush.item)
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
+            div()
+                .w_full()
+                .when(index > 0, |row| row.border_t_1().border_color(rush.hair))
+                .child(row)
+        }))
+}
+
 pub fn detail_heading(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    div()
-        .type_size(TYPE_BODY)
-        .font_weight(gpui::FontWeight::MEDIUM)
+    section_heading(div())
         .text_color(rush.text)
         .child(label.into())
 }

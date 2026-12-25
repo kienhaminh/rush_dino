@@ -99,10 +99,10 @@ impl MoveData {
                 let bytes = bytes_detail(p)
                     .map(|s| format!(", {s}"))
                     .unwrap_or_default();
-                Some(("View progress", format!("{route}: {stage}{bytes}")))
+                Some(("View Progress", format!("{route}: {stage}{bytes}")))
             }
-            Phase::Done(_) => Some(("View report", format!("{route}: move complete"))),
-            Phase::Failed(_) => Some(("View details", format!("{route}: move failed"))),
+            Phase::Done(_) => Some(("View Report", format!("{route}: move complete"))),
+            Phase::Failed(_) => Some(("View Details", format!("{route}: move failed"))),
             Phase::Choosing => None,
         }
     }
@@ -227,7 +227,7 @@ impl SettingsView {
         let (notice, action) = match &data.phase {
             Phase::Done(_) => (
                 Notification::success(route).title("Move complete"),
-                "View report",
+                "View Report",
             ),
             Phase::Failed(failure) => {
                 let message = if failure.resumed == Some(false) {
@@ -237,7 +237,7 @@ impl SettingsView {
                 };
                 (
                     Notification::error(message).title("Move failed"),
-                    "View details",
+                    "View Details",
                 )
             }
             _ => return,
@@ -521,16 +521,15 @@ impl SettingsView {
     }
 }
 
-/// The Move data dialog's body, footer and whether a move is running. Settings frames it as
+/// The Move data dialog's body and footer. Settings frames it as
 /// one of its dialogs and opens it only while the move is not in the background.
 pub(in crate::views::settings) fn move_dialog_content(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Option<(AnyElement, AnyElement, bool)> {
+) -> Option<(AnyElement, AnyElement)> {
     // Built while in the background too, so the dialog keeps its content as it fades out.
     let data = view.move_data.as_ref()?;
-    let running = data.running();
     let (body, footer) = match &data.phase {
         Phase::Choosing => (
             render_choices(data, rush, cx),
@@ -552,7 +551,7 @@ pub(in crate::views::settings) fn move_dialog_content(
                 )
                 .child(
                     secondary_button("move-data-background")
-                        .label("Run in background")
+                        .label("Run in Background")
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
                 .into_any_element(),
@@ -566,7 +565,7 @@ pub(in crate::views::settings) fn move_dialog_content(
             h_flex()
                 .gap_2()
                 .child(
-                    ghost_button("move-data-close")
+                    secondary_button("move-data-close")
                         .label("Close")
                         .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
                 )
@@ -581,7 +580,6 @@ pub(in crate::views::settings) fn move_dialog_content(
     Some((
         v_flex().w_full().gap_4().child(body).into_any_element(),
         dialog_footer().child(footer).into_any_element(),
-        running,
     ))
 }
 
@@ -722,7 +720,7 @@ fn render_choices(data: &MoveData, rush: &RushTheme, cx: &mut Context<SettingsVi
     };
     let after_control = segmented_control(
         "move-data-after",
-        &[(true, "Hand over"), (false, "Keep running")],
+        &[(true, "Hand Over"), (false, "Keep Running")],
         data.hand_over,
         rush,
         {
@@ -860,15 +858,14 @@ fn render_choices_footer(data: &MoveData, cx: &mut Context<SettingsView>) -> Any
     h_flex()
         .gap_2()
         .child(
-            ghost_button("move-data-cancel")
-                .label("Cancel")
+            crate::theme::cancel_button("move-data-cancel")
                 .on_click(cx.listener(|this, _, _, cx| this.close_move_data(cx))),
         )
         .child({
             let start = if data.merge {
                 main_button("move-data-start").label(format!("Merge into {target}"))
             } else {
-                destructive_button("move-data-start").label(format!("Replace data on {target}"))
+                destructive_button("move-data-start").label(format!("Replace Data on {target}"))
             };
             start
                 .disabled(data.from == data.to)
@@ -1039,9 +1036,9 @@ fn render_report(
                 h_flex().child(
                     ghost_button("move-report-details")
                         .label(if data.show_details {
-                            "Hide details"
+                            "Hide Details"
                         } else {
-                            "Show details"
+                            "Show Details"
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(data) = this.move_data.as_mut() {

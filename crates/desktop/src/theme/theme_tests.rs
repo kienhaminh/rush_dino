@@ -10,7 +10,7 @@ use super::{
     floating_surface, ghost_button, line_height, motion_tokens, primary_button, prose_line_height,
     secondary_button, select_button, sheet_surface, style_field_area,
 };
-use super::{CONTROL_HEIGHT, icon_button};
+use super::{CONTROL_HEIGHT, accent, icon_button};
 use super::{
     DIALOG_WIDTH_LG, DIALOG_WIDTH_MD, DIALOG_WIDTH_SM, DialogWidth, DotTone, TRY_AGAIN,
     plain_reason,
@@ -179,7 +179,7 @@ fn every_text_size_has_one_ui_line_and_one_paragraph_line() {
         (TYPE_BODY, 20.0),
         (TYPE_HEADLINE, 20.0),
         (TYPE_TITLE, 26.0),
-        (TYPE_HEADING, 30.0),
+        (TYPE_HEADING, 32.0),
     ];
     for (size, line) in ui {
         assert_eq!(line_height(size), px(line), "UI line for {size:?}");
@@ -529,16 +529,20 @@ fn words_on_glass_read_over_what_shines_through_and_nothing_covers_it() {
                     );
                 }
             }
-            // A sidebar's icons take the accent, on a resting row and on the chosen one.
+            // A sidebar's icons take the accent, whichever the user picked, on a resting row and
+            // on the chosen one.
+            let accents = accent::tests::OFFERED.map(|(_, light, dark)| {
+                let picked = theme.with_accent(accent::tests::offered(light, dark));
+                picked.on_glass().accent_text
+            });
             for face in [
                 ground,
                 over(rush.fill, ground),
                 over(rush.selection, ground),
             ] {
-                for (name, color, least) in [
-                    ("sidebar icon", rush.accent_text, 3.0),
-                    ("chosen row", rush.text, 4.5),
-                ] {
+                let icons = accents.iter().chain([&rush.accent_text]);
+                let icons = icons.map(|color| ("sidebar icon", *color, 3.0));
+                for (name, color, least) in icons.chain([("chosen row", rush.text, 4.5)]) {
                     let ratio = contrast_ratio(over(color, face), face);
                     assert!(
                         ratio >= least,
@@ -632,7 +636,7 @@ fn a_failed_request_reads_as_what_happened() {
         plain_reason("Conflict resolved: none"),
         "Conflict resolved: none"
     );
-    assert_eq!(TRY_AGAIN, "Try again");
+    assert_eq!(TRY_AGAIN, "Try Again");
 }
 
 #[test]
@@ -667,7 +671,6 @@ fn a_form_select_is_as_tall_as_the_fields_beside_it() {
     let mut select = select_button("probe-select", "Every day", &rush);
     let style = select.style();
     assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-    assert_eq!(px_of(style.corner_radii.top_left), Some(RADIUS_SM));
     assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
 }
 
@@ -831,7 +834,7 @@ fn every_control_comes_in_one_size() {
     ] {
         let style = btn.style();
         assert_eq!(height_of(style), Some(CONTROL_HEIGHT));
-        assert_eq!(px_of(style.text.font_size), Some(TYPE_MICRO));
+        assert_eq!(px_of(style.text.font_size), Some(TYPE_SECONDARY));
         assert_eq!(style.padding.left, Some(px(12.0).into()));
         assert_eq!(style.padding.right, style.padding.left);
     }

@@ -381,7 +381,7 @@ impl Render for GroupsView {
                 .when(matches!(self.groups, Some(Err(_))), |v| {
                     v.child(
                         secondary_button("groups-retry")
-                            .label("Try again")
+                            .label("Try Again")
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
                 })

@@ -649,7 +649,7 @@ impl Gallery {
             .gap_2()
             .child(t::primary_button("size-primary").label("Save"))
             .child(t::secondary_button("size-secondary").label("Duplicate"))
-            .child(t::ghost_button("size-ghost").label("Cancel"))
+            .child(t::ghost_button("size-ghost").label("Install Guide"))
             .child(t::destructive_button("size-destructive").label("Delete"))
             .child(t::removal_button("size-removal").label("Remove"))
             .child(t::action_icon("size-icon", IconName::Copy, "Copy"));
@@ -675,7 +675,7 @@ impl Gallery {
             ))
             .child(
                 t::dialog_footer()
-                    .child(t::ghost_button("size-dialog-cancel").label("Cancel"))
+                    .child(t::cancel_button("size-dialog-cancel"))
                     .child(t::primary_button("size-dialog-save").label("Save")),
             );
         let list_row = h_flex()
@@ -922,7 +922,7 @@ impl Render for Gallery {
                                     "Click or tab into each field to inspect focus.",
                                     "Try the controls with a mouse or keyboard.",
                                     "Status, recovery and confirmation patterns.",
-                                    "Inter / Inter Display — Type size / line height in pixels.",
+                                    "The system's typeface — Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
                                     "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],

@@ -1244,7 +1244,7 @@ fn render_subagent_strip(
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {
     primary_button("chat-connect-provider-open")
-        .label("Connect provider")
+        .label("Connect Provider")
         .on_click(move |_, _, cx| {
             app_state.update(cx, |s, cx| {
                 s.navigate_settings(SettingsSectionKind::Providers, cx)

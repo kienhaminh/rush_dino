@@ -681,7 +681,7 @@ pub(crate) fn message_menu(
     Some(Rc::new(move |menu, window, cx| {
         let mut menu = menu.min_w(px(200.0));
         if let Some(text) = copy_text.clone() {
-            menu = menu.item(MenuItem::new("Copy message").on_click(move |_, _, cx| {
+            menu = menu.item(MenuItem::new("Copy Message").on_click(move |_, _, cx| {
                 copy_to_clipboard(text.clone(), cx);
             }));
         }
@@ -783,14 +783,14 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
         }));
         if let Some(pretty) = pretty_json.clone() {
             menu = menu.item(
-                MenuItem::new("Copy formatted JSON").on_click(move |_, _, cx| {
+                MenuItem::new("Copy Formatted JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(pretty.clone(), cx);
                 }),
             );
         }
         if let Some(compact) = compact_json.clone() {
             menu = menu.item(
-                MenuItem::new("Copy minified JSON").on_click(move |_, _, cx| {
+                MenuItem::new("Copy Minified JSON").on_click(move |_, _, cx| {
                     copy_to_clipboard(compact.clone(), cx);
                 }),
             );
@@ -799,7 +799,7 @@ fn data_actions(format: &str, raw: &str) -> PartActions {
             copy_to_clipboard(fenced.clone(), cx);
         }))
         .separator()
-        .item(MenuItem::new("Save as file…").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
             save_text_to_file(default_name.clone(), raw_save.clone(), cx);
         }))
     })
@@ -815,14 +815,14 @@ fn code_actions(language: Option<&str>, code: &str) -> PartActions {
         let code_save = code.clone();
         let fenced = fenced.clone();
         let default_name = default_name.clone();
-        menu.item(MenuItem::new("Copy code").on_click(move |_, _, cx| {
+        menu.item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code_copy.clone(), cx);
         }))
         .item(MenuItem::new("Copy as Markdown").on_click(move |_, _, cx| {
             copy_to_clipboard(fenced.clone(), cx);
         }))
         .separator()
-        .item(MenuItem::new("Save as file…").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Save as File…").on_click(move |_, _, cx| {
             save_text_to_file(default_name.clone(), code_save.clone(), cx);
         }))
     })
@@ -835,14 +835,14 @@ fn image_actions(source: &str) -> PartActions {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
-            menu.item(MenuItem::new("Open link").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
                 crate::views::links::open_message_link(&link_open, cx);
             }))
-            .item(MenuItem::new("Copy link").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         } else {
-            menu.item(MenuItem::new("Copy path").on_click(move |_, _, cx| {
+            menu.item(MenuItem::new("Copy Path").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
             }))
         }
@@ -868,7 +868,7 @@ pub(crate) fn widget_actions(
         let widget_id = widget_id.clone();
         let code = code.clone();
         menu.item(
-            MenuItem::new(if show_code { "Show view" } else { "View code" }).on_click(
+            MenuItem::new(if show_code { "Show View" } else { "View Code" }).on_click(
                 move |_, _, cx| {
                     view.update(cx, |this, cx| {
                         this.toggle_widget_code(widget_id.clone(), cx)
@@ -876,7 +876,7 @@ pub(crate) fn widget_actions(
                 },
             ),
         )
-        .item(MenuItem::new("Copy code").on_click(move |_, _, cx| {
+        .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
             copy_to_clipboard(code.clone(), cx);
         }))
     })
@@ -1318,7 +1318,7 @@ fn render_web_image_card(element_id: &SharedString, url: String, rush: RushTheme
             crate::theme::secondary_button(SharedString::from(format!(
                 "{element_id}-open-web-image"
             )))
-            .label("Open in browser")
+            .label("Open in Browser")
             .on_click(move |_, _, cx| crate::views::links::open_message_link(&url, cx)),
         )
         .into_any_element()
@@ -1632,10 +1632,10 @@ fn render_ui_card_frame(args: UiCardFrameArgs) -> AnyElement {
         let spec = code_text.clone();
         let menu = menu
             .item(
-                MenuItem::new(if show_code { "Show view" } else { "View code" })
+                MenuItem::new(if show_code { "Show View" } else { "View Code" })
                     .on_click(move |_, window, cx| toggle(window, cx)),
             )
-            .item(MenuItem::new("Copy code").on_click(move |_, _, cx| {
+            .item(MenuItem::new("Copy Code").on_click(move |_, _, cx| {
                 copy_to_clipboard(spec.clone(), cx);
             }));
         if can_reset {

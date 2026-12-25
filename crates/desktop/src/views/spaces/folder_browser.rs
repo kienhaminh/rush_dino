@@ -125,7 +125,7 @@ impl SpacesView {
                     .separator()
                 })
                 .map(|menu| {
-                    menu.item(MenuItem::new("Move to trash").on_click(move |_, _, cx| {
+                    menu.item(MenuItem::new("Move to Trash").on_click(move |_, _, cx| {
                         app_state.update(cx, |state, cx| {
                             state.space_delete_entry(&id, path.clone(), cx)
                         });
@@ -361,14 +361,14 @@ impl SpacesView {
                         .gap_2()
                         .child(
                             secondary_button("spaces-empty-file")
-                                .label("New file")
+                                .label("New File")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_new_entry(true, window, cx)
                                 })),
                         )
                         .child(
                             secondary_button("spaces-empty-folder")
-                                .label("New folder")
+                                .label("New Folder")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.start_new_folder(window, cx)
                                 })),
@@ -559,7 +559,7 @@ impl SpacesView {
                         .gap_2()
                         .child(div().flex_1().min_w_0().px(px(2.0)).child(
                             crate::theme::section_label(
-                                if at_root { "Files" } else { "In this folder" },
+                                if at_root { "Files" } else { "In This Folder" },
                                 &rush,
                             ),
                         ))

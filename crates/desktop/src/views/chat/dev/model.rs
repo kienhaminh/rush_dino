@@ -95,8 +95,8 @@ impl TraceScope {
     pub const ALL: [Self; 2] = [Self::Conversation, Self::All];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Conversation => "This conversation (desktop)",
-            Self::All => "All traces",
+            Self::Conversation => "This Conversation (Desktop)",
+            Self::All => "All Traces",
         }
     }
 }
@@ -114,7 +114,7 @@ impl StatusFilter {
     pub const ALL: [Self; 4] = [Self::Any, Self::Errors, Self::Running, Self::Ok];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "Any status",
+            Self::Any => "Any Status",
             Self::Errors => "Errors",
             Self::Running => "Running",
             Self::Ok => "OK",
@@ -142,9 +142,9 @@ impl TimeFilter {
     pub const ALL: [Self; 3] = [Self::Any, Self::Day, Self::Week];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Any => "Any time",
-            Self::Day => "24 hours",
-            Self::Week => "7 days",
+            Self::Any => "Any Time",
+            Self::Day => "24 Hours",
+            Self::Week => "7 Days",
         }
     }
     fn days(self) -> Option<i64> {
@@ -281,10 +281,10 @@ impl SpanFilter {
     pub const ALL: [Self; 4] = [Self::All, Self::Failures, Self::Llm, Self::Tools];
     pub fn label(self) -> &'static str {
         match self {
-            Self::All => "All spans",
+            Self::All => "All Spans",
             Self::Failures => "Failures",
-            Self::Llm => "LLM calls",
-            Self::Tools => "Tool calls",
+            Self::Llm => "LLM Calls",
+            Self::Tools => "Tool Calls",
         }
     }
     fn keeps(self, s: &Span) -> bool {
@@ -370,7 +370,7 @@ impl TraceDetail {
             .map(|s| s.span_id.clone())
     }
 
-    /// Rows to draw: depth-first under "All spans" (minus collapsed subtrees), a flat list
+    /// Rows to draw: depth-first under "All Spans" (minus collapsed subtrees), a flat list
     /// under the other filters.
     pub fn rows(&self, filter: SpanFilter, collapsed: &HashSet<String>) -> Vec<SpanRow> {
         let children = self.children();

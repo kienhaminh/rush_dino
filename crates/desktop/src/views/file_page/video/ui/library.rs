@@ -56,7 +56,7 @@ impl FilePage {
                         .child(
                             secondary_button("video-import")
                                 .icon(KitIcon::Plus)
-                                .label("Import files")
+                                .label("Import Files")
                                 .disabled(v.importing)
                                 .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
                         )
@@ -91,11 +91,11 @@ impl FilePage {
                             let enabled = !v.importing && (movie || !p.clips.is_empty());
                             let overlay_path = path.clone();
                             let label = if movie {
-                                "Add clip"
+                                "Add Clip"
                             } else if sub {
-                                "Import captions"
+                                "Import Captions"
                             } else {
-                                "Add overlay"
+                                "Add Overlay"
                             };
                             h_flex()
                                 .id(piece_id("video-source", i))
@@ -230,7 +230,7 @@ impl FilePage {
                             })),
                     )
                     .when(editing, |row| {
-                        row.child(ghost_button("video-reset-text").label("Cancel").on_click(
+                        row.child(crate::theme::cancel_button("video-reset-text").on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.set_video_text(None, window, cx)
                             }),

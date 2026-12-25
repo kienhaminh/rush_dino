@@ -1254,7 +1254,7 @@ impl FilePage {
         if text.has_conflict() {
             actions.push(
                 ghost_button("file-text-reload")
-                    .label("Load the new version")
+                    .label("Load the New Version")
                     .on_click(cx.listener(|this, _, _, cx| this.discard_document(cx)))
                     .into_any_element(),
             );
@@ -1536,7 +1536,7 @@ impl FilePage {
                                             this.finish_link(true, window, cx)
                                         }),
                                     ))
-                                    .child(ghost_button("link-cancel").label("Cancel").on_click(
+                                    .child(crate::theme::cancel_button("link-cancel").on_click(
                                         cx.listener(|this, _, window, cx| {
                                             this.finish_link(false, window, cx)
                                         }),

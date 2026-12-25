@@ -374,14 +374,14 @@ pub fn render_server_gate(app_state: &Entity<AppState>, cx: &App) -> Option<AnyE
     let other = {
         let state = app_state.clone();
         ghost_button("server-gate-other")
-            .label("Use another server…")
+            .label("Use Another Server…")
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.open_server_connect(cx)))
             .into_any_element()
     };
     let anyway = cfg!(debug_assertions).then(|| {
         let state = app_state.clone();
         ghost_button("server-gate-anyway")
-            .label("Connect anyway")
+            .label("Connect Anyway")
             .on_click(move |_, _, cx| state.update(cx, |s, cx| s.waive_server_gate(cx)))
             .into_any_element()
     });

@@ -98,7 +98,7 @@ impl FilePage {
         }
         let button = toolbar_button("deck-present", cx.rush_theme());
         if self.is_presenting() {
-            let button = button.icon(KitIcon::Square).label("End show");
+            let button = button.icon(KitIcon::Square).label("End Show");
             return Some(
                 button
                     .on_click(cx.listener(|this, _, _, cx| this.end_show(cx)))

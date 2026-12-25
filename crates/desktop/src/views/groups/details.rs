@@ -241,7 +241,7 @@ impl GroupsView {
                                     .truncate()
                                     .child(group.title.clone()),
                             )
-                            .child(ghost_button("group-edit").label("Edit group").on_click(
+                            .child(ghost_button("group-edit").label("Edit Group").on_click(
                                 cx.listener(move |this, _, window, cx| {
                                     this.start_form(Some(group.clone()), window, cx);
                                 }),

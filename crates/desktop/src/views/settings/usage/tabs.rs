@@ -374,7 +374,7 @@ impl UsagePanel {
         let base = data.tool_activity.clone().unwrap_or_default();
         let options = tool_options(&base.tools, &tool);
         let chosen = if tool.is_empty() {
-            "All tools".to_owned()
+            "All Tools".to_owned()
         } else {
             tool.clone()
         };
@@ -387,7 +387,7 @@ impl UsagePanel {
                     |menu, name| {
                         let entity = entity.clone();
                         let shown = if name.is_empty() {
-                            "All tools".to_owned()
+                            "All Tools".to_owned()
                         } else {
                             name.clone()
                         };
@@ -428,7 +428,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Tool call activity", rush))
+                    .child(heading("Tool Call Activity", rush))
                     .child(
                         h_flex()
                             .gap_2()
@@ -512,7 +512,7 @@ impl UsagePanel {
             .when(calls == 0.0, |this| {
                 this.child(muted(no_calls_line(tool), rush))
             })
-            .child(heading("Calls over time", rush))
+            .child(heading("Calls over Time", rush))
             .child(stacked_bars(
                 "metrics-tool-calls",
                 &labels,
@@ -522,7 +522,7 @@ impl UsagePanel {
                 &cards,
                 rush,
             ))
-            .child(heading("Activity by day and hour", rush))
+            .child(heading("Activity by Day and Hour", rush))
             .child(heatmap(a, tz, rush))
             .into_any_element()
     }
@@ -689,14 +689,14 @@ impl UsagePanel {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(heading("Execution efficiency", rush))
+                    .child(heading("Execution Efficiency", rush))
                     .child(muted(EFFICIENCY_NOTE, rush))
                     .child(self.bubbles(&opt.tools, &filtered, rush, cx)),
             )
             .child(
                 v_flex()
                     .gap_2()
-                    .child(heading("Quality over time", rush))
+                    .child(heading("Quality over Time", rush))
                     .child(muted(QUALITY_NOTE, rush))
                     .child(muted(assessed, rush))
                     .child(toggles)
@@ -862,7 +862,7 @@ impl UsagePanel {
                     .iter()
                     .find(|c| c.id == chosen)
                     .map(conversation_title)
-                    .unwrap_or_else(|| "Select conversation".to_owned());
+                    .unwrap_or_else(|| "Select Conversation".to_owned());
                 let list = r.conversations.clone();
                 menu_button("metrics-cache-conversation", title, rush).dropdown_menu(
                     move |menu, _, _| {
@@ -958,7 +958,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Prompt cache effectiveness", rush))
+                    .child(heading("Prompt Cache Effectiveness", rush))
                     .children(picker),
             )
             .child(muted(CACHE_INTRO, rush))
@@ -1099,7 +1099,7 @@ impl UsagePanel {
                 h_flex()
                     .justify_between()
                     .items_center()
-                    .child(heading("Prompt breakdown", rush))
+                    .child(heading("Prompt Breakdown", rush))
                     .child(control),
             )
             .child(body)
@@ -1198,7 +1198,7 @@ impl UsagePanel {
                 ))
                 .child(
                     secondary_button("metrics-catalog-retry")
-                        .label("Retry options")
+                        .label("Retry Options")
                         .on_click(cx.listener(|this, _, _, cx| this.ensure_tab(true, cx))),
                 )
                 .into_any_element()
@@ -1345,7 +1345,7 @@ impl UsagePanel {
                                                     s.title
                                                 )),
                                                 KitIcon::Search,
-                                                "Open trace",
+                                                "Open Trace",
                                             )
                                             .on_click(
                                                 move |_, window, cx| {

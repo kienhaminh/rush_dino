@@ -11,7 +11,7 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UpdateMode;
 use crate::state::ServerStatus;
 use crate::theme::menu::{DropdownMenu as _, MenuItem};
-use crate::theme::{RushTheme, TYPE_MICRO, detail_list, kv_row, secondary_button};
+use crate::theme::{RushTheme, TYPE_MICRO, grouped_rows, kv_row, secondary_button};
 use crate::updates::decide::{ServerPlacement, server_offer};
 
 pub(super) mod devices;
@@ -114,7 +114,7 @@ pub fn render_server_section(
     };
 
     let switch_server_btn = secondary_button("settings-server-switch")
-        .label("Switch server")
+        .label("Switch Server")
         .on_click(cx.listener(|this, _, _, cx| {
             this.app_state.update(cx, |s, cx| s.open_server_connect(cx));
         }));
@@ -132,18 +132,18 @@ pub fn render_server_section(
                 }));
             if can_move_data {
                 let entity = view_entity.clone();
-                menu = menu.item(MenuItem::new("Move data…").on_click(move |_, window, cx| {
+                menu = menu.item(MenuItem::new("Move Data…").on_click(move |_, window, cx| {
                     entity.update(cx, |this, cx| this.open_move_data(window, cx));
                 }));
             }
             if can_export {
                 let entity = view_entity.clone();
-                menu = menu.item(MenuItem::new("Export chats…").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Export Chats…").on_click(move |_, _, cx| {
                     entity.update(cx, |this, cx| this.open_export_chats(cx));
                 }));
             }
             if let Some(address) = address.clone() {
-                menu = menu.item(MenuItem::new("Copy address").on_click(move |_, _, cx| {
+                menu = menu.item(MenuItem::new("Copy Address").on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
                 }));
             }
@@ -179,7 +179,7 @@ pub fn render_server_section(
     {
         server_rows.push(
             settings_row(
-                "Move data",
+                "Move Data",
                 None,
                 Some(status),
                 [secondary_button("settings-move-data")
@@ -211,7 +211,7 @@ pub fn render_server_section(
 
     // The installed version and how it updates belong to the server it runs.
     server_rows.extend(update_rows);
-    let server_group = detail_list(server_rows, rush);
+    let server_group = grouped_rows(server_rows, rush);
 
     v_flex()
         .w_full()
@@ -369,7 +369,7 @@ fn render_update_rows(
         let app_state = view.app_state.clone();
         actions.push(
             secondary_button("settings-hosted-update")
-                .label("Update now")
+                .label("Update Now")
                 .disabled(update_busy || update_checking || !has_api || hosted.pending)
                 .on_click(move |_, window, cx| {
                     crate::shell::updates::confirm_hosted_update(
@@ -389,7 +389,7 @@ fn render_update_rows(
         if s.failure.is_some() {
             actions.push(
                 secondary_button("settings-updates-retry")
-                    .label("Retry update")
+                    .label("Retry Update")
                     .disabled(update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state.update(cx, |s, cx| s.retry_server_update(cx))
@@ -399,7 +399,7 @@ fn render_update_rows(
         } else if offer.is_some() && !s.apply_requested {
             actions.push(
                 secondary_button("settings-updates-install")
-                    .label("Update now")
+                    .label("Update Now")
                     .disabled(update_busy || !has_api)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.app_state
@@ -441,7 +441,7 @@ fn render_update_rows(
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let state = app_state.clone();
                 let mut menu = menu.min_w(gpui::px(200.0)).item(
-                    MenuItem::new("Check for updates")
+                    MenuItem::new("Check for Updates")
                         .disabled(!can_check)
                         .on_click(move |_, _, cx| {
                             state.update(cx, |s, cx| s.check_for_updates(false, cx));
@@ -450,8 +450,8 @@ fn render_update_rows(
                 if let Some(active) = active_mode {
                     menu = menu.separator().label("Updates");
                     for (mode, label) in [
-                        (UpdateMode::Auto, "Install automatically"),
-                        (UpdateMode::Download, "Download only"),
+                        (UpdateMode::Auto, "Install Automatically"),
+                        (UpdateMode::Download, "Download Only"),
                         (UpdateMode::Off, "Off"),
                     ] {
                         let state = app_state.clone();

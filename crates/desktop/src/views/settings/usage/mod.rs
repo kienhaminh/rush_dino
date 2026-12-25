@@ -658,7 +658,7 @@ fn bot_usage(
                 .pb_2()
                 .border_b_1()
                 .border_color(rush.hair)
-                .child(div().flex_1().child(heading("Model usage by bot", rush)))
+                .child(div().flex_1().child(heading("Model Usage by Bot", rush)))
                 .children(["Tokens", "Tokens / turn", "Est. cost"].map(|s| cell(s.into(), true)))
                 .child(div().w(px(28.)).flex_shrink_0()),
         )
@@ -801,7 +801,7 @@ fn overview(
             .items_start()
             .when(tokens, |this| {
                 this.child(chart_section(
-                    "Token usage",
+                    "Token Usage",
                     data.has_token_timeline()
                         .then(|| token_chart(data, developer, rush)),
                     rush,
@@ -868,7 +868,7 @@ fn overview(
                                 .flex_1()
                                 .min_w_0()
                                 .gap_2()
-                                .child(heading("Tokens by model", rush))
+                                .child(heading("Tokens by Model", rush))
                                 .children(top.iter().enumerate().map(|(i, (m, share))| {
                                     let card = format!("{}: {}", m.provider, m.model);
                                     h_flex()

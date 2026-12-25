@@ -28,8 +28,7 @@ use crate::state::{AppState, SettingsSectionKind};
 use crate::theme::TypeScale as _;
 use crate::theme::popover::popover_theme;
 use crate::theme::{
-    EmbeddedField, RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, embedded_search, segmented,
+    RADIUS_MD, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, segmented,
 };
 
 /// Compact width: the 48px rail plus the list column.
@@ -374,12 +373,7 @@ impl Render for ModelPicker {
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .child(EmbeddedField::new(
-                    embedded_search(&self.search, &rush)
-                        .bg(rush.canvas)
-                        .border_color(rush.hair),
-                    self.search.clone(),
-                ))
+                .child(crate::theme::search_field(&self.search, &rush))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -453,7 +447,7 @@ impl Render for ModelPicker {
                                     .size(crate::theme::ICON_MD)
                                     .text_color(rush.icon),
                             )
-                            .child("Manage providers"),
+                            .child("Manage Providers"),
                     ),
             )
     }

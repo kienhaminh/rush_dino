@@ -105,10 +105,11 @@ pub fn open(
     window.open_dialog(cx, move |dialog, _, cx| {
         let closed = closed.clone();
         theme::dialog_frame(
-            theme::titled(dialog, theme::dialog_title("Sign in to GitHub")),
+            theme::titled(dialog, theme::dialog_title("Sign In to GitHub")),
             theme::DialogWidth::Medium,
             cx,
         )
+        .close_button(false)
         .on_close(move |_, _, cx| {
             let _ = closed.update(cx, |view, cx| view.stop(cx));
         })
@@ -233,8 +234,7 @@ impl Render for GithubSignIn {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
         let body = v_flex().w_full().gap_3();
-        let close = theme::ghost_button("github-sign-in-close")
-            .label("Cancel")
+        let close = theme::cancel_button("github-sign-in-close")
             .on_click(|_, window, cx| window.close_dialog(cx));
         match &self.status {
             Status::Starting => body

@@ -67,10 +67,10 @@ fn private_chat_identifies_only_the_paired_account() {
 #[test]
 fn labels_follow_the_connection_state() {
     assert_eq!(submit_label(false, false), "Connect");
-    assert_eq!(submit_label(true, false), "Save token");
+    assert_eq!(submit_label(true, false), "Save Token");
     assert_eq!(submit_label(true, true), "Connecting…");
-    assert_eq!(pair_label(true, false), "Pair another chat");
-    assert_eq!(pair_label(false, false), "Generate new code");
+    assert_eq!(pair_label(true, false), "Pair Another Chat");
+    assert_eq!(pair_label(false, false), "Generate New Code");
     assert_eq!(pair_label(false, true), "Generating…");
 }
 

@@ -613,7 +613,7 @@ fn render_suites_section(
     }
     actions.push(
         secondary_button("eval-import-file")
-            .label("Import file")
+            .label("Import File")
             .icon(KitIcon::Plus)
             .disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -689,10 +689,10 @@ fn render_suites_section(
     };
 
     settings_group(
-        Some("Eval suites"),
+        Some("Eval Suites"),
         Some(trailing),
         Some("Task-first suites work with 1 bot or a full team: every case enters through Main, and holdouts stay hidden from the optimizer."),
-        vec![detail_list(rows, rush).into_any_element()],
+        rows,
         rush,
     )
     .into_any_element()
@@ -882,9 +882,9 @@ fn render_models_and_guards_section(
     let iters_seg = segmented_control(
         "eval-iters",
         &[
-            (3usize, "3 iters"),
-            (5usize, "5 iters"),
-            (8usize, "8 iters"),
+            (3usize, "3 Iters"),
+            (5usize, "5 Iters"),
+            (8usize, "8 Iters"),
         ],
         view.evals.max_iterations,
         rush,
@@ -901,7 +901,7 @@ fn render_models_and_guards_section(
     let del_seg = segmented_control(
         "eval-delegations",
         &[
-            (0usize, "Main only"),
+            (0usize, "Main Only"),
             (2usize, "Up to 2"),
             (4usize, "Up to 4"),
         ],
@@ -1008,7 +1008,7 @@ fn render_models_and_guards_section(
     let no_suite = view.evals.selected_suite_id.is_none();
     let header_actions = if let Some(run_id) = active_running {
         removal_button("eval-stop-run")
-            .label("Stop run")
+            .label("Stop Run")
             .disabled(busy)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.stop_active_eval_run(run_id.clone(), cx);
@@ -1020,7 +1020,7 @@ fn render_models_and_guards_section(
             .gap_2()
             .child(
                 secondary_button("eval-run-baseline")
-                    .label("Evaluate baseline")
+                    .label("Evaluate Baseline")
                     .disabled(busy || no_suite)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.launch_eval_run("baseline_only", cx);
@@ -1028,7 +1028,7 @@ fn render_models_and_guards_section(
             )
             .child(
                 primary_button("eval-start-run")
-                    .label("Start hill-climb")
+                    .label("Start Hill-Climb")
                     .disabled(busy || no_suite)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.launch_eval_run("hill_climb", cx);
@@ -1038,10 +1038,10 @@ fn render_models_and_guards_section(
     };
 
     settings_group(
-        Some("Models & cost controls"),
+        Some("Models & Cost Controls"),
         Some(header_actions),
         None,
-        vec![detail_list(rows, rush).into_any_element()],
+        rows,
         rush,
     )
     .into_any_element()
@@ -1092,7 +1092,7 @@ fn render_run_monitor_section(
             .into_any_element(),
         );
         return settings_group(
-            Some("Diagnosis, trajectory & cost"),
+            Some("Diagnosis, Trajectory & Cost"),
             None,
             None,
             children,
@@ -1223,7 +1223,7 @@ fn render_run_monitor_section(
     }
 
     settings_group(
-        Some("Diagnosis, trajectory & cost"),
+        Some("Diagnosis, Trajectory & Cost"),
         None,
         None,
         children,
@@ -1361,7 +1361,7 @@ fn render_selected_iteration_detail(
         if can_apply {
             header = header.child(
                 secondary_button("eval-apply-iteration")
-                    .label(format!("Apply bundle through v{}", iter.iteration))
+                    .label(format!("Apply Bundle Through v{}", iter.iteration))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.evals.confirm_apply =
                             Some((apply_run_id.clone(), apply_iter, label.clone()));
@@ -1482,10 +1482,10 @@ fn render_versions_section(
     };
 
     settings_group(
-        Some("Applied bundles & rollback"),
+        Some("Applied Bundles & Rollback"),
         None,
         Some("Every applied change bundle stores pre-apply snapshots so you can roll back cleanly with one click."),
-        vec![detail_list(rows, rush).into_any_element()],
+        rows,
         rush,
     )
     .into_any_element()

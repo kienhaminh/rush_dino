@@ -98,7 +98,7 @@ impl GroupsView {
             theme::dialog_frame(
                 theme::titled(
                     dialog,
-                    theme::dialog_title(if editing { "Edit group" } else { "New group" }),
+                    theme::dialog_title(if editing { "Edit Group" } else { "New Group" }),
                 ),
                 DialogWidth::Medium,
                 cx,
@@ -107,17 +107,16 @@ impl GroupsView {
             .footer(
                 theme::dialog_footer()
                     .child(
-                        ghost_button("group-cancel")
-                            .label("Cancel")
+                        crate::theme::cancel_button("group-cancel")
                             .disabled(saving)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         primary_button("group-save")
                             .label(if editing {
-                                "Save changes"
+                                "Save Changes"
                             } else {
-                                "Create group"
+                                "Create Group"
                             })
                             .loading(saving)
                             .disabled(saving)
@@ -130,7 +129,7 @@ impl GroupsView {
                 enter.update(cx, |form, cx| form.save(window, cx));
                 false
             })
-            .close_button(!saving)
+            .close_button(false)
             .overlay_closable(!saving)
             .on_cancel(move |_, _, _| !saving)
         });
@@ -324,7 +323,7 @@ impl Render for Editor {
                 .when(selected && !lead, |row| {
                     row.child(
                         ghost_button(format!("lead-{lead_id}"))
-                            .label("Make lead")
+                            .label("Make Lead")
                             .disabled(self.saving)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.lead = Some(lead_id.clone());

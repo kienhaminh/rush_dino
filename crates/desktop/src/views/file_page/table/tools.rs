@@ -514,7 +514,7 @@ impl FilePage {
             let name = table.name_of(only.col);
             let said = format!("Showing {} of {rows}, where {name} {is}", only.rows.len());
             let all = ghost_button("table-show-all")
-                .label("Show all rows")
+                .label("Show All Rows")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.show_all_rows(cx);
                     this.focus_table(window, cx);
@@ -571,9 +571,9 @@ pub(super) fn table_menu(menu: Menu, page: &WeakEntity<FilePage>, cx: &App) -> M
             short.push('…');
         }
         let label = if short.trim().is_empty() {
-            "Show only empty ones".to_owned()
+            "Show Only Empty Ones".to_owned()
         } else {
-            format!("Show only “{short}”")
+            format!("Show Only “{short}”")
         };
         menu.separator().item(item(label, Act::ShowOnly))
     } else {
@@ -592,29 +592,29 @@ pub(super) fn table_menu(menu: Menu, page: &WeakEntity<FilePage>, cx: &App) -> M
                 .item(item("Sort A to Z".to_owned(), Act::Sort { down: false }))
                 .item(item("Sort Z to A".to_owned(), Act::Sort { down: true }));
         }
-        let word = many(cols, "column", "columns");
+        let word = many(cols, "Column", "Columns");
         menu = menu
             .separator()
             .item(item(
-                format!("Insert {word} on the left"),
+                format!("Insert {word} on the Left"),
                 Act::ColsIn { right: false },
             ))
             .item(item(
-                format!("Insert {word} on the right"),
+                format!("Insert {word} on the Right"),
                 Act::ColsIn { right: true },
             ))
             .item(item(format!("Delete {word}"), Act::ColsOut));
     }
     if picked.whole != Whole::Cols {
-        let word = many(rows, "row", "rows");
+        let word = many(rows, "Row", "Rows");
         menu = menu
             .separator()
             .item(item(
-                format!("Insert {word} above"),
+                format!("Insert {word} Above"),
                 Act::RowsIn { below: false },
             ))
             .item(item(
-                format!("Insert {word} below"),
+                format!("Insert {word} Below"),
                 Act::RowsIn { below: true },
             ))
             .item(item(format!("Delete {word}"), Act::RowsOut));
@@ -622,7 +622,7 @@ pub(super) fn table_menu(menu: Menu, page: &WeakEntity<FilePage>, cx: &App) -> M
     if area.from.row == 0 && area.to.row == 0 {
         menu = menu
             .separator()
-            .item(item("First row is names".to_owned(), Act::Names).checked(table.has_names()));
+            .item(item("First Row Is Names".to_owned(), Act::Names).checked(table.has_names()));
     }
     menu
 }

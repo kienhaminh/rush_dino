@@ -89,9 +89,11 @@ pub fn search_field(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
         .border_0()
 }
 
+/// The caret says that a search has the keyboard, as it does in every capsule.
 fn search_control(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
     Input::new(editor)
         .small()
+        .focus_bordered(false)
         .pl(px(10.0))
         .pr_2()
         .gap_1p5()

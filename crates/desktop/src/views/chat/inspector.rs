@@ -3,8 +3,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _,
-    spinner::Spinner, v_flex,
+    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner,
+    v_flex,
 };
 
 use crate::models::{
@@ -104,7 +104,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
     if let Some(agent) = agent.clone() {
         let app = view.app_state().clone();
         let summary = if agent.system_prompt.trim().is_empty() {
-            "Add personality".to_owned()
+            "Add Personality".to_owned()
         } else {
             agent
                 .system_prompt
@@ -236,7 +236,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                         }),
                 )
                 .child(inspector_section(
-                    "Task queue",
+                    "Task Queue",
                     v_flex().w_full().children(
                         work_rows
                             .into_iter()
@@ -258,7 +258,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                                     .justify_center()
                                     .child(
                                         ghost_button("inspector-work-more")
-                                            .label("Show more")
+                                            .label("Show More")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.show_more_work(cx);
                                             })),
@@ -451,11 +451,7 @@ fn setup_select(
                             .child(label),
                     )
                 })
-                .child(
-                    Icon::new(IconName::ChevronDown)
-                        .size(crate::theme::ICON_SM)
-                        .text_color(rush.icon),
-                ),
+                .child(crate::theme::choice_mark(&rush)),
         )
 }
 

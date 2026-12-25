@@ -169,8 +169,7 @@ impl FilePage {
         let mut actions = Vec::new();
         if exporting {
             actions.push(
-                ghost_button("cancel-video")
-                    .label("Cancel")
+                crate::theme::cancel_button("cancel-video")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.video.job = None;
                         cx.notify();
@@ -181,18 +180,18 @@ impl FilePage {
         if v.dirty() && !v.buffer.saving && error.is_some() {
             actions.push(
                 ghost_button("video-draft")
-                    .label("Save draft copy")
+                    .label("Save Draft Copy")
                     .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Draft, cx)))
                     .into_any_element(),
             );
             actions.push(if v.has_conflict() {
                 ghost_button("reload-video")
-                    .label("Discard and reload")
+                    .label("Discard and Reload")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_reload(window, cx)))
                     .into_any_element()
             } else {
                 ghost_button("retry-video")
-                    .label("Retry save")
+                    .label("Retry Save")
                     .on_click(cx.listener(|this, _, _, cx| this.save_video(cx)))
                     .into_any_element()
             });
@@ -200,7 +199,7 @@ impl FilePage {
         if let Some(path) = v.exported.clone().filter(|_| error.is_none()) {
             actions.push(
                 ghost_button("open-video-export")
-                    .label("Open file")
+                    .label("Open File")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(e) = open::that(&path) {
                             this.video.error = Some(e.to_string());
@@ -218,7 +217,7 @@ impl FilePage {
             gpui::PromptLevel::Warning,
             "Discard your local video edits?",
             Some("This loads the version saved in the Space."),
-            &["Keep editing", "Discard"],
+            &["Keep Editing", "Discard"],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -281,7 +280,7 @@ impl FilePage {
                         }
                         None => secondary_button("video-build")
                             .icon(KitIcon::Play)
-                            .label("Build preview")
+                            .label("Build Preview")
                             .disabled(disabled)
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
@@ -402,7 +401,7 @@ impl FilePage {
                     .size(crate::theme::ICON_TILE)
                     .text_color(rush.icon),
             )
-            .child(toolbar_title(div()).child("Start your video"))
+            .child(toolbar_title(div()).child("Start Your Video"))
             .child(
                 div()
                     .type_size(TYPE_SECONDARY)
@@ -420,7 +419,7 @@ impl FilePage {
                     .child(
                         secondary_button("video-import-empty")
                             .icon(KitIcon::Plus)
-                            .label("Import video")
+                            .label("Import Video")
                             .loading(self.video.importing)
                             .disabled(self.video.importing)
                             .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
@@ -456,7 +455,7 @@ impl FilePage {
                             .on_click(edit(Edit::SetAspect { aspect })),
                     )
                 });
-                [(false, "Fit whole picture"), (true, "Fill the frame")]
+                [(false, "Fit Whole Picture"), (true, "Fill the Frame")]
                     .into_iter()
                     .fold(menu.separator(), |menu, (to, label)| {
                         menu.item(

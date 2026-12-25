@@ -11,7 +11,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::menu_bar::{self, MenuBarPrefs};
 use crate::state::AppState;
 use crate::theme::{
-    AppearancePreference, RushTheme, detail_list, ghost_button, secondary_button, toggle,
+    AppearancePreference, RushTheme, ghost_button, grouped_rows, secondary_button, toggle,
 };
 use crate::updates::AppPhase;
 use crate::views::chat::message_row::operator_avatar_sized;
@@ -59,9 +59,9 @@ fn render_avatar_row(view: &SettingsView, rush: &RushTheme, cx: &App) -> AnyElem
     let mut actions = vec![
         secondary_button("settings-operator-avatar-upload")
             .label(if has_avatar {
-                "Change photo"
+                "Change Photo"
             } else {
-                "Upload photo"
+                "Upload Photo"
             })
             .on_click(move |_, _, cx| open_avatar_picker(app_for_upload.clone(), cx))
             .into_any_element(),
@@ -163,7 +163,7 @@ pub fn render_app_section(
         .w_full()
         .gap(GROUP_GAP)
         .child(page_header("App", rush))
-        .child(detail_list(rows, rush))
+        .child(grouped_rows(rows, rush))
         .into_any_element()
 }
 
@@ -262,7 +262,7 @@ fn render_version_row(
         let app_state = view.app_state.clone();
         actions.push(
             secondary_button("settings-desktop-update-install")
-                .label("Update desktop app")
+                .label("Update Desktop App")
                 .disabled(busy)
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.update_app(cx));

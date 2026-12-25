@@ -143,7 +143,7 @@ fn background_move_keeps_progress_and_result_until_opened() {
     });
     assert!(data.hide_if_running());
     let (action, detail) = data.background_status().unwrap();
-    assert_eq!(action, "View progress");
+    assert_eq!(action, "View Progress");
     assert!(detail.contains("local → remote: Sending"));
     assert!(detail.contains(" of "));
     data.phase = Phase::Done(Box::new(MoveReport {
@@ -152,7 +152,7 @@ fn background_move_keeps_progress_and_result_until_opened() {
         notes: vec![],
         cli_notes: vec![],
     }));
-    assert_eq!(data.background_status().unwrap().0, "View report");
+    assert_eq!(data.background_status().unwrap().0, "View Report");
     assert!(!data.hide_if_running());
 }
 
@@ -169,7 +169,7 @@ fn background_failure_keeps_recovery_details() {
         message: "Offline".into(),
         resumed: Some(true),
     });
-    assert_eq!(data.background_status().unwrap().0, "View details");
+    assert_eq!(data.background_status().unwrap().0, "View Details");
     assert!(matches!(
         data.phase,
         Phase::Failed(MoveFailure {

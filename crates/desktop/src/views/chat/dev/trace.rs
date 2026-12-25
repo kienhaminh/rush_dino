@@ -443,7 +443,7 @@ impl TraceBrowser {
                             .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
-                            .child("Recent traces"),
+                            .child("Recent Traces"),
                     )
                     .when_some(total, |this, t| {
                         this.child(muted(super::model::integer(Some(t)), rush))
@@ -746,7 +746,7 @@ impl TraceBrowser {
                                     div()
                                         .type_size(TYPE_MICRO)
                                         .text_color(rush.danger)
-                                        .child("Root cause"),
+                                        .child("Root Cause"),
                                 ),
                         )
                     }),

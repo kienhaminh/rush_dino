@@ -129,7 +129,7 @@ impl BoardView {
                 theme::confirm_dialog(theme::Confirm{
                     title:"Allow automatic cleanup?".into(),
                     body:"This task and its history may be removed at the next cleanup if the retention period has passed.".into(),
-                    action:"Remove protection".into(), destructive:true,
+                    action:"Remove Protection".into(), destructive:true,
                 },move |_,cx|{
                     let _=board.update(cx,|this,cx|{
                         if generation==this.app_state.read(cx).connection_generation{
@@ -235,9 +235,9 @@ impl BoardView {
                             .label(if self.linking {
                                 "Cancel"
                             } else if task.evidence.is_empty() {
-                                "Add evidence"
+                                "Add Evidence"
                             } else {
-                                "Add link"
+                                "Add Link"
                             })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.linking = !this.linking;
@@ -339,7 +339,7 @@ impl BoardView {
                                     "github-sign-in-{}",
                                     task.id
                                 )))
-                                .label("Sign in to GitHub")
+                                .label("Sign In to GitHub")
                                 .on_click(
                                     move |_, window, cx| {
                                         let after = app.clone();

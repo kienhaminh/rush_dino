@@ -291,7 +291,7 @@ impl FilePage {
             if can_export {
                 actions.push(
                     crate::theme::ghost_button("file-detached-export")
-                        .label("Save draft copy")
+                        .label("Save Draft Copy")
                         .on_click(cx.listener(|this, _, _, cx| match this.kind {
                             FileKind::Doc | FileKind::Text | FileKind::Table => {
                                 this.export_document_copy(cx)
@@ -344,10 +344,10 @@ impl FilePage {
                         .update(cx, |state, cx| state.reveal_file(&id, &path, cx));
                 })))
                 .item(
-                    MenuItem::new("Open in default app")
+                    MenuItem::new("Open in Default App")
                         .on_click(on(|this, cx| this.open_elsewhere(cx))),
                 )
-                .item(MenuItem::new("Copy path").on_click(on(|this, cx| {
+                .item(MenuItem::new("Copy Path").on_click(on(|this, cx| {
                     if let Some(file) = this.local_file(cx) {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
                             file.to_string_lossy().into_owned(),
@@ -356,7 +356,7 @@ impl FilePage {
                 })))
                 .when_some(source, |menu, source| {
                     let page = page.clone();
-                    let label = if source { "Show table" } else { "Show source" };
+                    let label = if source { "Show Table" } else { "Show Source" };
                     menu.separator()
                         .item(MenuItem::new(label).on_click(move |_, window, cx| {
                             let _ = page.update(cx, |this, cx| {
@@ -366,7 +366,7 @@ impl FilePage {
                 })
                 .when(shortcuts, |menu| {
                     menu.separator().item(
-                        MenuItem::new("Keyboard shortcuts")
+                        MenuItem::new("Keyboard Shortcuts")
                             .keys("⌘/")
                             .on_click(on(|this, cx| this.toggle_shortcuts(cx))),
                     )

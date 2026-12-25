@@ -43,7 +43,7 @@ impl SongTab {
         match self {
             Self::Lyrics => "Lyrics",
             Self::Beats => "Beats",
-            Self::PianoRoll => "Piano roll",
+            Self::PianoRoll => "Piano Roll",
             Self::Mixer => "Mixer",
         }
     }
@@ -635,11 +635,11 @@ impl FilePage {
         if self.song.has_conflict() {
             actions.extend([
                 ghost_button("studio-save-copy")
-                    .label("Save draft copy")
+                    .label("Save Draft Copy")
                     .on_click(cx.listener(|this, _, _, cx| this.export_song(true, cx)))
                     .into_any_element(),
                 ghost_button("studio-load-latest")
-                    .label("Use latest")
+                    .label("Use Latest")
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.song.buffer.request_reload() {
                             this.load_song(cx);
@@ -650,7 +650,7 @@ impl FilePage {
         } else if self.song.dirty() && !self.song.buffer.saving {
             actions.push(
                 ghost_button("studio-retry-save")
-                    .label("Retry save")
+                    .label("Retry Save")
                     .on_click(cx.listener(|this, _, _, cx| this.save_song(cx)))
                     .into_any_element(),
             );

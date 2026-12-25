@@ -127,55 +127,61 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
                     }),
             )
             .child(
-                sheet_surface(v_flex(), &rush)
-                    .id("needs-you-sheet")
-                    .occlude()
+                // As tall as its requests, and never past the window.
+                div()
                     .absolute()
                     .top(WINDOW_HEADER_HEIGHT)
                     .right(SHEET_INSET)
                     .bottom(SHEET_INSET)
                     .w(SHEET_WIDTH)
                     .child(
-                        h_flex()
+                        sheet_surface(v_flex(), &rush)
+                            .id("needs-you-sheet")
+                            .occlude()
                             .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_2()
-                            .px_4()
-                            .pt_3()
-                            .pb_2()
+                            .max_h_full()
                             .child(
-                                toolbar_title(div())
-                                    .text_color(rush.text)
-                                    .child("Needs you"),
+                                h_flex()
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_4()
+                                    .pt_3()
+                                    .pb_2()
+                                    .child(
+                                        toolbar_title(div())
+                                            .text_color(rush.text)
+                                            .child("Needs you"),
+                                    )
+                                    .child(
+                                        div()
+                                            .type_size(TYPE_SECONDARY)
+                                            .text_color(rush.text_subtle)
+                                            .child(count.to_string()),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        icon_button_xs("needs-you-close")
+                                            .icon(KitIcon::X)
+                                            .tooltip("Close")
+                                            .accessibility_label("Close")
+                                            .on_click(move |_, _, cx| {
+                                                close.update(cx, |s, cx| s.close_needs_you(cx));
+                                            }),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_subtle)
-                                    .child(count.to_string()),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                icon_button_xs("needs-you-close")
-                                    .icon(KitIcon::X)
-                                    .tooltip("Close")
-                                    .accessibility_label("Close")
-                                    .on_click(move |_, _, cx| {
-                                        close.update(cx, |s, cx| s.close_needs_you(cx));
-                                    }),
+                                v_flex()
+                                    .id("needs-you-list")
+                                    .flex_initial()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .px_2()
+                                    .pb_2()
+                                    .gap_1()
+                                    .children(rows),
                             ),
-                    )
-                    .child(
-                        v_flex()
-                            .id("needs-you-list")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_2()
-                            .pb_2()
-                            .gap_1()
-                            .children(rows),
                     ),
             )
             .into_any_element(),
@@ -335,7 +341,7 @@ fn row_actions(
             };
             vec![
                 ghost_button(id("look"))
-                    .label("Look at it")
+                    .label("Look at It")
                     .on_click(open)
                     .into_any_element(),
                 button(!keep_first),

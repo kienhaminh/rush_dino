@@ -13,8 +13,7 @@ use super::{SettingsView, settings_group, settings_row};
 use crate::models::TaskRetentionPolicy as Policy;
 use crate::theme::{
     Confirm, RushTheme, confirm_dialog, error_line, field_control, field_invalid, form_field,
-    ghost_button, loading_line, plain_reason, primary_button, retry_button, secondary_button,
-    section_error,
+    loading_line, plain_reason, primary_button, retry_button, secondary_button, section_error,
 };
 
 #[derive(Default)]
@@ -156,7 +155,7 @@ impl SettingsView {
         confirm_dialog(Confirm {
             title: "Shorten task retention?".into(),
             body: format!("{}\n\nThis also applies to existing completed tasks on this server. Removed data can’t be recovered.", schedule(next)).into(),
-            action: "Shorten retention".into(),
+            action: "Shorten Retention".into(),
             destructive: true,
         }, move |_, cx| entity.update(cx, |view, cx| view.save_retention(next, generation, cx)), window, cx);
     }
@@ -224,8 +223,7 @@ impl SettingsView {
                         .justify_end()
                         .gap_2()
                         .child(
-                            ghost_button("retention-cancel")
-                                .label("Cancel")
+                            crate::theme::cancel_button("retention-cancel")
                                 .disabled(state.busy)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.retention.editor = None;
@@ -271,7 +269,7 @@ impl SettingsView {
         } else {
             settings_row("Connect to view task retention", None, None, [], rush).into_any_element()
         };
-        settings_group(Some("Task retention"), None,
+        settings_group(Some("Task Retention"), None,
             Some("Days are counted from completion on this server. Trimming keeps the latest comment and its reply chain."),
             [content], rush).into_any_element()
     }

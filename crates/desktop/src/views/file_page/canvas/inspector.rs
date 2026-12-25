@@ -310,7 +310,7 @@ impl FilePage {
                             )
                             .child(
                                 secondary_button("reload-canvas-properties")
-                                    .label("Reload properties")
+                                    .label("Reload Properties")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.inspector.target = None;
                                         cx.notify();

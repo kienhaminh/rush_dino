@@ -8,8 +8,8 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    self, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, detail_heading,
-    line_height,
+    self, CONTROL_HEIGHT, GROUP_INSET, RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, detail_heading, grouped_rows, line_height,
 };
 
 pub use crate::theme::{DotTone, status_dot};
@@ -45,7 +45,7 @@ pub fn page_title_row(
         )
 }
 
-/// A flat section of settings, optionally headed by a title and action.
+/// A section of settings on one sheet ([`grouped_rows`]), optionally headed by a title and action.
 pub fn settings_group(
     title: Option<&str>,
     trailing: Option<AnyElement>,
@@ -53,11 +53,13 @@ pub fn settings_group(
     content: impl IntoIterator<Item = AnyElement>,
     rush: &RushTheme,
 ) -> Div {
-    let mut outer = v_flex().w_full().gap_3();
+    let mut outer = v_flex().w_full().gap_2();
 
     if title.is_some() || trailing.is_some() {
         outer = outer.child(
             h_flex()
+                .px(GROUP_INSET)
+                .min_h(CONTROL_HEIGHT)
                 .items_center()
                 .justify_between()
                 .gap_2()
@@ -68,11 +70,12 @@ pub fn settings_group(
         );
     }
 
-    outer = outer.child(v_flex().w_full().children(content));
+    outer = outer.child(grouped_rows(content, rush));
 
     if let Some(foot) = footer {
         outer = outer.child(
             div()
+                .px(GROUP_INSET)
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_subtle)
                 .child(foot.to_owned()),

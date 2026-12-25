@@ -15,8 +15,8 @@ use crate::theme::{
 };
 use crate::views::chat::view::ChatView;
 
-pub(crate) const KEEP_GOING_LABEL: &str = "Keep going";
-pub(crate) const STOP_HERE_LABEL: &str = "Stop here";
+pub(crate) const KEEP_GOING_LABEL: &str = "Keep Going";
+pub(crate) const STOP_HERE_LABEL: &str = "Stop Here";
 
 /// The card's heading for what the check found.
 pub(crate) fn paused_title(verdict: PausedVerdict) -> &'static str {

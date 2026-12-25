@@ -628,15 +628,15 @@ impl RenderOnce for TreeCardBubble {
             let raw_copy = raw_copy.clone();
             let toggle_handle = toggle_handle.clone();
             menu.min_w(px(164.0))
-                .item(MenuItem::new("Copy text").on_click(move |_, _, cx| {
+                .item(MenuItem::new("Copy Text").on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(raw_copy.clone()));
                 }))
                 .separator()
                 .item(
                     MenuItem::new(if show_raw {
-                        "Show visual"
+                        "Show Visual"
                     } else {
-                        "View raw text"
+                        "View Raw Text"
                     })
                     .on_click(move |_, _, cx| {
                         toggle_handle.update(cx, |s, cx| {

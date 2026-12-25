@@ -929,7 +929,7 @@ fn a_cli_sign_in_reads_the_servers_setup_view() {
 fn the_sign_in_button_follows_the_run() {
     use super::cli_install::SignInStep;
     assert_eq!(SignInStep::of(None, false), SignInStep::Start);
-    assert_eq!(SignInStep::Start.label(), "Sign in");
+    assert_eq!(SignInStep::Start.label(), "Sign In");
     assert!(SignInStep::Start.enabled());
 
     // Starting, then Codex waiting on its page: nothing to press.
@@ -943,21 +943,21 @@ fn the_sign_in_button_follows_the_run() {
     let step = SignInStep::of_run(true, Some(&codex), false, false);
     assert_eq!(
         (step, step.label(), step.enabled()),
-        (SignInStep::Waiting, "Signing in…", false)
+        (SignInStep::Waiting, "Signing In…", false)
     );
 
     // Claude Code waiting for the page's code: Finish sign-in once one is typed and not sent.
     let mut claude = sign_in("waiting", None);
     claude.asks_for_code = true;
     let empty = SignInStep::of_run(true, Some(&claude), false, false);
-    assert_eq!(empty.label(), "Finish sign-in");
+    assert_eq!(empty.label(), "Finish Sign-In");
     assert!(!empty.enabled());
     assert!(SignInStep::of_run(true, Some(&claude), false, true).enabled());
     assert!(!SignInStep::of_run(true, Some(&claude), true, true).enabled());
 
     // Ended without a sign-in, or could not start: Try again.
     let failed = SignInStep::of_run(false, Some(&sign_in("failed", None)), false, false);
-    assert_eq!((failed.label(), failed.enabled()), ("Try again", true));
+    assert_eq!((failed.label(), failed.enabled()), ("Try Again", true));
     assert_eq!(
         SignInStep::of_run(false, None, false, false),
         SignInStep::Retry

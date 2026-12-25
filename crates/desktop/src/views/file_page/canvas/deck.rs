@@ -813,19 +813,19 @@ fn slide_menu(menu: Menu, page: &gpui::WeakEntity<FilePage>, path: &str, skipped
         })
     };
     let skip = if skipped {
-        "Show when presenting"
+        "Show When Presenting"
     } else {
-        "Skip when presenting"
+        "Skip When Presenting"
     };
-    menu.item(item("New slide", |this, _, cx| this.create_slide(cx)))
-        .item(item("Duplicate  ⌘D", |this, _, cx| {
-            this.duplicate_slide(cx)
-        }))
+    menu.item(item("New Slide", |this, _, cx| this.create_slide(cx)))
+        .item(item("Duplicate", |this, _, cx| this.duplicate_slide(cx)).keys("⌘D"))
         .item(item(skip, |this, path, cx| this.skip_slide(path, cx)))
         .separator()
-        .item(item("Delete  ⌫", |this, path, cx| {
-            this.delete_slide(path, cx)
-        }))
+        .item(
+            item("Delete", |this, path, cx| this.delete_slide(path, cx))
+                .keys("⌫")
+                .destructive(),
+        )
 }
 
 #[cfg(test)]

@@ -93,7 +93,7 @@ const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
 const ROW_MARK: f32 = 20.0;
 const PANEL_AVATAR: f32 = 24.0;
-/// One-line rows in the panel's "In this chat" box.
+/// One-line rows in the panel's "In This Chat" box.
 const PANEL_ROW_HEIGHT: f32 = 36.0;
 /// Side inset of rows in the chosen chat's stacks, so faces, icons and text line up.
 const STACK_PAD_X: f32 = 8.0;
@@ -584,7 +584,7 @@ impl ChannelsView {
                 format!(
                     "Nobody will answer in {title} and its new messages are ignored until you change the state again."
                 ),
-                "Block chat",
+                "Block Chat",
                 move |view, cx| view.send(&id, ChannelChange::State, state_body(next), cx),
                 window,
                 cx,
@@ -733,7 +733,7 @@ fn initial_avatar(initial: String, size: f32, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// A row of the panel's "In this chat" box (mock `.ch-seat`): the face, the name with any
+/// A row of the panel's "In This Chat" box (mock `.ch-seat`): the face, the name with any
 /// handle after it on the same line, and the role on the right. Rows are read-only, so they
 /// have no hover fill.
 fn panel_row(
@@ -1126,7 +1126,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Vec<AnyElement>) {
-        const LABEL: &str = "What the bots remember";
+        const LABEL: &str = "What the Bots Remember";
         if channel.state == ChannelState::Pending {
             return (None, Vec::new());
         }
@@ -1186,7 +1186,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        const LABEL: &str = "Started from this chat";
+        const LABEL: &str = "Started from This Chat";
         let items = match &detail.work {
             None => return None,
             Some(Err(_)) => {
@@ -1208,7 +1208,7 @@ impl ChannelsView {
     }
 
     fn render_held(&self, detail: &Detail, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        const LABEL: &str = "Waiting messages";
+        const LABEL: &str = "Waiting Messages";
         let messages = match &detail.held {
             None => {
                 return centre_section(
@@ -1421,7 +1421,7 @@ impl ChannelsView {
         }
 
         vec![inspector_section(
-            "In this chat",
+            "In This Chat",
             v_flex().w_full().children(members),
             *rush,
         )]
@@ -1461,7 +1461,7 @@ impl ChannelsView {
                         .when(notes_changed, |this| {
                             this.child(
                                 secondary_button("channel-save-notes")
-                                    .label("Save notes")
+                                    .label("Save Notes")
                                     .disabled(self.saving || over)
                                     .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
                             )
@@ -1469,7 +1469,7 @@ impl ChannelsView {
                 )
             });
 
-        centre_section("Rules for the bots", None, notes, rush)
+        centre_section("Rules for the Bots", None, notes, rush)
     }
 
     fn render_panel(

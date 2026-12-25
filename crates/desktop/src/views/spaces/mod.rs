@@ -357,7 +357,7 @@ impl SpacesView {
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))),
                     )
                     .item(
-                        item("Markdown document", KitIcon::FileText, "")
+                        item("Markdown Document", KitIcon::FileText, "")
                             .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
                     )
                     .item(
@@ -366,7 +366,7 @@ impl SpacesView {
                     )
                     .separator()
                     .item(
-                        item("Copy files here…", KitIcon::Upload, "⌘O")
+                        item("Copy Files Here…", KitIcon::Upload, "⌘O")
                             .on_click(on(|this, window, cx| this.copy_files(window, cx))),
                     )
             })
@@ -382,7 +382,7 @@ impl SpacesView {
         let selected = self.filter;
         let label = |filter: FileFilter| {
             if filter == FileFilter::All {
-                "All files"
+                "All Files"
             } else {
                 filter.label()
             }
@@ -391,7 +391,7 @@ impl SpacesView {
             .dropdown_menu(move |menu, _, _| {
                 filters
                     .iter()
-                    .fold(menu.label("File type"), |menu, &(filter, count)| {
+                    .fold(menu.label("File Type"), |menu, &(filter, count)| {
                         let entity = entity.clone();
                         menu.item(
                             MenuItem::new(format!("{} ({count})", label(filter)))
@@ -594,7 +594,7 @@ impl SpacesView {
                             v_flex()
                                 .gap(px(SECTION_GAP))
                                 .child(
-                                    crate::theme::section_label("Files and folders", &rush)
+                                    crate::theme::section_label("Files and Folders", &rush)
                                         .px(px(2.0)),
                                 )
                                 .child(v_flex().w_full().gap_0p5().children(rows)),

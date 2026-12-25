@@ -348,7 +348,7 @@ impl UsagePanel {
                         format!("{} measuring, {} reopened", s.measuring, s.reopened),
                     )),
             )
-            .child(heading("Research history", rush));
+            .child(heading("Research History", rush));
         let learning = &data.learning;
         let mut learning_parts = vec![format!("{} confirmed", learning.confirmed)];
         if let Some(savings) = learning.estimated_savings_usd {
@@ -509,9 +509,9 @@ impl UsagePanel {
                                         "dream-versions-{i}"
                                     )))
                                     .label(if full {
-                                        "Show changes"
+                                        "Show Changes"
                                     } else {
-                                        "Compare full versions"
+                                        "Compare Full Versions"
                                     })
                                     .on_click(cx.listener(move |p, _, _, cx| {
                                         p.dream.full_versions = !full;
@@ -554,7 +554,7 @@ impl UsagePanel {
                                     crate::theme::ghost_button(SharedString::from(format!(
                                         "dream-proposal-trace-{i}"
                                     )))
-                                    .label("Open Dream trace")
+                                    .label("Open Dream Trace")
                                     .on_click(
                                         move |_, window, cx| {
                                             open_trace(app.clone(), trace.clone(), window, cx)
@@ -583,7 +583,7 @@ impl UsagePanel {
             }
             page = page.child(row);
         }
-        page = page.child(heading("Priority issues", rush));
+        page = page.child(heading("Priority Issues", rush));
         if data.issues.is_empty() {
             page = page.child(muted("No issues in this range.", rush));
         }
@@ -767,7 +767,7 @@ impl UsagePanel {
                             crate::theme::ghost_button(SharedString::from(format!(
                                 "dream-issue-trace-{i}-{j}"
                             )))
-                            .label(format!("Open request trace {}", j + 1))
+                            .label(format!("Open Request Trace {}", j + 1))
                             .on_click(move |_, window, cx| {
                                 open_trace(app.clone(), trace.clone(), window, cx)
                             }),
@@ -793,7 +793,7 @@ impl UsagePanel {
                 page = page.child(meta);
             }
         }
-        page = page.child(heading("Recent cycles", rush));
+        page = page.child(heading("Recent Cycles", rush));
         if data.runs.is_empty() {
             page = page.child(muted("No cycles in this range.", rush));
         }
@@ -906,7 +906,7 @@ impl UsagePanel {
                             crate::theme::ghost_button(SharedString::from(format!(
                                 "dream-run-trace-{i}"
                             )))
-                            .label("Open trace")
+                            .label("Open Trace")
                             .on_click(move |_, window, cx| {
                                 open_trace(app.clone(), trace.clone(), window, cx)
                             }),

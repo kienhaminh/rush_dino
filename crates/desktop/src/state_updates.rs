@@ -540,7 +540,7 @@ impl AppState {
                 Some(
                     "Save any open edits. RushDino will restart if it can install the update here.",
                 ),
-                &["Continue update", "Cancel"],
+                &["Continue Update", "Cancel"],
                 cx,
             );
             cx.spawn(async move |cx| {

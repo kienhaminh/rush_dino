@@ -638,7 +638,7 @@ pub(super) fn render_sign_in_row(
                         )
                         .child(
                             secondary_button("subscription-complete")
-                                .label("Complete sign-in")
+                                .label("Complete Sign-In")
                                 .disabled(session.busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.complete_subscription_sign_in(cx)

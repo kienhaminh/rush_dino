@@ -219,8 +219,7 @@ impl FilePage {
                     .child(check.label()),
             )
             .child(
-                ghost_button("cancel-local-check")
-                    .label("Cancel")
+                crate::theme::cancel_button("cancel-local-check")
                     .on_click(cx.listener(move |this, _, _, cx| this.cancel_check(&job, cx))),
             )
             .into_any_element()

@@ -355,12 +355,12 @@ impl MemoryKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::About => "About this chat",
+            Self::About => "About This Chat",
             Self::Decided => "Decided",
-            Self::Open => "Still open",
+            Self::Open => "Still Open",
             Self::Instruction => "Instructions",
             Self::Lesson => "Lessons",
-            Self::Other => "Other notes",
+            Self::Other => "Other Notes",
         }
     }
 }

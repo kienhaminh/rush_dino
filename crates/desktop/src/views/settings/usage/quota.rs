@@ -21,7 +21,7 @@ pub enum QuotaTone {
 impl QuotaTone {
     pub fn color(self, rush: &RushTheme) -> Hsla {
         match self {
-            Self::Normal => rush.accent,
+            Self::Normal => rush.live,
             Self::Attention => rush.attention_fill,
             Self::Danger => rush.danger,
         }
