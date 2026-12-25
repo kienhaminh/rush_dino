@@ -49,6 +49,7 @@ fn state(agents: Vec<AgentSummary>) -> AppState {
             .unwrap(),
     );
     state.agents = agents;
+    state.agents_loaded = true;
     state
 }
 

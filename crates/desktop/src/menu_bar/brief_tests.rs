@@ -35,6 +35,7 @@ fn state(agents: Vec<AgentSummary>, tasks: Vec<BotTask>) -> AppState {
             .unwrap(),
     );
     state.agents = agents;
+    state.agents_loaded = true;
     state.bot_tasks = tasks;
     state
 }
@@ -125,7 +126,7 @@ fn work_that_does_not_go_on_by_itself_is_stuck() {
         json!({"wait": {"state": state, "waitingFor": "c", "reason": "the new prices",
                         "dueAt": "2026-12-24T14:30:00Z"}})
     };
-    let state = state(
+    let mut state = state(
         team,
         vec![
             task("paused", "in_progress", "a", "12:00", json!({})),
@@ -164,6 +165,11 @@ fn work_that_does_not_go_on_by_itself_is_stuck() {
         ]
     );
     assert_eq!(brief.todo, 1);
+    assert_eq!(brief.resting, ["main"]);
+
+    // Until the bots are known, nothing can be said of their tasks.
+    state.agents_loaded = false;
+    assert_eq!(super::brief(&state, now()), Brief::default());
 }
 
 // Failure cases: a bot that asks is said twice, a task left for the operator is lost, old work
@@ -304,6 +310,8 @@ fn the_headline_leads_with_what_matters_most() {
     brief.resting.push("a".to_owned());
     brief.todo = 4;
     assert_eq!(says(&brief), "All bots are resting / 4 to do");
+    brief.waiting = vec![line("a")];
+    assert_eq!(says(&brief), "No bot is working / 1 waiting, 4 to do");
     brief.working = vec![line(DINO)];
     assert_eq!(says(&brief), "Rex is working / Nothing is stuck, 4 to do");
     brief.working.push(line("a"));
