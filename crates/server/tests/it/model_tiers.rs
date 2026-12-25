@@ -189,12 +189,15 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
         evidence.insert(format!("message_agent:{agent}"), body["model"].clone());
     }
 
-    // Exercise a real assignment while the dispatcher also includes the bot's board.
+    // Creating an assigned task on an idle bot auto-dispatches it; wait for that turn to settle
+    // before asserting on the follow-up /assign call.
+    let before_auto = mock.bodies("inbox").len();
     api.post(
         "/api/tasks",
         json!({"title": "Prepare next mailing", "assignedAgent": "mailer"}),
     )
     .await;
+    let _auto = mock.wait_for("inbox", before_auto + 1).await;
     let before = mock.bodies("inbox").len();
     api.post("/api/bots/mailer/assign", json!({"message": ASSIGNED_WORK}))
         .await;

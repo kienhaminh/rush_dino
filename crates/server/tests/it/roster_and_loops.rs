@@ -815,7 +815,6 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
             "title": "Verify release notes",
             "description": "Summarize latest commits",
             "priority": "high",
-            "assignedAgent": "main",
             "labels": ["docs"]
         })),
     )
@@ -823,7 +822,30 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
     assert_eq!(create_status, StatusCode::OK, "{created}");
     let task_id = created["id"].as_str().unwrap().to_owned();
     assert_eq!(created["status"], "todo");
-    assert_eq!(created["assignedAgent"], main_id);
+    assert!(created["assignedAgent"].is_null());
+
+    // Creating a task with an idle assignee auto-dispatches immediately.
+    let (auto_status, auto_created) = send_json(
+        &app,
+        Method::POST,
+        "/api/tasks",
+        Some(json!({
+            "title": "Auto-dispatched card",
+            "assignedAgent": "scout"
+        })),
+    )
+    .await;
+    assert_eq!(auto_status, StatusCode::OK, "{auto_created}");
+    assert_eq!(auto_created["status"], "in_progress");
+    assert_eq!(auto_created["assignedAgent"], scout_id);
+    assert!(auto_created["lastMessageId"].as_str().is_some());
+    send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/tasks/{}", auto_created["id"].as_str().unwrap()),
+        None,
+    )
+    .await;
 
     let (list_status, listed) = send_json(&app, Method::GET, "/api/tasks", None).await;
     assert_eq!(list_status, StatusCode::OK, "{listed}");
@@ -843,11 +865,12 @@ async fn kanban_board_tasks_crud_and_dispatch_work_end_to_end() {
         &app,
         Method::POST,
         &format!("/api/tasks/{task_id}/dispatch"),
-        Some(json!({})),
+        Some(json!({"agentId": "main"})),
     )
     .await;
     assert_eq!(disp_status, StatusCode::OK, "{dispatched}");
     assert_eq!(dispatched["task"]["status"], "in_progress");
+    assert_eq!(dispatched["task"]["assignedAgent"], main_id);
     assert!(dispatched["messageId"].as_str().is_some());
 
     let (msg_count, from_agent): (i64, String) =

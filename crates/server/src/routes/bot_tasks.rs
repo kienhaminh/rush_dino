@@ -108,6 +108,15 @@ pub async fn create_task(
     }
     let store = BotTaskStore::new(state.pool());
     let task = store.create(payload).await?;
+    if task.status == BotTaskStatus::Todo {
+        if let Some(agent) = task.assigned_agent.as_deref() {
+            if store.in_progress_count(agent).await? == 0 {
+                dispatch_board_task(&state, &task.id, None).await?;
+                let task = store.get(&task.id).await?.unwrap_or(task);
+                return Ok(Json(task));
+            }
+        }
+    }
     operator_touched(&state, task.assigned_agent.as_deref()).await?;
     Ok(Json(task))
 }

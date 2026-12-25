@@ -87,6 +87,22 @@ impl InboxDispatcher {
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
         let space_binding = crate::space_binding::SpaceBinding::None;
 
+        let prev_fingerprint: Option<String> = sqlx::query_scalar(
+            "SELECT last_fingerprint FROM bot_heartbeat_state WHERE bot_id = ?1",
+        )
+        .bind(&bot_id)
+        .fetch_optional(pool.as_ref())
+        .await?
+        .flatten();
+        let user_prompt = match message.content.find("Pending items:") {
+            Some(idx) => format!(
+                "{}\n\n{}",
+                HEARTBEAT_PROMPT.trim_end(),
+                &message.content[idx..]
+            ),
+            None => HEARTBEAT_PROMPT.to_owned(),
+        };
+
         let effective_run_id = format!("heartbeat:{}", message.id);
         let (tracked_run_id, cancellation_token) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();
@@ -98,7 +114,7 @@ impl InboxDispatcher {
                         session_id: &conv_id,
                         conversation_id: &conv_id,
                         title: &format!("{}: heartbeat", template.slug),
-                        input_text: HEARTBEAT_PROMPT,
+                        input_text: &user_prompt,
                         provider: &provider_label,
                         model: &active_model,
                         fallback_profile_id: template.profile_id.as_deref(),
@@ -137,7 +153,7 @@ impl InboxDispatcher {
                 mission: None,
                 space: &space_binding,
                 receipt: None,
-                trigger_text: Some(HEARTBEAT_PROMPT),
+                trigger_text: Some(&user_prompt),
                 trigger_node_id: Some(&conv_id),
                 audience: Audience::Team,
             },
@@ -155,7 +171,7 @@ impl InboxDispatcher {
         .await?;
 
         let user_msg_id = format!("hb:{}", message.id);
-        let user_msg = Message::new(user_msg_id.clone(), Role::User, HEARTBEAT_PROMPT.to_owned());
+        let user_msg = Message::new(user_msg_id.clone(), Role::User, user_prompt.clone());
         self.turn
             .conversation
             .save_message_idempotent(&conv_id, &user_msg)
@@ -168,7 +184,7 @@ impl InboxDispatcher {
             .spans
             .with_identity(metrics_identity.clone())
             .root(SpanStart {
-                input_excerpt: Some(HEARTBEAT_PROMPT),
+                input_excerpt: Some(&user_prompt),
                 attributes: Some(serde_json::json!({
                     "messageId": message.id,
                     "purpose": "heartbeat",
@@ -268,7 +284,18 @@ impl InboxDispatcher {
         };
 
         let silent = is_silent_reply(&response.content);
-        let acted = !silent;
+        let after_snapshot = crate::heartbeat::backlog_snapshot(
+            pool.as_ref(),
+            &bot_id,
+            template.is_main,
+            Utc::now(),
+        )
+        .await
+        .ok()
+        .flatten();
+        let backlog_changed =
+            after_snapshot.as_ref().map(|s| s.fingerprint.as_str()) != prev_fingerprint.as_deref();
+        let acted = !silent || backlog_changed;
         record_wake_outcome(pool.as_ref(), &bot_id, acted, now, MIN_ACTED_COOLDOWN_SECS).await?;
 
         if !silent {

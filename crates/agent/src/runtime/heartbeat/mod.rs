@@ -12,6 +12,7 @@ pub use settings::{
     HeartbeatSettings, HeartbeatSettingsStore, MAX_RECONCILE_INTERVAL_SECS,
     MIN_RECONCILE_INTERVAL_SECS,
 };
+pub(crate) use wake::backlog_snapshot;
 pub use wake::{record_wake_outcome, sweep_and_enqueue_wakes, MIN_ACTED_COOLDOWN_SECS};
 
 pub(crate) const SENDER: &str = "heartbeat";

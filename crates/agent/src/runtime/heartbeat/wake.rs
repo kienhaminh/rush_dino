@@ -10,12 +10,49 @@ use uuid::Uuid;
 use crate::agent_message_store::{insert_structured, SendMessageOptions};
 
 pub const MIN_ACTED_COOLDOWN_SECS: i64 = 300;
+const PEER_TODO_STALE_MINUTES: i64 = 5;
 const PEER_STALE_MINUTES: i64 = 15;
 const MAIN_UNASSIGNED_MINUTES: i64 = 5;
 const MAIN_STALLED_HOURS: i64 = 2;
+const MAX_SUMMARY_LINES: usize = 12;
 
 pub(crate) const WAKE_PROMPT_TEXT: &str =
     "[Heartbeat wake] Check your current work and pending backlog.";
+pub(crate) const PENDING_HEADER: &str = "Pending items:";
+
+pub(crate) struct BacklogSnapshot {
+    pub fingerprint: String,
+    pub summary_lines: Vec<String>,
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let s = text.trim();
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+fn wake_message_content(lines: &[String]) -> String {
+    let shown: Vec<&str> = lines
+        .iter()
+        .take(MAX_SUMMARY_LINES)
+        .map(String::as_str)
+        .collect();
+    let mut body = format!(
+        "{WAKE_PROMPT_TEXT}\n\n{PENDING_HEADER}\n{}",
+        shown.join("\n")
+    );
+    if lines.len() > MAX_SUMMARY_LINES {
+        body.push_str(&format!(
+            "\n- ... and {} more item(s)",
+            lines.len() - MAX_SUMMARY_LINES
+        ));
+    }
+    body
+}
 
 fn noop_backoff_secs(consecutive_noops: i64) -> i64 {
     match consecutive_noops {
@@ -26,18 +63,19 @@ fn noop_backoff_secs(consecutive_noops: i64) -> i64 {
     }
 }
 
-async fn backlog_fingerprint(
+pub(crate) async fn backlog_snapshot(
     pool: &SqlitePool,
     bot_id: &str,
     is_main: bool,
     now: DateTime<Utc>,
-) -> Result<Option<String>> {
+) -> Result<Option<BacklogSnapshot>> {
     let now_str = now.to_rfc3339();
     let mut keys: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
 
     if is_main {
-        let unassigned: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, updated_at FROM bot_tasks \
+        let unassigned: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, title, updated_at FROM bot_tasks \
              WHERE status = 'todo' \
                AND (assigned_agent IS NULL OR assigned_agent = '') \
                AND julianday(updated_at) <= julianday(?1) - (?2 / 1440.0) \
@@ -47,12 +85,16 @@ async fn backlog_fingerprint(
         .bind(MAIN_UNASSIGNED_MINUTES as f64)
         .fetch_all(pool)
         .await?;
-        for (id, updated) in unassigned {
+        for (id, title, updated) in unassigned {
             keys.push(format!("task_unassigned:{id}:{updated}"));
+            lines.push(format!(
+                "- unassigned todo task (>{MAIN_UNASSIGNED_MINUTES}m) {id}: \"{}\"",
+                clip(&title, 80)
+            ));
         }
 
-        let stalled: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, updated_at FROM bot_tasks \
+        let stalled: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, title, updated_at FROM bot_tasks \
              WHERE status = 'in_progress' \
                AND julianday(updated_at) <= julianday(?1) - (?2 / 24.0) \
              ORDER BY id LIMIT 25",
@@ -61,50 +103,63 @@ async fn backlog_fingerprint(
         .bind(MAIN_STALLED_HOURS as f64)
         .fetch_all(pool)
         .await?;
-        for (id, updated) in stalled {
+        for (id, title, updated) in stalled {
             keys.push(format!("task_stalled:{id}:{updated}"));
+            lines.push(format!(
+                "- stalled in_progress task (>{MAIN_STALLED_HOURS}h) {id}: \"{}\"",
+                clip(&title, 80)
+            ));
         }
 
-        let paused: Vec<(String, String)> = sqlx::query_as(
-            "SELECT item_id, COALESCE(paused_at, updated_at) FROM auto_pause \
-             WHERE item_kind = 'agent' AND paused_at IS NOT NULL \
-             ORDER BY item_id LIMIT 25",
+        let paused: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT p.item_id, COALESCE(b.slug, p.item_id), COALESCE(p.paused_at, p.updated_at) \
+             FROM auto_pause p LEFT JOIN bots b ON b.id = p.item_id \
+             WHERE p.item_kind = 'agent' AND p.paused_at IS NOT NULL \
+             ORDER BY p.item_id LIMIT 25",
         )
         .fetch_all(pool)
         .await?;
-        for (id, at) in paused {
+        for (id, slug, at) in paused {
             keys.push(format!("auto_pause:{id}:{at}"));
+            lines.push(format!("- auto-paused bot @{slug} ({id})"));
         }
 
-        let failed_routines: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, updated_at FROM routines \
+        let failed_routines: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT id, name, updated_at FROM routines \
              WHERE last_status = 'failed' AND enabled = 1 \
              ORDER BY id LIMIT 25",
         )
         .fetch_all(pool)
         .await?;
-        for (id, updated) in failed_routines {
+        for (id, name, updated) in failed_routines {
             keys.push(format!("routine_failed:{id}:{updated}"));
+            lines.push(format!("- failed routine {id}: \"{}\"", clip(&name, 80)));
         }
 
-        let failed_msgs: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, created_at FROM bot_messages \
-             WHERE state = 'failed' \
-               AND from_agent <> 'heartbeat' \
-               AND julianday(created_at) >= julianday(?1) - 1.0 \
-             ORDER BY id LIMIT 25",
+        let failed_msgs: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT m.id, COALESCE(b.slug, m.to_agent), COALESCE(m.failure_reason, ''), m.created_at \
+             FROM bot_messages m LEFT JOIN bots b ON b.id = m.to_agent \
+             WHERE m.state = 'failed' \
+               AND m.from_agent <> 'heartbeat' \
+               AND julianday(m.created_at) >= julianday(?1) - 1.0 \
+             ORDER BY m.id LIMIT 25",
         )
         .bind(&now_str)
         .fetch_all(pool)
         .await?;
-        for (id, at) in failed_msgs {
+        for (id, slug, reason, at) in failed_msgs {
             keys.push(format!("msg_failed:{id}:{at}"));
+            lines.push(format!(
+                "- failed inbox message {id} for @{slug}: {}",
+                clip(&reason, 80)
+            ));
         }
     } else {
-        let assigned: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, status, updated_at FROM bot_tasks \
+        let assigned: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT id, title, status, updated_at FROM bot_tasks \
              WHERE assigned_agent = ?1 \
-               AND (status = 'todo' \
+               AND ((status = 'todo' \
+                     AND julianday(updated_at) <= julianday(?2) - (?4 / 1440.0)) \
                     OR (status = 'in_progress' \
                         AND julianday(updated_at) <= julianday(?2) - (?3 / 1440.0))) \
              ORDER BY id LIMIT 25",
@@ -112,10 +167,22 @@ async fn backlog_fingerprint(
         .bind(bot_id)
         .bind(&now_str)
         .bind(PEER_STALE_MINUTES as f64)
+        .bind(PEER_TODO_STALE_MINUTES as f64)
         .fetch_all(pool)
         .await?;
-        for (id, status, updated) in assigned {
+        for (id, title, status, updated) in assigned {
             keys.push(format!("task:{id}:{status}:{updated}"));
+            if status == "todo" {
+                lines.push(format!(
+                    "- todo task (>{PEER_TODO_STALE_MINUTES}m) {id}: \"{}\"",
+                    clip(&title, 80)
+                ));
+            } else {
+                lines.push(format!(
+                    "- stalled in_progress task (>{PEER_STALE_MINUTES}m) {id}: \"{}\"",
+                    clip(&title, 80)
+                ));
+            }
         }
     }
 
@@ -124,7 +191,10 @@ async fn backlog_fingerprint(
     }
     keys.sort();
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-    Ok(Some(sha256_null_delimited(&refs)))
+    Ok(Some(BacklogSnapshot {
+        fingerprint: sha256_null_delimited(&refs),
+        summary_lines: lines,
+    }))
 }
 
 async fn bot_is_busy(pool: &SqlitePool, bot_id: &str, is_main: bool) -> Result<bool> {
@@ -197,9 +267,10 @@ pub async fn sweep_and_enqueue_wakes(
         if bot_is_busy(pool, &bot_id, is_main).await? {
             continue;
         }
-        let Some(fingerprint) = backlog_fingerprint(pool, &bot_id, is_main, now).await? else {
+        let Some(snapshot) = backlog_snapshot(pool, &bot_id, is_main, now).await? else {
             continue;
         };
+        let fingerprint = snapshot.fingerprint;
 
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let state: Option<(Option<String>, Option<String>)> = sqlx::query_as(
@@ -233,13 +304,14 @@ pub async fn sweep_and_enqueue_wakes(
 
         let msg_id = Uuid::new_v4().to_string();
         let queue_key = format!("{bot_id}@heartbeat");
+        let wake_content = wake_message_content(&snapshot.summary_lines);
         insert_structured(
             &mut tx,
             SendMessageOptions {
                 id: Some(msg_id.clone()),
                 from: super::SENDER.into(),
                 to: bot_id.clone(),
-                content: WAKE_PROMPT_TEXT.into(),
+                content: wake_content,
                 kind: Some(super::KIND.into()),
                 ..Default::default()
             },
