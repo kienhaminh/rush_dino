@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -14,6 +15,8 @@ use gpui::{
 };
 use gpui_component::{Root, Selectable as _};
 use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+use objc2::sel;
 use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
@@ -49,6 +52,30 @@ pub(super) fn page_of(window: AnyWindowHandle, cx: &App) -> Option<AnyWindowHand
 /// transparency.
 pub(super) fn has_glass(cx: &App) -> bool {
     vibrancy::current(cx) == Backdrop::Glass && Glass::offered().is_some()
+}
+
+/// A popover takes the keys while its page stays the app's main window, as with AppKit's own.
+/// gpui lets its panels be the main window, and the page behind one then turns inactive: its
+/// window buttons go grey, and gpui no longer finds it as the active window.
+fn never_main() {
+    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
+        Bool::NO
+    }
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let method = AnyClass::get(c"GPUIPanel")
+            .and_then(|panel| panel.instance_method(sel!(canBecomeMainWindow)));
+        let Some(method) = method else {
+            return log::warn!("gpui's panels have changed: a popover can take over from its page");
+        };
+        // SAFETY: the method takes nothing and answers a BOOL, as `no` does.
+        unsafe {
+            method.set_implementation(std::mem::transmute::<
+                extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                Imp,
+            >(no));
+        }
+    });
 }
 
 /// What the button remembers from one frame to the next.
@@ -278,6 +305,7 @@ impl Sheet {
                 // In front of its own page only, on the page's desktop, and moving with it.
                 native.setLevel(page.level());
                 native.setCollectionBehavior(NSWindowCollectionBehavior::empty());
+                never_main();
                 // SAFETY: neither window is the other's parent yet.
                 unsafe { page.addChildWindow_ordered(&native, NSWindowOrderingMode::Above) };
                 native.makeKeyWindow();
