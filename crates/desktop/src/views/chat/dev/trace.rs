@@ -12,10 +12,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    Disableable as _, IconName, WindowExt as _, h_flex,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    scroll::ScrollableElement as _,
-    v_flex,
+    Disableable as _, IconName, WindowExt as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -28,6 +25,7 @@ use super::{SERVER_NOT_READY, pill, request, snapshot_mode, status_color};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
     TYPE_SECONDARY, TYPE_TITLE, action_icon, menu_button, segmented,
@@ -339,7 +337,7 @@ impl TraceBrowser {
             .dropdown_menu(move |menu, _, _| {
                 options.iter().fold(menu.min_w(px(200.0)), |menu, o| {
                     let (entity, o) = (entity.clone(), *o);
-                    menu.item(PopupMenuItem::new(label(o)).checked(o == chosen).on_click(
+                    menu.item(MenuItem::new(label(o)).checked(o == chosen).on_click(
                         move |_, _, cx| {
                             entity.update(cx, |b, cx| b.set_list_filter(|b| set(b, o), cx))
                         },
@@ -445,7 +443,7 @@ impl TraceBrowser {
                             .type_size(TYPE_SECONDARY)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rush.text)
-                            .child("Recent traces"),
+                            .child("Recent Traces"),
                     )
                     .when_some(total, |this, t| {
                         this.child(muted(super::model::integer(Some(t)), rush))
@@ -748,7 +746,7 @@ impl TraceBrowser {
                                     div()
                                         .type_size(TYPE_MICRO)
                                         .text_color(rush.danger)
-                                        .child("Root cause"),
+                                        .child("Root Cause"),
                                 ),
                         )
                     }),

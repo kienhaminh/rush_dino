@@ -17,13 +17,13 @@ use gpui_component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
-use super::header::notice_line;
+use super::header::{KindActions, notice_line};
 use super::{FilePage, piece_id, spawn_api};
 use crate::models::song::changes::{changes, place};
 use crate::models::song::{Song, Track, part_label, pitch_to_midi};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, action_icon, ghost_button,
-    secondary_button,
+    secondary_button, segmented_control, toolbar_button,
 };
 use transport::Transport;
 
@@ -43,7 +43,7 @@ impl SongTab {
         match self {
             Self::Lyrics => "Lyrics",
             Self::Beats => "Beats",
-            Self::PianoRoll => "Piano roll",
+            Self::PianoRoll => "Piano Roll",
             Self::Mixer => "Mixer",
         }
     }
@@ -585,12 +585,12 @@ impl FilePage {
     }
 
     /// Undo, redo and Export, in the page's header.
-    pub(super) fn song_actions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn song_actions(&self, rush: RushTheme, cx: &mut Context<Self>) -> KindActions {
         let Some(song) = self.song.song.as_ref() else {
-            return Vec::new();
+            return KindActions::default();
         };
         let exporting = self.song.transport.is_exporting();
-        vec![
+        let tools = vec![
             action_icon("song-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(!self.song.history.can_step(false))
                 .on_click(cx.listener(|this, _, _, cx| this.undo_song_edit(false, cx)))
@@ -599,13 +599,17 @@ impl FilePage {
                 .disabled(!self.song.history.can_step(true))
                 .on_click(cx.listener(|this, _, _, cx| this.undo_song_edit(true, cx)))
                 .into_any_element(),
-            secondary_button("song-export")
-                .label("Export WAV")
-                .loading(exporting)
-                .disabled(exporting || song.total_bars() == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.export_song(false, cx)))
-                .into_any_element(),
-        ]
+        ];
+        let export = toolbar_button("song-export", &rush)
+            .label("Export WAV")
+            .loading(exporting)
+            .disabled(exporting || song.total_bars() == 0)
+            .on_click(cx.listener(|this, _, _, cx| this.export_song(false, cx)))
+            .into_any_element();
+        KindActions {
+            tools,
+            named: vec![export],
+        }
     }
 
     /// Keys while no field has the focus.
@@ -631,11 +635,11 @@ impl FilePage {
         if self.song.has_conflict() {
             actions.extend([
                 ghost_button("studio-save-copy")
-                    .label("Save draft copy")
+                    .label("Save Draft Copy")
                     .on_click(cx.listener(|this, _, _, cx| this.export_song(true, cx)))
                     .into_any_element(),
                 ghost_button("studio-load-latest")
-                    .label("Use latest")
+                    .label("Use Latest")
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.song.buffer.request_reload() {
                             this.load_song(cx);
@@ -646,7 +650,7 @@ impl FilePage {
         } else if self.song.dirty() && !self.song.buffer.saving {
             actions.push(
                 ghost_button("studio-retry-save")
-                    .label("Retry save")
+                    .label("Retry Save")
                     .on_click(cx.listener(|this, _, _, cx| this.save_song(cx)))
                     .into_any_element(),
             );

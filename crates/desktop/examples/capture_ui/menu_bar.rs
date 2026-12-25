@@ -3,13 +3,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{
-    apply_base_fixture, clear_server_data, fixture_agent, message, run, set_run, settle,
+    apply_base_fixture, clear_server_data, fixture_agent, glass, message, run, set_run, settle,
     setup_home_empty, setup_home_failed, setup_home_needs_provider, setup_home_needs_you,
 };
 use gpui::{
     AnyWindowHandle, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Pixels,
-    Render, Styled as _, VisualTestAppContext, Window, div, linear_color_stop, linear_gradient,
-    prelude::FluentBuilder as _, px,
+    Render, Styled as _, VisualTestAppContext, Window, div, prelude::FluentBuilder as _, px,
 };
 use rushdino_desktop::{
     menu_bar::{PANEL_WIDTH, PanelView, ground, window_size},
@@ -69,24 +68,17 @@ struct Desktop {
 impl Render for Desktop {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let (veil, series) = (if rush.is_dark { 0.68 } else { 0.72 }, rush.series);
         let outline = self.panel.read(cx).outline();
         div()
             .size_full()
             .bg(rush.chrome)
             .when(self.glass, |desktop| {
-                desktop
-                    .bg(linear_gradient(
-                        160.0,
-                        linear_color_stop(series.indigo, 0.1),
-                        linear_color_stop(series.amber, 0.9),
-                    ))
-                    .child(ground(
-                        outline,
-                        rush.canvas.alpha(veil),
-                        rush.canvas.alpha(0.0),
-                        Vec::new(),
-                    ))
+                desktop.bg(glass::desktop(&rush)).child(ground(
+                    outline,
+                    glass::veil(&rush),
+                    rush.canvas.alpha(0.0),
+                    Vec::new(),
+                ))
             })
             .child(self.panel.clone())
     }

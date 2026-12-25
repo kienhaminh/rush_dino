@@ -1,19 +1,19 @@
 //! The one dialog build: every dialog is the shared gpui-component `Dialog`, centred, at one of
-//! three widths, on the raised surface, with a 15px title and a footer whose Cancel is ghost
-//! and whose action sits on the right. A confirmation is that dialog with a sentence and a red
+//! three widths, on the raised surface, with a 15px title and a footer whose action sits on the
+//! right, after Cancel. With a Cancel there is no close button: both would say the same. A confirmation is that dialog with a sentence and a red
 //! action.
 
 use gpui::{
-    AnyElement, App, Div, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{WindowExt as _, dialog::Dialog, h_flex, v_flex};
 
 use super::TypeScale as _;
 use super::{
-    ActiveRushTheme as _, CONTROL_HEIGHT, FIELD_INSET, RADIUS_SM, RushTheme, TYPE_MICRO,
-    TYPE_SECONDARY, destructive_button, dialog_entrance, dialog_surface, ghost_button,
-    primary_button, section_heading, toolbar_title,
+    ActiveRushTheme as _, FIELD_INSET, RADIUS_CAPSULE, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, destructive_button, dialog_entrance, dialog_surface, field_look, primary_button,
+    secondary_button, toolbar_title,
 };
 
 /// A confirmation or a one-field form.
@@ -70,10 +70,16 @@ pub fn titled(dialog: Dialog, title: impl IntoElement) -> Dialog {
     dialog.title(div().w_full().pb_1().child(title))
 }
 
-/// A dialog's footer row: what it holds sits at the right end, 8px apart. Put Cancel (ghost)
+/// A dialog's footer row: what it holds sits at the right end, 8px apart. Put [`cancel_button`]
 /// before the action.
 pub fn dialog_footer() -> Div {
     h_flex().w_full().items_center().justify_end().gap_2()
+}
+
+/// Leaves a dialog or a form as things were. A button like any other, as macOS has it, so it is
+/// found at once beside the action.
+pub fn cancel_button(id: impl Into<ElementId>) -> ThemeButton {
+    secondary_button(id).label("Cancel")
 }
 
 /// A labelled field in a form: the label (13/18 medium, `text`) on its own line above the
@@ -126,24 +132,20 @@ pub(crate) fn choice_grid_rows(count: usize, columns: usize) -> Vec<Vec<Option<u
         .collect()
 }
 
-/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text in a
-/// field's frame, wrapping when long, with `copy` (an `action_icon`) at its end.
+/// A command to copy and run in a terminal (an install or a sign-in): read-only mono text on a
+/// field's face, wrapping when long, with `copy` (an `action_icon`) at its end.
 pub fn command_field(
     command: impl Into<SharedString>,
     copy: impl IntoElement,
     rush: &RushTheme,
 ) -> Div {
-    h_flex()
-        .w_full()
-        .min_h(CONTROL_HEIGHT)
-        .py_1()
+    // Round about the button at its end, and still so when the command takes several lines.
+    field_look(h_flex().w_full(), rush)
+        .p(px(3.0))
         .pl(FIELD_INSET)
-        .pr_1()
         .gap_2()
         .items_center()
-        .rounded(RADIUS_SM)
-        .border_1()
-        .border_color(rush.border)
+        .rounded(RADIUS_CAPSULE)
         .child(
             div()
                 .flex_1()
@@ -159,7 +161,9 @@ pub fn command_field(
 /// A form field's label alone (13/18 medium, `text`), for a field that keeps an action on the
 /// label's line. Use [`form_field`] for a label with no action.
 pub fn form_label(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
-    section_heading(div())
+    div()
+        .type_size(TYPE_SECONDARY)
+        .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rush.text)
         .child(label.into())
 }
@@ -168,7 +172,7 @@ pub fn form_label(label: impl Into<SharedString>, rush: &RushTheme) -> Div {
 pub struct Confirm {
     pub title: SharedString,
     pub body: SharedString,
-    /// The action's label: a specific verb ("Remove", "Block chat"), never "OK".
+    /// The action's label: a specific verb ("Remove", "Block Chat"), never "OK".
     pub action: SharedString,
     /// Red for a removal or anything that loses work; else the indigo primary.
     pub destructive: bool,
@@ -194,12 +198,12 @@ pub fn confirm_dialog(
             DialogWidth::Medium,
             cx,
         )
+        .close_button(false)
         .child(div().prose_size(TYPE_SECONDARY).child(confirm.body.clone()))
         .footer(
             dialog_footer()
                 .child(
-                    ghost_button("confirm-cancel")
-                        .label("Cancel")
+                    cancel_button("confirm-cancel")
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(

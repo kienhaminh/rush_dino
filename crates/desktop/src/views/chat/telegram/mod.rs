@@ -399,11 +399,11 @@ impl TelegramDialog {
             (Some(Panel::Token), Some(s)) if !s.token_configured => {
                 format!("Connect {} to Telegram", self.name)
             }
-            (Some(Panel::Token), _) => "Replace bot token".to_owned(),
+            (Some(Panel::Token), _) => "Replace Bot Token".to_owned(),
             (Some(Panel::Disconnect), _) => "Disconnect Telegram?".to_owned(),
             (Some(Panel::Overview), Some(s)) if s.can_enable() => "Telegram is off".to_owned(),
             (Some(Panel::Overview), Some(s)) if s.state == "pairing" => {
-                "Pair your private chat".to_owned()
+                "Pair Your Private Chat".to_owned()
             }
             (Some(Panel::Overview), Some(s)) if s.state == "connected" => "Connected".to_owned(),
             _ => format!("Telegram for {}", self.name),
@@ -432,7 +432,7 @@ impl TelegramDialog {
             action_icon(
                 "telegram-replace-token",
                 KitIcon::KeyRound,
-                "Replace bot token",
+                "Replace Bot Token",
             ),
             Panel::Token,
             cx,
@@ -463,7 +463,7 @@ impl TelegramDialog {
             });
         };
         let cancel = self.panel_button(
-            ghost_button("telegram-cancel").label("Cancel"),
+            crate::theme::cancel_button("telegram-cancel"),
             Panel::Overview,
             cx,
         );
@@ -528,7 +528,7 @@ impl TelegramDialog {
                         |row, url| {
                             row.child(
                                 primary
-                                    .label("Open chat")
+                                    .label("Open Chat")
                                     .disabled(busy)
                                     .on_click(move |_, _, cx| cx.open_url(&url)),
                             )
@@ -552,7 +552,7 @@ impl TelegramDialog {
                 rush,
             ))
             .child(field_invalid(
-                field_control(Input::new(&self.token_input))
+                field_control(Input::new(&self.token_input), rush)
                     .mask_toggle()
                     .disabled(self.busy.is_some()),
                 self.validation_error.is_some(),
@@ -613,7 +613,7 @@ impl TelegramDialog {
                                     if self.copied {
                                         "Pairing command copied"
                                     } else {
-                                        "Copy pairing command"
+                                        "Copy Pairing Command"
                                     },
                                 )
                                 .disabled(self.busy.is_some())

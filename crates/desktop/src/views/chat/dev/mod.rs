@@ -96,7 +96,7 @@ pub(super) fn status_color(status: &str, rush: &RushTheme) -> Hsla {
     match status {
         "ok" => rush.success,
         "error" => rush.danger,
-        "running" => rush.accent_text,
+        "running" => rush.live_text,
         _ => rush.text_muted,
     }
 }

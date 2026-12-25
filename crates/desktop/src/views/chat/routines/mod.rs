@@ -37,11 +37,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, WindowExt as _,
-    checkbox::Checkbox,
-    h_flex,
+    Disableable, Icon, IconName, WindowExt as _, h_flex,
     input::{Input, InputEvent, InputState, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
@@ -51,9 +48,10 @@ use serde_json::Value;
 use crate::client::{ApiClient, ApiError};
 use crate::state::AppState;
 use crate::theme::error_line;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, action_icon,
-    detail_heading, detail_list, field_control, ghost_button, list_row, primary_button, toggle,
+    checkbox, detail_heading, detail_list, field_control, list_row, primary_button, toggle,
 };
 use crate::theme::{
     DialogWidth, dialog_frame, dialog_title, field_area_invalid, field_invalid, form_field,
@@ -117,7 +115,7 @@ pub fn open_routines_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title: SharedString = format!("{name}'s routines").into();
+    let title: SharedString = format!("{name}'s Routines").into();
     let dialog = cx.new(|cx| RoutinesDialog::new(app_state, agent_id, open_create, window, cx));
     window.open_dialog(cx, move |d, _, cx| {
         dialog_frame(
@@ -560,7 +558,7 @@ impl RoutinesDialog {
                             let entity = entity.clone();
                             let kind = *kind;
                             menu.item(
-                                PopupMenuItem::new(kind.label())
+                                MenuItem::new(kind.label())
                                     .checked(kind == selected)
                                     .on_click(move |_, _, cx| {
                                         entity.update(cx, |this, cx| {
@@ -581,7 +579,7 @@ impl RoutinesDialog {
             .skill_name
             .as_deref()
             .filter(|s| !s.is_empty())
-            .unwrap_or("None (custom prompt)")
+            .unwrap_or("None (Custom Prompt)")
             .to_owned();
         let playbook_options = self.skills.clone();
         let is_new = !editing;
@@ -593,7 +591,7 @@ impl RoutinesDialog {
                 move |menu, _, _| {
                     let entity_none = entity.clone();
                     let mut menu = menu.min_w(px(220.0)).item(
-                        PopupMenuItem::new("None (custom prompt)")
+                        MenuItem::new("None (Custom Prompt)")
                             .checked(selected.is_none())
                             .on_click(move |_, _, cx| {
                                 entity_none.update(cx, |this, cx| {
@@ -611,7 +609,7 @@ impl RoutinesDialog {
                         } else {
                             opt.name.clone()
                         };
-                        menu = menu.item(PopupMenuItem::new(label).checked(checked).on_click(
+                        menu = menu.item(MenuItem::new(label).checked(checked).on_click(
                             move |_, window, cx| {
                                 let opt = opt.clone();
                                 entity.update(cx, |this, cx| {
@@ -634,7 +632,7 @@ impl RoutinesDialog {
             .gap_2()
             .items_center()
             .child(div().w(px(64.0)).child(field_invalid(
-                field_control(Input::new(&self.interval_input)),
+                field_control(Input::new(&self.interval_input), rush),
                 invalid == Some(Field::When),
                 rush,
             )))
@@ -651,7 +649,7 @@ impl RoutinesDialog {
                                     let entity = entity.clone();
                                     let unit = *unit;
                                     menu.item(
-                                        PopupMenuItem::new(unit.label())
+                                        MenuItem::new(unit.label())
                                             .checked(unit == selected)
                                             .on_click(move |_, _, cx| {
                                                 entity.update(cx, |this, cx| {
@@ -678,7 +676,7 @@ impl RoutinesDialog {
                             let entity = entity.clone();
                             let cadence = *cadence;
                             menu.item(
-                                PopupMenuItem::new(cadence.label())
+                                MenuItem::new(cadence.label())
                                     .checked(cadence == selected)
                                     .on_click(move |_, _, cx| {
                                         entity.update(cx, |this, cx| {
@@ -701,7 +699,7 @@ impl RoutinesDialog {
                     .gap_2()
                     .items_center()
                     .child(div().w(px(64.0)).child(field_invalid(
-                        field_control(Input::new(&self.interval_input)),
+                        field_control(Input::new(&self.interval_input), rush),
                         invalid == Some(Field::When),
                         rush,
                     )))
@@ -722,7 +720,7 @@ impl RoutinesDialog {
                                         let entity = entity.clone();
                                         let unit = *unit;
                                         menu.item(
-                                            PopupMenuItem::new(unit.label())
+                                            MenuItem::new(unit.label())
                                                 .checked(unit == selected)
                                                 .on_click(move |_, _, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -745,7 +743,7 @@ impl RoutinesDialog {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().min_w_0().child(field_invalid(
-                        field_control(Input::new(&self.cron_input)),
+                        field_control(Input::new(&self.cron_input), rush),
                         invalid == Some(Field::When),
                         rush,
                     )))
@@ -757,7 +755,7 @@ impl RoutinesDialog {
             _ => None,
         };
 
-        let quiet = Checkbox::new("routine-quiet")
+        let quiet = checkbox("routine-quiet")
             .checked(self.draft.quiet_if_empty)
             .label("Stay quiet if nothing new")
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -772,16 +770,16 @@ impl RoutinesDialog {
             .gap_3()
             .child(detail_heading(
                 if editing {
-                    "Edit routine"
+                    "Edit Routine"
                 } else {
-                    "New routine"
+                    "New Routine"
                 },
                 rush,
             ))
             .child(form_field(
                 "Name",
                 field_invalid(
-                    field_control(Input::new(&self.name_input)),
+                    field_control(Input::new(&self.name_input), rush),
                     invalid == Some(Field::Name),
                     rush,
                 ),
@@ -837,8 +835,7 @@ impl RoutinesDialog {
             .child(
                 crate::theme::dialog_footer()
                     .child(
-                        ghost_button("routine-cancel")
-                            .label("Cancel")
+                        crate::theme::cancel_button("routine-cancel")
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.close_form(cx))),
                     )
@@ -847,8 +844,8 @@ impl RoutinesDialog {
                             .label(match (self.saving, editing) {
                                 (true, true) => "Saving…",
                                 (true, false) => "Creating…",
-                                (false, true) => "Save changes",
-                                (false, false) => "Create routine",
+                                (false, true) => "Save Changes",
+                                (false, false) => "Create Routine",
                             })
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
@@ -916,7 +913,6 @@ impl RoutinesDialog {
 
         let trailing: AnyElement = {
             let entity = cx.entity();
-            let danger = rush.danger;
             h_flex()
                 .flex_shrink_0()
                 .gap_0p5()
@@ -932,7 +928,7 @@ impl RoutinesDialog {
                         })),
                 )
                 .child(
-                    action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit routine")
+                    action_icon(("routine-edit", ix), KitIcon::Pencil, "Edit Routine")
                         .disabled(busy || self.saving)
                         .on_click(cx.listener({
                             let id = id.clone();
@@ -956,45 +952,34 @@ impl RoutinesDialog {
                             let (runs_id, delete_id) = (id.clone(), id.clone());
                             menu.min_w(px(160.0))
                                 .item(
-                                    PopupMenuItem::new(if history {
-                                        "Hide runs"
-                                    } else {
-                                        "Show runs"
-                                    })
-                                    .on_click(
-                                        move |_, _, cx| {
+                                    MenuItem::new(if history { "Hide Runs" } else { "Show Runs" })
+                                        .on_click(move |_, _, cx| {
                                             show.update(cx, |this, cx| {
                                                 this.toggle_runs(runs_id.clone(), cx)
                                             });
-                                        },
-                                    ),
+                                        }),
                                 )
-                                .item(
-                                    PopupMenuItem::element(move |_, _| {
-                                        div().text_color(danger).child("Delete routine")
-                                    })
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            let (view, id) = (hide.clone(), delete_id.clone());
-                                            crate::theme::confirm_dialog(
-                                                crate::theme::Confirm {
-                                                    title: "Delete this routine?".into(),
-                                                    body: "It won't run again.".into(),
-                                                    action: "Delete routine".into(),
-                                                    destructive: true,
-                                                },
-                                                move |_, cx| {
-                                                    let id = id.clone();
-                                                    view.update(cx, |this, cx| {
-                                                        this.act(id, Method::DELETE, "", None, cx)
-                                                    });
-                                                },
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ),
-                                )
+                                .item(MenuItem::new("Delete Routine").destructive().on_click(
+                                    move |_, window, cx| {
+                                        let (view, id) = (hide.clone(), delete_id.clone());
+                                        crate::theme::confirm_dialog(
+                                            crate::theme::Confirm {
+                                                title: "Delete this routine?".into(),
+                                                body: "It won't run again.".into(),
+                                                action: "Delete Routine".into(),
+                                                destructive: true,
+                                            },
+                                            move |_, cx| {
+                                                let id = id.clone();
+                                                view.update(cx, |this, cx| {
+                                                    this.act(id, Method::DELETE, "", None, cx)
+                                                });
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
                         }
                     }),
                 )
@@ -1127,7 +1112,7 @@ impl RoutinesDialog {
             }))
             .type_size(TYPE_SECONDARY)
             .child(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
-            .child("New routine")
+            .child("New Routine")
             .into_any_element()
     }
 }
@@ -1183,7 +1168,7 @@ impl Render for RoutinesDialog {
                             .map(|(ix, routine)| self.render_routine(routine, ix, &rush, cx))
                             .collect();
                         sections = sections
-                            .child(detail_heading("Pending check-ins", &rush))
+                            .child(detail_heading("Pending Check-Ins", &rush))
                             .child(detail_list(rows, &rush));
                     }
                     let mut recurring_rows: Vec<AnyElement> =

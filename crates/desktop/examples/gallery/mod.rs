@@ -3,10 +3,8 @@ use gpui::{
     AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, Render, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
-use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{
     Disableable,
-    checkbox::Checkbox,
     color_picker::ColorPickerState,
     h_flex,
     input::{Input, InputState, TextareaState},
@@ -14,6 +12,7 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName;
+use rushdino_desktop::theme::menu::{DropdownMenu as _, MenuItem};
 use rushdino_desktop::theme::{
     self as t, ActiveRushTheme as _, AppearancePreference, DotTone, RushTheme, TagTone,
     TypeScale as _,
@@ -159,14 +158,14 @@ impl Gallery {
                 row("Default", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control(Input::new(&self.fields[0]))),
+                        .child(t::field_control(Input::new(&self.fields[0]), r)),
                 ),
             )
             .child(
                 row("Compact", r).child(
                     div()
                         .flex_1()
-                        .child(t::field_control(Input::new(&self.fields[1]))),
+                        .child(t::field_control(Input::new(&self.fields[1]), r)),
                 ),
             )
             .child(
@@ -175,7 +174,7 @@ impl Gallery {
                         .flex_1()
                         .gap_1p5()
                         .child(t::field_invalid(
-                            t::field_control(Input::new(&self.fields[2])),
+                            t::field_control(Input::new(&self.fields[2]), r),
                             true,
                             r,
                         ))
@@ -184,12 +183,12 @@ impl Gallery {
             )
             .child(
                 row("Disabled", r).child(div().flex_1().child(t::field_disabled(
-                    t::field_control(Input::new(&self.fields[3])),
+                    t::field_control(Input::new(&self.fields[3]), r),
                     true,
                     r,
                 ))),
             )
-            .child(row("Multiline", r).child(div().flex_1().child(t::field_area(&self.notes))))
+            .child(row("Multiline", r).child(div().flex_1().child(t::field_area(&self.notes, r))))
             .child(
                 row("Command", r).child(div().flex_1().child(t::command_field(
                     "rushdino start",
@@ -233,15 +232,14 @@ impl Gallery {
                     let mut menu = menu.min_w(px(220.));
                     for name in ["This computer", "Remote server"] {
                         let owner = owner.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new(name).checked(name == region).on_click(
-                                move |_, _, cx| {
-                                    owner.update(cx, |g, cx| {
-                                        g.region = name;
-                                        cx.notify();
-                                    })
-                                },
-                            ));
+                        menu = menu.item(MenuItem::new(name).checked(name == region).on_click(
+                            move |_, _, cx| {
+                                owner.update(cx, |g, cx| {
+                                    g.region = name;
+                                    cx.notify();
+                                })
+                            },
+                        ));
                     }
                     menu
                 }),
@@ -266,7 +264,7 @@ impl Gallery {
             .child(
                 row("Checkbox", r)
                     .child(
-                        Checkbox::new("checkbox")
+                        t::checkbox("checkbox")
                             .label("Include files")
                             .checked(self.checked)
                             .on_click(cx.listener(|this, v: &bool, _, cx| {
@@ -274,8 +272,8 @@ impl Gallery {
                                 cx.notify();
                             })),
                     )
-                    .child(Checkbox::new("partial").label("Mixed").indeterminate(true))
-                    .child(Checkbox::new("inactive").label("Disabled").disabled(true)),
+                    .child(t::checkbox("partial").label("Mixed").indeterminate(true))
+                    .child(t::checkbox("inactive").label("Disabled").disabled(true)),
             )
             .child(
                 row("Switch", r)
@@ -536,7 +534,7 @@ impl Gallery {
                 .child(
                     div()
                         .w(px(180.))
-                        .child(t::field_control(Input::new(&self.fields[0]))),
+                        .child(t::field_control(Input::new(&self.fields[0]), r)),
                 )
                 .child(t::ghost_button("done").label("Done").on_click(cx.listener(
                     |this, _, _, cx| {
@@ -639,6 +637,25 @@ impl Gallery {
                     t::pick_row(h_flex().id(name).px_2().py_2(), open, r).child(name)
                 }),
             ))
+            .child(
+                t::sheet_surface(v_flex().w(px(320.)).p_2(), r)
+                    .child(t::option_heading(None, "Used by Your Bots", r))
+                    .child(
+                        t::option_row("option-on", "Everyday model", true, true, r)
+                            .child(t::option_note("Dino", r)),
+                    )
+                    .child(
+                        t::option_row("option-off", "Careful model", false, false, r)
+                            .child(t::tag("Free", TagTone::Success, r)),
+                    )
+                    .child(t::option_led(
+                        "option-act",
+                        Some(t::option_mark(IconName::Settings, r).into_any_element()),
+                        "Manage Providers",
+                        false,
+                        r,
+                    )),
+            )
     }
 
     /// Every control at the one size, then the same size in a dialog, a row and a toolbar
@@ -650,7 +667,7 @@ impl Gallery {
             .gap_2()
             .child(t::primary_button("size-primary").label("Save"))
             .child(t::secondary_button("size-secondary").label("Duplicate"))
-            .child(t::ghost_button("size-ghost").label("Cancel"))
+            .child(t::ghost_button("size-ghost").label("Install Guide"))
             .child(t::destructive_button("size-destructive").label("Delete"))
             .child(t::removal_button("size-removal").label("Remove"))
             .child(t::action_icon("size-icon", IconName::Copy, "Copy"));
@@ -659,7 +676,7 @@ impl Gallery {
             .child(
                 div()
                     .w(px(200.))
-                    .child(t::field_control(Input::new(&self.fields[0]))),
+                    .child(t::field_control(Input::new(&self.fields[0]), r)),
             )
             .child(
                 div()
@@ -671,12 +688,12 @@ impl Gallery {
             .child(t::toolbar_title(div()).child("Rename workspace"))
             .child(t::form_field(
                 "Name",
-                t::field_control(Input::new(&self.fields[0])),
+                t::field_control(Input::new(&self.fields[0]), r),
                 r,
             ))
             .child(
                 t::dialog_footer()
-                    .child(t::ghost_button("size-dialog-cancel").label("Cancel"))
+                    .child(t::cancel_button("size-dialog-cancel"))
                     .child(t::primary_button("size-dialog-save").label("Save")),
             );
         let list_row = h_flex()
@@ -696,13 +713,29 @@ impl Gallery {
             )
             .child(t::secondary_button("size-row-edit").label("Connect"))
             .child(t::action_icon("size-row-more", IconName::Ellipsis, "More"));
-        let toolbar = h_flex()
+        // A page's header row: the title bare, the controls on capsules grouped by what they do.
+        let header = h_flex()
             .gap_2()
+            .items_center()
+            .child(t::toolbar_title(div()).child("My Space"))
+            .child(t::segmented("size-header-seg", &choices, self.period, r, pick).toolbar())
             .child(
                 div()
-                    .w(px(180.))
-                    .child(t::field_control(Input::new(&self.fields[1]))),
+                    .w(px(120.))
+                    .child(t::toolbar_search(&self.fields[1], r)),
             )
+            .child(t::toolbar_group(
+                [
+                    t::action_icon("size-header-undo", IconName::Undo2, "Undo"),
+                    t::action_icon("size-header-redo", IconName::Redo2, "Redo").disabled(true),
+                ],
+                r,
+            ))
+            .child(t::toolbar_button("size-header-sort", r).child(t::menu_label("Newest first", r)))
+            .child(t::toolbar_primary("size-header-export").label("Export"));
+        let toolbar = h_flex()
+            .gap_2()
+            .child(div().w(px(180.)).child(t::search_field(&self.fields[1], r)))
             .child(
                 t::secondary_button("size-toolbar-filters")
                     .icon(IconName::ListFilter)
@@ -711,8 +744,12 @@ impl Gallery {
             .child(
                 t::menu_button("size-toolbar-menu", "All files", r).dropdown_menu(|menu, _, _| {
                     menu.min_w(px(200.))
-                        .item(t::menu_item("New folder", Some(IconName::Folder), "⇧⌘N"))
-                        .item(t::menu_item("Copy", None, "⌘C"))
+                        .item(
+                            MenuItem::new("New folder")
+                                .icon(IconName::Folder)
+                                .keys("⇧⌘N"),
+                        )
+                        .item(MenuItem::new("Copy").keys("⌘C"))
                 }),
             )
             .child(t::segmented(
@@ -731,6 +768,7 @@ impl Gallery {
             .child(row("Dialog", r).child(dialog))
             .child(row("Row", r).child(list_row))
             .child(row("Toolbar", r).child(toolbar))
+            .child(row("Header (36)", r).child(header))
     }
 
     fn foundations(&self, r: &RushTheme) -> Div {
@@ -902,7 +940,7 @@ impl Render for Gallery {
                                     "Click or tab into each field to inspect focus.",
                                     "Try the controls with a mouse or keyboard.",
                                     "Status, recovery and confirmation patterns.",
-                                    "Inter / Inter Display — Type size / line height in pixels.",
+                                    "The system's typeface — Type size / line height in pixels.",
                                     "Edit the workspace name or toggle notifications to try the controls.",
                                     "One size, 28px, for every button, field, select and segmented control, wherever it sits.",
                                 ][self.page],

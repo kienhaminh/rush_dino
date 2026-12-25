@@ -500,5 +500,5 @@ fn memory_reads_the_server_shape_and_shows_each_kind_in_the_pages_order() {
     );
     assert_eq!(memory.items[6].written_by, None);
     assert!(memory_sections(&[]).is_empty());
-    assert_eq!(MemoryKind::Open.label(), "Still open");
+    assert_eq!(MemoryKind::Open.label(), "Still Open");
 }

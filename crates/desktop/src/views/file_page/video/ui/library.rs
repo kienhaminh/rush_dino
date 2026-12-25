@@ -12,35 +12,31 @@ impl FilePage {
         let v = &self.video;
         let entries = v.library.as_deref().unwrap_or_default();
         let clip_tab = compact && !p.clips.is_empty() && v.clip_tab;
-        let tabs = TabBar::new("video-tabs")
-            .underline()
-            .child(Tab::new().label("Media"))
-            .child(Tab::new().label("Text"))
-            .when(compact && !p.clips.is_empty(), |tabs| {
-                tabs.child(Tab::new().label("Clip"))
-            })
-            .selected_index(if clip_tab {
-                2
-            } else {
-                usize::from(v.show_text)
-            })
-            .on_click(cx.listener(|this, &index, _, cx| {
-                this.video.show_text = index == 1;
-                this.video.clip_tab = index == 2;
-                cx.notify();
-            }));
+        let mut panes = vec![(0, "Media"), (1, "Text")];
+        if compact && !p.clips.is_empty() {
+            panes.push((2, "Clip"));
+        }
+        let page = cx.entity();
+        let tabs = segmented(
+            "video-tab",
+            &panes,
+            if clip_tab { 2 } else { u8::from(v.show_text) },
+            &rush,
+            move |pane, _, cx| {
+                page.update(cx, |this, cx| {
+                    this.video.show_text = pane == 1;
+                    this.video.clip_tab = pane == 2;
+                    cx.notify();
+                });
+            },
+        )
+        .fill(true);
         v_flex()
             .w(px(if compact { 238. } else { 256. }))
             .flex_shrink_0()
             .border_r_1()
             .border_color(rush.hair)
-            .child(
-                div()
-                    .px_3()
-                    .border_b_1()
-                    .border_color(rush.hair)
-                    .child(tabs),
-            )
+            .child(div().px_3().pt_3().child(tabs))
             .when(clip_tab, |col| {
                 col.child(self.video_inspector(p, rush, true, cx))
             })
@@ -56,7 +52,7 @@ impl FilePage {
                         .child(
                             secondary_button("video-import")
                                 .icon(KitIcon::Plus)
-                                .label("Import files")
+                                .label("Import Files")
                                 .disabled(v.importing)
                                 .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
                         )
@@ -91,11 +87,11 @@ impl FilePage {
                             let enabled = !v.importing && (movie || !p.clips.is_empty());
                             let overlay_path = path.clone();
                             let label = if movie {
-                                "Add clip"
+                                "Add Clip"
                             } else if sub {
-                                "Import captions"
+                                "Import Captions"
                             } else {
-                                "Add overlay"
+                                "Add Overlay"
                             };
                             h_flex()
                                 .id(piece_id("video-source", i))
@@ -217,7 +213,7 @@ impl FilePage {
             .min_h_0()
             .p_2()
             .gap_2()
-            .child(field_control(Input::new(input)))
+            .child(field_control(Input::new(input), &rush))
             .child(
                 h_flex()
                     .gap_1()
@@ -230,7 +226,7 @@ impl FilePage {
                             })),
                     )
                     .when(editing, |row| {
-                        row.child(ghost_button("video-reset-text").label("Cancel").on_click(
+                        row.child(crate::theme::cancel_button("video-reset-text").on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.set_video_text(None, window, cx)
                             }),

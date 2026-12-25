@@ -310,7 +310,7 @@ impl FilePage {
                             )
                             .child(
                                 secondary_button("reload-canvas-properties")
-                                    .label("Reload properties")
+                                    .label("Reload Properties")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.inspector.target = None;
                                         cx.notify();
@@ -326,7 +326,7 @@ impl FilePage {
                         let swatch = (property(index) == Property::Fill)
                             .then(|| gpui::Rgba::try_from(value.as_ref()).ok())
                             .flatten();
-                        let input = field_control(Input::new(&self.inspector.inputs[index]))
+                        let input = field_control(Input::new(&self.inspector.inputs[index]), &rush)
                             .aria_label(label)
                             .when(modified, |input| {
                                 input.suffix(

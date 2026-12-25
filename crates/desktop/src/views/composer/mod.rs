@@ -42,8 +42,9 @@ use crate::models::spaces::FileKind;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SM,
+    ActiveRushTheme as _, DISABLED_OPACITY, EmbeddedField, RADIUS_LG, RADIUS_PILL, RADIUS_SHEET,
     RushTheme, SmoothDiv, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
+    floating_surface,
 };
 use mention::{
     MentionItem, MentionList, item_place, mention_items, mention_query, token_reference, walk_query,
@@ -1632,7 +1633,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(RADIUS_SM)
+                .rounded(RADIUS_PILL)
                 .cursor_pointer()
                 .text_color(rush.icon)
                 .smooth()
@@ -1917,16 +1918,13 @@ impl Composer {
             );
         }
         Some(
-            v_flex()
+            floating_surface(v_flex(), &rush)
                 .absolute()
                 .bottom_full()
                 .left_0()
                 .right_0()
                 .mb_1()
                 .pb_1()
-                .rounded(RADIUS_LG)
-                .bg(rush.raised)
-                .shadow(rush.shadow_float())
                 .children(rows)
                 .into_any_element(),
         )
@@ -2094,7 +2092,8 @@ impl Drop for Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rush = *cx.rush_theme();
-        if self.on_glass {
+        let page = rush;
+        if self.on_glass || crate::theme::glass_box::on_glass_box(window, cx) {
             rush = rush.on_glass();
         }
         if self.dictation_phase == DictationPhase::Listening && self.dictation_started.is_none() {
@@ -2166,7 +2165,8 @@ impl Render for Composer {
                 if self.one_row {
                     crate::theme::capsule_field(field, &rush).p_1()
                 } else {
-                    field.bg(rush.surface).rounded(RADIUS_LG).p_1p5()
+                    // Its corners turn around the centres of the round buttons in them.
+                    field.bg(rush.surface).rounded(RADIUS_SHEET).p_1p5()
                 }
             })
             .border_color(rush.hair2)
@@ -2270,7 +2270,8 @@ impl Render for Composer {
                         .child(label),
                 )
             })
-            .children(self.render_mention(rush, cx));
+            // The list floats over the page, on a face of its own.
+            .children(self.render_mention(if self.on_glass { rush } else { page }, cx));
 
         v_flex()
             .w_full()
@@ -2338,7 +2339,7 @@ impl Render for Composer {
                             .py_0p5()
                             .gap_1()
                             .items_center()
-                            .rounded(RADIUS_SM)
+                            .rounded(RADIUS_PILL)
                             .bg(rush.item)
                             .type_size(TYPE_MICRO)
                             .text_color(rush.text_muted)
@@ -2365,7 +2366,7 @@ impl Render for Composer {
                 field.into_any_element()
             } else {
                 EmbeddedField::new(field, self.input.clone())
-                    .floating(SharedString::from(format!("{}-focus", self.id)))
+                    .floating()
                     .into_any_element()
             })
     }

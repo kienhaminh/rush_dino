@@ -1037,10 +1037,10 @@ impl GroupFeed {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(div().flex_1().child(field_area(&self.task_input)))
+                    .child(div().flex_1().child(field_area(&self.task_input, &rush)))
                     .child(
                         secondary_button("group-add-task")
-                            .label("Add task")
+                            .label("Add Task")
                             .disabled(self.creating_task || self.task_draft.trim().is_empty())
                             .on_click(cx.listener(|this, _, _, cx| this.create_task(cx))),
                     ),
@@ -1087,7 +1087,7 @@ impl Render for GroupFeed {
                         .label(if self.loading_older {
                             "Loading…"
                         } else {
-                            "Load missing messages"
+                            "Load Missing Messages"
                         })
                         .disabled(self.loading_older)
                         .on_click(
@@ -1199,7 +1199,6 @@ impl Render for GroupFeed {
             .relative()
             .size_full()
             .min_h_0()
-            .when(self.file.is_none(), |pane| pane.bg(rush.surface))
             .when(!self.board, |pane| {
                 pane.on_drag_move::<ExternalPaths>(cx.listener(
                     |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
@@ -1246,7 +1245,7 @@ impl Render for GroupFeed {
                         .child(format!("Could not refresh the chat: {error}"))
                         .child(
                             ghost_button("group-retry")
-                                .label("Try again")
+                                .label("Try Again")
                                 .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
                         ),
                 )
@@ -1283,7 +1282,7 @@ impl Render for GroupFeed {
                                             .label(if self.loading_older {
                                                 "Loading…"
                                             } else {
-                                                "Load earlier messages"
+                                                "Load Earlier Messages"
                                             })
                                             .disabled(self.loading_older)
                                             .on_click(
@@ -1321,12 +1320,12 @@ impl Render for GroupFeed {
                                     .min_w_0()
                                     .child(div().flex_1().min_w_0().truncate().child(label))
                                     .child(
-                                        ghost_button("group-cancel-reply")
-                                            .label("Cancel")
-                                            .on_click(cx.listener(|this, _, _, cx| {
+                                        crate::theme::cancel_button("group-cancel-reply").on_click(
+                                            cx.listener(|this, _, _, cx| {
                                                 this.reply = None;
                                                 cx.notify();
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             )
                         })

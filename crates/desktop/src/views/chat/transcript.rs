@@ -19,11 +19,13 @@ use crate::models::{
     AgentMood, AgentSummary, ChatMessage, ChatRole, ConversationRun, InputRequest, TeamMessage,
     UiWidgetData, turn_senders,
 };
+use crate::shell::WINDOW_HEADER_HEIGHT;
 use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, POPOVER_TRAVEL, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
-    TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura, reveal_share,
+    ActiveRushTheme as _, CONTROL_HEIGHT, POPOVER_TRAVEL, RADIUS_PILL, RushTheme,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura,
+    reveal_share,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
@@ -1000,9 +1002,9 @@ fn render_transcript_row(
     let inner = match row {
         TranscriptRow::LoadOlder { hidden_turns } => {
             let label = if *hidden_turns > 0 {
-                format!("Show earlier turns ({hidden_turns})")
+                format!("Show Earlier Turns ({hidden_turns})")
             } else {
-                "Show earlier turns".to_owned()
+                "Show Earlier Turns".to_owned()
             };
             h_flex()
                 .w_full()
@@ -1258,7 +1260,7 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP) + padding
+        WINDOW_HEADER_HEIGHT + padding
     } else if starts_group {
         MESSAGE_GROUP_GAP
     } else {
@@ -1713,6 +1715,8 @@ pub fn render_transcript_area(
                     .size_full()
                     .pb(composer_inset + px(16.0)),
                 )
+                // What scrolls under the chat box fades out below it, as under the header.
+                .child(crate::theme::fade_below(composer_inset + px(16.0), &rush))
                 .vertical_scrollbar(&list_state)
                 .when(jump_share > 0.0, |this| {
                     this.child(
@@ -1753,7 +1757,7 @@ pub fn render_transcript_area(
                                             .type_size(TYPE_SECONDARY)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(rush.text)
-                                            .child("Jump to latest"),
+                                            .child("Jump to Latest"),
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll_to_bottom(cx);
@@ -1777,9 +1781,7 @@ pub fn render_transcript_area(
                         .top_0()
                         .left_0()
                         .right_0()
-                        .h(px(HEADER_FADE_HEIGHT))
-                        // Keeps the work area's rounded top-left corner.
-                        .rounded_tl(crate::theme::RADIUS_WORK)
+                        .h(HEADER_FADE_HEIGHT)
                         .bg({
                             #[allow(clippy::disallowed_methods)]
                             // Floating chat header fade exception.
@@ -1797,11 +1799,7 @@ pub fn render_transcript_area(
 }
 
 /// Height of the fade behind the floating header: the header row plus a short tail.
-const HEADER_FADE_HEIGHT: f32 = 76.0;
-/// Inner height of the floating header row housing the 44px avatar bot pill.
-const HEADER_ROW_HEIGHT: f32 = 50.0;
-/// Room above the bot pill so it does not sit against the window's top edge.
-pub(super) const HEADER_PILL_TOP: f32 = 10.0;
+const HEADER_FADE_HEIGHT: Pixels = px(68.0);
 
 /// The bot pill toggles the inspector.
 #[allow(clippy::too_many_arguments)]
@@ -1821,9 +1819,8 @@ fn render_transcript_header(
     // centre line.
     window_drag(h_flex().id("chat-header"))
         .w_full()
-        .h(px(HEADER_ROW_HEIGHT + HEADER_PILL_TOP))
+        .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
-        .pt(px(HEADER_PILL_TOP))
         .pl(lead)
         .pr_4()
         .items_center()
@@ -1838,7 +1835,12 @@ fn render_transcript_header(
                 state.awaiting_first_answer(state.agents_loaded)
             };
             let avatar_el = if loading {
-                crate::theme::skeleton_circle("chat-header-avatar-skeleton", px(36.0), &rush, cx)
+                crate::theme::skeleton_circle(
+                    "chat-header-avatar-skeleton",
+                    CONTROL_HEIGHT,
+                    &rush,
+                    cx,
+                )
             } else {
                 let app = view.app_state().read(cx);
                 let presence = if bot_id == "main" {
@@ -1846,7 +1848,8 @@ fn render_transcript_header(
                 } else {
                     agent.map_or(BotPresence::Idle, |a| BotPresence::of_peer(a, false))
                 };
-                static_presence_avatar(agent, bot_id, 36.0, presence, cx).into_any_element()
+                static_presence_avatar(agent, bot_id, f32::from(CONTROL_HEIGHT), presence, cx)
+                    .into_any_element()
             };
             let (display_name, _) = super::roster::split_bot_name_and_role(
                 bot_name,
@@ -1879,7 +1882,7 @@ fn render_transcript_header(
                 let dot_color = if waiting {
                     rush.attention_fill
                 } else {
-                    rush.accent
+                    rush.live
                 };
                 h_flex()
                     .ml_2()
@@ -1902,46 +1905,42 @@ fn render_transcript_header(
                     .max_w_full()
                     .min_w_0()
                     .child(
-                        crate::shell::stops_window_drag(h_flex().id("chat-header-bot"))
-                            .h(px(44.0))
-                            .max_w_full()
-                            .min_w_0()
-                            .items_center()
-                            .pl(px(5.0))
-                            .pr(px(14.0 - 6.0 * progress))
-                            .rounded(RADIUS_PILL)
-                            // Opaque, so text scrolling under it stays hidden; the portrait
-                            // carries the bot's color and the shadow lifts the pill.
-                            .bg(rush.raised)
-                            .border_1()
-                            .border_color(rush.hair)
-                            .shadow(rush.shadow_lift())
-                            .cursor_pointer()
-                            .smooth()
-                            .hover_bg(rush.raised)
-                            .hover_border(accent.fill.opacity(0.45))
-                            .active_bg(rush.selection)
-                            .on_click(on_click)
-                            .child(avatar_el)
-                            .child(name_el)
-                            .children(run_dot)
-                            .child(
-                                div()
-                                    .w(px(16.0 * progress))
-                                    .ml(px(4.0 * progress))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .flex_shrink_0()
-                                    .overflow_hidden()
-                                    .opacity(progress)
-                                    .when(progress <= 0.01, |s| s.invisible())
-                                    .child(
-                                        Icon::new(IconName::ChevronRight)
-                                            .size(crate::theme::ICON_LG)
-                                            .text_color(rush.text_muted),
-                                    ),
-                            ),
+                        crate::theme::toolbar_face(
+                            crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
+                            &rush,
+                        )
+                        .flex_shrink_1()
+                        .max_w_full()
+                        .min_w_0()
+                        .items_center()
+                        .pl(px(3.0))
+                        .pr(px(14.0 - 6.0 * progress))
+                        .cursor_pointer()
+                        .smooth()
+                        .hover_bg(rush.raised)
+                        .hover_border(accent.fill.opacity(0.45))
+                        .active_bg(rush.selection)
+                        .on_click(on_click)
+                        .child(avatar_el)
+                        .child(name_el)
+                        .children(run_dot)
+                        .child(
+                            div()
+                                .w(px(16.0 * progress))
+                                .ml(px(4.0 * progress))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .opacity(progress)
+                                .when(progress <= 0.01, |s| s.invisible())
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .size(crate::theme::ICON_LG)
+                                        .text_color(rush.text_muted),
+                                ),
+                        ),
                     )
             })
         })

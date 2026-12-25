@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::WINDOW_HEADER_HEIGHT;
@@ -16,8 +16,9 @@ use crate::models::InputRequest;
 use crate::state::{AppState, NeedsYouKind, needs_you_kind};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, DotTone, RADIUS_LG, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
-    ghost_button, icon_button_xs, secondary_button, section_heading, status_dot, toolbar_title,
+    ActiveRushTheme as _, DotTone, RushTheme, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY,
+    ghost_button, icon_button_xs, secondary_button, section_heading, sheet_surface, status_dot,
+    toolbar_title,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::paused_run::{
@@ -32,7 +33,7 @@ const SHEET_INSET: gpui::Pixels = px(8.0);
 
 /// The sidebar row under the page navigation: shown only while something waits.
 pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
-    let rush = *cx.rush_theme();
+    let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
     let count = state.needs_you.len();
     if count == 0 {
@@ -43,12 +44,8 @@ pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     Some(
         crate::theme::sidebar_row("nav-needs-you", open, &rush)
             .on_click(move |_, _, cx| app_state.update(cx, |s, cx| s.toggle_needs_you(cx)))
-            .child(
-                Icon::new(KitIcon::Inbox)
-                    .size(crate::theme::ICON_LG)
-                    .text_color(if open { rush.accent } else { rush.icon }),
-            )
-            .child(div().flex_1().min_w_0().truncate().child("Needs you"))
+            .child(crate::theme::sidebar_icon(KitIcon::Inbox, &rush))
+            .child(div().flex_1().min_w_0().truncate().child("Needs You"))
             .child(
                 div()
                     .type_size(TYPE_MICRO)
@@ -130,58 +127,61 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
                     }),
             )
             .child(
-                v_flex()
-                    .id("needs-you-sheet")
-                    .occlude()
+                // As tall as its requests, and never past the window.
+                div()
                     .absolute()
                     .top(WINDOW_HEADER_HEIGHT)
                     .right(SHEET_INSET)
                     .bottom(SHEET_INSET)
                     .w(SHEET_WIDTH)
-                    .rounded(RADIUS_LG)
-                    .bg(rush.raised)
-                    .shadow(rush.shadow_float())
                     .child(
-                        h_flex()
+                        sheet_surface(v_flex(), &rush)
+                            .id("needs-you-sheet")
+                            .occlude()
                             .w_full()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap_2()
-                            .px_4()
-                            .pt_3()
-                            .pb_2()
+                            .max_h_full()
                             .child(
-                                toolbar_title(div())
-                                    .text_color(rush.text)
-                                    .child("Needs you"),
+                                h_flex()
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .px_4()
+                                    .pt_3()
+                                    .pb_2()
+                                    .child(
+                                        toolbar_title(div())
+                                            .text_color(rush.text)
+                                            .child("Needs You"),
+                                    )
+                                    .child(
+                                        div()
+                                            .type_size(TYPE_SECONDARY)
+                                            .text_color(rush.text_subtle)
+                                            .child(count.to_string()),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        icon_button_xs("needs-you-close")
+                                            .icon(KitIcon::X)
+                                            .tooltip("Close")
+                                            .accessibility_label("Close")
+                                            .on_click(move |_, _, cx| {
+                                                close.update(cx, |s, cx| s.close_needs_you(cx));
+                                            }),
+                                    ),
                             )
                             .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_subtle)
-                                    .child(count.to_string()),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                icon_button_xs("needs-you-close")
-                                    .icon(KitIcon::X)
-                                    .tooltip("Close")
-                                    .accessibility_label("Close")
-                                    .on_click(move |_, _, cx| {
-                                        close.update(cx, |s, cx| s.close_needs_you(cx));
-                                    }),
+                                v_flex()
+                                    .id("needs-you-list")
+                                    .flex_initial()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .px_2()
+                                    .pb_2()
+                                    .gap_1()
+                                    .children(rows),
                             ),
-                    )
-                    .child(
-                        v_flex()
-                            .id("needs-you-list")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px_2()
-                            .pb_2()
-                            .gap_1()
-                            .children(rows),
                     ),
             )
             .into_any_element(),
@@ -341,7 +341,7 @@ fn row_actions(
             };
             vec![
                 ghost_button(id("look"))
-                    .label("Look at it")
+                    .label("Look at It")
                     .on_click(open)
                     .into_any_element(),
                 button(!keep_first),

@@ -10,8 +10,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement,
-    StatefulInteractiveElement as _, Styled, Window, div, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement,
+    Stateful, StatefulInteractiveElement as _, Styled, Window, div, px,
 };
 use gpui_component::{
     Disableable as _, IconName, WindowExt as _, h_flex,
@@ -21,10 +21,10 @@ use gpui_component::{
 
 use crate::brand_logos::render_provider_logo;
 use crate::theme::{
-    ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RADIUS_MD, RushTheme, SmoothDiv,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ThemeButton, destructive_button,
-    dialog_footer, dialog_frame, error_line, field_area, field_control, field_invalid, form_field,
-    form_label, ghost_button, primary_button, section_heading, segmented, toolbar_title,
+    ActiveRushTheme as _, DialogWidth, KeyboardStop as _, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ThemeButton, destructive_button, dialog_footer, dialog_frame, error_line, field_area,
+    field_control, field_invalid, form_field, form_label, ghost_button, primary_button,
+    section_heading, segmented, toolbar_title,
 };
 
 use super::SettingsView;
@@ -99,6 +99,17 @@ pub fn wanted_dialog(panel: Option<&Panel>, client: Option<&ClientForm>) -> Opti
     })
 }
 
+/// A row's name as a dialog's title writes it: "Web search" as "Web Search".
+fn as_title(name: &str) -> String {
+    let word = |word: &str| {
+        let mut letters = word.chars();
+        letters.next().map_or_else(String::new, |first| {
+            first.to_uppercase().chain(letters).collect()
+        })
+    };
+    name.split(' ').map(word).collect::<Vec<String>>().join(" ")
+}
+
 /// A key's wording: the dialog title, the field's label and the line under it.
 pub fn key_text(field: &str, replacing: bool) -> (String, String, String) {
     let (name, service, does) = SERVICE_KEYS
@@ -111,16 +122,16 @@ pub fn key_text(field: &str, replacing: bool) -> (String, String, String) {
                 .find(|key| key.0 == field)
                 .map(|(_, name, does)| (*name, *name, *does))
         })
-        .unwrap_or(("API key", "Service", ""));
+        .unwrap_or(("API Key", "Service", ""));
     if replacing {
         (
-            format!("Replace {name} key"),
+            format!("Replace {name} Key"),
             format!("New {service} API key"),
             "It replaces the saved key.".to_owned(),
         )
     } else {
         (
-            format!("Add {name}"),
+            format!("Add {}", as_title(name)),
             format!("{service} API key"),
             does.to_owned(),
         )
@@ -159,7 +170,6 @@ struct Parts {
     title: AnyElement,
     body: AnyElement,
     footer: AnyElement,
-    busy: bool,
 }
 
 impl SettingsView {
@@ -430,27 +440,23 @@ impl SettingsView {
             }
             SettingsDialog::CliSignIn(id) => self.cli_parts(&id, false, &rush, cx)?,
             SettingsDialog::MoveData => {
-                let (body, footer, running) =
-                    super::move_data::move_dialog_content(self, &rush, cx)?;
+                let (body, footer) = super::move_data::move_dialog_content(self, &rush, cx)?;
                 Parts {
-                    title: crate::theme::dialog_title("Move data")
+                    title: crate::theme::dialog_title("Move Data")
                         .mr_6()
                         .into_any_element(),
                     body,
                     footer,
-                    busy: running,
                 }
             }
             SettingsDialog::ExportChats => {
-                let (body, footer, busy) =
-                    super::export_chats::export_dialog_content(self, &rush, cx)?;
+                let (body, footer) = super::export_chats::export_dialog_content(self, &rush, cx)?;
                 Parts {
-                    title: crate::theme::dialog_title("Export chats")
+                    title: crate::theme::dialog_title("Export Chats")
                         .mr_6()
                         .into_any_element(),
                     body,
                     footer,
-                    busy,
                 }
             }
             SettingsDialog::Client {
@@ -466,7 +472,7 @@ impl SettingsView {
         let busy = self.subscription_sign_in_busy;
         let ready = self.app_state.read(cx).server_status.is_ready();
         let field = field_invalid(
-            field_control(Input::new(&form.input)),
+            field_control(Input::new(&form.input), rush),
             form.name_error.is_some(),
             rush,
         )
@@ -485,7 +491,7 @@ impl SettingsView {
             .child(
                 main_button(
                     "account-start",
-                    if busy { "Starting…" } else { "Sign in" },
+                    if busy { "Starting…" } else { "Sign In" },
                     busy || !ready,
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.dialog_submit(window, cx))),
@@ -493,11 +499,10 @@ impl SettingsView {
         Some(Parts {
             title: dialog_title(
                 logo(form.provider.kind, rush, cx),
-                format!("Add a {} account", form.provider.subscription),
+                format!("Add a {} Account", form.provider.subscription),
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -522,7 +527,7 @@ impl SettingsView {
             .gap_1p5()
             .child(form_label(label, rush))
             .children(self.credential_inputs.get(field).map(|input| {
-                field_control(Input::new(input))
+                field_control(Input::new(input), rush)
                     .mask_toggle()
                     .disabled(saving)
             }))
@@ -532,7 +537,7 @@ impl SettingsView {
             });
         let sign_in_instead = (field == "openrouter_api_key" && !replacing).then(|| {
             ghost_button("dialog-openrouter-oauth")
-                .label("Sign in with OpenRouter")
+                .label("Sign In with OpenRouter")
                 .icon(IconName::ExternalLink)
                 .disabled(self.oauth_busy || !server_ready || saving)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -548,8 +553,7 @@ impl SettingsView {
             .children(sign_in_instead)
             .child(div().flex_1())
             .child(
-                ghost_button("dialog-key-cancel")
-                    .label("Cancel")
+                crate::theme::cancel_button("dialog-key-cancel")
                     .disabled(saving)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.dialog_closed(cx);
@@ -559,7 +563,7 @@ impl SettingsView {
             .child(
                 main_button(
                     "dialog-key-save",
-                    if saving { "Saving…" } else { "Save key" },
+                    if saving { "Saving…" } else { "Save Key" },
                     !typed || saving || !server_ready,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -570,7 +574,6 @@ impl SettingsView {
             title: dialog_title(logo(field, rush, cx), title),
             body: field_block.into_any_element(),
             footer: footer.into_any_element(),
-            busy: saving,
         }
     }
 
@@ -601,12 +604,13 @@ impl SettingsView {
                 this.connectors.package_choice = idx;
                 cx.notify();
             }))
+            .into_any_element()
         });
         let body = v_flex()
             .w_full()
             .gap_2()
             .child(note_line("Choose what bots may do.".to_owned(), rush))
-            .children(options)
+            .child(crate::theme::grouped_rows(options, rush))
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let add_name = name.to_owned();
         let footer = h_flex()
@@ -636,7 +640,6 @@ impl SettingsView {
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -649,7 +652,7 @@ impl SettingsView {
             &[
                 (ServerAuth::None, "None"),
                 (ServerAuth::OAuth, "Browser"),
-                (ServerAuth::Key, "API key"),
+                (ServerAuth::Key, "API Key"),
             ],
             auth,
             rush,
@@ -679,7 +682,7 @@ impl SettingsView {
             .child(form_field(
                 "Name",
                 field_invalid(
-                    field_control(Input::new(&self.connectors.name_input)).disabled(busy),
+                    field_control(Input::new(&self.connectors.name_input), rush).disabled(busy),
                     name_missing,
                     rush,
                 ),
@@ -690,7 +693,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(form_label("Address", rush))
                     .child(field_invalid(
-                        field_control(Input::new(&self.connectors.url_input)).disabled(busy),
+                        field_control(Input::new(&self.connectors.url_input), rush).disabled(busy),
                         url_missing,
                         rush,
                     ))
@@ -706,7 +709,7 @@ impl SettingsView {
                     .child(auth_choice)
                     .when(auth == ServerAuth::Key, |this| {
                         this.child(
-                            field_control(Input::new(&self.connectors.key_input))
+                            field_control(Input::new(&self.connectors.key_input), rush)
                                 .mask_toggle()
                                 .disabled(busy),
                         )
@@ -723,7 +726,7 @@ impl SettingsView {
             .child(
                 main_button(
                     "dialog-custom-add",
-                    if busy { "Adding…" } else { "Add server" },
+                    if busy { "Adding…" } else { "Add Server" },
                     busy,
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.add_custom(window, cx))),
@@ -731,11 +734,10 @@ impl SettingsView {
         Parts {
             title: dialog_title(
                 text_mark("MCP".to_owned(), TITLE_LOGO, 0.3, rush),
-                "Add an MCP server".to_owned(),
+                "Add an MCP Server".to_owned(),
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         }
     }
 
@@ -758,7 +760,7 @@ impl SettingsView {
             v_flex()
                 .gap_1p5()
                 .child(form_label("Address", rush))
-                .child(field_control(Input::new(&self.connectors.url_input)).disabled(busy))
+                .child(field_control(Input::new(&self.connectors.url_input), rush).disabled(busy))
                 .child(note_line(address_note.to_owned(), rush)),
         );
         if !server.oauth {
@@ -767,7 +769,7 @@ impl SettingsView {
                     .gap_1p5()
                     .child(form_label("API key", rush))
                     .child(
-                        field_control(Input::new(&self.connectors.key_input))
+                        field_control(Input::new(&self.connectors.key_input), rush)
                             .mask_toggle()
                             .disabled(busy),
                     )
@@ -785,7 +787,7 @@ impl SettingsView {
         let drop_key = (server.header && !server.oauth).then(|| {
             let target = server.name.clone();
             ghost_button("dialog-edit-drop-key")
-                .label("Remove key")
+                .label("Remove Key")
                 .disabled(busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.save_server_edit(target.clone(), true, cx);
@@ -816,7 +818,6 @@ impl SettingsView {
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -832,11 +833,11 @@ impl SettingsView {
         let ready_made = is_ready_made(connector, &self.connectors.presets);
         let (action, shown) = if ready_made {
             (
-                "Remove connector",
+                "Remove Connector",
                 shown_name(connector, &self.connectors.presets),
             )
         } else {
-            ("Remove server", connector.name.clone())
+            ("Remove Server", connector.name.clone())
         };
         let what_goes = if connector.signed_in {
             "Its sign-in is revoked and its tools go away."
@@ -867,7 +868,6 @@ impl SettingsView {
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -896,7 +896,7 @@ impl SettingsView {
             .child(self.cancel_button("dialog-undo-cancel", busy, cx))
             .child(
                 destructive_button("dialog-undo-confirm")
-                    .label("Undo run")
+                    .label("Undo Run")
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.undo_checkpoint(target.clone(), cx);
@@ -908,7 +908,6 @@ impl SettingsView {
                 .into_any_element(),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -960,7 +959,6 @@ impl SettingsView {
             title: crate::theme::dialog_title(title).mr_6().into_any_element(),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         })
     }
 
@@ -980,7 +978,7 @@ impl SettingsView {
         let footer = dialog_footer()
             .child(self.cancel_button("dialog-eval-apply-cancel", busy, cx))
             .child(
-                main_button("dialog-eval-apply-confirm", "Apply to bot", busy).on_click(
+                main_button("dialog-eval-apply-confirm", "Apply to Bot", busy).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.confirm_apply_eval_run(run_owned.clone(), iteration, cx);
                     }),
@@ -992,7 +990,6 @@ impl SettingsView {
                 .into_any_element(),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         }
     }
 
@@ -1023,7 +1020,6 @@ impl SettingsView {
                 .into_any_element(),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         }
     }
 
@@ -1128,7 +1124,7 @@ impl SettingsView {
                         )
                         .child(
                             ghost_button("dialog-cli-open-page")
-                                .label("Open page")
+                                .label("Open Page")
                                 .icon(IconName::ExternalLink)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.app_state.update(cx, |s, _| s.open_external_url(&url));
@@ -1168,7 +1164,7 @@ impl SettingsView {
             {
                 body = body.child(form_field(
                     "Code from that page",
-                    field_control(Input::new(&run.code_input)).disabled(busy),
+                    field_control(Input::new(&run.code_input), rush).disabled(busy),
                     rush,
                 ));
             }
@@ -1228,7 +1224,7 @@ impl SettingsView {
             .gap_2()
             .children(cli.install_guide.clone().map(|url| {
                 ghost_button("dialog-cli-guide")
-                    .label("Sign-in guide")
+                    .label("Sign-In Guide")
                     .icon(IconName::ExternalLink)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.app_state.update(cx, |s, _| s.open_external_url(&url));
@@ -1238,7 +1234,7 @@ impl SettingsView {
             .when(!running, |footer| {
                 footer.child(
                     ghost_button("dialog-cli-check")
-                        .label("Check again")
+                        .label("Check Again")
                         .on_click(cx.listener(|this, _, _, cx| this.check_cli_sign_in(cx))),
                 )
             })
@@ -1251,10 +1247,9 @@ impl SettingsView {
                 )),
             );
         Some(Parts {
-            title: dialog_title(logo(&cli.id, rush, cx), format!("Sign in to {}", cli.name)),
+            title: dialog_title(logo(&cli.id, rush, cx), format!("Sign In to {}", cli.name)),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy: false,
         })
     }
 
@@ -1295,11 +1290,11 @@ impl SettingsView {
                 command,
                 format!("To install it yourself instead, run this in a terminal {place}."),
                 "Install",
-                "Install guide",
+                "Install Guide",
             )
         } else {
             (
-                format!("Sign in to {}", cli.name),
+                format!("Sign In to {}", cli.name),
                 format!(
                     "{} keeps its own sign-in, so RushDino can't sign in for it. Run this in a \
                      terminal {place} and finish signing in.",
@@ -1308,8 +1303,8 @@ impl SettingsView {
                 "Command",
                 cli.login_command.clone(),
                 "Then check again: the row turns Ready once it is signed in.".to_owned(),
-                "Check again",
-                "Sign-in guide",
+                "Check Again",
+                "Sign-In Guide",
             )
         };
         let copied = self.cli_command_copied;
@@ -1375,7 +1370,6 @@ impl SettingsView {
             title: dialog_title(logo(&cli.id, rush, cx), title),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy: false,
         })
     }
 
@@ -1403,7 +1397,7 @@ impl SettingsView {
             .w_full()
             .gap_2()
             .child(note_line(explain.to_owned(), rush))
-            .child(field_area(&self.connectors.client_input))
+            .child(field_area(&self.connectors.client_input, rush))
             .children(self.connector_error().map(|error| error_line(&error, rush)));
         let footer = h_flex()
             .w_full()
@@ -1425,7 +1419,7 @@ impl SettingsView {
                     if busy {
                         "Saving…"
                     } else {
-                        "Save and sign in"
+                        "Save and Sign In"
                     },
                     busy,
                 )
@@ -1436,17 +1430,15 @@ impl SettingsView {
         Parts {
             title: dialog_title(
                 package_logo(connector, TITLE_LOGO, rush, cx),
-                format!("Set up sign-in for {shown}"),
+                format!("Set Up Sign-In for {shown}"),
             ),
             body: body.into_any_element(),
             footer: footer.into_any_element(),
-            busy,
         }
     }
 
     fn cancel_button(&self, id: &'static str, busy: bool, cx: &mut Context<Self>) -> ThemeButton {
-        ghost_button(id)
-            .label("Cancel")
+        crate::theme::cancel_button(id)
             .disabled(busy)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.dialog_closed(cx);
@@ -1480,7 +1472,8 @@ fn open_dialog(settings: Entity<SettingsView>, window: &mut Window, cx: &mut App
         dialog_frame(crate::theme::titled(dialog, parts.title), width, cx)
             .child(parts.body)
             .footer(parts.footer)
-            .close_button(!parts.busy)
+            // Every one of them has its Cancel or Done.
+            .close_button(false)
             // A save or add in flight keeps the dialog open, so its answer is never lost.
             .on_cancel(move |_, _, cx| !guard.read(cx).dialog_busy())
             .on_ok(move |_, window, cx| {
@@ -1530,31 +1523,17 @@ fn option_row(
     detail: String,
     selected: bool,
     rush: &RushTheme,
-) -> SmoothDiv {
-    let focus_edge = rush.focus_edge();
+) -> Stateful<Div> {
+    let focused = rush.fill;
     h_flex()
         .id(("dialog-option", idx))
         .w_full()
-        .px_3()
         .py_2p5()
         .gap_3()
         .items_start()
-        .rounded(RADIUS_MD)
-        .border_1()
-        .border_color(if selected { rush.accent } else { rush.border })
-        .bg(if selected {
-            rush.selection
-        } else {
-            gpui::transparent_black()
-        })
-        .smooth()
-        .transition_bg()
-        .transition_border()
-        .when(!selected, |row| row.hover_bg(rush.fill))
-        .active_bg(rush.selection)
         .cursor_pointer()
         .keyboard_stop()
-        .focus_visible(move |s| s.border_color(focus_edge))
+        .focus_visible(move |s| s.bg(focused))
         .child(
             div()
                 .mt(px(1.0))

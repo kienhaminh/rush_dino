@@ -1,13 +1,11 @@
 use gpui::{
     Anchor, AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, Icon,
     button::{ButtonCustomVariant, ButtonVariants as _},
     h_flex,
-    popover::Popover,
     tooltip::Tooltip,
     v_flex,
 };
@@ -22,9 +20,10 @@ use super::presence::{BotPresence, render_presence_avatar, repaint_after, settle
 use crate::models::AgentSummary;
 use crate::state::AppState;
 use crate::theme::TypeScale as _;
+use crate::theme::popover::{Popover, popover_theme};
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, RADIUS_MD, RADIUS_PILL, TYPE_MICRO, TYPE_SECONDARY,
-    choice_grid, floating_surface, ghost_button, hover_scope,
+    choice_grid, ghost_button, hover_scope,
 };
 
 fn save_avatar(state: &Entity<AppState>, bot_id: &str, avatar: ResolvedBotAvatar, cx: &mut App) {
@@ -99,14 +98,9 @@ pub(super) fn avatar_picker(
                 )
         }));
     let bot_id = bot_id.to_owned();
-    Popover::new(SharedString::from(format!(
-        "inspector-avatar-popover-{bot_id}"
-    )))
-    .anchor(Anchor::TopCenter)
-    .appearance(false)
-    .trigger(trigger)
-    .content(move |_, _, cx| {
-        let rush = cx.rush_theme().bot_avatar_picker();
+    let id = format!("inspector-avatar-popover-{bot_id}");
+    Popover::new(id, trigger, move |window, cx| {
+        let rush = popover_theme(window, cx);
         let app = state.read(cx);
         let agent = app.agents.iter().find(|a| a.matches_id(&bot_id));
         let current = resolve_shown_avatar(agent, &bot_id);
@@ -166,7 +160,10 @@ pub(super) fn avatar_picker(
         reset.expression = current.expression;
         let reset_state = state.clone();
         let reset_id = bot_id.clone();
-        floating_surface(v_flex().w(px(328.0)).p_3().gap_2(), &rush)
+        v_flex()
+            .w(px(328.0))
+            .p_3()
+            .gap_2()
             .child(
                 h_flex()
                     .w_full()
@@ -213,6 +210,8 @@ pub(super) fn avatar_picker(
                         .child(error),
                 )
             })
+            .into_any_element()
     })
+    .anchor(Anchor::TopCenter)
     .into_any_element()
 }

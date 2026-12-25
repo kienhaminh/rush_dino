@@ -11,17 +11,15 @@ use gpui::{
     relative,
 };
 use gpui_component::{
-    Disableable as _, Selectable as _, h_flex,
-    input::Input,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    scroll::ScrollableElement as _,
-    tab::{Tab, TabBar},
-    v_flex,
+    Disableable as _, Selectable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 use rushdino_video::{Aspect, Edge, Edit, Project};
 
-use super::super::{header::notice_line, piece_id};
+use super::super::{
+    header::{KindActions, notice_line},
+    piece_id,
+};
 use super::{
     FilePage, changes, file_name,
     jobs::{Output, footage, subtitle},
@@ -29,9 +27,10 @@ use super::{
 };
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
     RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
-    primary_button, secondary_button, section_heading,
+    secondary_button, section_heading, segmented, toolbar_button, toolbar_primary,
 };
 use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
 use gpui_component::Icon;
@@ -97,13 +96,14 @@ impl FilePage {
     /// Undo, redo, subtitles and Export, in the page's header.
     pub(in crate::views::file_page) fn video_actions(
         &self,
+        rush: RushTheme,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> KindActions {
         let v = &self.video;
         let Some(p) = v.project.as_ref() else {
-            return Vec::new();
+            return KindActions::default();
         };
-        let mut actions = vec![
+        let tools = vec![
             action_icon("video-undo", KitIcon::Undo2, "Undo  ⌘Z")
                 .disabled(v.undo.is_empty())
                 .on_click(cx.listener(|this, _, _, cx| this.video_history(false, cx)))
@@ -113,9 +113,10 @@ impl FilePage {
                 .on_click(cx.listener(|this, _, _, cx| this.video_history(true, cx)))
                 .into_any_element(),
         ];
+        let mut named = Vec::new();
         if !p.captions.is_empty() {
-            actions.push(
-                secondary_button("video-srt")
+            named.push(
+                toolbar_button("video-srt", &rush)
                     .label("Export SRT")
                     .on_click(
                         cx.listener(|this, _, _, cx| this.export_video(Output::Subtitles, cx)),
@@ -123,15 +124,15 @@ impl FilePage {
                     .into_any_element(),
             );
         }
-        actions.push(
-            primary_button("video-export")
+        named.push(
+            toolbar_primary("video-export")
                 .label("Export MP4")
                 .loading(v.exporting())
                 .disabled(p.clips.is_empty() || v.exporting() || v.importing)
                 .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Movie, cx)))
                 .into_any_element(),
         );
-        actions
+        KindActions { tools, named }
     }
 
     /// What the video is busy with, or what went wrong: nothing while all is well.
@@ -164,8 +165,7 @@ impl FilePage {
         let mut actions = Vec::new();
         if exporting {
             actions.push(
-                ghost_button("cancel-video")
-                    .label("Cancel")
+                crate::theme::cancel_button("cancel-video")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.video.job = None;
                         cx.notify();
@@ -176,18 +176,18 @@ impl FilePage {
         if v.dirty() && !v.buffer.saving && error.is_some() {
             actions.push(
                 ghost_button("video-draft")
-                    .label("Save draft copy")
+                    .label("Save Draft Copy")
                     .on_click(cx.listener(|this, _, _, cx| this.export_video(Output::Draft, cx)))
                     .into_any_element(),
             );
             actions.push(if v.has_conflict() {
                 ghost_button("reload-video")
-                    .label("Discard and reload")
+                    .label("Discard and Reload")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_reload(window, cx)))
                     .into_any_element()
             } else {
                 ghost_button("retry-video")
-                    .label("Retry save")
+                    .label("Retry Save")
                     .on_click(cx.listener(|this, _, _, cx| this.save_video(cx)))
                     .into_any_element()
             });
@@ -195,7 +195,7 @@ impl FilePage {
         if let Some(path) = v.exported.clone().filter(|_| error.is_none()) {
             actions.push(
                 ghost_button("open-video-export")
-                    .label("Open file")
+                    .label("Open File")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(e) = open::that(&path) {
                             this.video.error = Some(e.to_string());
@@ -213,7 +213,7 @@ impl FilePage {
             gpui::PromptLevel::Warning,
             "Discard your local video edits?",
             Some("This loads the version saved in the Space."),
-            &["Keep editing", "Discard"],
+            &["Keep Editing", "Discard"],
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -276,7 +276,7 @@ impl FilePage {
                         }
                         None => secondary_button("video-build")
                             .icon(KitIcon::Play)
-                            .label("Build preview")
+                            .label("Build Preview")
                             .disabled(disabled)
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
@@ -286,7 +286,7 @@ impl FilePage {
                     // The picture on screen stays while a new preview is made behind it.
                     .when(held && preparing, |stage| {
                         stage.child(
-                            crate::theme::floating_surface(div(), &rush)
+                            crate::theme::capsule_surface(div(), &rush)
                                 .absolute()
                                 .bottom_4()
                                 .px_3()
@@ -415,7 +415,7 @@ impl FilePage {
                     .child(
                         secondary_button("video-import-empty")
                             .icon(KitIcon::Plus)
-                            .label("Import video")
+                            .label("Import Video")
                             .loading(self.video.importing)
                             .disabled(self.video.importing)
                             .on_click(cx.listener(|this, _, _, cx| this.import_video(cx))),
@@ -431,7 +431,7 @@ impl FilePage {
         let page = cx.entity().downgrade();
         menu_button("video-frame", aspect_ratio(&shape), &rush)
             .accessibility_label(format!("Shape of the video, {}", aspect_ratio(&shape)))
-            .dropdown_menu(move |menu: PopupMenu, _, _| {
+            .dropdown_menu(move |menu: Menu, _, _| {
                 let edit = |op: Edit| {
                     let page = page.clone();
                     move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
@@ -446,16 +446,16 @@ impl FilePage {
                 .into_iter()
                 .fold(menu, |menu, (aspect, label)| {
                     menu.item(
-                        PopupMenuItem::new(label)
+                        MenuItem::new(label)
                             .checked(aspect == shape)
                             .on_click(edit(Edit::SetAspect { aspect })),
                     )
                 });
-                [(false, "Fit whole picture"), (true, "Fill the frame")]
+                [(false, "Fit Whole Picture"), (true, "Fill the Frame")]
                     .into_iter()
                     .fold(menu.separator(), |menu, (to, label)| {
                         menu.item(
-                            PopupMenuItem::new(label)
+                            MenuItem::new(label)
                                 .checked(to == fill)
                                 .on_click(edit(Edit::SetFillFrame { fill: to })),
                         )

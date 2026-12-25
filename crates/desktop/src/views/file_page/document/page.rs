@@ -2,11 +2,7 @@
 //! one click behind, and what it held after each save can be looked at and put back.
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, Window, px};
-use gpui_component::{
-    Selectable as _,
-    input::TextareaState,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-};
+use gpui_component::{Selectable as _, input::TextareaState};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::super::header::notice_line;
@@ -15,6 +11,7 @@ use super::super::{FilePage, spawn_api};
 use crate::models::spaces::{
     PageVersion, SavedBy, ago, has_versions, is_page, join_path, parent_path,
 };
+use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{RushTheme, action_icon, ghost_button};
 use crate::web_page::RUNS;
 
@@ -134,7 +131,7 @@ pub(in super::super) fn history_menu(
     let page = cx.entity().downgrade();
     action_icon("file-history", KitIcon::RotateCcwClock, "History")
         .selected(earlier)
-        .dropdown_menu(move |menu: PopupMenu, _, cx| {
+        .dropdown_menu(move |menu: Menu, _, cx| {
             let rows = page
                 .read_with(cx, |this, cx| {
                     let (versions, earlier) = versions(this);
@@ -148,19 +145,17 @@ pub(in super::super) fn history_menu(
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            rows.into_iter().fold(
-                menu.scrollable(true).max_h(px(360.0)),
-                |menu, (id, label, shown)| {
+            rows.into_iter()
+                .fold(menu.scrolls_past(px(360.0)), |menu, (id, label, shown)| {
                     let page = page.clone();
                     menu.item(
-                        PopupMenuItem::new(label)
+                        MenuItem::new(label)
                             .checked(shown)
                             .on_click(move |_, _, cx| {
                                 let _ = page.update(cx, |this, cx| pick(this, &id, cx));
                             }),
                     )
-                },
-            )
+                })
         })
         .into_any_element()
 }
@@ -307,7 +302,7 @@ impl FilePage {
             let edited = self.document.dirty(cx);
             let mut actions = vec![
                 ghost_button("file-version-close")
-                    .label("Back to now")
+                    .label("Back to Now")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.document.page.earlier = None;
                         cx.notify();
@@ -317,7 +312,7 @@ impl FilePage {
             if !edited {
                 actions.push(
                     ghost_button("file-version-restore")
-                        .label("Restore this version")
+                        .label("Restore This Version")
                         .on_click(
                             cx.listener(|this, _, window, cx| this.restore_version(window, cx)),
                         )
@@ -333,7 +328,7 @@ impl FilePage {
         }
         if let Some(failed) = &state.failed {
             let again = ghost_button("file-page-again")
-                .label("Run again")
+                .label("Run Again")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.document.page.failed = None;
                     cx.notify();
@@ -351,7 +346,7 @@ impl FilePage {
         };
         let actions = vec![
             ghost_button("file-page-ask")
-                .label("Ask the team to fix it")
+                .label("Ask the Team to Fix It")
                 .on_click(cx.listener(|this, _, window, cx| this.ask_for_a_fix(window, cx)))
                 .into_any_element(),
             action_icon("file-page-problems-hide", KitIcon::X, "Hide")

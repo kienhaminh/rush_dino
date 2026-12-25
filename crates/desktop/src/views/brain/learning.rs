@@ -17,7 +17,7 @@ use crate::models::brain::{
 };
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY, field_control,
-    ghost_button, primary_button, secondary_button, section_label, segmented_control,
+    primary_button, secondary_button, section_label, segmented_control,
 };
 
 use super::parts;
@@ -119,7 +119,7 @@ fn render_header(
         let open = view.agenda_form_open;
         trailing.push(
             secondary_button("brain-agenda-add")
-                .label(if open { "Close" } else { "Add gap" })
+                .label(if open { "Close" } else { "Add Gap" })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.agenda_form_open = !this.agenda_form_open;
                     cx.notify();
@@ -240,7 +240,7 @@ fn render_health(
                     )
                 })
                 .collect();
-            sections.push(parts::group("Improvement ledger", Some(count), rows, rush));
+            sections.push(parts::group("Improvement Ledger", Some(count), rows, rush));
         }
     }
 
@@ -376,10 +376,10 @@ fn render_sim_inspector(
     if !entry.rationale.trim().is_empty() {
         body.push(parts::body_text(entry.rationale.trim().to_owned(), rush));
     }
-    body.push(parts::section("Ledger details", rows, rush));
+    body.push(parts::section("Ledger Details", rows, rush));
     if !entry.predicted_effect.trim().is_empty() {
         body.push(parts::section(
-            "Predicted effect",
+            "Predicted Effect",
             vec![parts::body_text(entry.predicted_effect.clone(), rush)],
             rush,
         ));
@@ -390,14 +390,14 @@ fn render_sim_inspector(
         .filter(|s| !s.trim().is_empty())
     {
         body.push(parts::section(
-            "Observed effect",
+            "Observed Effect",
             vec![parts::body_text(observed.to_owned(), rush)],
             rush,
         ));
     }
     if !entry.edit_diff.trim().is_empty() {
         body.push(parts::section(
-            "Edit delta",
+            "Edit Delta",
             vec![
                 div()
                     .w_full()
@@ -417,7 +417,7 @@ fn render_sim_inspector(
     let shadow = cx.rush_theme().shadow_float();
     parts::inspector(
         "brain-sim-inspector",
-        "Improvement entry".to_owned(),
+        "Improvement Entry".to_owned(),
         body,
         floating,
         cx.listener(|this, _, window, cx| this.select(None, window, cx)),
@@ -462,9 +462,9 @@ fn render_agenda(
             .w_full()
             .gap_2()
             .child(section_label("Queue a gap for offline web research", &rush))
-            .child(field_control(Input::new(&view.agenda_scope)))
-            .child(field_control(Input::new(&view.agenda_query)))
-            .child(field_control(Input::new(&view.agenda_summary)))
+            .child(field_control(Input::new(&view.agenda_scope), &rush))
+            .child(field_control(Input::new(&view.agenda_query), &rush))
+            .child(field_control(Input::new(&view.agenda_summary), &rush))
             .when_some(err, |this, msg| {
                 this.child(
                     div()
@@ -479,7 +479,7 @@ fn render_agenda(
                     .pt_1()
                     .child(
                         primary_button("brain-agenda-submit")
-                            .label(if busy { "Queueing…" } else { "Queue gap" })
+                            .label(if busy { "Queueing…" } else { "Queue Gap" })
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let scope = this.agenda_scope.read(cx).value().to_string();
@@ -502,14 +502,12 @@ fn render_agenda(
                                 }
                             })),
                     )
-                    .child(
-                        ghost_button("brain-agenda-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.agenda_form_open = false;
-                                cx.notify();
-                            })),
-                    ),
+                    .child(crate::theme::cancel_button("brain-agenda-cancel").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.agenda_form_open = false;
+                            cx.notify();
+                        }),
+                    )),
             )
             .into_any_element()
     });
@@ -663,7 +661,7 @@ fn render_agenda_inspector(
         parts::quote(item.summary.clone(), rush),
         parts::section("Details", rows, rush),
         parts::section(
-            "Search query",
+            "Search Query",
             vec![
                 div()
                     .w_full()
@@ -689,7 +687,7 @@ fn render_agenda_inspector(
         let id = item.id.clone();
         body.push(
             secondary_button("brain-agenda-dismiss")
-                .label(if busy { "Dismissing…" } else { "Dismiss gap" })
+                .label(if busy { "Dismissing…" } else { "Dismiss Gap" })
                 .disabled(busy)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.app_state
@@ -798,7 +796,7 @@ fn render_research(
                             "Third-party web research stays read-only and never edits prompts, Guidance, or skills directly.",
                         ),
                 )
-                .child(parts::group("Research briefs", Some(count), rows, rush)),
+                .child(parts::group("Research Briefs", Some(count), rows, rush)),
         )
         .into_any_element()
 }
@@ -908,11 +906,11 @@ fn render_brief_inspector(
     let mut body = vec![
         parts::quote(brief.query.clone(), rush),
         parts::body_text(brief.summary.clone(), rush),
-        parts::section("Brief details", rows, rush),
+        parts::section("Brief Details", rows, rush),
     ];
     if !brief.lint_findings.is_empty() {
         body.push(parts::section(
-            "Lint findings",
+            "Lint Findings",
             brief
                 .lint_findings
                 .iter()

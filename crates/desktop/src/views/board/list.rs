@@ -174,15 +174,15 @@ impl BoardView {
             .child(
                 h_flex()
                     .gap_1p5()
-                    .child(div().text_color(rush.text_muted).child("Group by"))
+                    .child(div().text_color(rush.text_muted).child("Group By"))
                     .child(selected.label())
-                    .child(Icon::new(IconName::ChevronDown).size(ICON_SM)),
+                    .child(crate::theme::choice_mark(&rush)),
             )
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for group in [Group::None, Group::Status, Group::Assignee, Group::Priority] {
                     let board = board.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(group.label())
+                        MenuItem::new(group.label())
                             .checked(group == selected)
                             .on_click(move |_, _, cx| {
                                 board.update(cx, |this, cx| {

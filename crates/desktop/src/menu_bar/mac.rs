@@ -32,7 +32,9 @@ use objc2_foundation::{
     NSObjectNSDelayedPerforming as _, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
     ns_string,
 };
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use raw_window_handle::HasWindowHandle;
+
+use crate::glass::native_window;
 
 use super::shape::ARROW;
 use super::{Event, Face, Glyph, Look, MENU, Outline, Rect, Spot, points};
@@ -405,12 +407,7 @@ pub struct NativeWindow(Retained<NSWindow>);
 
 impl NativeWindow {
     pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
-        let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
-            return None;
-        };
-        // SAFETY: gpui hands out the view of a window that is open.
-        let view: &NSView = unsafe { handle.ns_view.cast().as_ref() };
-        view.window().map(Self)
+        native_window(window).map(Self)
     }
 
     /// The panel shows over every app, RushDino hidden or not, and stays where it is put.

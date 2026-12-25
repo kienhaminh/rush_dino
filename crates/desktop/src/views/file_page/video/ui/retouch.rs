@@ -62,7 +62,7 @@ impl FilePage {
                     .when(!same, |row| {
                         row.child(
                             ghost_button("retouch-all")
-                                .label("Apply to all clips")
+                                .label("Apply to All Clips")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     window.focus(&this.focus, cx);
                                     this.edit_retouch(Edit::RetouchAll { from: index }, cx);

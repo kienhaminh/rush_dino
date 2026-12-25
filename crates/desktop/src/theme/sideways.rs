@@ -97,7 +97,8 @@ pub(super) fn fade(left: bool, surface: Option<Hsla>, rush: &RushTheme) -> Div {
 }
 
 /// A fade over the bottom edge of a part of the page that scrolls down in its place and goes on
-/// below ([`left_below`]). It is no taller than what is left, so the last line reads clear.
+/// below ([`left_below`]). It is no taller than what is left, so the last line reads clear, or
+/// than the room that is kept free there for a box that floats over the page.
 pub fn fade_below(left: Pixels, rush: &RushTheme) -> Div {
     div()
         .absolute()

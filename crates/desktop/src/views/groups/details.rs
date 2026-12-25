@@ -1,12 +1,12 @@
 //! Mirror the chat header and bot inspector. The group name opens the roster and shared work.
 use super::*;
-use crate::shell::{stops_window_drag, window_drag};
+use crate::shell::{panel_close, stops_window_drag, window_drag};
 use crate::theme::{
-    ICON_LG, ICON_MD, ICON_TILE, RADIUS_PILL, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO,
-    TypeScale as _, icon_button, toolbar_title,
+    ICON_LG, ICON_MD, ICON_TILE, SmoothHoverExt as _, TYPE_HEADLINE, TYPE_MICRO, TypeScale as _,
+    toolbar_face, toolbar_title,
 };
 use crate::views::inspector_box::{INSPECTOR_ROW_HEIGHT, INSPECTOR_ROW_PAD_X, inspector_section};
-use gpui::App;
+use gpui::{App, FontWeight};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -43,26 +43,20 @@ impl GroupsView {
         let pad = crate::shell::row_start(px(16.), self.app_state.read(cx), window);
         window_drag(h_flex().id("group-header"))
             .w_full()
-            .h(crate::shell::WINDOW_HEADER_HEIGHT + px(10.))
+            .h(crate::shell::WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .pt(px(10.))
             .pl(pad)
             .pr_4()
             .items_center()
             .justify_center()
             .child(
-                stops_window_drag(h_flex().id("group-profile"))
-                    .h(px(44.))
+                toolbar_face(stops_window_drag(h_flex().id("group-profile")), &rush)
+                    .flex_shrink_1()
                     .max_w_full()
                     .min_w_0()
                     .items_center()
                     .pl_1p5()
                     .pr_2()
-                    .rounded(RADIUS_PILL)
-                    .bg(rush.raised)
-                    .border_1()
-                    .border_color(rush.hair)
-                    .shadow(rush.shadow_lift())
                     .cursor_pointer()
                     .smooth()
                     .hover_bg(rush.raised)
@@ -75,7 +69,7 @@ impl GroupsView {
                         this.inspector = !this.inspector;
                         cx.notify();
                     }))
-                    .child(self.portraits(group, 31., cx))
+                    .child(self.portraits(group, 26., cx))
                     .child(
                         toolbar_title(div())
                             .ml_2()
@@ -242,11 +236,12 @@ impl GroupsView {
                             .child(
                                 div()
                                     .type_size(TYPE_HEADLINE)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .max_w_full()
                                     .truncate()
                                     .child(group.title.clone()),
                             )
-                            .child(ghost_button("group-edit").label("Edit group").on_click(
+                            .child(ghost_button("group-edit").label("Edit Group").on_click(
                                 cx.listener(move |this, _, window, cx| {
                                     this.start_form(Some(group.clone()), window, cx);
                                 }),
@@ -263,18 +258,14 @@ impl GroupsView {
                         rush,
                     )),
             )
-            .child(
-                div().absolute().top(px(18.)).right(px(18.)).child(
-                    icon_button("group-inspector-close")
-                        .icon(IconName::Close)
-                        .bg(rush.canvas)
-                        .tooltip("Close panel")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.inspector = false;
-                            cx.notify();
-                        })),
-                ),
-            )
+            .child(panel_close(
+                "group-inspector-close",
+                &rush,
+                cx.listener(|this, _, _, cx| {
+                    this.inspector = false;
+                    cx.notify();
+                }),
+            ))
             .into_any_element()
     }
 }

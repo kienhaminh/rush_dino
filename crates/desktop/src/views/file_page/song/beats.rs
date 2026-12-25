@@ -44,7 +44,7 @@ impl FilePage {
                 )
                 .child(
                     crate::theme::ThemeButton::default_smooth("add-drum-track")
-                        .label("Add drum track")
+                        .label("Add Drum Track")
                         .on_click(cx.listener(|this, _, _, cx| {
                             let Some(song) = this.song.song.as_mut() else {
                                 return;

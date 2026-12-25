@@ -26,6 +26,12 @@ pub const POPOVER_TRAVEL: Pixels = px(6.0);
 /// slide in or out: a little over [`MOTION_PANEL`], since it moves a whole column of the page.
 pub const SIDEBAR_SLIDE: Duration = Duration::from_millis(240);
 
+/// How long the page has to be at rest around the chat box before the box stands on its glass
+/// again: past the end of what a dialog or a panel does as it goes.
+pub const GLASS_BOX_REST: Duration = Duration::from_millis(280);
+/// How long a caret shows, and then does not, as the text fields have it.
+pub const CARET_BLINK: Duration = Duration::from_millis(500);
+
 /// A bot's cursor on a file glides to a new spot in this long, easing out
 /// ([`ease_out_cubic`]).
 pub const CURSOR_GLIDE: Duration = Duration::from_millis(280);

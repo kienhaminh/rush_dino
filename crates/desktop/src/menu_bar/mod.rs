@@ -32,6 +32,7 @@ use crate::theme::{self, ActiveRushTheme as _};
 use model::Unread;
 use native::{ClickAway, Glass, HotKey, NativeWindow, StatusItem};
 
+pub(crate) use brief::bot_name;
 pub use icon::png as glyph_png;
 pub use model::{Face, Look};
 pub use panel::PanelView;

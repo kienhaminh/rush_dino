@@ -44,7 +44,6 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, h_flex,
     input::{InputEvent, TextareaState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     scroll::ScrollableElement as _,
     tooltip::Tooltip,
     v_flex,
@@ -58,6 +57,7 @@ use crate::models::AgentSummary;
 use crate::shell::{WINDOW_HEADER_HEIGHT, row_start, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::error_line;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
     self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
     detail_heading, field_area, secondary_button,
@@ -93,7 +93,7 @@ const LIST_WIDTH: f32 = 280.0;
 /// The face or icon at the start of a row in the chosen chat's stacks.
 const ROW_MARK: f32 = 20.0;
 const PANEL_AVATAR: f32 = 24.0;
-/// One-line rows in the panel's "In this chat" box.
+/// One-line rows in the panel's "In This Chat" box.
 const PANEL_ROW_HEIGHT: f32 = 36.0;
 /// Side inset of rows in the chosen chat's stacks, so faces, icons and text line up.
 const STACK_PAD_X: f32 = 8.0;
@@ -584,7 +584,7 @@ impl ChannelsView {
                 format!(
                     "Nobody will answer in {title} and its new messages are ignored until you change the state again."
                 ),
-                "Block chat",
+                "Block Chat",
                 move |view, cx| view.send(&id, ChannelChange::State, state_body(next), cx),
                 window,
                 cx,
@@ -733,7 +733,7 @@ fn initial_avatar(initial: String, size: f32, rush: &RushTheme) -> AnyElement {
         .into_any_element()
 }
 
-/// A row of the panel's "In this chat" box (mock `.ch-seat`): the face, the name with any
+/// A row of the panel's "In This Chat" box (mock `.ch-seat`): the face, the name with any
 /// handle after it on the same line, and the role on the right. Rows are read-only, so they
 /// have no hover fill.
 fn panel_row(
@@ -830,7 +830,7 @@ impl ChannelsView {
             Some(Ok(list)) => Some(list.len()),
             _ => None,
         };
-        // Pending chats stack under "To review", the rest under "Chats"; labels and rows are
+        // Pending chats stack under "To Review", the rest under "Chats"; labels and rows are
         // the scroll's direct children so the arrow keys can scroll a row into view.
         let mut items: Vec<AnyElement> = Vec::new();
         // The first load holds a few rows' shapes while the server is on its way.
@@ -1040,20 +1040,16 @@ impl ChannelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
-        let state_menu = secondary_button("channel-state")
+        let state_menu = crate::theme::toolbar_button("channel-state", rush)
             .disabled(self.saving)
-            .child(
+            .child(crate::theme::menu_label(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .child(dot(tone_color(channel.state.tone(), rush)))
-                    .child(channel.state.label())
-                    .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(crate::theme::ICON_SM)
-                            .text_color(rush.icon),
-                    ),
-            )
+                    .child(channel.state.label()),
+                rush,
+            ))
             .dropdown_menu({
                 let current = channel.state;
                 move |menu, _, _| {
@@ -1063,7 +1059,7 @@ impl ChannelsView {
                             let entity = entity.clone();
                             let state = *state;
                             menu.item(
-                                PopupMenuItem::new(state.label())
+                                MenuItem::new(state.label())
                                     .checked(state == current)
                                     .on_click(move |_, window, cx| {
                                         entity.update(cx, |this, cx| {
@@ -1130,7 +1126,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, Vec<AnyElement>) {
-        const LABEL: &str = "What the bots remember";
+        const LABEL: &str = "What the Bots Remember";
         if channel.state == ChannelState::Pending {
             return (None, Vec::new());
         }
@@ -1190,7 +1186,7 @@ impl ChannelsView {
         rush: &RushTheme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        const LABEL: &str = "Started from this chat";
+        const LABEL: &str = "Started from This Chat";
         let items = match &detail.work {
             None => return None,
             Some(Err(_)) => {
@@ -1212,7 +1208,7 @@ impl ChannelsView {
     }
 
     fn render_held(&self, detail: &Detail, rush: &RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        const LABEL: &str = "Waiting messages";
+        const LABEL: &str = "Waiting Messages";
         let messages = match &detail.held {
             None => {
                 return centre_section(
@@ -1425,7 +1421,7 @@ impl ChannelsView {
         }
 
         vec![inspector_section(
-            "In this chat",
+            "In This Chat",
             v_flex().w_full().children(members),
             *rush,
         )]
@@ -1446,7 +1442,7 @@ impl ChannelsView {
         let notes = v_flex()
             .w_full()
             .gap_2()
-            .child(field_area(&self.notes_input))
+            .child(field_area(&self.notes_input, rush))
             .when(show_count || notes_changed, |this| {
                 this.child(
                     h_flex()
@@ -1465,7 +1461,7 @@ impl ChannelsView {
                         .when(notes_changed, |this| {
                             this.child(
                                 secondary_button("channel-save-notes")
-                                    .label("Save notes")
+                                    .label("Save Notes")
                                     .disabled(self.saving || over)
                                     .on_click(cx.listener(|this, _, _, cx| this.save_notes(cx))),
                             )
@@ -1473,7 +1469,7 @@ impl ChannelsView {
                 )
             });
 
-        centre_section("Rules for the bots", None, notes, rush)
+        centre_section("Rules for the Bots", None, notes, rush)
     }
 
     fn render_panel(
@@ -1747,11 +1743,6 @@ impl Render for ChannelsView {
         h_flex()
             .id("channels")
             .size_full()
-            .child(crate::shell::work_area(
-                body,
-                rush,
-                self.app_state.read(cx),
-                window,
-            ))
+            .child(crate::shell::work_area(body, rush))
     }
 }

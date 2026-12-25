@@ -60,6 +60,7 @@ fn main() {
         gpui_component::init(cx);
         markdown_editor::init(cx);
         theme::init_theme(cx);
+        theme::menu::use_system_menus(cx);
         macos_app::apply_app_icon();
         macos_app::stay_responsive();
         app_menu::init(cx);

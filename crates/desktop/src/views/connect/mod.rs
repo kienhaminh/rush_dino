@@ -581,7 +581,7 @@ impl ServerConnectView {
         let cancel = self.app_state.clone();
         let enter = cx.entity();
         let frame = dialog_frame(crate::theme::titled(dialog, title), DialogWidth::Large, cx)
-            .close_button(can_dismiss)
+            .close_button(false)
             .overlay(can_close)
             .overlay_closable(can_dismiss)
             .on_cancel(move |_, _, cx| {
@@ -599,8 +599,8 @@ impl ServerConnectView {
             });
 
         let app = self.app_state.clone();
-        let back = ghost_button("server-connect-back")
-            .label(if can_close { "Cancel" } else { "Open settings" })
+        let back = secondary_button("server-connect-back")
+            .label(if can_close { "Cancel" } else { "Open Settings" })
             .disabled(pairing_busy || local_busy)
             .on_click(move |_, _, cx| {
                 app.update(cx, |s, cx| {
@@ -678,7 +678,7 @@ impl ServerConnectView {
                     dialog_footer()
                         .child(
                             secondary_button("connect-other")
-                                .label("Other connections")
+                                .label("Other Connections")
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.show_recovery = false;
                                     cx.notify();
@@ -707,7 +707,7 @@ impl ServerConnectView {
                 #[cfg(not(target_os = "macos"))]
                 let initialized = false;
                 v_flex().w_full().gap_3()
-                    .child(guide_header("Start a local server", if cfg!(target_os="windows") {"windows"} else if cfg!(target_os="macos") {"macos"} else {"remote"}, &rush))
+                    .child(guide_header("Start a Local Server", if cfg!(target_os="windows") {"windows"} else if cfg!(target_os="macos") {"macos"} else {"remote"}, &rush))
                     .when(!initialized, |el| el.child(crate::theme::note("Install the RushDino CLI using the setup guide. For a new server, open a terminal and run this once.", &rush))
                         .child(self.command("rushdino init", &rush, cx)))
                     .child(crate::theme::note("Start the server in a terminal on this computer.", &rush))
@@ -740,13 +740,12 @@ impl ServerConnectView {
             return frame.footer(
                 dialog_footer()
                     .child(
-                        ghost_button("server-pair-cancel")
-                            .label("Cancel")
+                        crate::theme::cancel_button("server-pair-cancel")
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_pair(cx))),
                     )
                     .child(
                         secondary_button("server-pair-copy")
-                            .label(if copied { "Copied" } else { "Copy command" })
+                            .label(if copied { "Copied" } else { "Copy Command" })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_approve_command(&code, cx)
                             })),
@@ -758,7 +757,7 @@ impl ServerConnectView {
             Method::Local if local_available => {
                 let app = self.app_state.clone();
                 footer.child(
-                    connect_button("server-use-local", "Use local server", local_busy)
+                    connect_button("server-use-local", "Use Local Server", local_busy)
                         .disabled(busy)
                         .on_click(move |_, _, cx| app.update(cx, |s, cx| s.use_local_server(cx))),
                 )
@@ -768,7 +767,7 @@ impl ServerConnectView {
                 let label = if self.has_code(cx) {
                     "Connect"
                 } else {
-                    "Pair server"
+                    "Pair Server"
                 };
                 footer.child(
                     connect_button("server-pair-start", label, pairing_busy || form_connecting)
@@ -802,8 +801,8 @@ fn method_choices(
     crate::theme::segmented(
         "connect-method",
         &[
-            (Method::Local, "This computer"),
-            (Method::Remote, "Remote server"),
+            (Method::Local, "This Computer"),
+            (Method::Remote, "Remote Server"),
         ],
         method,
         rush,
@@ -867,7 +866,7 @@ fn render_remote_group(
         .w_full()
         .gap_1p5()
         .when(!waiting, |el| {
-            el.child(guide_header("Get a one-time code", "remote", rush))
+            el.child(guide_header("Get a One-Time Code", "remote", rush))
                 .child(crate::theme::note(
                     "Run this on your server, then paste the code below to fill in the address.",
                     rush,
@@ -896,17 +895,17 @@ fn render_form_panel(
         .gap_3()
         .child(form_field(
             "Connect code",
-            field_control(Input::new(&view.code_input)),
+            field_control(Input::new(&view.code_input), rush),
             rush,
         ))
         .child(form_field(
             "Server address",
-            field_control(Input::new(&view.url_input)),
+            field_control(Input::new(&view.url_input), rush),
             rush,
         ))
         .child(form_field(
             "Device name",
-            field_control(Input::new(&view.device_name_input)),
+            field_control(Input::new(&view.device_name_input), rush),
             rush,
         ))
         .when_some(error, |this, msg| {
@@ -1188,7 +1187,7 @@ fn render_saved_group(
         .child(
             div()
                 .px(px(2.0))
-                .child(detail_heading("Saved servers", rush)),
+                .child(detail_heading("Saved Servers", rush)),
         )
         .child(detail_list(rows, rush))
 }
@@ -1246,7 +1245,7 @@ fn guide_header(title: &'static str, page: &'static str, rush: &RushTheme) -> gp
         )
         .child(
             ghost_button("server-guide")
-                .label("Setup guide")
+                .label("Setup Guide")
                 .on_click(move |_, _, cx| {
                     cx.open_url(&format!("https://docs.rushdino.app/install/{page}"));
                 }),

@@ -185,7 +185,7 @@ pub(super) fn identity_field(
                     .items_center()
                     .child(
                         div().flex_1().min_w_0().child(
-                            field_control(Input::new(&edit.input))
+                            field_control(Input::new(&edit.input), &rush)
                                 .aria_label("Bot name")
                                 .disabled(edit.saving),
                         ),

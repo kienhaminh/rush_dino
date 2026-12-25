@@ -129,6 +129,22 @@ pub fn capture(
     files
 }
 
+/// The Groups page with one group open and another beside it, for the scenes of the app window.
+pub fn page(details: bool) -> Value {
+    let group = |id: &str, title: &str, members: &[&str]| {
+        let members: Vec<_> = members.iter().map(|id| json!({"id": id})).collect();
+        json!({"id": id, "title": title, "lead": "main", "members": members})
+    };
+    json!({
+        "groups": [
+            group("rain", "Bài nhạc mưa", &["main", "linh-nguyen", "builder", "reviewer"]),
+            group("launch", "Launch week", &["architect", "builder"]),
+        ],
+        "chat": chat(Stage::Working),
+        "details": details,
+    })
+}
+
 /// The group's detail as the server answers it.
 fn chat(stage: Stage) -> Value {
     let at = |minute: u32| {

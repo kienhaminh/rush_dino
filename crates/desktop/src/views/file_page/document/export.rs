@@ -47,8 +47,8 @@ impl FilePage {
             FileKind::Table => {
                 let tabs = self.path.to_ascii_lowercase().ends_with(".tsv");
                 let results = match tabs {
-                    true => "Results without formulas (.tsv)",
-                    false => "Results without formulas (.csv)",
+                    true => "Results Without Formulas (.tsv)",
+                    false => "Results Without Formulas (.csv)",
                 };
                 vec![(Format::Excel, "Excel (.xlsx)"), (Format::Results, results)]
             }

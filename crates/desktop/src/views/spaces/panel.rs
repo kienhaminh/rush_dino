@@ -102,7 +102,7 @@ impl SpacesView {
                 .into_any_element()
         });
         Some(inspector_section(
-            "Working now",
+            "Working Now",
             v_flex().w_full().children(rows),
             rush,
         ))

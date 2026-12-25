@@ -11,7 +11,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, TextAlign, TextRun, WeakEntity, Window, canvas,
     div, fill, outline, point, px, size,
 };
-use gpui_component::{Sizable as _, input::Textarea, menu::ContextMenuExt as _};
+use gpui_component::{Sizable as _, input::Textarea};
 
 use super::layout::{LETTERS, Layout, ROW, Spot};
 use super::{Drag, FilePage, Held, LEAST_WIDTH, Selection, TableState, Whole, keys, tools};
@@ -20,6 +20,7 @@ use crate::models::sheet::{
     formula::{self, Cells},
     place::column_name,
 };
+use crate::theme::menu::ContextMenu as _;
 use crate::theme::{
     DOCK_CLEARANCE, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _, line_height,
 };

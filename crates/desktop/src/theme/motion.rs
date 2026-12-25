@@ -17,14 +17,13 @@ use gpui::{
 };
 use gpui_base::motion::{Interpolate, TransitionId, transition};
 use gpui_component::{
-    Colorize as _, Disableable, Icon, Sizable, Size,
+    Disableable, Icon, Sizable, Size,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariant, ButtonVariants},
-    menu::DropdownMenu,
 };
 
 use super::{
-    at_once, choice_slide, interaction_policy, motion_allowed, panel_slide, panel_text,
-    panel_unfold, part_reveal,
+    BUTTON_TEXT, at_once, choice_slide, interaction_policy, motion_allowed, panel_slide,
+    panel_text, panel_unfold, part_reveal,
 };
 
 /// Color wrapper interpolating in sRGBA rather than HSLA so transitions between neutral grays and
@@ -540,7 +539,6 @@ enum ThemeButtonKind {
     Ghost,
     Danger,
     DangerSolid,
-    Select,
     CustomSmooth {
         rest_bg: Hsla,
         hover_bg: Hsla,
@@ -572,6 +570,9 @@ pub struct ThemeButton {
     loading: bool,
     user_on_hover: Option<HoverCallback>,
     tooltip: Option<SharedString>,
+    /// What it says, for who cannot see it, unless it was given a name of its own.
+    words: Option<SharedString>,
+    named: bool,
 }
 
 impl ThemeButton {
@@ -587,6 +588,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -606,6 +609,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -621,6 +626,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -636,6 +643,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -651,6 +660,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -667,21 +678,8 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
-        }
-    }
-
-    pub(crate) fn select(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).border_1(),
-            id,
-            kind: ThemeButtonKind::Select,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
@@ -710,11 +708,22 @@ impl ThemeButton {
             loading: false,
             user_on_hover: None,
             tooltip: None,
+            words: None,
+            named: false,
         }
     }
 
+    /// The crate's own label comes in sizes of its own, none of them a control's of macOS.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
-        self.button = self.button.label(label);
+        let label = label.into();
+        self.words = Some(label.clone());
+        self.button = self.button.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(BUTTON_TEXT)
+                .child(label),
+        );
         self
     }
 
@@ -730,6 +739,8 @@ impl ThemeButton {
 
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.button = self.button.accessibility_label(label);
+        self.words = None;
+        self.named = true;
         self
     }
 
@@ -765,6 +776,11 @@ impl ThemeButton {
     pub fn on_hover(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.user_on_hover = Some(Rc::new(handler));
         self
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_disabled(&self) -> bool {
+        self.disabled
     }
 
     pub fn into_raw(mut self) -> Button {
@@ -849,7 +865,7 @@ impl InteractiveElement for ThemeButton {
     }
 }
 
-impl DropdownMenu for ThemeButton {}
+impl gpui_component::menu::DropdownMenu for ThemeButton {}
 
 impl From<ThemeButton> for AnyElement {
     fn from(button: ThemeButton) -> Self {
@@ -919,11 +935,8 @@ fn resolve_triples(
             },
         )),
         ThemeButtonKind::Ghost => {
-            let hover_bg = if theme.mode.is_dark() {
-                tokens.accent.opacity(0.5)
-            } else {
-                *tokens.accent
-            };
+            // Tints, not faces: a ghost also stands on glass, which nothing opaque may cover.
+            let rush = crate::theme::RushTheme::global(cx);
             Some((
                 ButtonTriple {
                     bg: gpui::transparent_black(),
@@ -931,12 +944,12 @@ fn resolve_triples(
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: hover_bg,
+                    bg: rush.tonal,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },
                 ButtonTriple {
-                    bg: *tokens.button_active,
+                    bg: rush.tonal_press,
                     fg: theme.accent_foreground,
                     border: gpui::transparent_black(),
                 },
@@ -980,23 +993,6 @@ fn resolve_triples(
                 },
             ))
         }
-        ThemeButtonKind::Select => Some((
-            ButtonTriple {
-                bg: theme.input_background(),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-            ButtonTriple {
-                bg: theme.input.mix_oklab(theme.transparent, 0.5),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-            ButtonTriple {
-                bg: theme.input.mix_oklab(theme.transparent, 0.7),
-                fg: theme.button_foreground,
-                border: theme.input,
-            },
-        )),
         ThemeButtonKind::CustomSmooth {
             rest_bg,
             hover_bg,
@@ -1026,6 +1022,9 @@ fn resolve_triples(
 
 impl RenderOnce for ThemeButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(words) = self.words.take().filter(|_| !self.named) {
+            self.button = self.button.accessibility_label(words);
+        }
         // Attach tooltips directly on GPUI interactivity so gpui_component::Button::render does not
         // register managed_tooltip_with's second `.on_hover(...)` alongside ThemeButton's own.
         if let Some(text) = self.tooltip.take() {

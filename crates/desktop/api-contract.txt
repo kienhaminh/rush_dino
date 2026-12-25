@@ -1661,7 +1661,11 @@ field Job.cells
 field JobRequest.into
 
 [renamed]
-# None yet.
+# In a model's entry since before level 1; the model picker began to read them later.
+field AvailableModel.description
+field AvailableModel.openrouter
+field AvailableModel.released_at
+field OpenRouterFacts.created_at
 
 [local]
 # Files the app keeps on this computer.

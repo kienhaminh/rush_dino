@@ -138,7 +138,7 @@ pub(super) fn render_parts(
         let dot = match part.status.as_str() {
             "completed" => rush.success,
             "needs_you" => rush.attention,
-            _ if round.under_way(part) && !round.retrying(part) => rush.accent,
+            _ if round.under_way(part) && !round.retrying(part) => rush.live,
             _ => rush.border_strong,
         };
         let owner = part.owner.as_deref();

@@ -316,7 +316,7 @@ impl FilePage {
                 error.clone(),
                 Some(
                     secondary_button("viewer-open-elsewhere")
-                        .label("Open in default app")
+                        .label("Open in Default App")
                         .on_click(cx.listener(|this, _, _, cx| this.open_elsewhere(cx)))
                         .into_any_element(),
                 ),

@@ -67,7 +67,7 @@ impl ScheduleKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Recurring => "Recurring",
-            Self::Once => "One-shot check-in",
+            Self::Once => "One-Shot Check-In",
         }
     }
 
@@ -169,12 +169,12 @@ impl Cadence {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Hourly => "Every hour",
+            Self::Hourly => "Every Hour",
             Self::DailyMorning => "Daily at 07:00",
             Self::Weekdays => "Weekdays at 09:00",
             Self::WeeklyFriday => "Fridays at 09:00",
-            Self::Interval => "Custom interval",
-            Self::Cron => "Custom cron",
+            Self::Interval => "Custom Interval",
+            Self::Cron => "Custom Cron",
         }
     }
 

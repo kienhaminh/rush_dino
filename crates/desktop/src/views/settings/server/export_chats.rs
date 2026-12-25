@@ -9,17 +9,14 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::{
-    Disableable as _, WindowExt as _,
-    menu::{DropdownMenu as _, PopupMenuItem},
-    v_flex,
-};
+use gpui_component::{Disableable as _, WindowExt as _, v_flex};
 
 use crate::models::spaces::human_size;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::{DropdownMenu as _, MenuItem};
 use crate::theme::{
-    RushTheme, TYPE_SECONDARY, dialog_footer, error_line, form_field, ghost_button, loading_line,
-    plain_reason, primary_button, secondary_button, segmented_control, select_button,
+    RushTheme, TYPE_SECONDARY, dialog_footer, error_line, form_field, loading_line, plain_reason,
+    primary_button, secondary_button, segmented_control, select_button,
 };
 use crate::views::settings::SettingsView;
 
@@ -37,10 +34,10 @@ pub(crate) enum Period {
 
 impl Period {
     pub(crate) const CHOICES: [(Period, &'static str); 4] = [
-        (Period::Week, "7 days"),
-        (Period::Month, "30 days"),
-        (Period::Quarter, "90 days"),
-        (Period::All, "All time"),
+        (Period::Week, "7 Days"),
+        (Period::Month, "30 Days"),
+        (Period::Quarter, "90 Days"),
+        (Period::All, "All Time"),
     ];
 
     fn days(self) -> Option<i64> {
@@ -262,12 +259,12 @@ impl SettingsView {
     }
 }
 
-/// The dialog's body and footer, and whether it is writing the file.
+/// The dialog's body and footer.
 pub(in crate::views::settings) fn export_dialog_content(
     view: &SettingsView,
     rush: &RushTheme,
     cx: &mut Context<SettingsView>,
-) -> Option<(AnyElement, AnyElement, bool)> {
+) -> Option<(AnyElement, AnyElement)> {
     let export = view.export_chats.as_ref()?;
     let busy = export.saving();
     let idle = export.idle();
@@ -288,8 +285,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         }
         Phase::Saved { path: None, .. } => dialog_footer(),
         _ => dialog_footer().child(
-            ghost_button("export-chats-cancel")
-                .label("Cancel")
+            crate::theme::cancel_button("export-chats-cancel")
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| this.close_export_chats(window, cx))),
         ),
@@ -314,7 +310,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         let body = div()
             .prose_size(TYPE_SECONDARY)
             .child(saved_line(*chats, file.as_deref()));
-        return Some((body.into_any_element(), footer.into_any_element(), busy));
+        return Some((body.into_any_element(), footer.into_any_element()));
     }
 
     let bots: Vec<(String, String)> = view
@@ -329,7 +325,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         .as_ref()
         .and_then(|id| bots.iter().find(|(bot, _)| bot == id))
         .map(|(_, name)| name.clone())
-        .unwrap_or_else(|| "All bots".to_owned());
+        .unwrap_or_else(|| "All Bots".to_owned());
     let entity = cx.entity();
     let picked = export.bot.clone();
     let bot_picker = select_button("export-chats-bot", chosen, rush)
@@ -337,7 +333,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         .dropdown_menu(move |menu, _, _| {
             let all = entity.clone();
             let menu = menu.min_w(px(220.0)).item(
-                PopupMenuItem::new("All bots")
+                MenuItem::new("All Bots")
                     .checked(picked.is_none())
                     .on_click(move |_, _, cx| {
                         all.update(cx, |this, cx| this.pick_export_bot(None, cx));
@@ -347,7 +343,7 @@ pub(in crate::views::settings) fn export_dialog_content(
                 let entity = entity.clone();
                 let id = id.clone();
                 menu.item(
-                    PopupMenuItem::new(name.clone())
+                    MenuItem::new(name.clone())
                         .checked(picked.as_ref() == Some(&id))
                         .on_click(move |_, _, cx| {
                             let id = id.clone();
@@ -392,7 +388,7 @@ pub(in crate::views::settings) fn export_dialog_content(
         .child(form_field("Bot", bot_picker, rush))
         .child(form_field("Period", period, rush))
         .children(status);
-    Some((body.into_any_element(), footer.into_any_element(), busy))
+    Some((body.into_any_element(), footer.into_any_element()))
 }
 
 /// The dialog as `capture_ui` shows it.

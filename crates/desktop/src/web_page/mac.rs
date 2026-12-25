@@ -971,6 +971,11 @@ fn close(view: Retained<WKWebView>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    // While the app quits, a page kept until now goes with the process, and there is nobody left
+    // to remember it.
+    if CLOSING.try_with(|_| ()).is_err() {
+        return;
+    }
     let id = uuid::Uuid::new_v4();
     let take = move || CLOSING.with_borrow_mut(|closing| closing.remove(&id));
     call(&view, "return ''", mtm, move |_| {

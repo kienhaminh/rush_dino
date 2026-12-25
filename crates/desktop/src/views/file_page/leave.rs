@@ -74,7 +74,7 @@ impl FilePage {
                 gpui::PromptLevel::Warning,
                 "Discard the local draft?",
                 Some("Keep editing to export a draft copy."),
-                &["Keep editing", "Discard draft"],
+                &["Keep Editing", "Discard Draft"],
                 cx,
             )
         } else {
@@ -82,7 +82,7 @@ impl FilePage {
                 gpui::PromptLevel::Warning,
                 &format!("Save changes to {}?", file_name(&self.path)),
                 Some("Your changes are lost if you don't save them."),
-                &["Save", "Don't save", "Cancel"],
+                &["Save", "Don't Save", "Cancel"],
                 cx,
             )
         };
@@ -168,7 +168,7 @@ mod tests {
         assert!(left.borrow().is_empty(), "Cancel stays on the page");
 
         leave(cx, Leave::Folder("Drafts".into()));
-        cx.simulate_prompt_answer("Don't save");
+        cx.simulate_prompt_answer("Don't Save");
         cx.run_until_parked();
         assert_eq!(*left.borrow(), [Leave::Folder("Drafts".into())]);
 
