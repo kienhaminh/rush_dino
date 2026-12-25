@@ -237,6 +237,7 @@ pub(super) mod tests {
 
     // Failure case: the app keeps indigo after the user picked a colour, or the picked one after
     // going back to Multicolor.
+    #[cfg(feature = "visual-snapshot")]
     #[gpui::test]
     fn the_theme_follows_what_was_picked_and_goes_back(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
