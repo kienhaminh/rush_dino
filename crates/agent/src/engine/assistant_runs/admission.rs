@@ -323,7 +323,6 @@ impl AgentEngine {
         let is_team_update = group_input.is_none()
             && message.from_agent != crate::agent_message_store::TELEGRAM_CARD_SENDER
             && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
-            && crate::event_triggers::trigger_of_sender(&message.from_agent).is_none()
             && !crate::process_wake::is_process_sender(&message.from_agent)
             && message.loop_id.is_none();
         let active_siblings_summary = if is_team_update {
@@ -403,11 +402,6 @@ impl AgentEngine {
                     message.channel_card.as_deref(),
                     &message.content,
                 )
-            } else if crate::event_triggers::trigger_of_sender(&message.from_agent).is_some() {
-                crate::event_triggers::trigger_turn_input(
-                    message.channel_card.as_deref(),
-                    &message.content,
-                )
             } else if crate::process_wake::is_process_sender(&message.from_agent) {
                 crate::process_wake::turn_input(&message.content)
             } else if message.loop_id.is_some() {
@@ -437,7 +431,6 @@ impl AgentEngine {
         for item in messages {
             let woken_by_outside_words = crate::channel_turn::channel_of_sender(&item.from_agent)
                 .is_some()
-                || crate::event_triggers::trigger_of_sender(&item.from_agent).is_some()
                 || item.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
             let sources = item
                 .outside_sources

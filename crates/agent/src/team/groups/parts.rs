@@ -287,46 +287,11 @@ async fn start(
     rounds::wake(conn, round, owner, &post, Phase::Work, Some(task)).await
 }
 
-/// What became of a part whose wait ended.
-pub(crate) enum Resumed {
-    /// Not a part of a round under way: the board resumes it.
-    Elsewhere,
-    /// Its owner was woken with this message, or goes on when the round lets it.
-    Here(Option<String>),
-}
-
-/// Goes on with a part that waited for a note, a review or another card.
-pub(crate) async fn resume(conn: &mut SqliteConnection, task: &str) -> Result<Resumed> {
-    let row: Option<(String, Option<String>)> = sqlx::query_as(
-        "SELECT p.round_id,t.assigned_agent FROM group_parts p JOIN group_rounds r ON r.id=p.round_id \
-         JOIN bot_tasks t ON t.id=p.task_id WHERE p.task_id=? AND r.state IN ('open','pausing','paused')",
-    )
-    .bind(task)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((round, Some(owner))) = row else {
-        return Ok(Resumed::Elsewhere);
-    };
-    let Some(mut round) = rounds::by_id(conn, &round).await? else {
-        return Ok(Resumed::Elsewhere);
-    };
-    if round.state != "open" || !start(conn, &mut round, task, &owner).await? {
-        return Ok(Resumed::Here(None));
-    }
-    Ok(Resumed::Here(
-        sqlx::query_scalar("SELECT last_message_id FROM bot_tasks WHERE id=?")
-            .bind(task)
-            .fetch_one(conn)
-            .await?,
-    ))
-}
-
 /// Wakes owners whose part is open while nothing is running for it. True when one was woken.
 pub(super) async fn continue_open(conn: &mut SqliteConnection, round: &mut Round) -> Result<bool> {
     let open: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT t.id,t.assigned_agent FROM group_parts p JOIN bot_tasks t ON t.id=p.task_id \
          WHERE p.round_id=? AND t.status='in_progress' \
-           AND NOT EXISTS(SELECT 1 FROM task_waits w WHERE w.task_id=t.id AND w.state IN ('waiting','overdue')) \
            AND NOT EXISTS(SELECT 1 FROM bot_messages a WHERE a.id=t.last_message_id AND a.state IN ('pending','processing')) \
          ORDER BY p.position",
     )
@@ -412,7 +377,6 @@ pub(super) async fn settle(
          WHERE p.round_id=?1 AND t.assigned_agent=?2 AND t.status='in_progress' \
            AND EXISTS(SELECT 1 FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
              WHERE w.task_id=t.id AND w.bot_id=?2 AND (a.state='processed' OR a.id=?3)) \
-           AND NOT EXISTS(SELECT 1 FROM task_waits w WHERE w.task_id=t.id AND w.state IN ('waiting','overdue')) \
            AND NOT EXISTS(SELECT 1 FROM bot_messages a WHERE a.id=t.last_message_id AND a.id<>?3 \
              AND a.state IN ('pending','processing'))",
     )

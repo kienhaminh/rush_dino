@@ -119,7 +119,6 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
     ("tasks", "/api/tasks", "Kanban board bot tasks"),
     ("channels", "/api/channels", "Outside channels"),
     ("groups", "/api/groups", "Group conversations"),
-    ("triggers", "/api/event-triggers", "Event triggers"),
     ("evals", "/api/evals/suites", "Evaluation suites"),
     ("runs", "/api/runs", "Runs list"),
     (

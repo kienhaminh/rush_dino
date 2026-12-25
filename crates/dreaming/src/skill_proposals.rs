@@ -263,7 +263,6 @@ async fn draft_eligible_playbooks(pool: &SqlitePool, home: &Path) -> Result<Vec<
          WHERE l.skill_name IS NULL \
            AND l.schedule_kind = 'recurring' \
            AND l.enabled = 1 \
-           AND NOT EXISTS (SELECT 1 FROM routine_goals g WHERE g.loop_id = l.id) \
            AND (SELECT COUNT(*) FROM routine_runs r WHERE r.loop_id = l.id AND r.status = 'completed') >= 3 \
          ORDER BY l.created_at ASC \
          LIMIT 20",
@@ -1099,14 +1098,6 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO routine_goals(loop_id,desired_outcome,completion_criteria,current_state,next_step,goal_status,checks_done,max_checks,expires_at,updated_at) \
-             VALUES ('l-goal','Done','CI green','pending','check','active',0,5,NULL,?1)",
-        )
-        .bind(&now)
-        .execute(&pool)
-        .await
-        .unwrap();
         sqlx::query("UPDATE routines SET skill_name = 'existing' WHERE id = 'l-bound'")
             .execute(&pool)
             .await
@@ -1170,11 +1161,16 @@ mod tests {
         let created = propose_playbooks_from_routines(&pool, home.path(), "d1", 5)
             .await
             .unwrap();
-        assert_eq!(created, 1);
+        assert_eq!(created, 2);
 
         let list = list(&pool).await.unwrap();
-        assert_eq!(list.proposals.len(), 1);
-        let prop = &list.proposals[0].proposal;
+        assert_eq!(list.proposals.len(), 2);
+        let prop = &list
+            .proposals
+            .iter()
+            .find(|p| p.proposal.skill == "weekly-sync")
+            .unwrap()
+            .proposal;
         assert_eq!(prop.skill, "weekly-sync");
         assert_eq!(prop.base_hash, "");
         assert_eq!(prop.status, "proposed");

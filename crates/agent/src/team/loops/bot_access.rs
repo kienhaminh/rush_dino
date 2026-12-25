@@ -7,8 +7,8 @@ use chrono::Utc;
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
 use super::{
-    AgentLoop, AgentLoopGoal, AgentLoopRun, AgentLoopStore, CreateAgentLoopGoalInput,
-    CreateAgentLoopInput, UpdateAgentLoopInput, DELIVERY_MODE_SAME_THREAD, SCHEDULE_KIND_ONCE,
+    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
+    DELIVERY_MODE_SAME_THREAD, SCHEDULE_KIND_ONCE,
 };
 use crate::{
     agent_manager::AgentManager,
@@ -32,7 +32,6 @@ pub(crate) struct NewRoutine {
     pub playbook_settings: Option<serde_json::Value>,
     pub parent_loop_id: Option<String>,
     pub max_rearms: Option<i64>,
-    pub goal: Option<CreateAgentLoopGoalInput>,
     pub interval_secs: Option<i64>,
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
@@ -209,7 +208,6 @@ impl<'a> BotRoutines<'a> {
             } else {
                 routine.max_rearms
             },
-            goal: if in_channel { None } else { routine.goal },
             interval_secs: if in_channel {
                 None
             } else {
@@ -272,79 +270,6 @@ impl<'a> BotRoutines<'a> {
             })?;
         }
         Ok(())
-    }
-
-    /// Resolves and authorizes a goal mutation. Inside a routine/background turn, mutations are
-    /// locked strictly to `ctx.loop_id` (no cross-goal mutation).
-    async fn resolve_goal_mutation_target(&self, id: Option<String>) -> Result<String> {
-        if self.channel_id.is_some() {
-            return Err(forbidden(
-                "channel_turn_forbidden",
-                "a turn from an outside channel cannot mutate goals",
-            ));
-        }
-        let requested = id.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-        if self.background || self.running_loop_id.is_some() {
-            let Some(running_id) = self.running_loop_id.as_deref() else {
-                return Err(forbidden(
-                    "goal_scope_forbidden",
-                    "background turns may only mutate their own active goal loop",
-                ));
-            };
-            if let Some(req) = requested.as_deref() {
-                if req != running_id {
-                    return Err(forbidden(
-                        "goal_scope_forbidden",
-                        "a running goal turn may only mutate its own goal loop",
-                    ));
-                }
-            }
-            return Ok(running_id.to_owned());
-        }
-        let target = requested.ok_or_else(|| AppError::Validation("id is required".into()))?;
-        self.load(&target).await?;
-        Ok(target)
-    }
-
-    pub(crate) async fn update_goal(
-        &self,
-        id: Option<String>,
-        current_state: Option<&str>,
-        next_step: Option<&str>,
-    ) -> Result<AgentLoopGoal> {
-        let loop_id = self.resolve_goal_mutation_target(id).await?;
-        self.store
-            .update_goal_progress(&loop_id, current_state, next_step, Utc::now())
-            .await
-    }
-
-    pub(crate) async fn complete_goal(
-        &self,
-        id: Option<String>,
-        summary: Option<&str>,
-    ) -> Result<AgentLoopGoal> {
-        let loop_id = self.resolve_goal_mutation_target(id).await?;
-        self.store
-            .complete_goal(&loop_id, summary, Utc::now())
-            .await
-    }
-
-    pub(crate) async fn block_goal(
-        &self,
-        id: Option<String>,
-        reason: Option<&str>,
-    ) -> Result<AgentLoopGoal> {
-        let loop_id = self.resolve_goal_mutation_target(id).await?;
-        self.store.block_goal(&loop_id, reason, Utc::now()).await
-    }
-
-    pub(crate) async fn abandon_goal(
-        &self,
-        id: Option<String>,
-        reason: Option<&str>,
-    ) -> Result<AgentLoopGoal> {
-        let loop_id = self.resolve_goal_mutation_target(id).await?;
-        self.store.abandon_goal(&loop_id, reason, Utc::now()).await
     }
 
     fn may_change(&self) -> Result<()> {

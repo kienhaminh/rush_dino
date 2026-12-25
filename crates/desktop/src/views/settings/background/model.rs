@@ -1,13 +1,8 @@
 //! Settings › Background: live runtime status, dynamic concurrency limits, quiet hours &
-//! attention guard policy, heartbeat watchdog controls, unified long-horizon goals (from
-//! `/api/routines`), and Board assignment follow-ups (from `/api/task-follow-ups`).
-
-use std::collections::BTreeSet;
+//! attention guard policy, and heartbeat wake & crash watchdog controls.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::views::chat::routines::model::Routine;
 
 use super::super::components::DotTone;
 
@@ -79,65 +74,14 @@ pub struct RuntimePolicyConfig {
     pub batch_digest_during_quiet_hours: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoardFollowUpEntry {
-    pub id: String,
-    pub chat_id: String,
-    pub task_id: String,
-    #[serde(default)]
-    pub task_title: Option<String>,
-    pub request: String,
-    pub mode: String,
-    pub condition: String,
-    pub wake_at: String,
-    pub status: String,
-    #[serde(default)]
-    pub blocker: Option<String>,
-}
-
-impl BoardFollowUpEntry {
-    pub fn display_title(&self) -> String {
-        if let Some(title) = self
-            .task_title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return title.to_owned();
-        }
-        let req = self.request.trim();
-        if !req.is_empty() {
-            let mut chars = req.chars();
-            let short: String = chars.by_ref().take(60).collect();
-            return if chars.next().is_some() {
-                format!("{short}…")
-            } else {
-                short
-            };
-        }
-        "Board follow-up".to_owned()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfirmDeleteTarget {
-    GoalLoop(String),
-    FollowUp(String),
-}
-
 #[derive(Default)]
 pub struct BackgroundState {
     pub status: Option<Result<BackgroundStatusEntry, String>>,
     pub policy: Option<Result<RuntimePolicyConfig, String>>,
     pub settings: Option<Result<HeartbeatSettingsEntry, String>>,
-    pub goal_loops: Option<Result<Vec<Routine>, String>>,
-    pub follow_ups: Option<Result<Vec<BoardFollowUpEntry>, String>>,
     pub loading: bool,
     pub busy: bool,
     pub feedback: Option<(String, bool)>,
-    pub expanded: BTreeSet<String>,
-    pub confirm_delete: Option<ConfirmDeleteTarget>,
 }
 
 pub fn parse_settings(value: &Value) -> Result<HeartbeatSettingsEntry, String> {
@@ -197,23 +141,6 @@ pub fn parse_runtime_policy(value: &Value) -> Result<RuntimePolicyConfig, String
             .and_then(Value::as_bool)
             .unwrap_or(true),
     })
-}
-
-pub fn parse_goal_loops(value: &Value) -> Result<Vec<Routine>, String> {
-    let items: Vec<Routine> = value
-        .get("items")
-        .cloned()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .ok_or_else(|| "The server sent an unexpected routines list.".to_owned())?;
-    Ok(items.into_iter().filter(|l| l.goal.is_some()).collect())
-}
-
-pub fn parse_follow_ups(value: &Value) -> Result<Vec<BoardFollowUpEntry>, String> {
-    value
-        .get("goals")
-        .cloned()
-        .and_then(|v| serde_json::from_value(v).ok())
-        .ok_or_else(|| "The server sent an unexpected follow-ups list.".to_owned())
 }
 
 pub fn status_tone(status: &str) -> DotTone {

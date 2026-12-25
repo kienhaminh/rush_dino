@@ -10,11 +10,6 @@ use crate::{
 };
 
 use super::{
-    goals::{
-        insert_goal_in, load_goal, load_goals_map, transition_goal_terminal, update_goal_progress,
-        validate_goal_input, AgentLoopGoal, DEFAULT_GOAL_INTERVAL_SECS, GOAL_STATUS_ABANDONED,
-        GOAL_STATUS_ACTIVE, GOAL_STATUS_BLOCKED, GOAL_STATUS_COMPLETED,
-    },
     schedule::{
         format_utc, normalize_timezone, stored_schedule, validate_once_run_at,
         validate_playbook_settings, validate_schedule, CHANNEL_MAX_ACTIVE_ONE_SHOTS,
@@ -88,15 +83,7 @@ impl AgentLoopStore {
                 .await?
             }
         };
-        let mut items: Vec<AgentLoop> = rows
-            .into_iter()
-            .map(Self::map_row)
-            .collect::<Result<Vec<_>>>()?;
-        let mut goals = load_goals_map(self.pool.as_ref()).await?;
-        for item in &mut items {
-            item.goal = goals.remove(&item.id);
-        }
-        Ok(items)
+        rows.into_iter().map(Self::map_row).collect()
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<AgentLoop>> {
@@ -106,11 +93,7 @@ impl AgentLoopStore {
         .bind(id)
         .fetch_optional(self.pool.as_ref())
         .await?;
-        let Some(mut item) = row.map(Self::map_row).transpose()? else {
-            return Ok(None);
-        };
-        item.goal = load_goal(self.pool.as_ref(), &item.id).await?;
-        Ok(Some(item))
+        row.map(Self::map_row).transpose()
     }
 
     /// Whether `chat_id` is a live desktop chat, paired Telegram DM, or active channel a routine
@@ -165,27 +148,11 @@ impl AgentLoopStore {
         if name.is_empty() {
             return Err(AppError::Validation("loop name is required".to_owned()));
         }
-        let validated_goal = input
-            .goal
-            .as_ref()
-            .map(|g| validate_goal_input(g, now))
-            .transpose()?;
         let skill_name = normalize_skill_name(input.skill_name.as_deref())?;
-        let prompt = {
-            let trimmed = input.prompt.trim().to_owned();
-            if trimmed.is_empty() {
-                if let Some(goal) = &validated_goal {
-                    goal.desired_outcome.clone()
-                } else {
-                    trimmed
-                }
-            } else {
-                trimmed
-            }
-        };
+        let prompt = input.prompt.trim().to_owned();
         if prompt.is_empty() && skill_name.is_none() {
             return Err(AppError::Validation(
-                "loop prompt, skillName, or goal is required".to_owned(),
+                "loop prompt or skillName is required".to_owned(),
             ));
         }
         let playbook_settings_json = validate_playbook_settings(input.playbook_settings.as_ref())?;
@@ -207,12 +174,6 @@ impl AgentLoopStore {
             has_once_time,
             has_recurring_time,
         )?;
-        if validated_goal.is_some() && schedule_kind != SCHEDULE_KIND_RECURRING {
-            return Err(AppError::Validation(
-                "goals must use scheduleKind `recurring` with bounded maxChecks or expiresAt"
-                    .to_owned(),
-            ));
-        }
         if channel_bounded && schedule_kind != SCHEDULE_KIND_ONCE {
             return Err(AppError::Validation(
                 "outside channels may only schedule one-shot check-ins".to_owned(),
@@ -231,7 +192,7 @@ impl AgentLoopStore {
             .map(validate_model_tier)
             .transpose()?;
         let timezone = normalize_timezone(input.timezone.as_deref())?;
-        let quiet_if_empty = if channel_bounded || validated_goal.is_some() {
+        let quiet_if_empty = if channel_bounded {
             true
         } else {
             input
@@ -239,12 +200,7 @@ impl AgentLoopStore {
                 .unwrap_or(schedule_kind == SCHEDULE_KIND_ONCE)
         };
         let enabled = input.enabled.unwrap_or(true);
-        let effective_interval_secs =
-            if validated_goal.is_some() && input.interval_secs.is_none() && cron_expr.is_none() {
-                Some(DEFAULT_GOAL_INTERVAL_SECS)
-            } else {
-                input.interval_secs
-            };
+        let effective_interval_secs = input.interval_secs;
 
         let (
             interval_secs,
@@ -388,9 +344,6 @@ impl AgentLoopStore {
         .bind(origin_chat_id)
         .execute(&mut *tx)
         .await?;
-        if let Some(goal) = &validated_goal {
-            insert_goal_in(&mut tx, &id, goal, &now_str).await?;
-        }
         tx.commit().await?;
 
         self.get(&id)
@@ -468,27 +421,8 @@ impl AgentLoopStore {
             Some(val) => normalize_timezone(val.as_deref())?,
             None => current.timezone,
         };
-        let quiet_if_empty = if current.goal.is_some() {
-            if input.quiet_if_empty == Some(false) {
-                return Err(AppError::Validation(
-                    "goal loops must keep quietIfEmpty enabled".to_owned(),
-                ));
-            }
-            true
-        } else {
-            input.quiet_if_empty.unwrap_or(current.quiet_if_empty)
-        };
+        let quiet_if_empty = input.quiet_if_empty.unwrap_or(current.quiet_if_empty);
         let enabled = input.enabled.unwrap_or(current.enabled);
-        if enabled && !current.enabled {
-            if let Some(goal) = &current.goal {
-                if goal.goal_status != GOAL_STATUS_ACTIVE {
-                    return Err(AppError::Conflict(format!(
-                        "cannot re-enable a {} goal",
-                        goal.goal_status
-                    )));
-                }
-            }
-        }
 
         let (interval_secs, cron_expr, run_at, next_run_at) =
             if current.schedule_kind == SCHEDULE_KIND_ONCE {
@@ -654,64 +588,6 @@ impl AgentLoopStore {
             }
         }
         Ok(())
-    }
-
-    pub async fn update_goal_progress(
-        &self,
-        loop_id: &str,
-        current_state: Option<&str>,
-        next_step: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        update_goal_progress(self.pool.as_ref(), loop_id, current_state, next_step, now).await
-    }
-
-    pub async fn complete_goal(
-        &self,
-        loop_id: &str,
-        summary: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_COMPLETED,
-            summary,
-            now,
-        )
-        .await
-    }
-
-    pub async fn block_goal(
-        &self,
-        loop_id: &str,
-        reason: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_BLOCKED,
-            reason,
-            now,
-        )
-        .await
-    }
-
-    pub async fn abandon_goal(
-        &self,
-        loop_id: &str,
-        reason: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<AgentLoopGoal> {
-        transition_goal_terminal(
-            self.pool.as_ref(),
-            loop_id,
-            GOAL_STATUS_ABANDONED,
-            reason,
-            now,
-        )
-        .await
     }
 
     pub async fn delete(&self, id: &str) -> Result<()> {

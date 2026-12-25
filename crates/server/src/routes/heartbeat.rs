@@ -3,7 +3,7 @@
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{HeartbeatSettings, HeartbeatStore};
+use rushdino_agent::{HeartbeatSettings, HeartbeatSettingsStore};
 use rushdino_common::Result;
 
 use crate::state::AppState;
@@ -35,17 +35,17 @@ pub struct UpdateHeartbeatSettingsBody {
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Result<Json<HeartbeatSettingsDto>> {
-    let store = HeartbeatStore::new(state.pool().as_ref().clone());
-    Ok(Json(store.settings().await?.into()))
+    let store = HeartbeatSettingsStore::new(state.pool().as_ref().clone());
+    Ok(Json(store.get().await?.into()))
 }
 
 pub async fn update_settings(
     State(state): State<AppState>,
     Json(body): Json<UpdateHeartbeatSettingsBody>,
 ) -> Result<Json<HeartbeatSettingsDto>> {
-    let store = HeartbeatStore::new(state.pool().as_ref().clone());
+    let store = HeartbeatSettingsStore::new(state.pool().as_ref().clone());
     let updated = store
-        .update_settings(
+        .update(
             body.enabled,
             body.self_heal_enabled,
             body.reconcile_interval_secs,

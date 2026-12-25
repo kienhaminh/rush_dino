@@ -94,8 +94,8 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
     )
     .await;
     sqlx::query(
-        "INSERT INTO task_waits (task_id,owner,waiting_for,reason,state,created_at)
-         VALUES ('t-ask',?1,'operator','Which date?','waiting',CURRENT_TIMESTAMP)",
+        "INSERT INTO bot_task_notes (id,task_id,author,body,kind,mentions_json,created_at)
+         VALUES ('n-ask','t-ask',?1,'@operator which date?','comment','[\"operator\"]',CURRENT_TIMESTAMP)",
     )
     .bind(&main_id)
     .execute(&pool)

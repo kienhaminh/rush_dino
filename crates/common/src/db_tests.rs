@@ -735,10 +735,6 @@ async fn misnumbered_context_graph_keeps_data_and_allows_event_conditions() {
     .unwrap();
     run_migrations(&pool).await.unwrap();
     run_migrations(&pool).await.unwrap();
-    sqlx::query("SELECT wake_condition FROM event_triggers LIMIT 0")
-        .execute(&pool)
-        .await
-        .unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, String>("SELECT summary FROM kg_nodes WHERE id='saved'")
             .fetch_one(&pool)

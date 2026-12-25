@@ -3,11 +3,8 @@ description: >-
   Manage shared Kanban board tasks (`todo`, `in_progress`, `needs_you`, `completed`). Check
   inbox_enabled and auto_paused via `manage_bots list` before assigning work. An auto-paused bot cannot
   process new assignments until resumed. `create` and `split` do not wake or dispatch bots — call
-  `dispatch` to start work. Use `wait_for` with the card id and note to register a wake trigger. For a
-  peer reply, register their bot_id first, then use `add_note` to @mention a teammate who can respond
-  on this card. For an operator decision use bot_id operator and put the question in note. After
-  sending any needed request, stop the turn. Inspect `get` for evidence and wait status. Use
-  `skill_load` to read an assigned skill's instructions.
+  `dispatch` to start work. Use `add_note` to @mention a teammate who can respond on this card, and
+  inspect `get` for evidence and notes. Use `skill_load` to read an assigned skill's instructions.
 parameters:
   additionalProperties: false
   properties:
@@ -46,14 +43,6 @@ parameters:
         - const: pause_autopull
           description: Pause or resume a bot pulling its next task by itself.
           type: string
-        - const: wait_for
-          description: |-
-            Pause your active card until one dependency completes, one review is decided,
-            or a new note from bot_id arrives. Send any request separately.
-          type: string
-        - const: cancel_wait
-          description: Stop waiting without automatically restarting work.
-          type: string
     assignee:
       description: Filter assignee on `list` (`unassigned` or bot id)
       type:
@@ -78,18 +67,8 @@ parameters:
       type:
         - string
         - 'null'
-    dependency_id:
-      description: For wait_for, choose exactly one of dependency_id, review_id or bot_id.
-      type:
-        - string
-        - 'null'
     description:
       description: Task details (`create`, `update`)
-      type:
-        - string
-        - 'null'
-    due_at:
-      description: Optional RFC3339 deadline for a single escalation. Never implies approval.
       type:
         - string
         - 'null'
@@ -151,11 +130,6 @@ parameters:
         - 'null'
     reply_to_note_id:
       description: Optional comment id being replied to (`add_note`).
-      type:
-        - string
-        - 'null'
-    review_id:
-      description: A pending document review requested by you for this card.
       type:
         - string
         - 'null'

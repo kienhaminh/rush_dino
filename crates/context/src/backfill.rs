@@ -9,9 +9,9 @@ use crate::{
         link_wake_origin_in, recompute_degrees, sync_agent_message_in, sync_bot_in,
         sync_bot_task_in, sync_derived_record_in, sync_document_review_in, sync_group_message_in,
         sync_handoff_revision_in, sync_observation_in, sync_task_evidence_in, sync_task_note_in,
-        sync_task_wait_in, AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
+        AgentMessageGraphRecord, BotGraphRecord, DerivedRecordGraphRecord,
         DocumentReviewGraphRecord, GroupMessageGraphRecord, HandoffGraphRecord,
-        ObservationGraphRecord, TaskGraphRecord, TaskNoteGraphRecord, TaskWaitGraphRecord,
+        ObservationGraphRecord, TaskGraphRecord, TaskNoteGraphRecord,
     },
     types::{gmsg_node_id, msg_node_id, task_node_id, ScopeKind},
 };
@@ -133,30 +133,7 @@ pub async fn backfill_all(pool: &SqlitePool) -> Result<BackfillReport> {
         report.tasks += 1;
     }
 
-    // 3. Task waits
-    let wait_rows = sqlx::query(
-        "SELECT task_id, owner, waiting_for, dependency_id, review_id, reason, state, created_at
-         FROM task_waits",
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    for row in wait_rows {
-        sync_task_wait_in(
-            &mut tx,
-            &TaskWaitGraphRecord {
-                task_id: row.try_get("task_id")?,
-                owner: row.try_get("owner")?,
-                waiting_for: row.try_get("waiting_for")?,
-                dependency_id: row.try_get("dependency_id")?,
-                review_id: row.try_get("review_id")?,
-                reason: row.try_get("reason")?,
-                state: row.try_get("state")?,
-                created_at: row.try_get("created_at")?,
-            },
-        )
-        .await?;
-        report.waits += 1;
-    }
+    // 3. Task waits removed in Wave 1.
 
     // 4. Task evidence
     let ev_rows = sqlx::query(

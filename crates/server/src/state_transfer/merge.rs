@@ -62,7 +62,6 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("conversation_feed_generations", "conversation_id"),
     ("conversations", "parent_id"),
     ("guidance_measurements", "conversation_id"),
-    ("task_follow_ups", "chat_id"),
     ("messages", "conversation_id"),
     ("peer_assignment_receipts", "conversation_id"),
     ("pinned_instructions", "conversation_id"),
@@ -562,14 +561,7 @@ async fn merge_table(
         {
             continue;
         }
-        // A copied bundle has its heartbeat switched off. Importing it into an already
-        // running installation must not start the source's watches on a second server.
-        let expr = if table == "task_follow_ups" && column == "status" {
-            "CASE WHEN s.status = 'active' AND (SELECT enabled FROM src.heartbeat_settings WHERE id = 1) = 0 \
-             THEN 'paused' ELSE s.status END".to_owned()
-        } else {
-            mapped_expr(table, &column, "s", refs)
-        };
+        let expr = mapped_expr(table, &column, "s", refs);
         values.push(expr);
         names.push(format!("\"{column}\""));
     }

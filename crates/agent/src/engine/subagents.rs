@@ -92,7 +92,6 @@ pub const DENIED_SUBAGENT_TOOLS: &[&str] = &[
     "request_user_input",
     "render_ui",
     "preview_html",
-    "follow_up",
     "group_chat",
     "manage_bots",
     "routines",
@@ -102,7 +101,6 @@ pub const DENIED_SUBAGENT_TOOLS: &[&str] = &[
     "channel_send",
     "channel_react",
     "channel_profile",
-    "channel_schedule",
     "channel_delivery",
     "channel_roles",
 ];

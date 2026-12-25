@@ -202,8 +202,7 @@ impl InboxDispatcher {
             if message.from_agent == crate::heartbeat::SENDER
                 && message.kind == crate::heartbeat::KIND
             {
-                if let Err(error) = self.process_follow_up(&message.id).await {
-                    // A transient failure saving an outcome must leave this occurrence retryable.
+                if let Err(error) = self.process_heartbeat_wake(&message).await {
                     self.store
                         .mark_failed(&message.id, &error.to_string())
                         .await?;
@@ -326,8 +325,7 @@ impl InboxDispatcher {
         let is_coalescible = first.kind == "deliverable"
             && first.loop_id.is_none()
             && first.mission_id.is_some()
-            && crate::channel_turn::channel_of_sender(&first.from_agent).is_none()
-            && crate::event_triggers::trigger_of_sender(&first.from_agent).is_none();
+            && crate::channel_turn::channel_of_sender(&first.from_agent).is_none();
         if !is_coalescible {
             return vec![first];
         }

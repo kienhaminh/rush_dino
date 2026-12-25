@@ -135,24 +135,7 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
             })
             .collect::<Vec<_>>();
 
-            let wait = sqlx::query(
-                "SELECT owner, waiting_for, dependency_id, review_id, reason, state, due_at
-                 FROM task_waits WHERE task_id = ?1",
-            )
-            .bind(tid)
-            .fetch_optional(pool)
-            .await?
-            .map(|r| {
-                json!({
-                    "owner": r.get::<String, _>("owner"),
-                    "waitingFor": r.get::<String, _>("waiting_for"),
-                    "dependencyId": r.get::<Option<String>, _>("dependency_id"),
-                    "reviewId": r.get::<Option<String>, _>("review_id"),
-                    "reason": r.get::<String, _>("reason"),
-                    "state": r.get::<String, _>("state"),
-                    "dueAt": r.get::<Option<String>, _>("due_at"),
-                })
-            });
+            let wait: Option<serde_json::Value> = None;
 
             let evidence = sqlx::query(
                 "SELECT summary, urls_json, merged_json, verification_pending

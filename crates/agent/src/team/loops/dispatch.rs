@@ -11,14 +11,12 @@ use crate::{
 };
 
 use super::{
-    goals::{consume_goal_budget_in, load_goals_map, GoalBudgetOutcome},
     schedule::{format_utc, stored_schedule},
     AgentLoop, AgentLoopStore, SCHEDULE_KIND_ONCE,
 };
 
 enum CommitDispatch {
     Dispatched(Box<AgentMessage>),
-    GoalUnavailable,
     Skipped,
 }
 
@@ -111,11 +109,9 @@ impl AgentLoopStore {
         .fetch_all(self.pool.as_ref())
         .await?;
 
-        let mut goals = load_goals_map(self.pool.as_ref()).await?;
         let mut dispatched = 0usize;
         for row in rows {
-            let mut loop_item = Self::map_row(row)?;
-            loop_item.goal = goals.remove(&loop_item.id);
+            let loop_item = Self::map_row(row)?;
             match self
                 .execute_dispatch(
                     &loop_item,
@@ -129,7 +125,7 @@ impl AgentLoopStore {
                 .await
             {
                 Ok(CommitDispatch::Dispatched(_)) => dispatched += 1,
-                Ok(CommitDispatch::GoalUnavailable | CommitDispatch::Skipped) => {}
+                Ok(CommitDispatch::Skipped) => {}
                 Err(err) => {
                     tracing::warn!(loop_id = %loop_item.id, agent_id = %loop_item.agent_id, error = %err, "agent loop dispatch failed");
                 }
@@ -186,9 +182,6 @@ impl AgentLoopStore {
                     .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))?;
                 Ok((updated, *msg))
             }
-            CommitDispatch::GoalUnavailable => Err(AppError::Conflict(
-                "goal is no longer active or has expired".into(),
-            )),
             CommitDispatch::Skipped => Err(AppError::Conflict("routine no longer exists".into())),
         }
     }
@@ -324,13 +317,6 @@ impl AgentLoopStore {
                 return Ok(CommitDispatch::Skipped);
             }
         }
-        match consume_goal_budget_in(&mut tx, &loop_item.id, now).await? {
-            GoalBudgetOutcome::Proceed => {}
-            GoalBudgetOutcome::Inactive | GoalBudgetOutcome::Expired => {
-                tx.commit().await?;
-                return Ok(CommitDispatch::GoalUnavailable);
-            }
-        }
         let msg = crate::agent_message_store::insert_structured(&mut tx, opts).await?;
         let now_str = format_utc(now);
         sqlx::query("INSERT INTO routine_runs (id, loop_id, agent_id, message_id, status, summary, error, started_at, finished_at) VALUES (?1, ?2, ?3, ?4, 'dispatched', NULL, NULL, ?5, NULL)")
@@ -384,9 +370,7 @@ impl AgentLoopStore {
                 },
                 _ => (None, None, None),
             };
-        let header = if loop_item.goal.is_some() {
-            "Goal check"
-        } else if loop_item.schedule_kind == SCHEDULE_KIND_ONCE {
+        let header = if loop_item.schedule_kind == SCHEDULE_KIND_ONCE {
             "One-shot check-in"
         } else {
             "Recurring loop"

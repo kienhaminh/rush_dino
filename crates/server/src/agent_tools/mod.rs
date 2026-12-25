@@ -9,7 +9,6 @@ pub mod browser;
 pub mod channel_history;
 mod channel_profile;
 mod channel_react;
-mod channel_schedule;
 mod channel_send;
 pub mod channels;
 pub mod codex_request_guide;
@@ -59,11 +58,6 @@ impl ToolContributor for ServerCoreToolContributor {
                 self.channel_platforms.clone(),
             )),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
-            Arc::new(channel_schedule::ChannelScheduleTool::new(
-                self.pool.clone(),
-                self.channel_platforms.clone(),
-                self.channel_outbox.clone(),
-            )),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -108,7 +102,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<channel_profile::ChannelProfileTool>();
     check_schema::<channel_react::ChannelReactTool>();
     check_schema::<channels::ChannelRolesTool>();
-    check_schema::<channel_schedule::ChannelScheduleTool>();
     check_schema::<channel_send::ChannelSendTool>();
     check_schema::<context_source::ContextSource>();
     check_schema::<vision::RenderPreview>();

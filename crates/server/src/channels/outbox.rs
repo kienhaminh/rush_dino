@@ -52,9 +52,6 @@ pub(crate) async fn run_outbox_worker(
     if let Err(error) = recover_interrupted_sends(rt.pool().as_ref()).await {
         tracing::warn!(%error, "failed to recover interrupted channel sends");
     }
-    if let Err(error) = super::schedule::recover_interrupted(rt.pool().as_ref()).await {
-        tracing::warn!(%error, "failed to recover interrupted scheduled messages");
-    }
     let mut commit_rx = rt.conversation_commit_notifier().subscribe();
     drop(rt);
     let mut pending_recheck: Option<Duration> = None;
@@ -114,9 +111,6 @@ async fn tick(
     platforms: &ChannelPlatformRegistry,
 ) -> Result<Option<Duration>> {
     let pool = runtime.pool();
-    if let Err(error) = super::schedule::send_due(pool.as_ref(), platforms).await {
-        tracing::warn!(%error, "failed to process scheduled Telegram messages");
-    }
     let has_channels: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM channels LIMIT 1)")
         .fetch_one(pool.as_ref())
         .await?;

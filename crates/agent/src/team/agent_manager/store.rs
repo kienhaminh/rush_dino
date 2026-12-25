@@ -472,8 +472,6 @@ impl AgentManager {
                     "UPDATE bots SET reports_to=NULL WHERE reports_to=?",
                     "DELETE FROM auto_pause WHERE item_kind='agent' AND item_id=?",
                     "UPDATE routines SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
-                    "UPDATE event_triggers SET enabled=0 WHERE target_bot_id=? AND enabled=1",
-                    "UPDATE task_follow_ups SET status='cancelled', generation=generation+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE chat_id='desktop-peer:' || ? AND status IN ('active','paused','waiting_input')",
                     "UPDATE pinned_instructions SET removed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                      WHERE scope_owner=? AND removed_at IS NULL AND superseded_by IS NULL",
                     "INSERT INTO bot_notes (bot_id,version,text,source,created_at)

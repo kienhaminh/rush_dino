@@ -210,11 +210,6 @@ impl BoardTurn<'_> {
         }
     }
 
-    /// The team's reporting lines, as this turn read them.
-    pub(crate) fn org(&self) -> &Org {
-        &self.org
-    }
-
     /// A task the actor may see; others' tasks read as unknown.
     async fn visible_task(&self, id: Option<String>) -> Result<BotTask> {
         let id = required(id, "id")?;
@@ -410,10 +405,7 @@ impl BoardTurn<'_> {
             }
             _ => false,
         };
-        if open_brief
-            || (task.assigned_agent.as_deref() == Some(target_agent.as_str())
-                && self.work.tasks.has_active_wait(&id).await?)
-        {
+        if open_brief {
             return Ok(Dispatch::AlreadyDispatched { task });
         }
         let is_group = self.work.tasks.is_group_task(&id).await?;
@@ -535,8 +527,6 @@ impl BoardTurn<'_> {
             parent_author.as_deref(),
         );
         if !targets.is_empty() {
-            let waiting_owner =
-                crate::task_waits::note_resume_owner(&self.work.pool, &note).await?;
             let author_label = self
                 .work
                 .agent_manager
@@ -545,9 +535,6 @@ impl BoardTurn<'_> {
                 .unwrap_or_else(|| self.actor.clone());
             let brief = team_board::comment_wake_brief(&task, &author_label, &note.body);
             for target in targets {
-                if waiting_owner.as_ref() == Some(&target) {
-                    continue;
-                }
                 let Some(bot) = self.work.agent_manager.get(&target) else {
                     continue;
                 };

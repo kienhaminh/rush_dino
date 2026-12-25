@@ -864,7 +864,6 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "bash",
             "read",
             "routines",
-            "channel_schedule",
             "knowledge",
             "channel_profile",
             "channel_roles",
@@ -1124,7 +1123,7 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
             tools.iter().any(|tool| tool == "channel_send")
                 && !tools
                     .iter()
-                    .any(|tool| matches!(tool.as_str(), "bash" | "read" | "channel_schedule")),
+                    .any(|tool| matches!(tool.as_str(), "bash" | "read")),
             "unexpected teammate catalog: {tools:?}"
         );
     }
@@ -3432,7 +3431,7 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             }
             assert!(!names.iter().any(|n| matches!(
                 n.as_str(),
-                "routines" | "channel_roles" | "manage_bots" | "channel_schedule" | "browser"
+                "routines" | "channel_roles" | "manage_bots" | "browser"
             )));
         }
         let requests = tg.requests.lock().unwrap().clone();

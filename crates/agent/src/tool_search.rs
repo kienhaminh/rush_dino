@@ -118,10 +118,6 @@ impl TurnTools {
                 include_str!("../../catalog/prompts/tools/find-routines.md"),
             ),
             (
-                "follow_up",
-                include_str!("../../catalog/prompts/tools/find-follow-up.md"),
-            ),
-            (
                 "request_user_input",
                 include_str!("../../catalog/prompts/tools/find-request-user-input.md"),
             ),

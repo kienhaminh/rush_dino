@@ -16,7 +16,7 @@ use crate::{
 use rushdino_common::{AppError, Result};
 
 mod dispatch;
-mod follow_up;
+mod heartbeat;
 mod model_selection;
 mod turn;
 
@@ -187,21 +187,17 @@ impl InboxDispatcher {
                     }
                 }
                 if heartbeat_fired {
-                    if let Err(error) = crate::task_waits::tick(&self.store).await {
-                        tracing::warn!(%error, "could not reconcile board waits");
-                    }
                     if let Err(error) = crate::groups::rounds::tick(&self.store).await {
                         tracing::warn!(%error, "could not move group rounds on");
                     }
-                    let goals = crate::heartbeat::HeartbeatStore::new(
-                        self.turn.conversation.pool().as_ref().clone(),
-                    );
-                    if let Err(error) = goals.enqueue_due(&self.store, chrono::Utc::now(), 8).await
-                    {
-                        tracing::warn!(%error, "could not enqueue due follow-ups");
-                    }
                     let now = chrono::Utc::now();
-                    if let Ok(hb_settings) = goals.settings().await {
+                    let pool_arc = self.turn.conversation.pool();
+                    let pool = pool_arc.as_ref();
+                    if let Ok(hb_settings) =
+                        crate::heartbeat::HeartbeatSettingsStore::new(pool.clone())
+                            .get()
+                            .await
+                    {
                         if hb_settings.enabled && hb_settings.self_heal_enabled {
                             let interval = chrono::Duration::seconds(
                                 hb_settings
@@ -211,34 +207,46 @@ impl InboxDispatcher {
                             let due = last_reconcile.is_none_or(|prev| now - prev >= interval);
                             if due {
                                 last_reconcile = Some(now);
-                                match crate::heartbeat::reconcile_runtime_and_tasks(
-                                    self.turn.conversation.pool().as_ref(),
-                                    &self.store,
-                                    self.runtime.as_deref(),
-                                    self.processes.as_deref(),
-                                    now,
-                                )
-                                .await
-                                {
-                                    Ok(report) => {
-                                        for failure in report.failed_messages {
-                                            if !self.turn.agent_manager.is_main(&failure.bot_id) {
-                                                if let Ok(Some(msg)) =
-                                                    self.store.get(&failure.message_id).await
+                                if let Some(runtime) = self.runtime.as_deref() {
+                                    match crate::heartbeat::reconcile_stuck_runs(
+                                        pool,
+                                        &self.store,
+                                        runtime,
+                                        self.processes.as_deref(),
+                                        now,
+                                    )
+                                    .await
+                                    {
+                                        Ok(report) => {
+                                            for failure in report.failed_messages {
+                                                if !self.turn.agent_manager.is_main(&failure.bot_id)
                                                 {
-                                                    self.notify_of_teammate_failure(
-                                                        &failure.bot_id,
-                                                        &msg,
-                                                        &failure.reason,
-                                                    )
-                                                    .await;
+                                                    if let Ok(Some(msg)) =
+                                                        self.store.get(&failure.message_id).await
+                                                    {
+                                                        self.notify_of_teammate_failure(
+                                                            &failure.bot_id,
+                                                            &msg,
+                                                            &failure.reason,
+                                                        )
+                                                        .await;
+                                                    }
                                                 }
                                             }
                                         }
+                                        Err(error) => {
+                                            tracing::warn!(%error, "runtime watchdog error");
+                                        }
                                     }
-                                    Err(error) => {
-                                        tracing::warn!(%error, "runtime and task reconciler error");
-                                    }
+                                }
+                            }
+                        }
+                        if hb_settings.enabled {
+                            match crate::heartbeat::sweep_and_enqueue_wakes(pool, now, 4).await {
+                                Ok(count) if count > 0 => self.store.notify_pending(),
+                                Ok(_) => {}
+                                Err(error) => {
+                                    tracing::warn!(%error, "heartbeat backlog sweep error");
                                 }
                             }
                         }
@@ -246,13 +254,9 @@ impl InboxDispatcher {
                     if let Err(error) = self.tick_agent_loops().await {
                         tracing::warn!(%error, "agent loops heartbeat tick error");
                     }
-                    if let Err(error) = crate::safety::flush_due_deferred(
-                        self.turn.conversation.pool().as_ref(),
-                        &self.turn.conversation,
-                        now,
-                        false,
-                    )
-                    .await
+                    if let Err(error) =
+                        crate::safety::flush_due_deferred(pool, &self.turn.conversation, now, false)
+                            .await
                     {
                         tracing::warn!(%error, "failed to flush deferred proactive deliveries");
                     }
@@ -294,7 +298,7 @@ impl InboxDispatcher {
                                 .turn
                                 .agent_manager
                                 .is_main(queue_key.split('@').next().unwrap_or_default());
-                            let _permit = if queue_key.starts_with(crate::heartbeat::QUEUE_PREFIX) {
+                            let _permit = if queue_key.ends_with("@heartbeat") {
                                 Some(dispatcher.safety.follow_up_gate.acquire().await)
                             } else if is_main {
                                 None

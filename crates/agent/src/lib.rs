@@ -85,14 +85,11 @@ pub(crate) use runtime::background_process_output;
 pub use runtime::background_processes;
 pub(crate) use runtime::background_scope;
 pub use runtime::context as runtime_context;
-pub(crate) use runtime::event_triggers;
 pub(crate) use runtime::heartbeat;
 pub use runtime::process_wake;
 pub(crate) use runtime::registry as runtime_registry;
 pub use runtime::sessions;
 pub use runtime::system_broker;
-pub use runtime::task_waits;
-pub(crate) use runtime::trigger_condition;
 pub mod skills;
 #[path = "team/evidence.rs"]
 pub mod task_evidence;
@@ -115,8 +112,7 @@ mod web_page;
 mod web_search_client;
 
 pub use agent_loops::{
-    AgentLoop, AgentLoopGoal, AgentLoopRun, AgentLoopStore, CreateAgentLoopGoalInput,
-    CreateAgentLoopInput, UpdateAgentLoopInput,
+    AgentLoop, AgentLoopRun, AgentLoopStore, CreateAgentLoopInput, UpdateAgentLoopInput,
 };
 pub use agent_manager::{
     validate_avatar, AgentManager, AgentTemplate, BotAvatarSpec, BOT_AVATAR_COLORS,
@@ -140,17 +136,10 @@ pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
 pub use engine::background::list_background_actions_in;
 pub use engine::{AgentConfig, AgentEngine, AssistantRunOutput, ChannelTurnInput};
-pub use event_triggers::{
-    ConditionTestResult, CreateEventTriggerInput, EventTrigger, EventTriggerDelivery,
-    EventTriggerStore, FireEventTriggerInput, FireEventTriggerOutcome, TestEventTriggerInput,
-    TestEventTriggerOutcome, UpdateEventTriggerInput,
-};
 pub use runtime::heartbeat::{
-    reconcile_runtime_and_tasks, HeartbeatSettings, HeartbeatStore, ReconcileReport,
-    StalledRunFailure, TaskFollowUp, MAX_RECONCILE_INTERVAL_SECS, MAX_STALL_NUDGES,
-    MIN_RECONCILE_INTERVAL_SECS, STALL_TASK_HOURS, STUCK_RUN_MINUTES,
+    reconcile_stuck_runs, HeartbeatSettings, HeartbeatSettingsStore, ReconcileReport,
+    StalledRunFailure, MAX_RECONCILE_INTERVAL_SECS, MIN_RECONCILE_INTERVAL_SECS, STUCK_RUN_MINUTES,
 };
-pub use runtime::trigger_condition::{ConditionJudge, ConditionVerdict, SharedConditionJudge};
 pub use runtime::{
     AbortRunOutcome, AgentRuntime, RunDetail, RunEventRecord, RunKind, RunListFilter,
     RunOriginMetadata, RunPolicySnapshot, RunSnapshot, RunState,

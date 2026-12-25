@@ -8,7 +8,6 @@ use sqlx::SqlitePool;
 
 use rushdino_common::{AppError, Result};
 
-use super::require_non_empty;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
@@ -42,11 +41,6 @@ pub enum TeamTaskAction {
     Split,
     /// Pause or resume a bot pulling its next task by itself.
     PauseAutopull,
-    /// Pause your active card until one dependency completes, one review is decided,
-    /// or a new note from agent_id arrives. Send any request separately.
-    WaitFor,
-    /// Stop waiting without automatically restarting work.
-    CancelWait,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -117,12 +111,6 @@ pub struct TeamTasksArgs {
     pub areas: Option<Vec<String>>,
     /// `pause_autopull`: true pauses, false resumes
     pub paused: Option<bool>,
-    /// For wait_for, choose exactly one of dependency_id, review_id or agent_id.
-    pub dependency_id: Option<String>,
-    /// A pending document review requested by you for this card.
-    pub review_id: Option<String>,
-    /// Optional RFC3339 deadline for a single escalation. Never implies approval.
-    pub due_at: Option<String>,
     /// Subtasks for `split`
     pub subtasks: Option<Vec<SubtaskArg>>,
 }
@@ -143,6 +131,7 @@ pub struct SubtaskArg {
 pub struct TeamTasksTool {
     pool: Arc<SqlitePool>,
     board: BoardWork,
+    #[cfg(test)]
     agent_manager: Arc<AgentManager>,
 }
 
@@ -155,6 +144,7 @@ impl TeamTasksTool {
         Self {
             pool: pool.clone(),
             board: BoardWork::new(pool, message_store, agent_manager.clone()),
+            #[cfg(test)]
             agent_manager,
         }
     }
@@ -212,7 +202,6 @@ impl TeamTasksTool {
                         serde_json::from_str(&urls).map_err(|e| AppError::Agent(e.to_string()))?;
                 }
                 value["notes"] = json!(notes);
-                crate::task_waits::decorate(&self.pool, std::slice::from_mut(&mut value)).await?;
                 crate::tools::context_map::record_passive_read(
                     &self.pool,
                     ctx,
@@ -220,50 +209,6 @@ impl TeamTasksTool {
                 )
                 .await;
                 Ok(value)
-            }
-            TeamTaskAction::WaitFor | TeamTaskAction::CancelWait => {
-                use crate::task_waits::{self, Signal};
-                let actor = if ctx.is_main() {
-                    self.agent_manager.get_main().id
-                } else {
-                    self.agent_manager.resolve(ctx.actor_or_main())?
-                };
-                let id = require_non_empty(args.id, "id")?;
-                if matches!(args.action, TeamTaskAction::CancelWait) {
-                    task_waits::cancel(&self.pool, &actor, &id).await?;
-                    let (task, _) = board.get(Some(id)).await?;
-                    return Ok(json!({"state":"cancelled","status":task.status}));
-                }
-                let reason = require_non_empty(args.note, "note")?;
-                let signal = match (args.dependency_id, args.review_id, args.bot_id) {
-                    (Some(key), None, None) => {
-                        let (dependency, _) = board.get(Some(key)).await?;
-                        if actor != board.org().main_id()
-                            && actor != dependency.created_by
-                            && !dependency
-                                .assigned_agent
-                                .as_deref()
-                                .is_some_and(|a| a == actor || board.org().manages(&actor, a))
-                        {
-                            return Err(AppError::Validation(
-                                "a temporary grant cannot create a persistent dependency".into(),
-                            ));
-                        }
-                        Signal::Task(dependency.id)
-                    }
-                    (None, Some(key), None) => Signal::Review(key),
-                    (None, None, Some(peer)) => Signal::Note(if peer == "operator" {
-                        peer
-                    } else {
-                        self.agent_manager.resolve(&peer)?
-                    }),
-                    _ => {
-                        return Err(AppError::Validation(
-                            "choose one dependency_id, review_id or agent_id".into(),
-                        ))
-                    }
-                };
-                task_waits::arm(&self.pool, &actor, &id, signal, &reason, args.due_at).await
             }
             TeamTaskAction::Create => {
                 let task = board

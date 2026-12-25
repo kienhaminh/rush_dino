@@ -9,7 +9,7 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 | [Core](prompts/chat/core.md) · [Chat assembly](prompts/chat/README.md) | Shared rules, identity, Main and teammate guidance, groups, channels and delivery |
 | [Tool guidance](prompts/tools/) | Git rules, Codex capability guidance and conditional tool search hints |
 | [Recovery](prompts/recovery/) | Retry, interruption and teammate failure messages |
-| [Background jobs](prompts/jobs/README.md) | Compaction, authorization, follow-ups, web extraction, Dreaming and evaluations |
+| [Background jobs](prompts/jobs/README.md) | Compaction, authorization, Heartbeat, web extraction, Dreaming and evaluations |
 | [Media](prompts/media/) | Image worker instructions and dictation |
 | [Provider prompts](prompts/providers/) | Provider-specific identity, kept out of the shared chat prompt |
 | [Bundled skills](skills/) | Versioned skill packages installed into the operator's home and loaded separately |
@@ -31,7 +31,6 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [channel_profile](tools/channel_profile.yaml) | [ChannelProfileTool](../server/src/agent_tools/channel_profile.rs) |
 | [channel_react](tools/channel_react.yaml) | [ChannelReactTool](../server/src/agent_tools/channel_react.rs) |
 | [channel_roles](tools/channel_roles.yaml) | [ChannelRolesTool](../server/src/agent_tools/channels.rs) |
-| [channel_schedule](tools/channel_schedule.yaml) | [ChannelScheduleTool](../server/src/agent_tools/channel_schedule.rs) |
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
 | [codex_request_guide](tools/codex_request_guide.yaml) | [CodexRequestGuideTool](../server/src/agent_tools/codex_request_guide.rs) |
 | [context_handoff_read](tools/context_handoff_read.yaml) | [ContextHandoffReadTool](../agent/src/tools/context_handoff.rs) |
@@ -39,7 +38,6 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [context_map](tools/context_map.yaml) | [ContextMapTool](../agent/src/tools/context_map.rs) |
 | [context_source](tools/context_source.yaml) | [ContextSource](../server/src/agent_tools/context_source.rs) |
 | [edit](tools/edit.yaml) | [FileEditTool](../agent/src/tools/file_edit.rs) |
-| [follow_up](tools/follow_up.yaml) | [FollowUpTool](../agent/src/tools/follow_up.rs) |
 | [generate_image](tools/generate_image.yaml) | [GenerateImageTool](../agent/src/tools/generate_image.rs) |
 | [git_remote](tools/git_remote.yaml) | [GitRemoteTool](../agent/src/tools/git_remote.rs) |
 | [github](tools/github.yaml) | [GithubTool](../agent/src/tools/git_remote.rs) |

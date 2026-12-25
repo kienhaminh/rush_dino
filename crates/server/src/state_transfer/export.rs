@@ -455,11 +455,6 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
                 .execute(&mut *tx)
                 .await?;
         }
-        if present.iter().any(|table| table == "event_triggers") {
-            sqlx::query("UPDATE event_triggers SET enabled = 0")
-                .execute(&mut *tx)
-                .await?;
-        }
         if present.iter().any(|table| table == "heartbeat_settings") {
             sqlx::query("UPDATE heartbeat_settings SET enabled=0")
                 .execute(&mut *tx)

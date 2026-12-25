@@ -99,10 +99,10 @@
 - id: background
   name: Settings › Background
   where: Settings (⌘,) › Background.
-  summary: Configure heartbeat scheduling and the deterministic self-healing watchdog, and pause or delete long-horizon goals and Board assignment follow-ups.
+  summary: Configure heartbeat scheduling, the crash watchdog, live worker limits, and quiet hours.
   docs:
     - guides/routines.md
-  tools: [routines, follow_up]
+  tools: [routines]
 - id: server
   name: Settings › Server
   where: Settings (⌘,) › Server.

@@ -30,10 +30,6 @@ routines	Schedule the analyst to check the backlog every weekday morning.
 routines	Show the run history of my recurring daily digest and pause its schedule.
 routines	Schedule the analyst bot to check the backlog each weekday morning.
 routines	Inspect the run history of the recurring daily bulletin and pause that schedule.
-follow_up	Check tomorrow whether the migration board task has been assigned and tell me if it is still unassigned.
-follow_up	Keep watching this board card until someone takes it, then notify me in this chat.
-follow_up	Tomorrow check whether the migration card on the board has an assignee and report if it still has none.
-follow_up	Watch this work card until someone takes it, then notify me in this conversation.
 channel_roles	In my operator chat, list the Telegram channel seats and change the editor bot's seat role.
 channel_roles	Show the people in this channel and set a person's platform-wide role to staff.
 channel_roles	From the operator conversation, list the Telegram channel seats and change the editor bot’s seat role.

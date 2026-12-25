@@ -265,33 +265,9 @@ api_routes! {
     "/api/background/flush-deferred" {
         POST routes::background::flush_deferred => "Deliver queued quiet-hours digest notices immediately",
     }
-    "/api/task-follow-ups" {
-        GET routes::task_follow_ups::list_goals => "List Board assignment follow-ups",
-    }
-    "/api/task-follow-ups/:id" {
-        PATCH routes::task_follow_ups::update_goal [body crate::routes::task_follow_ups::UpdateHeartbeatGoalBody] => "Update a Board assignment follow-up status",
-        DELETE routes::task_follow_ups::delete_goal => "Delete a Board assignment follow-up",
-    }
     "/api/heartbeat/settings" {
         GET routes::heartbeat::get_settings => "Read global heartbeat and reconciler settings",
         PUT routes::heartbeat::update_settings [body crate::routes::heartbeat::UpdateHeartbeatSettingsBody] => "Update global heartbeat and reconciler settings",
-    }
-    "/api/event-triggers" {
-        GET routes::event_triggers::list_triggers => "List event triggers",
-        POST routes::event_triggers::create_trigger [body rushdino_agent::CreateEventTriggerInput] => "Create an event trigger",
-    }
-    "/api/event-triggers/:id" {
-        PATCH routes::event_triggers::update_trigger [body rushdino_agent::UpdateEventTriggerInput] => "Update an event trigger",
-        DELETE routes::event_triggers::delete_trigger => "Delete an event trigger",
-    }
-    "/api/event-triggers/:id/fire" {
-        POST routes::event_triggers::fire_trigger [body rushdino_agent::FireEventTriggerInput] => "Fire an event trigger and wake the target bot if actionable",
-    }
-    "/api/event-triggers/:id/test" {
-        POST routes::event_triggers::test_trigger [body rushdino_agent::TestEventTriggerInput] => "Check a trigger's condition against its latest events without waking the bot",
-    }
-    "/api/event-triggers/:id/deliveries" {
-        GET routes::event_triggers::list_deliveries => "List recent deliveries for an event trigger",
     }
     "/api/bots/:id" {
         GET routes::bots::get_agent => "Get a single agent",

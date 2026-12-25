@@ -16,11 +16,7 @@ use crate::state::AppState;
 const FILE: &str = "hand-over.json";
 
 /// The tables whose `enabled` switch a pause turns off, and their key column.
-const SWITCHED: [(&str, &str); 3] = [
-    ("bot_telegram_connections", "agent_id"),
-    ("routines", "id"),
-    ("event_triggers", "id"),
-];
+const SWITCHED: [(&str, &str); 2] = [("bot_telegram_connections", "agent_id"), ("routines", "id")];
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -119,7 +115,7 @@ pub(crate) async fn pause(
         state: HandOverState::Paused,
         since: now(),
         target: None,
-        triggers: lists.pop().unwrap_or_default(),
+        triggers: Vec::new(),
         routines: lists.pop().unwrap_or_default(),
         telegram: lists.pop().unwrap_or_default(),
         dreaming_scheduled,

@@ -940,7 +940,6 @@ async fn runtime_view_reports_full_deduped_tools() {
         "edit",
         "glob",
         "grep",
-        "follow_up",
         "manage_bots",
     ] {
         assert!(

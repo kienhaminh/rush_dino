@@ -7,7 +7,6 @@ browser	Visit the signed-in site, select the account tab and capture the page.
 channel_send	Post the release announcement to our Telegram group.
 manage_bots	Update the researcher bot's role description and reporting line.
 routines	Create a recurring schedule for the bot to check the report weekly.
-follow_up	Watch the board assignment until it has an owner and notify me here.
 channel_roles	From the operator chat, change a person’s role across the platform.
 generate_image	Draw a small watercolor fox and save the resulting PNG.
 message_bot	Ask the testing bot to run the checks and send back the results.
@@ -21,8 +20,6 @@ codex_request_guide	How can I request a coding agent on the client machine from 
 skill_load	Open the full instructions of the installed git-worktrees skill.
 skill_search	Find an enabled skill suited to audio processing.
 channel_profile	Change my connected bot's public Telegram display name.
-channel_schedule	Schedule a text message to my paired Telegram DM for tomorrow morning.
-channel_schedule	Schedule a text message to my paired Telegram chat for tomorrow morning.
 git_remote	Sync the local Git branch by fetching from origin.
 github	Check the status of GitHub Actions for a pull request.
 write	Save this complete document in a new file.

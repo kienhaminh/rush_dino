@@ -102,8 +102,6 @@ async fn preserves_linked_cards_until_their_work_is_settled() {
              SELECT id,'manager','2026-01-01T00:00:00Z' FROM bot_tasks;
              INSERT INTO bot_tasks(id,title,status,parent_id,created_at,updated_at)
              VALUES ('child','child','in_progress','parent','2026-01-01','2026-01-01');
-             INSERT INTO task_waits(task_id,owner,waiting_for,dependency_id,reason,state,created_at)
-             VALUES ('child','bot','peer','dependency','proof','overdue','2026-01-01');
              INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at)
              VALUES ('msg','bot','peer','work','processing','2026-01-01');
              UPDATE bot_tasks SET last_message_id='msg' WHERE id='assignment';
@@ -116,15 +114,12 @@ async fn preserves_linked_cards_until_their_work_is_settled() {
         .await
         .unwrap();
     let now = "2026-12-08T00:00:00Z".parse().unwrap();
-    assert_eq!(run_once(&pool, now).await.unwrap(), 0);
-    sqlx::raw_sql(
-        "UPDATE bot_messages SET state='processed' WHERE id='msg';
-             UPDATE task_waits SET state='resumed' WHERE task_id='child';",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(run_once(&pool, now).await.unwrap(), 2);
+    assert_eq!(run_once(&pool, now).await.unwrap(), 1);
+    sqlx::raw_sql("UPDATE bot_messages SET state='processed' WHERE id='msg';")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(run_once(&pool, now).await.unwrap(), 1);
 }
 
 #[tokio::test]

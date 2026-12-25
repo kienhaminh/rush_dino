@@ -77,20 +77,12 @@ A tracked work item on the Board with an owner, status, expected proof, comments
 _Avoid_: Ticket, card, job, goal
 
 **Routine**:
-A scheduled recurring workflow, bound playbook, long-horizon goal, or one-shot check-in executed by a bot.
+A scheduled recurring workflow, bound playbook, or one-shot check-in executed by a bot.
 _Avoid_: Agent loop, loop, cron job
 
 **Heartbeat**:
-The periodic background wake and liveness cycle that drives persistent bots, pending work checks, scheduled routines, and deterministic runtime self-healing.
+The periodic background wake and liveness cycle that checks pending work across bots, runs scheduled routines, and clears orphaned crashed runs.
 _Avoid_: Cron daemon, polling loop
-
-**Task Follow-up**:
-A private scheduled check watching a specific Board task's assignment until it is checked once or claimed.
-_Avoid_: Heartbeat goal, reminder loop
-
-**Event Trigger**:
-An automated rule that fires a bot action when an external event or matching condition occurs.
-_Avoid_: Webhook rule, listener
 
 **Handoff**:
 A silent, versioned note left for another bot inside a conversation, mission, or Space without waking that bot immediately.

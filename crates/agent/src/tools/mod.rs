@@ -8,7 +8,6 @@ pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
 pub mod file_write;
-pub mod follow_up;
 pub mod generate_image;
 pub mod git_remote;
 pub mod glob_search;
@@ -210,7 +209,6 @@ impl ToolContributor for BuiltinToolContributor {
                     tool
                 }
             }),
-            Arc::new(follow_up::FollowUpTool(self.pool.as_ref().clone())),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(SkillSearchTool::new(self.skills.clone())),
             Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
@@ -258,7 +256,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<context_handoff::ContextHandoffReadTool>();
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
-    check_schema::<follow_up::FollowUpTool>();
     check_schema::<generate_image::GenerateImageTool>();
     check_schema::<git_remote::GitRemoteTool>();
     check_schema::<git_remote::GithubTool>();

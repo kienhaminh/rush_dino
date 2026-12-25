@@ -10,9 +10,7 @@ use rushdino_common::{AppError, Result};
 
 use super::arg_types::ModelTierArg;
 use crate::{
-    agent_loops::{
-        AgentLoopStore, BotRoutines, CreateAgentLoopGoalInput, NewRoutine, UpdateAgentLoopInput,
-    },
+    agent_loops::{AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput},
     agent_manager::AgentManager,
     skill_manager::SkillManager,
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
@@ -27,10 +25,6 @@ pub enum RoutineAction {
     Create,
     Update,
     Delete,
-    UpdateGoal,
-    CompleteGoal,
-    BlockGoal,
-    AbandonGoal,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -83,33 +77,6 @@ impl DeliveryModeArg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub struct GoalArg {
-    /// Target outcome the bot should quietly verify or advance until met.
-    pub desired_outcome: String,
-    /// Concrete condition that proves the goal is done.
-    pub completion_criteria: Option<String>,
-    /// Initial concrete step to check on the first wake.
-    pub next_step: Option<String>,
-    /// Maximum number of scheduled checks before automatic expiry (1..=168, default 168).
-    pub max_checks: Option<i64>,
-    /// Optional RFC 3339 expiration timestamp with timezone.
-    pub expires_at: Option<String>,
-}
-
-impl From<GoalArg> for CreateAgentLoopGoalInput {
-    fn from(arg: GoalArg) -> Self {
-        Self {
-            desired_outcome: arg.desired_outcome,
-            completion_criteria: arg.completion_criteria,
-            next_step: arg.next_step,
-            max_checks: arg.max_checks,
-            expires_at: arg.expires_at,
-        }
-    }
-}
-
 #[derive(Deserialize, JsonSchema)]
 pub struct RoutinesArgs {
     /// Routine operation to execute
@@ -143,16 +110,6 @@ pub struct RoutinesArgs {
     pub parent_routine_id: Option<String>,
     /// Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
     pub max_rearms: Option<i64>,
-    /// Optional long-horizon goal configuration (`create`; enforces recurring bounded checks)
-    pub goal: Option<GoalArg>,
-    /// Latest observed state (`update_goal`)
-    pub current_state: Option<String>,
-    /// Next concrete action to check on the following wake (`update_goal`)
-    pub next_step: Option<String>,
-    /// Final outcome summary (`complete_goal`)
-    pub summary: Option<String>,
-    /// Reason when marking a goal blocked or abandoned (`block_goal`, `abandon_goal`)
-    pub reason: Option<String>,
     /// Interval in seconds between runs, at least 900 (15 minutes); pass null to clear on update
     #[serde(default, deserialize_with = "super::deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
@@ -263,7 +220,6 @@ impl TypedTool for RoutinesTool {
                             .map(serde_json::Value::Object),
                         parent_loop_id: args.parent_routine_id,
                         max_rearms: args.max_rearms,
-                        goal: args.goal.map(Into::into),
                         interval_secs: args.interval_secs.flatten(),
                         cron_expr: args.cron_expr.flatten(),
                         enabled: args.enabled,
@@ -302,32 +258,6 @@ impl TypedTool for RoutinesTool {
             RoutineAction::Delete => {
                 let id = routines.delete(args.id).await?;
                 json!({ "deleted": true, "id": id })
-            }
-            RoutineAction::UpdateGoal => json!(
-                routines
-                    .update_goal(
-                        args.id,
-                        args.current_state.as_deref(),
-                        args.next_step.as_deref(),
-                    )
-                    .await?
-            ),
-            RoutineAction::CompleteGoal => {
-                json!(
-                    routines
-                        .complete_goal(args.id, args.summary.as_deref())
-                        .await?
-                )
-            }
-            RoutineAction::BlockGoal => {
-                json!(routines.block_goal(args.id, args.reason.as_deref()).await?)
-            }
-            RoutineAction::AbandonGoal => {
-                json!(
-                    routines
-                        .abandon_goal(args.id, args.reason.as_deref())
-                        .await?
-                )
             }
         })
         .to_string())

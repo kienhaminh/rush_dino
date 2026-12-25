@@ -19,7 +19,6 @@ mod records;
 mod reply_gate;
 mod review;
 mod routing;
-pub(crate) mod schedule;
 pub(crate) mod telegram;
 
 use std::sync::{Arc, OnceLock};

@@ -677,7 +677,6 @@ async fn channel_watch_mode_allows_only_bounded_one_shot_checkins() {
             playbook_settings: None,
             parent_loop_id: None,
             max_rearms: None,
-            goal: None,
             interval_secs: Some(900),
             cron_expr: None,
             enabled: Some(true),
@@ -702,7 +701,6 @@ async fn channel_watch_mode_allows_only_bounded_one_shot_checkins() {
             playbook_settings: None,
             parent_loop_id: None,
             max_rearms: None,
-            goal: None,
             interval_secs: None,
             cron_expr: None,
             enabled: Some(true),
@@ -727,7 +725,6 @@ async fn channel_watch_mode_allows_only_bounded_one_shot_checkins() {
             playbook_settings: None,
             parent_loop_id: None,
             max_rearms: Some(3),
-            goal: None,
             interval_secs: None,
             cron_expr: None,
             enabled: Some(true),
@@ -756,7 +753,6 @@ async fn channel_watch_mode_allows_only_bounded_one_shot_checkins() {
             playbook_settings: None,
             parent_loop_id: None,
             max_rearms: None,
-            goal: None,
             interval_secs: None,
             cron_expr: None,
             enabled: Some(true),
@@ -773,231 +769,4 @@ async fn channel_watch_mode_allows_only_bounded_one_shot_checkins() {
         .await
         .is_err());
     assert!(routines.delete(Some(created.id)).await.is_err());
-}
-
-#[tokio::test]
-async fn goal_loops_enforce_budget_expiry_scope_and_prevent_peer_escalation() {
-    let pool = test_pool().await;
-    let dir = tempfile::tempdir().unwrap();
-    let manager = seed_agent(dir.path(), "builder", true);
-    let builder_id = manager.resolve("builder").unwrap();
-    let main_id = manager.get_main().id;
-    let store = AgentLoopStore::new(pool.clone());
-    let messages = AgentMessageStore::new(pool.clone());
-    let auto_pause = AutoPause::new(pool.as_ref().clone(), 1);
-    let now = Utc::now();
-
-    // Goals cannot be created as one-shot loops.
-    assert!(store
-        .create(
-            &manager,
-            CreateAgentLoopInput {
-                agent_id: builder_id.clone(),
-                name: "Bad goal".to_owned(),
-                schedule_kind: Some(SCHEDULE_KIND_ONCE.to_owned()),
-                after_seconds: Some(600),
-                goal: Some(CreateAgentLoopGoalInput {
-                    desired_outcome: "Finish X".to_owned(),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .is_err());
-
-    // Valid goal defaults to recurring hourly, quiet_if_empty = true.
-    let goal_a = store
-        .create(
-            &manager,
-            CreateAgentLoopInput {
-                agent_id: builder_id.clone(),
-                name: "CI green".to_owned(),
-                goal: Some(CreateAgentLoopGoalInput {
-                    desired_outcome: "CI stays green".to_owned(),
-                    completion_criteria: Some("3 consecutive green runs".to_owned()),
-                    next_step: Some("Check latest workflow".to_owned()),
-                    max_checks: Some(2),
-                    expires_at: None,
-                }),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
-    assert_eq!(goal_a.schedule_kind, SCHEDULE_KIND_RECURRING);
-    assert!(goal_a.quiet_if_empty);
-    assert_eq!(goal_a.interval_secs, Some(3600));
-    assert_eq!(goal_a.goal.as_ref().unwrap().checks_done, 0);
-    assert_eq!(goal_a.goal.as_ref().unwrap().max_checks, 2);
-
-    let goal_b = store
-        .create(
-            &manager,
-            CreateAgentLoopInput {
-                agent_id: builder_id.clone(),
-                name: "Other goal".to_owned(),
-                goal: Some(CreateAgentLoopGoalInput {
-                    desired_outcome: "Other outcome".to_owned(),
-                    max_checks: Some(5),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            now,
-        )
-        .await
-        .unwrap();
-
-    // Background goal turn is locked strictly to ctx.loop_id.
-    let running_ctx = crate::runtime_context::ToolExecutionContext {
-        actor_id: builder_id.clone(),
-        actor_is_main: false,
-        turn: crate::caller::TurnAuthority::Agent,
-        loop_id: Some(goal_a.id.clone()),
-        ..Default::default()
-    };
-    let scoped = BotRoutines::for_turn(&store, &manager, &running_ctx);
-    assert!(scoped
-        .update_goal(Some(goal_b.id.clone()), Some("hijack"), None)
-        .await
-        .is_err());
-    assert!(scoped
-        .complete_goal(Some(goal_b.id.clone()), Some("hijack"))
-        .await
-        .is_err());
-    let updated = scoped
-        .update_goal(None, Some("1/3 green"), Some("Recheck"))
-        .await
-        .unwrap();
-    assert_eq!(updated.checks_done, 0);
-    assert_eq!(updated.current_state.as_deref(), Some("1/3 green"));
-
-    // Peer bot cannot create a goal owned by Main.
-    let peer_ctx = crate::runtime_context::ToolExecutionContext {
-        actor_id: builder_id.clone(),
-        actor_is_main: false,
-        turn: crate::caller::TurnAuthority::Agent,
-        ..Default::default()
-    };
-    let peer_routines = BotRoutines::for_turn(&store, &manager, &peer_ctx);
-    assert!(peer_routines
-        .create(NewRoutine {
-            agent_id: Some(main_id),
-            name: Some("Escalate".to_owned()),
-            prompt: None,
-            schedule_kind: None,
-            run_at: None,
-            after_seconds: None,
-            delivery_mode: None,
-            skill_name: None,
-            playbook_settings: None,
-            parent_loop_id: None,
-            max_rearms: None,
-            goal: Some(CreateAgentLoopGoalInput {
-                desired_outcome: "Run as main".to_owned(),
-                ..Default::default()
-            }),
-            interval_secs: None,
-            cron_expr: None,
-            enabled: None,
-            model_tier: None,
-            timezone: None,
-            quiet_if_empty: None,
-        })
-        .await
-        .is_err());
-
-    // Budget enforcement: dispatch #1 and #2 succeed; progress updates never reset checks_done;
-    // dispatch #3 marks goal expired and disables the loop.
-    let due_1 = now + Duration::hours(1) + Duration::seconds(5);
-    assert_eq!(
-        store
-            .dispatch_due(&manager, &messages, &auto_pause, None, due_1)
-            .await
-            .unwrap(),
-        2
-    );
-    let after_1 = store.get(&goal_a.id).await.unwrap().unwrap();
-    assert_eq!(after_1.goal.as_ref().unwrap().checks_done, 1);
-
-    // Updating progress must not reset checks_done.
-    let progressed = store
-        .update_goal_progress(&goal_a.id, Some("2/3 green"), None, due_1)
-        .await
-        .unwrap();
-    assert_eq!(progressed.checks_done, 1);
-
-    let due_2 = due_1 + Duration::hours(1) + Duration::seconds(5);
-    assert_eq!(
-        store
-            .dispatch_due(&manager, &messages, &auto_pause, None, due_2)
-            .await
-            .unwrap(),
-        2
-    );
-    let after_2 = store.get(&goal_a.id).await.unwrap().unwrap();
-    assert_eq!(after_2.goal.as_ref().unwrap().checks_done, 2);
-
-    // Check #3 exceeds max_checks=2 -> goal_a expires & disables, while goal_b still dispatches.
-    let due_3 = due_2 + Duration::hours(1) + Duration::seconds(5);
-    assert_eq!(
-        store
-            .dispatch_due(&manager, &messages, &auto_pause, None, due_3)
-            .await
-            .unwrap(),
-        1
-    );
-    let expired = store.get(&goal_a.id).await.unwrap().unwrap();
-    assert!(!expired.enabled);
-    assert!(expired.next_run_at.is_none());
-    assert_eq!(
-        expired.goal.as_ref().unwrap().goal_status,
-        GOAL_STATUS_EXPIRED
-    );
-
-    // Expired goal cannot be re-enabled via update or triggered via run_now.
-    assert!(store
-        .update(
-            &goal_a.id,
-            UpdateAgentLoopInput {
-                enabled: Some(true),
-                ..Default::default()
-            },
-            due_3,
-        )
-        .await
-        .is_err());
-    let run_now_err = store
-        .run_now(&goal_a.id, &manager, &messages, &auto_pause, None, due_3)
-        .await
-        .unwrap_err();
-    assert!(
-        run_now_err.to_string().contains("no longer active"),
-        "unexpected error: {run_now_err}"
-    );
-    // Goal loops cannot disable quiet_if_empty.
-    assert!(store
-        .update(
-            &goal_b.id,
-            UpdateAgentLoopInput {
-                quiet_if_empty: Some(false),
-                ..Default::default()
-            },
-            due_3,
-        )
-        .await
-        .is_err());
-
-    // Ephemeral goal context prepared for execution.
-    let skills = crate::skill_manager::SkillManager::new(std::path::PathBuf::from("/nonexistent"));
-    let exec_ctx = prepare_routine_execution(pool.as_ref(), &skills, &goal_b.id)
-        .await
-        .unwrap();
-    assert!(exec_ctx
-        .ephemeral_messages
-        .iter()
-        .any(|m| m.id.starts_with("goal-context:")));
 }

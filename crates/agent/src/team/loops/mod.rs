@@ -4,7 +4,6 @@
 mod bot_access;
 mod dispatch;
 mod execution;
-mod goals;
 mod schedule;
 mod store;
 
@@ -18,9 +17,6 @@ use rushdino_common::Result;
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
 pub(crate) use dispatch::routine_input;
 pub(crate) use execution::{prepare_routine_execution, RoutineExecutionContext};
-#[cfg(test)]
-pub(crate) use goals::GOAL_STATUS_EXPIRED;
-pub use goals::{AgentLoopGoal, CreateAgentLoopGoalInput};
 pub use schedule::is_quiet_reply;
 #[cfg(test)]
 use schedule::CronSchedule;
@@ -71,8 +67,6 @@ pub struct AgentLoop {
     pub rearm_count: i64,
     #[serde(default)]
     pub max_rearms: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal: Option<AgentLoopGoal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_secs: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -167,7 +161,6 @@ pub struct CreateAgentLoopInput {
     pub playbook_settings: Option<serde_json::Value>,
     pub parent_loop_id: Option<String>,
     pub max_rearms: Option<i64>,
-    pub goal: Option<CreateAgentLoopGoalInput>,
     pub interval_secs: Option<i64>,
     pub cron_expr: Option<String>,
     pub enabled: Option<bool>,
@@ -254,7 +247,6 @@ impl AgentLoopStore {
             parent_loop_id: row.try_get("parent_loop_id").unwrap_or(None),
             rearm_count: row.try_get::<i64, _>("rearm_count").unwrap_or(0),
             max_rearms: row.try_get::<i64, _>("max_rearms").unwrap_or(0),
-            goal: None,
             interval_secs: row.try_get("interval_secs")?,
             cron_expr: row.try_get("cron_expr")?,
             enabled: row.try_get::<i64, _>("enabled")? != 0,

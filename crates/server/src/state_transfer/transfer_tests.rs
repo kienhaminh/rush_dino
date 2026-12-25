@@ -263,14 +263,6 @@ async fn export(source: &Server, key: &[u8; 32], options: ExportOptions) -> Path
 async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     let source = source().await;
     let target = target().await;
-    for (server, goal_id) in [(&source, "source-watch"), (&target, "target-watch")] {
-        let pool = server.pool().await;
-        sqlx::query("INSERT INTO task_follow_ups
-            (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
-            VALUES (?1, ?1, 'desktop','board-task','Check','once','unassigned','2026-12-01','2026-12-01','active','now','now')")
-            .bind(goal_id).execute(&pool).await.unwrap();
-        pool.close().await;
-    }
     let pool = target.pool().await;
     for sql in [
         "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout here')",
@@ -360,22 +352,6 @@ async fn a_merge_adds_what_the_target_lacks_and_undo_takes_it_back_out() {
     assert_eq!(
         count(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
-    );
-    assert_eq!(
-        scalar(
-            &pool,
-            "SELECT status FROM task_follow_ups WHERE id='source-watch'"
-        )
-        .await,
-        "paused"
-    );
-    assert_eq!(
-        scalar(
-            &pool,
-            "SELECT status FROM task_follow_ups WHERE id='target-watch'"
-        )
-        .await,
-        "active"
     );
     pool.close().await;
     let config = target.read("config.toml").unwrap();
@@ -1215,22 +1191,12 @@ async fn local_catalog_transfer_preserves_destination_on_merge_and_revokes_on_re
 }
 
 #[tokio::test]
-async fn non_hand_over_export_disables_event_triggers_and_dreaming_schedule() {
+async fn non_hand_over_export_disables_dreaming_schedule() {
     let source = source().await;
     source.write(
         "config.toml",
         "host = \"127.0.0.1\"\nport = 1111\n\n[dreaming]\nscheduled = true\n",
     );
-    let pool = source.pool().await;
-    sqlx::query(
-        "INSERT INTO event_triggers (id, name, target_bot_id, source, prompt_template, enabled, created_at, updated_at) \
-         VALUES ('trig1', 'Hook', ?1, 'webhook', 'run', 1, '2026-12-01', '2026-12-01')",
-    )
-    .bind(SCOUT)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
 
     let key = random_key();
     let bundle = export(&source, &key, ExportOptions::default()).await;
@@ -1244,16 +1210,6 @@ async fn non_hand_over_export_disables_event_triggers_and_dreaming_schedule() {
     .unwrap();
     apply_pending(&target.home, &target.db()).await.unwrap();
 
-    let pool = target.pool().await;
-    assert_eq!(
-        count(
-            &pool,
-            "SELECT enabled FROM event_triggers WHERE id = 'trig1'"
-        )
-        .await,
-        0
-    );
-    pool.close().await;
     let config = target.read("config.toml").unwrap();
     assert!(config.contains("scheduled = false"), "{config}");
 }

@@ -253,14 +253,12 @@ async fn merge(target: &[&str], source: &[&str]) -> (tempfile::TempDir, SqlitePo
 }
 
 #[tokio::test]
-async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
+async fn telegram_merge_preserves_receipts() {
     let (_dir, pool, _) = merge(&[], &[
         "INSERT INTO telegram_inbound_messages(bot_id,account_id,chat_id,thread_id,message_id)
          VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','17')",
         "INSERT INTO telegram_interactive_messages(bot_id,account_id,chat_id,thread_id,message_id)
          VALUES ('00000000-0000-4000-8000-000000000001','123',42,'','18')",
-        "INSERT INTO telegram_scheduled_messages(id,bot_id,account_id,chat_id,request_id,text,due_at,due_time,created_at,updated_at)
-         VALUES ('scheduled','00000000-0000-4000-8000-000000000001','123',42,'request','test reminder',1893456000000,'2030-01-01T00:00:00Z','now','now')",
     ]).await;
     assert_eq!(
         text(&pool, "SELECT message_id FROM telegram_inbound_messages").await,
@@ -273,10 +271,6 @@ async fn telegram_merge_preserves_receipts_without_importing_pending_sends() {
         )
         .await,
         "18"
-    );
-    assert_eq!(
-        number(&pool, "SELECT COUNT(*) FROM telegram_scheduled_messages").await,
-        0
     );
 }
 
@@ -485,9 +479,7 @@ async fn a_merge_adds_what_this_server_lacks_and_keeps_what_it_has() {
 }
 
 #[tokio::test]
-async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming_watches() {
-    let goal = "INSERT INTO task_follow_ups (id, request_key, chat_id, task_id, request, mode, condition, wake_at, initial_wake_at, status, created_at, updated_at)
-        VALUES ('goal', 'request', 'desktop', 'task', 'Check', 'once', 'unassigned', '2026-12-01', '2026-12-01', 'active', '2026-12-01', '2026-12-01')";
+async fn merging_a_copy_preserves_instruction_audiences_and_keeps_heartbeat_on() {
     let team = "INSERT INTO pinned_instructions (id, text, attribute, created_at, updated_at)
         VALUES ('team', 'Team wording', 'response tone', '2026-12-01', '2026-12-01')";
     let personal =
@@ -495,16 +487,12 @@ async fn merging_a_copy_preserves_instruction_audiences_and_pauses_only_incoming
         VALUES ('mine', 'Personal wording', 'response tone', 'writer', '2026-12-01', '2026-12-01')";
     let (_dir, pool, _) = merge(
         &[team],
-        &["UPDATE heartbeat_settings SET enabled=0", goal, personal],
+        &["UPDATE heartbeat_settings SET enabled=0", personal],
     )
     .await;
     assert_eq!(
         number(&pool, "SELECT enabled FROM heartbeat_settings").await,
         1
-    );
-    assert_eq!(
-        text(&pool, "SELECT status FROM task_follow_ups WHERE id='goal'").await,
-        "paused"
     );
     assert_eq!(
         number(

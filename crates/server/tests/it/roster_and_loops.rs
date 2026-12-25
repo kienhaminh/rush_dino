@@ -666,22 +666,6 @@ async fn attention_inbox_and_budget_config_patch_work_end_to_end() {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO task_waits (task_id,owner,waiting_for,reason,state,created_at)
-         VALUES ('card',?1,'operator','Which date?','overdue',CURRENT_TIMESTAMP)",
-    )
-    .bind(scout_id)
-    .execute(pool.as_ref())
-    .await
-    .unwrap();
-    let (_, attention) = send_json(&app, Method::GET, "/api/attention", None).await;
-    assert_eq!(attention["summary"]["questions"], 1);
-    assert!(attention["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|item| item["id"] == "task-wait:card" && item["detail"] == "Which date?"));
-
-    sqlx::query(
         "INSERT INTO bot_task_notes (id,task_id,author,body,kind,mentions_json,created_at)
          VALUES ('ask','card',?1,'@operator which date?','comment','[\"operator\"]',CURRENT_TIMESTAMP)",
     ).bind(scout_id).execute(pool.as_ref()).await.unwrap();
@@ -1022,34 +1006,6 @@ async fn owner_can_inspect_waits_and_revoke_temporary_board_access() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(tool.execute_with_context(&ctx(1), read).await.is_err());
-    tool.execute_with_context(
-        &ctx(0),
-        json!({"action":"wait_for","id":id,"agent_id":"operator","note":"Confirm brief"}),
-    )
-    .await
-    .unwrap();
-    let (_, list) = send_json(&app, Method::GET, "/api/tasks", None).await;
-    let (_, detail) = send_json(&app, Method::GET, &format!("/api/tasks/{id}"), None).await;
-    assert_eq!(detail["wait"]["waitingFor"], "operator");
-    assert_eq!(list["items"][0]["wait"], detail["wait"]);
-    assert_eq!(detail["status"], "needs_you");
-    let (_, _) = send_json(
-        &app,
-        Method::POST,
-        &format!("/api/tasks/{id}/notes"),
-        Some(json!({"body":"Confirmed"})),
-    )
-    .await;
-    let marked: bool =
-        sqlx::query_scalar("SELECT note_id IS NOT NULL FROM task_waits WHERE task_id=?")
-            .bind(id)
-            .fetch_one(state.pool().as_ref())
-            .await
-            .unwrap();
-    assert!(marked);
-    let (_, after) = send_json(&app, Method::GET, &format!("/api/tasks/{id}"), None).await;
-    assert_eq!(after["wait"]["answered"], true);
-    assert_ne!(after["wait"]["state"], "cancelled");
 }
 
 #[tokio::test]

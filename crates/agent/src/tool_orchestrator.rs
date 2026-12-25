@@ -261,8 +261,8 @@ async fn run_guarded(
         .as_ref()
         .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
         || match invocation.tool_name.as_str() {
-            "message_bot" | "channel_react" | "channel_profile" | "channel_schedule"
-            | "send_user" | "render_ui" | "request_user_input" | "subagent" => true,
+            "message_bot" | "channel_react" | "channel_profile" | "send_user" | "render_ui"
+            | "request_user_input" | "subagent" => true,
             "channel_send" => [
                 "channel_id",
                 "text",
@@ -280,10 +280,7 @@ async fn run_guarded(
                     .is_some_and(|value| !value.is_null())
             }),
             "group_chat" => !matches!(action, Some("get" | "list")),
-            "team_tasks" => matches!(
-                action,
-                Some("dispatch" | "request_work" | "wait_for" | "cancel_wait")
-            ),
+            "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
             "bash" => {
                 invocation.arguments["process"]["action"] == "start"
                     || !invocation.arguments["async_after_ms"].is_null()

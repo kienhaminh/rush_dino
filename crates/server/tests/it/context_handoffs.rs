@@ -7,6 +7,10 @@ use serde_json::json;
 async fn operator_note_remains_silent_until_a_real_turn_after_restart() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    sqlx::query("UPDATE heartbeat_settings SET enabled = 0")
+        .execute(h.state.pool().as_ref())
+        .await
+        .unwrap();
     let main_id = h.api.get("/api/bots/main").await["id"]
         .as_str()
         .unwrap()
@@ -51,6 +55,10 @@ async fn operator_note_remains_silent_until_a_real_turn_after_restart() {
 async fn peer_handoff_waits_for_a_real_assignment_and_then_delivers_once() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    sqlx::query("UPDATE heartbeat_settings SET enabled = 0")
+        .execute(h.state.pool().as_ref())
+        .await
+        .unwrap();
     let (status, bot) = h.api.call(Method::POST, "/api/bots", Some(json!({"name":"mix-editor", "description":"editor", "systemPrompt":"Edit the mix.", "inboxEnabled":true, "greet":false, "create":true}))).await;
     assert!(status.is_success(), "{status}: {bot}");
     let (result, _) = h.tool_request("desktop", "context_handoff_write", json!({"operation_id":"peer-1", "handoff_id":null, "parent_revision":null, "recipient":"mix-editor", "scope":"chat", "content":"Use the third mix", "source_ids":[]})).await;

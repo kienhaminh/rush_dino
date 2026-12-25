@@ -845,13 +845,8 @@ impl BotTaskStore {
         .await?)
     }
 
-    pub(crate) async fn has_active_wait(&self, id: &str) -> Result<bool> {
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_waits WHERE task_id=? AND state IN ('waiting','overdue'))")
-            .bind(id).fetch_one(self.pool.as_ref()).await?)
-    }
-
     /// Settles the task behind a finished inbox turn. The bot is expected to have marked it
-    /// itself. A registered wait owns the next turn.
+    /// itself.
     pub async fn finish_turn(&self, message_id: &str) -> Result<Option<TurnTaskOutcome>> {
         let Some(task) = self.by_message(message_id).await? else {
             return Ok(None);
@@ -859,9 +854,6 @@ impl BotTaskStore {
         Ok(Some(match task.status {
             BotTaskStatus::Completed => TurnTaskOutcome::Done(task),
             BotTaskStatus::InProgress => {
-                if self.has_active_wait(&task.id).await? {
-                    return Ok(Some(TurnTaskOutcome::Stopped(task)));
-                }
                 self.add_note(
                     &task.id,
                     "system",

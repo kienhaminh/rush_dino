@@ -225,8 +225,6 @@ impl InboxDispatcher {
         let from_channel = channel.is_some();
         let outside =
             from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER;
-        let from_trigger = crate::event_triggers::trigger_of_sender(&message.from_agent).is_some()
-            || crate::event_triggers::trigger_of_conversation(&conv_id).is_some();
         let scoped_ctx = Arc::new(scoped_ctx);
 
         let provider_label = provider.label().to_owned();
@@ -369,22 +367,15 @@ impl InboxDispatcher {
             input.prompt.clone()
         } else if message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             crate::agent_message_store::telegram_card_input(&message.content)
-        } else if from_trigger && channel.is_none() {
-            crate::event_triggers::trigger_turn_input(
-                message.channel_card.as_deref(),
-                &message.content,
-            )
         } else {
             peer_turn_input(&message, channel, provisional, same_thread)
         };
         let group_task = !outside
             && group_input.is_none()
-            && !from_trigger
             && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
         let internal_peer_assignment = !group_task
             && group_input.is_none()
             && !outside
-            && !from_trigger
             && message.loop_id.is_none()
             && message.outside_sources.is_empty()
             && message.reply_to_message_id.is_none()
@@ -413,7 +404,7 @@ impl InboxDispatcher {
                 trigger_text: Some(trigger_text),
                 trigger_node_id: Some(&trigger_node_id),
                 // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
-                audience: if outside || from_trigger || !message.outside_sources.is_empty() {
+                audience: if outside || !message.outside_sources.is_empty() {
                     Audience::Outside
                 } else if group_task || internal_peer_assignment {
                     Audience::Team
@@ -441,12 +432,7 @@ impl InboxDispatcher {
             &mut prior_history,
         )
         .await?;
-        if !outside
-            && !is_operator_direct
-            && group_input.is_none()
-            && !from_trigger
-            && message.loop_id.is_none()
-        {
+        if !outside && !is_operator_direct && group_input.is_none() && message.loop_id.is_none() {
             match crate::team_board::board_context(pool.clone(), agent_name, &message.id).await {
                 Ok(Some(board)) => {
                     let mut notes =
@@ -637,10 +623,7 @@ impl InboxDispatcher {
         for source in &message.outside_sources {
             source_reads.record_outside(source);
         }
-        if from_channel
-            || from_trigger
-            || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
-        {
+        if from_channel || message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER {
             source_reads.record_outside(&message.from_agent);
         }
         let mut child_ctx = ToolExecutionContext {
@@ -655,7 +638,6 @@ impl InboxDispatcher {
                 .or_else(|| {
                     (internal_peer_assignment
                         && !from_channel
-                        && !from_trigger
                         && message.outside_sources.is_empty())
                     .then(|| Arc::from(message.content.as_str()))
                 }),
@@ -732,7 +714,7 @@ impl InboxDispatcher {
             usage_metrics: &usage_metrics,
             metrics_identity: &metrics_identity,
             // Preserve the exact inbox receipt and reply for later, owner-scoped attribution.
-            tracer: (!outside && !from_trigger && message.outside_sources.is_empty())
+            tracer: (!outside && message.outside_sources.is_empty())
                 .then_some(trace.store.as_ref()),
             trace: &trace,
             trace_purpose: Some(crate::tracing::Purpose::Inbox),
@@ -1118,18 +1100,7 @@ impl InboxDispatcher {
         let policy = self.safety.notifications();
         let now = chrono::Utc::now();
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let is_goal = match loop_id {
-            Some(id) => {
-                sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS(SELECT 1 FROM routine_goals WHERE loop_id = ?1)",
-                )
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?
-            }
-            None => false,
-        };
-        let source_kind = if is_goal { "goal" } else { "routine" };
+        let source_kind = "routine";
         let source_id = loop_id.unwrap_or(receipt);
         let target =
             crate::safety::destination_target_in(&mut tx, destination, Some(bot_id)).await?;
