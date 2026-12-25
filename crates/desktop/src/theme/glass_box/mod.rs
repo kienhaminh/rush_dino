@@ -342,7 +342,7 @@ pub(super) fn cut_glass(
                         return;
                     };
                     pane.update(cx, |pane, cx| {
-                        pane.cut((place.get(), corners), window, cx);
+                        pane.cut(place.get(), corners, window, cx);
                     });
                 },
                 |_, (), _, _| {},
@@ -353,6 +353,9 @@ pub(super) fn cut_glass(
         .into_any_element()
 }
 
+/// The shape of the glass, and whether it is a dark one.
+type Cut = (Bounds<Pixels>, Pixels, bool);
+
 /// What the clear window shows: the box, and what only a window with the keys draws of a field.
 struct Pane {
     native: Rc<system::Native>,
@@ -362,7 +365,7 @@ struct Pane {
     /// The size its window has, or is taking.
     room: Size<Pixels>,
     shown: bool,
-    cut: Option<(Bounds<Pixels>, Pixels)>,
+    cut: Option<Cut>,
     /// The caret shows.
     lit: bool,
     /// Where the caret was when it last began to blink.
@@ -434,14 +437,27 @@ impl Pane {
     }
 
     /// The glass takes the shape the box now has, with the frame that draws it.
-    fn cut(&mut self, cut: (Bounds<Pixels>, Pixels), window: &Window, cx: &mut Context<Self>) {
+    fn cut(
+        &mut self,
+        place: Bounds<Pixels>,
+        corners: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cut = (place, corners, cx.rush_theme().is_dark);
         if !self.shown || self.cut == Some(cut) {
             return;
         }
         let first = self.cut.replace(cut).is_none();
-        let (native, dark) = (self.native.clone(), cx.rush_theme().is_dark);
-        let room = self.room;
-        let lay = move |cx: &mut App| native.cut(cut.0, cut.1, room, dark, cx);
+        let pane = cx.weak_entity();
+        // The box may have left its glass by then.
+        let lay = move |cx: &mut App| {
+            let _ = pane.update(cx, |pane, cx| {
+                if pane.cut.is_some() {
+                    pane.native.cut(place, corners, pane.room, cut.2, cx);
+                }
+            });
+        };
         if first {
             return cx.defer(lay);
         }
