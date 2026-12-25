@@ -1,7 +1,8 @@
 //! The one table for a grid of data in a chat: a Markdown table in a bot's reply, a widget's
-//! table, a CSV or JSON list of records. It sits open on the page like the prose around it (no
-//! frame or fill), its columns take the room their content needs, numbers line up on the right,
-//! and text never wraps into a sliver. A table that would need slivers to fit the chat opens up
+//! table, a CSV or JSON list of records. It is drawn as macOS draws its own: small, quiet column
+//! headings over a hairline, and every other row on a band that leads the eye across. It sits open
+//! on the page like the prose around it, its text on the prose's edge, its columns take the room
+//! their content needs, numbers line up on the right, and text never wraps into a sliver. A table that would need slivers to fit the chat opens up
 //! and scrolls sideways instead: it fades out on the side that holds more and shows a scrollbar
 //! under its last row. At its top right, one button copies its contents and, on a table that is
 //! cut off, another opens it whole in a dialog.
@@ -14,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    WindowExt as _,
+    Icon, WindowExt as _,
     clipboard::Clipboard,
     h_flex,
     scroll::{Scrollbar, ScrollbarMode},
@@ -25,8 +26,9 @@ use super::sideways::{
     SCROLLBAR_ROOM, SideScroll, Sideways, fade, measure, more_beside, on_surface, side_fade,
 };
 use super::{
-    ActiveRushTheme as _, DIALOG_WIDTH_MD, DialogWidth, RushTheme, TYPE_SECONDARY, TypeScale as _,
-    corner_icon, dialog_frame, dialog_title, line_height, titled,
+    ActiveRushTheme as _, DIALOG_WIDTH_MD, DialogWidth, ICON_SM, RADIUS_SM, RushTheme,
+    TYPE_EYEBROW, TYPE_SECONDARY, TypeScale as _, corner_icon, dialog_frame, dialog_title,
+    line_height, titled,
 };
 
 /// The group every chat message row is, for a part of it that answers the row's hover.
@@ -43,7 +45,8 @@ pub struct TableColumn {
     pub roomy: Pixels,
     /// Room for the column's longest cell on one line.
     pub max: Pixels,
-    /// Every cell is a number, an amount, a share or a time, so cells line up on the right.
+    /// Every cell is a number, an amount, a share or a time, so cells line up on the right. Never
+    /// the first column, whose text is on the prose's edge.
     pub numeric: bool,
     /// Every cell is one word (`claude-opus-5-5`), so none wraps, not even at a hyphen.
     pub one_word: bool,
@@ -61,8 +64,12 @@ const TIGHT_COLUMN: f32 = 200.0;
 const ROOMY_COLUMN: f32 = 280.0;
 /// The longest a single word (a path, an address) may hold its column open before it breaks.
 const MAX_WORD: f32 = 320.0;
-/// Headers are semibold, a little wider than body text.
+/// Column headings are a step smaller than the rows, as macOS sets them.
+const HEADER_TEXT: Pixels = TYPE_EYEBROW;
+/// Headings are medium, a little wider than body text.
 const HEADER_WIDTH: f32 = 1.05;
+/// How far a row's band reaches past its text on both sides, so the text keeps the prose's edge.
+const BAND_REACH: Pixels = px(8.0);
 /// Space between a table's buttons.
 const BUTTON_GAP: Pixels = px(4.0);
 /// One of a table's buttons and the space before it.
@@ -114,9 +121,10 @@ pub fn table_columns(headers: &[String], rows: &[Vec<String>]) -> Vec<TableColum
             let longest_word =
                 |text: &str| text.split_whitespace().map(text_ems).fold(0.0, f32::max);
             let room = |ems: f32| ems * size + CELL_GAP;
-            let word = room(ems(longest_word).max(longest_word(&header) * HEADER_WIDTH));
+            let heading = |ems: f32| ems * f32::from(HEADER_TEXT) * HEADER_WIDTH + CELL_GAP;
+            let word = room(ems(longest_word)).max(heading(longest_word(&header)));
             let cell = room(ems(text_ems));
-            let line = cell.max(room(text_ems(&header) * HEADER_WIDTH));
+            let line = cell.max(heading(text_ems(&header)));
             let max = line.min(MAX_COLUMN);
             // A word may hold the column open, up to a point; past that it breaks.
             let word_held = word.min(MAX_WORD);
@@ -127,7 +135,9 @@ pub fn table_columns(headers: &[String], rows: &[Vec<String>]) -> Vec<TableColum
                 min: px(min.ceil()),
                 roomy: px(roomy.ceil()),
                 max: px(max.ceil()),
-                numeric: !filled.is_empty() && filled.iter().all(|cell| is_numeric(cell)),
+                numeric: col > 0
+                    && !filled.is_empty()
+                    && filled.iter().all(|cell| is_numeric(cell)),
                 one_word: line <= word && line <= max,
             }
         })
@@ -154,8 +164,8 @@ fn text_ems(text: &str) -> f32 {
         .sum()
 }
 
-/// A table of `columns` (from [`table_columns`]): a header row ruled off from the rows under it,
-/// a hairline between rows, the first column's text on the prose edge. It is as wide as its
+/// A table of `columns` (from [`table_columns`]): column headings ruled off from the rows under
+/// them, every other row on a band, the first column's text on the prose edge. It is as wide as its
 /// columns need, up to the chat's width, then scrolls sideways once its text would wrap too
 /// tightly. Cells take their text size and colour from the table; pass each cell's content.
 pub fn data_table(
@@ -247,7 +257,7 @@ fn cell(columns: &[TableColumn], roomy: bool, ix: usize) -> Div {
         .py(TABLE_CELL_INSET)
         .when(ix > 0, |d| d.pl(px(CELL_GAP / 2.0)))
         .when(ix + 1 < columns.len(), |d| d.pr(px(CELL_GAP / 2.0)))
-        .when(col.numeric, |d| d.text_right())
+        .when(col.numeric, |d| d.text_right().tabular_nums())
         .when(col.one_word, |d| d.whitespace_nowrap());
     let room = f32::from(col.max) - f32::from(least);
     cell.style().flex_shrink = Some(room.powi(3) / f32::from(col.max).max(1.0));
@@ -263,7 +273,12 @@ fn cells(columns: &[TableColumn], roomy: bool, content: Vec<AnyElement>) -> Vec<
         .collect()
 }
 
-/// The header row, ruled off from the rows under it.
+/// The height of a heading of one line.
+fn header_height() -> Pixels {
+    line_height(HEADER_TEXT) + TABLE_CELL_INSET * 2.0
+}
+
+/// The column headings, ruled off from the rows under them.
 fn header_row(
     columns: &[TableColumn],
     roomy: bool,
@@ -272,14 +287,17 @@ fn header_row(
 ) -> Div {
     h_flex()
         .w_full()
+        .px(BAND_REACH)
         .items_end()
         .border_b_1()
-        .border_color(rush.border_strong)
-        .font_weight(FontWeight::SEMIBOLD)
+        .border_color(rush.hair)
+        .type_size(HEADER_TEXT)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rush.text_muted)
         .children(cells(columns, roomy, content))
 }
 
-/// The rows under the header, with a hairline between them.
+/// The rows under the headings, every other one on a band.
 fn body_rows(
     columns: &[TableColumn],
     roomy: bool,
@@ -291,11 +309,48 @@ fn body_rows(
         .map(|(ix, content)| {
             h_flex()
                 .w_full()
+                .px(BAND_REACH)
                 .items_start()
-                .when(ix > 0, |r| r.border_t_1().border_color(rush.hair))
+                .rounded(RADIUS_SM)
+                .when(ix % 2 == 1, |r| r.bg(rush.row_band()))
                 .children(cells(columns, roomy, content))
         })
         .collect()
+}
+
+/// What a [`sort_heading`] adds to its name, for [`table_columns`] to keep room for.
+pub const SORT_MARK_ROOM: &str = " ▲";
+
+/// A column heading that sorts its table: `sorted` is the way the rows run now, up or down, or
+/// `None` while another column orders them. Its chevron takes the room kept for it
+/// ([`SORT_MARK_ROOM`]), on the side the column does not line up on, so sorting moves neither a
+/// column nor its name. The caller adds the click.
+pub fn sort_heading(
+    id: impl Into<ElementId>,
+    name: impl Into<gpui::SharedString>,
+    sorted: Option<bool>,
+    column: TableColumn,
+    rush: &RushTheme,
+) -> gpui::Stateful<Div> {
+    let ink = rush.text;
+    let mark = sorted.map(|up| {
+        Icon::new(if up {
+            gpui_kit_assets::IconName::ChevronUp
+        } else {
+            gpui_kit_assets::IconName::ChevronDown
+        })
+        .size(ICON_SM)
+        .flex_shrink_0()
+    });
+    h_flex()
+        .id(id)
+        .cursor_pointer()
+        .gap(px(2.0))
+        .when(column.numeric, |d| d.flex_row_reverse())
+        .hover(move |s| s.text_color(ink))
+        .when(sorted.is_some(), |d| d.text_color(ink))
+        .child(div().min_w_0().child(name.into()))
+        .children(mark)
 }
 
 /// The button that copies a table, which shows a check for a moment once it has.
@@ -322,16 +377,17 @@ impl RenderOnce for DataTable {
         let least: Pixels = self.columns.iter().map(|col| col.min).sum();
         let roomy = sideways
             .shown()
-            .is_some_and(|shown| least + room_for(always) > shown);
+            .is_some_and(|shown| least + room_for(always) + BAND_REACH * 2.0 > shown);
         let whole = self.whole.filter(|_| roomy);
         let end = room_for(always + usize::from(whole.is_some()));
         let least = end
+            + BAND_REACH * 2.0
             + if roomy {
                 self.columns.iter().map(|col| col.roomy).sum()
             } else {
                 least
             };
-        let width = widest + end;
+        let width = widest + end + BAND_REACH * 2.0;
         let copy = self.text.clone().map(|text| {
             div()
                 .debug_selector(|| "table-copy".into())
@@ -356,7 +412,7 @@ impl RenderOnce for DataTable {
                 .absolute()
                 .top_0()
                 .right_0()
-                .h(line_height(TYPE_SECONDARY) + TABLE_CELL_INSET * 2.0)
+                .h(header_height())
                 .when(sideways.more_right(), |d| {
                     d.child(fade(false, surface, &rush).h_full())
                 })
@@ -378,17 +434,21 @@ impl RenderOnce for DataTable {
             .min_w(least)
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
-            .child(header_row(&self.columns, roomy, self.header, &rush).pr(end))
+            .child(header_row(&self.columns, roomy, self.header, &rush).pr(end + BAND_REACH))
             .children(
                 body_rows(&self.columns, roomy, self.rows, &rush)
                     .into_iter()
-                    .map(|row| row.pr(end)),
+                    .map(|row| row.pr(end + BAND_REACH)),
             );
-        // The box is as wide as its text, so whatever sits beside the table sits next to it.
-        sideways
-            .show(content, roomy, surface, &rush)
-            .w(width)
-            .children(buttons)
+        // The bands start a little before the prose, so the text in them starts where it does.
+        h_flex().w_full().items_start().child(
+            sideways
+                .show(content, roomy, surface, &rush)
+                .ml(-BAND_REACH)
+                .flex_1()
+                .max_w(width)
+                .children(buttons),
+        )
     }
 }
 
@@ -452,12 +512,13 @@ impl RenderOnce for WholeTable {
             (scroll.handle.clone(), scroll.room)
         };
         let (more_left, more_right) = more_beside(handle.offset().x, room.x);
-        let sum =
-            |width: fn(&TableColumn) -> Pixels| self.columns.iter().map(width).sum::<Pixels>();
+        let sum = |width: fn(&TableColumn) -> Pixels| {
+            self.columns.iter().map(width).sum::<Pixels>() + BAND_REACH * 2.0
+        };
         // Both scrollbars sit beside the rows, never over them.
         let tall = room.y >= px(1.0);
         let beside = if tall { SCROLLBAR_ROOM } else { px(0.0) };
-        let shown = self.room.width - beside;
+        let shown = self.room.width + BAND_REACH * 2.0 - beside;
         // Every column at its widest when they fit; else as narrow as reads well, then sideways.
         let width = shown.max(sum(|col| col.roomy)).min(sum(|col| col.max));
         let wide = width > shown;
@@ -487,8 +548,10 @@ impl RenderOnce for WholeTable {
                 .viewport_from_layout()
                 .into_any_element()
         };
+        // As in the chat, the bands reach past the text, which starts under the dialog's title.
         v_flex()
-            .w_full()
+            .ml(-BAND_REACH)
+            .w(shown + beside)
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .child(

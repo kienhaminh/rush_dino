@@ -2,10 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClipboardItem, ElementId, Entity, FontWeight, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, Selectable as _, h_flex,
@@ -26,13 +25,18 @@ use super::spec::{
 };
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ICON_SM, NOTE_HIDE_AFTER, RADIUS_LG, RADIUS_MARK, RADIUS_MD, RADIUS_PILL, RushTheme,
-    SmoothHoverExt as _, TYPE_BODY, TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE,
-    data_table, ghost_button, primary_button, secondary_button, table_columns, table_text, toggle,
+    DISCLOSURE_INSET, ICON_MD, NOTE_HIDE_AFTER, RADIUS_LG, RushTheme, SORT_MARK_ROOM, TYPE_BODY,
+    TYPE_EYEBROW, TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, TagTone, callout, data_table,
+    disclosure_row, ghost_button, named_value, primary_button, reveal, secondary_button, share_bar,
+    sort_heading, table_columns, table_text, tag, toggle,
 };
 
 /// Sends a text as the user's next message: what a `send` button does.
 pub type ActionHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+/// The widest a slider, a switch's row or a progress bar grows: past it the value on its right
+/// loses touch with the name on its left.
+const CONTROL_WIDEST: Pixels = px(480.0);
 
 /// The most table rows drawn at once; a search reaches the rest.
 const MAX_SHOWN_ROWS: usize = 200;
@@ -195,7 +199,7 @@ impl WidgetRuntimeState {
                     if *searchable && !self.table_inputs.contains_key(&path) =>
                 {
                     let input =
-                        cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows..."));
+                        cx.new(|cx| InputState::new(window, cx).placeholder("Filter rows…"));
                     let key = path.clone();
                     let sub = cx.subscribe(&input, move |this, entity, event, cx| {
                         if matches!(event, InputEvent::Change) {
@@ -272,7 +276,7 @@ impl RenderOnce for NativeUiWidget {
         };
 
         let root_nodes = self.spec.root_nodes();
-        v_flex().w_full().gap_3().children(
+        v_flex().w_full().gap_4().children(
             root_nodes
                 .iter()
                 .enumerate()
@@ -472,26 +476,34 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             tone,
             children,
         } => {
-            let pal = tone_palette(*tone, rush);
+            // A box is told by its fill, as macOS draws a group: no line around it. A tone goes
+            // to the sign before its title, or to the title itself for the accent.
+            let ink = tone_palette(*tone, rush).fg;
+            let sign = matches!(tone, UiTone::Success | UiTone::Attention | UiTone::Danger)
+                .then(|| Icon::new(tone_sign(*tone)).size(ICON_MD).text_color(ink));
             v_flex()
                 .w_full()
                 .p_3()
                 .gap_2()
                 .rounded(RADIUS_LG)
-                .bg(pal.fill)
-                .border_1()
-                .border_color(pal.border)
+                .bg(rush.inset())
                 .when(title.is_some() || subtitle.is_some(), |card| {
                     card.child(
                         v_flex()
                             .gap_0p5()
                             .when_some(title.as_ref(), |col, t| {
                                 col.child(
-                                    div()
+                                    h_flex()
+                                        .gap_1p5()
+                                        .items_center()
                                         .type_size(TYPE_SECONDARY)
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rush.text)
-                                        .child(eval_template(t, ctx.values)),
+                                        .text_color(match tone {
+                                            UiTone::Accent => ink,
+                                            _ => rush.text,
+                                        })
+                                        .children(sign)
+                                        .child(div().min_w_0().child(eval_template(t, ctx.values))),
                                 )
                             })
                             .when_some(subtitle.as_ref(), |col, sub| {
@@ -518,33 +530,16 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             } else {
                 *tone
             };
-            let pal = tone_palette(eff_tone, rush);
-            v_flex()
-                .w_full()
-                .px_3()
-                .py_2p5()
-                .gap_1()
-                .rounded(RADIUS_MD)
-                .bg(pal.fill)
-                .border_1()
-                .border_color(pal.border)
-                .border_l_2()
-                .when_some(title.as_ref(), |col, t| {
-                    col.child(
-                        div()
-                            .type_size(TYPE_SECONDARY)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.fg)
-                            .child(eval_template(t, ctx.values)),
-                    )
-                })
-                .child(
-                    div()
-                        .type_size(TYPE_SECONDARY)
-                        .text_color(rush.text)
-                        .child(eval_template(text, ctx.values)),
-                )
-                .into_any_element()
+            callout(
+                tone_sign(eff_tone),
+                tag_tone(eff_tone),
+                title
+                    .as_ref()
+                    .map(|title| eval_template(title, ctx.values).into()),
+                div().child(eval_template(text, ctx.values)),
+                &rush,
+            )
+            .into_any_element()
         }
         UiNode::Divider => div().w_full().h(px(1.0)).bg(rush.hair).into_any_element(),
         // A part the spec got wrong: the rest of the widget still draws.
@@ -590,22 +585,17 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                     |num| format_value(num, format.as_deref(), prefix.as_deref(), unit.as_deref()),
                 );
             let delta_color = match delta_tone {
-                DeltaTone::Up => rush.success_fill,
+                DeltaTone::Up => rush.success,
                 DeltaTone::Down => rush.danger,
                 DeltaTone::Flat => rush.text_muted,
             };
+            // A figure stands open on the page: its size sets it apart, not a box.
             v_flex()
                 .w_full()
-                .p_3()
-                .gap_1()
-                .rounded(RADIUS_MD)
-                .bg(rush.canvas)
-                .border_1()
-                .border_color(rush.border)
+                .gap_0p5()
                 .child(
                     div()
                         .type_size(TYPE_MICRO)
-                        .font_weight(FontWeight::MEDIUM)
                         .text_color(rush.text_muted)
                         .child(eval_template(label, ctx.values)),
                 )
@@ -613,7 +603,6 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                     div()
                         .type_size(TYPE_TITLE)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .tabular_nums()
                         .text_color(rush.text)
                         .child(formatted),
                 )
@@ -621,7 +610,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                     col.child(
                         div()
                             .type_size(TYPE_MICRO)
-                            .font_weight(FontWeight::MEDIUM)
+                            .tabular_nums()
                             .text_color(delta_color)
                             .child(eval_template(d, ctx.values)),
                     )
@@ -629,18 +618,13 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .into_any_element()
         }
         UiNode::Badge { label, tone } => {
-            let pal = tone_palette(*tone, rush);
-            div()
-                .px_2p5()
-                .py_0p5()
-                .rounded(RADIUS_PILL)
-                .bg(pal.fill)
-                .border_1()
-                .border_color(pal.border)
-                .type_size(TYPE_MICRO)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(pal.fg)
-                .child(eval_template(label, ctx.values))
+            // Its own width, also where it stands alone in a column.
+            h_flex()
+                .child(tag(
+                    eval_template(label, ctx.values),
+                    tag_tone(*tone),
+                    &rush,
+                ))
                 .into_any_element()
         }
         UiNode::Progress {
@@ -664,47 +648,18 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 UiTone::Muted => rush.text_muted,
                 UiTone::Neutral | UiTone::Accent => rush.accent,
             };
-            v_flex()
-                .w_full()
-                .gap_1()
-                .when_some(label.as_ref(), |col, lbl| {
-                    col.child(
-                        h_flex()
-                            .w_full()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .child(eval_template(lbl, ctx.values)),
-                            )
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(format!("{:.0}%", pct * 100.0)),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(7.0))
-                        .rounded(RADIUS_PILL)
-                        .bg(rush.sunken)
-                        .border_1()
-                        .border_color(rush.border)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(pct.max(0.01)))
-                                .rounded(RADIUS_MARK)
-                                .bg(bar_color),
-                        ),
-                )
-                .into_any_element()
+            let bar = share_bar(pct, bar_color, &rush);
+            match label {
+                Some(label) => named_value(
+                    eval_template(label, ctx.values),
+                    format!("{:.0}%", pct * 100.0),
+                    bar,
+                    &rush,
+                ),
+                None => bar,
+            }
+            .max_w(CONTROL_WIDEST)
+            .into_any_element()
         }
         UiNode::Tabs { tabs, .. } => {
             if tabs.is_empty() {
@@ -734,7 +689,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             let active_children = &tabs[active].children;
             v_flex()
                 .w_full()
-                .gap_2p5()
+                .gap_4()
                 .child(bar)
                 .children(
                     active_children
@@ -778,8 +733,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                 .when_some(label.as_ref(), |col, lbl| {
                     col.child(
                         div()
-                            .type_size(TYPE_MICRO)
-                            .font_weight(FontWeight::MEDIUM)
+                            .type_size(TYPE_SECONDARY)
                             .text_color(rush.text)
                             .child(lbl.clone()),
                     )
@@ -797,33 +751,13 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             let current = ctx.values.get(state_key).map_or(0.0, StateVal::as_f64);
             let display_val =
                 format_value(current, Some("number"), prefix.as_deref(), unit.as_deref());
-            v_flex()
-                .w_full()
-                .gap_1p5()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .type_size(TYPE_SECONDARY)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rush.text)
-                                .child(label.clone().unwrap_or_else(|| state_key.clone())),
-                        )
-                        .child(
-                            div()
-                                .type_size(TYPE_SECONDARY)
-                                .text_color(rush.text_muted)
-                                .child(display_val),
-                        ),
-                )
-                .when_some(ctx.sliders.get(state_key), |col, slider_state| {
-                    let name = label.clone().unwrap_or_else(|| state_key.clone());
-                    col.child(crate::theme::slider(name, slider_state, &rush))
-                })
+            let name = label.clone().unwrap_or_else(|| state_key.clone());
+            let line = ctx
+                .sliders
+                .get(state_key)
+                .map(|state| crate::theme::slider(name.clone(), state, &rush));
+            named_value(name, display_val, div().w_full().children(line), &rush)
+                .max_w(CONTROL_WIDEST)
                 .into_any_element()
         }
         UiNode::Toggle {
@@ -836,6 +770,7 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
             let sk = state_key.clone();
             h_flex()
                 .w_full()
+                .max_w(CONTROL_WIDEST)
                 .items_center()
                 .justify_between()
                 .gap_3()
@@ -847,7 +782,6 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
                         .child(
                             div()
                                 .type_size(TYPE_SECONDARY)
-                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(rush.text)
                                 .child(label.clone()),
                         )
@@ -878,72 +812,40 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
         }
         UiNode::Accordion { items } => v_flex()
             .w_full()
-            .rounded(RADIUS_MD)
-            .bg(rush.canvas)
-            .border_1()
-            .border_color(rush.border)
-            .overflow_hidden()
             .children(items.iter().enumerate().map(|(a_idx, item)| {
                 let key = format!("{path}-a{a_idx}");
                 let is_open = ctx.open_accordions.get(&key).copied().unwrap_or(item.open);
                 let se = ctx.state_entity.clone();
                 let key_click = key.clone();
+                let part =
+                    v_flex()
+                        .w_full()
+                        .pl(DISCLOSURE_INSET)
+                        .pt_1()
+                        .pb_3()
+                        .gap_2()
+                        .children(item.children.iter().enumerate().map(|(c_idx, child)| {
+                            render_node(child, &format!("{key}-{c_idx}"), ctx)
+                        }));
+                let id = format!("{}-{path}-acc-{a_idx}", ctx.root_id);
                 v_flex()
                     .w_full()
-                    .when(a_idx > 0, |d| d.border_t_1().border_color(rush.hair))
                     .child(
-                        h_flex()
-                            .id(SharedString::from(format!(
-                                "{}-{path}-acc-{a_idx}",
-                                ctx.root_id
-                            )))
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .cursor_pointer()
-                            .smooth()
-                            .hover_bg(rush.fill)
-                            .on_click(move |_, _, cx| {
-                                se.update(cx, |s, cx| {
-                                    let next = !s
-                                        .open_accordions
-                                        .get(&key_click)
-                                        .copied()
-                                        .unwrap_or(false);
-                                    s.open_accordions.insert(key_click.clone(), next);
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(item.title.clone()),
-                            )
-                            .child(
-                                Icon::new(if is_open {
-                                    KitIcon::ChevronDown
-                                } else {
-                                    KitIcon::ChevronRight
-                                })
-                                .size(ICON_SM)
-                                .text_color(rush.text_muted),
-                            ),
+                        disclosure_row(
+                            SharedString::from(id.clone()),
+                            item.title.clone(),
+                            div(),
+                            is_open,
+                            &rush,
+                        )
+                        .on_click(move |_, _, cx| {
+                            se.update(cx, |s, cx| {
+                                s.open_accordions.insert(key_click.clone(), !is_open);
+                                cx.notify();
+                            });
+                        }),
                     )
-                    .when(is_open, |d| {
-                        d.child(v_flex().w_full().px_3().pb_3().gap_2().children(
-                            item.children.iter().enumerate().map(|(c_idx, child)| {
-                                render_node(child, &format!("{key}-{c_idx}"), ctx)
-                            }),
-                        ))
-                    })
+                    .child(reveal(format!("{id}-part"), is_open, part))
             }))
             .into_any_element(),
         UiNode::Table {
@@ -1071,6 +973,31 @@ fn render_node(node: &UiNode, path: &str, ctx: &RenderCtx<'_>) -> AnyElement {
     }
 }
 
+/// The sign that says a tone without its colour.
+fn tone_sign(tone: UiTone) -> KitIcon {
+    match tone {
+        UiTone::Success => KitIcon::CircleCheck,
+        UiTone::Attention => KitIcon::TriangleAlert,
+        UiTone::Danger => KitIcon::CircleAlert,
+        UiTone::Neutral | UiTone::Accent | UiTone::Muted => KitIcon::Info,
+    }
+}
+
+fn tag_tone(tone: UiTone) -> TagTone {
+    match tone {
+        UiTone::Neutral | UiTone::Muted => TagTone::Neutral,
+        UiTone::Accent => TagTone::Accent,
+        UiTone::Success => TagTone::Success,
+        UiTone::Attention => TagTone::Attention,
+        UiTone::Danger => TagTone::Danger,
+    }
+}
+
+/// "1 row", "12 rows".
+fn row_total(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "row" } else { "rows" })
+}
+
 /// A table's header and rows, filtered by its search and sorted by the clicked column.
 /// `dropped_rows` are rows its file had past what is read.
 fn render_table(
@@ -1115,14 +1042,14 @@ fn render_table(
     let matched = row_strings.len();
     let total = row_count + dropped_rows;
     let count_text = if matched == total {
-        format!("{total} rows")
+        row_total(total)
     } else {
-        format!("{matched} / {total} rows")
+        format!("{matched} of {}", row_total(total))
     };
     // Drawing thousands of rows at once would stall the chat; a search reaches the rest.
     let shown = matched.min(MAX_SHOWN_ROWS);
     let cut_note = (shown < matched || dropped_rows > 0)
-        .then(|| format!("Showing {shown} of {} rows.", matched + dropped_rows));
+        .then(|| format!("Showing {shown} of {}.", row_total(matched + dropped_rows)));
 
     v_flex()
         .w_full()
@@ -1154,7 +1081,7 @@ fn render_table(
             let sized: Vec<String> = columns
                 .iter()
                 .map(|name| match sortable {
-                    true => format!("{name} ▲"),
+                    true => format!("{name}{SORT_MARK_ROOM}"),
                     false => name.to_string(),
                 })
                 .collect();
@@ -1163,34 +1090,27 @@ fn render_table(
                 .iter()
                 .enumerate()
                 .map(|(c_idx, col_name)| {
-                    let indicator = match sort {
-                        Some((idx, true)) if idx == c_idx => " ▲",
-                        Some((idx, false)) if idx == c_idx => " ▼",
-                        _ => "",
-                    };
+                    if !sortable {
+                        return div().child(col_name.clone()).into_any_element();
+                    }
+                    let sorted = sort.filter(|(idx, _)| *idx == c_idx).map(|(_, up)| up);
                     let se = ctx.state_entity.clone();
                     let key = path.to_owned();
-                    div()
-                        .id(SharedString::from(format!(
-                            "{}-{path}-th-{c_idx}",
-                            ctx.root_id
-                        )))
-                        .when(sortable, |d| {
-                            d.cursor_pointer()
-                                .hover(|s| s.text_color(rush.accent_text))
-                                .on_click(move |_, _, cx| {
-                                    se.update(cx, |s, cx| {
-                                        let next = match s.table_sorts.get(&key) {
-                                            Some((idx, asc)) if *idx == c_idx => (c_idx, !asc),
-                                            _ => (c_idx, true),
-                                        };
-                                        s.table_sorts.insert(key.clone(), next);
-                                        cx.notify();
-                                    });
-                                })
-                        })
-                        .child(format!("{col_name}{indicator}"))
-                        .into_any_element()
+                    sort_heading(
+                        SharedString::from(format!("{}-{path}-th-{c_idx}", ctx.root_id)),
+                        col_name.clone(),
+                        sorted,
+                        column_sizes[c_idx],
+                        &rush,
+                    )
+                    .on_click(move |_, _, cx| {
+                        se.update(cx, |s, cx| {
+                            s.table_sorts
+                                .insert(key.clone(), (c_idx, !sorted.unwrap_or(false)));
+                            cx.notify();
+                        });
+                    })
+                    .into_any_element()
                 })
                 .collect();
             let names = columns.to_vec();
@@ -1247,4 +1167,17 @@ fn parse_sortable_num(s: &str) -> Option<f64> {
         return None;
     }
     cleaned.parse::<f64>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Failure cases: "1 rows" under a search that leaves one.
+    #[test]
+    fn one_row_is_a_row() {
+        assert_eq!(row_total(1), "1 row");
+        assert_eq!(row_total(0), "0 rows");
+        assert_eq!(row_total(12), "12 rows");
+    }
 }

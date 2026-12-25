@@ -65,7 +65,7 @@ pub(super) fn measure(
 
 /// Paints `d` with what the part sits on, through `paint`: `surface`, or the page and the tint
 /// it takes under the pointer.
-pub(super) fn on_surface(
+pub fn on_surface(
     d: Div,
     surface: Option<Hsla>,
     rush: &RushTheme,

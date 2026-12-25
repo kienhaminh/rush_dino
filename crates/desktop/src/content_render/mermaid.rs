@@ -43,7 +43,7 @@ impl RenderOnce for MermaidCardBubble {
 
         if *source_state.read(cx) {
             let lines = render_mono_source(id("src"), &self.source, self.rush);
-            return part_frame(self.rush.sunken, lines, buttons, self.rush).into_any_element();
+            return part_frame(lines, buttons, self.rush).into_any_element();
         }
         NativeDiagram::new(
             id("canvas"),

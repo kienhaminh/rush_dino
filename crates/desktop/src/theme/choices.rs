@@ -20,7 +20,7 @@ pub const CHOICE_CARD_MAX_WIDTH: Pixels = px(560.0);
 /// Where the text of a choice card's question, rows and footer starts inside its frame.
 pub const CHOICE_INSET: Pixels = px(10.0);
 
-/// A choice card's frame: one bordered unit on the page's own surface, holding the question
+/// A choice card's frame: one group on the page, told by its fill as macOS tells a group, holding the question
 /// ([`choice_question`]), its rows ([`choice_row`]) and the footer ([`choice_footer`]).
 pub fn choice_card(id: impl Into<ElementId>, rush: &RushTheme) -> Stateful<Div> {
     v_flex()
@@ -29,8 +29,7 @@ pub fn choice_card(id: impl Into<ElementId>, rush: &RushTheme) -> Stateful<Div> 
         .max_w(CHOICE_CARD_MAX_WIDTH)
         .p(px(4.0))
         .rounded(RADIUS_LG)
-        .border_1()
-        .border_color(rush.border)
+        .bg(rush.inset())
 }
 
 /// The question at the top of a choice card: one line of what is asked, with its context

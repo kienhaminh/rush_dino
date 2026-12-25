@@ -211,7 +211,7 @@ impl RenderOnce for DataCardBubble {
                     .chain([source_copy(id("copy"), self.raw).into_any_element()])
                     .collect();
                 let fields = render_structured_tree(&value, 0, self.rush);
-                part_frame(self.rush.surface, fields, buttons, self.rush).into_any_element()
+                part_frame(fields, buttons, self.rush).into_any_element()
             }
             None => {
                 let source = if self.format.eq_ignore_ascii_case("json") {
@@ -227,7 +227,7 @@ impl RenderOnce for DataCardBubble {
                     .into_iter()
                     .chain([source_copy(id("copy"), self.raw).into_any_element()])
                     .collect();
-                part_frame(self.rush.sunken, lines, buttons, self.rush).into_any_element()
+                part_frame(lines, buttons, self.rush).into_any_element()
             }
         }
     }

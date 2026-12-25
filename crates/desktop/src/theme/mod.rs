@@ -29,6 +29,7 @@ mod clear_window;
 mod dialogs;
 mod focus;
 pub mod glass_box;
+mod marks;
 pub mod menu;
 mod motion;
 mod options;
@@ -44,9 +45,10 @@ pub use animation::*;
 pub use choices::*;
 pub use dialogs::*;
 pub use focus::*;
+pub use marks::*;
 pub use motion::*;
 pub use options::*;
-pub use sideways::{Sideways, fade_below, left_below};
+pub use sideways::{Sideways, fade_below, left_below, on_surface};
 pub use sliders::*;
 pub use stage::*;
 pub use states::*;
@@ -1727,8 +1729,10 @@ pub fn disclosure_row(
                 .text_color(rush.icon),
         )
         .child(
+            // A label takes what it needs before the sum does, and ends in an ellipsis past that.
             div()
-                .flex_shrink_0()
+                .min_w_0()
+                .truncate()
                 .type_size(TYPE_SECONDARY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rush.text)
