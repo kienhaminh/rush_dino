@@ -182,16 +182,10 @@ impl Index {
                 names_only = false;
             }
         }
-        if names_only || named.iter().any(|&i| catalog[i].name.contains('_')) {
+        if !named.is_empty() && (names_only || named.iter().any(|&i| catalog[i].name.contains('_')))
+        {
             named.truncate(LIMIT);
-            return Ranking::new(
-                if named.is_empty() {
-                    Match::Miss
-                } else {
-                    Match::Exact
-                },
-                named,
-            );
+            return Ranking::new(Match::Exact, named);
         }
         if let Some(indices) = self.aliases.get(&query.to_lowercase()) {
             return Ranking::new(
@@ -202,6 +196,10 @@ impl Index {
                 },
                 indices.iter().copied().take(LIMIT).collect(),
             );
+        }
+        // A registered action alias can look like a tool name. Never fuzzy-match unknown IDs.
+        if names_only {
+            return Ranking::new(Match::Miss, vec![]);
         }
         // Stable query order avoids floating point tie changes across runs.
         let mut seen = HashSet::new();

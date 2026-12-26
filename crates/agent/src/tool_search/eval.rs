@@ -93,6 +93,34 @@ fn independent_validation() {
 }
 
 #[test]
+fn action_aliases_respect_visibility_and_exact_tool_names() {
+    let catalog = [tool("video")];
+    let index = Index::new(&catalog);
+    for name in [
+        "listen_audio",
+        "transcribe_words",
+        "inspect_audio",
+        "review_joins",
+    ] {
+        assert_eq!(index.search(&catalog, name).load(), [0]);
+    }
+    assert_eq!(
+        index.search(&catalog, "listen_audio_unknown").kind,
+        Match::Miss
+    );
+    let absent = [tool("space")];
+    assert_eq!(
+        Index::new(&absent).search(&absent, "listen_audio").kind,
+        Match::Miss
+    );
+    let exact = [tool("video"), tool("listen_audio")];
+    assert_eq!(
+        Index::new(&exact).search(&exact, "listen_audio").load(),
+        [1]
+    );
+}
+
+#[test]
 fn mixed_catalog_handles_absent_and_ambiguous_names() {
     let mut catalog = [
         "web_search",
