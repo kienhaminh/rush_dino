@@ -25,7 +25,7 @@ use crate::models::video_media::{self, excerpt};
 /// Sooner than the server gives the job to someone else.
 const LONGEST: Duration = Duration::from_secs(90);
 const STOP_CHECK: Duration = Duration::from_millis(100);
-const MAX_FRAMES: u32 = 12;
+const MAX_FRAMES: u32 = excerpt::MAX_FRAMES;
 /// The longest stretch of sound sent at once, which speech recognition takes whole.
 const MAX_SOUND_SECONDS: f64 = 180.0;
 /// What fits the server's limit in base64.
@@ -100,15 +100,20 @@ pub(super) fn look(
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Video inspection cancelled".into());
+    }
     if is_project(path) {
         return look_at_project(root, path, ask, cancel);
     }
+    let before = local_disk::inspect(root, path)?;
     let file = local_disk::resolve(root, path)?;
-    let footage = video_media::footage(&file)?;
+    let (footage, sound) = video_media::footage_with_sound(&file)?;
     let length = footage.duration_us as f64 / 1e6;
     let at = moments(ask, length)?;
     let size = (footage.width, footage.height);
     let sheet = excerpt::frames(&file, size, &at, MAX_BYTES, cancel)?;
+    check_inspection(root, [(path, before)], cancel)?;
     Ok(json!({
         "picture": STANDARD.encode(&sheet.jpeg),
         "columns": sheet.columns,
@@ -116,10 +121,30 @@ pub(super) fn look(
         "seconds": tidy(length),
         "width": footage.width,
         "height": footage.height,
-        "sound": excerpt::sound_length(&file)?.is_some(),
+        "sound": sound,
         "clips": [],
         "clipCount": 0,
     }))
+}
+
+// A human or another bot can save a cut, or replace the media behind it,
+// while FFmpeg is reading. Never attach old clip numbers to a new picture.
+fn check_inspection<'a>(
+    root: &Path,
+    inputs: impl IntoIterator<Item = (&'a str, (String, u64, String))>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    for (path, before) in inputs {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Video inspection cancelled".into());
+        }
+        if local_disk::inspect(root, path)? != before {
+            return Err(format!(
+                "{path} changed during inspection. Read the frames again."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn look_at_project(
@@ -128,7 +153,11 @@ fn look_at_project(
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
+    let mut revisions = vec![(path, local_disk::inspect(root, path)?)];
     let text = local_disk::read(root, path)?.file;
+    if text.truncated {
+        return Err("The project is too large to inspect".into());
+    }
     let project = Project::parse(&text.content.ok_or("Not a video project")?)?;
     let count = project.frames();
     if count == 0 {
@@ -149,10 +178,12 @@ fn look_at_project(
         if !sources.contains_key(source) {
             let file = local_disk::resolve(root, source)
                 .map_err(|_| format!("{source} is not in My Space"))?;
+            revisions.push((source.as_str(), local_disk::inspect(root, source)?));
             sources.insert(source.clone(), file);
         }
     }
     let sheet = excerpt::project_frames(&stills, &sources, MAX_BYTES, cancel)?;
+    check_inspection(root, revisions, cancel)?;
     // Clips in view, with where they start and whether any frame of theirs shows a face.
     let mut shown: BTreeMap<usize, (u64, bool)> = BTreeMap::new();
     for (&at, faceless) in at.iter().zip(&sheet.faceless) {

@@ -105,6 +105,33 @@ fn a_bot_gets_the_frames_and_facts_of_a_video_and_of_a_project() {
 }
 
 #[test]
+fn a_bot_cannot_use_frames_from_an_outdated_or_cancelled_inspection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let cancel = AtomicBool::new(false);
+    let revisions = || {
+        ["cut.rdvideo", "take.mp4"].map(|name| (name, local_disk::inspect(&root, name).unwrap()))
+    };
+    for name in ["cut.rdvideo", "take.mp4"] {
+        fs::write(root.join(name), "first").unwrap();
+    }
+    check_inspection(&root, revisions(), &cancel).unwrap();
+    for name in ["cut.rdvideo", "take.mp4"] {
+        let before = revisions();
+        fs::write(root.join(name), "second version").unwrap();
+        let error = check_inspection(&root, before, &cancel).unwrap_err();
+        assert!(error.contains(name));
+    }
+    cancel.store(true, Ordering::Relaxed);
+    assert!(check_inspection(&root, revisions(), &cancel).is_err());
+    assert!(
+        look(&root, "cut.rdvideo", &ask(json!({})), &cancel)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+}
+
+#[test]
 fn sound_is_sent_in_stretches_and_saved_only_as_a_new_file() {
     let Some((_kept, root)) = space() else {
         return;

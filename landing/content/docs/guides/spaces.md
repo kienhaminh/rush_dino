@@ -209,6 +209,7 @@ What bots can't do yet:
 Bots can work with the videos in My Space while the RushDino app is open on the linked computer:
 
 - **Watch**: "What happens in `talk.mp4`?" The bot looks at up to 12 frames at a time, from the whole video or around the moment you name. In a video project it sees what the export would show.
+  The bot can check individual frames without exporting a movie. If the project or a source changes during the check, RushDino asks the bot to read the frames again.
 - **Listen** to the original sound with “Where do I stumble or start over in `talk.mp4`?” An audio-capable model can hear up to three minutes per call. If the bot only received text or measurements, it should say so.
 - **Save the sound**: "Take the audio out of `talk.mp4`." The bot saves `talk.m4a` beside the video, and never replaces a file with that name.
 - **Retouch**: "Soften the skin a little in `cut.rdvideo`." The bot looks at the faces, sets the retouch sliders on one clip or on all of them, and looks again. The sliders show what it set, so you can fine-tune it or click **Reset**.
