@@ -104,7 +104,7 @@ fn move_until(color: Hsla, end: Hsla, enough: impl Fn(Hsla) -> bool) -> Hsla {
         .unwrap_or(end)
 }
 
-fn contrast(one: Hsla, other: Hsla) -> f32 {
+pub(super) fn contrast(one: Hsla, other: Hsla) -> f32 {
     let light = |color: Hsla| {
         let color = color.to_rgb();
         let channel = |c: f32| {

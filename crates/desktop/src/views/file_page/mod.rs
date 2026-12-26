@@ -513,6 +513,11 @@ impl FilePage {
             this.video.close(cx);
         })
         .detach();
+        if let Some(detail) = this.connection.as_ref().and_then(|id| {
+            crate::client::app_cache::load_file_detail(id, &this.space_id, &this.path)
+        }) {
+            this.apply_detail(detail, cx);
+        }
         this.open(cx);
         this.load_contents(cx);
         this
@@ -520,6 +525,21 @@ impl FilePage {
 
     fn api(&self, cx: &App) -> Option<std::sync::Arc<crate::client::ApiClient>> {
         self.app_state.read(cx).api.clone()
+    }
+
+    fn cache_detail(&self, detail: &FileDetail, cx: &App) {
+        #[cfg(feature = "visual-snapshot")]
+        if self.canvas_editor.fixture {
+            return;
+        }
+        let Some(identity) = self.connection.clone() else {
+            return;
+        };
+        let rt = self.app_state.read(cx).runtime().clone();
+        let (space_id, path, cached) = (self.space_id.clone(), self.path.clone(), detail.clone());
+        crate::client::app_cache::update_spaces(&identity, rt.handle(), |cache| {
+            cache.put_file_detail(&space_id, &path, cached);
+        });
     }
 
     /// Joins the file's team chat (the server makes it on first open).
@@ -531,8 +551,15 @@ impl FilePage {
             cx,
             async move { api.space_open_file(&id, &path).await },
             |this, result, cx| match result {
-                Ok(detail) => this.apply_detail(detail, cx),
-                Err(err) => this.error = Some(err.message),
+                Ok(detail) => {
+                    this.cache_detail(&detail, cx);
+                    this.apply_detail(detail, cx);
+                }
+                Err(err) => {
+                    if this.detail.is_none() {
+                        this.error = Some(err.message);
+                    }
+                }
             },
         );
     }
@@ -548,6 +575,7 @@ impl FilePage {
                 async move { api.space_file_detail(&id, &path).await },
                 |this, result, cx| {
                     if let Ok(detail) = result {
+                        this.cache_detail(&detail, cx);
                         this.apply_detail(detail, cx);
                     }
                 },
@@ -643,6 +671,11 @@ impl FilePage {
         self.detached_reason = None;
         self.detail = None;
         self.error = None;
+        if let Some(detail) = self.connection.as_ref().and_then(|id| {
+            crate::client::app_cache::load_file_detail(id, &self.space_id, &self.path)
+        }) {
+            self.apply_detail(detail, cx);
+        }
         self.open(cx);
         self.load_contents(cx);
         cx.notify();

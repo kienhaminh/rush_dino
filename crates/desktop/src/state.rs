@@ -126,6 +126,28 @@ pub(crate) struct ServerIdentity {
     endpoint: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnectionChange {
+    None,
+    ReconnectedSameServer,
+    SwitchedServer,
+}
+
+pub(crate) fn classify_connection_change(
+    prev_gen: u64,
+    next_gen: u64,
+    prev_identity: Option<&ServerIdentity>,
+    next_identity: Option<&ServerIdentity>,
+) -> ConnectionChange {
+    if prev_identity != next_identity {
+        ConnectionChange::SwitchedServer
+    } else if next_gen != prev_gen {
+        ConnectionChange::ReconnectedSameServer
+    } else {
+        ConnectionChange::None
+    }
+}
+
 impl ServerIdentity {
     fn chat_draft_scope(&self, conversation: &str, peer: Option<&str>) -> String {
         let (kind, id) = peer.map_or(("conversation", conversation), |id| ("peer", id));
@@ -323,7 +345,7 @@ pub struct AppState {
     pub spaces: crate::models::spaces::SpacesData,
     /// Spaces were asked for off their own page (@ in the chat box, a group's Space picker);
     /// they load once per connection (see [`AppState::ensure_spaces`]).
-    spaces_requested: bool,
+    pub(crate) spaces_requested: bool,
     pub subscriptions: Vec<SubscriptionMetrics>,
     usage_request: u64,
     pub capabilities: Option<SystemCapabilitiesResponse>,
@@ -1031,6 +1053,7 @@ impl AppState {
         };
 
         self.prepare_server_drafts(previous_server, cx);
+        self.hydrate_from_app_cache(cx);
         self.server_status = ServerStatus::Starting;
         self.last_error = None;
         let generation = self.connection_generation;
@@ -1123,6 +1146,134 @@ impl AppState {
         );
     }
 
+    fn hydrate_from_app_cache(&mut self, cx: &mut Context<Self>) {
+        let Some(identity) = self.server_identity() else {
+            return;
+        };
+
+        let ws = crate::client::app_cache::load_workspace(&identity);
+        if let Some(agents) = ws.agents
+            && !agents.is_empty()
+            && self.agents.is_empty()
+        {
+            self.agents = agents;
+            self.agents_loaded = true;
+            self.agents_version = self.agents_version.wrapping_add(1);
+            self.sync_roster_agents_global(cx);
+        }
+        if let Some(convs) = ws.conversations
+            && self.conversations.is_empty()
+        {
+            self.conversations = convs;
+        }
+        if let Some(tasks) = ws.bot_tasks
+            && !self.work_loaded
+        {
+            self.bot_tasks = tasks;
+            self.purged_tasks = ws.purged_tasks.unwrap_or_default();
+            self.attention_items = ws.attention_items.unwrap_or_default();
+            self.work_loaded = true;
+        }
+        for (bot_id, status) in ws.telegram_status {
+            self.telegram_status.entry(bot_id).or_insert(status);
+        }
+        if let Some(items) = ws.team_activity
+            && self.team_activity.is_empty()
+        {
+            self.team_activity = items;
+            self.activity_version = self.activity_version.wrapping_add(1);
+        }
+        for (bot_id, preview) in ws.peer_direct_previews {
+            self.peer_direct_previews.entry(bot_id).or_insert(preview);
+        }
+        if let Some(profiles) = ws.provider_profiles
+            && self.provider_profiles.is_empty()
+        {
+            self.provider_profiles = profiles;
+        }
+        for (profile_id, models) in ws.provider_models {
+            self.provider_models.entry(profile_id).or_insert(models);
+        }
+        if let Some(caps) = ws.capabilities
+            && self.capabilities.is_none()
+        {
+            self.capabilities = Some(caps);
+        }
+        for (task_id, cached) in ws.board_task_notes {
+            self.board_task_notes.entry(task_id).or_insert(cached.items);
+        }
+
+        if self.subscriptions.is_empty()
+            && let Some(entry) = crate::client::settings_cache::load_entry(&identity)
+            && let Some(subs) = entry.subscriptions
+        {
+            self.subscriptions = subs;
+        }
+
+        let chats = crate::client::app_cache::load_chats(&identity);
+        if !self.messages_loaded
+            && let Some(cached) = chats.conversations.get(&self.active_conversation_id)
+        {
+            self.messages = Arc::new(cached.messages.clone());
+            self.has_older_messages = cached.has_older;
+            self.messages_loaded = true;
+            self.messages_version = self.messages_version.wrapping_add(1);
+        }
+        if let Some(bot_id) = self.active_peer_bot_id()
+            && self.direct_messages_loaded_for.is_none()
+            && let Some(cached) = chats.direct_bots.get(&bot_id)
+        {
+            self.direct_bot_messages = cached.messages.clone();
+            self.direct_messages_loaded_for = Some(bot_id);
+            self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+        }
+
+        let spaces = crate::client::app_cache::load_spaces(&identity);
+        if !self.spaces.loaded
+            && let Some(list) = spaces.spaces
+        {
+            self.spaces.list = list;
+            self.spaces.loaded = true;
+            for (id, mut tree) in spaces.trees {
+                crate::client::app_cache::restore_hydrated_tree(&id, &mut tree);
+                self.spaces
+                    .trees
+                    .entry(id)
+                    .or_insert(crate::models::spaces::Load::Ready(tree));
+            }
+            for (id, presence) in spaces.presence {
+                self.spaces.presence.entry(id).or_insert(presence);
+            }
+        }
+
+        let brain = crate::client::app_cache::load_brain(&identity);
+        if matches!(self.brain.records, crate::models::brain::BrainLoad::Idle)
+            && let Some(val) = brain.records
+        {
+            self.brain.records = crate::models::brain::BrainLoad::Ready(val);
+        }
+        if matches!(self.brain.collisions, crate::models::brain::BrainLoad::Idle)
+            && let Some(val) = brain.collisions
+        {
+            self.brain.collisions = crate::models::brain::BrainLoad::Ready(val);
+        }
+        if matches!(self.brain.pins, crate::models::brain::BrainLoad::Idle)
+            && let Some(val) = brain.pins
+        {
+            self.brain.pins = crate::models::brain::BrainLoad::Ready(val);
+        }
+        if matches!(self.brain.changes, crate::models::brain::BrainLoad::Idle)
+            && let Some(val) = brain.changes
+        {
+            self.brain.changes = crate::models::brain::BrainLoad::Ready(val);
+        }
+        if matches!(self.brain.skills, crate::models::brain::BrainLoad::Idle)
+            && let Some(val) = brain.skills
+        {
+            self.brain.skills = crate::models::brain::BrainLoad::Ready(val);
+        }
+    }
+
     fn prepare_server_drafts(
         &mut self,
         previous_server: Option<ServerIdentity>,
@@ -1132,6 +1283,8 @@ impl AppState {
             self.updates.server_busy = false;
             self.updates.server_scope_revision = self.updates.server_scope_revision.wrapping_add(1);
             self.updates.feedback = None;
+            self.updates.server_status = None;
+            self.updates.server_host = None;
             self.attachments_queued = false;
             self.attachments_revision = self.attachments_revision.wrapping_add(1);
         }
@@ -1191,9 +1344,6 @@ impl AppState {
         self.health = Some(health.clone());
         self.server_status = ServerStatus::Ready(health);
         self.last_error = None;
-        // What the last server said about updates is not this one's.
-        self.updates.server_status = None;
-        self.updates.server_host = None;
         self.refresh_updates(cx);
         self.load_visible(cx);
         self.start_feed(cx);
@@ -1758,6 +1908,18 @@ impl AppState {
                 }
                 match result {
                     Ok(resp) => {
+                        if let Some(identity) = state.server_identity() {
+                            let cached_id = task_id.clone();
+                            let cached_items = resp.items.clone();
+                            let rt = state.runtime().clone();
+                            crate::client::app_cache::update_workspace(
+                                &identity,
+                                rt.handle(),
+                                |ws| {
+                                    ws.put_board_task_notes(cached_id, cached_items);
+                                },
+                            );
+                        }
                         state.board_task_notes.insert(task_id, resp.items);
                     }
                     Err(err) => {
@@ -2069,10 +2231,21 @@ impl AppState {
             return;
         }
         self.active_conversation_id = next;
-        self.messages = Arc::new(Vec::new());
-        self.messages_loaded = false;
+        let cached = self.server_identity().and_then(|identity| {
+            crate::client::app_cache::load_chats(&identity)
+                .conversations
+                .remove(&self.active_conversation_id)
+        });
+        if let Some(cached) = cached {
+            self.messages = Arc::new(cached.messages);
+            self.has_older_messages = cached.has_older;
+            self.messages_loaded = true;
+        } else {
+            self.messages = Arc::new(Vec::new());
+            self.has_older_messages = false;
+            self.messages_loaded = false;
+        }
         self.pending_optimistic_messages.clear();
-        self.has_older_messages = false;
         self.loading_older_messages = false;
         self.conversation_state = None;
         self.live_draft = None;
@@ -2121,8 +2294,18 @@ impl AppState {
             self.start_peer_feed(cx);
             self.persist_dev_state();
             if let Some(bot_id) = id.filter(|id| id != "main") {
-                self.direct_bot_messages.clear();
-                self.direct_messages_loaded_for = None;
+                let cached = self.server_identity().and_then(|identity| {
+                    crate::client::app_cache::load_chats(&identity)
+                        .direct_bots
+                        .remove(&bot_id)
+                });
+                if let Some(cached) = cached {
+                    self.direct_bot_messages = cached.messages;
+                    self.direct_messages_loaded_for = Some(bot_id.clone());
+                } else {
+                    self.direct_bot_messages.clear();
+                    self.direct_messages_loaded_for = None;
+                }
                 self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
                 self.refresh_direct_bot_messages(bot_id, cx);
             } else {
@@ -2163,14 +2346,15 @@ impl AppState {
             }
             NavSection::Spaces | NavSection::Groups => self.refresh_spaces(cx),
             NavSection::Settings => self.refresh_setup_catalog(cx),
-            NavSection::Board | NavSection::Brain | NavSection::Channels => {}
+            NavSection::Brain => self.load_brain(cx),
+            NavSection::Board | NavSection::Channels => {}
         }
     }
 
     /// Loads Spaces once for a part outside the Spaces page that needs them (@ in the chat box,
     /// a group's Space picker). The Spaces page reloads them each time it opens.
     pub fn ensure_spaces(&mut self, cx: &mut Context<Self>) {
-        if self.spaces.loaded || self.spaces_requested || self.api.is_none() {
+        if self.spaces_requested || self.api.is_none() {
             return;
         }
         self.spaces_requested = true;
@@ -2281,7 +2465,25 @@ impl AppState {
                     return;
                 }
                 state.setup_catalog_loading = false;
-                if let Ok((profiles, models, failed)) = result {
+                if let Ok((profiles, mut models, mut failed)) = result {
+                    // Keep previously cached model catalogs if a single provider transiently fails.
+                    failed.retain(|id| {
+                        if let Some(prev) = state.provider_models.get(id) {
+                            models.insert(id.clone(), prev.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if let Some(identity) = state.server_identity() {
+                        let cached_profiles = profiles.clone();
+                        let cached_models = models.clone();
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            ws.provider_profiles = Some(cached_profiles);
+                            ws.provider_models = cached_models;
+                        });
+                    }
                     state.provider_profiles = profiles;
                     state.provider_models = models;
                     state.failed_provider_models = failed;
@@ -2431,6 +2633,21 @@ impl AppState {
                 state.work_loaded = true;
                 match result {
                     Ok((tasks, attention, pulls)) => {
+                        if let Some(identity) = state.server_identity() {
+                            let cached_tasks = tasks.items.clone();
+                            let cached_purged = tasks.purged;
+                            let cached_attention = attention.clone();
+                            let rt = state.runtime().clone();
+                            crate::client::app_cache::update_workspace(
+                                &identity,
+                                rt.handle(),
+                                |ws| {
+                                    ws.bot_tasks = Some(cached_tasks);
+                                    ws.purged_tasks = Some(cached_purged);
+                                    ws.attention_items = Some(cached_attention);
+                                },
+                            );
+                        }
                         state.purged_tasks = tasks.purged;
                         state.bot_tasks = tasks.items;
                         state.attention_items = attention;
@@ -2473,6 +2690,14 @@ impl AppState {
                     return;
                 }
                 if let Ok(status) = result {
+                    if let Some(identity) = state.server_identity() {
+                        let cached_id = bot_id.clone();
+                        let cached_status = status.clone();
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            ws.telegram_status.insert(cached_id, cached_status);
+                        });
+                    }
                     state.telegram_status.insert(bot_id, status);
                 }
             },
@@ -2572,6 +2797,16 @@ impl AppState {
                 if let Ok(page) = result
                     && state.team_activity != page.items
                 {
+                    if let Some(identity) = state.server_identity() {
+                        let cached = crate::client::app_cache::truncate_tail(
+                            page.items.clone(),
+                            crate::client::app_cache::MAX_CACHED_TEAM_ACTIVITY,
+                        );
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            ws.team_activity = Some(cached);
+                        });
+                    }
                     state.team_activity = page.items;
                     state.activity_version = state.activity_version.wrapping_add(1);
                 }
@@ -2601,15 +2836,37 @@ impl AppState {
                 if let Ok(mut page) = result {
                     page.items.sort_by(|a, b| a.created_at.cmp(&b.created_at));
                     let legacy_ids = legacy_operator_board_wake_ids(page.items.iter());
-                    if let Some(latest_direct) = page.items.iter().rfind(|item| {
-                        is_visible_peer_chat_item(item, &legacy_ids)
-                            && (is_human(&item.from_agent) || is_human(&item.to_agent))
-                    }) {
+                    let preview_update = if let Some(latest_direct) =
+                        page.items.iter().rfind(|item| {
+                            is_visible_peer_chat_item(item, &legacy_ids)
+                                && (is_human(&item.from_agent) || is_human(&item.to_agent))
+                        }) {
                         state
                             .peer_direct_previews
                             .insert(target_id.clone(), latest_direct.clone());
+                        Some(latest_direct.clone())
                     } else {
                         state.peer_direct_previews.remove(&target_id);
+                        None
+                    };
+                    if let Some(identity) = state.server_identity() {
+                        let rt = state.runtime().clone();
+                        let cached_bot = target_id.clone();
+                        let cached_messages = page.items.clone();
+                        crate::client::app_cache::update_chats(&identity, rt.handle(), |chats| {
+                            chats.put_direct_bot(cached_bot, cached_messages);
+                        });
+                        let preview_bot = target_id.clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            match preview_update {
+                                Some(msg) => {
+                                    ws.peer_direct_previews.insert(preview_bot, msg);
+                                }
+                                None => {
+                                    ws.peer_direct_previews.remove(&preview_bot);
+                                }
+                            }
+                        });
                     }
                     if state.direct_bot_messages != page.items {
                         state.direct_bot_messages = page.items;
@@ -2634,6 +2891,13 @@ impl AppState {
                     return;
                 }
                 if let Ok(caps) = result {
+                    if let Some(identity) = state.server_identity() {
+                        let cached = caps.clone();
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            ws.capabilities = Some(cached);
+                        });
+                    }
                     state.capabilities = Some(caps);
                 }
             },
@@ -2659,6 +2923,13 @@ impl AppState {
                         &resp.items,
                     );
                     let changed = resolved != state.active_conversation_id;
+                    if let Some(identity) = state.server_identity() {
+                        let cached = resp.items.clone();
+                        let rt = state.runtime().clone();
+                        crate::client::app_cache::update_workspace(&identity, rt.handle(), |ws| {
+                            ws.conversations = Some(cached);
+                        });
+                    }
                     state.conversations = resp.items;
                     if changed {
                         state.active_conversation_id = resolved;
@@ -2707,6 +2978,17 @@ impl AppState {
                 }
                 match result {
                     Ok(agents) => {
+                        if let Some(identity) = state.server_identity() {
+                            let cached = agents.clone();
+                            let rt = state.runtime().clone();
+                            crate::client::app_cache::update_workspace(
+                                &identity,
+                                rt.handle(),
+                                |ws| {
+                                    ws.agents = Some(cached);
+                                },
+                            );
+                        }
                         if state.agents != agents {
                             state.agents = agents;
                             state.agents_version = state.agents_version.wrapping_add(1);
@@ -2738,7 +3020,20 @@ impl AppState {
                     return;
                 }
                 match result {
-                    Ok(usage) => state.subscriptions = usage,
+                    Ok(usage) => {
+                        if let Some(identity) = state.server_identity() {
+                            let cached = usage.clone();
+                            let rt = state.runtime().clone();
+                            crate::client::settings_cache::update_entry(
+                                &identity,
+                                rt.handle(),
+                                |entry| {
+                                    entry.subscriptions = Some(cached);
+                                },
+                            );
+                        }
+                        state.subscriptions = usage;
+                    }
                     Err(err) => {
                         eprintln!("warning: failed to refresh subscription usage: {err}");
                         if err.status_code != Some(404) && state.last_error.is_none() {
@@ -3200,8 +3495,13 @@ impl AppState {
             // The transcript's cache keys on the version: the skeleton gives way.
             self.messages_version = self.messages_version.wrapping_add(1);
         }
-        let next_messages =
-            self.apply_optimistic_to_snapshot(&snapshot.conversation_id, snapshot.messages);
+        // Keep hydrated cached messages visible while ConversationFeed finishes its initial sync.
+        let keep_cached_until_synced = self.messages_loaded && !snapshot.loaded;
+        let next_messages = if keep_cached_until_synced {
+            Arc::clone(&self.messages)
+        } else {
+            self.apply_optimistic_to_snapshot(&snapshot.conversation_id, snapshot.messages.clone())
+        };
         let messages_changed =
             !Arc::ptr_eq(&self.messages, &next_messages) && *self.messages != *next_messages;
         let prev_run_active = self
@@ -3219,11 +3519,32 @@ impl AppState {
             self.messages = next_messages;
             self.messages_version = self.messages_version.wrapping_add(1);
         }
+        if snapshot.loaded
+            && let Some(identity) = self.server_identity()
+        {
+            let server_msgs: Vec<ChatMessage> = snapshot
+                .messages
+                .iter()
+                .filter(|m| !m.id.starts_with("optimistic-"))
+                .cloned()
+                .collect();
+            let conv_id = snapshot.conversation_id.clone();
+            let has_older = snapshot.has_older;
+            let rt = self.runtime().clone();
+            crate::client::app_cache::update_chats(&identity, rt.handle(), |chats| {
+                chats.put_conversation(conv_id, server_msgs, has_older);
+            });
+        }
 
-        let older_changed = self.has_older_messages != snapshot.has_older
-            || self.loading_older_messages != snapshot.loading_older;
-        self.has_older_messages = snapshot.has_older;
-        self.loading_older_messages = snapshot.loading_older;
+        let older_changed = if keep_cached_until_synced {
+            false
+        } else {
+            let changed = self.has_older_messages != snapshot.has_older
+                || self.loading_older_messages != snapshot.loading_older;
+            self.has_older_messages = snapshot.has_older;
+            self.loading_older_messages = snapshot.loading_older;
+            changed
+        };
 
         let state_changed = if snapshot.state.is_some() && self.conversation_state != snapshot.state
         {
@@ -3699,5 +4020,49 @@ mod tests {
         assert_eq!(state.messages.len(), 2);
         assert_eq!(state.messages[1].id, "m2");
         assert!(state.pending_optimistic_messages.is_empty());
+    }
+
+    #[test]
+    fn unloaded_feed_snapshot_preserves_hydrated_cached_messages() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+        state.messages = Arc::new(vec![test_message("cached-1", ChatRole::Assistant, "hi")]);
+        state.has_older_messages = true;
+        state.messages_loaded = true;
+
+        let empty_unloaded = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(Vec::new()),
+            state: None,
+            live_draft: None,
+            loaded: false,
+            has_older: false,
+            loading_older: false,
+            connected: false,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        let outcome = state.apply_feed_snapshot_outcome(empty_unloaded);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].id, "cached-1");
+        assert!(state.has_older_messages);
+        assert_eq!(outcome.refresh, SnapshotMetadataRefresh::None);
+
+        let synced = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![test_message("live-1", ChatRole::Assistant, "fresh")]),
+            state: None,
+            live_draft: None,
+            loaded: true,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(synced);
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].id, "live-1");
+        assert!(!state.has_older_messages);
     }
 }

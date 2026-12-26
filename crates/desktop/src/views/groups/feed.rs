@@ -211,6 +211,7 @@ impl GroupFeed {
             self.loaded = false;
             self.messages.clear();
             self.round = None;
+            self.hydrate_from_cache(cx);
             self.reload(false, cx);
         }
     }
@@ -347,6 +348,7 @@ impl GroupFeed {
             _tasks: Vec::new(),
             _subscriptions: vec![sub, task_sub],
         };
+        view.hydrate_from_cache(cx);
         view.reload(false, cx);
         view._tasks.push(cx.spawn(async move |this, cx| {
             loop {
@@ -426,6 +428,22 @@ impl GroupFeed {
         };
         self.load_page(before, older, cx);
     }
+    fn hydrate_from_cache(&mut self, cx: &mut Context<Self>) {
+        if self.id.is_empty() {
+            return;
+        }
+        let Some(entry) = self.app_state.read(cx).server_identity().and_then(|id| {
+            crate::client::app_cache::load_social(&id)
+                .group_details
+                .remove(&self.id)
+        }) else {
+            return;
+        };
+        if let Ok(detail) = serde_json::from_value::<Detail>(entry.value) {
+            self.show(detail, false, false, cx);
+        }
+    }
+
     fn load_page(&mut self, before: Option<i64>, older: bool, cx: &mut Context<Self>) {
         if (older && self.loading_older) || (!older && self.loading) {
             return;
@@ -443,6 +461,8 @@ impl GroupFeed {
         if older && before.is_none() {
             return;
         }
+        let req_id = self.id.clone();
+        let req_identity = self.app_state.read(cx).server_identity();
         if older {
             self.loading_older = true;
         } else {
@@ -454,16 +474,47 @@ impl GroupFeed {
         };
         self.run(
             cx,
-            async move { api.get::<Detail>(&path).await },
+            async move { api.get_json(&path).await },
             move |view, result, cx| {
                 if older {
                     view.loading_older = false;
                 } else {
                     view.loading = false;
                 }
+                if view.id != req_id {
+                    return;
+                }
                 match result {
-                    Ok(detail) => view.show(detail, older, earliest_page, cx),
-                    Err(err) => view.error = Some(err.message),
+                    Ok(raw) => match serde_json::from_value::<Detail>(raw.clone()) {
+                        Ok(detail) => {
+                            if !older
+                                && let Some(identity) = req_identity
+                                && view.app_state.read(cx).server_identity().as_ref()
+                                    == Some(&identity)
+                            {
+                                let rt = view.app_state.read(cx).runtime().clone();
+                                let group_id = req_id.clone();
+                                crate::client::app_cache::update_social(
+                                    &identity,
+                                    rt.handle(),
+                                    |cache| {
+                                        cache.put_group_detail(&group_id, raw);
+                                    },
+                                );
+                            }
+                            view.show(detail, older, earliest_page, cx);
+                        }
+                        Err(err) => {
+                            if !view.loaded || older {
+                                view.error = Some(err.to_string());
+                            }
+                        }
+                    },
+                    Err(err) => {
+                        if !view.loaded || older {
+                            view.error = Some(err.message);
+                        }
+                    }
                 }
             },
         );

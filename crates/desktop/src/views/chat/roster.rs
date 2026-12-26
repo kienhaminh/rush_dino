@@ -34,7 +34,7 @@ use crate::views::chat::helpers::{
 };
 use crate::views::chat::parse_operator_message;
 use crate::views::chat::presence::{
-    BotPresence, Work, render_presence_avatar, static_presence_avatar,
+    BotPresence, Moves, Work, render_presence_avatar, static_presence_avatar,
 };
 use crate::views::chat::view::ChatView;
 
@@ -521,6 +521,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                 ROW_AVATAR_SIZE,
                                 *presence,
                                 work,
+                                Moves::Always,
                             )
                         } else {
                             static_presence_avatar(agent, &id, ROW_AVATAR_SIZE, *presence, cx)

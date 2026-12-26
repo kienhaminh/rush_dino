@@ -24,8 +24,7 @@ use crate::shell::window_drag;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, CONTROL_HEIGHT, POPOVER_TRAVEL, RADIUS_PILL, RushTheme,
-    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, hover_scope, portrait_aura,
-    reveal_share,
+    SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY, ghost_button, portrait_aura, reveal_share,
 };
 use crate::views::chat::avatar::bot_accent;
 use crate::views::chat::bubbles::{
@@ -1505,7 +1504,9 @@ pub fn render_transcript_area(
         view.transcript_agents = arc;
     }
 
-    let header_lead = crate::shell::row_start(px(16.0), view.app_state().read(cx), window);
+    let header_end = crate::shell::row_end(px(16.0), view.inspector_share);
+    // As much on both sides, so the pill stays over the middle of the chat.
+    let header_lead = crate::shell::row_start(header_end, view.app_state().read(cx), window);
     let header = render_transcript_header(
         view,
         active_agent.as_ref(),
@@ -1517,6 +1518,7 @@ pub fn render_transcript_area(
             None
         },
         header_lead,
+        header_end,
         rush,
         cx,
     );
@@ -1810,6 +1812,7 @@ fn render_transcript_header(
     bot_name: &str,
     active_run: Option<&ConversationRun>,
     lead: gpui::Pixels,
+    end: gpui::Pixels,
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
@@ -1822,7 +1825,7 @@ fn render_transcript_header(
         .h(WINDOW_HEADER_HEIGHT)
         .flex_shrink_0()
         .pl(lead)
-        .pr_4()
+        .pr(end)
         .items_center()
         .justify_center()
         .child({
@@ -1899,50 +1902,25 @@ fn render_transcript_header(
                         )
                     })
             });
-            hover_scope("chat-header-bot-scope", move |progress, _, _| {
-                div()
-                    .id("chat-header-bot-scope")
-                    .max_w_full()
-                    .min_w_0()
-                    .child(
-                        crate::theme::toolbar_face(
-                            crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
-                            &rush,
-                        )
-                        .flex_shrink_1()
-                        .max_w_full()
-                        .min_w_0()
-                        .items_center()
-                        .pl(px(3.0))
-                        .pr(px(14.0 - 6.0 * progress))
-                        .cursor_pointer()
-                        .smooth()
-                        .hover_bg(rush.raised)
-                        .hover_border(accent.fill.opacity(0.45))
-                        .active_bg(rush.selection)
-                        .on_click(on_click)
-                        .child(avatar_el)
-                        .child(name_el)
-                        .children(run_dot)
-                        .child(
-                            div()
-                                .w(px(16.0 * progress))
-                                .ml(px(4.0 * progress))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .flex_shrink_0()
-                                .overflow_hidden()
-                                .opacity(progress)
-                                .when(progress <= 0.01, |s| s.invisible())
-                                .child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .size(crate::theme::ICON_LG)
-                                        .text_color(rush.text_muted),
-                                ),
-                        ),
-                    )
-            })
+            crate::theme::toolbar_face(
+                crate::shell::stops_window_drag(h_flex().id("chat-header-bot")),
+                &rush,
+            )
+            .flex_shrink_1()
+            .max_w_full()
+            .min_w_0()
+            .items_center()
+            .pl(px(3.0))
+            .pr(px(14.0))
+            .cursor_pointer()
+            .smooth()
+            .hover_bg(rush.raised)
+            .hover_border(accent.fill.opacity(0.45))
+            .active_bg(rush.selection)
+            .on_click(on_click)
+            .child(avatar_el)
+            .child(name_el)
+            .children(run_dot)
         })
         .into_any_element()
 }

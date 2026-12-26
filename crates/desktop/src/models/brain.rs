@@ -5,12 +5,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Datelike as _, TimeZone};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 // ---- Server payloads (decoded leniently: unknown fields ignored, missing ones defaulted)
 
 /// A derived Memory record or Guidance item (`GET /api/dreams/records`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DerivedRecord {
     pub id: String,
@@ -36,7 +36,7 @@ pub struct DerivedRecord {
 }
 
 /// A Pinned instruction (`GET /api/pinned-instructions`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PinnedInstruction {
     pub id: String,
@@ -65,7 +65,7 @@ impl PinnedInstruction {
 }
 
 /// One entry of Brain's changelog (`GET /api/brain/changes`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BrainChange {
     /// The dream change id (what undo takes), or the pin id for a pin Main created.
@@ -92,7 +92,7 @@ pub struct BrainChange {
 }
 
 /// An installed skill (`GET /api/skills`).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SkillRecord {
     pub name: String,
@@ -105,7 +105,7 @@ pub struct SkillRecord {
     pub used_by: Vec<SkillUser>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SkillUser {
     pub id: String,
@@ -137,7 +137,7 @@ pub struct SkillsResponse {
     pub items: Vec<SkillRecord>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CollisionRecordView {
     pub id: String,
@@ -150,7 +150,7 @@ pub struct CollisionRecordView {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NearCollision {
     pub change_id: String,

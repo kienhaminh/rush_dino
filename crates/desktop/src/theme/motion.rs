@@ -369,12 +369,6 @@ impl SmoothDiv {
         self
     }
 
-    /// Animate changes to the element's resting `.border_color(...)`.
-    pub fn transition_border(mut self) -> Self {
-        self.border.enabled = true;
-        self
-    }
-
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -762,6 +756,12 @@ impl ThemeButton {
 
     pub fn toggled(mut self, toggled: bool) -> Self {
         self.button = self.button.toggled(toggled);
+        self
+    }
+
+    /// The keyboard finds the button under this handle, not one of its own.
+    pub(super) fn track_focus(mut self, keys: &gpui::FocusHandle) -> Self {
+        self.button = self.button.track_focus(keys);
         self
     }
 

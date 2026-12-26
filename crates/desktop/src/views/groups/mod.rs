@@ -72,32 +72,70 @@ pub struct GroupsView {
     loading: bool,
     generation: u64,
     connection: u64,
+    last_server_identity: Option<crate::state::ServerIdentity>,
     _poll: Task<()>,
     _state_sub: Subscription,
     _open_chat: Subscription,
 }
 
 impl GroupsView {
+    fn hydrate_from_cache(&mut self, identity: Option<&crate::state::ServerIdentity>) {
+        #[cfg(feature = "visual-snapshot")]
+        if snapshot::current().is_some() {
+            return;
+        }
+        let Some(raw) =
+            identity.and_then(|id| crate::client::app_cache::load_social(id).groups_list)
+        else {
+            return;
+        };
+        if let Ok(list) = serde_json::from_value::<GroupList>(raw) {
+            self.groups = Some(Ok(list.items));
+        }
+    }
+
     pub fn new(app_state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let connection = app_state.read(cx).connection_generation;
+        let (connection, initial_identity) = {
+            let s = app_state.read(cx);
+            (s.connection_generation, s.server_identity())
+        };
         let sub = cx.observe(&app_state, |this, state, cx| {
-            let (connection, on_groups, ready) = {
+            let (connection, next_identity, on_groups, ready) = {
                 let s = state.read(cx);
                 (
                     s.connection_generation,
+                    s.server_identity(),
                     s.active_section == NavSection::Groups,
                     s.server_status.is_ready(),
                 )
             };
-            if connection != this.connection {
-                this.connection = connection;
-                this.generation = this.generation.wrapping_add(1);
-                this.groups = None;
-                this.selected = None;
-                this.feeds.clear();
-                this.inspector = false;
-                this.board = false;
-                this.loading = false;
+            match crate::state::classify_connection_change(
+                this.connection,
+                connection,
+                this.last_server_identity.as_ref(),
+                next_identity.as_ref(),
+            ) {
+                crate::state::ConnectionChange::SwitchedServer => {
+                    this.connection = connection;
+                    this.last_server_identity = next_identity.clone();
+                    this.generation = this.generation.wrapping_add(1);
+                    this.groups = None;
+                    this.selected = None;
+                    this.feeds.clear();
+                    this.inspector = false;
+                    this.board = false;
+                    this.loading = false;
+                    this.hydrate_from_cache(next_identity.as_ref());
+                }
+                crate::state::ConnectionChange::ReconnectedSameServer => {
+                    this.connection = connection;
+                    this.generation = this.generation.wrapping_add(1);
+                    this.loading = false;
+                    if ready {
+                        this.reload(cx);
+                    }
+                }
+                crate::state::ConnectionChange::None => {}
             }
 
             for (id, feed) in &this.feeds {
@@ -145,6 +183,7 @@ impl GroupsView {
             loading: false,
             generation: 0,
             connection,
+            last_server_identity: initial_identity.clone(),
             _poll: poll,
             _state_sub: sub,
             _open_chat: open_chat,
@@ -154,6 +193,11 @@ impl GroupsView {
             let groups = serde_json::from_value(fixture["groups"].clone());
             view.groups = Some(Ok(groups.expect("the groups of a capture")));
             view.inspector = fixture["details"].as_bool().unwrap_or_default();
+            return view;
+        }
+        view.hydrate_from_cache(initial_identity.as_ref());
+        if view.app_state.read(cx).server_status.is_ready() {
+            view.reload(cx);
         }
         view
     }
@@ -187,16 +231,33 @@ impl GroupsView {
         let generation = self.generation;
         self.run(
             cx,
-            async move { api.get::<GroupList>("/api/groups").await },
-            move |view, result, _| {
+            async move { api.get_json("/api/groups").await },
+            move |view, result, cx| {
                 if view.generation != generation {
                     return;
                 }
                 view.loading = false;
                 match result {
-                    Ok(list) => {
-                        view.groups = Some(Ok(list.items));
-                    }
+                    Ok(raw) => match serde_json::from_value::<GroupList>(raw.clone()) {
+                        Ok(list) => {
+                            if let Some(identity) = view.last_server_identity.clone() {
+                                let rt = view.app_state.read(cx).runtime().clone();
+                                crate::client::app_cache::update_social(
+                                    &identity,
+                                    rt.handle(),
+                                    |cache| {
+                                        cache.groups_list = Some(raw);
+                                    },
+                                );
+                            }
+                            view.groups = Some(Ok(list.items));
+                        }
+                        Err(e) => {
+                            if !matches!(view.groups, Some(Ok(_))) {
+                                view.groups = Some(Err(e.to_string()));
+                            }
+                        }
+                    },
                     Err(e) => {
                         if !matches!(view.groups, Some(Ok(_))) {
                             view.groups = Some(Err(e.message));
@@ -312,6 +373,7 @@ impl Render for GroupsView {
             let compact = window.viewport_size().width < px(1020.);
             let show_details = self.inspector && !self.board && group.is_some();
             feed.update(cx, |view, cx| view.set_layout(self.board, show_details, cx));
+            let share = theme::side_panel_share("group-details-share", show_details, window, cx);
             let header = if self.board {
                 h_flex()
                     .w_full()
@@ -337,7 +399,7 @@ impl Render for GroupsView {
                     .child(theme::toolbar_title(div().truncate()).child("Board"))
                     .into_any_element()
             } else if let Some(group) = group.as_ref() {
-                self.group_header(group, window, cx)
+                self.group_header(group, share, window, cx)
             } else {
                 div().into_any_element()
             };
@@ -345,8 +407,23 @@ impl Render for GroupsView {
                 .size_full()
                 .child(header)
                 .child(div().flex_1().min_h_0().w_full().child(feed));
+            let toggle = (!self.board && group.is_some()).then(|| {
+                crate::shell::details_toggle(
+                    &self.app_state,
+                    "group-details-toggle",
+                    show_details,
+                    {
+                        let groups = cx.weak_entity();
+                        move |_, cx| {
+                            let _ = groups.update(cx, |this, cx| {
+                                this.inspector = !this.inspector;
+                                cx.notify();
+                            });
+                        }
+                    },
+                )
+            });
             // Beside the chat the details slide in; in a narrow window they take the whole page.
-            let share = theme::side_panel_share("group-details-share", show_details, window, cx);
             let page = crate::shell::page_width(self.app_state.read(cx), window);
             let panel = group
                 .filter(|_| share > 0.0 && (show_details || !compact))
@@ -360,6 +437,7 @@ impl Render for GroupsView {
                     }
                 });
             return h_flex()
+                .relative()
                 .size_full()
                 .when(!compact || !show_details, |v| {
                     v.child(crate::shell::notch::work_area(
@@ -368,6 +446,7 @@ impl Render for GroupsView {
                     ))
                 })
                 .children(panel)
+                .children(toggle)
                 .into_any_element();
         } else {
             let message = match &self.groups {

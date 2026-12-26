@@ -4,7 +4,8 @@
 //! timing here first (`design_rules_tests` checks it). Whether motion runs at all is
 //! [`motion_allowed`].
 
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use gpui::{Animation, App, Pixels, px};
 use gpui_base::motion::Transition;
@@ -37,6 +38,19 @@ pub const CARET_BLINK: Duration = Duration::from_millis(500);
 pub const CURSOR_GLIDE: Duration = Duration::from_millis(280);
 /// A finished bot's cursor fades out in this long.
 pub const CURSOR_FADE: Duration = Duration::from_millis(280);
+
+/// How often the small faces of bots at work are drawn: they may move for hours, and every frame
+/// has the window around them drawn again, so they do not follow the display's own rate.
+pub const FACE_FRAME: Duration = Duration::from_millis(33);
+
+/// How long after `now` the next [`FACE_FRAME`] is due. All faces share one beat, so the window is
+/// drawn once for all of them.
+pub fn next_face_frame(now: Instant) -> Duration {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = *START.get_or_init(|| now);
+    let gone = now.saturating_duration_since(start).as_nanos() % FACE_FRAME.as_nanos();
+    FACE_FRAME.saturating_sub(Duration::from_nanos(gone as u64))
+}
 
 /// How a new transcript row enters: its height opens and it lifts `rise` px into place over
 /// `duration` ([`ease_out_quart`]), solid after `fade_share` of the way, so it is readable before

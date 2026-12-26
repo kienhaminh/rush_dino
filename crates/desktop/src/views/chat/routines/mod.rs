@@ -213,6 +213,7 @@ impl RoutinesDialog {
         if open_create {
             dialog.open_form(Form::New, window, cx);
         }
+        dialog.hydrate_from_cache(cx);
         dialog.reload(cx);
         dialog.load_skills(cx);
         dialog._poll = Some(cx.spawn(async move |this, cx| {
@@ -258,6 +259,29 @@ impl RoutinesDialog {
         }
     }
 
+    fn hydrate_from_cache(&mut self, cx: &Context<Self>) {
+        let Some(identity) = self.app_state.read(cx).server_identity() else {
+            return;
+        };
+        let social = crate::client::app_cache::load_social(&identity);
+        if let Some(entry) = social.routines.get(&self.agent_id)
+            && let Ok(list) = serde_json::from_value::<Items<Routine>>(entry.value.clone())
+        {
+            self.routines = Some(Ok(list.items));
+        }
+        if let Some(raw_skills) = social.routine_skills
+            && let Ok(mut list) = serde_json::from_value::<Items<PlaybookOption>>(raw_skills)
+        {
+            list.items.sort_by(|a, b| {
+                b.playbook
+                    .is_some()
+                    .cmp(&a.playbook.is_some())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            self.skills = list.items;
+        }
+    }
+
     /// Always sends a fresh read; an older read still in flight is ignored when it lands.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.app_state.read(cx).api.clone() else {
@@ -266,6 +290,7 @@ impl RoutinesDialog {
             }
             return;
         };
+        let req_identity = self.app_state.read(cx).server_identity();
         self.loading = true;
         self.list_generation += 1;
         let generation = self.list_generation;
@@ -275,16 +300,36 @@ impl RoutinesDialog {
         );
         self.run(
             cx,
-            async move { api.get::<Items<Routine>>(&path).await },
-            move |view, result, _| {
+            async move { api.get_json(&path).await },
+            move |view, result, cx| {
                 if generation != view.list_generation {
                     return;
                 }
                 view.loading = false;
-                view.routines = model::list_after_read(
-                    view.routines.take(),
-                    result.map(|r| r.items).map_err(|e| e.message),
-                );
+                let parsed = match result {
+                    Ok(raw) => match serde_json::from_value::<Items<Routine>>(raw.clone()) {
+                        Ok(list) => {
+                            if let Some(identity) = req_identity
+                                && view.app_state.read(cx).server_identity().as_ref()
+                                    == Some(&identity)
+                            {
+                                let agent_id = view.agent_id.clone();
+                                let rt = view.app_state.read(cx).runtime().clone();
+                                crate::client::app_cache::update_social(
+                                    &identity,
+                                    rt.handle(),
+                                    |cache| {
+                                        cache.put_routines(&agent_id, raw);
+                                    },
+                                );
+                            }
+                            Ok(list.items)
+                        }
+                        Err(e) => Err(e.to_string()),
+                    },
+                    Err(e) => Err(e.message),
+                };
+                view.routines = model::list_after_read(view.routines.take(), parsed);
             },
         );
         if let Some(id) = self.history_open.clone() {
@@ -296,21 +341,44 @@ impl RoutinesDialog {
         let Some(api) = self.app_state.read(cx).api.clone() else {
             return;
         };
+        let req_identity = self.app_state.read(cx).server_identity();
         self.run(
             cx,
-            async move { api.get::<Items<PlaybookOption>>("/api/skills").await },
-            move |view, result, _| match result.map(|r| r.items) {
-                Ok(mut list) => {
-                    list.sort_by(|a, b| {
-                        b.playbook
-                            .is_some()
-                            .cmp(&a.playbook.is_some())
-                            .then_with(|| a.name.cmp(&b.name))
-                    });
-                    view.skills = list;
-                }
+            async move { api.get_json("/api/skills").await },
+            move |view, result, cx| match result {
+                Ok(raw) => match serde_json::from_value::<Items<PlaybookOption>>(raw.clone()) {
+                    Ok(mut list) => {
+                        if let Some(identity) = req_identity
+                            && view.app_state.read(cx).server_identity().as_ref() == Some(&identity)
+                        {
+                            let rt = view.app_state.read(cx).runtime().clone();
+                            crate::client::app_cache::update_social(
+                                &identity,
+                                rt.handle(),
+                                |cache| {
+                                    cache.routine_skills = Some(raw);
+                                },
+                            );
+                        }
+                        list.items.sort_by(|a, b| {
+                            b.playbook
+                                .is_some()
+                                .cmp(&a.playbook.is_some())
+                                .then_with(|| a.name.cmp(&b.name))
+                        });
+                        view.skills = list.items;
+                    }
+                    Err(err) => {
+                        if view.skills.is_empty() {
+                            view.action_error = Some(format!("Could not load playbooks: {err}"));
+                        }
+                    }
+                },
                 Err(err) => {
-                    view.action_error = Some(format!("Could not load playbooks: {}", err.message));
+                    if view.skills.is_empty() {
+                        view.action_error =
+                            Some(format!("Could not load playbooks: {}", err.message));
+                    }
                 }
             },
         );

@@ -17,7 +17,7 @@ use gpui_component::{Icon, h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
 use super::header_icon_button;
-use super::notch::sidebar_toggle;
+use super::notch::hide_sidebar_button;
 use super::sidebar_state::SIDEBAR_INSET;
 use super::{WINDOW_HEADER_HEIGHT, lights_padding, quota, updates, window_drag};
 use crate::app_menu::NewConversation;
@@ -209,7 +209,7 @@ fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
         .gap(px(2.0))
         .items_center()
         .child(div().flex_1())
-        .child(sidebar_toggle("sidebar-hide", true))
+        .child(hide_sidebar_button("sidebar-hide"))
         .child(
             header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
                 .on_click(move |_, window, cx| {
@@ -241,7 +241,7 @@ fn settings_header(window: &Window) -> AnyElement {
         .pr_2()
         .items_center()
         .child(div().flex_1())
-        .child(sidebar_toggle("sidebar-hide", true))
+        .child(hide_sidebar_button("sidebar-hide"))
         .into_any_element()
 }
 

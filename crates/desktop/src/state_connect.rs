@@ -156,6 +156,7 @@ impl AppState {
         });
         self.show_server_connect = false;
         self.prepare_server_drafts(previous, cx);
+        self.hydrate_from_app_cache(cx);
         self.activate_server(process, api, health, cx);
         if let Err(err) = saved {
             self.last_error = Some(format!("Failed to save server profile: {err}"));

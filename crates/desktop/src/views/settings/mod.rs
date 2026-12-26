@@ -94,6 +94,8 @@ pub(crate) fn should_reload_on_settings_observe(
         && (!was_on_settings || loaded_for_generation != Some(next_gen))
 }
 
+pub(crate) use crate::state::{ConnectionChange, classify_connection_change};
+
 // A visit ends when Providers closes or the connection drops. Record it before
 // issuing requests so their AppState notifications cannot trigger a refresh loop.
 fn entered_providers(previous: &mut Option<u64>, state: &AppState) -> bool {
@@ -182,6 +184,7 @@ pub struct SettingsView {
     was_on_settings: bool,
     models_visit: Option<u64>,
     last_connection_generation: u64,
+    last_server_identity: Option<crate::state::ServerIdentity>,
     loaded_for_generation: Option<u64>,
     usage: Entity<usage::UsagePanel>,
     _subscriptions: Vec<Subscription>,
@@ -212,29 +215,47 @@ impl SettingsView {
             credential_inputs.insert(field.to_owned(), input);
         }
 
-        let (initial_gen, initial_api_ready, initial_on_settings) = {
+        let (initial_gen, initial_identity, initial_api_ready, initial_on_settings) = {
             let s = app_state.read(cx);
             (
                 s.connection_generation,
+                s.server_identity(),
                 s.api.is_some(),
                 s.active_section == NavSection::Settings,
             )
         };
 
         let sub = cx.observe(&app_state, |this, state, cx| {
-            let (next_gen, api_ready, on_settings) = {
+            let (next_gen, next_identity, api_ready, on_settings) = {
                 let s = state.read(cx);
                 (
                     s.connection_generation,
+                    s.server_identity(),
                     s.api.is_some(),
                     s.active_section == NavSection::Settings,
                 )
             };
             let prev_gen = this.last_connection_generation;
-            if next_gen != prev_gen {
-                this.last_connection_generation = next_gen;
-                this.loaded_for_generation = None;
-                this.reset_cached_server_data();
+            let change = classify_connection_change(
+                prev_gen,
+                next_gen,
+                this.last_server_identity.as_ref(),
+                next_identity.as_ref(),
+            );
+            match change {
+                ConnectionChange::SwitchedServer => {
+                    this.last_server_identity = next_identity.clone();
+                    this.last_connection_generation = next_gen;
+                    this.loaded_for_generation = None;
+                    this.reset_cached_server_data();
+                    this.hydrate_from_cache(next_identity.as_ref(), cx);
+                }
+                ConnectionChange::ReconnectedSameServer => {
+                    this.last_connection_generation = next_gen;
+                    this.loaded_for_generation = None;
+                    this.clear_in_flight_flags();
+                }
+                ConnectionChange::None => {}
             }
             let should_reload = should_reload_on_settings_observe(
                 api_ready,
@@ -250,7 +271,7 @@ impl SettingsView {
                 this.reload_all(cx);
             }
             this.refresh_models_on_entry(cx);
-            if on_settings || next_gen != prev_gen {
+            if on_settings || change != ConnectionChange::None {
                 cx.notify();
             }
         });
@@ -301,10 +322,13 @@ impl SettingsView {
             was_on_settings: initial_on_settings,
             models_visit: None,
             last_connection_generation: initial_gen,
+            last_server_identity: initial_identity.clone(),
             loaded_for_generation: None,
             usage,
             _subscriptions: subscriptions,
         };
+
+        view.hydrate_from_cache(initial_identity.as_ref(), cx);
 
         if initial_api_ready && initial_on_settings {
             view.loaded_for_generation = Some(initial_gen);
@@ -498,6 +522,116 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn clear_in_flight_flags(&mut self) {
+        self.cancel_oauth_background();
+        self.loading_data = false;
+        self.connectors.loading = false;
+        self.devices.clear_loading();
+        self.retention.clear_busy();
+        self.sandbox.loading = false;
+        self.background.loading = false;
+        self.cli_providers_loading = false;
+        self.cli_providers_again = false;
+    }
+
+    fn hydrate_from_cache(
+        &mut self,
+        identity: Option<&crate::state::ServerIdentity>,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(feature = "visual-snapshot")]
+        if snapshot::current().is_some() {
+            return;
+        }
+        let Some(entry) = identity.and_then(crate::client::settings_cache::load_entry) else {
+            return;
+        };
+        if let Some(cfg) = entry.config {
+            if let Ok(policy) = background::parse_runtime_policy(&cfg) {
+                self.background.policy = Some(Ok(policy));
+            }
+            self.config = Some(cfg);
+        }
+        if let Some(host) = entry.server_host {
+            self.server_host = Some(host);
+        }
+        if let Some(creds) = entry.credentials {
+            self.credentials = Some(creds);
+        }
+        if let Some(profiles) = entry.profiles {
+            self.profiles = profiles;
+        }
+        if let Some(clis) = entry.cli_providers {
+            self.cli_providers = Some(Ok(clis));
+        }
+        if let Some(subs) = entry.subscriptions
+            && self.app_state.read(cx).subscriptions.is_empty()
+        {
+            self.app_state.update(cx, |s, _| {
+                if s.subscriptions.is_empty() {
+                    s.subscriptions = subs;
+                }
+            });
+        }
+        if let Some(val) = entry.connectors_status
+            && let Ok(list) = connectors::parse_connectors(&val)
+        {
+            self.connectors.list = Some(Ok(list));
+        }
+        if let Some(val) = entry.connectors_presets {
+            self.connectors.presets = connectors::parse_presets(&val);
+        }
+        if let Some(val) = entry.devices
+            && let Ok(list) = devices::parse_devices(&val)
+        {
+            self.devices.list = Some(Ok(list));
+            self.devices.blocked = devices::parse_blocked(&val);
+        }
+        if let Some(val) = entry.pair_requests {
+            self.devices.requests = devices::parse_pair_requests(&val);
+        }
+        if let Some(val) = entry.sandbox_checkpoints
+            && let Ok(list) = sandbox::parse_checkpoints(&val)
+        {
+            self.sandbox.checkpoints = Some(Ok(list));
+        }
+        if let Some(val) = entry.sandbox_grants
+            && let Ok(list) = sandbox::parse_grants(&val)
+        {
+            self.sandbox.grants = Some(Ok(list));
+        }
+        if let Some(val) = entry.background_status
+            && let Ok(status) = background::parse_status(&val)
+        {
+            self.background.status = Some(Ok(status));
+        }
+        if let Some(val) = entry.heartbeat_settings
+            && let Ok(settings) = background::parse_settings(&val)
+        {
+            self.background.settings = Some(Ok(settings));
+        }
+        if let Some(policy) = entry.task_retention {
+            self.retention.hydrate(policy);
+        }
+    }
+
+    pub(crate) fn persist_settings_cache(
+        &self,
+        cx: &gpui::App,
+        mutate: impl FnOnce(&mut crate::client::settings_cache::CachedSettingsEntry),
+    ) {
+        #[cfg(feature = "visual-snapshot")]
+        if snapshot::current().is_some() {
+            return;
+        }
+        let state = self.app_state.read(cx);
+        let Some(identity) = state.server_identity() else {
+            return;
+        };
+        let rt = state.runtime().clone();
+        crate::client::settings_cache::update_entry(&identity, rt.handle(), mutate);
+    }
+
     fn reset_cached_server_data(&mut self) {
         self.cancel_oauth_background();
         self.config = None;
@@ -509,6 +643,7 @@ impl SettingsView {
         self.connectors.reset();
         self.devices = Default::default();
         self.retention = Default::default();
+        self.sandbox = Default::default();
         self.background = Default::default();
         self.cli_providers = None;
         self.cli_providers_loading = false;
@@ -538,7 +673,7 @@ impl SettingsView {
             self.refresh_devices(cx);
         }
         self.refresh_sandbox(cx);
-        self.refresh_background(cx);
+        self.refresh_background_with_config(false, cx);
         self.load_retention(cx);
 
         self.spawn_api(
@@ -551,25 +686,63 @@ impl SettingsView {
                     api.get_server_host(),
                 )
             },
-            move |view, (config_res, creds_res, profiles_res, host_res), _| {
+            move |view, (config_res, creds_res, profiles_res, host_res), cx| {
                 if view.last_connection_generation != conn_gen {
                     return;
                 }
                 view.loading_data = false;
+                let mut cached_cfg = None;
+                let mut cached_creds = None;
+                let mut cached_profiles = None;
+                let mut cached_host = None;
                 match config_res {
                     Ok(cfg) => {
                         view.config_error = None;
+                        view.background.policy = crate::models::keep_loaded(
+                            view.background.policy.take(),
+                            background::parse_runtime_policy(&cfg),
+                        );
+                        cached_cfg = Some(cfg.clone());
                         view.config = Some(cfg);
                     }
-                    Err(err) => view.config_error = Some(err.message),
+                    Err(err) => {
+                        if view.config.is_none() {
+                            view.config_error = Some(err.message);
+                        }
+                    }
                 }
                 if let Ok(creds) = creds_res {
+                    cached_creds = Some(creds.clone());
                     view.credentials = Some(creds);
                 }
                 if let Ok(profiles) = profiles_res {
+                    cached_profiles = Some(profiles.clone());
                     view.profiles = profiles;
                 }
-                view.server_host = host_res.ok();
+                if let Ok(host) = host_res {
+                    cached_host = Some(host.clone());
+                    view.server_host = Some(host);
+                }
+                if cached_cfg.is_some()
+                    || cached_creds.is_some()
+                    || cached_profiles.is_some()
+                    || cached_host.is_some()
+                {
+                    view.persist_settings_cache(cx, |entry| {
+                        if let Some(cfg) = cached_cfg {
+                            entry.config = Some(cfg);
+                        }
+                        if let Some(creds) = cached_creds {
+                            entry.set_credentials(&creds);
+                        }
+                        if let Some(profiles) = cached_profiles {
+                            entry.profiles = Some(profiles);
+                        }
+                        if let Some(host) = cached_host {
+                            entry.server_host = Some(host);
+                        }
+                    });
+                }
             },
         );
     }
@@ -626,7 +799,11 @@ impl SettingsView {
                 view.cli_providers_loading = false;
                 match res {
                     Ok(clis) => {
+                        let cached_clis = clis.clone();
                         view.cli_providers = Some(Ok(clis));
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.cli_providers = Some(cached_clis);
+                        });
                         view.settle_cli_install();
                     }
                     Err(err) if matches!(view.cli_providers, Some(Ok(_))) => {
@@ -712,6 +889,9 @@ impl SettingsView {
                     view.saving_credentials = false;
                     match res {
                         Ok(creds) => {
+                            view.persist_settings_cache(cx, |entry| {
+                                entry.set_credentials(&creds);
+                            });
                             view.credentials = Some(creds);
                             view.close_key_dialog(&field_owned);
                             view.pending_clear_credential_inputs.push(field_owned);
@@ -743,6 +923,9 @@ impl SettingsView {
                 view.saving_credentials = false;
                 match res {
                     Ok(creds) => {
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.set_credentials(&creds);
+                        });
                         view.credentials = Some(creds);
                         view.close_key_dialog(&field_owned);
                         view.pending_clear_credential_inputs.push(field_owned);

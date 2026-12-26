@@ -20,7 +20,7 @@ pub use sidebar_state::{
 };
 
 /// Height of the header rows at the window's top edge (the app sidebar's header, page titles,
-/// transcript pill, inspector close), which drag the window and share the macOS traffic
+/// transcript pill, details button), which drag the window and share the macOS traffic
 /// lights' centre line, as tall as a macOS toolbar. There is no separate window header row.
 pub const WINDOW_HEADER_HEIGHT: gpui::Pixels = gpui::px(52.0);
 
@@ -356,7 +356,7 @@ mod native_window {
 }
 
 /// An icon button of a header row: bare in the app sidebar's, on a `theme::toolbar_group` in a
-/// page's.
+/// page's. One that stands alone there is a `theme::glass_button`.
 pub fn header_icon_button(
     id: impl Into<gpui::ElementId>,
     icon: gpui_kit_assets::IconName,
@@ -371,22 +371,61 @@ pub fn header_icon_button(
         .child(gpui_component::Icon::new(icon).size(crate::theme::ICON_LG))
 }
 
-/// Closes a panel that has no header row of its own: it floats over the panel as that scrolls, on
-/// the line of the page's header row.
-pub fn panel_close(
-    id: impl Into<gpui::ElementId>,
-    rush: &crate::theme::RushTheme,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+/// Shows or hides the details beside a page, as an inspector's button does in a Mac toolbar. It
+/// ends the page's header row and keeps that place while the panel slides in under it or away, so
+/// the press that hides the details can be taken back on the spot. Lay it over both, last.
+pub fn details_toggle(
+    app_state: &gpui::Entity<crate::state::AppState>,
+    id: &'static str,
+    shown: bool,
+    act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
 ) -> gpui::Div {
-    use crate::theme::{TOOLBAR_HEIGHT, action_icon, toolbar_group};
     use gpui::{ParentElement as _, Styled as _};
-    let around = (WINDOW_HEADER_HEIGHT - TOOLBAR_HEIGHT) / 2.0;
-    let close = action_icon(id, gpui_kit_assets::IconName::X, "Close panel").on_click(on_click);
+    let label = if shown {
+        "Hide details"
+    } else {
+        "Show details"
+    };
     gpui::div()
         .absolute()
-        .top(around)
-        .right(around)
-        .child(toolbar_group([close], rush))
+        .top(DETAILS_TOGGLE_INSET)
+        .right(DETAILS_TOGGLE_INSET)
+        .child(
+            header_glass_button(
+                app_state,
+                id,
+                gpui_kit_assets::IconName::PanelRight,
+                label,
+                act,
+            )
+            .toggled(shown),
+        )
+}
+
+/// The system's button is pressed above everything the page draws, also above the scrim of
+/// "Needs You", which any press beside the sheet closes.
+fn header_glass_button(
+    app_state: &gpui::Entity<crate::state::AppState>,
+    id: &'static str,
+    icon: gpui_kit_assets::IconName,
+    label: &'static str,
+    act: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> crate::theme::GlassButton {
+    let app_state = app_state.clone();
+    crate::theme::glass_button(id, icon, label, move |window, cx| {
+        app_state.update(cx, |state, cx| state.close_needs_you(cx));
+        act(window, cx);
+    })
+}
+
+/// The same room above [`details_toggle`] and beside it, so it follows the window's corner.
+const DETAILS_TOGGLE_INSET: gpui::Pixels = gpui::px(8.0);
+
+/// Right padding of a header row that [`details_toggle`] ends, with `share` of the panel on
+/// screen: the panel carries the button past the row's end, the row itself gives it room.
+pub fn row_end(pad: gpui::Pixels, share: f32) -> gpui::Pixels {
+    let toggle = crate::theme::TOOLBAR_HEIGHT + DETAILS_TOGGLE_INSET * 2.0;
+    pad.max(toggle * (1.0 - share.clamp(0.0, 1.0)))
 }
 
 #[cfg(test)]
@@ -453,6 +492,21 @@ mod tests {
         assert!(TRAFFIC_LIGHTS_ORIGIN.y + light <= WINDOW_HEADER_HEIGHT);
         assert_eq!(
             TRAFFIC_LIGHTS_ORIGIN.y * 2.0 + light,
+            WINDOW_HEADER_HEIGHT,
+            "centred in the row"
+        );
+    }
+
+    // Failure cases: a long name in the header row runs under the details button; the row keeps
+    // that room while the panel holds the button; the button leaves the row's centre line.
+    #[test]
+    fn a_header_row_makes_room_for_the_details_button_as_the_panel_leaves() {
+        let toggle = DETAILS_TOGGLE_INSET + crate::theme::TOOLBAR_HEIGHT;
+        assert!(row_end(px(16.0), 0.0) >= toggle + px(8.0));
+        assert_eq!(row_end(px(16.0), 1.0), px(16.0), "the panel holds it");
+        assert!(row_end(px(16.0), 0.5) < row_end(px(16.0), 0.0));
+        assert_eq!(
+            DETAILS_TOGGLE_INSET * 2.0 + crate::theme::TOOLBAR_HEIGHT,
             WINDOW_HEADER_HEIGHT,
             "centred in the row"
         );

@@ -52,8 +52,8 @@ use rushdino_desktop::views::settings::snapshot::{
 };
 use rushdino_desktop::views::{
     board::pull_request_snapshot, channels::snapshot as channels_snapshot,
-    chat::dev::snapshot as dev_snapshot, chat::routines::snapshot as routines_snapshot,
-    chat::telegram::snapshot as telegram_snapshot, connect::snapshot as connect_snapshot,
+    chat::routines::snapshot as routines_snapshot, chat::telegram::snapshot as telegram_snapshot,
+    chat::trace::snapshot as dev_snapshot, connect::snapshot as connect_snapshot,
     github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
@@ -101,20 +101,15 @@ fn page_x0(w: f32) -> f32 {
     side_width(w)
 }
 
-/// Centre of Brain's tab `index` (Memory, Skills, Learning) in the header row: after the app
-/// sidebar, or after the notch when it is hidden.
-fn tab_x(w: f32, index: usize) -> f32 {
-    let first = if side_width(w) > 0.0 {
-        side_width(w) + 112.0
+/// Centre of the Skills tab, after Memory in the Brain header.
+fn skills_tab_x(w: f32) -> f32 {
+    let sidebar = side_width(w);
+    let memory = if sidebar > 0.0 {
+        sidebar + 112.0
     } else {
         221.0
     };
-    first + [0.0, 72.0, 144.0][index]
-}
-
-/// Centre of Learning's section `index` (Health, Agenda, Research) in the second row.
-fn sub_x(w: f32, index: usize) -> f32 {
-    side_width(w) + 55.0 + [0.0, 60.0, 129.0][index]
+    memory + 72.0
 }
 
 /// How far a point right of the old 48 px icon rail moved with the app sidebar.
@@ -135,7 +130,11 @@ const EXPECTED_NO_EFFECT: &[&str] = &[
     "telegram_dialog_busy_escape",
     "telegram_dialog_overview_enter",
     "brain_search_hidden",
+    "home_inspector_back",
 ];
+
+/// The button that shows and hides the details beside a chat, at the window's top right.
+const DETAILS_TOGGLE: ClickAt = |w, _| (w - 26.0, 26.0);
 
 /// The inspector's "Model" row.
 const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
@@ -591,6 +590,11 @@ fn scenes() -> Vec<Scene> {
         },
         scene("groups_chat", setup_groups, true),
         scene("groups_details", setup_groups_details, false),
+        click_scene(
+            "groups_details_hidden",
+            setup_groups_details,
+            DETAILS_TOGGLE,
+        ),
         steps_scene(
             "groups_new_invalid",
             setup_home,
@@ -633,8 +637,15 @@ fn scenes() -> Vec<Scene> {
             &[],
             Some("enter"),
         ),
-        // Inspector close button (top right).
-        click_scene("home_inspector_closed", setup_home, |w, _| (w - 36.0, 23.0)),
+        // The details button (top right) hides the inspector, and brings it back from the same spot.
+        click_scene("home_inspector_closed", setup_home, DETAILS_TOGGLE),
+        steps_scene(
+            "home_inspector_back",
+            setup_home,
+            Some(DETAILS_TOGGLE),
+            &[DETAILS_TOGGLE],
+            None,
+        ),
         // Inspector Work button opens that task's dialog on the Board.
         click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
@@ -909,15 +920,8 @@ fn scenes() -> Vec<Scene> {
         steps_scene(
             "brain_collapsed_skills",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[],
-            Some("cmd-\\"),
-        ),
-        steps_scene(
-            "brain_collapsed_learning",
-            setup_brain_learning,
-            Some(|w, _| (tab_x(w, 2), 23.0)),
-            &[|w, _| (sub_x(w, 1), 66.0)],
             Some("cmd-\\"),
         ),
         steps_scene(
@@ -934,22 +938,17 @@ fn scenes() -> Vec<Scene> {
                 (472.0 + shift(w), 610.0)
             })
         },
-        // A staged Guidance item: its row's marker, then its inspector's title.
-        scene("brain_staged", setup_brain_learning, false),
-        click_scene("brain_staged_inspector", setup_brain_learning, |w, _| {
-            (472.0 + shift(w), 152.0)
-        }),
         click_scene("brain_history", setup_brain, |w, _| (w - 56.0, 66.0)),
         click_scene(
             "brain_history_undo_failed",
             setup_brain_undo_failed,
             |w, _| (w - 56.0, 66.0),
         ),
-        click_scene("brain_skills", setup_brain, |w, _| (tab_x(w, 1), 23.0)),
+        click_scene("brain_skills", setup_brain, |w, _| (skills_tab_x(w), 23.0)),
         steps_scene(
             "brain_skill_inspector",
             setup_brain,
-            Some(|w, _| (tab_x(w, 1), 23.0)),
+            Some(|w, _| (skills_tab_x(w), 23.0)),
             &[|w, _| (536.0 + shift(w), 152.0)],
             None,
         ),
@@ -2018,7 +2017,7 @@ fn capture_scene(
     settle(cx);
     if let Some(id) = dev_snapshot::initial_trace() {
         cx.update_window(window, |_, window, app| {
-            rushdino_desktop::views::chat::dev::open_trace(app_state.clone(), id, window, app);
+            rushdino_desktop::views::chat::trace::open_trace(app_state.clone(), id, window, app);
         })
         .expect("open trace browser");
         settle(cx);
@@ -6347,25 +6346,6 @@ fn setup_brain_error(state: &mut AppState) {
     state.active_section = NavSection::Brain;
     state.brain = BrainData::default();
     state.brain.records = BrainLoad::Failed("The server timed out.".to_owned());
-}
-
-fn learning_fixture() -> BrainData {
-    let mut data = brain_fixture();
-    if let BrainLoad::Ready(records) = &mut data.records {
-        let staged = DerivedRecord {
-            id: "rec-staged".to_owned(),
-            scope: "global".to_owned(),
-            kind: "guidance".to_owned(),
-            text: "Always paste failing test names before fixing.".to_owned(),
-            status: "staged".to_owned(),
-            evidence: vec!["msg-1".to_owned(), "msg-2".to_owned()],
-            created_at: "2026-12-03T06:00:00Z".to_owned(),
-            updated_at: "2026-12-03T06:00:00Z".to_owned(),
-            ..Default::default()
-        };
-        records.insert(0, staged);
-    }
-    data
 }
 
 // ---------------------------------------------------------------------------------------------

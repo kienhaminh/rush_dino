@@ -26,6 +26,16 @@ pub(super) struct RetentionState {
     error: Option<String>,
 }
 
+impl RetentionState {
+    pub(super) fn hydrate(&mut self, policy: Policy) {
+        self.current = Some(policy);
+    }
+
+    pub(super) fn clear_busy(&mut self) {
+        self.busy = false;
+    }
+}
+
 struct Editor {
     fields: [Entity<InputState>; 3],
     _subscriptions: [Subscription; 3],
@@ -86,22 +96,29 @@ impl SettingsView {
             return;
         }
         let generation = self.last_connection_generation;
-        self.retention = RetentionState {
-            busy: true,
-            ..Default::default()
-        };
+        self.retention.busy = true;
+        self.retention.error = None;
         cx.notify();
         self.spawn_api(
             cx,
             async move { api.task_retention().await },
-            move |view, result, _| {
+            move |view, result, cx| {
                 if generation != view.last_connection_generation {
                     return;
                 }
                 view.retention.busy = false;
                 match result {
-                    Ok(policy) => view.retention.current = Some(policy),
-                    Err(err) => view.retention.error = Some(plain_reason(&err.message)),
+                    Ok(policy) => {
+                        view.retention.current = Some(policy);
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.task_retention = Some(policy);
+                        });
+                    }
+                    Err(err) => {
+                        if view.retention.current.is_none() {
+                            view.retention.error = Some(plain_reason(&err.message));
+                        }
+                    }
                 }
             },
         );
@@ -177,7 +194,7 @@ impl SettingsView {
         self.spawn_api(
             cx,
             async move { api.update_task_retention(next).await },
-            move |view, result, _| {
+            move |view, result, cx| {
                 if view.last_connection_generation != generation {
                     return;
                 }
@@ -186,6 +203,9 @@ impl SettingsView {
                     Ok(saved) => {
                         view.retention.current = Some(saved);
                         view.retention.editor = None;
+                        view.persist_settings_cache(cx, |entry| {
+                            entry.task_retention = Some(saved);
+                        });
                     }
                     Err(err) => view.retention.error = Some(plain_reason(&err.message)),
                 }
@@ -306,5 +326,18 @@ mod tests {
             assert!(shortens(current, parse(values).unwrap()));
         }
         assert!(!shortens(current, parse(["5", "12", "22"]).unwrap()));
+    }
+
+    #[test]
+    fn hydrate_and_reload_flags_preserve_current_policy() {
+        let mut state = RetentionState::default();
+        let policy = parse(["7", "30", "90"]).unwrap();
+        state.hydrate(policy);
+        state.busy = true;
+        state.error = None;
+        assert_eq!(state.current, Some(policy));
+        state.clear_busy();
+        assert!(!state.busy);
+        assert_eq!(state.current, Some(policy));
     }
 }

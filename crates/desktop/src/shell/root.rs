@@ -354,7 +354,7 @@ impl Render for RootShell {
             && !gated
             && !covered
             && super::notch_shows(shown, super::traffic_lights_hidden(window)))
-        .then(|| notch::show_sidebar_notch(&rush, window));
+        .then(|| notch::show_sidebar_notch(&self.app_state, window));
         // The connection state owns this dialog. A successful connection, a
         // cancelled switch and navigation to Settings all dismiss it here.
         if show_connect != self.connect_view.is_some() {

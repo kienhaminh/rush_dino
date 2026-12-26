@@ -143,6 +143,7 @@ impl SettingsView {
         if self.sandbox.loading {
             return;
         }
+        let conn_gen = self.last_connection_generation;
         self.sandbox.loading = true;
         self.spawn_api(
             cx,
@@ -152,18 +153,38 @@ impl SettingsView {
                     api.get_json("/api/security/grants")
                 )
             },
-            |view, (checkpoints, grants), _| {
+            move |view, (checkpoints, grants), cx| {
+                if view.last_connection_generation != conn_gen {
+                    return;
+                }
                 view.sandbox.loading = false;
-                view.sandbox.checkpoints = Some(
-                    checkpoints
-                        .map_err(|err| err.message)
-                        .and_then(|value| parse_checkpoints(&value)),
-                );
-                view.sandbox.grants = Some(
-                    grants
-                        .map_err(|err| err.message)
-                        .and_then(|value| parse_grants(&value)),
-                );
+                let prev_checkpoints = view.sandbox.checkpoints.take();
+                let next_checkpoints = checkpoints
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_checkpoints);
+                view.sandbox.checkpoints =
+                    crate::models::keep_loaded(prev_checkpoints, next_checkpoints);
+
+                let prev_grants = view.sandbox.grants.take();
+                let next_grants = grants
+                    .as_ref()
+                    .map_err(|err| err.message.clone())
+                    .and_then(parse_grants);
+                view.sandbox.grants = crate::models::keep_loaded(prev_grants, next_grants);
+
+                let cached_checkpoints = checkpoints.ok();
+                let cached_grants = grants.ok();
+                if cached_checkpoints.is_some() || cached_grants.is_some() {
+                    view.persist_settings_cache(cx, |entry| {
+                        if let Some(val) = cached_checkpoints {
+                            entry.sandbox_checkpoints = Some(val);
+                        }
+                        if let Some(val) = cached_grants {
+                            entry.sandbox_grants = Some(val);
+                        }
+                    });
+                }
             },
         );
     }

@@ -7,7 +7,7 @@ pub mod mermaid;
 pub mod tree;
 
 use gpui::{
-    AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::{clipboard::Clipboard, h_flex, v_flex};
@@ -40,23 +40,16 @@ pub(crate) fn source_copy(id: SharedString, source: String) -> Clipboard {
         .accessibility_label("Copy source")
 }
 
-/// A framed part of a message (a record's fields, a part's source) on `surface`, with its
+/// A part of a message set apart as one group (a record's fields, a part's source), with its
 /// `buttons` in a column of their own at the top right, so none covers the content. It never
 /// names its kind: the message says what it is.
-pub(crate) fn part_frame(
-    surface: Hsla,
-    content: AnyElement,
-    buttons: Vec<AnyElement>,
-    rush: RushTheme,
-) -> Div {
+pub(crate) fn part_frame(content: AnyElement, buttons: Vec<AnyElement>, rush: RushTheme) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
         .items_start()
         .rounded(RADIUS_LG)
-        .bg(surface)
-        .border_1()
-        .border_color(rush.border)
+        .bg(rush.inset())
         .overflow_hidden()
         .child(div().flex_1().min_w_0().child(content))
         .child(
@@ -86,7 +79,6 @@ pub(crate) fn render_mono_source(
     div()
         .id(scroll_id)
         .w_full()
-        .bg(rush.sunken)
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .px_3()

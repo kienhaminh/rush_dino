@@ -17,8 +17,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
 use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use rushdino_dino::portrait::State;
-pub(crate) use transition::render_presence_avatar;
 pub(super) use transition::static_presence_avatar;
+pub(crate) use transition::{Moves, render_presence_avatar};
 
 /// Main waits on the operator only for its own questions. A teammate's question shows up in the
 /// same chat but comes from the teammate's run; that teammate is the one waiting.
@@ -456,7 +456,15 @@ pub fn render_pinned_status_bar(
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
     let status = SharedString::from(presence.status_line_with_work(step, work, agent));
     let avatar = if presence.is_busy() {
-        render_presence_avatar("chat-status-face", agent, id_hint, 24.0, presence, work)
+        render_presence_avatar(
+            "chat-status-face",
+            agent,
+            id_hint,
+            24.0,
+            presence,
+            work,
+            Moves::OnHover,
+        )
     } else {
         static_presence_avatar(agent, id_hint, 24.0, presence, cx)
     };

@@ -1,17 +1,16 @@
 use gpui::{
-    AnyElement, FontWeight, HighlightStyle, IntoElement, ParentElement as _, SharedString,
-    StyleRefinement, Styled as _, div, prelude::FluentBuilder as _, rems,
+    AnyElement, HighlightStyle, IntoElement, ParentElement as _, SharedString, StyleRefinement,
+    Styled as _, div, rems,
 };
 use gpui_component::{
-    Icon, h_flex,
     text::{TextView, TextViewStyle},
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::theme::{
-    ICON_SM, RADIUS_MD, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
-    TYPE_TITLE, TypeScale as _,
+    RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_SECONDARY, TYPE_TITLE, TagTone,
+    TypeScale as _, callout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -538,54 +537,22 @@ pub fn render_markdown(
                     rush_prose_text_view(chunk_id, prose, rush, md_style.clone())
                 }
                 MarkdownChunk::Callout { kind, body } => {
-                    let (bg, border, accent) = match kind {
-                        CalloutKind::Note => (
-                            rush.accent_surface,
-                            rush.accent.opacity(0.45),
-                            rush.accent_text,
-                        ),
-                        CalloutKind::Tip => (
-                            rush.success_surface,
-                            rush.success.opacity(0.45),
-                            rush.success,
-                        ),
-                        CalloutKind::Important => (
-                            rush.accent_surface,
-                            rush.accent.opacity(0.6),
-                            rush.accent_text,
-                        ),
-                        CalloutKind::Warning => (
-                            rush.attention_surface,
-                            rush.attention.opacity(0.5),
-                            rush.attention,
-                        ),
-                        CalloutKind::Caution => {
-                            (rush.danger_surface, rush.danger.opacity(0.5), rush.danger)
-                        }
+                    let tone = match kind {
+                        CalloutKind::Note | CalloutKind::Important => TagTone::Accent,
+                        CalloutKind::Tip => TagTone::Success,
+                        CalloutKind::Warning => TagTone::Attention,
+                        CalloutKind::Caution => TagTone::Danger,
                     };
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .p_3()
-                        .gap_1p5()
-                        .rounded(RADIUS_MD)
-                        .bg(bg)
-                        .border_1()
-                        .border_color(border)
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .type_size(TYPE_MICRO)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(accent)
-                                .child(Icon::new(kind.icon()).size(ICON_SM).text_color(accent))
-                                .child(kind.label()),
-                        )
-                        .when(!body.is_empty(), |col| {
-                            col.child(rush_prose_text_view(chunk_id, body, rush, md_style.clone()))
-                        })
-                        .into_any_element()
+                    let body = (!body.is_empty())
+                        .then(|| rush_prose_text_view(chunk_id, body, rush, md_style.clone()));
+                    callout(
+                        kind.icon(),
+                        tone,
+                        Some(kind.label().into()),
+                        div().w_full().children(body),
+                        &rush,
+                    )
+                    .into_any_element()
                 }
             }
         }))
