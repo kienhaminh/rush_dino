@@ -1547,6 +1547,15 @@ pub fn render_transcript_area(
     }
 
     if is_empty {
+        if view.app_state().read(cx).chat_history_loaded() {
+            let sync_key = format!("{}:{}", cache_key.conversation_id, active_bot.id);
+            if view.transcript_sync_key != sync_key {
+                view.transcript_sync_key = sync_key;
+                view.transcript_entering.clear();
+                view.last_pinned_status = None;
+                view.pinned_status_height = px(0.0);
+            }
+        }
         view.transcript_cache_key = Some(cache_key);
         if !view.transcript_rows.is_empty() {
             view.transcript_rows = Arc::new(Vec::new());

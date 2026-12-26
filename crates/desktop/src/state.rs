@@ -260,6 +260,12 @@ struct OptimisticMessage {
     message: ChatMessage,
 }
 
+struct OptimisticDirectMessage {
+    bot_id: String,
+    base_len: usize,
+    message: TeamMessage,
+}
+
 pub(crate) struct OpenGroupChat(pub String);
 impl gpui::EventEmitter<OpenGroupChat> for AppState {}
 
@@ -359,6 +365,7 @@ pub struct AppState {
     pub loading_older_messages: bool,
     pub team_activity: Vec<TeamMessage>,
     pub direct_bot_messages: Vec<TeamMessage>,
+    pending_optimistic_direct_messages: Vec<OptimisticDirectMessage>,
     /// The bot whose direct chat (`direct_bot_messages`) has had its first answer.
     pub direct_messages_loaded_for: Option<String>,
     pub peer_direct_previews: HashMap<String, TeamMessage>,
@@ -852,6 +859,7 @@ impl AppState {
             loading_older_messages: false,
             team_activity: Vec::new(),
             direct_bot_messages: Vec::new(),
+            pending_optimistic_direct_messages: Vec::new(),
             direct_messages_loaded_for: None,
             peer_direct_previews: HashMap::new(),
             conversation_state: None,
@@ -1688,6 +1696,7 @@ impl AppState {
         self.loading_older_messages = false;
         self.team_activity.clear();
         self.direct_bot_messages.clear();
+        self.pending_optimistic_direct_messages.clear();
         self.direct_messages_loaded_for = None;
         self.peer_direct_previews.clear();
         self.conversation_state = None;
@@ -2307,6 +2316,7 @@ impl AppState {
                     self.direct_messages_loaded_for = None;
                 }
                 self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
+                self.pending_optimistic_direct_messages.clear();
                 self.refresh_direct_bot_messages(bot_id, cx);
             } else {
                 self.refresh_team_activity(cx);
@@ -2868,8 +2878,9 @@ impl AppState {
                             }
                         });
                     }
-                    if state.direct_bot_messages != page.items {
-                        state.direct_bot_messages = page.items;
+                    let merged = state.apply_optimistic_to_direct_messages(&target_id, page.items);
+                    if state.direct_bot_messages != merged {
+                        state.direct_bot_messages = merged;
                         state.direct_messages_version =
                             state.direct_messages_version.wrapping_add(1);
                     }
@@ -3057,7 +3068,7 @@ impl AppState {
             let target_bot = bot_id.clone();
             let peer_feed = self.peer_feed.clone();
             let optimistic_id = format!("optimistic-{}", uuid::Uuid::new_v4());
-            self.direct_bot_messages.push(TeamMessage {
+            let optimistic_msg = TeamMessage {
                 id: optimistic_id.clone(),
                 from_agent: "operator".to_owned(),
                 to_agent: target_bot.clone(),
@@ -3071,7 +3082,14 @@ impl AppState {
                 mission_id: None,
                 loop_id: None,
                 rich_content: None,
-            });
+            };
+            self.pending_optimistic_direct_messages
+                .push(OptimisticDirectMessage {
+                    bot_id: target_bot.clone(),
+                    base_len: self.server_direct_message_count(),
+                    message: optimistic_msg.clone(),
+                });
+            self.direct_bot_messages.push(optimistic_msg);
             self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
             cx.notify();
             self.spawn_tokio(
@@ -3090,12 +3108,7 @@ impl AppState {
                         state.refresh_agents(cx);
                     }
                     Err(err) => {
-                        let before = state.direct_bot_messages.len();
-                        state.direct_bot_messages.retain(|m| m.id != optimistic_id);
-                        if state.direct_bot_messages.len() != before {
-                            state.direct_messages_version =
-                                state.direct_messages_version.wrapping_add(1);
-                        }
+                        state.remove_optimistic_direct_message(&optimistic_id, cx);
                         state.last_error = Some(err.message);
                     }
                 },
@@ -3161,9 +3174,9 @@ impl AppState {
                 Ok::<_, crate::client::ApiError>(run)
             },
             move |state, result, cx| {
-                state.remove_optimistic_message(&optimistic_id, cx);
                 let sent = result.is_ok();
                 if let Err(err) = result {
+                    state.remove_optimistic_message(&optimistic_id, cx);
                     // No model to run on: the connect panel in place of the chat box says so,
                     // not an error card.
                     let no_model = err.code.as_deref() == Some("provider_error");
@@ -3438,19 +3451,46 @@ impl AppState {
             .count()
     }
 
+    fn server_direct_message_count(&self) -> usize {
+        self.direct_bot_messages
+            .iter()
+            .filter(|m| !m.id.starts_with("optimistic-"))
+            .count()
+    }
+
     fn apply_optimistic_to_snapshot(
         &mut self,
         conversation_id: &str,
         snapshot_messages: Arc<Vec<ChatMessage>>,
     ) -> Arc<Vec<ChatMessage>> {
-        self.pending_optimistic_messages.retain(|opt| {
+        let mut matched = vec![false; snapshot_messages.len()];
+        let mut kept = Vec::with_capacity(self.pending_optimistic_messages.len());
+        let mut min_next_base_len: usize = 0;
+        for mut opt in std::mem::take(&mut self.pending_optimistic_messages) {
             if opt.conversation_id != conversation_id {
-                return true;
+                kept.push(opt);
+                continue;
             }
-            !snapshot_messages.iter().skip(opt.base_len).any(|m| {
-                m.role == crate::models::ChatRole::User && m.content == opt.message.content
-            })
-        });
+            let effective_base = opt.base_len.max(min_next_base_len);
+            let target = opt.message.content.trim();
+            if let Some((idx, _)) = snapshot_messages
+                .iter()
+                .enumerate()
+                .skip(effective_base)
+                .find(|(idx, m)| {
+                    !matched[*idx]
+                        && m.role == crate::models::ChatRole::User
+                        && m.content.trim() == target
+                })
+            {
+                matched[idx] = true;
+                min_next_base_len = min_next_base_len.max(idx + 1);
+            } else {
+                opt.base_len = effective_base;
+                kept.push(opt);
+            }
+        }
+        self.pending_optimistic_messages = kept;
         let pending: Vec<ChatMessage> = self
             .pending_optimistic_messages
             .iter()
@@ -3465,6 +3505,50 @@ impl AppState {
         Arc::new(merged)
     }
 
+    fn apply_optimistic_to_direct_messages(
+        &mut self,
+        bot_id: &str,
+        mut items: Vec<TeamMessage>,
+    ) -> Vec<TeamMessage> {
+        let mut matched = vec![false; items.len()];
+        let mut kept = Vec::with_capacity(self.pending_optimistic_direct_messages.len());
+        let mut min_next_base_len: usize = 0;
+        for mut opt in std::mem::take(&mut self.pending_optimistic_direct_messages) {
+            if opt.bot_id != bot_id {
+                kept.push(opt);
+                continue;
+            }
+            let effective_base = opt.base_len.max(min_next_base_len);
+            let target = opt.message.content.trim();
+            if let Some((idx, _)) =
+                items
+                    .iter()
+                    .enumerate()
+                    .skip(effective_base)
+                    .find(|(idx, m)| {
+                        !matched[*idx]
+                            && is_human(&m.from_agent)
+                            && m.to_agent == bot_id
+                            && m.content.trim() == target
+                    })
+            {
+                matched[idx] = true;
+                min_next_base_len = min_next_base_len.max(idx + 1);
+            } else {
+                opt.base_len = effective_base;
+                kept.push(opt);
+            }
+        }
+        self.pending_optimistic_direct_messages = kept;
+        items.extend(
+            self.pending_optimistic_direct_messages
+                .iter()
+                .filter(|opt| opt.bot_id == bot_id)
+                .map(|opt| opt.message.clone()),
+        );
+        items
+    }
+
     fn remove_optimistic_message(&mut self, optimistic_id: &str, cx: &mut Context<Self>) {
         self.pending_optimistic_messages
             .retain(|opt| opt.message.id != optimistic_id);
@@ -3477,6 +3561,17 @@ impl AppState {
                 .collect();
             self.messages = Arc::new(filtered);
             self.messages_version = self.messages_version.wrapping_add(1);
+            cx.notify();
+        }
+    }
+
+    fn remove_optimistic_direct_message(&mut self, optimistic_id: &str, cx: &mut Context<Self>) {
+        self.pending_optimistic_direct_messages
+            .retain(|opt| opt.message.id != optimistic_id);
+        let before = self.direct_bot_messages.len();
+        self.direct_bot_messages.retain(|m| m.id != optimistic_id);
+        if self.direct_bot_messages.len() != before {
+            self.direct_messages_version = self.direct_messages_version.wrapping_add(1);
             cx.notify();
         }
     }
@@ -4020,6 +4115,193 @@ mod tests {
         assert_eq!(state.messages.len(), 2);
         assert_eq!(state.messages[1].id, "m2");
         assert!(state.pending_optimistic_messages.is_empty());
+    }
+
+    fn test_direct_message(id: &str, from: &str, to: &str, content: &str) -> TeamMessage {
+        TeamMessage {
+            id: id.to_owned(),
+            from_agent: from.to_owned(),
+            to_agent: to.to_owned(),
+            content: content.to_owned(),
+            read: true,
+            created_at: "2026-12-26T00:00:00Z".to_owned(),
+            state: "pending".to_owned(),
+            reply_to_message_id: None,
+            failure_reason: None,
+            kind: None,
+            mission_id: None,
+            loop_id: None,
+            rich_content: None,
+        }
+    }
+
+    #[test]
+    fn optimistic_message_matches_trimmed_server_content() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        state.messages = Arc::new(vec![test_message("m1", ChatRole::User, "hi")]);
+        state.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conv_id.clone(),
+            base_len: state.server_message_count(),
+            message: test_message("optimistic-1", ChatRole::User, "  hello  "),
+        });
+
+        let persisted = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "hi"),
+                test_message("m2", ChatRole::User, "hello"),
+            ]),
+            state: None,
+            live_draft: None,
+            loaded: true,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(persisted);
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].id, "m2");
+        assert!(state.pending_optimistic_messages.is_empty());
+    }
+
+    #[test]
+    fn duplicate_optimistic_messages_reconcile_one_to_one() {
+        let mut state = AppState::new_idle();
+        let conv_id = state.active_conversation_id.clone();
+
+        state.messages = Arc::new(vec![test_message("m1", ChatRole::User, "start")]);
+        state.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conv_id.clone(),
+            base_len: state.server_message_count(),
+            message: test_message("optimistic-1", ChatRole::User, "ok"),
+        });
+        state.pending_optimistic_messages.push(OptimisticMessage {
+            conversation_id: conv_id.clone(),
+            base_len: state.server_message_count(),
+            message: test_message("optimistic-2", ChatRole::User, "ok"),
+        });
+
+        // First server snapshot persists only the first "ok": second optimistic entry stays.
+        let one_persisted = FeedSnapshot {
+            conversation_id: conv_id.clone(),
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "start"),
+                test_message("m2", ChatRole::User, "ok"),
+            ]),
+            state: None,
+            live_draft: None,
+            loaded: true,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(one_persisted.clone());
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[1].id, "m2");
+        assert_eq!(state.messages[2].id, "optimistic-2");
+        assert_eq!(state.pending_optimistic_messages.len(), 1);
+
+        // A repeated stale snapshot with only the first "ok" must not prune optimistic-2.
+        state.apply_feed_snapshot_outcome(one_persisted);
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[2].id, "optimistic-2");
+        assert_eq!(state.pending_optimistic_messages.len(), 1);
+
+        // Once both are persisted, the second optimistic entry is pruned cleanly.
+        let both_persisted = FeedSnapshot {
+            conversation_id: conv_id,
+            messages: Arc::new(vec![
+                test_message("m1", ChatRole::User, "start"),
+                test_message("m2", ChatRole::User, "ok"),
+                test_message("m3", ChatRole::User, "ok"),
+            ]),
+            state: None,
+            live_draft: None,
+            loaded: true,
+            has_older: false,
+            loading_older: false,
+            connected: true,
+            error: None,
+            failed_runs: Vec::new(),
+        };
+        state.apply_feed_snapshot_outcome(both_persisted);
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[1].id, "m2");
+        assert_eq!(state.messages[2].id, "m3");
+        assert!(state.pending_optimistic_messages.is_empty());
+    }
+
+    #[test]
+    fn optimistic_direct_messages_survive_stale_refresh_and_reconcile_one_to_one() {
+        let mut state = AppState::new_idle();
+        let bot_id = "reviewer";
+
+        state.direct_bot_messages = vec![test_direct_message("d1", "operator", bot_id, "hi")];
+        state
+            .pending_optimistic_direct_messages
+            .push(OptimisticDirectMessage {
+                bot_id: bot_id.to_owned(),
+                base_len: state.server_direct_message_count(),
+                message: test_direct_message("optimistic-1", "operator", bot_id, "ping"),
+            });
+        state
+            .pending_optimistic_direct_messages
+            .push(OptimisticDirectMessage {
+                bot_id: bot_id.to_owned(),
+                base_len: state.server_direct_message_count(),
+                message: test_direct_message("optimistic-2", "operator", bot_id, "ping"),
+            });
+
+        // Stale refresh before server writes either message: both optimistic rows stay.
+        let stale = state.apply_optimistic_to_direct_messages(
+            bot_id,
+            vec![test_direct_message("d1", "operator", bot_id, "hi")],
+        );
+        assert_eq!(stale.len(), 3);
+        assert_eq!(stale[1].id, "optimistic-1");
+        assert_eq!(stale[2].id, "optimistic-2");
+
+        // Server persists the first "ping": only optimistic-1 is pruned.
+        let first_only = state.apply_optimistic_to_direct_messages(
+            bot_id,
+            vec![
+                test_direct_message("d1", "operator", bot_id, "hi"),
+                test_direct_message("d2", "operator", bot_id, "ping"),
+            ],
+        );
+        assert_eq!(first_only.len(), 3);
+        assert_eq!(first_only[1].id, "d2");
+        assert_eq!(first_only[2].id, "optimistic-2");
+
+        // Repeated stale refresh with only d2 still preserves optimistic-2.
+        let first_again = state.apply_optimistic_to_direct_messages(
+            bot_id,
+            vec![
+                test_direct_message("d1", "operator", bot_id, "hi"),
+                test_direct_message("d2", "operator", bot_id, "ping"),
+            ],
+        );
+        assert_eq!(first_again.len(), 3);
+        assert_eq!(first_again[2].id, "optimistic-2");
+
+        // Both persisted: queue clears completely.
+        let both = state.apply_optimistic_to_direct_messages(
+            bot_id,
+            vec![
+                test_direct_message("d1", "operator", bot_id, "hi"),
+                test_direct_message("d2", "operator", bot_id, "ping"),
+                test_direct_message("d3", "operator", bot_id, "ping"),
+            ],
+        );
+        assert_eq!(both.len(), 3);
+        assert_eq!(both[2].id, "d3");
+        assert!(state.pending_optimistic_direct_messages.is_empty());
     }
 
     #[test]
