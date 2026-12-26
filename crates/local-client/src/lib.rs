@@ -7,6 +7,7 @@ pub mod connection;
 pub mod executor;
 pub mod policy;
 pub mod registry;
+pub mod skills;
 pub mod task_manager;
 pub mod tools;
 

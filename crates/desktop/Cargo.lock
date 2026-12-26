@@ -6711,10 +6711,13 @@ name = "rushdino-local-client"
 version = "0.1.10"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "dirs 5.0.1",
  "futures",
  "globset",
  "hex",
+ "image",
+ "libc",
  "regex",
  "rushdino-client-rpc",
  "serde",

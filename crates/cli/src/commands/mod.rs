@@ -7,6 +7,7 @@ pub mod devices;
 pub mod doctor;
 pub mod doctor_remote;
 pub mod downgrade;
+pub mod groups;
 pub mod health;
 pub mod images;
 pub mod init;

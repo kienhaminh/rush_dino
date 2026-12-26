@@ -136,19 +136,28 @@ impl SkillManager {
 
     /// Loads one enabled skill as a bounded, path-stable snapshot for agent tools.
     pub fn snapshot(&self, name: &str) -> Result<LoadedSkill> {
+        self.snapshot_if_installed(name)?
+            .ok_or_else(|| AppError::Validation(format!("skill {name} is not installed")))
+    }
+
+    /// Loads one enabled skill if installed on disk, returning `Ok(None)` when absent.
+    /// Still returns `Err` for invalid names, disabled skills, escapes, or malformed files.
+    pub fn snapshot_if_installed(&self, name: &str) -> Result<Option<LoadedSkill>> {
         skill_format::validate_name(name)?;
         if self.is_disabled(name) {
             return Err(AppError::Validation(format!("skill {name} is disabled")));
         }
 
-        let (document, path, bytes) = self.read_document(name)?;
-        Ok(LoadedSkill {
+        let Some((document, path, bytes)) = self.read_document_if_installed(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(LoadedSkill {
             name: document.frontmatter.name,
             description: document.frontmatter.description,
             instructions: document.body,
             path: path.to_string_lossy().into_owned(),
             hash: rushdino_common::digest::sha256_hex(bytes),
-        })
+        }))
     }
 
     /// Returns `true` when `name` is an enabled playbook skill marked `read_only: "true"`.
@@ -238,24 +247,36 @@ impl SkillManager {
     }
 
     fn read_document(&self, name: &str) -> Result<(SkillDocument, PathBuf, Vec<u8>)> {
+        self.read_document_if_installed(name)?
+            .ok_or_else(|| AppError::Validation(format!("skill {name} is not installed")))
+    }
+
+    fn read_document_if_installed(
+        &self,
+        name: &str,
+    ) -> Result<Option<(SkillDocument, PathBuf, Vec<u8>)>> {
         skill_format::validate_name(name)?;
-        let root = self
-            .skills_dir
-            .canonicalize()
-            .map_err(|error| skill_io_error(name, error))?;
-        let path = self
-            .skills_dir
-            .join(name)
-            .join("SKILL.md")
-            .canonicalize()
-            .map_err(|error| skill_io_error(name, error))?;
+        let root = match self.skills_dir.canonicalize() {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
+        let path = match self.skills_dir.join(name).join("SKILL.md").canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
         if !path.starts_with(&root) {
             return Err(rushdino_common::AppError::Validation(format!(
                 "skill {name} resolves outside the skills directory"
             )));
         }
 
-        let file = fs::File::open(&path).map_err(|error| skill_io_error(name, error))?;
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
         let file_len = file.metadata()?.len();
         if file_len > MAX_SKILL_FILE_BYTES {
             return Err(rushdino_common::AppError::Validation(format!(
@@ -276,7 +297,7 @@ impl SkillManager {
             ))
         })?;
         let document = skill_format::parse_installed(name, content)?;
-        Ok((document, path, bytes))
+        Ok(Some((document, path, bytes)))
     }
 
     pub fn save(&self, skill: &Skill) -> Result<PathBuf> {
@@ -371,7 +392,7 @@ impl SkillManager {
     }
 }
 
-fn score_skill(
+pub(crate) fn score_skill(
     normalized_query: &str,
     terms: &[String],
     name_lower: &str,

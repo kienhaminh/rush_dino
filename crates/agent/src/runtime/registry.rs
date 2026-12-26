@@ -1,10 +1,15 @@
 //! Unified `RuntimeRegistry`: tracks all available execution runtimes (`Cloud Sandbox`
 //! and connected `Device`s such as MacBook, Windows, Mac Mini) and their capabilities/tools.
 
-use std::{collections::BTreeMap, sync::RwLock};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, RwLock, Weak},
+};
 
-use rushdino_client_rpc::{DeviceDescriptor, RemoteToolSpec};
+use rushdino_client_rpc::{DeviceDescriptor, RemoteSkillSummary, RemoteToolSpec};
 use serde::{Deserialize, Serialize};
+
+use crate::client_gateway::ClientGateway;
 
 pub const CLOUD_RUNTIME_ID: &str = "cloud";
 
@@ -27,6 +32,8 @@ pub struct RuntimeDescriptor {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub tools: Vec<RemoteToolSpec>,
+    #[serde(default)]
+    pub skills: Vec<RemoteSkillSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected_at_unix: Option<u64>,
 }
@@ -46,6 +53,7 @@ impl RuntimeDescriptor {
                 "mcp".into(),
             ],
             tools: Vec::new(),
+            skills: Vec::new(),
             connected_at_unix: None,
         }
     }
@@ -59,6 +67,7 @@ impl RuntimeDescriptor {
             arch: device.arch,
             capabilities: device.capabilities,
             tools: device.tools,
+            skills: device.skills,
             connected_at_unix: Some(device.connected_at_unix),
         }
     }
@@ -66,6 +75,7 @@ impl RuntimeDescriptor {
 
 pub struct RuntimeRegistry {
     runtimes: RwLock<BTreeMap<String, RuntimeDescriptor>>,
+    client_gateway: RwLock<Option<Weak<dyn ClientGateway>>>,
 }
 
 impl Default for RuntimeRegistry {
@@ -80,7 +90,23 @@ impl RuntimeRegistry {
         map.insert(CLOUD_RUNTIME_ID.to_owned(), RuntimeDescriptor::cloud());
         Self {
             runtimes: RwLock::new(map),
+            client_gateway: RwLock::new(None),
         }
+    }
+
+    pub fn set_client_gateway(&self, gateway: Arc<dyn ClientGateway>) {
+        *self
+            .client_gateway
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(&gateway));
+    }
+
+    pub fn client_gateway(&self) -> Option<Arc<dyn ClientGateway>> {
+        self.client_gateway
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade)
     }
 
     pub fn register_device(&self, descriptor: DeviceDescriptor) {
@@ -160,6 +186,41 @@ impl RuntimeRegistry {
                 r.kind == RuntimeKind::Device && r.tools.iter().any(|t| t.name == tool_name)
             })
             .map(|r| r.name.clone())
+            .collect()
+    }
+
+    /// All `(device_name, summary)` pairs advertised by online devices, optionally scoped
+    /// to a single `runtime_id`.
+    pub(crate) fn device_skills(
+        &self,
+        runtime_id: Option<&str>,
+    ) -> Vec<(String, RemoteSkillSummary)> {
+        self.runtimes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|r| {
+                r.kind == RuntimeKind::Device && runtime_id.is_none_or(|id| r.runtime_id == id)
+            })
+            .flat_map(|r| {
+                r.skills
+                    .iter()
+                    .cloned()
+                    .map(move |skill| (r.name.clone(), skill))
+            })
+            .collect()
+    }
+
+    /// `(device_id, device_name)` pairs of online devices advertising `skill_name`.
+    pub(crate) fn devices_providing_skill(&self, skill_name: &str) -> Vec<(String, String)> {
+        self.runtimes
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|r| {
+                r.kind == RuntimeKind::Device && r.skills.iter().any(|s| s.name == skill_name)
+            })
+            .map(|r| (r.runtime_id.clone(), r.name.clone()))
             .collect()
     }
 }

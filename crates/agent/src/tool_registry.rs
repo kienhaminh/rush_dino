@@ -208,6 +208,18 @@ impl ToolRegistry {
             .collect()
     }
 
+    /// Dynamic tools (`Mcp` and connected `Client`) the live configuration offers, keeping each
+    /// source bucket intact so overlapping tools from multiple connected devices remain addressable.
+    fn enabled_dynamic_tools_unmerged(&self) -> Vec<Arc<dyn Tool>> {
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        entries
+            .iter()
+            .filter(|(source, _)| source.is_dynamic())
+            .flat_map(|(_, tools)| tools.iter().cloned())
+            .filter(|tool| !self.is_disabled(tool.name()))
+            .collect()
+    }
+
     /// Every registered tool across all sources (core, MCP, and client), deduplicated.
     pub fn all_registered_tools(&self) -> Vec<Arc<dyn Tool>> {
         let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
@@ -563,7 +575,7 @@ impl SessionToolContext {
         let external = self
             .external
             .as_ref()
-            .map(|registry| registry.enabled_dynamic_tools())
+            .map(|registry| registry.enabled_dynamic_tools_unmerged())
             .unwrap_or_default();
         for tool in self.visible_tools().chain(&external) {
             if !registry.is_disabled(tool.name()) {
@@ -780,3 +792,52 @@ mod session_ctx_tests;
 #[cfg(test)]
 #[path = "tool_registry_skill_tests.rs"]
 mod skill_tests;
+
+#[cfg(test)]
+mod multi_device_tests {
+    use super::*;
+    use crate::client_gateway::{build_client_tools, ClientGateway};
+    use rushdino_client_rpc::RemoteToolSpec;
+    use serde_json::json;
+    use std::time::Duration;
+
+    struct DummyGw;
+
+    #[async_trait::async_trait]
+    impl ClientGateway for DummyGw {
+        async fn invoke_tool(
+            &self,
+            _: &str,
+            _: &str,
+            _: serde_json::Value,
+            _: Option<Duration>,
+        ) -> rushdino_common::Result<serde_json::Value> {
+            Ok(json!("ok"))
+        }
+    }
+
+    #[test]
+    fn for_turn_preserves_overlapping_tools_from_multiple_connected_devices() {
+        let registry = Arc::new(ToolRegistry::new());
+        let gw: Arc<dyn ClientGateway> = Arc::new(DummyGw);
+        let bash_spec = RemoteToolSpec {
+            name: "bash".into(),
+            description: "local bash".into(),
+            parameters: json!({"type": "object"}),
+            category: Some("runtime".into()),
+            concurrency_safe: false,
+            timeout_secs: Some(30),
+        };
+        registry.replace_client_tools(
+            "dev-a",
+            build_client_tools("dev-a", vec![bash_spec.clone()], gw.clone()),
+        );
+        registry.replace_client_tools("dev-b", build_client_tools("dev-b", vec![bash_spec], gw));
+
+        let session = SessionToolContext::with_external(Vec::new(), registry.clone());
+        let (scoped, _) = session.for_turn(&registry);
+
+        assert!(scoped.get_client("bash", Some("dev-a")).is_some());
+        assert!(scoped.get_client("bash", Some("dev-b")).is_some());
+    }
+}

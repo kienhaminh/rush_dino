@@ -51,10 +51,11 @@ impl ExecutionRouter {
         }
 
         if let Some(pref) = invocation.context.active_runtime() {
-            if let Some(rt) = registry.runtimes().find(&pref) {
-                match rt.kind {
+            match registry.runtimes().find(&pref) {
+                Some(rt) => match rt.kind {
                     RuntimeKind::Cloud => {
                         return cloud
+                            .filter(|tool| tool.offered(&invocation.context))
                             .map(|tool| ResolvedRoute {
                                 runtime_id: CLOUD_RUNTIME_ID.to_owned(),
                                 runtime_kind: RuntimeKind::Cloud,
@@ -72,8 +73,42 @@ impl ExecutionRouter {
                                 });
                             }
                         }
+                        return cloud
+                            .filter(|tool| tool.offered(&invocation.context))
+                            .map(|tool| ResolvedRoute {
+                                runtime_id: CLOUD_RUNTIME_ID.to_owned(),
+                                runtime_kind: RuntimeKind::Cloud,
+                                tool,
+                            })
+                            .ok_or(RouteError::NotFound);
+                    }
+                },
+                None => {
+                    // Pinned runtime disconnected: allow cloud-only tools, fail closed for tools
+                    // provided by another device so we never silently reroute to the wrong machine.
+                    let client_routed =
+                        !registry.runtimes().device_names_providing(name).is_empty()
+                            && (name == "bash"
+                                || !matches!(
+                                    name,
+                                    "read" | "edit" | "write" | "glob" | "grep" | "view_image"
+                                )
+                                || should_route_to_client(
+                                    name,
+                                    &invocation.arguments,
+                                    &invocation.context,
+                                ));
+                    if client_routed {
                         return Err(RouteError::NotFound);
                     }
+                    return cloud
+                        .filter(|tool| tool.offered(&invocation.context))
+                        .map(|tool| ResolvedRoute {
+                            runtime_id: CLOUD_RUNTIME_ID.to_owned(),
+                            runtime_kind: RuntimeKind::Cloud,
+                            tool,
+                        })
+                        .ok_or(RouteError::NotFound);
                 }
             }
         }
@@ -149,7 +184,9 @@ fn should_route_to_client(
         return false;
     }
     let raw_target = match tool_name {
-        "read" | "edit" | "write" | "glob" | "grep" => args.get("path").and_then(|v| v.as_str()),
+        "read" | "edit" | "write" | "glob" | "grep" | "view_image" => {
+            args.get("path").and_then(|v| v.as_str())
+        }
         "bash" => args.get("cwd").and_then(|v| v.as_str()),
         _ => return true,
     };
@@ -158,7 +195,7 @@ fn should_route_to_client(
         return false;
     };
 
-    if raw == "~" || raw.starts_with("~/") {
+    if raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") || is_windows_absolute(raw) {
         return true;
     }
 
@@ -173,6 +210,15 @@ fn should_route_to_client(
         }
     }
     true
+}
+
+fn is_windows_absolute(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    raw.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'))
 }
 
 #[cfg(test)]
@@ -245,6 +291,7 @@ mod tests {
             arch: "aarch64".into(),
             capabilities: vec!["fs".into()],
             tools: specs.clone(),
+            skills: Vec::new(),
             connected_at_unix: 1,
         });
         let client_tools = build_client_tools(id, specs, gw);
@@ -420,5 +467,271 @@ mod tests {
             ExecutionRouter::resolve(&registry, &space_read),
             Err(RouteError::AmbiguousRuntime { .. })
         ));
+    }
+
+    #[test]
+    fn device_pin_falls_back_to_cloud_only_tools_and_routes_view_image() {
+        use rushdino_providers::{types::AnthropicAuth, AnthropicProvider, Provider};
+
+        let registry = ToolRegistry::new();
+        registry.register(DummyCloud("memory"));
+        registry.register(DummyCloud("bash"));
+        registry.register(DummyCloud("view_image"));
+        register_device(&registry, "dev-mbp", "MacBook", vec!["bash", "view_image"]);
+        register_device(&registry, "dev-mini", "Mac Mini", vec!["mini_only"]);
+
+        let vision_provider = Arc::new(Provider::Anthropic(AnthropicProvider::new(
+            "test".into(),
+            AnthropicAuth::ApiKey {
+                api_key: "mock".into(),
+            },
+        )));
+
+        // Pinned to MacBook: cloud-only `memory` falls back to Cloud, device tools go to MacBook,
+        // and a tool provided only by Mac Mini still fails with NotFound.
+        let pinned = ToolContext {
+            turn_provider: Some(vision_provider.clone()),
+            ..Default::default()
+        };
+        pinned.set_active_runtime(Some("MacBook".into()));
+
+        let mem = ToolInvocation {
+            call_id: "m1".into(),
+            tool_name: "memory".into(),
+            arguments: json!({}),
+            context: pinned.clone(),
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &mem)
+                .unwrap()
+                .runtime_kind,
+            RuntimeKind::Cloud
+        );
+
+        let dev_view = ToolInvocation {
+            call_id: "v1".into(),
+            tool_name: "view_image".into(),
+            arguments: json!({"path": "relative.png"}),
+            context: pinned.clone(),
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &dev_view)
+                .unwrap()
+                .runtime_id,
+            "dev-mbp"
+        );
+
+        let other_dev = ToolInvocation {
+            call_id: "o1".into(),
+            tool_name: "mini_only".into(),
+            arguments: json!({}),
+            context: pinned,
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &other_dev),
+            Err(RouteError::NotFound)
+        ));
+
+        // Without pinning: view_image routes relative paths to Cloud and ~/ or / paths to Device.
+        let unpinned = ToolContext {
+            turn_provider: Some(vision_provider.clone()),
+            ..Default::default()
+        };
+        let rel_view = ToolInvocation {
+            call_id: "v2".into(),
+            tool_name: "view_image".into(),
+            arguments: json!({"path": "shot.png"}),
+            context: unpinned.clone(),
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &rel_view)
+                .unwrap()
+                .runtime_kind,
+            RuntimeKind::Cloud
+        );
+        for local_path in ["~/Desktop/frame.png", "/tmp/frame.png"] {
+            let local_view = ToolInvocation {
+                call_id: "v3".into(),
+                tool_name: "view_image".into(),
+                arguments: json!({"path": local_path}),
+                context: unpinned.clone(),
+            };
+            assert_eq!(
+                ExecutionRouter::resolve(&registry, &local_view)
+                    .unwrap()
+                    .runtime_id,
+                "dev-mbp",
+                "{local_path}"
+            );
+        }
+
+        // DesktopSpace and LegacyPinnedFolder keep view_image on Cloud.
+        for binding in [
+            crate::space_binding::SpaceBinding::desktop("space-file-doc"),
+            crate::space_binding::SpaceBinding::legacy_pinned("m-fenced", "/tmp/fenced"),
+        ] {
+            let ctx = ToolContext {
+                space_binding: binding,
+                turn_provider: Some(vision_provider.clone()),
+                ..Default::default()
+            };
+            ctx.set_active_runtime(Some("MacBook".into()));
+            let inv = ToolInvocation {
+                call_id: "v4".into(),
+                tool_name: "view_image".into(),
+                arguments: json!({"path": "~/Desktop/frame.png"}),
+                context: ctx,
+            };
+            assert_eq!(
+                ExecutionRouter::resolve(&registry, &inv)
+                    .unwrap()
+                    .runtime_kind,
+                RuntimeKind::Cloud
+            );
+        }
+    }
+
+    #[test]
+    fn fork_subagent_falls_back_to_cloud_disconnected_pin_fails_closed_and_windows_paths_route() {
+        struct UnofferedCloud(&'static str);
+        #[async_trait::async_trait]
+        impl Tool for UnofferedCloud {
+            fn name(&self) -> &str {
+                self.0
+            }
+            fn description(&self) -> &str {
+                "cloud"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+            fn metadata(&self) -> ToolMetadata {
+                ToolMetadata::builtin(self.0, ToolCategory::Files)
+            }
+            fn offered(&self, _: &ToolContext) -> bool {
+                false
+            }
+            async fn execute_with_context(
+                &self,
+                _: &ToolContext,
+                _: serde_json::Value,
+            ) -> rushdino_common::Result<String> {
+                Ok("cloud".into())
+            }
+        }
+
+        let registry = ToolRegistry::new();
+        registry.register(DummyCloud("read"));
+        registry.register(DummyCloud("bash"));
+        registry.register(DummyCloud("memory"));
+        registry.register(UnofferedCloud("view_image"));
+        register_device(
+            &registry,
+            "dev-mbp",
+            "MacBook",
+            vec!["read", "bash", "view_image"],
+        );
+        register_device(
+            &registry,
+            "dev-mini",
+            "Mac Mini",
+            vec!["read", "view_image"],
+        );
+
+        // Fork subagent runs as TurnAuthority::Background while inheriting parent's device pin.
+        let bg_pinned = ToolContext {
+            turn: crate::caller::TurnAuthority::Background,
+            ..Default::default()
+        };
+        bg_pinned.set_active_runtime(Some("dev-mbp".into()));
+        for tool_name in ["read", "bash"] {
+            let inv = ToolInvocation {
+                call_id: format!("bg-{tool_name}"),
+                tool_name: tool_name.into(),
+                arguments: json!({"path": "~/file.txt"}),
+                context: bg_pinned.clone(),
+            };
+            assert_eq!(
+                ExecutionRouter::resolve(&registry, &inv)
+                    .unwrap()
+                    .runtime_kind,
+                RuntimeKind::Cloud,
+                "{tool_name}"
+            );
+        }
+        // Non-offered cloud view_image stays blocked even when falling back from device.
+        let bg_view = ToolInvocation {
+            call_id: "bg-view".into(),
+            tool_name: "view_image".into(),
+            arguments: json!({"path": "~/shot.png"}),
+            context: bg_pinned,
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &bg_view),
+            Err(RouteError::NotFound)
+        ));
+
+        // Disconnected pinned device must NOT silently route to dev-mini, while cloud-only memory works.
+        let gone_pin = ToolContext::default();
+        gone_pin.set_active_runtime(Some("dev-gone".into()));
+        let gone_read = ToolInvocation {
+            call_id: "gone-read".into(),
+            tool_name: "read".into(),
+            arguments: json!({"path": "~/file.txt"}),
+            context: gone_pin.clone(),
+        };
+        assert!(matches!(
+            ExecutionRouter::resolve(&registry, &gone_read),
+            Err(RouteError::NotFound)
+        ));
+        let gone_mem = ToolInvocation {
+            call_id: "gone-mem".into(),
+            tool_name: "memory".into(),
+            arguments: json!({}),
+            context: gone_pin,
+        };
+        assert_eq!(
+            ExecutionRouter::resolve(&registry, &gone_mem)
+                .unwrap()
+                .runtime_kind,
+            RuntimeKind::Cloud
+        );
+
+        // Windows paths route to a single connected device even from a Unix server.
+        let single = ToolRegistry::new();
+        single.register(DummyCloud("read"));
+        single.register(DummyCloud("view_image"));
+        register_device(&single, "dev-win", "WinPC", vec!["read", "view_image"]);
+        let vision_provider = Arc::new(rushdino_providers::Provider::Anthropic(
+            rushdino_providers::AnthropicProvider::new(
+                "test".into(),
+                rushdino_providers::types::AnthropicAuth::ApiKey {
+                    api_key: "mock".into(),
+                },
+            ),
+        ));
+        let win_ctx = ToolContext {
+            turn_provider: Some(vision_provider),
+            ..Default::default()
+        };
+        for path in [
+            r"C:\Users\me\shot.png",
+            r"~\Desktop\a.png",
+            r"\\server\share\a.png",
+        ] {
+            for tool_name in ["read", "view_image"] {
+                let inv = ToolInvocation {
+                    call_id: format!("win-{tool_name}"),
+                    tool_name: tool_name.into(),
+                    arguments: json!({"path": path}),
+                    context: win_ctx.clone(),
+                };
+                assert_eq!(
+                    ExecutionRouter::resolve(&single, &inv).unwrap().runtime_id,
+                    "dev-win",
+                    "{tool_name} {path}"
+                );
+            }
+        }
     }
 }

@@ -25,7 +25,8 @@ async fn read_edit_write_glob_grep_and_bash_work_end_to_end() {
     fs::create_dir_all(&rd_home).unwrap();
     let exec = make_executor(&home, &rd_home);
 
-    assert_eq!(exec.specs().len(), 6);
+    assert_eq!(exec.specs().len(), 7);
+    assert!(exec.specs().iter().any(|s| s.name == "view_image"));
 
     // 1. Write new file
     let RpcMessage::ToolResult {

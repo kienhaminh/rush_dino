@@ -110,6 +110,25 @@ pub fn device_authorization(
     format!("{DEVICE_AUTH_SCHEME} {device_id}.{timestamp}.{nonce}.{signature}")
 }
 
+/// Convenience wrapper for callers holding raw 32-byte Ed25519 seed bytes.
+pub fn device_authorization_from_seed(
+    seed: &[u8; 32],
+    device_id: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    timestamp: u64,
+    nonce: &str,
+) -> String {
+    let key = SigningKey::from_bytes(seed);
+    device_authorization(&key, device_id, method, path, body, timestamp, nonce)
+}
+
+/// Returns the base64url-encoded public key corresponding to a 32-byte Ed25519 seed.
+pub fn public_key_from_seed(seed: &[u8; 32]) -> String {
+    encode_public_key(&SigningKey::from_bytes(seed).verifying_key())
+}
+
 /// Verifies a device-signed request; `key_of` returns the key of a live (not revoked) device.
 /// `path` is the request target as sent: path and query string. Returns the device id.
 pub fn verify_device_request(

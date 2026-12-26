@@ -16,12 +16,27 @@ The `rushdino` CLI manages the background server that powers RushDino Desktop an
 | `rushdino stop` | Gracefully stop the background server. |
 | `rushdino connect-code` | Generate a one-time pairing code to connect a Desktop client. |
 | `rushdino configure --help` | View options for configuring providers and server settings. |
+| `rushdino groups list` | List group conversations. |
+| `rushdino groups get <id>` | Show a group and its recent messages. |
+| `rushdino groups post --group <id> --body <text>` | Post a message to a group (`--body-file`, `-` for stdin, `--request-id`, `--parent-id`, `--silent`). |
+| `rushdino groups stop <id>` | Stop pending and running bot turns in a group. |
+| `rushdino groups task --group <id> --title <title>` | Create a Board task linked to a group. |
 | `rushdino sessions export --out chats.jsonl` | Save chats as JSON Lines for evaluation. Narrow it with `--bot <slug>`, `--since 2026-12-01` and `--until 2026-12-15` (days in local time, `--until` included). |
+
+## Targeting a remote server
+
+Pass `--server <target>` (or set `RUSHDINO_SERVER` / `RUSHDINO_URL`) to run API commands such as `groups`, `tasks`, `runs`, or `health` against a remote server instead of the local daemon:
+
+- **Saved Desktop profile:** pass `active`, the profile name, its id, or its URL. On macOS (and non-macOS dev builds), the CLI reads Desktop's `servers.json` and key file and signs requests with the paired Ed25519 device key (`RD-ED25519`). On Linux/Windows release builds where keys live in the OS keychain, pass `RUSHDINO_DEVICE_KEY`.
+- **Headless / CI:** pass an `https://` URL and provide `RUSHDINO_DEVICE_KEY` (`ed25519:<device_id>:<64-hex-seed>`). Remote servers reject the local operator secret (`RUSH_DINO_API_SECRET`).
+- Plain `http://` is only accepted for loopback addresses (`localhost`, `127.0.0.1`, `[::1]`). Local-only commands (`init`, `start`, `stop`, `restart`, `status`, `state`, `updates`, `configure`, `doctor --remote`, `reset`, `uninstall`, `upgrade`, `downgrade`) reject `--server`, `RUSHDINO_SERVER`, and `RUSHDINO_URL`.
 
 ## Environment variables
 
 - `RUSHDINO_HOME` — override the default data directory (`~/.rushdino` on macOS/Linux, `%USERPROFILE%\.rushdino` on Windows).
 - `RUSHDINO_PUBLIC_URL` — public HTTPS URL advertised when running behind a reverse proxy or container.
+- `RUSHDINO_SERVER` / `RUSHDINO_URL` — target a saved remote server profile or HTTPS URL.
+- `RUSHDINO_DEVICE_KEY` — Ed25519 device credential (`ed25519:<device_id>:<64-hex-seed>`) for headless remote CLI calls.
 
 ## Updating a server
 

@@ -125,7 +125,8 @@ pub use bot_tasks::{
     TaskCommentSummary, TurnTaskOutcome, UpdateBotTaskInput,
 };
 pub use client_gateway::{
-    build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, SharedClientGateway,
+    build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, RemoteSkillContent,
+    SharedClientGateway,
 };
 pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};

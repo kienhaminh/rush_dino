@@ -194,8 +194,14 @@ impl ToolContributor for BuiltinToolContributor {
                 }
             }),
             Arc::new(GenerateImageTool::new(self.images.clone())),
-            Arc::new(SkillSearchTool::new(self.skills.clone())),
-            Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
+            Arc::new(
+                SkillSearchTool::new(self.skills.clone()).with_runtimes(self.runtimes.clone()),
+            ),
+            Arc::new(
+                SkillLoadTool::new(self.skills.clone())
+                    .with_pool(self.pool.clone())
+                    .with_runtimes(self.runtimes.clone()),
+            ),
         ];
         if let Some(runner) = &self.subagent_runner {
             tools.push(Arc::new(subagent::SubagentTool::new(runner.clone())));

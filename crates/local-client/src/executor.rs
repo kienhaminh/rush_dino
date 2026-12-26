@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use rushdino_client_rpc::{RemoteToolSpec, RpcMessage};
+use rushdino_client_rpc::{RemoteSkillSummary, RemoteToolSpec, RpcMessage};
 use serde_json::Value;
 
 use crate::{
@@ -33,6 +33,14 @@ impl LocalToolExecutor {
 
     pub fn specs(&self) -> Vec<RemoteToolSpec> {
         self.registry.specs()
+    }
+
+    pub fn skills(&self) -> Vec<RemoteSkillSummary> {
+        crate::skills::list_skills(&self.policy)
+    }
+
+    pub fn read_skill(&self, name: &str) -> Result<(String, String), String> {
+        crate::skills::read_skill(&self.policy, name)
     }
 
     pub fn cancel(&self, request_id: &str) -> bool {
