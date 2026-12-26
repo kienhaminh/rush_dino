@@ -129,7 +129,21 @@ release_id=$(lookup_release) || die 'Cannot identify release'
 if [[ -z $release_id ]]; then
   refs=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}") || die 'Cannot inspect remote tag'
   [[ -z $refs ]] || die "Tag $tag exists without a release"
-  gh release create "$tag" --repo "$repo" --target "$commit" --title "RushDino Desktop $1" --notes $'Download RushDino for your computer:\n\n- Mac with Apple silicon: RushDino-Mac-Apple-Silicon.dmg\n- Mac with Intel: RushDino-Mac-Intel.dmg\n- Windows: RushDino-Windows-x64.exe\n- Linux: RushDino-Linux-x64.tar.gz\n\nZIPs are also available for Mac. Compatibility filenames are retained for automatic updates.' --draft --latest=false
+  base_notes=$'Download RushDino for your computer:\n\n- Mac with Apple silicon: RushDino-Mac-Apple-Silicon.dmg\n- Mac with Intel: RushDino-Mac-Intel.dmg\n- Windows: RushDino-Windows-x64.exe\n- Linux: RushDino-Linux-x64.tar.gz\n\nZIPs are also available for Mac. Compatibility filenames are retained for automatic updates.'
+  changelog_script="$source_dir/scripts/changelog.py"
+  if [[ ! -f "$changelog_script" ]]; then
+    changelog_script="$root/scripts/changelog.py"
+  fi
+  changelog_notes=""
+  if [[ -f "$source_dir/CHANGELOG.md" && -f "$changelog_script" ]]; then
+    changelog_notes="$(python3 "$changelog_script" render "$source_dir/CHANGELOG.md" "$tag" --repo "$repo")"
+  fi
+  if [[ -n "$changelog_notes" ]]; then
+    release_notes="${changelog_notes}"$'\n\n'"## Downloads"$'\n\n'"${base_notes}"
+  else
+    release_notes="$base_notes"
+  fi
+  gh release create "$tag" --repo "$repo" --target "$commit" --title "RushDino Desktop $1" --notes "$release_notes" --draft --latest=false
   release_id=$(lookup_release) || die 'Cannot identify newly created draft'
   [[ -n $release_id ]] || die 'New draft not found in release list'
 fi

@@ -76,7 +76,8 @@ elif args[0] == 'api':
     elif args[-1].endswith('/releases/17'): print(json.dumps(release()))
     else: sys.exit('Unexpected API call')
 elif args[:2] == ['release','create']:
-    save({'id':17,'tag_name':args[2], 'target_commitish':args[args.index('--target')+1], 'draft':True, 'assets':[]})
+    notes = args[args.index('--notes')+1] if '--notes' in args else ''
+    save({'id':17,'tag_name':args[2], 'target_commitish':args[args.index('--target')+1], 'draft':True, 'assets':[], 'body': notes})
 elif args[:2] == ['release','upload']:
     r=release(); p=pathlib.Path(args[-1]); data=p.read_bytes()
     shutil.copy(p, state.parent / ('asset-' + p.name))
@@ -167,6 +168,37 @@ else: sys.exit('Unexpected gh action')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('target commit does not match', result.stderr)
         self.assertNotIn('release upload', self.log.read_text())
+
+    def test_release_notes_include_changelog_and_compare_link(self):
+        self.write(
+            'scripts/changelog.py',
+            (SCRIPT.parent / 'changelog.py').read_text(encoding='utf-8'),
+            executable=True,
+        )
+        self.write(
+            'CHANGELOG.md',
+            '# Changelog\n\n'
+            '## Unreleased\n\n'
+            '## v0.1.4 (2026-12-26)\n\n'
+            '* Desktop: keep sent messages in place\n\n'
+            '## v0.1.3 (2026-12-25)\n\n'
+            '* Desktop: earlier release\n',
+        )
+        self.run_git('add', 'CHANGELOG.md', 'scripts/changelog.py')
+        self.run_git('commit', '-m', 'Add changelog for release')
+        self.commit = self.run_git('rev-parse', 'HEAD').strip()
+        self.run_git('push', 'origin', 'main')
+
+        result = self.run_release('v0.1.4')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        release = json.loads(self.state.read_text())
+        self.assertIn("## What's Changed", release['body'])
+        self.assertIn('* Desktop: keep sent messages in place', release['body'])
+        self.assertIn(
+            '**Full Changelog**: https://github.com/owner/repo/compare/desktop-v0.1.3...desktop-v0.1.4',
+            release['body'],
+        )
+        self.assertIn('## Downloads', release['body'])
 
 
 if __name__ == '__main__':

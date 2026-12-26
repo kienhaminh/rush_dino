@@ -16,6 +16,7 @@
 - For model changes, keep provider settings out of shared prompts and preserve operator instructions, tool contracts and required output formats.
 - When changing prompts, tool guidance or injected context, cross-check the Context Manager (`TurnContext::prepare` in [bootstrap.rs](crates/agent/src/engine/bootstrap.rs)). Keep each rule in one place. Inspect the assembled requests for Main and affected peers. Check that instructions appear once, agree with each other and keep the cache prefix stable across turns.
 - After a task's branch is merged into `dev`, remove that task's worktree and delete its branch locally and on the remote. Leave other worktrees and branches alone.
+- Changelog: for each user-facing change, add one short bullet (under ~15 words) under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) formatted as `* <Area>: <what changed for the user>` (append `(#PR)` when known; combine follow-up commits for one change into one bullet, describe visible behavior rather than code internals, and skip internal-only refactors or test-only edits). `scripts/release.sh` promotes `## Unreleased` and publishes it to CLI (`v*`) and Desktop (`desktop-v*`) GitHub Releases.
 
 ## Verification
 

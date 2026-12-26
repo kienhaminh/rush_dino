@@ -139,6 +139,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           path: dist
@@ -178,10 +179,25 @@ jobs:
               extra_args+=(--prerelease)
             fi
             notes=$'Download RushDino Desktop for macOS (Apple silicon):\n\n- Installer: `RushDino-Mac-Apple-Silicon.dmg`\n- In-app updater archive: `rushdino-desktop-macos-aarch64.zip`\n\nSHA-256 checksums are attached alongside each file.'
-            gh release create "$TAG" dist/* \
-              --verify-tag \
-              --title "RushDino Desktop $DISPLAY_VERSION" \
-              --notes "$notes" \
-              --generate-notes \
-              "${extra_args[@]}"
+            if [[ -f CHANGELOG.md && -f scripts/changelog.py ]]; then
+              python3 scripts/changelog.py render CHANGELOG.md "$TAG" --repo "$GH_REPO" > changelog-notes.md
+            fi
+            if [[ -s changelog-notes.md ]]; then
+              {
+                cat changelog-notes.md
+                printf '\n## Downloads\n\n%s\n' "$notes"
+              } > release-notes.md
+              gh release create "$TAG" dist/* \
+                --verify-tag \
+                --title "RushDino Desktop $DISPLAY_VERSION" \
+                --notes-file release-notes.md \
+                "${extra_args[@]}"
+            else
+              gh release create "$TAG" dist/* \
+                --verify-tag \
+                --title "RushDino Desktop $DISPLAY_VERSION" \
+                --notes "$notes" \
+                --generate-notes \
+                "${extra_args[@]}"
+            fi
           fi
