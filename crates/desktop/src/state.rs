@@ -413,6 +413,14 @@ pub struct AppState {
     /// The team chat beside an open file, as the operator last left it. It starts closed, so a
     /// file opens with the whole window. For this session only.
     pub file_panel: bool,
+    /// Built-in Browser global surface state (persists tabs across page switches).
+    pub browser_open: bool,
+    pub browser_expanded: bool,
+    pub browser_width_ratio: f32,
+    pub browser_pending_url: Option<String>,
+    /// Currently selected Group ID (used as default feedback target in split mode).
+    pub active_group_id: Option<String>,
+    pub active_group_title: Option<String>,
     /// Telegram status per bot id, for the inspector's Communication row.
     pub telegram_status: HashMap<String, BotTelegramStatus>,
     /// Outside work (Telegram, routines, Dreaming) this server stopped for a move to another one.
@@ -894,6 +902,12 @@ impl AppState {
             open_file_page: None,
             file_request: None,
             file_panel: false,
+            browser_open: false,
+            browser_expanded: false,
+            browser_width_ratio: 0.5,
+            browser_pending_url: None,
+            active_group_id: None,
+            active_group_title: None,
             telegram_status: HashMap::new(),
             hand_over: None,
             server_gate_waived: None,
@@ -2117,6 +2131,104 @@ impl AppState {
         self.board_task_id = None;
         self.select_bot(Some(bot_id), cx);
         self.navigate(NavSection::Chat, cx);
+    }
+
+    /// Opens the Built-in Browser globally. When `expanded` is `None`, keeps the current mode
+    /// (defaults to Split side-by-side).
+    pub fn open_browser(
+        &mut self,
+        url: Option<String>,
+        expanded: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser_open = true;
+        if let Some(expanded) = expanded {
+            self.browser_expanded = expanded;
+        }
+        if let Some(url) = url.filter(|u| !u.trim().is_empty()) {
+            self.browser_pending_url = Some(url);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser_open = !self.browser_open;
+        cx.notify();
+    }
+
+    pub fn close_browser(&mut self, cx: &mut Context<Self>) {
+        self.browser_open = false;
+        self.browser_expanded = false;
+        cx.notify();
+    }
+
+    pub fn set_browser_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        if self.browser_expanded != expanded {
+            self.browser_expanded = expanded;
+            cx.notify();
+        }
+    }
+
+    pub fn set_browser_width_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        let clamped = ratio.clamp(0.3, 0.75);
+        if (self.browser_width_ratio - clamped).abs() > 0.001 {
+            self.browser_width_ratio = clamped;
+            cx.notify();
+        }
+    }
+
+    /// The API base URL of the currently connected server, if any.
+    pub fn active_server_api_url(&self) -> Option<String> {
+        self.active_server
+            .as_ref()
+            .and_then(|info| info.api_url.clone())
+    }
+
+    /// Default feedback destination inferred from the screen currently visible beside the browser.
+    pub fn current_feedback_target(&self) -> crate::browser::pins::PinTarget {
+        if self.active_section == NavSection::Groups
+            && let Some(group_id) = &self.active_group_id
+        {
+            let title = self
+                .active_group_title
+                .clone()
+                .unwrap_or_else(|| "Group".to_owned());
+            return crate::browser::pins::PinTarget::Group {
+                group_id: group_id.clone(),
+                title,
+            };
+        }
+        if let Some(bot_id) = self.active_peer_bot_id() {
+            let name = self
+                .agents
+                .iter()
+                .find(|a| a.matches_id(&bot_id))
+                .map_or_else(|| bot_id.clone(), |a| a.name.clone());
+            return crate::browser::pins::PinTarget::Peer { bot_id, name };
+        }
+        crate::browser::pins::PinTarget::Main
+    }
+
+    /// Switches to Split mode and opens the target bot or group chat beside the browser.
+    pub fn jump_to_feedback_target(
+        &mut self,
+        target: &crate::browser::pins::PinTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser_open = true;
+        self.browser_expanded = false;
+        match target {
+            crate::browser::pins::PinTarget::Main => {
+                self.select_bot(None, cx);
+                self.navigate(NavSection::Chat, cx);
+            }
+            crate::browser::pins::PinTarget::Peer { bot_id, .. } => {
+                self.open_bot_chat(bot_id.clone(), cx);
+            }
+            crate::browser::pins::PinTarget::Group { group_id, .. } => {
+                self.open_group_chat(group_id.clone(), cx);
+            }
+        }
     }
 
     pub(crate) fn delete_completed_task(&mut self, id: String, cx: &mut Context<Self>) {

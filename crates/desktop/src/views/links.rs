@@ -18,6 +18,80 @@ use crate::theme::{ICON_LG, RADIUS_LG, RADIUS_MD, RushTheme, TYPE_MICRO, TypeSca
 struct LinkTarget(WeakEntity<AppState>);
 impl Global for LinkTarget {}
 
+/// Tracks the `http(s)://` URL currently under the pointer inside rendered Markdown so
+/// right-click menus can offer "Open in" (Built-in / External) and "Copy Link".
+#[derive(Default)]
+struct HoveredWebLink(Option<String>);
+impl Global for HoveredWebLink {}
+
+pub fn is_web_url(href: &str) -> bool {
+    let lower = href.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+pub fn set_hovered_web_link(url: &str, cx: &mut App) {
+    if !is_web_url(url) {
+        return;
+    }
+    if cx.try_global::<HoveredWebLink>().is_none() {
+        cx.set_global(HoveredWebLink::default());
+    }
+    cx.global_mut::<HoveredWebLink>().0 = Some(url.trim().to_owned());
+}
+
+pub fn clear_hovered_web_link(url: &str, cx: &mut App) {
+    if let Some(state) = cx.try_global::<HoveredWebLink>()
+        && state.0.as_deref() == Some(url.trim())
+    {
+        cx.global_mut::<HoveredWebLink>().0 = None;
+    }
+}
+
+pub fn hovered_web_link(cx: &App) -> Option<String> {
+    cx.try_global::<HoveredWebLink>().and_then(|s| s.0.clone())
+}
+
+pub fn open_in_built_in_browser(href: &str, cx: &mut App) {
+    if !crate::browser::AVAILABLE {
+        let _ = open::that(href);
+        return;
+    }
+    let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
+        let _ = open::that(href);
+        return;
+    };
+    let url = href.trim().to_owned();
+    let _ = target.update(cx, |state, cx| state.open_browser(Some(url), None, cx));
+}
+
+pub fn open_external_link(href: &str) {
+    let _ = open::that(href.trim());
+}
+
+/// Shared right-click menu items for any `http(s)://` link: "Open in" submenu (Built-in /
+/// External) and "Copy Link".
+pub fn web_link_context_menu(
+    menu: crate::theme::menu::Menu,
+    href: String,
+) -> crate::theme::menu::Menu {
+    use crate::theme::menu::{Menu, MenuItem};
+    let built_in_url = href.clone();
+    let external_url = href.clone();
+    let copy_url = href;
+    let open_in = Menu::default()
+        .item(
+            MenuItem::new("Built-in Browser")
+                .on_click(move |_, _, cx| open_in_built_in_browser(&built_in_url, cx)),
+        )
+        .item(MenuItem::new("External Browser").on_click(move |_, _, _| {
+            open_external_link(&external_url);
+        }));
+    menu.submenu("Open in", open_in)
+        .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_url.clone()));
+        }))
+}
+
 #[derive(Clone)]
 enum SourceImageState {
     Loading,
@@ -195,7 +269,11 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             let _ = target.update(cx, |state, cx| state.open_file(&space_id, &path, cx));
         }
         MessageLink::External => {
-            let _ = open::that(href);
+            if is_web_url(href) && crate::browser::AVAILABLE {
+                open_in_built_in_browser(href, cx);
+            } else {
+                let _ = open::that(href);
+            }
         }
         MessageLink::Ignored => {}
     }

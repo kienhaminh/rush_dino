@@ -44,6 +44,7 @@
           "group": "Workspaces",
           "pages": [
             "guides/spaces",
+            "guides/browser",
             "guides/music"
           ]
         },

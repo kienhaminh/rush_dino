@@ -420,9 +420,24 @@ impl RenderOnce for SlackMessageRow {
             });
         match menu {
             Some(menu) => row
-                .context_menu(move |m, window, cx| menu(m, window, cx))
+                .context_menu(move |m, window, cx| {
+                    let m = if let Some(href) = crate::views::links::hovered_web_link(cx) {
+                        crate::views::links::web_link_context_menu(m, href).separator()
+                    } else {
+                        m
+                    };
+                    menu(m, window, cx)
+                })
                 .into_any_element(),
-            None => row.into_any_element(),
+            None => row
+                .context_menu(move |m, _, cx| {
+                    if let Some(href) = crate::views::links::hovered_web_link(cx) {
+                        crate::views::links::web_link_context_menu(m, href)
+                    } else {
+                        m
+                    }
+                })
+                .into_any_element(),
         }
     }
 }

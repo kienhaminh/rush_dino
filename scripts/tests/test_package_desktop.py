@@ -63,6 +63,15 @@ class PackageDesktopTests(unittest.TestCase):
         self.stub_bin = self.root / "RushDino"
         self.stub_bin.write_bytes(b"#!/bin/sh\necho RushDino\n")
         self.stub_bin.chmod(0o755)
+        self.cef_dir = self.root / "stub-cef"
+        cef_bin = self.cef_dir / "Chromium Embedded Framework.framework" / "Chromium Embedded Framework"
+        cef_bin.parent.mkdir(parents=True, exist_ok=True)
+        cef_bin.write_bytes(b"stub cef")
+        self.stub_helper = self.root / "rushdino-cef-helper"
+        self.stub_helper.write_text(
+            f"#!/bin/sh\nif [ \"$1\" = \"--print-cef-dir\" ]; then echo \"{self.cef_dir}\"; fi\n"
+        )
+        self.stub_helper.chmod(0o755)
         self.stub_server = self.root / "rushdino-server-stub"
         self.stub_server.write_bytes(b"#!/bin/sh\necho rushdino\n")
         self.stub_server.chmod(0o755)
@@ -119,6 +128,21 @@ class PackageDesktopTests(unittest.TestCase):
                     self.assertIn("RushDino.app/Contents/MacOS/RushDino", names)
                     self.assertIn("RushDino.app/Contents/Resources/AppIcon.icns", names)
                     self.assertIn("RushDino.app/Contents/Info.plist", names)
+                    self.assertIn(
+                        "RushDino.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
+                        names,
+                    )
+                    for helper in (
+                        "RushDino Helper",
+                        "RushDino Helper (GPU)",
+                        "RushDino Helper (Renderer)",
+                        "RushDino Helper (Plugin)",
+                        "RushDino Helper (Alerts)",
+                    ):
+                        self.assertIn(
+                            f"RushDino.app/Contents/Frameworks/{helper}.app/Contents/MacOS/{helper}",
+                            names,
+                        )
 
                     name = "RushDino.app/Contents/MacOS/RushDino"
                     mode = (zf.getinfo(name).external_attr >> 16) & 0o777
@@ -155,12 +179,25 @@ class PackageDesktopTests(unittest.TestCase):
         self.assertEqual((self.out_dir / "rushdino-desktop-macos-x86_64.zip").read_bytes(), friendly_zip.read_bytes())
         assert_sha256_file(self, friendly_zip)
         assert_sha256_file(self, self.out_dir / "rushdino-desktop-macos-x86_64.zip")
-        self.assertEqual(json.loads(dmg.read_text()), [
+        expected = [
             "Applications -> /Applications",
+            "RushDino.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
+        ]
+        for helper in sorted((
+            "RushDino Helper",
+            "RushDino Helper (Alerts)",
+            "RushDino Helper (GPU)",
+            "RushDino Helper (Plugin)",
+            "RushDino Helper (Renderer)",
+        )):
+            expected.append(f"RushDino.app/Contents/Frameworks/{helper}.app/Contents/Info.plist")
+            expected.append(f"RushDino.app/Contents/Frameworks/{helper}.app/Contents/MacOS/{helper}")
+        expected += [
             "RushDino.app/Contents/Info.plist",
             "RushDino.app/Contents/MacOS/RushDino",
             "RushDino.app/Contents/Resources/AppIcon.icns",
-        ])
+        ]
+        self.assertEqual(json.loads(dmg.read_text()), sorted(expected))
 
     def test_dmg_is_only_for_macos_targets(self):
         for target in ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"):

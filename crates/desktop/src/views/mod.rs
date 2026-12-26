@@ -1,5 +1,6 @@
 pub mod board;
 pub mod brain;
+pub mod browser;
 pub mod channels;
 pub mod chat;
 pub mod composer;
@@ -14,6 +15,7 @@ pub mod spaces;
 
 pub use board::BoardView;
 pub use brain::BrainView;
+pub use browser::BrowserPane;
 pub use channels::ChannelsView;
 pub use chat::ChatView;
 pub use connect::ServerConnectView;

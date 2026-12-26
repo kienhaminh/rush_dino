@@ -198,20 +198,68 @@ cargo_build() {
 cd "$DESKTOP_DIR"
 DESKTOP_TARGET="$(target_dir "$DESKTOP_DIR/Cargo.toml")"
 DESKTOP_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/$DESKTOP_BINARY_NAME"
-cargo_build
+HELPER_BINARY="$DESKTOP_TARGET/$BUILD_CONFIGURATION/rushdino-cef-helper"
+cargo_build --bin "$DESKTOP_BINARY_NAME" --bin rushdino-cef-helper
 cd "$ROOT_DIR"
 
 # Assemble the .app bundle.
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$APP_CONTENTS/Frameworks"
 cp "$DESKTOP_BINARY" "$APP_BINARY"
 cp "$BUNDLE_DIR/Info.plist" "$APP_CONTENTS/Info.plist"
-
 cp "$BUNDLE_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP_CONTENTS/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_NUMBER" "$APP_CONTENTS/Info.plist"
 chmod +x "$APP_BINARY"
+
+# Bundle CEF (Chromium) framework and helper apps for the Built-in Browser.
+CEF_DIR="$("$HELPER_BINARY" --print-cef-dir)"
+CEF_FRAMEWORK_SRC="$CEF_DIR/Chromium Embedded Framework.framework"
+CEF_FRAMEWORK_DST="$APP_CONTENTS/Frameworks/Chromium Embedded Framework.framework"
+[[ -d "$CEF_FRAMEWORK_SRC" ]] || { echo "Missing CEF framework at $CEF_FRAMEWORK_SRC" >&2; exit 1; }
+cp -a "$CEF_FRAMEWORK_SRC" "$CEF_FRAMEWORK_DST"
+
+bundle_cef_helper() {
+  local helper_name="$1"
+  local helper_id="$2"
+  local helper_app="$APP_CONTENTS/Frameworks/${helper_name}.app"
+  mkdir -p "$helper_app/Contents/MacOS"
+  cp "$HELPER_BINARY" "$helper_app/Contents/MacOS/$helper_name"
+  chmod +x "$helper_app/Contents/MacOS/$helper_name"
+  cat > "$helper_app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>${helper_name}</string>
+  <key>CFBundleExecutable</key><string>${helper_name}</string>
+  <key>CFBundleIdentifier</key><string>${helper_id}</string>
+  <key>CFBundleName</key><string>${helper_name}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
+  <key>CFBundleVersion</key><string>${APP_BUILD_NUMBER}</string>
+  <key>LSUIElement</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+EOF
+}
+
+bundle_cef_helper "RushDino Helper" "ai.rushdino.desktop.helper"
+bundle_cef_helper "RushDino Helper (GPU)" "ai.rushdino.desktop.helper.gpu"
+bundle_cef_helper "RushDino Helper (Renderer)" "ai.rushdino.desktop.helper.renderer"
+bundle_cef_helper "RushDino Helper (Plugin)" "ai.rushdino.desktop.helper.plugin"
+bundle_cef_helper "RushDino Helper (Alerts)" "ai.rushdino.desktop.helper.alerts"
+
+# Ad-hoc sign inside-out so macOS accepts nested CEF framework and helper bundles.
+while IFS= read -r -d '' lib; do
+  codesign --force --sign - "$lib" >/dev/null
+done < <(find "$CEF_FRAMEWORK_DST" -type f -name '*.dylib' -print0)
+codesign --force --sign - "$CEF_FRAMEWORK_DST" >/dev/null
+for helper_app in "$APP_CONTENTS/Frameworks/RushDino Helper"*.app; do
+  codesign --force --sign - "$helper_app" >/dev/null
+done
 codesign --force --sign - --entitlements "$BUNDLE_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
 codesign --force --sign - --entitlements "$BUNDLE_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
 

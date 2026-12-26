@@ -40,6 +40,21 @@ if [[ ! -d "${APP_PATH}" ]]; then
 fi
 
 echo "▸ signing ${APP_PATH}"
+CEF_FRAMEWORK="${APP_PATH}/Contents/Frameworks/Chromium Embedded Framework.framework"
+if [[ -d "${CEF_FRAMEWORK}" ]]; then
+  while IFS= read -r -d '' lib; do
+    codesign --force --options runtime --timestamp \
+      --sign "${APPLE_SIGNING_IDENTITY}" "$lib"
+  done < <(find "${CEF_FRAMEWORK}" -type f -name '*.dylib' -print0)
+  codesign --force --options runtime --timestamp \
+    --sign "${APPLE_SIGNING_IDENTITY}" "${CEF_FRAMEWORK}"
+fi
+for helper_app in "${APP_PATH}/Contents/Frameworks/${APP_NAME} Helper"*.app; do
+  if [[ -d "${helper_app}" ]]; then
+    codesign --force --options runtime --timestamp \
+      --sign "${APPLE_SIGNING_IDENTITY}" "${helper_app}"
+  fi
+done
 codesign --force --options runtime --timestamp \
   --sign "${APPLE_SIGNING_IDENTITY}" --entitlements "${APP_ENTITLEMENTS}" \
   "${APP_PATH}/Contents/MacOS/${APP_NAME}"

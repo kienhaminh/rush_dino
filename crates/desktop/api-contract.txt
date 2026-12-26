@@ -1705,6 +1705,18 @@ field Routine.run_at
 field Routine.schedule_kind
 field Routine.skill_name
 field Routine.timezone
+# Group DTOs read by the built-in browser feedback dispatcher (same JSON and routes as level 1).
+field GroupDetailResponse.messages
+field GroupListResponse.items
+field GroupMessageDto.author
+field GroupMessageDto.body
+field GroupMessageDto.created_at
+field GroupMessageDto.id
+field GroupMessageDto.parent_id
+field GroupMessageDto.seq
+field GroupMessageDto.silent
+field GroupSummary.id
+field GroupSummary.title
 
 [local]
 # Files the app keeps on this computer.
@@ -1775,3 +1787,11 @@ struct Paragraph in src/models/export/pptx.rs
 struct Run in src/models/export/pptx.rs
 struct Words in src/models/export/pptx.rs
 struct Laid in src/web_page/mac.rs
+# Built-in browser pins and isolated inspector messages (never sent to the server as structs).
+struct BrowserPin in src/browser/pins.rs
+struct Click in src/browser/cef_tab.rs
+struct PersistedPins in src/browser/pins.rs
+struct PickedPoint in src/browser/mod.rs
+struct PinOverlaySpec in src/browser/mod.rs
+struct PinReply in src/browser/pins.rs
+struct Pos in src/browser/cef_tab.rs

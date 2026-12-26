@@ -53,6 +53,9 @@ elif name == "cargo" and args[0] == "build":
     target = target / ("release" if "--release" in args else "debug")
     target.mkdir(parents=True, exist_ok=True)
     (target / "RushDino").write_text("stub desktop")
+    helper = target / "rushdino-cef-helper"
+    helper.write_text("#!/bin/sh\nif [ \"$1\" = \"--print-cef-dir\" ]; then echo \"$CEF_STUB_DIR\"; fi\n")
+    helper.chmod(0o755)
 elif name == "plutil":
     print(json.load(sys.stdin)["target_directory"])
 elif name == "ditto":
@@ -100,10 +103,16 @@ class DesktopBundleTests(unittest.TestCase):
         self.write(self.root / "crates/desktop/assets/macos/AppIcon.icns", "icon")
         self.plist(self.root / "crates/desktop/assets/macos/Info.plist")
         self.target = self.root / "target"
+        self.cef_stub = self.root / "stub-cef"
+        self.write(
+            self.cef_stub / "Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib",
+            "stub dylib",
+        )
         self.env = {
             "PATH": f"{self.tools}:/usr/bin:/bin", "HOME": str(self.root),
             "TOOL_LOG": str(self.log), "PROCESS_STATE": str(self.state),
             "RUST_TARGET": str(self.target),
+            "CEF_STUB_DIR": str(self.cef_stub),
             "RUSHDINO_DIST_DIR": str(self.dist),
             "APPLE_SIGNING_IDENTITY": "test identity", "APPLE_NOTARY_PROFILE": "test profile",
         }
@@ -183,10 +192,15 @@ class DesktopBundleTests(unittest.TestCase):
                 self.assertTrue((self.other / "keep.txt").exists())
                 self.assertEqual((self.app / "Contents/MacOS/RushDino").read_text(), "stub desktop")
                 self.assertFalse((self.app / "Contents/Resources/rushdino").exists())
+                self.assertTrue((self.app / "Contents/Frameworks/Chromium Embedded Framework.framework").is_dir())
+                self.assertTrue((self.app / "Contents/Frameworks/RushDino Helper.app").is_dir())
                 calls = self.calls()
                 release = ["--release"] if mode == "--release" else []
                 self.assertFalse(any("rushdino-cli" in call for call in calls))
-                self.assertIn(["cargo", "build", *release], calls)
+                self.assertIn(
+                    ["cargo", "build", *release, "--bin", "RushDino", "--bin", "rushdino-cef-helper"],
+                    calls,
+                )
                 self.assertFalse(any(call[0] in ("xcrun", "ditto", "spctl", "signal", "open") for call in calls))
                 signatures = [call for call in calls if call[0] == "codesign"]
                 self.assertTrue(signatures)
@@ -243,7 +257,10 @@ class DesktopBundleTests(unittest.TestCase):
 
         calls = self.calls()
         self.assertFalse(any("rushdino-cli" in call for call in calls))
-        self.assertIn(["cargo", "build", "--release"], calls)
+        self.assertIn(
+            ["cargo", "build", "--release", "--bin", "RushDino", "--bin", "rushdino-cef-helper"],
+            calls,
+        )
         self.assertFalse(any(call[0] in ("xcrun", "spctl", "signal", "open") for call in calls))
         signatures = [call for call in calls if call[0] == "codesign" and "--sign" in call]
         self.assertTrue(signatures)

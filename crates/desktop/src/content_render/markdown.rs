@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, HighlightStyle, IntoElement, ParentElement as _, SharedString, StyleRefinement,
-    Styled as _, div, rems,
+    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ParentElement as _,
+    SharedString, StyleRefinement, Styled as _, div, px, rems,
 };
 use gpui_component::{
     text::{TextView, TextViewStyle},
@@ -9,8 +9,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_SECONDARY, TYPE_TITLE, TagTone,
-    TypeScale as _, callout,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, TagTone, TypeScale as _, callout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -500,6 +500,10 @@ fn rush_prose_text_view(
                 )
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()
@@ -507,6 +511,41 @@ fn rush_prose_text_view(
 
 /// Renders a GFM Markdown fragment using RushDino's typography, selectable `TextView`,
 /// bespoke GitHub Callout cards, and link interaction rules.
+struct HoverLinkPreview {
+    url: SharedString,
+}
+
+impl HoverLinkPreview {
+    fn new(url: SharedString, cx: &mut Context<Self>) -> Self {
+        crate::views::links::set_hovered_web_link(url.as_ref(), cx);
+        let url_for_drop = url.clone();
+        cx.on_release(move |_, cx| {
+            crate::views::links::clear_hovered_web_link(url_for_drop.as_ref(), cx);
+        })
+        .detach();
+        Self { url }
+    }
+}
+
+impl gpui::Render for HoverLinkPreview {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        div()
+            .max_w(px(360.0))
+            .px_2()
+            .py_1()
+            .rounded(RADIUS_SM)
+            .bg(rush.raised)
+            .border_1()
+            .border_color(rush.hair)
+            .shadow(rush.shadow_lift())
+            .truncate()
+            .type_size(TYPE_MICRO)
+            .text_color(rush.text_muted)
+            .child(self.url.clone())
+    }
+}
+
 pub fn render_markdown(
     element_id: SharedString,
     source: &str,
@@ -620,6 +659,10 @@ pub fn render_inline_markdown(
                 )
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()
@@ -647,6 +690,10 @@ pub fn render_selectable_operator_text(
                 .style(TextViewStyle::default().paragraph_gap(rems(0.45)))
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()

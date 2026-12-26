@@ -1071,8 +1071,12 @@ impl Render for ChatView {
                         )),
                 )
         });
-        self.inspector_share =
-            side_panel_share("chat-inspector-share", self.inspector_open, window, cx);
+        let split_browser = {
+            let s = self.app_state.read(cx);
+            s.browser_open && !s.browser_expanded
+        };
+        let show_inspector = self.inspector_open && !split_browser;
+        self.inspector_share = side_panel_share("chat-inspector-share", show_inspector, window, cx);
         let inspector = side_panel(
             self.inspector_share,
             side_panel_width(crate::shell::page_width(self.app_state.read(cx), window)),
@@ -1165,7 +1169,7 @@ impl Render for ChatView {
                 .child(crate::shell::details_toggle(
                     &self.app_state,
                     "chat-details-toggle",
-                    self.inspector_open,
+                    show_inspector,
                     {
                         let chat = cx.weak_entity();
                         move |_, cx| {

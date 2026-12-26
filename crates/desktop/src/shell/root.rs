@@ -7,7 +7,7 @@ use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
     CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
-    NewConversation, OpenSettings, Quit, ToggleSidebar, Zoom,
+    NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
@@ -21,8 +21,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::file_page::Leave;
 use crate::views::{
-    BoardView, BrainView, ChannelsView, ChatView, GroupsView, ServerConnectView, SettingsView,
-    SpacesView,
+    BoardView, BrainView, BrowserPane, ChannelsView, ChatView, GroupsView, ServerConnectView,
+    SettingsView, SpacesView,
 };
 
 /// Root GPUI window shell: the frame (glass, or `chrome`) holding the app sidebar, which runs to
@@ -40,6 +40,8 @@ pub struct RootShell {
     channels_view: Option<Entity<ChannelsView>>,
     spaces_view: Option<Entity<SpacesView>>,
     settings_view: Option<Entity<SettingsView>>,
+    browser_pane: Option<Entity<BrowserPane>>,
+    browser_resizing: bool,
     /// Keeps window actions (menu bar, shortcuts) on the dispatch path when no control
     /// has focus.
     focus_handle: FocusHandle,
@@ -108,6 +110,8 @@ impl RootShell {
             channels_view: None,
             spaces_view: None,
             settings_view: None,
+            browser_pane: None,
+            browser_resizing: false,
             focus_handle,
             sidebar_view: None,
             settings_sub: None,
@@ -201,8 +205,34 @@ impl RootShell {
         self.spaces_view.as_ref()?.read(cx).file()
     }
 
-    /// ⌘W closes what is in front: the open file first, then the window.
+    /// The Built-in Browser pane, for visual UI tests.
+    #[cfg(feature = "visual-snapshot")]
+    pub fn browser_pane(&self) -> Option<Entity<BrowserPane>> {
+        self.browser_pane.clone()
+    }
+
+    fn ensure_browser_pane(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BrowserPane> {
+        if let Some(pane) = &self.browser_pane {
+            return pane.clone();
+        }
+        let app_state = self.app_state.clone();
+        let pane = cx.new(|cx| BrowserPane::new(app_state, window, cx));
+        self.browser_pane = Some(pane.clone());
+        pane
+    }
+
+    /// ⌘W closes what is in front: the browser (or its active tab), then the open file, then the window.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_state.read(cx).browser_open
+            && let Some(pane) = self.browser_pane.clone()
+        {
+            pane.update(cx, |pane, cx| pane.close_active_tab(window, cx));
+            return;
+        }
         let on_file = {
             let state = self.app_state.read(cx);
             state.active_section == NavSection::Spaces && state.file_page.is_some()
@@ -280,6 +310,10 @@ impl Render for RootShell {
             sliding,
             covered,
             gated,
+            browser_open,
+            browser_expanded,
+            browser_ratio,
+            pending_browser_url,
         ) = {
             let s = self.app_state.read(cx);
             (
@@ -296,6 +330,10 @@ impl Render for RootShell {
                 // A server behind the app: one page covers the window, and nothing else of
                 // the app (sidebar, pages, shortcuts) answers until it updates.
                 s.server_gated(),
+                s.browser_open,
+                s.browser_expanded,
+                s.browser_width_ratio,
+                s.browser_pending_url.clone(),
             )
         };
         if sliding {
@@ -379,6 +417,90 @@ impl Render for RootShell {
             self.active_view(active_section, window, cx)
         };
 
+        let work_content: AnyElement = if !gated && !is_unconfigured && browser_open {
+            let browser = self.ensure_browser_pane(window, cx);
+            if let Some(url) = pending_browser_url {
+                self.app_state.update(cx, |s, _| {
+                    s.browser_pending_url = None;
+                });
+                browser.update(cx, |pane, cx| pane.open_url(url, window, cx));
+            }
+            browser.update(cx, |pane, _| pane.set_quiet(false));
+            if browser_expanded {
+                browser.into_any_element()
+            } else {
+                let sidebar_w = if shown > 0.0 {
+                    f32::from(super::sidebar_width_for(shown))
+                } else {
+                    0.0
+                };
+                let avail_w = (f32::from(window.viewport_size().width) - sidebar_w).max(640.0);
+                let browser_w =
+                    (avail_w * browser_ratio).clamp(320.0, (avail_w - 320.0).max(320.0));
+                gpui_component::h_flex()
+                    .size_full()
+                    .min_w_0()
+                    .on_mouse_move(cx.listener(
+                        move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                            if this.browser_resizing {
+                                let win_w = f32::from(window.viewport_size().width).max(640.0);
+                                let right_w = win_w - f32::from(event.position.x);
+                                let avail = (win_w - sidebar_w).max(640.0);
+                                this.app_state.update(cx, |s, cx| {
+                                    s.set_browser_width_ratio(right_w / avail, cx);
+                                });
+                            }
+                        },
+                    ))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, _| {
+                            this.browser_resizing = false;
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(320.0))
+                            .h_full()
+                            .overflow_hidden()
+                            .child(active_view),
+                    )
+                    .child(
+                        div()
+                            .id("browser-split-divider")
+                            .w(px(5.0))
+                            .h_full()
+                            .flex_shrink_0()
+                            .cursor_col_resize()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.browser_resizing = true;
+                                }),
+                            )
+                            .child(div().w(px(1.0)).h_full().bg(rush.hair)),
+                    )
+                    .child(
+                        div()
+                            .w(px(browser_w))
+                            .flex_shrink_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(browser),
+                    )
+                    .into_any_element()
+            }
+        } else {
+            if let Some(browser) = &self.browser_pane {
+                browser.update(cx, |pane, _| pane.set_quiet(true));
+            }
+            active_view
+        };
+
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
@@ -416,6 +538,9 @@ impl Render for RootShell {
                     cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)),
                 )
                 .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+                .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
+                    this.app_state.update(cx, |s, cx| s.toggle_browser(cx));
+                }))
             })
             // A file's page has no sidebar to toggle: its menu item greys out there.
             .when(!gated && !covered, |root| {
@@ -455,7 +580,7 @@ impl Render for RootShell {
                                     .min_h_0()
                                     .w_full()
                                     .overflow_hidden()
-                                    .child(active_view),
+                                    .child(work_content),
                             ),
                     )
                     .children(notch_el),

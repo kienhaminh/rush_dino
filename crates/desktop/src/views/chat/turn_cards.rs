@@ -13,6 +13,7 @@ use gpui_component::{
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::theme::TypeScale as _;
+use crate::theme::menu::ContextMenu as _;
 use crate::theme::{
     RADIUS_LG, RADIUS_MD, RADIUS_SM, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE,
     TYPE_MICRO, TYPE_SECONDARY, TYPE_TITLE, ghost_button,
@@ -285,11 +286,21 @@ fn render_operator_file_chip(
     match item {
         OperatorAttachment::Source { href, .. } => {
             let href = href.clone();
-            chip.cursor_pointer()
+            let menu_href = href.clone();
+            let is_web = crate::views::links::is_web_url(&href);
+            let chip = chip
+                .cursor_pointer()
                 .smooth()
                 .hover_bg(rush.fill)
-                .on_click(move |_, _, cx| crate::views::links::open_message_link(&href, cx))
+                .on_click(move |_, _, cx| crate::views::links::open_message_link(&href, cx));
+            if is_web {
+                chip.context_menu(move |menu, _, _| {
+                    crate::views::links::web_link_context_menu(menu, menu_href.clone())
+                })
                 .into_any_element()
+            } else {
+                chip.into_any_element()
+            }
         }
         OperatorAttachment::LocalPath { .. } => chip.into_any_element(),
     }

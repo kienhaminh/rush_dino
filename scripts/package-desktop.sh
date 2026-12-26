@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--server-binary <path>] [--version <semver>] [--dmg] [--skip-codesign]
+Usage: scripts/package-desktop.sh --target <triple> --binary <path> --output-dir <dir> [--helper-binary <path>] [--server-binary <path>] [--version <semver>] [--dmg] [--skip-codesign]
 
 Packages RushDino Desktop. Linux may include the server beside the app via
 --server-binary. macOS and Windows packages contain only the desktop client.
@@ -20,6 +20,7 @@ die() {
 
 TARGET=""
 BINARY=""
+HELPER_BINARY=""
 SERVER_BINARY=""
 OUTPUT_DIR=""
 VERSION=""
@@ -36,6 +37,11 @@ while [[ $# -gt 0 ]]; do
     --binary)
       [[ $# -ge 2 ]] || die "Missing value for --binary"
       BINARY="$2"
+      shift 2
+      ;;
+    --helper-binary)
+      [[ $# -ge 2 ]] || die "Missing value for --helper-binary"
+      HELPER_BINARY="$2"
       shift 2
       ;;
     --server-binary)
@@ -147,7 +153,7 @@ case "$TARGET" in
     [[ -f "$ASSETS_DIR/AppIcon.icns" ]] || die "Missing $ASSETS_DIR/AppIcon.icns"
     [[ -f "$ASSETS_DIR/RushDino.entitlements" ]] || die "Missing $ASSETS_DIR/RushDino.entitlements"
 
-    mkdir -p "$APP_MACOS" "$APP_RESOURCES"
+    mkdir -p "$APP_MACOS" "$APP_RESOURCES" "$APP_CONTENTS/Frameworks"
     cp "$BINARY" "$APP_BINARY"
     chmod +x "$APP_BINARY"
     cp "$ASSETS_DIR/AppIcon.icns" "$APP_RESOURCES/AppIcon.icns"
@@ -165,8 +171,64 @@ with plist_path.open("wb") as fh:
     plistlib.dump(data, fh, sort_keys=False)
 PY
 
+    if [[ -z "$HELPER_BINARY" ]]; then
+      CANDIDATE="$(dirname "$BINARY")/rushdino-cef-helper"
+      if [[ -f "$CANDIDATE" ]]; then
+        HELPER_BINARY="$CANDIDATE"
+      fi
+    fi
+    [[ -n "$HELPER_BINARY" && -f "$HELPER_BINARY" ]] || die "Missing CEF helper binary (pass --helper-binary or build rushdino-cef-helper next to RushDino)"
+    CEF_DIR="${CEF_PATH:-$("$HELPER_BINARY" --print-cef-dir)}"
+    CEF_FRAMEWORK_SRC="$CEF_DIR/Chromium Embedded Framework.framework"
+    CEF_FRAMEWORK_DST="$APP_CONTENTS/Frameworks/Chromium Embedded Framework.framework"
+    [[ -d "$CEF_FRAMEWORK_SRC" ]] || die "Missing CEF framework at $CEF_FRAMEWORK_SRC"
+    if command -v ditto >/dev/null 2>&1; then
+      ditto "$CEF_FRAMEWORK_SRC" "$CEF_FRAMEWORK_DST"
+    else
+      cp -a "$CEF_FRAMEWORK_SRC" "$CEF_FRAMEWORK_DST"
+    fi
+
+    bundle_cef_helper() {
+      local helper_name="$1"
+      local helper_id="$2"
+      local helper_app="$APP_CONTENTS/Frameworks/${helper_name}.app"
+      mkdir -p "$helper_app/Contents/MacOS"
+      cp "$HELPER_BINARY" "$helper_app/Contents/MacOS/$helper_name"
+      chmod +x "$helper_app/Contents/MacOS/$helper_name"
+      cat > "$helper_app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>${helper_name}</string>
+  <key>CFBundleExecutable</key><string>${helper_name}</string>
+  <key>CFBundleIdentifier</key><string>${helper_id}</string>
+  <key>CFBundleName</key><string>${helper_name}</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSUIElement</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+EOF
+    }
+
+    bundle_cef_helper "RushDino Helper" "ai.rushdino.desktop.helper"
+    bundle_cef_helper "RushDino Helper (GPU)" "ai.rushdino.desktop.helper.gpu"
+    bundle_cef_helper "RushDino Helper (Renderer)" "ai.rushdino.desktop.helper.renderer"
+    bundle_cef_helper "RushDino Helper (Plugin)" "ai.rushdino.desktop.helper.plugin"
+    bundle_cef_helper "RushDino Helper (Alerts)" "ai.rushdino.desktop.helper.alerts"
+
     if [[ "$SKIP_CODESIGN" -eq 0 ]]; then
       command -v codesign >/dev/null 2>&1 || die "codesign is required unless --skip-codesign is passed"
+      while IFS= read -r -d '' lib; do
+        codesign --force --sign - "$lib" >/dev/null
+      done < <(find "$CEF_FRAMEWORK_DST" -type f -name '*.dylib' -print0)
+      codesign --force --sign - "$CEF_FRAMEWORK_DST" >/dev/null
+      for helper_app in "$APP_CONTENTS/Frameworks/RushDino Helper"*.app; do
+        codesign --force --sign - "$helper_app" >/dev/null
+      done
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BINARY" >/dev/null
       codesign --force --sign - --entitlements "$ASSETS_DIR/RushDino.entitlements" "$APP_BUNDLE" >/dev/null
     fi

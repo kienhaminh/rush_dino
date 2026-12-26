@@ -835,12 +835,16 @@ fn image_actions(source: &str) -> PartActions {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
-            menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
-                crate::views::links::open_message_link(&link_open, cx);
-            }))
-            .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
-                copy_to_clipboard(link_copy.clone(), cx);
-            }))
+            if crate::views::links::is_web_url(&link_open) {
+                crate::views::links::web_link_context_menu(menu, link_open)
+            } else {
+                menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
+                    crate::views::links::open_message_link(&link_open, cx);
+                }))
+                .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
+                    copy_to_clipboard(link_copy.clone(), cx);
+                }))
+            }
         } else {
             menu.item(MenuItem::new("Copy Path").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
@@ -1405,13 +1409,23 @@ fn render_link_attachment_bubble(
                 .py_1();
             if openable {
                 let href = url.clone();
-                row.cursor_pointer()
+                let menu_href = url.clone();
+                let is_web = crate::views::links::is_web_url(&url);
+                let row = row
+                    .cursor_pointer()
                     .on_click(move |_, _, cx| {
                         crate::views::links::open_message_link(&href, cx);
                     })
                     .child(link_icon(&url).size(ICON_SM).text_color(rush.text_muted))
-                    .child(text)
+                    .child(text);
+                if is_web {
+                    row.context_menu(move |menu, _, _| {
+                        crate::views::links::web_link_context_menu(menu, menu_href.clone())
+                    })
                     .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             } else {
                 let copy_id = SharedString::from(format!("{element_id}-link-copy-{ix}"));
                 row.child(

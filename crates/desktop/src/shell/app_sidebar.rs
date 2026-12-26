@@ -179,7 +179,7 @@ fn render(
     v_flex()
         .id("app-sidebar")
         .size_full()
-        .child(header(chat_view, window))
+        .child(header(app_state, chat_view, window))
         .child(navigation(app_state, cx))
         .children(
             super::needs_you::nav_row(app_state, cx)
@@ -193,9 +193,14 @@ fn render(
 }
 
 /// The header row: drags the window, clears the traffic lights, and ends with Hide sidebar,
-/// Search and New chat.
-fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
+/// Browser, Search and New chat.
+fn header(
+    app_state: &Entity<AppState>,
+    chat_view: &Entity<ChatView>,
+    window: &Window,
+) -> AnyElement {
     let chat_view = chat_view.clone();
+    let app_state = app_state.clone();
     window_drag(h_flex().id("app-sidebar-header"))
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
@@ -210,6 +215,13 @@ fn header(chat_view: &Entity<ChatView>, window: &Window) -> AnyElement {
         .items_center()
         .child(div().flex_1())
         .child(hide_sidebar_button("sidebar-hide"))
+        .child(
+            header_icon_button("sidebar-browser", KitIcon::AppWindow, "Open Browser").on_click(
+                move |_, _, cx| {
+                    app_state.update(cx, |s, cx| s.toggle_browser(cx));
+                },
+            ),
+        )
         .child(
             header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
                 .on_click(move |_, window, cx| {

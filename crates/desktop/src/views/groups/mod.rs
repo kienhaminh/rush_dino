@@ -305,6 +305,7 @@ impl GroupsView {
                     .overflow_y_scroll()
                     .children(rows.into_iter().map(|g| {
                         let id = g.id.clone();
+                        let title = g.title.clone();
                         let selected = self.selected.as_deref() == Some(id.as_str())
                             && self.app_state.read(cx).active_section == NavSection::Groups;
                         let agents = &self.app_state.read(cx).agents;
@@ -328,8 +329,11 @@ impl GroupsView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = Some(id.clone());
                                 this.board = false;
-                                this.app_state
-                                    .update(cx, |s, cx| s.navigate(NavSection::Groups, cx));
+                                this.app_state.update(cx, |s, cx| {
+                                    s.active_group_id = Some(id.clone());
+                                    s.active_group_title = Some(title.clone());
+                                    s.navigate(NavSection::Groups, cx);
+                                });
                                 cx.notify();
                             }))
                             .child(portraits)
@@ -346,6 +350,22 @@ impl Render for GroupsView {
         // The app may restore the Groups section before the roster has arrived.
         if active && self.selected.is_none() {
             self.selected = self.list().first().map(|g| g.id.clone());
+        }
+        if active && let Some(selected_id) = self.selected.clone() {
+            let selected_title = self
+                .list()
+                .iter()
+                .find(|g| g.id == selected_id)
+                .map(|g| g.title.clone());
+            let differs = self.app_state.read(cx).active_group_id.as_deref()
+                != Some(selected_id.as_str())
+                || self.app_state.read(cx).active_group_title != selected_title;
+            if differs {
+                self.app_state.update(cx, |s, _| {
+                    s.active_group_id = Some(selected_id);
+                    s.active_group_title = selected_title;
+                });
+            }
         }
         for (id, feed) in &self.feeds {
             feed.update(cx, |feed, cx| {

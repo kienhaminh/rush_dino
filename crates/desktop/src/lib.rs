@@ -1,6 +1,7 @@
 pub mod app_menu;
 pub mod assets;
 pub mod brand_logos;
+pub mod browser;
 pub mod client;
 pub mod content_render;
 pub mod desktop_install;

@@ -102,14 +102,19 @@ jobs:
           workspaces: "crates/desktop -> target"
           key: release-desktop-${{ matrix.target }}
           cache-on-failure: true
+      - name: Install CEF build tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v cmake >/dev/null && command -v ninja >/dev/null || brew install cmake ninja
       - name: Build desktop
         run: |
-          (cd crates/desktop && cargo build --locked --release --target "${{ matrix.target }}")
+          (cd crates/desktop && cargo build --locked --release --target "${{ matrix.target }}" --bin RushDino --bin rushdino-cef-helper)
       - name: Package desktop
         run: |
           ./scripts/package-desktop.sh \
             --target "${{ matrix.target }}" \
             --binary "crates/desktop/target/${{ matrix.target }}/release/RushDino" \
+            --helper-binary "crates/desktop/target/${{ matrix.target }}/release/rushdino-cef-helper" \
             --version "${{ needs.verify.outputs.version }}" \
             --dmg \
             --output-dir dist

@@ -7,6 +7,7 @@ use crate::models::{
     PullStage, PullStatus, pull_repo_and_number,
     spaces::{MessageLink, message_link},
 };
+use crate::theme::menu::ContextMenu as _;
 use crate::views::links::open_message_link;
 
 /// Under a task's pull requests when the server has no GitHub account; the button beside it
@@ -282,8 +283,8 @@ impl BoardView {
                             .size(ICON_MD)
                             .text_color(rush.icon),
                     )
-                    .child(
-                        div()
+                    .child({
+                        let link_el = div()
                             .id(("evidence-link", i))
                             .flex_1()
                             .min_w_0()
@@ -293,8 +294,21 @@ impl BoardView {
                             .text_color(rush.accent_text)
                             .hover(|s| s.underline())
                             .on_click(move |_, _, cx| open_message_link(&target, cx))
-                            .child(evidence_label(url)),
-                    )
+                            .child(evidence_label(url));
+                        if crate::views::links::is_web_url(url) {
+                            let menu_url = url.clone();
+                            link_el
+                                .context_menu(move |menu, _, _| {
+                                    crate::views::links::web_link_context_menu(
+                                        menu,
+                                        menu_url.clone(),
+                                    )
+                                })
+                                .into_any_element()
+                        } else {
+                            link_el.into_any_element()
+                        }
+                    })
                     .when_some(badge, |row, badge| {
                         row.when_some(badge.status, |row, (label, tone)| {
                             row.child(

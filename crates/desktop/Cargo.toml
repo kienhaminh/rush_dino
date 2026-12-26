@@ -12,6 +12,10 @@ authors = ["RushDino Contributors"]
 name = "RushDino"
 path = "src/main.rs"
 
+[[bin]]
+name = "rushdino-cef-helper"
+path = "src/bin/rushdino_cef_helper.rs"
+
 [dependencies]
 rushdino-local-client = { path = "../local-client" }
 # The chat widget schema and expressions, shared with the agent that checks them.
@@ -100,6 +104,12 @@ required-features = ["visual-snapshot"]
 harness = false
 
 [[test]]
+name = "browser_ui"
+path = "tests/browser_ui.rs"
+required-features = ["visual-snapshot"]
+harness = false
+
+[[test]]
 name = "space_canvas"
 path = "tests/space_canvas.rs"
 required-features = ["visual-snapshot"]
@@ -136,19 +146,21 @@ keyring = { version = "3", features = ["windows-native", "sync-secret-service"] 
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-quartz-core", "NSAccessibility", "NSAccessibilityProtocols", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication", "NSCursor", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSMenu", "NSMenuItem", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-quartz-core", "NSAccessibility", "NSAccessibilityProtocols", "NSAlert", "NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSAppearance", "NSApplication", "NSCursor", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSSavePanel", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField"] }
 # Design frames: HTML drawn by a hidden WebKit view with scripts and network off, shown as an image.
 objc2 = "0.6.3"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSData", "NSDictionary", "NSArray", "NSGeometry", "NSURL", "NSURLRequest", "NSURLResponse", "NSObject", "NSUserDefaults", "NSValue", "NSRunLoop", "NSDate", "NSProcessInfo", "NSNotification", "NSOperation", "block2"] }
 block2 = "0.6.2"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "CALayer"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKPDFConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigation", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKScriptMessage", "WKScriptMessageHandler", "WKScriptMessageHandlerWithReply", "WKUIDelegate", "WKSecurityOrigin", "WKContentWorld", "WKUserScript", "WKURLSchemeHandler", "WKURLSchemeTask"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKBackForwardList", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences", "WKSnapshotConfiguration", "WKPDFConfiguration", "WKWebsiteDataStore", "WKNavigationDelegate", "WKNavigationAction", "WKNavigationResponse", "WKNavigation", "WKDownload", "WKDownloadDelegate", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKPreferences", "WKFrameInfo", "WKOpenPanelParameters", "WKScriptMessage", "WKScriptMessageHandler", "WKScriptMessageHandlerWithReply", "WKUIDelegate", "WKSecurityOrigin", "WKContentWorld", "WKUserScript", "WKURLSchemeHandler", "WKURLSchemeTask", "WKWindowFeatures"] }
 # Binds the pages WebKit prints into one PDF.
 objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std", "PDFDocument", "PDFPage"] }
 # The main queue: a page's web view answers there while its files are read elsewhere.
 dispatch2 = "0.3.1"
 # The menu bar panel and the main window as AppKit knows them (`menu_bar`).
 raw-window-handle = "0.6.2"
+# Built-in Chromium browser engine (`browser`).
+cef = { version = "=158.1.1", default-features = false, features = ["resources"] }
 
 [dev-dependencies]
 rushdino-documents = { path = "../documents", features = ["test-support"] }
