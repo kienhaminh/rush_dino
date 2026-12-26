@@ -13,7 +13,7 @@ use sqlx::SqlitePool;
 use crate::{
     context_sources,
     media_extract::{
-        self, MediaKind, MAX_AUDIO_FILE, MAX_IMAGE_FILE, MAX_OFFICE_FILE, MAX_PDF_FILE,
+        self, FrameSheet, MediaKind, MAX_AUDIO_FILE, MAX_IMAGE_FILE, MAX_OFFICE_FILE, MAX_PDF_FILE,
         MAX_VIDEO_FILE,
     },
 };
@@ -39,6 +39,9 @@ pub(super) struct SourceArgs {
     page: Option<u32>,
     /// Optional timestamp in seconds to extract a frame from a video attachment.
     frame_sec: Option<f64>,
+    /// Video timestamps in seconds for one contact sheet, in order. Omit frame_sec and raw.
+    #[schemars(length(min = 1, max = 12))]
+    frame_times: Option<Vec<f64>>,
     /// When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
     raw: Option<bool>,
 }
@@ -99,6 +102,7 @@ impl TypedTool for ContextSource {
         if !source.ready || !self.can_read(ctx, &source.conversation_id).await? {
             return Err(AppError::NotFound("context hub source".into()));
         }
+        let sheet = FrameSheet::requested(args.frame_sec, args.frame_times.as_deref())?;
         let offset = args.offset.unwrap_or(0);
         let length = args.length.unwrap_or(8192);
         if !(1..=32768).contains(&length) || offset > source.size {
@@ -108,6 +112,11 @@ impl TypedTool for ContextSource {
             }
         }
         if args.raw == Some(true) {
+            if sheet.is_some() {
+                return Err(AppError::Validation(
+                    "Omit raw when using frame_times.".into(),
+                ));
+            }
             if offset > source.size {
                 return Err(AppError::Validation("invalid source byte range".into()));
             }
@@ -118,6 +127,9 @@ impl TypedTool for ContextSource {
             context_sources::read_range(&self.pool, &source, 0, source.size.min(8192) as usize)
                 .await?;
         let kind = media_extract::classify_bytes_and_name(&head, None, Some(&source.name));
+        if sheet.is_some() && kind != MediaKind::Video {
+            return Err(AppError::Validation("frame_times requires a video.".into()));
+        }
         let url = format!("rushdino://source/{}", source.id);
         let ext = source
             .name
@@ -306,38 +318,38 @@ impl TypedTool for ContextSource {
                         .await?;
                 ctx.source_reads.record(&source.id, &source.name);
                 let metadata = media_extract::probe_media(&bytes, &ext).await;
-                match media_extract::extract_video_frame_png(&bytes, args.frame_sec).await {
-                    Ok((png, frame_sec)) => {
-                        if let Some(slot) = ctx.tool_image.as_ref() {
-                            let image = tokio::task::spawn_blocking(move || {
-                                media_extract::prepare_tool_image(png)
-                            })
-                            .await
-                            .map_err(|e| AppError::Agent(format!("Image worker failed: {e}")))??;
-                            let response = json!({
-                                "sourceId": source.id, "name": source.name, "sha256": source.sha256,
-                                "url": url, "size": source.size, "mediaKind": "video",
-                                "metadata": metadata, "frameSec": frame_sec,
-                                "attached": true, "width": image.width, "height": image.height,
-                                "format": image.mime_type, "bytes": image.data.len(),
-                                "hint": "Pass frame_sec to inspect another timestamp.",
-                            });
-                            let _ = slot.set(image);
-                            return Ok(response);
-                        }
-                        Ok(json!({
-                            "sourceId": source.id, "name": source.name, "sha256": source.sha256,
-                            "url": url, "size": source.size, "mediaKind": "video",
-                            "metadata": metadata, "frameSec": frame_sec, "attached": false,
-                            "hint": "Pass frame_sec in an interactive turn to inspect a video frame visually.",
-                        }))
+                let mut result = if let Some(sheet) = sheet {
+                    if ctx.tool_image.is_some() {
+                        super::vision::attach_video_sheet(ctx, &bytes, sheet).await?
+                    } else {
+                        json!({
+                            "attached": false,
+                            "note": "Request up to four visual inputs per batch in an interactive turn.",
+                        })
                     }
-                    Err(err) => Ok(json!({
-                        "sourceId": source.id, "name": source.name, "sha256": source.sha256,
-                        "url": url, "size": source.size, "mediaKind": "video",
-                        "metadata": metadata, "attached": false, "note": err,
-                    })),
-                }
+                } else {
+                    match media_extract::extract_video_frame_png(&bytes, args.frame_sec).await {
+                        Ok((png, frame_sec)) if ctx.tool_image.is_some() => {
+                            let mut image = super::vision::attach(ctx, move || Ok(png)).await?;
+                            image["frameSec"] = json!(frame_sec);
+                            image["hint"] = json!("Pass frame_sec to inspect another timestamp.");
+                            image
+                        }
+                        Ok((_, frame_sec)) => json!({
+                            "frameSec": frame_sec, "attached": false,
+                            "hint": "Pass frame_sec in an interactive turn to inspect a video frame visually.",
+                        }),
+                        Err(err) => json!({"attached": false, "note": err}),
+                    }
+                };
+                result["sourceId"] = json!(source.id);
+                result["name"] = json!(source.name);
+                result["sha256"] = json!(source.sha256);
+                result["url"] = json!(url);
+                result["size"] = json!(source.size);
+                result["mediaKind"] = json!("video");
+                result["metadata"] = json!(metadata);
+                Ok(result)
             }
             MediaKind::Binary => {
                 if offset > source.size {
@@ -393,6 +405,67 @@ fn page_content(bytes: &[u8], has_more: bool) -> (String, &'static str, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn attached_video_sheet_is_scoped_to_the_chat_and_uses_one_image_slot() {
+        let Some(bytes) = media_extract::tests::video_sample() else {
+            return;
+        };
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let source = context_sources::start(
+            &pool,
+            context_sources::StartRequest {
+                conversation_id: "owner".into(),
+                name: "sample.mp4".into(),
+                sha256: rushdino_common::digest::sha256_hex(&bytes),
+                size: bytes.len() as u64,
+            },
+        )
+        .await
+        .unwrap();
+        context_sources::write_piece(&pool, &source.id, 0, &bytes)
+            .await
+            .unwrap();
+        context_sources::finish(&pool, &source.id).await.unwrap();
+        let tool = ContextSource {
+            pool,
+            audio_transcriber: None,
+        };
+        let args = || {
+            serde_json::from_value::<SourceArgs>(json!({
+                "source_id": source.id, "frame_times": [0.25, 1.5]
+            }))
+            .unwrap()
+        };
+        let mut ctx = ToolContext {
+            turn: rushdino_agent::caller::TurnAuthority::Main,
+            conversation_id: Some("other".into()),
+            tool_image: Some(Arc::default()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            tool.call(&ctx, args()).await,
+            Err(AppError::NotFound(_))
+        ));
+        assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
+        ctx.conversation_id = Some("owner".into());
+        let result = tool.call(&ctx, args()).await.unwrap();
+        assert_eq!(result["times"], json!([0.25, 1.5]));
+        assert_eq!(result["columns"], 2);
+        assert_eq!(result["metadata"]["width"], 320);
+        assert_eq!(result["url"], format!("rushdino://source/{}", source.id));
+        assert_eq!(result["attached"], true);
+        assert!(result.to_string().len() < 1024);
+        let pixels = ctx.tool_image.as_ref().unwrap().get().unwrap();
+        let sheet = image::load_from_memory(&pixels.data).unwrap().to_rgb8();
+        assert!(sheet.get_pixel(100, 90)[0] > 180);
+        assert!(sheet.get_pixel(420, 90)[2] > 180);
+
+        ctx.tool_image = None;
+        let unavailable = tool.call(&ctx, args()).await.unwrap();
+        assert_eq!(unavailable["attached"], false);
+        assert!(unavailable["times"].is_null());
+    }
 
     #[test]
     fn page_preserves_utf8_boundary_and_binary_bytes() {

@@ -6,12 +6,14 @@ use rushdino_agent::{
     caller::TurnAuthority, channel_turn::channel_of_context, tools::file_read::visual_input_path,
     ToolCategory, ToolContext, ToolMetadata, TypedTool,
 };
-use rushdino_common::{AppError, Result};
+use rushdino_common::{models::ToolImage, AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::media_extract::{self, MediaKind, MAX_IMAGE_FILE, MAX_PDF_FILE, MAX_VIDEO_FILE};
+use crate::media_extract::{
+    self, FrameSheet, MediaKind, MAX_IMAGE_FILE, MAX_PDF_FILE, MAX_VIDEO_FILE,
+};
 
 fn can_view(ctx: &ToolContext) -> bool {
     ctx.turn != TurnAuthority::Background
@@ -50,6 +52,9 @@ pub(super) struct ImageArgs {
     page: Option<u32>,
     /// Optional timestamp in seconds when extracting a frame from a video file.
     frame_sec: Option<f64>,
+    /// Video timestamps in seconds for one contact sheet, in order. Omit frame_sec.
+    #[schemars(length(min = 1, max = 12))]
+    frame_times: Option<Vec<f64>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -85,6 +90,7 @@ impl TypedTool for ViewImage {
     async fn call(&self, ctx: &ToolContext, args: ImageArgs) -> Result<Value> {
         check_slot(ctx)?;
         let path = visual_input_path(ctx, &self.0, &args.path)?;
+        let sheet = FrameSheet::requested(args.frame_sec, args.frame_times.as_deref())?;
         let read_path = path.clone();
         let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
             if !read_path.symlink_metadata()?.is_file() {
@@ -110,6 +116,9 @@ impl TypedTool for ViewImage {
             .to_ascii_lowercase();
         let head = &bytes[..bytes.len().min(8192)];
         let kind = media_extract::classify_bytes_and_name(head, None, name);
+        if sheet.is_some() && kind != MediaKind::Video {
+            return Err(AppError::Validation("frame_times requires a video.".into()));
+        }
         match kind {
             MediaKind::Image => {
                 if bytes.len() > MAX_IMAGE_FILE {
@@ -132,13 +141,18 @@ impl TypedTool for ViewImage {
             }
             MediaKind::Video => {
                 let metadata = media_extract::probe_media(&bytes, &ext).await;
-                let (png, frame_sec) =
-                    media_extract::extract_video_frame_png(&bytes, args.frame_sec)
-                        .await
-                        .map_err(|err| AppError::Validation(err.to_owned()))?;
-                let mut result = attach(ctx, move || Ok(png)).await?;
+                let mut result = if let Some(sheet) = sheet {
+                    attach_video_sheet(ctx, &bytes, sheet).await?
+                } else {
+                    let (png, frame_sec) =
+                        media_extract::extract_video_frame_png(&bytes, args.frame_sec)
+                            .await
+                            .map_err(|err| AppError::Validation(err.to_owned()))?;
+                    let mut result = attach(ctx, move || Ok(png)).await?;
+                    result["frameSec"] = json!(frame_sec);
+                    result
+                };
                 result["mediaKind"] = json!("video");
-                result["frameSec"] = json!(frame_sec);
                 if let Some(meta) = metadata {
                     result["metadata"] = meta;
                 }
@@ -215,13 +229,28 @@ pub(super) async fn attach(
     ctx: &ToolContext,
     read: impl FnOnce() -> Result<Vec<u8>> + Send + 'static,
 ) -> Result<Value> {
+    let image = tokio::task::spawn_blocking(move || media_extract::prepare_tool_image(read()?))
+        .await
+        .map_err(|e| AppError::Agent(format!("Image worker failed: {e}")))??;
+    attach_image(ctx, image)
+}
+
+pub(super) async fn attach_video_sheet(
+    ctx: &ToolContext,
+    bytes: &[u8],
+    sheet: FrameSheet<'_>,
+) -> Result<Value> {
+    let mut result = attach_image(ctx, sheet.render(bytes).await?)?;
+    result["times"] = json!(sheet.times);
+    result["columns"] = json!(sheet.columns);
+    Ok(result)
+}
+
+fn attach_image(ctx: &ToolContext, image: ToolImage) -> Result<Value> {
     let slot = ctx
         .tool_image
         .as_ref()
         .ok_or_else(|| AppError::Validation("Missing model image slot".into()))?;
-    let image = tokio::task::spawn_blocking(move || media_extract::prepare_tool_image(read()?))
-        .await
-        .map_err(|e| AppError::Agent(format!("Image worker failed: {e}")))??;
     let metadata = json!({"attached":true,"width":image.width,"height":image.height,"format":image.mime_type,"bytes":image.data.len()});
     slot.set(image)
         .map_err(|_| AppError::Validation("Image already attached".into()))?;
@@ -266,6 +295,7 @@ mod tests {
                     path: "sample.webp".into(),
                     page: None,
                     frame_sec: None,
+                    frame_times: None,
                 },
             )
             .await
@@ -288,6 +318,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn video_sheet_preserves_requested_order_and_does_not_replace_missing_frames() {
+        let Some(bytes) = media_extract::tests::video_sample() else {
+            return;
+        };
+        let home = tempfile::tempdir().unwrap();
+        let ctx = context(home.path());
+        let tool = ViewImage(home.path().to_owned());
+        std::fs::write(home.path().join("sample.mp4"), bytes).unwrap();
+        let frames = |times: Vec<f64>| ImageArgs {
+            path: "sample.mp4".into(),
+            page: None,
+            frame_sec: None,
+            frame_times: Some(times),
+        };
+        let failure = tool.call(&ctx, frames(vec![1.5, 9.0])).await.unwrap_err();
+        assert!(failure.to_string().contains("9s"));
+        assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
+
+        let result = tool.call(&ctx, frames(vec![1.5, 0.25, 1.5])).await.unwrap();
+        assert_eq!(result["times"], json!([1.5, 0.25, 1.5]));
+        assert_eq!(result["columns"], 2);
+        assert_eq!(result["metadata"]["durationSeconds"], 2.0);
+        assert_eq!(result["attached"], true);
+        assert!(result.to_string().len() < 512);
+        let pixels = ctx.tool_image.as_ref().unwrap().get().unwrap();
+        let sheet = image::load_from_memory(&pixels.data).unwrap().to_rgb8();
+        assert!(sheet.get_pixel(100, 90)[2] > 180);
+        assert!(sheet.get_pixel(420, 90)[0] > 180);
+        assert!(sheet.get_pixel(100, 270)[2] > 180);
+
+        let single = ImageArgs {
+            frame_sec: Some(9.0),
+            frame_times: None,
+            ..frames(vec![])
+        };
+        let fallback = tool.call(&context(home.path()), single).await.unwrap();
+        assert_eq!(fallback["frameSec"], 0.0);
+        assert_eq!(fallback["attached"], true);
+    }
+
+    #[tokio::test]
     async fn visual_tools_reject_unsupported_turns_and_paths_outside_a_space() {
         let home = tempfile::tempdir().unwrap();
         let space = home.path().join("space");
@@ -304,7 +375,8 @@ mod tests {
                     ImageArgs {
                         path,
                         page: None,
-                        frame_sec: None
+                        frame_sec: None,
+                        frame_times: None,
                     }
                 )
                 .await

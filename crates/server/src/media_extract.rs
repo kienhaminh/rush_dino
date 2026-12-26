@@ -13,6 +13,9 @@ use rushdino_agent::media::documents::{
 use rushdino_common::{models::ToolImage, AppError, Result};
 use serde_json::{json, Value};
 
+mod video;
+pub(crate) use video::{extract_video_frame_png, FrameSheet};
+
 pub const MAX_IMAGE_FILE: usize = 16 * 1024 * 1024;
 pub const MAX_IMAGE_PAYLOAD: usize = 2 * 1024 * 1024;
 pub const MAX_IMAGE_SIDE: u32 = 1600;
@@ -185,6 +188,11 @@ pub fn prepare_tool_image(data: Vec<u8>) -> Result<ToolImage> {
     if w.max(h) > MAX_IMAGE_SIDE {
         img = img.thumbnail(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE);
     }
+    encode_tool_image(img)
+}
+
+fn encode_tool_image(img: image::DynamicImage) -> Result<ToolImage> {
+    let invalid = |e: image::ImageError| AppError::Validation(format!("Invalid image: {e}"));
     // Re-encode to discard metadata and keep transparent artwork when possible.
     let mut out = Cursor::new(Vec::new());
     img.write_to(&mut out, ImageFormat::Png).map_err(invalid)?;
@@ -213,7 +221,7 @@ pub fn prepare_tool_image(data: Vec<u8>) -> Result<ToolImage> {
 
 /// Runs an external local binary with no shell, cleared env, fixed PATH, CPU/file-size limits,
 /// and a hard timeout.
-async fn run_bounded(
+pub(crate) async fn run_bounded(
     program: &str,
     args: &[&std::ffi::OsStr],
     stdout: &Path,
@@ -268,7 +276,10 @@ async fn run_bounded(
     Ok(())
 }
 
-fn read_bounded_file(path: &Path, limit: usize) -> std::result::Result<Vec<u8>, &'static str> {
+pub(crate) fn read_bounded_file(
+    path: &Path,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|f| f.take((limit + 1) as u64).read_to_end(&mut bytes))
@@ -477,6 +488,10 @@ pub async fn probe_media(bytes: &[u8], ext_hint: &str) -> Option<Value> {
         &[
             "-v".as_ref(),
             "error".as_ref(),
+            "-protocol_whitelist".as_ref(),
+            "file".as_ref(),
+            "-format_whitelist".as_ref(),
+            video::MEDIA_FORMATS.as_ref(),
             "-print_format".as_ref(),
             "json".as_ref(),
             "-show_format".as_ref(),
@@ -527,67 +542,6 @@ pub async fn probe_media(bytes: &[u8], ext_hint: &str) -> Option<Value> {
         }
     }
     (!meta.is_empty()).then_some(Value::Object(meta))
-}
-
-/// Extracts one video frame as PNG bytes via `ffmpeg`, falling back to timestamp `0` if
-/// `frame_sec` fails (for example, past the end of the clip).
-pub async fn extract_video_frame_png(
-    bytes: &[u8],
-    frame_sec: Option<f64>,
-) -> std::result::Result<(Vec<u8>, f64), &'static str> {
-    if bytes.len() > MAX_VIDEO_FILE {
-        return Err(TOO_LARGE);
-    }
-    let dir = tempfile::tempdir().map_err(|_| UNAVAILABLE)?;
-    let input = dir.path().join("input.media");
-    let output = dir.path().join("frame.png");
-    std::fs::File::create(&input)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|_| UNAVAILABLE)?;
-
-    let requested = frame_sec.unwrap_or(0.0).max(0.0);
-    let attempts: Vec<f64> = if requested > 0.0 {
-        vec![requested, 0.0]
-    } else {
-        vec![0.0]
-    };
-
-    for ts in attempts {
-        let ts_s = format!("{ts:.3}");
-        if run_bounded(
-            "ffmpeg",
-            &[
-                "-nostdin".as_ref(),
-                "-v".as_ref(),
-                "error".as_ref(),
-                "-ss".as_ref(),
-                ts_s.as_ref(),
-                "-i".as_ref(),
-                input.as_os_str(),
-                "-vframes".as_ref(),
-                "1".as_ref(),
-                "-f".as_ref(),
-                "image2pipe".as_ref(),
-                "-vcodec".as_ref(),
-                "png".as_ref(),
-                "-".as_ref(),
-            ],
-            &output,
-            None,
-            30,
-            (MAX_IMAGE_FILE + 1) as u64,
-        )
-        .await
-        .is_ok()
-        {
-            if let Ok(png) = read_bounded_file(&output, MAX_IMAGE_FILE) {
-                if !png.is_empty() {
-                    return Ok((png, ts));
-                }
-            }
-        }
-    }
-    Err("Video frame extraction requires ffmpeg.")
 }
 
 /// Detects an audio container's format name and MIME type from magic bytes first, then extension.
@@ -793,8 +747,59 @@ pub async fn extract_office_text(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// One second of red followed by one second of blue. External media tools are optional.
+    pub(crate) fn video_sample() -> Option<Vec<u8>> {
+        use std::process::Command;
+        for tool in ["ffmpeg", "ffprobe"] {
+            if Command::new(tool).arg("-version").output().is_err() {
+                return None;
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.mp4");
+        let status = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=320x180:r=10:d=1",
+            ])
+            .args(["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=10:d=1"])
+            .args([
+                "-filter_complex",
+                "[0:v][1:v]concat=n=2[v]",
+                "-map",
+                "[v]",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        Some(std::fs::read(path).unwrap())
+    }
+
+    #[test]
+    fn video_sheet_validates_count_times_and_single_frame_exclusion() {
+        assert!(FrameSheet::requested(None, None).unwrap().is_none());
+        assert!(FrameSheet::requested(Some(0.0), Some(&[1.0])).is_err());
+        for times in [&[][..], &[-0.1], &[f64::NAN], &[f64::INFINITY], &[0.0; 13]] {
+            assert!(FrameSheet::requested(None, Some(times)).is_err());
+        }
+        for count in 1..=12 {
+            let times = vec![0.0; count];
+            let sheet = FrameSheet::requested(None, Some(&times)).unwrap().unwrap();
+            assert_eq!(sheet.times.len(), count);
+            assert!(sheet.columns * sheet.columns >= count as u32);
+        }
+    }
 
     #[test]
     fn classifies_media_by_magic_mime_and_extension() {

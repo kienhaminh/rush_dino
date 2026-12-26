@@ -1,1 +1,1 @@
- Inspect local images visually with view_image.
+ Inspect local images or video frames with view_image.
