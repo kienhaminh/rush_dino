@@ -187,10 +187,6 @@ impl PinStore {
         }
     }
 
-    pub fn set_scope(&mut self, scope: impl Into<String>) {
-        self.scope = scope.into();
-    }
-
     pub fn save(&self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

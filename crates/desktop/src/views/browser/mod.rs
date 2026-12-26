@@ -268,10 +268,6 @@ impl BrowserPane {
         pane
     }
 
-    pub fn tab_count(&self) -> usize {
-        self.tabs.len()
-    }
-
     /// Opens `url` in the active tab (if empty) or a new tab.
     pub fn open_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(normalized) = normalize_url(&url) else {
