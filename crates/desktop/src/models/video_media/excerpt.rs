@@ -3,17 +3,22 @@
 use std::{
     collections::HashMap,
     fs,
+    io::Seek,
+    ops::Range,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
 
 use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops};
-use rushdino_video::Project;
+use rushdino_video::{Clip, Project};
 
-use super::{MEDIA_FORMATS, SOUND_FORMATS, has_audio, metadata, metadata_as, render, tool};
+use super::{
+    MEDIA_FORMATS, SOUND_FORMATS, VIDEO_FORMATS, clip_audio, has_audio, metadata, metadata_as,
+    render, tool, video_seconds,
+};
 
 const STOPPED: &str = "This took too long and was stopped";
 /// The longest side of the picture frames are laid out on: what a model is shown at most.
@@ -22,6 +27,8 @@ const GAP: u32 = 8;
 const BEHIND: Rgb<u8> = Rgb([32, 32, 32]);
 /// Frames read at the same time.
 const AT_ONCE: usize = 4;
+/// Audio sample rate used by the export before encoding.
+pub(crate) const SAMPLE_RATE: u64 = 48_000;
 
 /// Frames side by side, left to right and top to bottom.
 pub(crate) struct Sheet {
@@ -122,6 +129,130 @@ pub(crate) fn speech(
     fs::read(&output).map_err(|e| e.to_string())
 }
 
+/// Pass the verified regular file as seekable stdin, even when the movie index is at the end.
+/// FFmpeg's fd: protocol duplicates that descriptor. Clones share a cursor, so rewind each time.
+fn source(command: &mut Command, mut file: &fs::File) -> Result<(), String> {
+    file.rewind()
+        .map_err(|_| "Could not seek the source video")?;
+    command
+        .args([
+            "-protocol_whitelist",
+            "fd",
+            "-format_whitelist",
+            VIDEO_FORMATS,
+            "-i",
+            "fd:",
+        ])
+        .stdin(
+            file.try_clone()
+                .map_err(|_| "Could not open the source video")?,
+        )
+        .stderr(Stdio::null());
+    Ok(())
+}
+
+/// Render the audio chain at each cut before trimming to the listening window. Join raw
+/// samples and encode once, so MP3 encoder delay and padding never appear at joins.
+pub(crate) fn project_speech(
+    parts: &[(&Clip, Range<u64>)],
+    files: &HashMap<&str, fs::File>,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    let failed = "Could not prepare the sound preview";
+    let dir = tempfile::tempdir().map_err(|_| failed)?;
+    let probe = dir.path().join("probe.json");
+    let mut durations = HashMap::new();
+    for (&name, file) in files {
+        let mut command = tool("ffprobe");
+        command
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,duration",
+                "-of",
+                "json",
+            ])
+            .stdout(fs::File::create(&probe).map_err(|_| failed)?);
+        source(&mut command, file)?;
+        if !wait(&mut command, cancel)?.success()
+            || fs::metadata(&probe).map_err(|_| failed)?.len() > 1024 * 1024
+        {
+            return Err(
+                "Could not inspect a source video. Use FFmpeg and ffprobe with fd: support".into(),
+            );
+        }
+        let info =
+            serde_json::from_slice(&fs::read(&probe).map_err(|_| failed)?).map_err(|_| failed)?;
+        if !has_audio(&info) {
+            return Err("A source video has no sound".into());
+        }
+        durations.insert(name, video_seconds(&info)?);
+    }
+    let pcm = dir.path().join("sound.f32");
+    let joined = fs::File::create(&pcm).map_err(|_| failed)?;
+    let mut samples = 0u64;
+    for (clip, span) in parts {
+        let name = clip.path.as_str();
+        let start = clip.source_us as f64 / 1e6;
+        if start + super::seconds(clip.frames) > durations[name] + 0.002 {
+            return Err("Source video is shorter than the edited clip".into());
+        }
+        // Keep a little context for the tempo and resampling filters on partial clips.
+        let skipped = (span.start / SAMPLE_RATE).saturating_sub(1);
+        let first = span.start - skipped * SAMPLE_RATE;
+        let last = span.end - skipped * SAMPLE_RATE;
+        let mut command = tool("ffmpeg");
+        command
+            .args(["-v", "error", "-nostdin", "-xerror", "-threads", "2", "-vn"])
+            .args(["-ss", &format!("{:.9}", start + skipped as f64)])
+            .args([
+                "-t",
+                &format!("{:.9}", last as f64 / SAMPLE_RATE as f64 + 0.25),
+            ]);
+        source(&mut command, &files[name])?;
+        let filters = clip_audio(clip, Some(0), skipped);
+        command
+            .args(["-filter_complex_threads", "1", "-filter_complex"])
+            .arg(format!(
+                "{filters},atrim=start_sample={first}:end_sample={last},asetpts=PTS-STARTPTS[a]"
+            ))
+            .args(["-map", "[a]", "-ac", "1", "-f", "f32le", "pipe:1"])
+            .stdout(joined.try_clone().map_err(|_| failed)?);
+        samples += span.end - span.start;
+        if !wait(&mut command, cancel)?.success()
+            || joined.metadata().map_err(|_| failed)?.len() != samples * 4
+        {
+            return Err("Could not decode the complete sound interval".into());
+        }
+    }
+    drop(joined);
+    let output = dir.path().join("speech.mp3");
+    let mut command = tool("ffmpeg");
+    command
+        .args([
+            "-v", "error", "-nostdin", "-f", "f32le", "-ar", "48000", "-ac", "1", "-i",
+        ])
+        .arg(pcm)
+        .args([
+            "-map_metadata",
+            "-1",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-b:a",
+            "48k",
+        ])
+        .arg(&output)
+        .stderr(Stdio::null())
+        .stdout(Stdio::null());
+    if !wait(&mut command, cancel)?.success() {
+        return Err(failed.into());
+    }
+    fs::read(output).map_err(|_| failed.into())
+}
+
 /// The whole sound of a video as an .m4a file: as it is when it is AAC, converted when not.
 /// Notes in the video, such as where it was filmed, stay out of it.
 pub(crate) fn sound(path: &Path, output: &Path, cancel: &AtomicBool) -> Result<(), String> {
@@ -153,20 +284,26 @@ pub(crate) fn sound(path: &Path, output: &Path, cancel: &AtomicBool) -> Result<(
 
 fn run(command: &mut Command, log: &Path, cancel: &AtomicBool) -> Result<(), String> {
     let said = fs::File::create(log).map_err(|e| e.to_string())?;
+    command.stdout(Stdio::null()).stderr(Stdio::from(said));
+    if wait(command, cancel)?.success() {
+        Ok(())
+    } else {
+        let detail = fs::read_to_string(log).unwrap_or_default();
+        Err(format!("Could not read the sound: {}", detail.trim()))
+    }
+}
+
+fn wait(command: &mut Command, cancel: &AtomicBool) -> Result<ExitStatus, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
     let mut child = command
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(said))
         .spawn()
-        .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+        .map_err(|e| format!("Could not start FFmpeg or ffprobe: {e}"))?;
     loop {
         let status = child.try_wait();
         if let Ok(Some(status)) = status {
-            return if status.success() {
-                Ok(())
-            } else {
-                let detail = fs::read_to_string(log).unwrap_or_default();
-                Err(format!("Could not read the sound: {}", detail.trim()))
-            };
+            return Ok(status);
         }
         if status.is_err() || cancel.load(Ordering::Relaxed) {
             let _ = child.kill();

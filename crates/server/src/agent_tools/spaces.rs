@@ -149,7 +149,7 @@ pub struct SpaceArgs {
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
     /// Optional bounded wait in milliseconds for `local_job_status` (default 3000) and `view_page`
-    /// (default 10000), capped at 10000; pass 0 for immediate return.
+    /// (default 10000). Cap 60000 for running renders, 10000 otherwise. Zero returns immediately.
     pub wait_ms: Option<u64>,
 }
 
@@ -443,7 +443,7 @@ impl SpaceTool {
                     && path.to_ascii_lowercase().ends_with(".rdvideo")
                 {
                     return Err(AppError::Validation(
-                        "a video project is not edited as text: the operator edits it in the app, and the video tool sets its retouch".into(),
+                        "a video project is not edited as text: use the video tool to cut a new project or retouch its clips".into(),
                     ));
                 }
                 let to = args.to.map(|to| to.trim().trim_matches('/').to_owned());

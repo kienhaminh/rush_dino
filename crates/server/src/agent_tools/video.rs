@@ -1,6 +1,8 @@
-//! Looking at the videos in My Space, taking their sound and retouching video projects. The
-//! operator's computer does the work; a job left unfinished is taken up again with its
-//! `operation_id`.
+//! Inspect, cut and check videos on the linked computer. An unfinished job resumes by operation ID.
+mod acoustics;
+mod audio;
+mod words;
+
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -22,7 +24,7 @@ use super::{
 use crate::{
     audio_transcribe::AudioTranscriptionService,
     spaces::{
-        local_jobs::{self, Content, Creation, MAX_FRAMES},
+        local_jobs::{self, Content, Creation, CutAspect, Segment, MAX_FRAMES},
         SpaceStore,
     },
 };
@@ -41,10 +43,22 @@ pub enum VideoAction {
     Look,
     /// Read what is said in a video or sound file.
     Transcribe,
+    /// Send a bounded sound excerpt directly to this turn's audio-capable model.
+    ListenAudio,
+    /// Run local speech recognition with per-word times and confidence.
+    TranscribeWords,
+    /// Measure levels, pauses and waveform without sending audio to a model.
+    InspectAudio,
+    /// Hear an exported interval and see both sides of each supplied edit.
+    ReviewJoins,
     /// Save the whole sound of a video as an .m4a file beside it.
     ExtractAudio,
     /// Set the retouch of the faces in a .rdvideo project.
     Retouch,
+    /// Create a new .rdvideo project from source intervals.
+    Cut,
+    /// Decode a video file and find intervals worth inspecting.
+    Verify,
 }
 
 /// New amounts in percent; 0 turns a tool off.
@@ -120,6 +134,11 @@ pub struct VideoArgs {
     pub action: VideoAction,
     /// Path relative to My Space, e.g. Clips/talk.mp4
     pub path: String,
+    /// Spoken language for transcribe_words, e.g. vi. Default auto-detect.
+    pub language: Option<String>,
+    /// Compact timing observations from the preceding clip, kept in the call history.
+    #[schemars(length(max = 2400))]
+    pub observations: Option<String>,
     /// Seconds to show a frame of (look)
     #[schemars(length(max = 12))]
     pub at: Option<Vec<f64>>,
@@ -136,6 +155,11 @@ pub struct VideoArgs {
     pub clip: Option<u32>,
     /// New amounts in percent (retouch); a tool left out keeps its amount and 0 turns it off
     pub levels: Option<RetouchLevels>,
+    /// Source ranges in playback order (cut).
+    #[schemars(length(min = 1, max = 50))]
+    pub segments: Option<Vec<Segment>>,
+    /// Output aspect (cut).
+    pub aspect: Option<CutAspect>,
     /// From an unfinished answer, to go on with that request
     pub operation_id: Option<String>,
 }
@@ -158,7 +182,18 @@ impl VideoTool {
 }
 
 fn only_reads(args: &Value) -> bool {
-    matches!(args["action"].as_str(), Some("look" | "transcribe"))
+    matches!(
+        args["action"].as_str(),
+        Some(
+            "look"
+                | "transcribe"
+                | "verify"
+                | "listen_audio"
+                | "transcribe_words"
+                | "inspect_audio"
+                | "review_joins"
+        )
+    )
 }
 
 #[async_trait]
@@ -195,7 +230,22 @@ impl TypedTool for VideoTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: VideoArgs) -> Result<Value> {
-        self.run(ctx, args).await.map(snake_case_keys)
+        let mut job = self.run(ctx, args).await?;
+        // Keep precise seconds for edits and give the model a clock for reporting the full length.
+        if let Some(seconds) = job["seconds"].as_f64().or_else(|| job["duration"].as_f64()) {
+            job["durationClock"] = json!(duration_clock(seconds));
+        }
+        Ok(snake_case_keys(job))
+    }
+}
+
+fn duration_clock(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    let end = format!("{:02}:{:02}", total / 60 % 60, total % 60);
+    if total >= 3600 {
+        format!("{:02}:{end}", total / 3600)
+    } else {
+        end
     }
 }
 
@@ -203,10 +253,16 @@ impl VideoTool {
     async fn run(&self, ctx: &ToolContext, args: VideoArgs) -> Result<Value> {
         let space = self.store.space_for_turn(ctx, None).await?;
         match args.action {
-            VideoAction::Look | VideoAction::Transcribe => {
+            VideoAction::Look
+            | VideoAction::Transcribe
+            | VideoAction::Verify
+            | VideoAction::ListenAudio
+            | VideoAction::TranscribeWords
+            | VideoAction::InspectAudio
+            | VideoAction::ReviewJoins => {
                 self.store.check_turn_may_read(ctx, &space).await?;
             }
-            VideoAction::ExtractAudio | VideoAction::Retouch => {
+            VideoAction::ExtractAudio | VideoAction::Retouch | VideoAction::Cut => {
                 self.store.check_turn_may_change(ctx, &space).await?;
             }
         }
@@ -215,12 +271,38 @@ impl VideoTool {
         if chat.trim().is_empty() {
             return Err(AppError::Validation("Local content requires a chat".into()));
         }
-        let path = require_non_empty(Some(args.path), "path")?;
+        if args
+            .observations
+            .as_deref()
+            .is_some_and(|notes| notes.chars().count() > 2400)
+        {
+            return Err(AppError::Validation(
+                "Keep observations to 2400 characters per clip".into(),
+            ));
+        }
+        if args.language.is_some() && args.action != VideoAction::TranscribeWords {
+            return Err(AppError::Validation(
+                "language only applies to transcribe_words".into(),
+            ));
+        }
+        let path = require_non_empty(Some(args.path.clone()), "path")?;
         let operation = args
             .operation_id
+            .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let pool = self.store.pool();
+        if args.action != VideoAction::Cut && (args.segments.is_some() || args.aspect.is_some()) {
+            return Err(AppError::Validation(
+                "segments and aspect only apply to cut".into(),
+            ));
+        }
         let content = match args.action {
+            VideoAction::ListenAudio
+            | VideoAction::TranscribeWords
+            | VideoAction::InspectAudio
+            | VideoAction::ReviewJoins => {
+                return self.audio(ctx, &space, &path, &operation, args).await;
+            }
             VideoAction::Look => Content::Frames {
                 at: args.at.unwrap_or_default(),
                 frames: args.frames.unwrap_or(FRAMES),
@@ -231,23 +313,72 @@ impl VideoTool {
                 from: args.from,
                 to: args.to,
             },
+            VideoAction::Verify => Content::Verify {
+                from: args.from,
+                to: args.to,
+            },
             VideoAction::ExtractAudio => Content::Extract,
-            VideoAction::Retouch => {
-                let retouch = retouch(args.clip, args.levels)?;
-                local_jobs::enqueue_create(pool, &space, &path, &operation, retouch, bot, chat)
+            VideoAction::Retouch | VideoAction::Cut => {
+                let timing = args.segments.as_deref().and_then(Segment::timing);
+                let change = if args.action == VideoAction::Cut {
+                    if args.from.is_some()
+                        || args.to.is_some()
+                        || args.levels.is_some()
+                        || args.clip.is_some()
+                    {
+                        return Err(AppError::Validation("For cut, set from and to inside each segment. Retouch the new project separately.".into()));
+                    }
+                    Creation::Cut {
+                        segments: args
+                            .segments
+                            .ok_or_else(|| AppError::Validation("cut requires segments".into()))?,
+                        aspect: args.aspect,
+                    }
+                } else {
+                    retouch(args.clip, args.levels)?
+                };
+                local_jobs::enqueue_create(pool, &space, &path, &operation, change, bot, chat)
                     .await?;
-                return self.finish(ctx, &space, &operation).await;
+                let mut job = self.finish(ctx, &space, &operation, None).await?;
+                if let Some((times, duration)) =
+                    timing.filter(|_| job["state"] == "completed" && job["result"] == path)
+                {
+                    if let Some(seconds) = duration {
+                        job["duration"] = json!(seconds);
+                        job["reviewWindows"] = json!(audio::review_windows(&times, seconds));
+                    }
+                    job["joinTimes"] = json!(times);
+                }
+                return Ok(job);
             }
         };
         local_jobs::enqueue_content(pool, &space, &path, &operation, content, bot, chat).await?;
-        self.finish(ctx, &space, &operation).await
+        self.finish(ctx, &space, &operation, args.to).await
     }
 
     /// Waits for the operator's computer and hands over what it brought.
-    async fn finish(&self, ctx: &ToolContext, space: &str, operation: &str) -> Result<Value> {
+    async fn finish(
+        &self,
+        ctx: &ToolContext,
+        space: &str,
+        operation: &str,
+        until: Option<f64>,
+    ) -> Result<Value> {
+        let mut job = self.wait(ctx, space, operation).await?;
+        match (job["state"].as_str(), job["result"].as_str()) {
+            (Some("completed"), Some("seen")) => self.show(ctx, space, operation, &mut job).await?,
+            (Some("completed"), Some("heard")) => {
+                self.write_down(space, operation, &mut job).await?;
+            }
+            _ => {}
+        }
+        Ok(Self::describe(ctx, space, job, until))
+    }
+
+    async fn wait(&self, ctx: &ToolContext, space: &str, operation: &str) -> Result<Value> {
         let pool = self.store.pool();
         let started = Instant::now();
-        let mut job = loop {
+        loop {
             let job = local_jobs::wait_for_job_completion(
                 pool,
                 space,
@@ -259,30 +390,29 @@ impl VideoTool {
             )
             .await?;
             if job["state"] != "running" || started.elapsed() >= WORK {
-                break job;
+                return Ok(job);
             }
-        };
-        match (job["state"].as_str(), job["result"].as_str()) {
-            (Some("completed"), Some("seen")) => self.show(ctx, space, operation, &mut job).await?,
-            (Some("completed"), Some("heard")) => {
-                self.write_down(space, operation, &mut job).await?;
-            }
-            (Some("waiting_for_device"), _) => {
+        }
+    }
+
+    fn describe(ctx: &ToolContext, space: &str, mut job: Value, until: Option<f64>) -> Value {
+        match job["state"].as_str() {
+            Some("waiting_for_device") => {
                 job["reason"] = json!("The operator's computer has not answered. Call again with this operation_id and the same arguments. If it stays so, the computer is offline, its settings keep bots out of My Space, or its RushDino app needs an update.");
             }
-            (Some("running"), _) => {
+            Some("running") => {
                 job["reason"] = json!("The operator's computer is still on it. Call again with this operation_id and the same arguments.");
             }
             _ => {}
         }
         if let (Some(to), Some(seconds)) = (job["to"].as_f64(), job["seconds"].as_f64()) {
-            if to < seconds {
+            if to < seconds && until.is_none_or(|end| to < end) {
                 job["nextFrom"] = json!(to);
             }
         }
         spotlight_read_result(ctx, &mut job);
         attach_space_link(space, &mut job, true);
-        Ok(job)
+        job
     }
 
     async fn show(

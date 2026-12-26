@@ -1679,6 +1679,19 @@ route /api/routines/{}{}
 route /api/task-follow-ups
 route /api/task-follow-ups/{}
 
+[level 15]
+# Bots build editable cuts and check exported videos in My Space.
+field CutAsk.aspect
+field CutAsk.segments
+field Event.from
+field Event.kind
+field Event.to
+field Job.cut
+field Segment.from
+field Segment.path
+field Segment.speed
+field Segment.to
+
 [renamed]
 # In a model's entry since before level 1; the model picker began to read them later.
 field AvailableModel.description

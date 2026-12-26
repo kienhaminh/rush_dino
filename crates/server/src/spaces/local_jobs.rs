@@ -18,6 +18,10 @@ use std::{
 };
 use uuid::Uuid;
 
+mod video;
+use video::Scan;
+pub(crate) use video::{CutAspect, Segment};
+
 // Never bind file bodies to SQLite (including the WAL). A restart or expiry
 // loses the payload, so the desktop must fail closed on an absent write.
 struct CachedPayload {
@@ -113,6 +117,7 @@ const READ_MAX_SLOTS: usize = 128;
 const READ_MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ATTEMPTS: i64 = 5;
 const MAX_LONG_POLL_MS: u64 = 10_000;
+const MAX_RENDER_WAIT_MS: u64 = 60_000;
 /// The most text one read brings back; a longer file is read in parts.
 const MAX_READ_BYTES: usize = 32 * 1024;
 const MAX_VALUES_BYTES: usize = 20 * 1024;
@@ -123,7 +128,7 @@ const MAX_PICTURE_BYTES: usize = 1536 * 1024;
 /// Frames of a video one look shows.
 pub(crate) const MAX_FRAMES: usize = 12;
 /// Changes to a file whose body waits in memory for the device.
-const CHANGES: [&str; 4] = ["write", "edit", "retouch", "cells"];
+const CHANGES: [&str; 5] = ["write", "edit", "retouch", "cells", "cut"];
 /// Script errors of a page, or what else came of a change to a workbook.
 const MAX_PROBLEMS: usize = 20;
 const MAX_PROBLEM_CHARS: usize = 400;
@@ -367,6 +372,11 @@ pub(crate) enum Creation<'a> {
         clip: Option<u32>,
         levels: serde_json::Map<String, Value>,
     },
+    /// Assemble a new project without changing any source.
+    Cut {
+        segments: Vec<Segment>,
+        aspect: Option<CutAspect>,
+    },
     /// What to put into cells of a workbook, each by its name.
     Cells(Vec<CellEdit>),
     /// The file, folder, canvas or deck gets this path.
@@ -458,6 +468,8 @@ pub(crate) enum Content {
     },
     /// The sound of a video or sound file between these seconds, as much as fits.
     Sound { from: Option<f64>, to: Option<f64> },
+    /// Decode an interval of a real file and locate possible defects.
+    Verify { from: Option<f64>, to: Option<f64> },
     /// The whole sound of a video, saved beside it as a file of its own.
     Extract,
 }
@@ -477,6 +489,7 @@ impl Content {
             Self::Look { .. } => "look",
             Self::Frames { .. } => "frames",
             Self::Sound { .. } => "sound",
+            Self::Verify { .. } => "verify",
             Self::Extract => "extract",
         }
     }
@@ -507,7 +520,9 @@ impl Content {
                 from,
                 to,
             } => json!({"at":at,"frames":frames,"from":from,"to":to}).to_string(),
-            Self::Sound { from, to } => json!({"from":from,"to":to}).to_string(),
+            Self::Sound { from, to } | Self::Verify { from, to } => {
+                json!({"from":from,"to":to}).to_string()
+            }
         }
     }
 }
@@ -564,6 +579,12 @@ pub struct FilmClip {
     path: String,
     from: f64,
     to: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_from: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_to: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed: Option<f64>,
     /// The amount of each retouch tool.
     retouch: std::collections::BTreeMap<String, f64>,
     /// It should be retouched, but its frames show no face.
@@ -621,6 +642,8 @@ pub struct Request {
     #[serde(default)]
     sound: Option<SoundPart>,
     #[serde(default)]
+    scan: Option<Scan>,
+    #[serde(default)]
     bot_access: bool,
     #[serde(default)]
     supports_create: bool,
@@ -630,6 +653,9 @@ pub struct Request {
     /// The device can look at videos, take their sound and retouch their projects.
     #[serde(default)]
     supports_video: bool,
+    /// The device can compose a new timeline and check a rendered file.
+    #[serde(default)]
+    supports_video_editing: bool,
     /// The device can move, copy and delete files, and change the cells of a workbook.
     #[serde(default)]
     supports_files: bool,
@@ -688,6 +714,16 @@ pub(crate) async fn enqueue_content(
     }
     let lower = path.to_ascii_lowercase();
     match &content {
+        Content::Verify { .. } if lower.ends_with(".rdvideo") => {
+            return Err(AppError::Validation(
+                "verify needs the exported video. Render the project first, or use look to preview it".into(),
+            ));
+        }
+        Content::Verify { from, to } if !video::interval(*from, *to) => {
+            return Err(AppError::Validation(
+                "verify requires 0 <= from < to".into(),
+            ));
+        }
         Content::Render if !lower.ends_with(".rdvideo") => {
             return Err(AppError::Validation(
                 "render job requires a .rdvideo project".into(),
@@ -702,9 +738,12 @@ pub(crate) async fn enqueue_content(
                 "view_page looks at .html, .svg and .pdf files".into(),
             ));
         }
-        Content::Sound { .. } | Content::Extract if lower.ends_with(".rdvideo") => {
+        Content::Sound { from, to } if !video::interval(*from, *to) => {
+            return Err(AppError::Validation("sound requires 0 <= from < to".into()));
+        }
+        Content::Extract if lower.ends_with(".rdvideo") => {
             return Err(AppError::Validation(
-                "a project has no sound of its own: use the video files its clips name, or render it first".into(),
+                "Use listen_audio to preview a project. Extract audio from a video file or its export.".into(),
             ));
         }
         Content::Frames { at, frames, .. }
@@ -949,6 +988,15 @@ pub(crate) async fn enqueue_create(
             let value = json!({ "edits": edits });
             signature = format!(
                 "edit:{}",
+                rushdino_common::digest::sha256_hex(value.to_string())
+            );
+            body = Some(value);
+            &signature
+        }
+        Creation::Cut { segments, aspect } => {
+            let value = video::cut(path, segments, aspect)?;
+            signature = format!(
+                "cut:{}",
                 rushdino_common::digest::sha256_hex(value.to_string())
             );
             body = Some(value);
@@ -1293,9 +1341,12 @@ async fn enqueue_inner(
     }
 
     let (local_id, parent_local_id, size, modified, grant_hash) = if let Some(root) =
-        canvas_child_root(path)
-            .filter(|_| matches!(kind, "read" | "check" | "look" | "frames" | "sound"))
-    {
+        canvas_child_root(path).filter(|_| {
+            matches!(
+                kind,
+                "read" | "check" | "look" | "frames" | "sound" | "verify"
+            )
+        }) {
         let row = sqlx::query(
             "SELECT e.local_id, g.token_hash FROM space_local_entries e \
              JOIN space_local_grants g ON g.space_id=e.space_id \
@@ -1471,6 +1522,17 @@ pub(crate) async fn status_for_mission(
     .await
 }
 
+fn job_wait_budget(job: &Value, requested_ms: u64) -> Duration {
+    // Multi-minute exports otherwise consume a model turn every ten seconds.
+    // Only extend the wait once a desktop has actually claimed the render.
+    let limit = if job["kind"] == "render" && job["state"] == "running" {
+        MAX_RENDER_WAIT_MS
+    } else {
+        MAX_LONG_POLL_MS
+    };
+    Duration::from_millis(requested_ms.min(limit))
+}
+
 pub(crate) async fn wait_for_job_completion(
     pool: &SqlitePool,
     space: &str,
@@ -1480,8 +1542,7 @@ pub(crate) async fn wait_for_job_completion(
     mission_id: Option<&str>,
     wait_ms: u64,
 ) -> Result<Value> {
-    let bounded = Duration::from_millis(wait_ms.min(MAX_LONG_POLL_MS));
-    let deadline = Instant::now() + bounded;
+    let started = Instant::now();
     loop {
         let notified = JOB_NOTIFY.notified();
         tokio::pin!(notified);
@@ -1489,6 +1550,7 @@ pub(crate) async fn wait_for_job_completion(
         let job =
             status_for_mission(pool, space, operation, actor, conversation, mission_id).await?;
         let state = job["state"].as_str().unwrap_or_default();
+        let deadline = started + job_wait_budget(&job, wait_ms);
         if is_terminal_state(state) || Instant::now() >= deadline {
             return Ok(job);
         }
@@ -1578,15 +1640,20 @@ async fn status_inner(
     let mut payload = None;
     let mut reason = None;
     if let Some(key) = result.as_deref().filter(|v| {
-        matches!(kind.as_str(), "read" | "look" | "frames" | "sound") && v.starts_with("read:")
+        matches!(
+            kind.as_str(),
+            "read" | "look" | "frames" | "sound" | "verify"
+        ) && v.starts_with("read:")
     }) {
         payload = read_payload(key);
         result = Some(match (&payload, kind.as_str()) {
             (Some(read), "read") => read["text"].as_str().unwrap_or_default().to_owned(),
             (Some(sound), "sound") => sound["text"].as_str().unwrap_or("heard").to_owned(),
+            (Some(_), "verify") => "decoded".into(),
             (Some(_), _) => "seen".into(),
             (None, "read") => "expired; request another read".into(),
             (None, "sound") => "expired; listen again with a new operation_id".into(),
+            (None, "verify") => "expired; verify again with a new operation_id".into(),
             (None, _) => "expired; look again with a new operation_id".into(),
         });
     } else if let Some(because) = result
@@ -1849,7 +1916,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let pending_writes: Vec<String> = sqlx::query_scalar(
                 "SELECT id FROM space_local_jobs \
                  WHERE space_id=? AND grant_hash=? AND kind='create' \
-                   AND (local_id LIKE 'write:%' OR local_id LIKE 'edit:%' OR local_id LIKE 'retouch:%' OR local_id LIKE 'cells:%') \
+                   AND (local_id LIKE 'write:%' OR local_id LIKE 'edit:%' OR local_id LIKE 'retouch:%' OR local_id LIKE 'cells:%' OR local_id LIKE 'cut:%') \
                    AND (state='waiting_for_device' OR (state='running' AND lease_until <= datetime('now'))) \
                    AND expires_at > datetime('now')",
             )
@@ -1879,8 +1946,10 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                      WHERE j.space_id=? AND j.grant_hash=? AND {VALID_ENTRY_J} \
                        AND j.attempts < ? \
                        AND (j.kind='check' OR (j.kind='create' AND ? AND ? AND (? OR j.local_id NOT LIKE 'retouch:%') \
+                                AND (? OR j.local_id NOT LIKE 'cut:%') \
                                 AND (? OR (j.local_id NOT IN ('move','copy','trash') AND j.local_id NOT LIKE 'cells:%'))) OR (j.kind IN ('read','render') AND ?) OR (j.kind='look' AND ? AND ?) \
-                            OR (j.kind IN ('frames','sound','extract') AND ? AND ?)) \
+                            OR (j.kind IN ('frames','sound','extract') AND ? AND ?) \
+                            OR (j.kind='verify' AND ? AND ?)) \
                        AND j.expires_at > datetime('now') \
                        AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=j.space_id AND g.token_hash=j.grant_hash) \
                        AND (j.state='waiting_for_device' OR (j.state='running' AND j.lease_until <= datetime('now'))) \
@@ -1896,11 +1965,14 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .bind(req.supports_create)
                 .bind(req.bot_access)
                 .bind(req.supports_video)
+                .bind(req.supports_video_editing)
                 .bind(req.supports_files)
                 .bind(req.bot_access)
                 .bind(req.supports_look)
                 .bind(req.bot_access)
                 .bind(req.supports_video)
+                .bind(req.bot_access)
+                .bind(req.supports_video_editing)
                 .bind(req.bot_access)
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -1964,7 +2036,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .ok_or_else(|| AppError::Validation("leaseId required".into()))?;
             let renew_sql = format!(
                 "UPDATE space_local_jobs SET lease_until=datetime('now','+2 minutes') \
-                 WHERE id=? AND space_id=? AND grant_hash=? AND kind IN ('read','render','create','look','frames','sound','extract') \
+                 WHERE id=? AND space_id=? AND grant_hash=? AND kind IN ('read','render','create','look','frames','sound','extract','verify') \
                    AND state='running' AND lease_id=? AND lease_until>datetime('now') \
                    AND expires_at>datetime('now') \
                    AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=space_local_jobs.space_id AND g.token_hash=space_local_jobs.grant_hash) \
@@ -2008,7 +2080,8 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let kind: String = row.try_get("kind")?;
             let path: String = row.try_get("path")?;
             let local_id: String = row.try_get("local_id")?;
-            let into = into_of(&row.try_get::<String, _>("request")?);
+            let request: String = row.try_get("request")?;
+            let into = into_of(&request);
             let made = into.as_deref().unwrap_or(&path);
             let valid = (kind != "create"
                 && matches!(raw_result.as_str(), "changed" | "unavailable"))
@@ -2044,6 +2117,14 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                                     .sound
                                     .as_ref()
                                     .is_some_and(|part| part.audio.len() <= MAX_PICTURE_BYTES)
+                    }
+                    "verify" => {
+                        raw_result == "failed"
+                            || raw_result == "decoded"
+                                && req
+                                    .scan
+                                    .as_ref()
+                                    .is_some_and(|scan| scan.valid_for(&request))
                     }
                     "extract" => {
                         raw_result == "failed" || raw_result == rushdino_video::sound_path(&path)
@@ -2111,6 +2192,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 }),
                 "frames" if raw_result == "seen" => req.film.map(|film| json!(film)),
                 "sound" if raw_result == "heard" => req.sound.map(|part| json!(part)),
+                "verify" if raw_result == "decoded" => req.scan.map(|scan| json!(scan)),
                 _ => None,
             };
             if kind == "create" && raw_result == made && !req.notes.is_empty() {
@@ -2256,10 +2338,12 @@ mod tests {
             look: None,
             film: None,
             sound: None,
+            scan: None,
             bot_access: false,
             supports_create: false,
             supports_look: false,
             supports_video: false,
+            supports_video_editing: false,
             supports_files: false,
             notes: Vec::new(),
         }

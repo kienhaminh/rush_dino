@@ -12,7 +12,8 @@ pub(crate) fn source_frames(frames: u64, speed: f64) -> Result<u64, String> {
     }
     Ok(value.round() as u64)
 }
-fn output_frames(us: u64, speed: f64) -> Result<u64, String> {
+/// Whole timeline frames played by a source span in microseconds.
+pub fn output_frames(us: u64, speed: f64) -> Result<u64, String> {
     let value = us as f64 * FPS / (speed * 1_000_000.0);
     if !value.is_finite() || value < 1.0 || value > u64::MAX as f64 {
         return Err("duration is shorter than one frame or too large".into());

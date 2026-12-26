@@ -239,6 +239,8 @@ fn a_bot_on_a_video_rests_on_the_file_it_works_on() {
         ("transcribe", CursorAction::View),
         ("extract_audio", CursorAction::Run),
         ("retouch", CursorAction::Edit),
+        ("cut", CursorAction::Edit),
+        ("verify", CursorAction::View),
     ] {
         let args = [("action", action), ("path", "Clips/cut.rdvideo")];
         // My Space is on the desktop: the server has no folder for it.

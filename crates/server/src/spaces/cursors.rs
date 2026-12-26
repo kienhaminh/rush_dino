@@ -166,7 +166,7 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "space" => space_step(call, space_id),
         "video" => (
             match call.arg("action") {
-                Some("retouch") => CursorAction::Edit,
+                Some("retouch" | "cut") => CursorAction::Edit,
                 Some("extract_audio") => CursorAction::Run,
                 _ => CursorAction::View,
             },

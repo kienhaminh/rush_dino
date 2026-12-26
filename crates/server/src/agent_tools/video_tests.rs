@@ -51,7 +51,7 @@ impl Desk {
         let job = loop {
             let claim = json!({
                 "action":"claim","token":"device-token","botAccess":true,
-                "supportsCreate":true,"supportsVideo":true
+                "supportsCreate":true,"supportsVideo":true,"supportsVideoEditing":true
             });
             let job = self.device(claim).await["job"].clone();
             if !job.is_null() {
@@ -238,4 +238,267 @@ async fn retouch_counts_clips_from_one_and_refuses_amounts_out_of_range() {
         .call(&background, set(json!(1), json!({"smooth":10})))
         .await;
     assert!(refused.is_err());
+}
+
+#[tokio::test]
+async fn a_cut_is_a_new_project_with_ordered_source_intervals_and_a_single_write() {
+    let desk = Desk::new().await;
+    let ctx = chat();
+    let segments = json!([{"path":"talk.mp4","from":3.0,"speed":2.0},{"path":"talk.mp4","to":2.0}]);
+    let args = json!({"action":"cut","path":"new.rdvideo","segments":segments,"aspect":"square","operation_id":"make"});
+    assert!(!desk.tool.allows_in_read_only_subagent(&args));
+    assert!(!desk.tool.concurrency_safe_for_args(&args));
+    assert!(desk.tool.blocks_provisional_routine(&args));
+    let background = ToolContext {
+        turn: rushdino_agent::caller::TurnAuthority::Background,
+        ..chat()
+    };
+    assert!(desk.call(&background, args.clone()).await.is_err());
+    for bad in [
+        json!({"path":"cut.rdvideo"}),
+        json!({"path":"talk.mp4"}),
+        json!({"segments":[]}),
+        json!({"segments":[{"path":"../talk.mp4"}]}),
+        json!({"segments":[{"path":"talk.mp4","from":2,"to":2}]}),
+        json!({"segments":[{"path":"talk.mp4","speed":0}]}),
+        json!({"segments":[{"path":"cut.rdvideo"}]}),
+        json!({"to":1}),
+    ] {
+        let mut call = args.clone();
+        call.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert!(desk.call(&ctx, call).await.is_err(), "{bad}");
+    }
+    let (result, job) = tokio::join!(
+        desk.call(&ctx, args.clone()),
+        desk.answer("new.rdvideo", json!({}))
+    );
+    let result = result.unwrap();
+    assert_eq!(job["cut"], json!({"segments":segments,"aspect":"square"}));
+    assert_eq!(result["result"], "new.rdvideo");
+    assert_eq!(
+        result["link"],
+        format!("rushdino://space/{}/new.rdvideo", desk.space)
+    );
+    assert_eq!(result, desk.call(&ctx, args.clone()).await.unwrap());
+    let mut changed = args;
+    changed["segments"][0]["speed"] = json!(1.0);
+    assert!(desk.call(&ctx, changed).await.is_err());
+}
+
+#[test]
+fn report_duration_rounds_once_before_converting_to_minutes_and_hours() {
+    assert_eq!(duration_clock(747.805), "12:28");
+    assert_eq!(duration_clock(260.867), "04:21");
+    assert_eq!(duration_clock(59.98), "01:00");
+    assert_eq!(duration_clock(3599.99), "01:00:00");
+    assert_eq!(duration_clock(3665.2), "01:01:05");
+}
+
+#[tokio::test]
+async fn verify_reports_the_actual_interval_and_only_continues_until_the_requested_end() {
+    let desk = Desk::new().await;
+    let ctx = chat();
+    let args = json!({"action":"verify","path":"talk.mp4"});
+    assert!(desk.tool.allows_in_read_only_subagent(&args));
+    assert!(desk.tool.concurrency_safe_for_args(&args));
+    assert!(!desk.tool.blocks_provisional_routine(&args));
+    for bad in [
+        json!({"action":"verify","path":"cut.rdvideo"}),
+        json!({"action":"verify","path":"talk.mp4","from":5,"to":3}),
+    ] {
+        assert!(desk.call(&ctx, bad).await.is_err());
+    }
+    let event = json!({"kind":"silence","from":4.25,"to":6.0});
+    let scan = json!({"scan":{
+        "width":640,"height":360,"seconds":300.0,"from":0.0,"to":180.0,"sound":true,
+        "videoCodec":"h264","audioCodec":"aac","audioSeconds":299.99,"fps":30.0,
+        "framesDecoded":5400,"events":[event],"truncated":false
+    }});
+    let (result, job) = tokio::join!(desk.call(&ctx, args), desk.answer("decoded", scan.clone()));
+    assert_eq!(job["kind"], "verify");
+    let result = result.unwrap();
+    assert_eq!(result["next_from"], 180.0);
+    assert_eq!(result["duration_clock"], "05:00");
+    assert_eq!(result["frames_decoded"], 5400);
+    assert_eq!(result["audio_codec"], "aac");
+    assert_eq!(result["events"][0], event);
+    assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
+    let args = json!({"action":"verify","path":"talk.mp4","to":180});
+    let (result, _) = tokio::join!(desk.call(&ctx, args), desk.answer("decoded", scan));
+    assert!(result.unwrap().get("next_from").is_none());
+}
+
+#[tokio::test]
+async fn speech_actions_validate_windows_and_keep_cut_joins_on_output_frames() {
+    let desk = Desk::new().await;
+    let ctx = chat();
+    for action in [
+        "listen_audio",
+        "review_joins",
+        "transcribe_words",
+        "inspect_audio",
+    ] {
+        let args = json!({"action":action,"path":"talk.mp4","from":10,"to":9});
+        assert!(desk.tool.concurrency_safe_for_args(&args));
+        assert!(desk.tool.allows_in_read_only_subagent(&args));
+        assert!(!desk.tool.blocks_provisional_routine(&args));
+        assert!(desk.call(&ctx, args).await.is_err());
+    }
+    for times in [
+        json!([]),
+        json!([0]),
+        json!([7, 3]),
+        json!([1, 1]),
+        json!([1, 199]),
+        json!([1, 2, 3, 4, 5, 6, 7]),
+    ] {
+        assert!(desk
+            .call(
+                &ctx,
+                json!({"action":"review_joins","path":"talk.mp4","at":times})
+            )
+            .await
+            .is_err());
+    }
+    let (made, _) = tokio::join!(
+        desk.call(
+            &ctx,
+            json!({"action":"cut","path":"voice.rdvideo","segments":[
+            {"path":"talk.mp4","from":1.01,"to":3.04,"speed":2.},
+            {"path":"talk.mp4","from":7.,"to":7.51},
+            {"path":"talk.mp4","from":8.}]})
+        ),
+        desk.answer("voice.rdvideo", json!({}))
+    );
+    let made = made.unwrap();
+    assert_eq!(made["join_times"], json!([1.0, 1.5]));
+    assert!(made.get("duration").is_none());
+    assert!(made.get("duration_clock").is_none());
+    let (made, _) = tokio::join!(
+        desk.call(
+            &ctx,
+            json!({"action":"cut","path":"draft.rdvideo","segments":[
+            {"path":"talk.mp4","from":1.01,"to":3.04,"speed":2.},
+            {"path":"talk.mp4","from":7.,"to":7.51},
+            {"path":"talk.mp4","from":9.,"to":11.}]})
+        ),
+        desk.answer("draft.rdvideo", json!({}))
+    );
+    let made = made.unwrap();
+    assert_eq!(made["duration"], 3.5);
+    assert_eq!(made["duration_clock"], "00:04");
+    assert_eq!(
+        made["review_windows"],
+        json!([{"from":0.,"to":3.5,"at":[1.,1.5]}])
+    );
+}
+
+#[test]
+fn review_plan_covers_each_join_once_and_overlaps_between_groups() {
+    for times in [
+        (1..=49).map(|i| i as f64 * 4.).collect::<Vec<_>>(),
+        vec![
+            0.033, 0.066, 0.1, 2.3, 4., 179., 180., 181., 234., 904., 1201.,
+        ],
+    ] {
+        let duration = times.last().unwrap() + 0.034;
+        let pages = audio::review_windows(&times, duration);
+        let mut reviewed = Vec::new();
+        for page in &pages {
+            let args: VideoArgs=serde_json::from_value(json!({"action":"review_joins","path":"done.mp4","from":page["from"],"to":page["to"],"at":page["at"]})).unwrap();
+            let from = args.from.unwrap();
+            let to = args.to.unwrap();
+            let at = args.at.unwrap();
+            assert!(!at.is_empty() && at.len() <= 6);
+            assert!(from >= 0. && to <= duration && to - from <= 180.001);
+            assert!(at.iter().all(|&time| time > from && time < to));
+            reviewed.extend(at);
+        }
+        assert_eq!(reviewed, times);
+        if duration < 200. {
+            assert_eq!(pages[0]["from"], 0.);
+            assert_eq!(pages.last().unwrap()["to"], duration);
+            assert!(pages
+                .windows(2)
+                .all(|pair| pair[0]["to"].as_f64() > pair[1]["from"].as_f64()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_joins_attaches_both_sides_and_sound_without_logging_bytes() {
+    use std::process::Command;
+    let Ok(generated) = Command::new("ffmpeg")
+        .args([
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=24000:cl=mono",
+            "-t",
+            "2",
+            "-b:a",
+            "48k",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ])
+        .output()
+    else {
+        return;
+    };
+    assert!(generated.status.success());
+    let mp3 = STANDARD.encode(&generated.stdout);
+    let desk = Desk::new().await;
+    let ctx = ToolContext {
+        tool_audio: Some(Arc::default()),
+        ..chat()
+    };
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(32, 16)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let image = STANDARD.encode(jpeg.into_inner());
+    let args = json!({"action":"review_joins","path":"talk.mp4","at":[1.]});
+    let sound = json!({"sound":{"audio":mp3,"from":0.,"to":2.,"seconds":2.}});
+    let film = json!({"film":{"picture":image,"columns":2,"times":[0.84,1.16],"seconds":2.0,"width":320,"height":160,
+                    "sound":true,"clips":[],"clipCount":0}});
+    let (review, (heard, seen)) = tokio::join!(desk.call(&ctx, args.clone()), async {
+        (
+            desk.answer("heard", sound.clone()).await,
+            desk.answer("seen", film).await,
+        )
+    });
+    let review = review.unwrap();
+    assert_eq!(heard["kind"], "sound");
+    assert_eq!(seen["request"]["at"], json!([0.84, 1.16]));
+    assert_eq!(review["picture"]["attached"], true);
+    assert_eq!(review["audio"]["attached"], true);
+    assert_eq!(review["analysis"]["joins"][0]["at"], 1.);
+    assert!(!review.to_string().contains(&mp3));
+    assert!(!review.to_string().contains(&image));
+    assert!(ctx.tool_image.as_ref().unwrap().get().is_some());
+    assert!(
+        matches!(ctx.tool_audio.as_ref().unwrap().get(),Some(rushdino_common::models::UserAttachment::Audio{data,..}) if **data==generated.stdout)
+    );
+    let retry=desk.call(&chat(),json!({"action":"review_joins","path":"talk.mp4","at":[1.],"operation_id":review["operation_id"]})).await.unwrap();
+    assert_eq!(retry["audio"]["attached"], false);
+    assert_eq!(retry["result"], "measured");
+    let ctx = ToolContext {
+        tool_audio: Some(Arc::default()),
+        ..chat()
+    };
+    let (levels, _) = tokio::join!(
+        desk.call(
+            &ctx,
+            json!({"action":"inspect_audio","path":"talk.mp4","at":[1.0]})
+        ),
+        desk.answer("heard", sound)
+    );
+    assert!(levels.unwrap()["analysis"]["waveform_peak_dbfs"].is_array());
+    assert!(ctx.tool_audio.as_ref().unwrap().get().is_none());
 }

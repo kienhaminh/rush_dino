@@ -193,13 +193,40 @@ What bots can't do yet:
 Bots can work with the videos in My Space while the RushDino app is open on the linked computer:
 
 - **Watch**: "What happens in `talk.mp4`?" The bot looks at up to 12 frames at a time, from the whole video or around the moment you name. In a video project it sees what the export would show.
-- **Listen**: "Write down what I say in `talk.mp4`." The bot reads the speech, three minutes at a time.
+- **Listen** to the original sound with “Where do I stumble or start over in `talk.mp4`?” An audio-capable model can hear up to three minutes per call. If the bot only received text or measurements, it should say so.
 - **Save the sound**: "Take the audio out of `talk.mp4`." The bot saves `talk.m4a` beside the video, and never replaces a file with that name.
 - **Retouch**: "Soften the skin a little in `cut.rdvideo`." The bot looks at the faces, sets the retouch sliders on one clip or on all of them, and looks again. The sliders show what it set, so you can fine-tune it or click **Reset**.
 
-The video itself stays on your computer. The frames a bot looks at go to the provider of the model it runs on, and the sound it listens to goes to the provider that transcribes audio: your OpenAI sign-in or Gemini key. Saving the sound sends nothing.
+### Remove retakes from a recording
 
-Bots pick up this tool when a task needs it, so say which file you mean. It needs [ffmpeg](https://ffmpeg.org) on the linked computer, a model that can see pictures to watch, and a bot that can look up tools: bots that run on a command-line agent can't use it.
+Try “Edit `talk.mov` to remove false starts. Keep the complete explanations, examples and ending. Export the result and fix any repeated or clipped words you hear.”
+
+The bot can listen to the edited `.rdvideo` project before exporting the first MP4. It compares the draft with the original, checking for repeated starts, clipped words, missing list items, quantities and incomplete examples. It can correct several passages together and listen to those changes before exporting. The project preview plays the selected clips in timeline order. Keep the source files in My Space.
+
+Sound previews support up to 50 clips per window at normal speed, with sound enabled and denoising off. They require FFmpeg and ffprobe with the `fd:` protocol on the linked desktop. For other edits, the bot can check the original recordings and listen to the exported MP4.
+
+- `listen_audio` sends the requested sound to the selected model for the next reply. This works with GPT-6.3 Astra through an OpenAI sign-in and supported audio models on OpenRouter or Vercel. Availability depends on your account and model.
+- `transcribe_words` runs an optional local recognizer on the RushDino server. It estimates the start, end and confidence of each word in up to 45 seconds of speech. Intervals of 20 seconds or less use finer pause detection. A recognizer can skip a false start or get a name wrong.
+- `inspect_audio` measures quiet intervals, waveform peaks and levels on a compressed mono preview. Similar sounds and peaks near clipping are clues to investigate.
+- `review_joins` combines the audio around up to six edits with pictures immediately before and after each edit. With explicit source ends, `cut` returns the duration, `join_times` and groups of edits in `review_windows`. The bot can use these to check the saved MP4 and make another revision if needed.
+
+To enable local word timings, install `faster-whisper` in a Python environment on the server and provide a local CTranslate2 Whisper model directory containing `model.bin`, `config.json` and `tokenizer.json`. Set `RUSHDINO_WHISPER_PYTHON` to the absolute path of that environment’s Python executable and `RUSHDINO_WHISPER_MODEL` to the absolute model directory in the server environment, then restart the server. The worker uses the CPU and loads local weights only. Direct listening works independently of this setup. Install FFmpeg on the server for audio decoding.
+
+### Cut a video and check the export
+
+Try “Keep seconds 1–3 and 8–12 of `Demo.mp4`, play the second part at double speed, then export and check the result.”
+
+The bot can assemble up to 50 ranges from MP4, MOV, M4V or WebM files in any order. It creates a new editable `.rdvideo` project, leaves the sources untouched and refuses to overwrite an existing project. Keep the source files in place. Choose landscape, portrait or square, or let the first clip determine the shape. Speeds range from 0.1× to 8×. This example gives a four-second timeline with a join at two seconds.
+
+Once the desktop starts exporting, the bot can wait up to a minute per status check. This saves model turns for reviewing and correcting long videos.
+
+For a final check, the bot can decode the **saved MP4**, compare its dimensions, timing and sound track to the request, and inspect frames on both sides of a join. It checks up to three minutes per call and can continue through longer files. It flags black sections, frozen pictures and silence for review. A dark transition, a still slide or a pause in speech can be intentional. Ask for timestamps to see what the bot checked. A transcript alone cannot establish lip sync.
+
+The full video stays on the linked computer. For sound actions, the computer sends the selected MP3 excerpt to the RushDino server. Direct listening and join review send audio to the selected model when supported. Visual checks send pictures. Local word recognition and level checks send the resulting text or measurements to the model. Plain `transcribe` can send audio through your connected OpenAI or Gemini transcription service. Saving the sound runs on the linked computer.
+
+Update the server first, then the linked desktop app. Install [FFmpeg and ffprobe](https://ffmpeg.org) on that computer. The bot needs tool search and a model that can see images for visual checks. Command-line agents cannot use the My Space video tool. RushDino bundles the `video-understanding` and `video-editing` skills for these tasks.
+
+For a **chat attachment** or a **server workspace file**, a bot with visual tools can compare up to 12 frames at selected times in one image. For editable cuts and the local export check, use files in My Space.
 
 ## Document reviews
 

@@ -76,13 +76,20 @@ async fn picture(page: PageHost, text: String) -> Written {
 }
 
 impl Job {
-    /// What this copy holds when it is to be another kind of file. `None` for any other change.
+    /// Prepare exports and video projects before acquiring the lock to publish them.
     pub(super) async fn make(
         &self,
         api: &ApiClient,
         space: &str,
         root: &Path,
     ) -> Result<Option<Exported>, String> {
+        if self.local_id.starts_with("cut:") {
+            let cut = self.cut.clone().ok_or("Missing video segments")?;
+            let (dir, output) = (root.to_owned(), self.path.clone());
+            let project =
+                off_thread(move || local_video::cut::compose(&dir, &output, &cut)).await?;
+            return Ok(Some(project.into_bytes().into()));
+        }
         let Some(into) = self.goes_to().filter(|_| self.local_id == "copy") else {
             return Ok(None);
         };

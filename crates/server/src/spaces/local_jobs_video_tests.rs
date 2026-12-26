@@ -5,6 +5,22 @@ use super::{
 };
 use base64::Engine as _;
 
+#[test]
+fn only_active_renders_allow_longer_status_checks() {
+    let active = json!({"kind":"render","state":"running"});
+    assert_eq!(job_wait_budget(&active, 0), Duration::ZERO);
+    assert_eq!(job_wait_budget(&active, 3000), Duration::from_secs(3));
+    assert_eq!(job_wait_budget(&active, 45000), Duration::from_secs(45));
+    assert_eq!(job_wait_budget(&active, u64::MAX), Duration::from_secs(60));
+    for job in [
+        json!({"kind":"render","state":"waiting_for_device"}),
+        json!({"kind":"read","state":"running"}),
+        json!({"kind":"look","state":"running"}),
+    ] {
+        assert_eq!(job_wait_budget(&job, u64::MAX), Duration::from_secs(10));
+    }
+}
+
 async fn linked() -> (tempfile::TempDir, SqlitePool) {
     let temp = tempfile::tempdir().unwrap();
     let pool = space_with_device_grant(&temp).await;
@@ -108,8 +124,6 @@ async fn frames_wait_for_a_device_that_reads_videos_and_stay_out_of_the_database
 async fn what_was_said_takes_the_place_of_the_sound() {
     let _payloads = PAYLOADS.lock().await;
     let (_temp, pool) = linked().await;
-    // A project is made of other files, which have the sound.
-    assert!(ask(&pool, "cut.rdvideo", "hear", SOUND).await.is_err());
     assert!(ask(&pool, "cut.rdvideo", "take", Content::Extract)
         .await
         .is_err());
@@ -142,6 +156,38 @@ async fn what_was_said_takes_the_place_of_the_sound() {
         (&json!("text:Hello"), &json!(180.0))
     );
     assert!(brought_file(&pool, "s", "hear").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn timeline_sound_is_a_scoped_read_not_an_export() {
+    let (_temp, pool) = linked().await;
+    let listen = |from, to| Content::Sound {
+        from: Some(from),
+        to: Some(to),
+    };
+    assert!(ask(&pool, "cut.rdvideo", "bad", listen(4., 3.))
+        .await
+        .is_err());
+    ask(&pool, "cut.rdvideo", "draft", listen(3., 5.))
+        .await
+        .unwrap();
+    assert!(status_for(&pool, "s", "draft", "bot", "elsewhere")
+        .await
+        .is_err());
+    let job = claim(&pool, true).await;
+    assert_eq!(job["path"], "cut.rdvideo");
+    assert_eq!(job["kind"], "sound");
+    assert!(ask(
+        &pool,
+        "cut.rdvideo",
+        "decode",
+        Content::Verify {
+            from: None,
+            to: None
+        }
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -209,4 +255,57 @@ async fn retouch_reaches_only_a_project_and_a_device_that_knows_it() {
     assert!(claim(&pool, true).await.is_null());
     let lost = status_for(&pool, "s", "set", "bot", "chat").await.unwrap();
     assert_eq!(lost["state"], "invalidated");
+}
+
+#[tokio::test]
+async fn a_new_device_must_account_for_the_requested_frames_before_reporting_a_decode() {
+    let _payloads = PAYLOADS.lock().await;
+    let (_temp, pool) = linked().await;
+    let check = Content::Verify {
+        from: Some(2.0),
+        to: Some(5.0),
+    };
+    ask(&pool, "talk.mp4", "scan", check).await.unwrap();
+    assert!(claim(&pool, true).await.is_null());
+    let claim = |access| Request {
+        supports_video_editing: true,
+        bot_access: access,
+        ..request("claim", None)
+    };
+    assert!(execute(&pool, "s", claim(false)).await.unwrap().0["job"].is_null());
+    let job = execute(&pool, "s", claim(true)).await.unwrap().0["job"].clone();
+    assert_eq!(job["request"], json!({"from":2.0,"to":5.0}));
+    let scan = json!({"from":2.0,"to":5.0,"seconds":8.0,"width":1920,"height":1080,
+        "framesDecoded":90,"sound":false,"videoCodec":"h264","events":[],"truncated":false});
+    for wrong in [
+        json!({"framesDecoded":0}),
+        json!({"from":0.0}),
+        json!({"to":4.0}),
+        json!({"events":[{"kind":"freeze","from":1.0,"to":3.0}]}),
+        json!({"events":[{"kind":"silence","from":2.0,"to":4.0}]}),
+    ] {
+        let mut receipt = scan.clone();
+        receipt
+            .as_object_mut()
+            .unwrap()
+            .extend(wrong.as_object().unwrap().clone());
+        assert!(
+            complete(&pool, &job, "decoded", |done| done.scan =
+                Some(serde_json::from_value(receipt).unwrap()))
+            .await
+            .is_err(),
+            "{wrong}"
+        );
+    }
+    complete(&pool, &job, "decoded", |done| {
+        done.scan = Some(serde_json::from_value(scan).unwrap())
+    })
+    .await
+    .unwrap();
+    let done = status_for(&pool, "s", "scan", "bot", "chat").await.unwrap();
+    assert_eq!(done["result"], "decoded");
+    assert_eq!(done["framesDecoded"], 90);
+    assert!(status_for(&pool, "s", "scan", "bot", "other")
+        .await
+        .is_err());
 }

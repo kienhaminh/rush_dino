@@ -4,7 +4,7 @@ use super::*;
 
 /// A Space with four seconds of red then blue and a tone, and a project cut from it. Nothing
 /// when this machine has no ffmpeg.
-fn space() -> Option<(tempfile::TempDir, PathBuf)> {
+pub(in crate::client) fn space() -> Option<(tempfile::TempDir, PathBuf)> {
     let kept = tempfile::Builder::new().prefix("video").tempdir().unwrap();
     // The files of a Space are opened without following links, such as macOS's `/var`.
     let root = kept.path().canonicalize().unwrap();
@@ -96,7 +96,7 @@ fn a_bot_gets_the_frames_and_facts_of_a_video_and_of_a_project() {
     assert_eq!(clips.len(), 1);
     assert_eq!(
         clips[0],
-        json!({"clip":2,"path":"talk.mp4","from":2.0,"to":4.0,"retouch":{},"faceless":false})
+        json!({"clip":2,"path":"talk.mp4","from":2.0,"to":4.0,"sourceFrom":2.0,"sourceTo":4.0,"speed":1.0,"retouch":{},"faceless":false})
     );
 
     fs::remove_file(root.join("talk.mp4")).unwrap();
@@ -122,6 +122,126 @@ fn sound_is_sent_in_stretches_and_saved_only_as_a_new_file() {
     fs::write(&saved, "mine").unwrap();
     assert!(take().is_err());
     assert_eq!(fs::read_to_string(&saved).unwrap(), "mine");
+}
+
+#[test]
+fn timeline_sound_trims_to_samples_and_keeps_both_joins_in_order() {
+    let kept = tempfile::tempdir().unwrap();
+    let root = kept.path().canonicalize().unwrap();
+    // One recording with three distinct pitches. The cuts play the middle, end, then start.
+    let Ok(status) = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=s=64x64:r=30:d=6"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            r"aevalsrc=0.12*sin(2*PI*if(lt(t\,2)\,300\,if(lt(t\,4)\,600\,1200))*t):s=48000:d=6",
+        ])
+        .arg(root.join("tones.mp4"))
+        .status()
+    else {
+        return;
+    };
+    assert!(status.success());
+    let segments = json!({"segments":[
+        {"path":"tones.mp4", "from":0.85, "to":3.899},
+        {"path":"tones.mp4", "from":4.08, "to":5.351},
+        {"path":"tones.mp4", "from":0.10, "to":1.10}
+    ]});
+    let cut = cut::compose(
+        &root,
+        "edit.rdvideo",
+        &serde_json::from_value(segments).unwrap(),
+    )
+    .unwrap();
+    fs::write(root.join("edit.rdvideo"), cut).unwrap();
+    let request = ask(json!({"from":2.7,"to":4.75}));
+    let heard = hear(&root, "edit.rdvideo", &request, &AtomicBool::new(false)).unwrap();
+    assert_eq!(heard["from"], 2.7);
+    assert_eq!(heard["to"], 4.75);
+    assert_eq!(heard["seconds"], 5.3); // 91 + 38 + 30 frames at 30 fps
+    let mp3 = root.join("heard.mp3");
+    fs::write(
+        &mp3,
+        STANDARD.decode(heard["audio"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(mp3)
+        .args(["-f", "f32le", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let (samples, remainder) = decoded.stdout.as_chunks::<4>();
+    assert!(remainder.is_empty());
+    let waves: Vec<_> = samples.iter().copied().map(f32::from_le_bytes).collect();
+    assert_eq!(waves.len(), 2_050 * 24);
+    for (ms, expected) in [(50, 60), (800, 120), (1800, 30)] {
+        let cycles = waves[ms * 24..(ms + 100) * 24]
+            .windows(2)
+            .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+            .count();
+        assert!(cycles.abs_diff(expected) <= 1, "{ms} ms: {cycles} cycles");
+    }
+    // The real fades meet at 10 and 48 frames in this excerpt, never at its own edges.
+    let peak = |at: usize| waves[at..at + 240].iter().fold(0f32, |v, s| v.max(s.abs()));
+    assert!(peak(0) > 0.08 && peak(waves.len() - 240) > 0.08);
+    for join in [10 * 800, 48 * 800] {
+        assert!(peak(join - 120) < 0.02);
+        assert!(peak(join - 720) < 0.05 && peak(join + 480) < 0.05);
+    }
+    assert!(hear(&root, "edit.rdvideo", &request, &AtomicBool::new(true)).is_err());
+}
+
+#[test]
+fn timeline_sound_checks_limits_and_only_opens_requested_clips() {
+    let kept = tempfile::tempdir().unwrap();
+    let root = kept.path().canonicalize().unwrap();
+    let mut project = Project::new("Cut");
+    for _ in 0..51 {
+        project
+            .apply(Edit::Append {
+                path: "missing.mp4".into(),
+                duration_us: 1_000_000,
+            })
+            .unwrap();
+    }
+    let why = |project: &Project, request: Value| {
+        fs::write(
+            root.join("a.rdvideo"),
+            serde_json::to_string(project).unwrap(),
+        )
+        .unwrap();
+        hear(&root, "a.rdvideo", &ask(request), &AtomicBool::new(false)).unwrap_err()
+    };
+    assert_eq!(
+        sound_span(&ask(json!({"from":15.})), 300.).unwrap(),
+        (15., 195.)
+    );
+    assert!(why(&project, json!({})).contains("50 clips"));
+    for request in [
+        json!({"from":-1.}),
+        json!({"to":0.}),
+        json!({"from":51.}),
+        json!({"from":2.,"to":1.}),
+    ] {
+        assert!(why(&project, request).contains("seconds long"));
+    }
+    project.clips[0].path = ".private/talk.mp4".into();
+    project.clips[1].speed = 0.5;
+    project.clips[2].volume = 0.;
+    project.clips[3].denoise = true;
+    assert!(why(&project, json!({"to":1.})).contains("private"));
+    for from in 1..4 {
+        assert!(why(&project, json!({"from":from,"to":from+1})).contains("rendered video"));
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("a.rdvideo"), root.join("link.mp4")).unwrap();
+        project.clips[0].path = "link.mp4".into();
+        assert!(why(&project, json!({"to":1.})).contains("link"));
+    }
 }
 
 #[test]

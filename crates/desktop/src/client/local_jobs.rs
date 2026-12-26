@@ -55,6 +55,7 @@ struct Job {
     write: Option<TextWrite>,
     edit: Option<TextEdits>,
     retouch: Option<RetouchAsk>,
+    cut: Option<local_video::cut::CutAsk>,
     cells: Option<CellEdits>,
     #[serde(default)]
     request: Option<JobRequest>,
@@ -547,7 +548,7 @@ impl ApiClient {
             if !local_access_async(self, space, token).await {
                 break;
             }
-            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true,"supportsFiles":true});
+            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true,"supportsVideoEditing":true,"supportsFiles":true});
             let claim: Claim = self.post_json(&route, Some(&request)).await?;
             let Some(job) = claim.job else { break };
             if !local_access_async(self, space, token).await {
@@ -710,13 +711,20 @@ impl ApiClient {
                             "failed".to_owned()
                         }
                     },
-                    "frames" | "sound" => {
+                    "frames" | "sound" | "verify" => {
                         let (task, dir) = (job.clone(), root.clone());
                         let seen = local_video::bounded(revoked.clone(), move |cancel| {
                             let ask = task.request.unwrap_or_default();
                             match task.kind.as_str() {
                                 "frames" => local_video::look(&dir, &task.path, &ask, cancel)
                                     .map(|film| ("film", film, "seen")),
+                                "verify" => {
+                                    let file = local_disk::resolve(&dir, &task.path)?;
+                                    crate::models::video_media::review::scan(
+                                        &file, ask.from, ask.to, cancel,
+                                    )
+                                    .map(|scan| ("scan", scan, "decoded"))
+                                }
                                 _ => local_video::hear(&dir, &task.path, &ask, cancel)
                                     .map(|sound| ("sound", sound, "heard")),
                             }
@@ -856,8 +864,10 @@ impl ApiClient {
                     _ => break,
                 }
             };
-            if matches!(job.kind.as_str(), "read" | "look" | "frames" | "sound")
-                && receipt != "unavailable"
+            if matches!(
+                job.kind.as_str(),
+                "read" | "look" | "frames" | "sound" | "verify"
+            ) && receipt != "unavailable"
             {
                 if revoked.load(Ordering::Acquire) || !local_access_async(self, space, token).await
                 {
@@ -924,6 +934,7 @@ mod tests {
             write: None,
             edit: None,
             retouch: None,
+            cut: None,
             cells: None,
             request: None,
             actor: "mira".into(),
@@ -1031,6 +1042,77 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(first, "<h1>Plan</h1>\n<p>one</p>");
+    }
+
+    #[tokio::test]
+    async fn a_video_cut_is_exclusive_and_the_export_shows_the_retimed_join() {
+        use crate::models::video_media;
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let Some((_kept, root)) = local_video::tests::space() else {
+            return;
+        };
+        let api = ApiClient::new("http://127.0.0.1:1", &"77".repeat(32)).unwrap();
+        let before = std::fs::read(root.join("talk.mp4")).unwrap();
+        let receipt = root.join(".receipt");
+        let place = Place {
+            api: &api,
+            space: "s",
+            root: &root,
+            receipt: &receipt,
+        };
+        let mut job = create_job("rough.rdvideo", "cut:sha");
+        job.cut = Some(
+            serde_json::from_value(json!({"segments":[
+                {"path":"talk.mp4","from":2.25,"to":3.75},
+                {"path":"talk.mp4","to":2,"speed":2}
+            ]}))
+            .unwrap(),
+        );
+        let make = || job.make(&api, "s", &root);
+        let saved = job.change_once(place, make().await.unwrap()).unwrap();
+        let project = root.join(&saved.path);
+        let bytes = std::fs::read(&project).unwrap();
+        // A retry constructs fresh clip IDs but only the first version is published.
+        assert_eq!(
+            job.change_once(place, make().await.unwrap()).unwrap(),
+            saved
+        );
+        assert_eq!(std::fs::read(&project).unwrap(), bytes);
+
+        let cancel = AtomicBool::new(false);
+        let at: JobRequest = serde_json::from_value(json!({"at":[1.4,1.6]})).unwrap();
+        let preview = local_video::look(&root, &saved.path, &at, &cancel).unwrap();
+        assert_eq!(preview["clips"][0]["sourceFrom"], 2.25);
+        assert_eq!(preview["clips"][1]["from"], 1.5);
+        assert_eq!(preview["clips"][1]["speed"], 2.0);
+        let mp4 = local_render::render(&root, &saved.path, &job.id, &cancel).unwrap();
+        let scan = video_media::review::scan(&root.join(&mp4), None, None, &cancel).unwrap();
+        assert_eq!(scan["seconds"], 2.5);
+        assert_eq!(scan["framesDecoded"], 75);
+        assert_eq!(scan["width"], 1920);
+        assert_eq!(scan["sound"], true);
+        assert!(
+            scan["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "freeze")
+        );
+        let exported = local_video::look(&root, &mp4, &at, &cancel).unwrap();
+        for sample in [preview, exported] {
+            let bytes = STANDARD
+                .decode(sample["picture"].as_str().unwrap())
+                .unwrap();
+            let sheet = image::load_from_memory(&bytes).unwrap().into_rgb8();
+            let (w, h) = sheet.dimensions();
+            assert_eq!(sample["columns"], 1);
+            assert!(sheet.get_pixel(w / 2, h / 4)[2] > 180);
+            assert!(sheet.get_pixel(w / 2, 3 * h / 4)[0] > 180);
+        }
+        assert_eq!(std::fs::read(root.join("talk.mp4")).unwrap(), before);
+        std::fs::write(&project, "operator edit").unwrap();
+        assert!(job.change_once(place, make().await.unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(project).unwrap(), "operator edit");
     }
 
     #[tokio::test]
@@ -1164,6 +1246,7 @@ mod tests {
             write: None,
             edit: None,
             retouch: None,
+            cut: None,
             cells: None,
             request: None,
             actor: "mira".into(),
@@ -1267,6 +1350,7 @@ mod tests {
             }),
             edit: None,
             retouch: None,
+            cut: None,
             cells: None,
             request: None,
             actor: "mira".into(),
@@ -1368,6 +1452,7 @@ mod tests {
             }),
             edit: None,
             retouch: None,
+            cut: None,
             cells: None,
             request: None,
             actor: "mira".into(),

@@ -1,5 +1,7 @@
-//! What bots do with the videos in My Space: look at frames, listen to the sound, save it as a
-//! file of its own and set the retouch of a project's clips.
+//! Video inspection and editable cuts on the linked computer.
+pub(super) mod cut;
+mod timeline;
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -167,6 +169,9 @@ fn look_at_project(
                 "path": clip.path,
                 "from": tidy(start as f64 / FPS),
                 "to": tidy((start + clip.frames) as f64 / FPS),
+                "sourceFrom": clip.source_us as f64 / 1e6,
+                "sourceTo": clip.source_us as f64 / 1e6 + clip.frames as f64 * clip.speed / FPS,
+                "speed": clip.speed,
                 "retouch": clip.retouch,
                 "faceless": !face,
             })
@@ -186,19 +191,32 @@ fn look_at_project(
     }))
 }
 
-/// A stretch of a file's sound, small enough to send.
+fn sound_span(ask: &JobRequest, length: f64) -> Result<(f64, f64), String> {
+    let (from, to) =
+        stretch(ask, length).ok_or_else(|| format!("The sound is {length:.1} seconds long"))?;
+    Ok((from, to.min(from + MAX_SOUND_SECONDS)))
+}
+
+/// A stretch of a file's sound or the sound of the edited timeline, small enough to send.
 pub(super) fn hear(
     root: &Path,
     path: &str,
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
-    let file = local_disk::resolve(root, path)?;
-    let length = excerpt::sound_length(&file)?.ok_or("This file has no sound")?;
-    let (from, to) =
-        stretch(ask, length).ok_or_else(|| format!("The sound is {length:.1} seconds long"))?;
-    let to = to.min(from + MAX_SOUND_SECONDS);
-    let audio = excerpt::speech(&file, from, to - from, cancel)?;
+    let (audio, from, to, length) = if is_project(path) {
+        timeline::hear(root, path, ask, cancel)?
+    } else {
+        let file = local_disk::resolve(root, path)?;
+        let length = excerpt::sound_length(&file)?.ok_or("This file has no sound")?;
+        let (from, to) = sound_span(ask, length)?;
+        (
+            excerpt::speech(&file, from, to - from, cancel)?,
+            from,
+            to,
+            length,
+        )
+    };
     if audio.len() > MAX_BYTES {
         return Err("This stretch of sound is too large to send; ask for a shorter one".into());
     }
@@ -248,4 +266,4 @@ pub(super) fn retouched(text: &str, ask: RetouchAsk) -> Result<String, String> {
 
 #[cfg(test)]
 #[path = "local_video_tests.rs"]
-mod tests;
+pub(super) mod tests;

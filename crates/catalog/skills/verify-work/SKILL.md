@@ -18,6 +18,7 @@ List what must be true for the request to be met, then pick for each point the c
 - **Interface:** run it and look at pictures of it, at desktop size and at phone size, in each state that matters. Use `browser` `open` with a `width` for a running app or site, and `space` `view_page` for a file in My Space. Click through the main path. Passing tests do not show overlap, cut text or a page that scrolls sideways.
 - **Numbers and tables:** write a script that works the totals out from the source another way. Compare row counts, sums and a few single rows. Look for blanks, duplicates, mixed units and dates read the wrong way round.
 - **Documents and exports:** open the saved file again. Hold names, dates and amounts against the source, and look at the pages as pictures.
+- **Video** — Use `video-editing` to check the saved export, especially joins and flagged intervals. For screen recordings, use `video-understanding` to compare visible results to the request.
 - **Research:** open the source behind each claim that matters, and check that it says so and how old it is. Look for one that disagrees.
 - **Changes in a service:** read the thing back from the service after the change.
 

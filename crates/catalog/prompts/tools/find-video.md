@@ -1,1 +1,1 @@
- See or hear a video in My Space, or retouch a video project, with video.
+ Watch, transcribe, cut, retouch or check a video in My Space with video.

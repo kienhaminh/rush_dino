@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 14] = [
+const BUNDLED_SKILLS: [&str; 16] = [
     "art-direction",
     "cli-delegation",
     "design-handoff",
@@ -34,6 +34,8 @@ const BUNDLED_SKILLS: [&str; 14] = [
     "modern-web-guidance",
     "product-marketing",
     "verify-work",
+    "video-editing",
+    "video-understanding",
     "visual-critique",
     "visual-design",
     "visual-research",
@@ -357,4 +359,148 @@ async fn bundled_skills_install_and_survive_restarts() {
         sums.push_str(&format!("{}  {name}\n", sha(content)));
     }
     std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+}
+
+#[tokio::test]
+async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actions() {
+    use crate::support::server::wait_until;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let peer = h
+        .api
+        .post(
+            "/api/bots",
+            json!({
+                "name":"editor","description":"Checks video edits","greet":false,"create":true,
+                "systemPrompt":"Check the saved footage for the operator."
+            }),
+        )
+        .await;
+    let id = peer["id"].as_str().unwrap();
+    for (query, name, evidence) in [
+        (
+            "screen recording motion",
+            "video-understanding",
+            "frame_times",
+        ),
+        (
+            "trim montage",
+            "video-editing",
+            "Audition the assembled draft",
+        ),
+    ] {
+        let results = h
+            .steps(
+                "desktop",
+                vec![
+                    vec![("tool_search", json!({"query":"skill_search, skill_load"}))],
+                    vec![("skill_search", json!({"query":query,"limit":1}))],
+                    vec![("skill_load", json!({"name":name}))],
+                ],
+            )
+            .await;
+        let result = |index: usize| {
+            serde_json::from_str::<Value>(results[index]["content"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(result(1)["skills"][0]["name"], name);
+        assert!(result(2)["instructions"]
+            .as_str()
+            .unwrap()
+            .contains(evidence));
+    }
+    let lookup = json!({"query":"video, space"});
+    let main = h
+        .tool_request("desktop", "tool_search", lookup.clone())
+        .await
+        .1;
+    let again = h.tool_request("desktop", "tool_search", lookup).await.1;
+    assert_eq!(turn_context(&main), turn_context(&again));
+    assert_eq!(main["tools"], again["tools"]);
+
+    *h.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(|request| {
+        let last = request["messages"].as_array()?.last()?;
+        (last["role"] == "user" && last["content"].as_str()?.contains("review-cut-"))
+            .then(|| json!({"tool":"tool_search","args":{"query":"video, space"}}))
+    }));
+    let peer_turn = async |marker: &'static str| {
+        let reply = h
+            .api
+            .post(&format!("/api/bots/{id}/assign"), json!({"message":marker}))
+            .await;
+        assert_eq!(reply["conversationId"], id);
+        wait_until("peer video discovery", || async {
+            h.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|r| {
+                    r["messages"].as_array().is_some_and(|m| {
+                        m.last().is_some_and(|last| last["role"] == "tool")
+                            && m.iter()
+                                .rev()
+                                .find(|entry| entry["role"] == "user")
+                                .is_some_and(|user| {
+                                    user["content"].as_str().is_some_and(|c| c.contains(marker))
+                                })
+                    })
+                })
+                .cloned()
+        })
+        .await
+    };
+    let editor = peer_turn("review-cut-one").await;
+    let next = peer_turn("review-cut-two").await;
+    assert_eq!(turn_context(&editor), turn_context(&next));
+    assert_eq!(editor["tools"], next["tools"]);
+    for request in [main, editor] {
+        let tools = request["tools"].as_array().unwrap();
+        let definition = |name: &str| {
+            let matches: Vec<_> = tools
+                .iter()
+                .filter(|t| t["function"]["name"] == name)
+                .collect();
+            assert_eq!(matches.len(), 1, "{name}");
+            &matches[0]["function"]
+        };
+        let hint = definition("tool_search")["description"].as_str().unwrap();
+        assert_eq!(hint.matches("a video in My Space with video").count(), 1);
+        let wait = definition("space")["parameters"]["properties"]["wait_ms"]["description"]
+            .as_str()
+            .unwrap();
+        assert_eq!(wait.matches("60000 for MP4 renders").count(), 1);
+        let actions = definition("video")["parameters"]["properties"]["action"]["oneOf"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| action["description"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("before the first MP4 render")))
+                .count(),
+            1
+        );
+        for name in [
+            "look",
+            "transcribe",
+            "extract_audio",
+            "retouch",
+            "cut",
+            "verify",
+            "listen_audio",
+            "transcribe_words",
+            "inspect_audio",
+            "review_joins",
+        ] {
+            assert_eq!(
+                actions.iter().filter(|a| a["const"] == name).count(),
+                1,
+                "{name}"
+            );
+        }
+        assert!(!turn_context(&request).contains("frame_times"));
+    }
+    h.stop().await;
 }

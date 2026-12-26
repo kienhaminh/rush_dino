@@ -111,7 +111,15 @@
     },
     {
       "path": "verify-work/SKILL.md",
-      "sha256": "b8b8678864487b09b651287820221f30f6c43c2ba04081c3906996b599a96180"
+      "sha256": "97614727318937fb3b2005686a83865b0484f6ce23a33023234961baccd05311"
+    },
+    {
+      "path": "video-editing/SKILL.md",
+      "sha256": "4248296d100a8b57353d564b69d607d4912289e0a1ef38b562e2e27a961bd383"
+    },
+    {
+      "path": "video-understanding/SKILL.md",
+      "sha256": "fe542ad77d15dc83ffcabc26ed68c60f40d0b55e25eb0ed1d913aeb6971b15da"
     },
     {
       "path": "visual-critique/SKILL.md",

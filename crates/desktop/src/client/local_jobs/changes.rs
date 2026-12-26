@@ -122,6 +122,19 @@ impl Job {
         let is_project = self.path.to_ascii_lowercase().ends_with(".rdvideo");
         match self.local_id.split(':').next().unwrap_or_default() {
             "move" | "copy" | "trash" => self.arrange_once(place, made),
+            "cut" => {
+                if !is_project
+                    || self.cut.is_none()
+                    || self.size != 0
+                    || !self.modified_at.is_empty()
+                {
+                    return Err("Expected a new .rdvideo project".into());
+                }
+                if let Some(done) = self.is_in(place, &local_disk::whole(place.root, &self.path)) {
+                    return Ok(done);
+                }
+                self.put(place, None, made.ok_or(MISSING)?.into())
+            }
             "retouch" => {
                 let ask = self.retouch.clone().ok_or(MISSING)?;
                 self.edit_text_once(place, |text| local_video::retouched(text, ask))

@@ -68,7 +68,9 @@ parameters:
             Queue a metadata-only availability check on the linked device. Requires path and operation_id.
           type: string
         - const: enqueue_local_render
-          description: Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
+          description: >-
+            Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
+            Check the resulting MP4 with video verify and look before delivery.
           type: string
         - const: local_job_status
           description: Get a queued job and its result using operation_id.
@@ -294,8 +296,9 @@ parameters:
         - 'null'
     wait_ms:
       description: >-
-        Optional bounded wait in milliseconds for `local_job_status` (default 3000) and `view_page`
-        (default 10000), capped at 10000; pass 0 for immediate return.
+        Wait in milliseconds for local_job_status (default 3000) or view_page (default 10000).
+        Use 60000 for MP4 renders to avoid frequent polls. Only a running render can wait
+        that long. Other waits stop at 10000. Pass 0 for immediate return.
       format: uint64
       minimum: 0
       type:

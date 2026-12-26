@@ -6,6 +6,7 @@ mod project;
 mod retouch;
 mod types;
 
+pub use project::output_frames;
 pub use retouch::{Retouch, RetouchTool};
 pub use types::{
     Aspect, CaptionStyle, Clip, Cue, Edge, Edit, Overlay, Project, Title, Transcript,

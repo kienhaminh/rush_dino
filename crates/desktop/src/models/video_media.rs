@@ -3,6 +3,7 @@
 //! Source paths are staged by the caller. No project text is passed to a shell.
 pub(crate) mod excerpt;
 pub(crate) mod retouch;
+pub(crate) mod review;
 pub mod strip;
 
 use std::{
@@ -15,12 +16,13 @@ use std::{
     time::Duration,
 };
 
-use rushdino_video::{Aspect, Project};
+use rushdino_video::{Aspect, Clip, Project};
 use serde_json::Value;
 
 const FPS: f64 = 30.0;
 
 // Do not allow playlist or concat demuxers to open additional local files.
+const VIDEO_FORMATS: &str = "mov,matroska,avi,mpegts";
 const MEDIA_FORMATS: &str = "mov,matroska,avi,mpegts,image2,png_pipe,jpeg_pipe,webp_pipe";
 /// The same rule for sound: the containers a sound may come in, a video's included.
 pub(crate) const SOUND_FORMATS: &str = "mov,matroska,avi,mpegts,mp3,wav,flac,aiff,aac,ogg";
@@ -103,7 +105,7 @@ pub struct Footage {
 }
 
 pub fn footage(path: &Path) -> Result<Footage, String> {
-    let info = metadata(path)?;
+    let info = metadata_as(path, VIDEO_FORMATS)?;
     let seconds = video_seconds(&info)?;
     let (width, height) = shown_size(&info).ok_or("Video has no usable size")?;
     Ok(Footage {
@@ -233,6 +235,36 @@ fn atempo(mut speed: f64) -> String {
     parts.join(",")
 }
 
+/// The export's audio chain. A preview at 1× can seek past whole seconds of a long clip.
+/// Put those seconds back on the clock before fading so the envelope stays at the cuts.
+fn clip_audio(clip: &Clip, input: Option<usize>, skipped: u64) -> String {
+    let duration = seconds(clip.frames);
+    let remaining = duration - skipped as f64;
+    let mut filters = match input {
+        Some(i) => format!(
+            "[{i}:a]atrim=start=0.000000000:end={:.9},asetpts=PTS-STARTPTS,{},aresample=48000",
+            remaining * clip.speed,
+            atempo(clip.speed)
+        ),
+        None => "anullsrc=r=48000:cl=stereo".to_owned(),
+    };
+    if clip.denoise && input.is_some() {
+        filters.push_str(",afftdn");
+    }
+    filters.push_str(&format!(",volume={:.9},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration={remaining:.9}", clip.volume));
+    let fade = (clip.fade_ms as f64 / 1000.0).min(duration / 2.0);
+    if fade > 0.0 {
+        if skipped > 0 {
+            filters.push_str(&format!(",asetpts=PTS+{skipped}/TB"));
+        }
+        filters.push_str(&format!(
+            ",afade=t=in:st=0:d={fade:.9},afade=t=out:st={:.9}:d={fade:.9}",
+            duration - fade
+        ));
+    }
+    filters
+}
+
 /// Compose a project to a new MP4. The caller supplies already-staged local inputs. Returns the
 /// ids of the clips that should be retouched and show no face.
 pub fn render(
@@ -351,25 +383,7 @@ pub fn render(
             format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}", clip.speed)
         });
         graph.push(format!("{picture},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
-        let mut filters = if audio[i] {
-            format!(
-                "[{i}:a]atrim=start={start:.9}:end={end:.9},asetpts=PTS-STARTPTS,{},aresample=48000",
-                atempo(clip.speed)
-            )
-        } else {
-            "anullsrc=r=48000:cl=stereo".to_string()
-        };
-        if clip.denoise && audio[i] {
-            filters.push_str(",afftdn");
-        }
-        filters.push_str(&format!(",volume={:.9},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration={duration:.9}", clip.volume));
-        let fade = (clip.fade_ms as f64 / 1000.0).min(duration / 2.0);
-        if fade > 0.0 {
-            filters.push_str(&format!(
-                ",afade=t=in:st=0:d={fade:.9},afade=t=out:st={:.9}:d={fade:.9}",
-                duration - fade
-            ));
-        }
+        let filters = clip_audio(clip, audio[i].then_some(i), 0);
         graph.push(format!("{filters},asetpts=PTS-STARTPTS[a{i}]"));
     }
     let mut concat = String::new();
