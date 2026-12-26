@@ -5,7 +5,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 ## Unreleased
 
 * Video: previews sharpen sooner after scrubbing and start and replay faster
-* Video: play long edits more smoothly while the full preview builds
+* Video: play compatible edits directly on Mac with faster reopening and smoother playhead movement
 * Video: inspect cuts before playback and follow selected footage through team edits
 * Video: bots check frames faster and flag changes during inspection
 * Desktop: Built-in Chromium browser with pinned web comments and bot mini-threads

@@ -49,10 +49,13 @@ pub(super) struct VideoState {
     /// The user went to this place themselves, so it goes with a message to the team.
     pub(super) picked: bool,
     player: playback::Player,
+    #[cfg(target_os = "macos")]
+    surface: Option<gpui::NativeView>,
     early: early::Early,
     ticking: bool,
     preview_requested: bool,
     proxy: Option<tempfile::TempDir>,
+    opening_sources: Option<Arc<()>>,
     job: Option<Job>,
     frame_request: Option<jobs::FrameRequest>,
     frame_at: Option<u64>,
@@ -85,7 +88,7 @@ impl VideoState {
     pub(super) fn new(kind: FileKind, window: &mut Window, cx: &mut Context<FilePage>) -> Self {
         let input = (kind == FileKind::Video)
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Caption or title…")));
-        Self {
+        let state = Self {
             input,
             panels: (kind == FileKind::Video).then(|| ui::Panels::new(cx)),
             retouch: match kind {
@@ -93,7 +96,16 @@ impl VideoState {
                 _ => Default::default(),
             },
             ..Self::default()
-        }
+        };
+        #[cfg(target_os = "macos")]
+        let state = {
+            let mut state = state;
+            if kind == FileKind::Video {
+                state.surface = state.player.attach(window, cx);
+            }
+            state
+        };
+        state
     }
 
     fn selected(&self) -> Option<usize> {
@@ -103,8 +115,12 @@ impl VideoState {
             .map(|(index, _)| index)
     }
 
+    fn has_timeline(&self) -> bool {
+        self.proxy.is_some() || self.player.direct()
+    }
+
     fn has_current_preview(&self) -> bool {
-        self.proxy.is_some()
+        self.has_timeline()
             || (self.frame_at == Some(self.position) && self.player.holds() && self.job.is_none())
     }
 
@@ -134,14 +150,17 @@ impl VideoState {
     }
 
     pub(super) fn pause(&mut self) {
+        self.opening_sources = None;
         // A hidden page keeps its last picture but releases the warm decoder and audio device.
         self.dragging = None;
+        self.pause_playback();
         self.leave_window();
         self.player.stop();
     }
 
     /// The page is closing: its pictures go from the graphics memory.
     pub(super) fn close(&mut self, cx: &mut gpui::App) {
+        self.opening_sources = None;
         self.early = early::Early::default();
         self.frame_request = None;
         self.retouch.settle();
@@ -184,6 +203,7 @@ impl VideoState {
     }
 
     fn invalidate(&mut self) {
+        self.opening_sources = None;
         self.early = early::Early::default();
         self.frame_request = None;
         self.frame_at = None;
@@ -396,10 +416,12 @@ impl FilePage {
                             state.undo.clear();
                             state.redo.clear();
                             this.sync_selection(cx);
-                            if preview {
-                                this.render_movie(None, cx);
-                            } else {
-                                this.request_video_frame(cx);
+                            if !this.open_sources(cx) {
+                                if preview {
+                                    this.render_movie(None, cx);
+                                } else {
+                                    this.request_video_frame(cx);
+                                }
                             }
                         }
                     }
@@ -554,9 +576,11 @@ impl FilePage {
 
     fn video_changed(&mut self, cx: &mut Context<Self>) {
         self.video.invalidate();
+        let direct = self.open_sources(cx);
         // Only refresh a short, already requested preview. Wait through bursts
         // of trim clicks and never interrupt a movie export.
-        if self.video.preview_requested
+        if !direct
+            && self.video.preview_requested
             && self
                 .video
                 .project
@@ -581,11 +605,12 @@ impl FilePage {
             })
             .detach();
         }
-        if self
-            .video
-            .project
-            .as_ref()
-            .is_some_and(|p| p.frames() > AUTO_PREVIEW_FRAMES)
+        if !direct
+            && self
+                .video
+                .project
+                .as_ref()
+                .is_some_and(|p| p.frames() > AUTO_PREVIEW_FRAMES)
         {
             self.request_video_frame(cx);
         }
@@ -618,17 +643,26 @@ impl FilePage {
         self.video.position = position.min(p.frames().saturating_sub(1));
         self.video.leave_window();
         self.video.retouch.settle();
-        if self.video.proxy.is_none() {
-            self.request_video_frame(cx);
-        } else {
+        if self.video.has_timeline() {
             self.video.player.seek(self.video.position);
             self.tick_video(cx);
+        } else if self.video.opening_sources.is_none() {
+            self.request_video_frame(cx);
         }
         self.sync_selection(cx);
         cx.notify();
     }
 
     fn play_video(&mut self, cx: &mut Context<Self>) {
+        playback::trace(
+            if self.video.playing() {
+                "pause_input"
+            } else {
+                "input"
+            },
+            self.video.position,
+            self.video.player.direct(),
+        );
         if self.video.dragging.take().is_some() {
             self.seek_video(self.video.position, cx);
         }
@@ -637,7 +671,10 @@ impl FilePage {
             self.tick_video(cx);
             self.sync_selection(cx);
             cx.notify();
-        } else if self.video.proxy.is_some() {
+        } else if self.video.opening_sources.is_some() {
+            self.video.early.playing = true;
+            cx.notify();
+        } else if self.video.has_timeline() {
             self.video.player.toggle();
             self.video.position = self.video.player.position();
             self.video.player.free(cx);
@@ -665,15 +702,31 @@ impl FilePage {
             loop {
                 let Ok((true, wait, Some(ready))) = this.update(cx, |this, cx| {
                     let v = &mut this.video;
+                    let opening = v.player.waiting_for_source();
                     let before = (v.position, v.player.picture_id());
                     let clip = v.selected();
+                    #[cfg(target_os = "macos")]
+                    v.schedule_next_window();
+                    let playing = v.playing();
                     let wait = v.player.tick();
+                    if v.player.direct() && v.player.error().is_some() {
+                        // A failed source, image layer or audio track must go
+                        // through the compositor with all edits preserved.
+                        v.ticking = false;
+                        this.fallback_preview(playing, cx);
+                        return (false, None, None);
+                    }
+                    #[cfg(target_os = "macos")]
+                    if cx.is_test() {
+                        v.player.capture_frame();
+                    }
                     v.player.free(cx);
                     if let Some(at) = v.player_frame() {
                         v.position = at;
                     }
                     v.ticking = v.player.needs_tick();
                     let ticking = v.ticking;
+                    let opened = opening && !v.player.waiting_for_source();
                     let ready = v.player.frame_ready();
                     // A wakeup may be early, or a decoder notification may still
                     // be pending from the last picture. Don't redraw a static page.
@@ -687,7 +740,7 @@ impl FilePage {
                             this.show_retouch(cx);
                         }
                     }
-                    if !ticking {
+                    if !ticking || opened {
                         cx.notify();
                     } else if changed {
                         let v = &this.video;

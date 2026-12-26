@@ -111,6 +111,29 @@ impl Panels {
     }
 }
 
+// NativeView cuts a hole through GPUI. Limit it to the picture itself so
+// the ambient background remains visible around portrait and wide previews.
+#[cfg(target_os = "macos")]
+fn video_surface(view: gpui::NativeView, aspect: f32) -> AnyElement {
+    gpui::canvas(
+        move |area, window, cx| {
+            let width = area.size.width.min(area.size.height * aspect);
+            let height = width / aspect;
+            let origin = area.origin
+                + gpui::point(
+                    (area.size.width - width) * 0.5,
+                    (area.size.height - height) * 0.5,
+                );
+            let mut element = view.into_any_element();
+            element.prepaint_as_root(origin, gpui::size(width, height).into(), window, cx);
+            element
+        },
+        |_, mut element, window, cx| element.paint(window, cx),
+    )
+    .size_full()
+    .into_any_element()
+}
+
 fn side_panel(side: &Entity<Side>, width: f32) -> AnyElement {
     side.clone()
         .cached(
@@ -212,7 +235,10 @@ impl FilePage {
                 .into_any_element(),
         ];
         let mut named = Vec::new();
-        if v.proxy.is_none() && v.job.is_none() && (v.player.holds() || v.frame_request.is_some()) {
+        if v.proxy.is_none()
+            && v.job.is_none()
+            && (v.player.holds() || v.player.direct() || v.frame_request.is_some())
+        {
             named.push(
                 toolbar_button("video-build", &rush)
                     .label("Build Preview")
@@ -334,13 +360,24 @@ impl FilePage {
         let v = &self.video;
         let empty = p.clips.is_empty();
         let preparing = v.job.as_ref().is_some_and(|j| j.preview);
+        #[cfg(target_os = "macos")]
+        let image = v
+            .surface
+            .clone()
+            .filter(|_| !cx.is_test() && v.player.presenting())
+            .map(|view| video_surface(view, v.player.shape()))
+            .or_else(|| v.player.image());
+        #[cfg(not(target_os = "macos"))]
         let image = v.player.image();
         let held = v.player.holds();
         let at = v.position;
         let playing = v.playing();
         let disabled = empty
             || v.exporting()
-            || (preparing && p.frames() <= super::AUTO_PREVIEW_FRAMES && !playing);
+            || (preparing
+                && !v.player.direct()
+                && p.frames() <= super::AUTO_PREVIEW_FRAMES
+                && !playing);
         let play = if playing {
             "Pause  Space"
         } else {
@@ -378,7 +415,8 @@ impl FilePage {
                             crate::theme::loading_line("Preparing the preview…", &rush)
                                 .into_any_element()
                         }
-                        None if v.proxy.is_some()
+                        None if v.has_timeline()
+                            || v.opening_sources.is_some()
                             || v.frame_request.is_some()
                             || v.dragging.is_some() =>
                         {

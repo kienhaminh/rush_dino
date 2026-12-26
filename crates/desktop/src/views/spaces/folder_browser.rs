@@ -172,6 +172,10 @@ impl SpacesView {
         rush: RushTheme,
         cx: &Context<Self>,
     ) -> AnyElement {
+        #[cfg(target_os = "macos")]
+        if entry.kind == crate::models::spaces::FileKind::Video {
+            crate::models::video_media::warm_playback();
+        }
         let folder = entry.is_folder();
         let name = entry.name().to_owned();
         // With a type filter, files from subfolders say which folder they are in.

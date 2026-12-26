@@ -2,7 +2,11 @@
 //! throws on the page, are made off the UI thread.
 #[cfg(target_os = "macos")]
 mod audio;
+#[cfg(target_os = "macos")]
+mod native;
 mod scrub;
+#[cfg(target_os = "macos")]
+mod source;
 #[cfg(target_os = "macos")]
 mod still;
 
@@ -78,6 +82,10 @@ impl FirstFrame {
 }
 
 struct Request {
+    #[cfg(target_os = "macos")]
+    native: Option<native::Producer>,
+    #[cfg(target_os = "macos")]
+    source: Option<Arc<source::Timeline>>,
     first: Option<Arc<FirstFrame>>,
     path: PathBuf,
     frame: u64,
@@ -107,6 +115,17 @@ struct Worker {
 
 impl Worker {
     fn new(part: Option<tempfile::TempDir>) -> Self {
+        Self::start(
+            part,
+            #[cfg(target_os = "macos")]
+            None,
+        )
+    }
+
+    fn start(
+        part: Option<tempfile::TempDir>,
+        #[cfg(target_os = "macos")] timeline: Option<Arc<source::Timeline>>,
+    ) -> Self {
         let (decoder, requests) = mpsc::channel();
         let (sound, commands) = mpsc::channel();
         let ready = Arc::new(Notify::new());
@@ -122,6 +141,10 @@ impl Worker {
         });
         let signal = ready.clone();
         thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            if let Some(timeline) = timeline {
+                return source::run_audio(timeline, commands, signal);
+            }
             run_sound(commands, signal);
             drop(audio);
         });
@@ -141,20 +164,40 @@ impl Drop for Worker {
 }
 
 /// A fixed origin prevents time spent decoding and painting from accumulating as drift.
+#[derive(Clone, Copy)]
 struct Clock {
     start: Instant,
     first: u64,
 }
 
 impl Clock {
-    fn wait(&self, frame: u64) -> Option<Duration> {
-        Duration::from_secs_f64(frame.saturating_sub(self.first) as f64 / FPS)
-            .checked_sub(self.start.elapsed())
+    fn deadline(&self, frame: u64) -> Instant {
+        self.start + Duration::from_secs_f64(frame.saturating_sub(self.first) as f64 / FPS)
     }
+
+    fn wait(&self, frame: u64) -> Option<Duration> {
+        self.deadline(frame).checked_duration_since(Instant::now())
+    }
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Output {
+    pub(super) pressure: crate::models::video_media::PlaybackPressure,
+    #[cfg(target_os = "macos")]
+    display: Option<native::Display>,
 }
 
 #[derive(Default)]
 pub(super) struct Player {
+    pub(super) output: Output,
+    #[cfg(target_os = "macos")]
+    native: Option<native::Stream>,
+    #[cfg(target_os = "macos")]
+    source_visible: bool,
+    #[cfg(target_os = "macos")]
+    source_light: Option<Arc<RenderImage>>,
+    #[cfg(target_os = "macos")]
+    source: Option<Arc<source::Timeline>>,
     /// Pictures the page no longer shows, still held by the graphics memory.
     spent: Vec<Arc<RenderImage>>,
     worker: Option<Worker>,
@@ -178,6 +221,94 @@ pub(super) struct Player {
 }
 
 impl Player {
+    pub(super) fn with_output(output: Output) -> Self {
+        Self {
+            output,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn attach(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut App,
+    ) -> Option<gpui::NativeView> {
+        let (display, view) = native::Display::new(window, cx)?;
+        self.output.display = Some(display);
+        Some(view)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn presenting(&self) -> bool {
+        !self.holds()
+            && (self.source_visible
+                || self.playing && self.native.as_ref().is_some_and(|s| s.position().is_some()))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn playhead_clock(&self) -> Option<(u64, f64)> {
+        self.native.as_ref()?.playhead_clock()
+    }
+
+    pub(super) fn waiting_for_source(&self) -> bool {
+        self.pending && self.direct()
+    }
+
+    // GPUI's offscreen capture reads only the scene, excluding AppKit subviews.
+    // Mirror the native scheduler's current frame for that renderer alone.
+    #[cfg(target_os = "macos")]
+    pub(super) fn capture_frame(&mut self) {
+        if self.presenting()
+            && !self.pending
+            && let Some(still) = self
+                .native
+                .as_ref()
+                .and_then(|s| s.snapshot(self.dimensions))
+        {
+            self.replace(Some(still));
+        }
+    }
+
+    pub(super) fn direct(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.source.is_some()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn supports_sources(&self, project: &rushdino_video::Project) -> bool {
+        self.output.display.is_some() && source::Timeline::supports(project)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn from_sources(
+        project: &rushdino_video::Project,
+        paths: &std::collections::HashMap<String, PathBuf>,
+        at: u64,
+        output: Output,
+    ) -> Option<Self> {
+        let timeline = Arc::new(source::Timeline::new(project, paths)?);
+        let mut player = Self {
+            path: Some(paths.get(&project.clips.first()?.path)?.clone()),
+            dimensions: preview_size(&project.aspect),
+            preview: true,
+            frames: project.frames(),
+            position: at,
+            worker: Some(Worker::start(None, Some(timeline.clone()))),
+            source: Some(timeline),
+            output,
+            ..Self::default()
+        };
+        player.request();
+        Some(player)
+    }
+
     /// A project's preview, rendered to one of its three shapes.
     pub(super) fn load(&mut self, path: PathBuf, frames: u64, aspect: &Aspect, at: u64) {
         self.show(path, frames, preview_size(aspect), true, at);
@@ -186,8 +317,14 @@ impl Player {
 
     /// A temporary playback window is only ever read from beginning to end.
     /// Do not start a thumbnail pass or a native still generator for it.
-    pub(super) fn window(dir: tempfile::TempDir, frames: u64, aspect: &Aspect) -> Self {
+    pub(super) fn window(
+        dir: tempfile::TempDir,
+        frames: u64,
+        aspect: &Aspect,
+        output: Output,
+    ) -> Self {
         let mut player = Self {
+            output,
             path: Some(dir.path().join("part.mp4")),
             worker: Some(Worker::new(Some(dir))),
             dimensions: preview_size(aspect),
@@ -232,6 +369,12 @@ impl Player {
     }
 
     pub(super) fn stop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.native = None;
+            self.source_visible = false;
+            self.spent.extend(self.source_light.take());
+        }
         self.scrub = None;
         self.pictures = None;
         self.sound_error = None;
@@ -248,8 +391,12 @@ impl Player {
 
     pub(super) fn clear(&mut self) {
         self.stop();
-        if self.worker.as_ref().is_some_and(|worker| worker.temporary) {
+        if self.direct() || self.worker.as_ref().is_some_and(|worker| worker.temporary) {
             self.worker = None;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.source = None;
         }
         self.path = None;
         self.frames = 0;
@@ -278,12 +425,24 @@ impl Player {
 
     /// Takes the picture on screen, to hold it over a change that clears the player.
     pub(super) fn take_picture(&mut self) -> Option<Shown> {
-        self.held.take().or_else(|| self.shown.take())
+        let picture = self.held.take().or_else(|| self.shown.take());
+        #[cfg(target_os = "macos")]
+        if picture.is_none() && self.source_visible {
+            return self.native.as_ref()?.snapshot(self.dimensions);
+        }
+        picture
     }
 
     /// The last picture decoded, once the player rests on it.
     pub(super) fn settled(&self) -> Option<Arc<RenderImage>> {
-        let shown = self.shown.as_ref().filter(|_| !self.needs_tick())?;
+        if self.needs_tick() {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        if self.source_visible {
+            return Some(self.native.as_ref()?.snapshot(self.dimensions)?.image);
+        }
+        let shown = self.shown.as_ref()?;
         Some(shown.image.clone())
     }
 
@@ -313,6 +472,11 @@ impl Player {
         if self.position >= self.frames.saturating_sub(1) {
             self.position = 0;
             if self.preview && !self.pending && self.pictures.is_some() {
+                #[cfg(target_os = "macos")]
+                if self.native.is_some() {
+                    self.start_clock(0, true);
+                    return;
+                }
                 // At the end, the paused preview has frame zero buffered for replay.
                 self.pending = true;
                 self.tick();
@@ -322,24 +486,60 @@ impl Player {
         } else if !self.preview || self.next.is_some() || self.pictures.is_none() {
             self.request();
         } else if !self.pending {
-            // The paused picture has already been on screen. Present its successor
-            // on this very paint, without waiting for a process or another UI tick.
-            self.start_clock(self.position + 1);
+            // A fresh source queue still contains the seek target. Start with
+            // its primed audio, including the first 33 ms of the clip. After
+            // a pause the scheduler has consumed that picture, so resume on
+            // its successor instead.
+            let first = self.position + 1;
+            #[cfg(target_os = "macos")]
+            let first =
+                if self.direct() && self.native.as_ref().is_some_and(|s| s.position().is_none()) {
+                    self.position
+                } else {
+                    first
+                };
+            self.start_clock(first, false);
             self.tick();
         }
     }
 
-    fn start_clock(&mut self, first: u64) {
+    // Schedule both tracks before the cut. GPUI can adopt the already playing
+    // successor on its next tick, even if layout ran across the boundary.
+    #[cfg(target_os = "macos")]
+    pub(super) fn follow(&mut self, previous: &Self) {
+        let Some(clock) = previous.clock else { return };
+        if self.playing
+            || previous.native.is_none()
+            || !self.native.as_ref().is_some_and(native::Stream::buffered)
+        {
+            return;
+        }
+        let cut = clock.deadline(previous.frames);
+        if cut.saturating_duration_since(Instant::now()) <= Duration::from_millis(1200) {
+            self.playing = true;
+            self.schedule(self.position, cut, false);
+        }
+    }
+
+    fn start_clock(&mut self, first: u64, replay: bool) {
+        self.schedule(first, Instant::now(), replay);
+    }
+
+    fn schedule(&mut self, first: u64, start: Instant, _replay: bool) {
         let (Some(worker), Some(path)) = (&self.worker, &self.path) else {
             return;
         };
-        let start = Instant::now();
-        self.clock = Some(Clock { start, first });
+        let clock = Clock { start, first };
+        self.clock = Some(clock);
+        #[cfg(target_os = "macos")]
+        if let Some(stream) = &mut self.native {
+            stream.play(clock, _replay);
+        }
         let (failed, errors) = oneshot::channel();
         self.sound_error = Some(errors);
         let _ = worker.sound.send(Sound::Play {
             path: path.clone(),
-            frame: self.position,
+            frame: if self.direct() { first } else { self.position },
             since: start,
             failed,
         });
@@ -355,6 +555,19 @@ impl Player {
         if let Some(worker) = &self.worker {
             let _ = worker.sound.send(Sound::Pause);
             worker.ready.notify_one();
+        }
+        #[cfg(target_os = "macos")]
+        if self.direct() {
+            if !self.pending
+                && let Some(position) = self.native.as_mut().and_then(native::Stream::park)
+            {
+                self.position = position;
+            }
+        } else if let Some((position, still)) =
+            self.native.as_ref().and_then(|s| s.pause(self.dimensions))
+        {
+            self.position = position;
+            self.replace(Some(still));
         }
         if self.preview {
             self.prepare_replay_audio();
@@ -379,6 +592,7 @@ impl Player {
 
     fn prepare_scrub(&mut self) {
         if self.preview
+            && !self.direct()
             && self.frames > 0
             && self.scrub.is_none()
             && let Some(path) = &self.path
@@ -403,6 +617,10 @@ impl Player {
             self.seek(frame);
             return;
         };
+        #[cfg(target_os = "macos")]
+        {
+            self.native = None;
+        }
         // An older, in-flight seek must never overwrite a more recent drag.
         if self.pictures.take().is_some()
             && let Some(worker) = &self.worker
@@ -478,7 +696,29 @@ impl Player {
             });
         #[cfg(not(target_os = "macos"))]
         let first = None;
+        #[cfg(target_os = "macos")]
+        let native = {
+            self.native = None;
+            self.output
+                .display
+                .clone()
+                .filter(|_| self.preview)
+                .map(|display| {
+                    let (stream, producer) = native::Stream::new(
+                        display,
+                        self.frames,
+                        self.output.pressure.clone(),
+                        worker.ready.clone(),
+                    );
+                    self.native = Some(stream);
+                    producer
+                })
+        };
         let _ = worker.decoder.send(Some(Request {
+            #[cfg(target_os = "macos")]
+            native,
+            #[cfg(target_os = "macos")]
+            source: self.source.clone(),
             first,
             path,
             frame,
@@ -511,6 +751,74 @@ impl Player {
         }
         let mut advanced = false;
         while self.needs_tick() {
+            #[cfg(target_os = "macos")]
+            if let Some(stream) = &self.native {
+                if stream.failed() {
+                    if self.direct() {
+                        // Never play a raw file as if it were an edited proxy.
+                        self.error = Some("Source playback unavailable".into());
+                        self.stop();
+                        return None;
+                    }
+                    // Restart at the last visible picture using the portable player.
+                    log::warn!("Native video presentation unavailable, switching to FFmpeg");
+                    self.output.display = None;
+                    self.request();
+                    return None;
+                }
+                if self.waiting_for_source() {
+                    if !stream.buffered() {
+                        return None;
+                    }
+                    self.pending = false;
+                    if let Some(next) = self.next.take() {
+                        self.position = next;
+                        self.request();
+                        return None;
+                    }
+                    self.replace(None);
+                    self.hold(None);
+                    self.source_visible = true;
+                    if self.playing {
+                        self.start_clock(self.position, false);
+                    } else {
+                        self.native.as_mut()?.park();
+                        self.prepare_replay_audio();
+                    }
+                    continue;
+                }
+                if !self.pending {
+                    if let Some((position, light)) = stream.sample() {
+                        self.position = position;
+                        if self.source_visible {
+                            if let Some(light) = light
+                                && self
+                                    .source_light
+                                    .as_ref()
+                                    .is_none_or(|old| !Arc::ptr_eq(old, &light))
+                            {
+                                self.spent.extend(self.source_light.replace(light));
+                            }
+                        } else if let (Some(shown), Some(light)) = (&mut self.shown, light)
+                            && !Arc::ptr_eq(&shown.light, &light)
+                        {
+                            self.spent.push(std::mem::replace(&mut shown.light, light));
+                        }
+                    }
+                    let clock = self.clock.as_ref()?;
+                    if self.position + 1 == self.frames && clock.wait(self.frames).is_none() {
+                        self.pause();
+                        return None;
+                    }
+                    // This timer only samples the transport for GPUI. The video and
+                    // audio never wait for the window to redraw.
+                    return Some(
+                        clock
+                            .wait(self.position + 1)
+                            .unwrap_or(Duration::from_millis(8)),
+                    );
+                }
+            }
             let frame = if self.pending {
                 self.position
             } else {
@@ -556,7 +864,7 @@ impl Player {
             }
             self.position = frame;
             if self.playing && self.clock.is_none() {
-                self.start_clock(frame);
+                self.start_clock(frame, false);
             } else if self.preview && !self.playing {
                 self.prepare_replay_audio();
             }
@@ -565,6 +873,10 @@ impl Player {
     }
 
     pub(super) fn picture_id(&self) -> Option<gpui::ImageId> {
+        #[cfg(target_os = "macos")]
+        if self.presenting() {
+            return None;
+        }
         self.on_screen().map(|picture| picture.image.id)
     }
 
@@ -597,6 +909,10 @@ impl Player {
         self.dimensions.0.max(1) as f32 / self.dimensions.1.max(1) as f32
     }
     pub(super) fn light(&self) -> Option<Arc<RenderImage>> {
+        #[cfg(target_os = "macos")]
+        if self.source_visible && !self.holds() {
+            return self.source_light.clone();
+        }
         self.on_screen().map(|shown| shown.light.clone())
     }
     fn on_screen(&self) -> Option<&Shown> {
@@ -621,6 +937,13 @@ fn stop(child: &mut Option<Child>) {
     }
 }
 
+pub(super) fn trace(event: &str, frame: u64, direct: bool) {
+    #[cfg(target_os = "macos")]
+    native::trace(event, frame, direct.into());
+    #[cfg(not(target_os = "macos"))]
+    let _ = (event, frame, direct);
+}
+
 fn run_decoder(receiver: mpsc::Receiver<Option<Request>>, ready: Arc<Notify>) {
     let mut decoder = None;
     let mut reader: Option<thread::JoinHandle<()>> = None;
@@ -635,6 +958,15 @@ fn run_decoder(receiver: mpsc::Receiver<Option<Request>>, ready: Arc<Notify>) {
             request = newer;
         }
         let Some(request) = request else { continue };
+        #[cfg(target_os = "macos")]
+        let request = {
+            let mut request = request;
+            if let Some(producer) = request.native.take() {
+                producer.decode(&request);
+                continue;
+            }
+            request
+        };
         let (width, height) = request.dimensions;
         let mut command = crate::models::video_media::tool("ffmpeg");
         // -re throttles even the packets discarded before -ss. Pace presentation
@@ -807,8 +1139,16 @@ fn run_sound(receiver: mpsc::Receiver<Sound>, ready: Arc<Notify>) {
                 #[cfg(target_os = "macos")]
                 if let Some((source, player)) = &prepared
                     && *source == path
-                    && player.play(seconds)
+                    && player.play(seconds, since.saturating_duration_since(Instant::now()))
                 {
+                    continue;
+                }
+                // ffplay cannot schedule a future start. A cancelled player drops
+                // its error receiver immediately, including while waiting here.
+                while Instant::now() < since && !failed.is_closed() {
+                    thread::sleep(Duration::from_millis(4));
+                }
+                if failed.is_closed() {
                     continue;
                 }
                 let timestamp = format!("{seconds:.6}");

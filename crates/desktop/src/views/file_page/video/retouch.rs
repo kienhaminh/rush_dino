@@ -220,7 +220,7 @@ impl FilePage {
             live.wanted = wanted;
         } else {
             let (Some(base), Some(source)) = (
-                v.player.settled().filter(|_| v.proxy.is_some()),
+                v.player.settled().filter(|_| v.has_timeline()),
                 v.media.file(&clip.path),
             ) else {
                 return;

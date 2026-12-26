@@ -66,7 +66,7 @@ impl MediaCache {
         project: &Project,
         span: std::ops::Range<u64>,
         cancel: &AtomicBool,
-    ) -> Result<tempfile::TempDir, String> {
+    ) -> Result<(tempfile::TempDir, Self), String> {
         let window = video_media::Window::new(project, span)?;
         let sources = resolve_sources(&mut self, api, id, window.project(), cancel)?;
         let probes = self
@@ -76,7 +76,15 @@ impl MediaCache {
             .collect();
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         window.render(&sources, &dir.path().join("part.mp4"), &probes, cancel)?;
-        Ok(dir)
+        Ok((dir, self))
+    }
+
+    // A quick Play cancels the still that would normally warm this cache.
+    // Retain probes for later pieces without replacing newer timeline strips.
+    pub(super) fn include_missing(&mut self, other: Self) {
+        for (path, src) in other.0 {
+            self.0.entry(path).or_insert(src);
+        }
     }
 
     pub(super) fn is_current(&self, api: &ApiClient, id: &str) -> bool {
@@ -239,6 +247,7 @@ async fn compose(
     path: Option<PathBuf>,
     cancel: Arc<AtomicBool>,
     mut media: MediaCache,
+    pressure: video_media::PlaybackPressure,
 ) -> Result<(tempfile::TempDir, PathBuf, MediaCache, Vec<String>), String> {
     let preview = path.is_none();
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -249,7 +258,9 @@ async fn compose(
     media.retain_project(&project);
     let sources = resolve_sources(&mut media, &api, &id, &project, &cancel)?;
     tokio::task::spawn_blocking(move || {
-        let faceless = video_media::render(&project, &sources, &output, preview, &cancel)?;
+        let faceless = video_media::render_with_pressure(
+            &project, &sources, &output, preview, &cancel, &pressure,
+        )?;
         Ok((dir, output, media, faceless))
     })
     .await
@@ -266,6 +277,116 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 impl FilePage {
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn open_sources(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// Start both readers on project load, before Play. The file paths pass
+    /// through the same Space checks and revision cache as an export.
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_sources(&mut self, cx: &mut Context<Self>) -> bool {
+        let v = &self.video;
+        let Some(project) = v.project.as_ref().filter(|p| v.player.supports_sources(p)) else {
+            return false;
+        };
+        let Some(api) = self.api(cx) else {
+            return false;
+        };
+        let project = project.clone();
+        let id = self.space_id.clone();
+        let mut media = v.media.clone();
+        let output = v.player.output.clone();
+        let at = v.position;
+        let ticket = Arc::new(());
+        self.video.opening_sources = Some(ticket.clone());
+        self.video.preview_requested |= project.frames() <= super::AUTO_PREVIEW_FRAMES;
+        playback::trace("open", at, true);
+        spawn_api(
+            &self.app_state,
+            cx,
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let paths =
+                        resolve_sources(&mut media, &api, &id, &project, &AtomicBool::new(false))
+                            .ok()?;
+                    let player = playback::Player::from_sources(&project, &paths, at, output)?;
+                    Some((media, player))
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            move |this, result, cx| {
+                let v = &mut this.video;
+                if !v
+                    .opening_sources
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &ticket))
+                {
+                    return;
+                }
+                v.opening_sources = None;
+                if this.detached_reason.is_some() || v.proxy.is_some() {
+                    return;
+                }
+                let play = v.early.playing;
+                v.early.playing = false;
+                let Some((media, mut player)) = result else {
+                    this.fallback_preview(play, cx);
+                    return;
+                };
+                v.media = media;
+                let held = v.player.take_picture();
+                v.player.clear();
+                v.player.free(cx);
+                player.hold(held);
+                if v.position != at {
+                    player.seek(v.position);
+                }
+                if play {
+                    player.begin();
+                }
+                v.player = player;
+                this.tick_video(cx);
+                this.request_video_strips(cx);
+            },
+        );
+        true
+    }
+
+    pub(super) fn fallback_preview(&mut self, play: bool, cx: &mut Context<Self>) {
+        let v = &mut self.video;
+        playback::trace("fallback", v.position, false);
+        if let Some(dir) = &v.proxy {
+            v.early.playing = play;
+            v.preview_ready(dir.path().join("preview.mp4"));
+            self.tick_video(cx);
+            cx.notify();
+            return;
+        }
+        let held = v.player.take_picture();
+        v.player.clear();
+        v.player.hold(held);
+        v.player.free(cx);
+        if v.project
+            .as_ref()
+            .is_some_and(|p| p.frames() > super::AUTO_PREVIEW_FRAMES)
+        {
+            if play {
+                self.play_early(cx);
+            } else {
+                self.request_video_frame(cx);
+            }
+        } else {
+            v.early.playing = play;
+            if v.job.is_none() {
+                self.render_movie(None, cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// On a long timeline, inspecting one cut shouldn't require encoding
     /// the entire movie. Use the same layers and source selection as a bot.
     pub(super) fn request_video_frame(&mut self, cx: &mut Context<Self>) {
@@ -560,6 +681,8 @@ impl FilePage {
                 this.replace_video(next, cx);
                 this.request_video_strips(cx);
                 if !this.video.exporting()
+                    && this.video.opening_sources.is_none()
+                    && !this.video.player.direct()
                     && this
                         .video
                         .project
@@ -605,6 +728,7 @@ impl FilePage {
                 path,
                 token.clone(),
                 self.video.media.clone(),
+                self.video.player.output.pressure.clone(),
             ),
             move |this, result, cx| {
                 if this.path_epoch != path_epoch {
@@ -634,13 +758,16 @@ impl FilePage {
                         v.frame_request = None;
                         v.frame_at = None;
                         v.proxy = Some(dir);
+                        v.opening_sources = None;
                         v.retouch.faceless = faceless;
                         v.retouch.settle();
                         if v.early.waiting_for_movie {
                             v.error = None;
                         }
-                        v.preview_ready(path);
-                        this.tick_video(cx);
+                        if !(v.player.direct() && v.player.is_playing()) {
+                            v.preview_ready(path);
+                            this.tick_video(cx);
+                        }
                     }
                     Ok((_, path, media, _)) if !preview => {
                         if v.buffer.generation == revision {
@@ -832,6 +959,7 @@ mod hybrid_tests {
             None,
             cancel.clone(),
             media,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -843,6 +971,7 @@ mod hybrid_tests {
             Some(dir.path().join("Export.mp4")),
             cancel,
             media,
+            Default::default(),
         )
         .await
         .unwrap();

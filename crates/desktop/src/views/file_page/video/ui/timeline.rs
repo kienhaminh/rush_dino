@@ -1,3 +1,5 @@
+mod head;
+
 use super::*;
 use gpui::{Bounds, ImageSource, ObjectFit, Pixels, StyledImage as _, img, point, size};
 
@@ -63,9 +65,7 @@ impl FilePage {
         let selected = self.video.selected();
         let index = selected.unwrap_or_default();
         let total = p.frames();
-        let frames = total.max(1);
         let can_split = p.clip_start(index).is_ok_and(|start| start < at);
-        let fraction = |frame| relative(frame as f32 / frames as f32);
         let viewport = (width - 2. * f32::from(padding)).max(1.);
         let zoom = self.video.zoom;
         let span = viewport * (1u32 << zoom) as f32;
@@ -142,40 +142,7 @@ impl FilePage {
                 .absolute()
                 .size_full(),
             )
-            .child(
-                div()
-                    .absolute()
-                    .left(
-                        self.video
-                            .dragging
-                            .map(relative)
-                            .unwrap_or_else(|| fraction(at)),
-                    )
-                    .top(px(16.))
-                    .bottom_0()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(-1.))
-                            .top_0()
-                            .bottom_0()
-                            .w(px(2.))
-                            .bg(rush.accent),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(-6.))
-                            .top_0()
-                            .w(px(12.))
-                            .h(px(14.))
-                            .rounded_t(px(3.))
-                            .rounded_b(px(6.))
-                            .bg(rush.accent)
-                            .border_1()
-                            .border_color(rush.surface),
-                    ),
-            );
+            .child(self.playhead(total, rush));
         v_flex()
             .flex_shrink_0()
             .border_t_1()
@@ -514,9 +481,9 @@ impl FilePage {
             v.position = frame;
             v.leave_window();
             v.retouch.settle();
-            if v.proxy.is_none() {
+            if !v.has_timeline() {
                 // At most one composite in flight while dragging a cold timeline.
-                if v.frame_request.is_none() {
+                if v.opening_sources.is_none() && v.frame_request.is_none() {
                     self.request_video_frame(cx);
                 }
             } else {

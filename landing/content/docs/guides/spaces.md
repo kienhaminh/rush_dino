@@ -153,7 +153,11 @@ Press **Space** or click **Play** to start the picture and sound there. Press **
 
 The preview stops on the last frame. Click **Play** or press **Space** to replay it from the beginning.
 
-On projects longer than a minute, drag to a cut and press **Play**. Playback starts as soon as the first few seconds of edited picture and sound are ready. RushDino prepares the next section as you watch and builds the full preview in the background. You can pause or move to another cut while it builds.
+On supported Macs, RushDino prepares picture and sound from the original local MP4, MOV or M4V files as soon as you open an edit. Press **Play** without building a preview first. Cuts, speed, framing, color, sound levels, fades and still image overlays play directly.
+
+The playhead can keep moving with the video while the timeline redraws. RushDino keeps the opening frames of recent clips in memory and briefly holds the first clip's starting audio so you can reopen an edit faster. Changes to the source, picture or sound refresh the affected parts.
+
+Edits with captions, titles, moving overlays, face retouching, audio denoising or unsupported media use a rendered preview. On projects longer than a minute, playback can start from a short section while RushDino prepares the next one and builds the full preview in the background. You can pause or move to another cut while it builds. If the player runs low on buffered frames, RushDino gives playback priority over building the full preview.
 
 If your computer gets busy, playback can skip late frames to keep up with the sound. This doesn't remove any frames from your export.
 

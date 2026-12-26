@@ -60,8 +60,21 @@ impl Prepared {
         autoreleasepool(|_| self.seek(seconds) && unsafe { msg_send![&self.0, prepareToPlay] })
     }
 
-    pub(super) fn play(&self, seconds: f64) -> bool {
-        autoreleasepool(|_| self.seek(seconds) && unsafe { msg_send![&self.0, play] })
+    pub(super) fn play(&self, seconds: f64, delay: std::time::Duration) -> bool {
+        autoreleasepool(|_| {
+            if !self.seek(seconds) {
+                return false;
+            }
+            // A preloaded successor uses the same cut deadline as its video.
+            unsafe {
+                if delay.is_zero() {
+                    msg_send![&self.0, play]
+                } else {
+                    let now: f64 = msg_send![&self.0, deviceCurrentTime];
+                    msg_send![&self.0, playAtTime: now + delay.as_secs_f64()]
+                }
+            }
+        })
     }
 
     pub(super) fn pause(&self) {

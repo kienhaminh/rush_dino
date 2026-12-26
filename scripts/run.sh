@@ -161,7 +161,7 @@ run_desktop() {
     return 0
   fi
 
-  echo "[run] Desktop watch: crates/desktop/{src,dino,assets,Cargo.toml}"
+  echo "[run] Desktop watch: crates/desktop/{src,native,dino,assets,build.rs,Cargo.toml}"
   local run_cmd="run"
   if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
     run_cmd="run ${EXTRA_ARGS[*]}"
@@ -172,8 +172,10 @@ run_desktop() {
     -c \
     --why \
     -w src \
+    -w native \
     -w dino \
     -w assets \
+    -w build.rs \
     -w Cargo.toml \
     -x "$run_cmd"
 }

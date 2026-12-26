@@ -2,11 +2,13 @@
 //!
 //! Source paths are staged by the caller. No project text is passed to a shell.
 pub(crate) mod excerpt;
+mod priority;
 pub(crate) mod retouch;
 pub(crate) mod review;
 pub mod strip;
 mod window;
 
+pub(crate) use priority::PlaybackPressure;
 pub(crate) use window::Window;
 
 use std::{
@@ -23,6 +25,16 @@ use rushdino_video::{Aspect, Clip, Project};
 use serde_json::Value;
 
 const FPS: f64 = 30.0;
+
+/// Start the system codecs in the background before the first edit opens.
+#[cfg(target_os = "macos")]
+pub(crate) fn warm_playback() {
+    unsafe extern "C" {
+        fn rd_video_warm();
+    }
+    // SAFETY: queues a one-time system initialization with no borrowed data.
+    unsafe { rd_video_warm() }
+}
 
 // Do not allow playlist or concat demuxers to open additional local files.
 const VIDEO_FORMATS: &str = "mov,matroska,avi,mpegts";
@@ -294,12 +306,38 @@ pub fn render(
     preview: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<String>, String> {
+    render_with_pressure(
+        project,
+        sources,
+        output,
+        preview,
+        cancel,
+        &PlaybackPressure::default(),
+    )
+}
+
+/// Only the editor's full preview may yield to interactive playback.
+pub(crate) fn render_with_pressure(
+    project: &Project,
+    sources: &HashMap<String, PathBuf>,
+    output: &Path,
+    preview: bool,
+    cancel: &AtomicBool,
+    pressure: &PlaybackPressure,
+) -> Result<Vec<String>, String> {
     let target = Target::Movie {
         output,
         preview,
         window: None,
     };
-    compose(project, sources, target, cancel).map(|result| result.faceless)
+    compose_with_pressure(
+        project,
+        sources,
+        target,
+        cancel,
+        preview.then_some(pressure),
+    )
+    .map(|result| result.faceless)
 }
 
 /// Pick the same frame on the 30 fps timeline for stills, face detection
@@ -360,6 +398,16 @@ fn compose(
     sources: &HashMap<String, PathBuf>,
     target: Target<'_>,
     cancel: &AtomicBool,
+) -> Result<Composition, String> {
+    compose_with_pressure(project, sources, target, cancel, None)
+}
+
+fn compose_with_pressure(
+    project: &Project,
+    sources: &HashMap<String, PathBuf>,
+    target: Target<'_>,
+    cancel: &AtomicBool,
+    pressure: Option<&PlaybackPressure>,
 ) -> Result<Composition, String> {
     project
         .validate()
@@ -678,6 +726,7 @@ fn compose(
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+    let mut background = false;
     let status = loop {
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
@@ -686,11 +735,16 @@ fn compose(
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(if movie && window.is_none() {
-                50
-            } else {
-                5
-            })),
+            Ok(None) => {
+                if let Some(low) = pressure.and_then(|p| p.change(&mut background)) {
+                    priority::set_background(&child, low);
+                }
+                thread::sleep(Duration::from_millis(if movie && window.is_none() {
+                    50
+                } else {
+                    5
+                }));
+            }
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
