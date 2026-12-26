@@ -31,7 +31,7 @@ impl FilePage {
         let divider = || div().w_full().h(px(1.)).flex_shrink_0().bg(rush.hair);
         v_flex()
             .when(!compact, |col| {
-                col.w(px(245.))
+                col.w(px(INSPECTOR_WIDTH))
                     .flex_shrink_0()
                     .border_l_1()
                     .border_color(rush.hair)

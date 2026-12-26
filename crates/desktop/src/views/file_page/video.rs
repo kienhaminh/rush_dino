@@ -1,6 +1,7 @@
 //! Editable Space video documents. Commands operate on the same frame timeline as the
 //! Space tool. The player and encoder only ever see immutable snapshots.
 mod changes;
+mod early;
 mod jobs;
 mod retouch;
 mod ui;
@@ -19,7 +20,7 @@ use gpui_component::input::InputState;
 use rushdino_video::{Edit, Project};
 
 use super::buffer::{FileBuffer, ReadOutcome, SaveOutcome};
-use super::{FilePage, playback, spawn_api};
+use super::{FilePage, Picked, playback, spawn_api};
 use crate::models::spaces::{FileKind, TreeEntry, file_name};
 
 #[derive(Default)]
@@ -39,18 +40,26 @@ pub(super) struct VideoState {
     zoom: u8,
     scroll: gpui::ScrollHandle,
     retouch: retouch::Panel,
+    panels: Option<ui::Panels>,
     input: Option<Entity<InputState>>,
     editing_cue: Option<String>,
     position: u64,
+    /// The continuous pointer position along the timeline while dragging.
+    dragging: Option<f32>,
     /// The user went to this place themselves, so it goes with a message to the team.
     pub(super) picked: bool,
     player: playback::Player,
+    early: early::Early,
     ticking: bool,
     preview_requested: bool,
     proxy: Option<tempfile::TempDir>,
     job: Option<Job>,
+    frame_request: Option<jobs::FrameRequest>,
+    frame_at: Option<u64>,
     exported: Option<PathBuf>,
 }
+
+const AUTO_PREVIEW_FRAMES: u64 = 60 * 30;
 
 struct Job {
     cancel: Arc<AtomicBool>,
@@ -78,6 +87,7 @@ impl VideoState {
             .then(|| cx.new(|cx| InputState::new(window, cx).placeholder("Caption or title…")));
         Self {
             input,
+            panels: (kind == FileKind::Video).then(|| ui::Panels::new(cx)),
             retouch: match kind {
                 FileKind::Video => retouch::Panel::new(cx),
                 _ => Default::default(),
@@ -87,23 +97,36 @@ impl VideoState {
     }
 
     fn selected(&self) -> Option<usize> {
-        let mut end = 0;
-        self.project.as_ref()?.clips.iter().position(|c| {
-            end += c.frames;
-            self.position < end
-        })
+        self.project
+            .as_ref()?
+            .clip_at(self.position)
+            .map(|(index, _)| index)
     }
 
-    pub(super) fn selection_label(&self) -> Option<String> {
-        let index = self.selected().filter(|_| self.picked)?;
+    fn has_current_preview(&self) -> bool {
+        self.proxy.is_some()
+            || (self.frame_at == Some(self.position) && self.player.holds() && self.job.is_none())
+    }
+
+    pub(super) fn selection(&self) -> Option<Picked> {
+        if !self.picked {
+            return None;
+        }
         let project = self.project.as_ref()?;
+        let (index, start) = project.clip_at(self.position)?;
         let clip = &project.clips[index];
-        Some(format!(
-            "Clip {}, frame {}, {:.2}×",
-            index + 1,
-            self.position,
-            clip.speed
-        ))
+        let source = changes::source_us(clip, self.position - start);
+        Some(Picked {
+            label: format!("Clip {}, {}", index + 1, time(self.position)),
+            place: Some(format!(
+                "timeline frame {} at 30 fps, clip frames {}–{}, source {:.6} s, {}×",
+                self.position,
+                start,
+                start + clip.frames - 1,
+                source as f64 / 1e6,
+                clip.speed,
+            )),
+        })
     }
 
     pub(super) fn is_saving(&self) -> bool {
@@ -111,12 +134,18 @@ impl VideoState {
     }
 
     pub(super) fn pause(&mut self) {
-        self.player.pause();
+        // A hidden page keeps its last picture but releases the warm decoder and audio device.
+        self.dragging = None;
+        self.leave_window();
+        self.player.stop();
     }
 
     /// The page is closing: its pictures go from the graphics memory.
     pub(super) fn close(&mut self, cx: &mut gpui::App) {
+        self.early = early::Early::default();
+        self.frame_request = None;
         self.retouch.settle();
+        self.dragging = None;
         self.player.clear();
         self.player.hold(None);
         self.player.free(cx);
@@ -140,6 +169,8 @@ impl VideoState {
     }
 
     pub(super) fn reset_for_retarget(&mut self) {
+        self.pause();
+        self.frame_request = None;
         self.buffer.reset_for_retarget(false);
         self.importing = false;
         self.refreshing = false;
@@ -153,6 +184,9 @@ impl VideoState {
     }
 
     fn invalidate(&mut self) {
+        self.early = early::Early::default();
+        self.frame_request = None;
+        self.frame_at = None;
         if !self.exporting() {
             self.job = None;
         }
@@ -163,6 +197,7 @@ impl VideoState {
             }
             self.media.retain_project(p);
         }
+        self.dragging = None;
         self.player.clear();
         self.player.hold(None);
         self.retouch.settle();
@@ -221,13 +256,15 @@ impl FilePage {
                 ),
                 _ => None,
             });
-        self.video
-            .player
-            .load(preview, project.frames(), &project.aspect);
-        self.video.proxy = tempfile::tempdir().ok();
         self.video.position = project.frames() / 3;
+        self.video.player.load(
+            preview,
+            project.frames(),
+            &project.aspect,
+            self.video.position,
+        );
+        self.video.proxy = tempfile::tempdir().ok();
         self.video.project = Some(project);
-        self.video.player.seek(self.video.position);
         self.tick_video(cx);
     }
 
@@ -254,11 +291,32 @@ impl FilePage {
         let force_reload = self.video.buffer.reload_pending;
         let path_epoch = self.path_epoch;
         let (id, path) = (self.space_id.clone(), self.path.clone());
+        let previous = self.video.buffer.modified_at.clone();
+        let media = self
+            .video
+            .has_current_preview()
+            .then(|| self.video.media.clone());
         spawn_api(
             &self.app_state,
             cx,
-            async move { api.space_read_file(&id, &path).await },
-            move |this, result, cx| {
+            async move {
+                let result = api.space_read_file(&id, &path).await;
+                // Most polls hit the same revision. Only recheck the files backing
+                // a ready preview when the project actually changed on disk.
+                let reusable = if let Some(media) = media.filter(|_| {
+                    result
+                        .as_ref()
+                        .is_ok_and(|r| r.file.modified_at != previous)
+                }) {
+                    tokio::task::spawn_blocking(move || media.is_current(&api, &id))
+                        .await
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+                (result, reusable)
+            },
+            move |this, (result, reusable), cx| {
                 if this.path_epoch != path_epoch || !this.video.buffer.is_current_read(read_seq) {
                     return;
                 }
@@ -304,20 +362,44 @@ impl FilePage {
                             == ReadOutcome::Applied
                         {
                             if let Some(old) = &state.project {
+                                if reusable
+                                    && !effective_reload
+                                    && state.has_current_preview()
+                                    && changes::same_movie(old, &project)
+                                {
+                                    // Saving source transcripts should not interrupt playback.
+                                    // Old undo entries must never overwrite new notes.
+                                    if old != &project {
+                                        state.undo.clear();
+                                        state.redo.clear();
+                                        state.buffer.generation =
+                                            state.buffer.generation.wrapping_add(1);
+                                        state.project = Some(project);
+                                    }
+                                    return;
+                                }
+                                if state.picked {
+                                    match changes::follow(old, &project, state.position) {
+                                        Some(at) => state.position = at,
+                                        None => state.picked = false,
+                                    }
+                                }
                                 this.cursors.note_changes(
                                     &this.path,
                                     changes::changes(old, &project),
                                     std::time::Instant::now(),
                                 );
                             }
-                            let preview = (1..=1800).contains(&project.frames());
+                            let preview = (1..=AUTO_PREVIEW_FRAMES).contains(&project.frames());
                             state.project = Some(project);
                             state.invalidate();
                             state.undo.clear();
                             state.redo.clear();
                             this.sync_selection(cx);
                             if preview {
-                                this.render_movie(None, false, cx);
+                                this.render_movie(None, cx);
+                            } else {
+                                this.request_video_frame(cx);
                             }
                         }
                     }
@@ -479,7 +561,7 @@ impl FilePage {
                 .video
                 .project
                 .as_ref()
-                .is_some_and(|p| (1..=1800).contains(&p.frames()))
+                .is_some_and(|p| (1..=AUTO_PREVIEW_FRAMES).contains(&p.frames()))
         {
             let revision = self.video.buffer.generation;
             cx.spawn(async move |this, cx| {
@@ -493,11 +575,19 @@ impl FilePage {
                         && v.proxy.is_none()
                         && v.exported.is_none()
                     {
-                        this.render_movie(None, false, cx);
+                        this.render_movie(None, cx);
                     }
                 });
             })
             .detach();
+        }
+        if self
+            .video
+            .project
+            .as_ref()
+            .is_some_and(|p| p.frames() > AUTO_PREVIEW_FRAMES)
+        {
+            self.request_video_frame(cx);
         }
         self.video.buffer.dirty = true;
         self.sync_selection(cx);
@@ -523,25 +613,46 @@ impl FilePage {
 
     fn seek_video(&mut self, position: u64, cx: &mut Context<Self>) {
         let Some(p) = &self.video.project else { return };
+        self.video.dragging = None;
         self.video.picked = true;
         self.video.position = position.min(p.frames().saturating_sub(1));
-        if self.video.proxy.is_none() {
-            // The picture held for a preview on its way is of the place left behind.
-            self.video.player.hold(None);
-        }
+        self.video.leave_window();
         self.video.retouch.settle();
-        self.video.player.seek(self.video.position);
-        self.tick_video(cx);
+        if self.video.proxy.is_none() {
+            self.request_video_frame(cx);
+        } else {
+            self.video.player.seek(self.video.position);
+            self.tick_video(cx);
+        }
         self.sync_selection(cx);
         cx.notify();
     }
 
     fn play_video(&mut self, cx: &mut Context<Self>) {
-        if self.video.proxy.is_some() {
-            self.video.player.toggle();
+        if self.video.dragging.take().is_some() {
+            self.seek_video(self.video.position, cx);
+        }
+        if self.video.playing() {
+            self.video.pause_playback();
             self.tick_video(cx);
+            self.sync_selection(cx);
+            cx.notify();
+        } else if self.video.proxy.is_some() {
+            self.video.player.toggle();
+            self.video.position = self.video.player.position();
+            self.video.player.free(cx);
+            self.tick_video(cx);
+            cx.notify();
+        } else if self
+            .video
+            .project
+            .as_ref()
+            .is_some_and(|p| p.frames() > AUTO_PREVIEW_FRAMES)
+        {
+            self.play_early(cx);
         } else if self.video.job.is_none() {
-            self.render_movie(None, true, cx);
+            self.video.early.playing = true;
+            self.render_movie(None, cx);
         }
     }
 
@@ -552,29 +663,91 @@ impl FilePage {
         self.video.ticking = true;
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(30))
-                    .await;
-                let Ok(true) = this.update(cx, |this, cx| {
+                let Ok((true, wait, Some(ready))) = this.update(cx, |this, cx| {
                     let v = &mut this.video;
-                    v.player.tick();
+                    let before = (v.position, v.player.picture_id());
+                    let clip = v.selected();
+                    let wait = v.player.tick();
                     v.player.free(cx);
-                    if v.proxy.is_some() {
-                        v.position = v.player.position();
+                    if let Some(at) = v.player_frame() {
+                        v.position = at;
                     }
                     v.ticking = v.player.needs_tick();
                     let ticking = v.ticking;
-                    if !ticking {
-                        this.sync_selection(cx);
-                        this.show_retouch(cx);
+                    let ready = v.player.frame_ready();
+                    // A wakeup may be early, or a decoder notification may still
+                    // be pending from the last picture. Don't redraw a static page.
+                    let changed = before != (v.position, v.player.picture_id());
+                    if !ticking && v.dragging.is_none() {
+                        if v.playing_window() {
+                            this.advance_window(cx);
+                        }
+                        if !this.video.playing() {
+                            this.sync_selection(cx);
+                            this.show_retouch(cx);
+                        }
                     }
-                    cx.notify();
-                    ticking
+                    if !ticking {
+                        cx.notify();
+                    } else if changed {
+                        let v = &this.video;
+                        if v.playing()
+                            && !v.show_text
+                            && v.selected() == clip
+                            && let Some(panels) = &v.panels
+                        {
+                            panels.frame_changed(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                    (ticking, wait, ready)
                 }) else {
                     break;
                 };
+                match wait {
+                    Some(delay) => cx.background_executor().timer(delay).await,
+                    None => ready.notified().await,
+                }
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_reports_both_clocks_once_to_the_team() {
+        let mut project = Project::new("Talk");
+        project
+            .apply(Edit::Append {
+                path: "clip.mp4".into(),
+                duration_us: 4_000_000,
+            })
+            .unwrap();
+        project.apply(Edit::Split { at: 60 }).unwrap();
+        project
+            .apply(Edit::Speed {
+                index: 1,
+                speed: 2.0,
+            })
+            .unwrap();
+        let mut state = VideoState {
+            project: Some(project),
+            position: 75,
+            ..Default::default()
+        };
+        assert!(state.selection().is_none());
+        state.picked = true;
+        let picked = state.selection().unwrap();
+        assert_eq!(picked.label, "Clip 2, 00:02.500");
+        let message = crate::views::composer::selected_text("Cắt ở đây", Some(&picked));
+        assert_eq!(
+            message,
+            "Cắt ở đây\n\nSelected in the file: Clip 2, 00:02.500 (timeline frame 75 at 30 fps, clip frames 60–89, source 3.000000 s, 2×)"
+        );
     }
 }

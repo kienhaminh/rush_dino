@@ -6,9 +6,9 @@ mod retouch;
 mod timeline;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, Selectable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
@@ -29,11 +29,98 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
-    secondary_button, section_heading, segmented, toolbar_button, toolbar_primary,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    field_control, ghost_button, secondary_button, section_heading, segmented, toolbar_button,
+    toolbar_primary,
 };
 use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
 use gpui_component::Icon;
+
+const LIBRARY_WIDTH: f32 = 256.;
+const INSPECTOR_WIDTH: f32 = 245.;
+
+/// A timecode update redraws its ancestors (picture and timeline) without
+/// invalidating both side panels. Page changes, including cuts and caption
+/// selection, still invalidate the controls and their event handlers.
+pub(super) struct Panels {
+    library: Entity<Side>,
+    inspector: Entity<Side>,
+    clock: Entity<Timecode>,
+    tracks: Entity<timeline::Tracks>,
+}
+
+struct Timecode(WeakEntity<FilePage>);
+
+impl Render for Timecode {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = self
+            .0
+            .upgrade()
+            .map_or(0, |page| page.read(cx).video.position);
+        div()
+            .text_color(cx.rush_theme().accent_text)
+            .child(time(at))
+    }
+}
+
+struct Side {
+    page: WeakEntity<FilePage>,
+    inspector: bool,
+}
+
+impl Render for Side {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        let content = self.page.update(cx, |page, cx| {
+            let project = page.video.project.as_ref()?;
+            Some(if self.inspector {
+                page.video_inspector(project, rush, false, cx)
+            } else {
+                page.video_library(project, rush, false, cx)
+            })
+        });
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .children(content.ok().flatten())
+    }
+}
+
+impl Panels {
+    pub(super) fn new(cx: &mut Context<FilePage>) -> Self {
+        let page = cx.entity();
+        let mut side = |inspector| {
+            cx.new(|cx| {
+                cx.observe(&page, |_, _, cx| cx.notify()).detach();
+                Side {
+                    page: page.downgrade(),
+                    inspector,
+                }
+            })
+        };
+        Self {
+            library: side(false),
+            inspector: side(true),
+            clock: cx.new(|_| Timecode(page.downgrade())),
+            tracks: timeline::Tracks::new(&page, cx),
+        }
+    }
+
+    pub(super) fn frame_changed(&self, cx: &mut gpui::App) {
+        cx.notify(self.clock.entity_id());
+    }
+}
+
+fn side_panel(side: &Entity<Side>, width: f32) -> AnyElement {
+    side.clone()
+        .cached(
+            StyleRefinement::default()
+                .w(px(width))
+                .h_full()
+                .flex_shrink_0(),
+        )
+        .into_any_element()
+}
 
 impl FilePage {
     pub(in crate::views::file_page) fn render_video(
@@ -68,7 +155,12 @@ impl FilePage {
         let empty = p.clips.is_empty();
         let compact = width < 980.;
         let padding = page_content_padding(window);
-        let short = window.viewport_size().height < px(650.);
+        // GPUI replays cached paint without rebuilding accessibility nodes.
+        // Keep the controls in every tree sent to an assistive client.
+        let cached = v
+            .panels
+            .as_ref()
+            .filter(|_| !compact && !window.is_a11y_active());
         // A new project in a Space without footage is one question: which video to start from.
         let blank = empty && !v.library.as_ref().is_some_and(|files| !files.is_empty());
         v_flex()
@@ -80,15 +172,21 @@ impl FilePage {
                     .min_h_0()
                     .items_stretch()
                     .when(!v.theater && !blank, |row| {
-                        row.child(self.video_library(p, rush, compact, cx))
+                        row.child(match cached {
+                            Some(panels) => side_panel(&panels.library, LIBRARY_WIDTH),
+                            None => self.video_library(p, rush, compact, cx),
+                        })
                     })
                     .child(self.video_preview(p, rush, cx))
                     .when(!empty && !compact && !v.theater, |row| {
-                        row.child(self.video_inspector(p, rush, false, cx))
+                        row.child(match cached {
+                            Some(panels) => side_panel(&panels.inspector, INSPECTOR_WIDTH),
+                            None => self.video_inspector(p, rush, false, cx),
+                        })
                     }),
             )
             .when(!empty, |page| {
-                page.child(self.video_timeline(p, rush, width, padding, short, cx))
+                page.child(self.video_timeline(p, rush, width, padding, window, cx))
             })
             .into_any_element()
     }
@@ -114,6 +212,14 @@ impl FilePage {
                 .into_any_element(),
         ];
         let mut named = Vec::new();
+        if v.proxy.is_none() && v.job.is_none() && (v.player.holds() || v.frame_request.is_some()) {
+            named.push(
+                toolbar_button("video-build", &rush)
+                    .label("Build Preview")
+                    .on_click(cx.listener(|this, _, _, cx| this.render_movie(None, cx)))
+                    .into_any_element(),
+            );
+        }
         if !p.captions.is_empty() {
             named.push(
                 toolbar_button("video-srt", &rush)
@@ -231,8 +337,10 @@ impl FilePage {
         let image = v.player.image();
         let held = v.player.holds();
         let at = v.position;
-        let disabled = empty || v.job.is_some();
-        let playing = v.player.is_playing();
+        let playing = v.playing();
+        let disabled = empty
+            || v.exporting()
+            || (preparing && p.frames() <= super::AUTO_PREVIEW_FRAMES && !playing);
         let play = if playing {
             "Pause  Space"
         } else {
@@ -266,11 +374,14 @@ impl FilePage {
                             .child(image)
                             .into_any_element(),
                         None if empty => self.video_start(p, rush, cx),
-                        None if preparing => {
+                        None if preparing || playing => {
                             crate::theme::loading_line("Preparing the preview…", &rush)
                                 .into_any_element()
                         }
-                        None if v.proxy.is_some() => {
+                        None if v.proxy.is_some()
+                            || v.frame_request.is_some()
+                            || v.dragging.is_some() =>
+                        {
                             crate::theme::loading_line("Loading the frame…", &rush)
                                 .into_any_element()
                         }
@@ -278,22 +389,26 @@ impl FilePage {
                             .icon(KitIcon::Play)
                             .label("Build Preview")
                             .disabled(disabled)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
-                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.render_movie(None, cx)))
                             .into_any_element(),
                     })
                     // The picture on screen stays while a new preview is made behind it.
-                    .when(held && preparing, |stage| {
-                        stage.child(
-                            crate::theme::capsule_surface(div(), &rush)
-                                .absolute()
-                                .bottom_4()
-                                .px_3()
-                                .py_1p5()
-                                .child(crate::theme::loading_line("Updating the preview…", &rush)),
-                        )
-                    }),
+                    .when(
+                        held && (preparing || v.frame_request.is_some() || playing),
+                        |stage| {
+                            stage.child(
+                                crate::theme::capsule_surface(div(), &rush)
+                                    .absolute()
+                                    .bottom_4()
+                                    .px_3()
+                                    .py_1p5()
+                                    .child(crate::theme::loading_line(
+                                        "Updating the preview…",
+                                        &rush,
+                                    )),
+                            )
+                        },
+                    ),
             )
             .when(!empty, |page| {
                 page.child(
@@ -309,7 +424,13 @@ impl FilePage {
                                 .flex_1()
                                 .gap_1()
                                 .font_family(MONO_FONT_FAMILY)
-                                .child(div().text_color(rush.accent_text).child(time(at)))
+                                .child(match &v.panels {
+                                    Some(panels) => panels.clock.clone().into_any_element(),
+                                    None => div()
+                                        .text_color(rush.accent_text)
+                                        .child(time(at))
+                                        .into_any_element(),
+                                })
                                 .child(
                                     div()
                                         .text_color(rush.text_muted)

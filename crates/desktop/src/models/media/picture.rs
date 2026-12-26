@@ -155,27 +155,31 @@ pub fn light(picture: &RgbaImage) -> Arc<RenderImage> {
     drawable(spread(picture))
 }
 
-/// [`light`] of a decoded video frame, whose pixels are already blue first.
-pub fn light_of_frame(frame: &RgbaImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new([Frame::new(spread(frame))]))
+fn spread(picture: &RgbaImage) -> RgbaImage {
+    soften(DynamicImage::ImageRgba8(imageops::thumbnail(
+        picture, 24, 24,
+    )))
 }
 
-fn spread(picture: &RgbaImage) -> RgbaImage {
-    // Averaging down first makes the blur cheap enough to follow a playing video.
-    let small = imageops::thumbnail(picture, 24, 24);
-    let mut soft = imageops::fast_blur(&small, 3.2);
+/// [`light`] of a decoded video frame, whose pixels are already blue first.
+pub fn light_of_frame(frame: &DynamicImage) -> Arc<RenderImage> {
+    // DynamicImage runs these filters inside the optimized image crate even in a
+    // debug build. Instantiating them here can take longer than a video frame.
+    let light = soften(frame.thumbnail_exact(24, 24));
+    Arc::new(RenderImage::new([Frame::new(light)]))
+}
+
+fn soften(small: DynamicImage) -> RgbaImage {
+    let mut soft = small.fast_blur(3.2).into_rgba8();
     for pixel in soft.pixels_mut() {
         let [r, g, b, a] = pixel.0;
         let [r, g, b] = light_tone([r, g, b]);
         *pixel = image::Rgba([r, g, b, a]);
     }
-    let wide = imageops::resize(
-        &soft,
-        LIGHT_SIDE,
-        LIGHT_SIDE,
-        imageops::FilterType::CatmullRom,
-    );
-    imageops::fast_blur(&wide, 6.0)
+    DynamicImage::ImageRgba8(soft)
+        .resize_exact(LIGHT_SIDE, LIGHT_SIDE, imageops::FilterType::CatmullRom)
+        .fast_blur(6.0)
+        .into_rgba8()
 }
 
 /// A colour as light: richer, and held between dark and bright, so neither a night shot nor a
@@ -243,6 +247,8 @@ mod tests {
             }
         }
         let light = spread(&picture);
+        let video = light_of_frame(&DynamicImage::ImageRgba8(picture));
+        assert_eq!(video.as_bytes(0).unwrap(), light.as_raw().as_slice());
         let (left, right) = (light.get_pixel(4, 48), light.get_pixel(91, 48));
         assert!(left.0[0] > left.0[2] && right.0[2] > right.0[0]);
         let step = (1..LIGHT_SIDE)

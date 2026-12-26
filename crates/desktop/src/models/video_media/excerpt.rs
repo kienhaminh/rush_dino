@@ -12,15 +12,17 @@ use std::{
     time::Duration,
 };
 
-use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 use rushdino_video::{Clip, Project};
 
 use super::{
-    MEDIA_FORMATS, SOUND_FORMATS, VIDEO_FORMATS, clip_audio, has_audio, metadata, metadata_as,
-    render, tool, video_seconds,
+    MEDIA_FORMATS, SOUND_FORMATS, Target, VIDEO_FORMATS, audio_duration, clip_audio, compose,
+    export_size, has_audio, metadata_as, tool, video_seconds,
 };
 
 const STOPPED: &str = "This took too long and was stopped";
+/// Upper limit for each inspection request, including the raw frames on disk.
+pub(crate) const MAX_FRAMES: u32 = 12;
 /// The longest side of the picture frames are laid out on: what a model is shown at most.
 const SHEET_SIDE: u32 = 1600;
 const GAP: u32 = 8;
@@ -40,11 +42,14 @@ pub(crate) struct Sheet {
 
 /// Whether the file has sound, and how long that sound is.
 pub(crate) fn sound_length(path: &Path) -> Result<Option<f64>, String> {
-    let info = metadata_as(path, SOUND_FORMATS)?;
-    Ok(has_audio(&info)
-        .then(|| info["format"]["duration"].as_str()?.parse().ok())
-        .flatten()
-        .filter(|seconds: &f64| seconds.is_finite() && *seconds > 0.0))
+    Ok(audio_duration(&metadata_as(path, SOUND_FORMATS)?))
+}
+
+fn frame_count(count: usize) -> Result<u32, String> {
+    if !(1..=MAX_FRAMES as usize).contains(&count) {
+        return Err(format!("Ask for between 1 and {MAX_FRAMES} frames"));
+    }
+    Ok(count as u32)
 }
 
 /// The frames a video file shows at these seconds.
@@ -55,7 +60,7 @@ pub(crate) fn frames(
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<Sheet, String> {
-    let (columns, size) = layout(at.len() as u32, width, height);
+    let (columns, size) = layout(frame_count(at.len())?, width, height);
     let mut pictures = Vec::with_capacity(at.len());
     for some in at.chunks(AT_ONCE) {
         if cancel.load(Ordering::Relaxed) {
@@ -64,7 +69,7 @@ pub(crate) fn frames(
         let read: Vec<_> = thread::scope(|scope| {
             let running: Vec<_> = some
                 .iter()
-                .map(|&at| scope.spawn(move || frame(path, at, size)))
+                .map(|&at| scope.spawn(move || frame(path, at, size, cancel)))
                 .collect();
             running
                 .into_iter()
@@ -78,7 +83,13 @@ pub(crate) fn frames(
             pictures.push(picture?);
         }
     }
-    sheet(&pictures, columns, size, max_bytes)
+    sheet(
+        pictures.iter().map(Vec::as_slice),
+        columns,
+        size,
+        max_bytes,
+        cancel,
+    )
 }
 
 /// The frames of [`Project::stills`], the way an export has them.
@@ -88,21 +99,21 @@ pub(crate) fn project_frames(
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<Sheet, String> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let film = dir.path().join("stills.mp4");
-    let missed = render(stills, sources, &film, false, cancel)?;
-    let count = stills.clips.len();
-    let (width, height) =
-        super::shown_size(&metadata(&film)?).ok_or("The render has no usable size")?;
-    let (columns, size) = layout(count as u32, width, height);
-    let pictures = decode(&film, None, count, size)?;
-    if pictures.len() != count {
-        return Err("Could not read the frames".into());
+    let count = frame_count(stills.clips.len())?;
+    if stills.clips.iter().any(|clip| clip.frames != 1) {
+        return Err("Expected a single frame per clip".into());
     }
-    let clips = stills.clips.iter();
+    let (full_width, full_height) = export_size(&stills.aspect);
+    let (columns, (width, height)) = layout(count, full_width, full_height);
+    let rendered = compose(stills, sources, Target::Sheet { width, height }, cancel)?;
+    let pictures = rendered.pixels.chunks_exact((width * height * 3) as usize);
     Ok(Sheet {
-        faceless: clips.map(|clip| missed.contains(&clip.id)).collect(),
-        ..sheet(&pictures, columns, size, max_bytes)?
+        faceless: stills
+            .clips
+            .iter()
+            .map(|clip| rendered.faceless.contains(&clip.id))
+            .collect(),
+        ..sheet(pictures, columns, (width, height), max_bytes, cancel)?
     })
 }
 
@@ -315,47 +326,49 @@ fn wait(command: &mut Command, cancel: &AtomicBool) -> Result<ExitStatus, String
 }
 
 /// The frame at `at`, or the last one before it when the picture ends sooner than the file.
-fn frame(path: &Path, at: f64, size: (u32, u32)) -> Result<RgbImage, String> {
+fn frame(
+    path: &Path,
+    at: f64,
+    (width, height): (u32, u32),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
     for earlier in [0.0, 0.2, 1.0, 3.0] {
-        let picture = decode(path, Some((at - earlier).max(0.0)), 1, size)?.pop();
-        if let Some(picture) = picture {
-            return Ok(picture);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(STOPPED.into());
+        }
+        let from = (at - earlier).max(0.0);
+        let output = tool("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-threads",
+                "2",
+                "-ss",
+                &format!("{from:.6}"),
+            ])
+            .args(["-protocol_whitelist", "file,pipe", "-format_whitelist"])
+            .args([MEDIA_FORMATS, "-i"])
+            .arg(path)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])
+            .arg(format!("scale={width}:{height},setsar=1"))
+            .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+            .output()
+            .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Could not read the video: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        if output.stdout.len() == (width * height * 3) as usize {
+            return Ok(output.stdout);
+        }
+        if from == 0.0 {
+            break;
         }
     }
     Err(format!("No picture at {at:.1} seconds"))
-}
-
-fn decode(
-    path: &Path,
-    from: Option<f64>,
-    count: usize,
-    (width, height): (u32, u32),
-) -> Result<Vec<RgbImage>, String> {
-    let mut command = tool("ffmpeg");
-    command.args(["-v", "error", "-nostdin", "-threads", "2"]);
-    if let Some(from) = from {
-        command.args(["-ss", &format!("{from:.6}")]);
-    }
-    let output = command
-        .args(["-protocol_whitelist", "file,pipe", "-format_whitelist"])
-        .args([MEDIA_FORMATS, "-i"])
-        .arg(path)
-        .args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-vf"])
-        .arg(format!("scale={width}:{height},setsar=1"))
-        .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
-        .output()
-        .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not read the video: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(output
-        .stdout
-        .chunks_exact((width * height * 3) as usize)
-        .filter_map(|pixels| RgbImage::from_raw(width, height, pixels.to_vec()))
-        .collect())
 }
 
 /// How many columns show `count` frames largest, and the size of a frame then. A frame is never
@@ -379,20 +392,33 @@ fn layout(count: u32, width: u32, height: u32) -> (u32, (u32, u32)) {
     (columns, (side(width), side(height)))
 }
 
-fn sheet(
-    pictures: &[RgbImage],
+fn sheet<'a>(
+    pictures: impl ExactSizeIterator<Item = &'a [u8]>,
     columns: u32,
     (width, height): (u32, u32),
     max_bytes: usize,
+    cancel: &AtomicBool,
 ) -> Result<Sheet, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
     let rows = (pictures.len() as u32).div_ceil(columns);
     let side = |count: u32, each: u32| count * each + (count - 1) * GAP;
     let mut all = RgbImage::from_pixel(side(columns, width), side(rows, height), BEHIND);
+    let stride = (all.width() * 3) as usize;
+    let output: &mut [u8] = all.as_mut();
     for (at, picture) in (0u32..).zip(pictures) {
         let (x, y) = (at % columns * (width + GAP), at / columns * (height + GAP));
-        imageops::replace(&mut all, picture, x.into(), y.into());
+        let offset = y as usize * stride + (x * 3) as usize;
+        for (row, pixels) in picture.chunks_exact((width * 3) as usize).enumerate() {
+            let start = offset + row * stride;
+            output[start..start + pixels.len()].copy_from_slice(pixels);
+        }
     }
     for quality in [90, 75, 55] {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(STOPPED.into());
+        }
         let mut jpeg = Vec::new();
         JpegEncoder::new_with_quality(&mut jpeg, quality)
             .encode_image(&all)
@@ -410,6 +436,7 @@ fn sheet(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{footage_with_sound, preview_frame, render};
     use super::*;
     use rushdino_video::Edit;
 
@@ -460,11 +487,46 @@ mod tests {
         assert!(width * 3 + GAP * 2 <= SHEET_SIDE && height * 2 + GAP <= SHEET_SIDE);
         assert_eq!(layout(4, 1920, 1080).0, 2);
         assert_eq!(layout(4, 320, 180), (2, (320, 180)));
-        for count in 1..=12 {
+        for count in 1..=MAX_FRAMES {
             let (columns, (width, height)) = layout(count, 3840, 2160);
             assert!(columns * (width + GAP) <= SHEET_SIDE + GAP);
             assert!(count.div_ceil(columns) * (height + GAP) <= SHEET_SIDE + GAP);
         }
+    }
+
+    #[test]
+    fn only_bounded_sets_of_single_frames_can_be_rendered_as_pixels() {
+        let mut project = Project::new("stills");
+        project
+            .apply(Edit::Append {
+                path: "film.mp4".into(),
+                duration_us: 4_000_000,
+            })
+            .unwrap();
+        let sources = HashMap::new();
+        let go = AtomicBool::new(false);
+        let inspect = |stills: &Project| {
+            project_frames(stills, &sources, 1 << 20, &go)
+                .err()
+                .unwrap()
+        };
+        assert!(inspect(&project).contains("single frame"));
+        assert!(inspect(&project.stills(&[]).unwrap()).contains("between"));
+        let many = project.stills(&[0; MAX_FRAMES as usize + 1]).unwrap();
+        assert!(inspect(&many).contains("between"));
+        assert!(
+            preview_frame(&many, &sources, &Default::default(), &go)
+                .unwrap_err()
+                .contains("single")
+        );
+        go.store(true, Ordering::Relaxed);
+        let one = project.stills(&[0]).unwrap();
+        assert!(inspect(&one).contains("cancelled"));
+        assert!(
+            preview_frame(&one, &sources, &Default::default(), &go)
+                .unwrap_err()
+                .contains("cancelled")
+        );
     }
 
     #[test]
@@ -490,6 +552,7 @@ mod tests {
         go.store(true, Ordering::Relaxed);
         assert!(frames(&path, (320, 180), &at, 1 << 20, &go).is_err());
         assert_eq!(sound_length(&path).unwrap(), None);
+        assert!(!footage_with_sound(&path).unwrap().1);
     }
 
     #[test]
@@ -516,12 +579,185 @@ mod tests {
         }
         let sources = HashMap::from([("film.mp4".to_owned(), path)]);
         let go = AtomicBool::new(false);
-        let stills = project.stills(&[30, 90]).unwrap();
+        let mut stills = project.stills(&[30, 90]).unwrap();
+        if cfg!(target_os = "macos") {
+            // An odd output frame of a half-speed clip sits between two
+            // source pictures. Both face detection and its fallback must work.
+            stills.clips[0].source_us += 16_667;
+            stills.clips[0].speed = 0.5;
+            stills.clips[0].retouch = rushdino_video::Retouch::NATURAL;
+        }
         let sheet = project_frames(&stills, &sources, 1 << 20, &go).unwrap();
+        assert_eq!(sheet.faceless, [cfg!(target_os = "macos"), false]);
         let shown = image::load_from_memory(&sheet.jpeg).unwrap().to_rgb8();
         assert_eq!((sheet.columns, shown.width()), (1, 1415));
         assert_eq!(color(&shown, 700, 300), "blue");
         assert_eq!(color(&shown, 700, 1200), "red");
+        let probe = super::super::PreviewProbe::default();
+        let at = |frame| {
+            preview_frame(&project.stills(&[frame]).unwrap(), &sources, &probe, &go).unwrap()
+        };
+        let bgra = at(30);
+        assert_eq!(bgra.len(), 640 * 360 * 4);
+        let [blue, _, red, alpha] = bgra[..4] else {
+            unreachable!()
+        };
+        assert!(blue > 180 && red < 80 && alpha == 255);
+        assert!(probe.0.get().is_some());
+        let next = at(90);
+        assert!(next[2] > 180 && next[0] < 80);
+    }
+
+    #[test]
+    fn retimed_frames_keep_the_trim_and_the_last_picture_before_a_cut() {
+        if !ready() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("numbered.mp4");
+        // Each source frame has a distinct, increasing luma value.
+        assert!(
+            tool("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "nullsrc=s=64x64:r=30:d=1,geq=lum=20+N*6:cb=128:cr=128",
+                    "-c:v",
+                    "libx264",
+                    "-crf",
+                    "0",
+                    "-pix_fmt",
+                    "yuv420p"
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut project = Project::new("retimed cut");
+        for edit in [
+            Edit::Append {
+                path: "numbered.mp4".into(),
+                duration_us: 1_000_000,
+            },
+            Edit::Split { at: 15 },
+            Edit::Move { from: 1, to: 0 },
+            Edit::Speed {
+                index: 0,
+                speed: 0.5,
+            },
+            Edit::Speed {
+                index: 1,
+                speed: 1.3,
+            },
+        ] {
+            project.apply(edit).unwrap();
+        }
+        let sources = HashMap::from([("numbered.mp4".to_owned(), path)]);
+        let go = AtomicBool::new(false);
+        let stills = project.stills(&[0, 1, 2, 29, 30, 31, 32]).unwrap();
+        let expected = [15, 15, 16, 29, 0, 1, 3];
+        let target = Target::Sheet {
+            width: 32,
+            height: 32,
+        };
+        let output = compose(&stills, &sources, target, &go).unwrap();
+        let (pictures, end) = output.pixels.as_chunks::<{ 32 * 32 * 3 }>();
+        assert!(end.is_empty());
+        assert_eq!(pictures.len(), expected.len());
+        for (picture, frame) in pictures.iter().zip(expected) {
+            let gray = ((20 + frame * 6 - 16) as f64 * 255.0 / 219.0).round() as u8;
+            let actual = picture[(16 * 32 + 16) * 3];
+            assert!(
+                actual.abs_diff(gray) <= 2,
+                "frame {frame}: {actual} instead of {gray}"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_frames_match_the_movie_with_grade_overlay_and_timed_text() {
+        if !ready() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("film.mp4");
+        film(&path, Some("aac"));
+        assert!(footage_with_sound(&path).unwrap().1);
+        let mut project = Project::new("layers");
+        for edit in [
+            Edit::SetAspect {
+                aspect: rushdino_video::Aspect::Landscape,
+            },
+            Edit::Append {
+                path: "film.mp4".into(),
+                duration_us: 4_000_000,
+            },
+            Edit::Split { at: 60 },
+            Edit::SetGrade {
+                index: 0,
+                exposure: 10.0,
+                saturation: -100.0,
+                contrast: 0.0,
+            },
+            Edit::AddOverlay {
+                path: "film.mp4".into(),
+                start: 90,
+                end: 91,
+            },
+            Edit::AddCaption {
+                start: 85,
+                end: 86,
+                text: "Tiếng Việt".into(),
+            },
+            Edit::AddTitle {
+                start: 85,
+                end: 86,
+                text: "Chapter one".into(),
+            },
+        ] {
+            project.apply(edit).unwrap();
+        }
+        let sources = HashMap::from([("film.mp4".to_owned(), path)]);
+        let go = AtomicBool::new(false);
+        let stills = project.stills(&[85, 90, 75, 20, 85]).unwrap();
+        let (_, (width, height)) = layout(5, 1920, 1080);
+        let direct = compose(&stills, &sources, Target::Sheet { width, height }, &go).unwrap();
+        let film = dir.path().join("reference.mp4");
+        render(&stills, &sources, &film, false, &go).unwrap();
+        let decoded = tool("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(film)
+            .args(["-vf", &format!("scale={width}:{height},setsar=1")])
+            .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+            .output()
+            .unwrap();
+        assert!(decoded.status.success());
+        let bytes = (width * height * 3) as usize;
+        assert_eq!(direct.pixels.len(), bytes * 5);
+        assert_eq!(decoded.stdout.len(), direct.pixels.len());
+        for (i, (actual, expected)) in direct
+            .pixels
+            .chunks_exact(bytes)
+            .zip(decoded.stdout.chunks_exact(bytes))
+            .enumerate()
+        {
+            // The reference has passed through lossy H.264 compression.
+            let error: usize = actual
+                .iter()
+                .zip(expected)
+                .map(|(a, b)| a.abs_diff(*b) as usize)
+                .sum();
+            assert!(
+                error < bytes * 3,
+                "frame {i}: mean channel error {}",
+                error as f64 / bytes as f64
+            );
+        }
+        assert_eq!(&direct.pixels[..bytes], &direct.pixels[4 * bytes..]);
     }
 
     #[test]

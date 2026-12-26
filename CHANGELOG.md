@@ -4,6 +4,9 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Video: previews sharpen sooner after scrubbing and start and replay faster
+* Video: play long edits more smoothly while the full preview builds
+* Video: inspect cuts before playback and follow selected footage through team edits
 * Desktop: Built-in Chromium browser with pinned web comments and bot mini-threads
 * CLI: target paired remote servers with `--server` and post to groups via `rushdino groups`
 * Local client: bots can search and load skills installed on connected devices

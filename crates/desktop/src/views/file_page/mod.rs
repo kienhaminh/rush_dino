@@ -743,7 +743,7 @@ impl FilePage {
         match self.kind {
             FileKind::Canvas | FileKind::Slides => self.canvas_selection(),
             FileKind::Song => self.song.selection_label().map(Picked::from),
-            FileKind::Video => self.video.selection_label().map(Picked::from),
+            FileKind::Video => self.video.selection(),
             FileKind::Table => self.table_selection(),
             _ => None,
         }

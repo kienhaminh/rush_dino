@@ -147,6 +147,15 @@ impl<'a> Shot<'a> {
         let framing = framing(self.fill, width as u32, height as u32);
         let log = fs::File::create(log).map_err(|e| e.to_string())?;
         let mut command = tool("ffmpeg");
+        let timing = if count == 1 {
+            command.arg("-noaccurate_seek");
+            super::sample_frame(speed)
+        } else {
+            format!(
+                "trim=start=0:end={:.9},setpts=(PTS-STARTPTS)/{speed:.9},fps=30",
+                duration * speed
+            )
+        };
         command
             .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-ss"])
             .arg(format!("{start:.9}"))
@@ -155,8 +164,7 @@ impl<'a> Shot<'a> {
             .arg(&self.source)
             .arg("-filter_complex")
             .arg(format!(
-                "[0:v]trim=start=0:end={end:.9},setpts=(PTS-STARTPTS)/{speed:.9},fps=30,{framing},setsar=1,{format},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={count}[out]",
-                end = duration * speed,
+                "[0:v]{timing},{framing},setsar=1,{format},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={count}[out]"
             ))
             .args(["-map", "[out]", "-f", "rawvideo", "pipe:1"])
             .stdin(Stdio::null())

@@ -32,7 +32,7 @@ impl FilePage {
         )
         .fill(true);
         v_flex()
-            .w(px(if compact { 238. } else { 256. }))
+            .w(px(if compact { 238. } else { LIBRARY_WIDTH }))
             .flex_shrink_0()
             .border_r_1()
             .border_color(rush.hair)

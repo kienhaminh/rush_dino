@@ -5,6 +5,9 @@ pub(crate) mod excerpt;
 pub(crate) mod retouch;
 pub(crate) mod review;
 pub mod strip;
+mod window;
+
+pub(crate) use window::Window;
 
 use std::{
     collections::HashMap,
@@ -105,14 +108,20 @@ pub struct Footage {
 }
 
 pub fn footage(path: &Path) -> Result<Footage, String> {
+    footage_with_sound(path).map(|(footage, _)| footage)
+}
+
+/// Read picture and sound details with a single probe when a bot inspects a video.
+pub(crate) fn footage_with_sound(path: &Path) -> Result<(Footage, bool), String> {
     let info = metadata_as(path, VIDEO_FORMATS)?;
     let seconds = video_seconds(&info)?;
     let (width, height) = shown_size(&info).ok_or("Video has no usable size")?;
-    Ok(Footage {
+    let footage = Footage {
         duration_us: (seconds * 1_000_000.0).round() as u64,
         width,
         height,
-    })
+    };
+    Ok((footage, audio_duration(&info).is_some()))
 }
 
 /// The picture's size on screen: a phone's video is stored on its side with a note on how to
@@ -199,6 +208,13 @@ fn has_audio(info: &Value) -> bool {
         .is_some_and(|streams| streams.iter().any(|stream| stream["codec_type"] == "audio"))
 }
 
+fn audio_duration(info: &Value) -> Option<f64> {
+    has_audio(info)
+        .then(|| info["format"]["duration"].as_str()?.parse().ok())
+        .flatten()
+        .filter(|seconds: &f64| seconds.is_finite() && *seconds > 0.0)
+}
+
 fn seconds(frames: u64) -> f64 {
     frames as f64 / FPS
 }
@@ -238,8 +254,12 @@ fn atempo(mut speed: f64) -> String {
 /// The export's audio chain. A preview at 1× can seek past whole seconds of a long clip.
 /// Put those seconds back on the clock before fading so the envelope stays at the cuts.
 fn clip_audio(clip: &Clip, input: Option<usize>, skipped: u64) -> String {
+    audio_from(clip, input, skipped as f64)
+}
+
+fn audio_from(clip: &Clip, input: Option<usize>, skipped: f64) -> String {
     let duration = seconds(clip.frames);
-    let remaining = duration - skipped as f64;
+    let remaining = duration - skipped;
     let mut filters = match input {
         Some(i) => format!(
             "[{i}:a]atrim=start=0.000000000:end={:.9},asetpts=PTS-STARTPTS,{},aresample=48000",
@@ -254,8 +274,8 @@ fn clip_audio(clip: &Clip, input: Option<usize>, skipped: u64) -> String {
     filters.push_str(&format!(",volume={:.9},aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=duration={remaining:.9}", clip.volume));
     let fade = (clip.fade_ms as f64 / 1000.0).min(duration / 2.0);
     if fade > 0.0 {
-        if skipped > 0 {
-            filters.push_str(&format!(",asetpts=PTS+{skipped}/TB"));
+        if skipped > 0.0 {
+            filters.push_str(&format!(",asetpts=PTS+{skipped:.9}/TB"));
         }
         filters.push_str(&format!(
             ",afade=t=in:st=0:d={fade:.9},afade=t=out:st={:.9}:d={fade:.9}",
@@ -274,6 +294,73 @@ pub fn render(
     preview: bool,
     cancel: &AtomicBool,
 ) -> Result<Vec<String>, String> {
+    let target = Target::Movie {
+        output,
+        preview,
+        window: None,
+    };
+    compose(project, sources, target, cancel).map(|result| result.faceless)
+}
+
+/// Pick the same frame on the 30 fps timeline for stills, face detection
+/// and retouch. The decoder must keep the preceding pictures on input.
+fn sample_frame(speed: f64) -> String {
+    format!("setpts=PTS/{speed:.9},fps=30:start_time=0,trim=end_frame=1")
+}
+
+/// Owned by one revision of a source in the editor. Repeated seeks should
+/// only launch the decoder. Exports and bot inspections always probe afresh.
+#[derive(Default)]
+pub(crate) struct PreviewProbe(std::sync::OnceLock<Value>);
+
+impl PreviewProbe {
+    fn read(&self, file: &Path) -> Result<Value, String> {
+        if let Some(info) = self.0.get() {
+            return Ok(info.clone());
+        }
+        let info = metadata(file)?;
+        let _ = self.0.set(info.clone());
+        Ok(info)
+    }
+}
+
+/// One edited frame as packed BGRA at the size used for playback.
+pub(crate) fn preview_frame(
+    still: &Project,
+    sources: &HashMap<String, PathBuf>,
+    probe: &PreviewProbe,
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, String> {
+    if still.frames() != 1 {
+        return Err("Expected a single preview frame".into());
+    }
+    compose(still, sources, Target::PreviewFrame(probe), cancel).map(|result| result.pixels)
+}
+
+enum Target<'a> {
+    Movie {
+        output: &'a Path,
+        preview: bool,
+        window: Option<window::Playback<'a>>,
+    },
+    PreviewFrame(&'a PreviewProbe),
+    Sheet {
+        width: u32,
+        height: u32,
+    },
+}
+
+struct Composition {
+    faceless: Vec<String>,
+    pixels: Vec<u8>,
+}
+
+fn compose(
+    project: &Project,
+    sources: &HashMap<String, PathBuf>,
+    target: Target<'_>,
+    cancel: &AtomicBool,
+) -> Result<Composition, String> {
     project
         .validate()
         .map_err(|e| format!("Invalid project: {e}"))?;
@@ -283,33 +370,57 @@ pub fn render(
     if cancel.load(Ordering::Relaxed) {
         return Err("Render cancelled".into());
     }
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let temp = tempfile::Builder::new()
-        .prefix(".rushdino-video-")
-        .tempdir_in(parent)
-        .map_err(|e| format!("Could not create render workspace: {e}"))?;
+    let mut workspace = tempfile::Builder::new();
+    workspace.prefix(".rushdino-video-");
+    let temp = match target {
+        Target::Movie { output, .. } => workspace.tempdir_in(
+            output
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        ),
+        _ => workspace.tempdir(),
+    }
+    .map_err(|e| format!("Could not create render workspace: {e}"))?;
     let work = fs::canonicalize(temp.path()).map_err(|e| e.to_string())?;
-    let rendered = work.join("output.mp4");
     let log = fs::File::create(temp.path().join("ffmpeg.log")).map_err(|e| e.to_string())?;
-    let (width, height) = if preview {
-        preview_size(&project.aspect)
-    } else {
-        export_size(&project.aspect)
+    let (width, height) = match target {
+        Target::Movie { preview: true, .. } | Target::PreviewFrame(_) => {
+            preview_size(&project.aspect)
+        }
+        _ => export_size(&project.aspect),
+    };
+    let movie = matches!(target, Target::Movie { .. });
+    let window = match target {
+        Target::Movie { window, .. } => window,
+        _ => None,
     };
     let mut command = tool("ffmpeg");
     command.current_dir(temp.path());
     command.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
-    let mut audio = Vec::new();
+    // A sheet has up to twelve independent scalers. A full preview can
+    // also run alongside playback, the next window and timeline thumbnails.
+    // Reserve unrestricted parallelism for an explicit full-size export.
+    if !matches!(target, Target::Movie { preview: false, .. }) {
+        command.args(["-filter_complex_threads", "1"]);
+    }
     let mut cached = HashMap::new();
-    for clip in &project.clips {
+    for (i, clip) in project.clips.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Render cancelled".into());
+        }
         let path = sources
             .get(&clip.path)
             .ok_or_else(|| format!("Missing source: {}", clip.path))?;
         if !cached.contains_key(path) {
-            cached.insert(path.clone(), metadata(path)?);
+            let info = match target {
+                Target::PreviewFrame(probe) => probe.read(path)?,
+                _ => match window.and_then(|play| play.probes.get(path)) {
+                    Some(probe) => probe.read(path)?,
+                    None => metadata(path)?,
+                },
+            };
+            cached.insert(path.clone(), info);
         }
         let info = &cached[path];
         let actual_duration = video_seconds(info)?;
@@ -317,12 +428,20 @@ pub fn render(
         if required_end > actual_duration + 0.002 {
             return Err(format!("Source is shorter than clip: {}", clip.path));
         }
-        audio.push(has_audio(info));
-        command
-            .args([
+        if !movie {
+            // A slowed frame may repeat the picture just before the requested time.
+            // Keep the decoder's pre-roll so the fps filter can choose it.
+            command.arg("-noaccurate_seek");
+        }
+        if let Some(window) = window {
+            window.parts[i].seek(&mut command);
+        } else {
+            command.args([
                 "-ss",
                 &format!("{:.9}", clip.source_us as f64 / 1_000_000.0),
-            ])
+            ]);
+        }
+        command
             .args([
                 "-threads",
                 "2",
@@ -334,10 +453,13 @@ pub fn render(
             ])
             .arg(fs::canonicalize(path).map_err(|e| format!("Could not open source: {e}"))?);
     }
-    for overlay in &project.overlays {
+    for (i, overlay) in project.overlays.iter().enumerate() {
         let path = sources
             .get(&overlay.path)
             .ok_or_else(|| format!("Missing overlay: {}", overlay.path))?;
+        if let Some(window) = window {
+            window.seek_overlay(i, path, &mut command)?;
+        }
         command
             .args([
                 "-stream_loop",
@@ -374,26 +496,48 @@ pub fn render(
         }
     }
     let mut graph = Vec::new();
+    let mut concat = String::new();
     let framing = framing(project.fill_frame, width, height);
     for (i, clip) in project.clips.iter().enumerate() {
         let start = 0.0;
         let duration = seconds(clip.frames);
         let end = start + duration * clip.speed;
         let picture = retouched.get(&i).cloned().unwrap_or_else(|| {
+            if !movie {
+                return format!("[{i}:v]{},{framing}", sample_frame(clip.speed));
+            }
+            if let Some(window) = window {
+                return format!("[{i}:v]{},{framing}", window.parts[i].picture());
+            }
             format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}", clip.speed)
         });
         graph.push(format!("{picture},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
-        let filters = clip_audio(clip, audio[i].then_some(i), 0);
-        graph.push(format!("{filters},asetpts=PTS-STARTPTS[a{i}]"));
+        concat.push_str(&format!("[v{i}]"));
+        if movie {
+            let info = &cached[&sources[&clip.path]];
+            let input = has_audio(info).then_some(i);
+            let filters = match window {
+                Some(window) => window.parts[i].audio(input),
+                None => clip_audio(clip, input, 0),
+            };
+            graph.push(format!("{filters},asetpts=PTS-STARTPTS[a{i}]"));
+            concat.push_str(&format!("[a{i}]"));
+        }
     }
-    let mut concat = String::new();
-    for i in 0..project.clips.len() {
-        concat.push_str(&format!("[v{i}][a{i}]"));
+    let count = project.clips.len();
+    if window.is_some() {
+        // A microsecond concat clock can round just below an overlay's next frame.
+        graph.push(format!("{concat}concat=n={count}:v=1:a=1[joined][sound]"));
+        graph.push("[joined]settb=1/30,setpts=N[base]".into());
+    } else if movie {
+        graph.push(format!("{concat}concat=n={count}:v=1:a=1[base][sound]"));
+    } else {
+        // Without audio, concat gives successive one-frame clips the same timestamp.
+        // Restore the timeline clock before evaluating overlays and subtitles.
+        graph.push(format!(
+            "{concat}concat=n={count}:v=1:a=0,settb=1/30,setpts=N[base]"
+        ));
     }
-    graph.push(format!(
-        "{concat}concat=n={}:v=1:a=1[base][sound]",
-        project.clips.len()
-    ));
     let mut current = "base".to_string();
     for (i, overlay) in project.overlays.iter().enumerate() {
         let input = project.clips.len() + i;
@@ -458,15 +602,23 @@ pub fn render(
         ));
         current = "subtitled".to_string();
     }
+    // Composite the sheet at export resolution, including text and retouch. Only
+    // the finished pictures may be resized to fit the model's image budget.
+    if let Target::Sheet { width, height } = target {
+        graph.push(format!(
+            "[{current}]format=yuv420p,scale={width}:{height},setsar=1[sheet]"
+        ));
+        current = "sheet".into();
+    }
     let script = work.join("filter.txt");
     fs::write(&script, graph.join(";\n"))
         .map_err(|e| format!("Could not write render plan: {e}"))?;
     command
         .arg("-filter_complex_script")
         .arg(&script)
-        .args([
-            "-map",
-            &format!("[{current}]"),
+        .args(["-map", &format!("[{current}]")]);
+    let rendered = if let Target::Movie { preview, .. } = target {
+        command.args([
             "-map",
             "[sound]",
             "-t",
@@ -485,7 +637,41 @@ pub fn render(
             "192k",
             "-movflags",
             "+faststart",
-        ])
+        ]);
+        if window.is_some() {
+            command.args([
+                "-xerror",
+                "-abort_on",
+                "empty_output_stream",
+                "-progress",
+                "progress.txt",
+            ]);
+        }
+        // A paused seek decodes from the preceding keyframe. Limit that work to
+        // less than half a second of pictures in the disposable preview only.
+        if preview {
+            command.args(["-g", "12", "-threads:v", "2"]);
+        }
+        work.join("output.mp4")
+    } else {
+        command.args([
+            "-an",
+            "-frames:v",
+            &count.to_string(),
+            "-fps_mode",
+            "passthrough",
+            "-pix_fmt",
+            if matches!(target, Target::PreviewFrame(_)) {
+                "bgra"
+            } else {
+                "rgb24"
+            },
+            "-f",
+            "rawvideo",
+        ]);
+        work.join("frames.raw")
+    };
+    command
         .arg(&rendered)
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
@@ -500,7 +686,11 @@ pub fn render(
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Ok(None) => thread::sleep(Duration::from_millis(if movie && window.is_none() {
+                50
+            } else {
+                5
+            })),
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -515,7 +705,44 @@ pub fn render(
     if cancel.load(Ordering::Relaxed) {
         return Err("Render cancelled".into());
     }
-    let result = metadata(&rendered)?;
+    let pixels = match target {
+        Target::PreviewFrame(_) => read_pixels(&rendered, width * height * 4)?,
+        Target::Sheet { width, height } => {
+            read_pixels(&rendered, width * height * 3 * count as u32)?
+        }
+        Target::Movie { output, .. } => {
+            if window.is_some() {
+                window::verify_progress(&work, project.frames())?;
+            } else {
+                verify_movie(&rendered, project.frames(), (width, height))?;
+            }
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Render cancelled".into());
+            }
+            // Hard linking is atomic and fails rather than replacing an existing export.
+            fs::hard_link(&rendered, output).map_err(|e| format!("Could not save render: {e}"))?;
+            Vec::new()
+        }
+    };
+    Ok(Composition { faceless, pixels })
+}
+
+fn read_pixels(path: &Path, expected: u32) -> Result<Vec<u8>, String> {
+    let bytes = fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if bytes != u64::from(expected) {
+        return Err(format!(
+            "Rendered {bytes} bytes of video; expected {expected}"
+        ));
+    }
+    fs::read(path).map_err(|e| e.to_string())
+}
+
+fn verify_movie(
+    rendered: &Path,
+    expected_frames: u64,
+    (width, height): (u32, u32),
+) -> Result<(), String> {
+    let result = metadata(rendered)?;
     let streams = result["streams"]
         .as_array()
         .ok_or("Rendered file has no streams")?;
@@ -531,13 +758,12 @@ pub fn render(
         .as_str()
         .and_then(|s| s.parse::<u64>().ok())
         .ok_or("Could not verify rendered frames")?;
-    if frames != project.frames() {
+    if frames != expected_frames {
         return Err(format!(
-            "Rendered {frames} frames; expected {}",
-            project.frames()
+            "Rendered {frames} frames; expected {expected_frames}"
         ));
     }
-    let expected = seconds(project.frames());
+    let expected = seconds(expected_frames);
     let duration = audio["duration"]
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
@@ -551,12 +777,7 @@ pub fn render(
     if video["width"] != width || video["height"] != height {
         return Err("Rendered dimensions differ from the selected video mode".into());
     }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Render cancelled".into());
-    }
-    // Hard linking is atomic and fails rather than replacing an existing export.
-    fs::hard_link(&rendered, output).map_err(|e| format!("Could not save render: {e}"))?;
-    Ok(faceless)
+    Ok(())
 }
 
 #[cfg(test)]

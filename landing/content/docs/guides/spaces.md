@@ -145,6 +145,22 @@ Every file in a Space has its own group chat. Click the chat button in the page 
 - Bots that work on the same file save in turn, and each reads the newest version before it saves.
 - Bots can run code to check their work, such as adding a table up again. The code runs on the server, in a folder that is cleared later. It can't change your files.
 
+## Preview a video edit
+
+Click the timeline or drag the playhead to find a cut. While you drag, the preview uses smaller images and may skip frames on long timelines. Release the mouse to see the exact frame at full preview resolution. On a Mac, RushDino starts preparing that frame as you drag so it appears sooner. Use **←** and **→** to check a cut one frame at a time.
+
+Press **Space** or click **Play** to start the picture and sound there. Press **Space** again to pause on the current frame.
+
+The preview stops on the last frame. Click **Play** or press **Space** to replay it from the beginning.
+
+On projects longer than a minute, drag to a cut and press **Play**. Playback starts as soon as the first few seconds of edited picture and sound are ready. RushDino prepares the next section as you watch and builds the full preview in the background. You can pause or move to another cut while it builds.
+
+If your computer gets busy, playback can skip late frames to keep up with the sound. This doesn't remove any frames from your export.
+
+Choose **Build Preview** to prepare the full timeline without starting playback. You can still press **Play** while it builds. Changes to pictures or sound can require a new preview.
+
+Pick a frame and open the team chat to check which clip and time will go with your message. The team also gets the timeline frame, the clip’s frame range, the source time and playback speed. If a teammate moves or retimes the clip, the playhead follows the selected moment when RushDino can identify it. A change to the project name or source transcript alone keeps the ready preview.
+
 ## Retouch faces in a video
 
 In a video project, click a clip on the timeline and scroll its settings to **Retouch**. **Natural** is a light touch-up in one click, and the sliders under it change one thing each:
