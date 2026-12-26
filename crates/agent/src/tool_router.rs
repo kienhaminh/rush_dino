@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use futures::future::join_all;
 use rushdino_common::{
-    models::{Message, Role, ToolCall},
+    models::{Message, Role, ToolCall, UserAttachment},
     rich_content::RichContentBlock,
     RichContent,
 };
@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub(crate) const MAX_TOOL_IMAGES: usize = 4;
+const MAX_TOOL_AUDIO_CLIPS: usize = 4;
 
 /// Whether a call may put a picture in the model's view.
 pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
@@ -28,7 +29,7 @@ pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
         "view_image" | "preview_html" | "context_source" => true,
         "browser" => arguments["action"] == "screenshot",
         "space" => arguments["action"] == "view_page",
-        "video" => arguments["action"] == "look",
+        "video" => matches!(arguments["action"].as_str(), Some("look" | "review_joins")),
         _ => false,
     }
 }
@@ -138,9 +139,10 @@ pub(crate) async fn dispatch_tool_calls(
                 .is_some_and(|tool| tool.concurrency_safe_for_args(&call.arguments))
         })
         .collect();
-    // Bound the pixels sent in a single model request. Assign slots in call
+    // Bound the media sent in a single model request. Assign slots in call
     // order before launching tools, independent of their completion order.
     let mut image_slots = MAX_TOOL_IMAGES;
+    let mut audio_slots = MAX_TOOL_AUDIO_CLIPS;
     let futures = allowed.into_iter().map(|call| {
         let mut context = exec_ctx.clone();
         if context.turn_provider.is_none() {
@@ -154,6 +156,20 @@ pub(crate) async fn dispatch_tool_calls(
                 .is_some_and(|p| p.supports_tool_images())
         {
             image_slots -= 1;
+            Some(Arc::default())
+        } else {
+            None
+        };
+        context.tool_audio = if audio_slots > 0
+            && call.name == "video"
+            && matches!(
+                call.arguments["action"].as_str(),
+                Some("listen_audio" | "review_joins")
+            )
+            && context.turn_provider.as_deref().is_some_and(|p| {
+                p.supports_tool_audio(context.turn_model.as_deref().unwrap_or_else(|| p.model()))
+            }) {
+            audio_slots -= 1;
             Some(Arc::default())
         } else {
             None
@@ -309,6 +325,15 @@ pub(crate) async fn dispatch_tool_calls(
                 .context
                 .tool_image
                 .and_then(|slot| slot.get().cloned());
+            if let Some(audio @ UserAttachment::Audio { .. }) = outcome
+                .invocation
+                .context
+                .tool_audio
+                .as_ref()
+                .and_then(|slot| slot.get())
+            {
+                message.attachments.push(audio.clone());
+            }
         }
         messages.push(message);
     }

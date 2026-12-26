@@ -548,6 +548,116 @@ async fn concurrent_visual_results_stay_with_their_calls_and_out_of_transcripts(
         .is_none());
 }
 
+#[tokio::test]
+async fn video_audio_slots_follow_action_and_turn_model_and_never_enter_transcripts() {
+    use rushdino_common::models::UserAttachment;
+    use rushdino_providers::{types::ProviderConfig, Provider};
+
+    struct Video;
+    #[async_trait::async_trait]
+    impl crate::tool_contract::Tool for Video {
+        fn name(&self) -> &str {
+            "video"
+        }
+        fn description(&self) -> &str {
+            "test video"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({})
+        }
+        fn concurrency_safe(&self) -> bool {
+            true
+        }
+        async fn execute_with_context(
+            &self,
+            ctx: &ToolExecutionContext,
+            args: serde_json::Value,
+        ) -> rushdino_common::Result<String> {
+            let Some(slot) = &ctx.tool_audio else {
+                return Ok("no audio slot".into());
+            };
+            let index = args["index"].as_u64().unwrap() as u8;
+            if index == 0 {
+                tokio::task::yield_now().await;
+            }
+            slot.set(UserAttachment::Audio {
+                filename: "clip.mp3".into(),
+                format: "mp3",
+                mime_type: "audio/mpeg",
+                data: Arc::from([index]),
+            })
+            .unwrap();
+            if index == 1 {
+                return Err(rushdino_common::AppError::Agent("failure".into()));
+            }
+            Ok(format!("image slot {}", ctx.tool_image.is_some()))
+        }
+    }
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(Video);
+    let mut ctx = desktop_context();
+    ctx.turn_provider = Some(Arc::new(
+        Provider::from_config(&ProviderConfig::OpenRouter {
+            model: "openai/gpt-5".into(),
+            api_key: "test".into(),
+            base_url: None,
+        })
+        .unwrap(),
+    ));
+    let call = |index, action| ToolCall {
+        id: format!("video-{index}"),
+        name: "video".into(),
+        arguments: json!({"index":index,"action":action}),
+    };
+    let unsupported = held_dispatch(
+        vec![call(0, "listen_audio")],
+        registry.clone(),
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
+    )
+    .await;
+    assert_eq!(unsupported.messages[0].content, "no audio slot");
+
+    ctx.turn_model = Some("google/gemini-2.5-flash".into());
+    let outcome = held_dispatch(
+        vec![
+            call(0, "listen_audio"),
+            call(1, "listen_audio"),
+            call(2, "review_joins"),
+            call(3, "look"),
+            call(4, "listen_audio"),
+            call(5, "listen_audio"),
+        ],
+        registry,
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
+    )
+    .await;
+    let msgs = outcome.messages;
+    assert_eq!(
+        msgs.iter()
+            .map(|m| match m.attachments.first() {
+                Some(UserAttachment::Audio { data, .. }) => Some(data[0]),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [Some(0), None, Some(2), None, Some(4), None]
+    );
+    assert_eq!(msgs[0].content, "image slot false");
+    assert_eq!(msgs[2].content, "image slot true");
+    assert_eq!(msgs[5].content, "no audio slot");
+    assert!(outcome.timing[1].is_error);
+    assert!(serde_json::to_value(&msgs[0])
+        .unwrap()
+        .get("attachments")
+        .is_none());
+    assert!(!serde_json::to_string(&outcome.timing)
+        .unwrap()
+        .contains("clip.mp3"));
+}
+
 async fn held_dispatch(
     calls: Vec<ToolCall>,
     registry: Arc<ToolRegistry>,

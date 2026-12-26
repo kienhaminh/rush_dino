@@ -8,7 +8,10 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use rushdino_common::{models::ToolCall, ProviderFailure};
+use rushdino_common::{
+    models::{ToolCall, ToolImage, UserAttachment},
+    ProviderFailure,
+};
 
 use crate::types::{ChatChunk, ChatRequest, ToolDefinition, Usage};
 
@@ -112,6 +115,20 @@ pub struct ConvertResponsesMessagesOptions {
     pub include_system_prompt: bool,
 }
 
+fn input_image(image: &ToolImage) -> Value {
+    json!({
+        "type": "input_image",
+        "image_url": format!("data:{};base64,{}", image.mime_type, STANDARD.encode(&image.data))
+    })
+}
+
+fn input_audio(mime_type: &str, data: &[u8]) -> Value {
+    json!({
+        "type": "input_audio",
+        "audio_url": format!("data:{mime_type};base64,{}", STANDARD.encode(data))
+    })
+}
+
 pub fn convert_responses_messages(
     messages: &[rushdino_common::models::Message],
     system_prompt: Option<&str>,
@@ -147,17 +164,8 @@ pub fn convert_responses_messages(
                 })];
                 for attachment in &msg.attachments {
                     match attachment {
-                        rushdino_common::models::UserAttachment::Image(image) => {
-                            content.push(json!({
-                                "type": "input_image",
-                                "image_url": format!(
-                                    "data:{};base64,{}",
-                                    image.mime_type,
-                                    STANDARD.encode(&image.data)
-                                )
-                            }));
-                        }
-                        rushdino_common::models::UserAttachment::File {
+                        UserAttachment::Image(image) => content.push(input_image(image)),
+                        UserAttachment::File {
                             filename,
                             mime_type,
                             data,
@@ -171,7 +179,11 @@ pub fn convert_responses_messages(
                                 )
                             }));
                         }
-                        rushdino_common::models::UserAttachment::Audio { .. } => {}
+                        UserAttachment::Audio {
+                            mime_type, data, ..
+                        } => {
+                            content.push(input_audio(mime_type, data));
+                        }
                     }
                 }
                 result.push(json!({
@@ -229,13 +241,23 @@ pub fn convert_responses_messages(
                 let normalized = normalize_responses_tool_call_id(&msg.id, allowed);
                 let call_id = normalized.split('|').next().unwrap_or(&normalized);
 
-                let output = if let Some(image) = &msg.tool_image {
-                    json!([
-                        {"type": "input_text", "text": &msg.content},
-                        {"type": "input_image", "image_url": format!("data:{};base64,{}", image.mime_type, STANDARD.encode(&image.data))}
-                    ])
-                } else {
+                let mut media = Vec::new();
+                if let Some(image) = &msg.tool_image {
+                    media.push(input_image(image));
+                }
+                for attachment in &msg.attachments {
+                    if let UserAttachment::Audio {
+                        mime_type, data, ..
+                    } = attachment
+                    {
+                        media.push(input_audio(mime_type, data));
+                    }
+                }
+                let output = if media.is_empty() {
                     json!(&msg.content)
+                } else {
+                    media.insert(0, json!({"type": "input_text", "text": &msg.content}));
+                    Value::Array(media)
                 };
                 result.push(json!({
                     "type": "function_call_output",

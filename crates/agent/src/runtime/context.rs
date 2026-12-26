@@ -5,7 +5,7 @@ use std::{
 
 use chrono::{Local, SecondsFormat, Utc};
 use chrono_tz::Tz;
-use rushdino_common::models::{Role, ToolImage};
+use rushdino_common::models::{Role, ToolImage, UserAttachment};
 use rushdino_providers::{types::ChatRequest, Provider};
 use sqlx::SqlitePool;
 
@@ -45,6 +45,8 @@ pub struct ToolExecutionContext {
     /// One slot per native invocation. The dispatcher never parses attachments
     /// from text, including output controlled by external tools.
     pub tool_image: Option<Arc<OnceLock<ToolImage>>>,
+    /// A single bounded `UserAttachment::Audio` for this call's result only.
+    pub tool_audio: Option<Arc<OnceLock<UserAttachment>>>,
     /// Current request as presented to this turn, captured before any model output. It is
     /// evidence for reviewing an action, never proof of the sender's identity or authority.
     pub action_request: Option<Arc<str>>,

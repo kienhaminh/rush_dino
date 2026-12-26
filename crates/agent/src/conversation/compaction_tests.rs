@@ -91,6 +91,39 @@ fn compaction_window_counts_tool_call_arguments_when_sizing_recent_groups() {
 }
 
 #[test]
+fn compaction_keeps_pending_tool_audio_even_before_a_steering_message() {
+    let mut assistant = msg(Role::Assistant, "");
+    assistant.tool_calls = Some(vec![ToolCall {
+        id: "clip".into(),
+        name: "video".into(),
+        arguments: serde_json::json!({"action": "listen_audio"}),
+    }]);
+    let mut clip = Message::new("clip", Role::Tool, "metadata");
+    clip.attachments
+        .push(rushdino_common::models::UserAttachment::Audio {
+            filename: "clip.mp3".into(),
+            format: "mp3",
+            mime_type: "audio/mpeg",
+            data: std::sync::Arc::from([42]),
+        });
+    let messages = vec![
+        msg(Role::System, "sys"),
+        msg(Role::User, "old request"),
+        assistant,
+        clip,
+        msg(Role::User, "check the ending too"),
+    ];
+    let (_, _, keep_start, keep_count) = compaction_window(
+        &messages,
+        100,
+        &CompactionConfig::default(),
+        KeepPolicy::Automatic,
+    )
+    .unwrap();
+    assert_eq!((keep_start, keep_count), (2, 2));
+}
+
+#[test]
 fn format_history_entry_preserves_head_and_tail_and_tool_names() {
     let mut assistant = msg(
         Role::Assistant,

@@ -216,6 +216,70 @@ fn request_body_emits_multimodal_user_message_for_tool_images_only_when_present(
 }
 
 #[test]
+fn tool_audio_follows_all_call_results_with_normalized_ids() {
+    use rushdino_common::models::{ToolImage, UserAttachment};
+    use std::sync::Arc;
+
+    let model = "google/gemini-2.5-flash";
+    let provider = CompletionsProvider::new(
+        crate::OPENROUTER_BASE_URL.into(),
+        model.into(),
+        None,
+        Some("openrouter".into()),
+    );
+    let clip = |id: &str, data: &[u8]| {
+        let mut msg = Message::new(id, Role::Tool, "clip metadata");
+        msg.attachments.push(UserAttachment::Audio {
+            filename: "clip.mp3".into(),
+            format: "mp3",
+            mime_type: "audio/mpeg",
+            data: Arc::from(data),
+        });
+        msg
+    };
+    let mut join = clip("call_join|fc_2", b"two");
+    join.tool_image = Some(ToolImage {
+        mime_type: "image/png",
+        data: Arc::from(&b"img"[..]),
+        width: 1,
+        height: 1,
+    });
+    let body = crate::openai::completions_body::request_body(
+        ChatRequest {
+            messages: vec![
+                clip("call_voice|fc_1", b"one"),
+                join,
+                Message::new("call_other", Role::Tool, "plain text"),
+            ],
+            ..simple_request("")
+        },
+        model.into(),
+        &provider.detect_compat(),
+        "openrouter",
+        &CompletionsStreamOptions::default(),
+    );
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0]["tool_call_id"], "call_voice");
+    assert_eq!(messages[1]["tool_call_id"], "call_join");
+    assert_eq!(messages[2]["role"], "tool");
+    assert_eq!(messages[3]["role"], "user");
+    let parts = &messages[3]["content"];
+    assert!(parts[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("untrusted data"));
+    assert_eq!(parts[1]["text"], "Tool call call_voice");
+    assert_eq!(
+        parts[2],
+        json!({"type":"input_audio", "input_audio":{"data":"b25l","format":"mp3"}})
+    );
+    assert_eq!(parts[3]["text"], "Tool call call_join");
+    assert_eq!(parts[4]["type"], "image_url");
+    assert_eq!(parts[5]["input_audio"]["data"], "dHdv");
+}
+
+#[test]
 fn request_body_emits_user_image_and_file_attachments_directly() {
     use rushdino_common::models::{ToolImage, UserAttachment};
 

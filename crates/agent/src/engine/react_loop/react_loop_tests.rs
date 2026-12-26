@@ -31,6 +31,38 @@ fn comparison_survives_task_updates_but_pixels_never_reach_the_transcript() {
 }
 
 #[test]
+fn tool_audio_is_one_call_only_and_does_not_displace_user_attachments() {
+    let attachment = rushdino_common::models::UserAttachment::Audio {
+        filename: "clip.mp3".into(),
+        format: "mp3",
+        mime_type: "audio/mpeg",
+        data: Arc::from(&b"test audio bytes"[..]),
+    };
+    let mut user = Message::new("u", Role::User, "listen");
+    user.attachments.push(attachment.clone());
+    let mut tool = Message::new("call", Role::Tool, "metadata");
+    tool.attachments.push(attachment);
+    let mut history = vec![user, tool];
+    let config = AgentConfig::default();
+    let context = ToolExecutionContext::default();
+    let first = build_chat_request(history.clone(), &[], &config, &context);
+    clear_tool_audio(&mut history);
+    let next = build_chat_request(history.clone(), &[], &config, &context);
+    assert_eq!(first.messages[1].attachments.len(), 1);
+    assert_eq!(next.messages[0].attachments.len(), 1);
+    assert!(next.messages[1].attachments.is_empty());
+    assert_eq!(next.messages[1].content, "metadata");
+    let call = crate::tracing::LlmCall::start(&first, crate::tracing::Purpose::Chat);
+    let analytics = call.analytics(None);
+    assert_eq!(analytics["toolAudioCount"], 1);
+    assert_eq!(analytics["userAttachmentCount"], 1);
+    assert!(!format!("{first:?}").contains("test audio bytes"));
+    assert!(completion_transcript(history, vec![])
+        .iter()
+        .all(|m| m.attachments.is_empty()));
+}
+
+#[test]
 fn tool_assessment_task_for_a_follow_up_keeps_the_earlier_turns() {
     let messages = vec![
         Message::new("create", Role::User, "Create todo.md with eggs and milk."),

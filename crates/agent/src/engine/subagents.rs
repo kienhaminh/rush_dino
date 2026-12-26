@@ -375,6 +375,7 @@ impl SubagentRunner {
             source_reads: child_reads,
             tool_call_id: None,
             tool_image: None,
+            tool_audio: None,
             action_request: None,
             desktop_cli_redactor: None,
             desktop_cli_closed: Arc::new(OnceLock::new()),

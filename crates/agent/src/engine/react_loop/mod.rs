@@ -42,6 +42,14 @@ fn retain_comparison_images(history: &mut [Message]) {
     }
 }
 
+// Only the next ordinary model call receives a tool clip. Keep the text result,
+// comparison images and user-supplied attachments for subsequent requests.
+fn clear_tool_audio(messages: &mut [Message]) {
+    for message in messages.iter_mut().filter(|m| m.role == Role::Tool) {
+        message.attachments.clear();
+    }
+}
+
 fn tool_task_index(messages: &[Message]) -> Option<usize> {
     messages
         .iter()
@@ -342,6 +350,7 @@ async fn drive(
             }
             let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
             let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
+            clear_tool_audio(&mut messages);
             request.tools_off = final_step;
             if !continuation_messages.is_empty() {
                 request.messages.extend(continuation_messages.clone());
@@ -812,6 +821,7 @@ async fn check_progress(
     iteration: usize,
 ) -> crate::engine::run_pause::PauseCheck {
     let mut check = messages.to_vec();
+    clear_tool_audio(&mut check);
     let mut note = Message::new(
         Uuid::new_v4().to_string(),
         Role::User,
