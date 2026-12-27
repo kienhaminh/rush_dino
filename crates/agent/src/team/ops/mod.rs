@@ -38,18 +38,22 @@ pub const OPERATOR_ID: &str = "operator";
 
 /// Input for creating or updating a named bot in SQLite.
 #[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PersistTeammateInput {
     pub name: String,
+    /// Only apply an edit to the profile version returned by the preceding read.
+    pub expected_revision: Option<String>,
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
     pub display_name: Option<String>,
-    /// Short position tag shown beside the bot's name (e.g. "Media Lead", "Trưởng nhóm Media").
+    /// Public job title shown beside the name. Empty string clears it.
     #[serde(alias = "position")]
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
     pub team_role: Option<String>,
-    /// Omitted (`None`) preserves the existing bot's description on update or defaults to `""` on create.
+    /// One-line scope for the team roster. Omission preserves the current value.
     pub description: Option<String>,
-    /// Editable personality text. Omit to preserve it, send an empty string to clear it.
+    /// Editable instructions.md body including duties, without the generated identity.
+    /// Omit to preserve it, send an empty string to clear it.
     pub system_prompt: Option<String>,
-    pub rules: Option<String>,
     pub icon: Option<String>,
     pub skills: Option<String>,
     pub color: Option<String>,

@@ -33,7 +33,6 @@ async fn setup_routines_tool() -> (
                 team_role: None,
                 description: format!("{name} bot"),
                 system_prompt: format!("Work as {name}."),
-                rules: None,
                 icon: None,
                 skills: None,
                 color: None,

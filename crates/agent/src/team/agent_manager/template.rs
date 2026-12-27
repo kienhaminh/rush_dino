@@ -268,10 +268,9 @@ pub fn default_main_template() -> AgentTemplate {
         display_name: Some("Dino".to_owned()),
         team_role: None,
         description: "Primary workspace bot".to_owned(),
-        system_prompt: rushdino_common::bot_identity::MAIN_PERSONALITY
+        system_prompt: rushdino_common::bot_identity::MAIN_INSTRUCTIONS
             .trim()
             .to_owned(),
-        rules: Some(rushdino_common::bot_identity::MAIN_RULES.trim().to_owned()),
         icon: Some("🦕".to_owned()),
         skills: None,
         color: None,
@@ -305,8 +304,6 @@ pub struct AgentTemplate {
     pub team_role: Option<String>,
     pub description: String,
     pub system_prompt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
     pub icon: Option<String>,
     /// Informational list of skills available to this bot (e.g. "writing").
     #[serde(default)]

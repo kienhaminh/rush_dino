@@ -496,7 +496,6 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
             team_role: None,
             description: "Design specialist".to_owned(),
             system_prompt: "Help with UI.".to_owned(),
-            rules: None,
             icon: None,
             skills: None,
             color: None,

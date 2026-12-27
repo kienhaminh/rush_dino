@@ -27,7 +27,6 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
                 "name": "pixel",
                 "description": "Draws frames",
                 "systemPrompt": "You are Pixel, a teammate.",
-                "tools": "read, space",
                 "inboxEnabled": true,
                 "create": true,
             }),

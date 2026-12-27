@@ -820,13 +820,13 @@ impl ApiClient {
             .await
     }
 
-    /// Changes only the editable personality body, including an empty body to clear it.
-    pub async fn update_agent_personality(
+    /// Changes only the bot's instructions, including an empty body to clear them.
+    pub async fn update_agent_instructions(
         &self,
         agent_id: &str,
-        personality: &str,
+        instructions: &str,
     ) -> Result<AgentSummary, ApiError> {
-        self.update_agent_fields(agent_id, json!({ "systemPrompt": personality }))
+        self.update_agent_fields(agent_id, json!({ "systemPrompt": instructions }))
             .await
     }
 
@@ -1061,7 +1061,8 @@ mod agent_update_tests {
         for field in [
             json!({"displayName": "Dino"}),
             json!({"description": ""}),
-            json!({"systemPrompt": "Kind"}),
+            json!({"systemPrompt": "Be concise.\n\n## Duties\nReview articles."}),
+            json!({"systemPrompt": ""}),
             json!({"avatar": {"shape": "circle"}}),
         ] {
             let (method, path, body) = agent_update_request("main", field.clone());

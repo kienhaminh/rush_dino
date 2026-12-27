@@ -157,7 +157,6 @@ pub fn bot_template(
         team_role: None,
         description: description.to_owned(),
         system_prompt: system_prompt.to_owned(),
-        rules: None,
         icon: None,
         skills: None,
         color: None,

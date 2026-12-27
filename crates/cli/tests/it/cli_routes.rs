@@ -458,9 +458,9 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             &[
                 "name",
                 "displayName",
+                "teamRole",
                 "description",
                 "systemPrompt",
-                "rules",
                 "icon",
                 "skills",
                 "temperament",
@@ -477,9 +477,9 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             "/api/bots/:id",
             &[
                 "displayName",
+                "teamRole",
                 "description",
                 "systemPrompt",
-                "rules",
                 "skills",
                 "icon",
                 "color",

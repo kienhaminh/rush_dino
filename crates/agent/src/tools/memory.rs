@@ -174,7 +174,7 @@ impl MemoryTool {
     }
 
     fn bot_self(&self) -> BotSelf {
-        BotSelf::new(self.pool.clone(), self.agent_manager.clone())
+        BotSelf::new(self.pool.clone())
     }
 
     pub fn with_pin_budget(mut self, budget_chars: usize) -> Self {
@@ -505,7 +505,6 @@ impl TypedTool for MemoryTool {
                 let view = self.bot_self().read(ctx).await?;
                 Ok(json!({
                     "bot_id": view.bot_id,
-                    "rules": view.rules,
                     "self_rules": view.self_rules,
                     "self_notes": view.self_notes,
                 })

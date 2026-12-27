@@ -1,8 +1,8 @@
 //! Jev-backed ambient reply gate for external group/topic channels.
 //!
 //! Decides whether a seated bot should respond to an ambient message using the
-//! channel's dialogue, standing instructions, active agreements (charter, rules,
-//! self-rules, context policies), and relevant knowledge (mission, skills, seat
+//! channel's dialogue, standing instructions, active agreements (instructions, self-rules,
+//! context policies), and relevant knowledge (team role, mission, skills, seat
 //! notes, shared guidance, and portable lessons). Fails open
 //! (`Reply`) on Jev errors or timeouts.
 
@@ -100,6 +100,8 @@ fn bot_profile_json(
     template: Option<&AgentTemplate>,
     extra: Option<BotSelfExtra<'_>>,
 ) -> Value {
+    // Other candidates contribute directory metadata only.
+    let team_role = opt_clip(template.and_then(|t| t.team_role.as_deref()), 40);
     let mission = opt_clip(template.map(|t| t.description.as_str()), 600);
     let skills = opt_clip(template.and_then(|t| t.skills.as_deref()), 300);
     let mut obj = json!({
@@ -107,17 +109,15 @@ fn bot_profile_json(
         "slug": clip(&seat.slug, 80),
         "username": seat.username.as_deref().map(|u| clip(u, 80)),
         "seat_role": seat.role,
+        "team_role": team_role,
         "mission": mission,
         "skills": skills,
     });
     if let (Some(extra), Some(map)) = (extra, obj.as_object_mut()) {
+        // The acting bot's operator boundaries still apply when deciding whether to speak.
         map.insert(
-            "charter".to_owned(),
-            opt_clip(template.map(|t| t.system_prompt.as_str()), 700),
-        );
-        map.insert(
-            "rules".to_owned(),
-            opt_clip(template.and_then(|t| t.rules.as_deref()), 500),
+            "instructions".to_owned(),
+            opt_clip(template.map(|t| t.system_prompt.as_str()), 1200),
         );
         map.insert("self_rules".to_owned(), extra.self_rules);
         map.insert("seat_notes".to_owned(), extra.seat_notes);
@@ -706,15 +706,15 @@ mod tests {
             .unwrap();
         let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
         sqlx::query(
-            "INSERT INTO bots (id, slug, display_name, description, system_prompt, rules, skills, is_main, inbox_enabled) \
-             VALUES (?1, 'design', 'Mica', 'UI & visual design specialist', 'Act as UI charter owner; never quote prices.', 'Only answer design reviews', 'ui-critique,color-tokens', 0, 1)",
+            "INSERT INTO bots (id, slug, display_name, team_role, description, system_prompt, skills, is_main, inbox_enabled) \
+             VALUES (?1, 'design', 'Mica', 'UI Designer', 'Reviews visual design', 'Private design instructions', 'ui-critique,color-tokens', 0, 1)",
         )
         .bind(DESIGN_ID)
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "UPDATE bots SET description = 'Team coordinator', rules = 'Greet newcomers cleanly' WHERE id = ?1",
+            "UPDATE bots SET team_role = 'Coordinator', description = 'Welcomes newcomers', system_prompt = 'Private onboarding instructions' WHERE id = ?1",
         )
         .bind(&main_id)
         .execute(&pool)
@@ -1034,11 +1034,10 @@ mod tests {
             1
         );
         assert_eq!(state["bot"]["seat_role"], "member");
-        assert_eq!(
-            state["bot"]["charter"],
-            "Act as UI charter owner; never quote prices."
-        );
-        assert_eq!(state["bot"]["rules"], "Only answer design reviews");
+        assert_eq!(state["bot"]["team_role"], "UI Designer");
+        assert_eq!(state["bot"]["mission"], "Reviews visual design");
+        assert!(state["bot"].get("charter").is_none());
+        assert!(state["bot"].get("rules").is_none());
         assert_eq!(
             state["bot"]["self_rules"],
             "Always check hover contrast ratios before suggesting token colors."
@@ -1065,6 +1064,12 @@ mod tests {
         );
         assert_eq!(state["teammates"].as_array().unwrap().len(), 1);
         assert_eq!(state["teammates"][0]["seat_role"], "lead");
+        assert_eq!(state["teammates"][0]["team_role"], "Coordinator");
+        assert_eq!(state["teammates"][0]["mission"], "Welcomes newcomers");
+        let sent = req.to_string();
+        assert_eq!(state["bot"]["instructions"], "Private design instructions");
+        assert!(state["teammates"][0].get("instructions").is_none());
+        assert!(!sent.contains("Private onboarding instructions"));
         // Only m1 (skipped) and m2 (sent) should be in recent_messages; blocked/held/current excluded.
         let recent = state["recent_messages"].as_array().unwrap();
         assert_eq!(recent.len(), 2, "{recent:?}");

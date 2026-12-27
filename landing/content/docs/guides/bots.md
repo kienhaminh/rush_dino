@@ -23,7 +23,7 @@ Dino and teammates reply concisely in their own voices, group related thoughts i
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
+Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name to reveal its edit icon. Ask Dino to change the job title. Under **Instructions**, click **Edit** to review or change the bot's Markdown instructions.
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. While the bot works, the portrait shows what it's doing.
 
@@ -31,16 +31,35 @@ A thought bubble means the bot is thinking. A magnifying glass means it's search
 
 In the bot list, the small portraits of bots at work move, so you can see at a glance who is busy. Every other portrait keeps still until you hover over it. With **Reduce Motion** enabled, all portraits show a still pose for each activity. A badge in the bot list means a bot needs your attention.
 
-The sidebar ends with **Configuration** (Personality, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
+The sidebar ends with **Configuration** (Instructions, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
 
 ## Creating a teammate
 
-Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. In Desktop, **New bot** sets the bot's name and portrait; you then refine its role, personality, sources, rules, model tier, and assigned skills in chat or bot settings:
+Ask Dino for a lasting role in your own words. For example, “I'd like someone on the team to review drafts before I publish.” You can also click **+** beside **Bots** in Desktop, choose a name and portrait, and fill in **Job title (optional)** if you want a label beside the name.
 
-1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*, plus a portrait and color.
-2. **Personality & Bot Rules** — a concise personality alongside plain-language rules describing what the bot owns, what it may decide, and when it should escalate. Teammates also maintain private Bot Notes learned across turns.
-3. **Model tier & profile** — configure a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
-4. **Assigned skills** — attach installed skills the bot loads on demand when relevant.
+Tell Dino what decision you need help with and what could go wrong. For example, “I want to know which customer messages need my attention first. A checkout outage can be urgent even if the customer sounds calm.” Dino can turn that distinction into a specific instruction for your teammate.
+
+- Give your teammate a unique personal name such as *Mai*. Keep the job title, such as *Editor*, separate. Dino sets both fields when creating a bot. Each can have up to 40 characters on one line. A hyphen within a name like *Jean-Luc* is fine.
+- Use **Instructions** for the bot’s role, working style, sources, decisions and when to ask you. Teammates can use the public title and one-line description to find the right person.
+- Assign installed skills only when needed. You can also choose a [model tier or profile](../models/providers.md).
+
+## Editing a teammate
+
+Name the teammate and describe what should change.
+
+- “Change Mai’s title to Senior Editor” changes the label beside her name. Her instructions and permissions stay the same.
+- “From now on, have Mai check claims against the sources and leave style edits to me” changes her instructions. Dino can also update her description so teammates know when to involve her.
+- For a single assignment, send the draft to Mai directly.
+
+For a preference, say when it applies. “Usually suggest alternative headlines during a full review” leaves room for a spelling-only request. Try both requests in separate chats to check how Mai responds.
+
+Dino reads the current profile, edits the requested fields and checks the saved result. If someone edited the same profile in the meantime, Dino can re-read it and merge your request. You can check the name, title and instructions in the right sidebar. A bot keeps its temperament once assigned.
+
+## What a bot sees
+
+Each bot starts with its own Markdown profile (`instructions.md`). RushDino supplies the current name under `# Identity`. Plain text appears under `## Instructions`. You can supply your own headings such as `## Role` and `## Approach`. Leave out the generated name and shared system headings. A rename updates the introduction automatically. Existing **Bot Rules** move into this document on upgrade.
+
+The bot's instructions come first, followed by shared operating instructions and guidance for the current chat. The title and description stay out of the bot's system prompt. Pinned instructions, active policies and explicitly selected skills still apply.
 
 A bot starts with the current conversation and a small set of tools for that environment. It can discover additional permitted tools and [skills](skills.md) as needed. Team rosters, Context Map results and excerpts from other private chats are no longer added to every new chat. Mention the task or conversation you want the bot to look up.
 

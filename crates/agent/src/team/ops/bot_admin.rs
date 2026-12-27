@@ -31,7 +31,6 @@ pub struct BotSummary {
     pub display_name: Option<String>,
     pub team_role: Option<String>,
     pub description: String,
-    pub rules: Option<String>,
     pub icon: Option<String>,
     pub color: Option<String>,
     pub avatar: Option<BotAvatarSpec>,
@@ -52,7 +51,6 @@ impl BotSummary {
             display_name: agent.display_name,
             team_role: agent.team_role,
             description: agent.description,
-            rules: agent.rules,
             icon: agent.icon,
             color: agent.color,
             avatar: agent.avatar,
@@ -164,7 +162,15 @@ impl BotAdmin {
             .manager
             .get(id)
             .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+        let mut warnings = Vec::new();
+        if let Some(skills) = self.skills.as_deref() {
+            if let Err(error) = super::validate_capabilities(skills, bot.skills.as_deref()) {
+                warnings.push(error.to_string());
+            }
+        }
         Ok(json!({
+            "warnings": warnings,
+            "revision": AgentManager::template_revision(&bot)?,
             "system_prompt": bot.system_prompt,
             "temperament": bot.temperament,
             "profile": BotSummary::of(bot),

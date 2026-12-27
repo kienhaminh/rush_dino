@@ -61,7 +61,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
     if let Some(agent) = agent.clone() {
         let app = view.app_state().clone();
         let summary = if agent.system_prompt.trim().is_empty() {
-            "Add Personality".to_owned()
+            "Add instructions".to_owned()
         } else {
             agent
                 .system_prompt
@@ -72,13 +72,13 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                 .to_owned()
         };
         settings.push(
-            property_row("Personality", summary, rush)
+            property_row("Instructions", summary, rush)
                 .child(
-                    secondary_button("inspector-personality")
+                    secondary_button("inspector-instructions")
                         .label("Edit")
-                        .accessibility_label("Edit personality")
+                        .accessibility_label("Edit instructions")
                         .on_click(move |_, window, cx| {
-                            super::personality::open(app.clone(), agent.clone(), window, cx);
+                            super::instructions::open(app.clone(), agent.clone(), window, cx);
                         }),
                 )
                 .into_any_element(),
@@ -182,7 +182,23 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                             ))
                         })
                         .when_some(agent.as_ref(), |column, agent| {
-                            column.child(super::bot_name::identity_field(view, agent, rush, cx))
+                            let role = agent
+                                .team_role
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            column
+                                .child(super::bot_name::identity_field(view, agent, rush, cx))
+                                .when_some(role, |column, role| {
+                                    column.child(
+                                        crate::theme::truncating_tag(
+                                            role.to_owned(),
+                                            crate::theme::TagTone::Neutral,
+                                            &rush,
+                                        )
+                                        .max_w_full(),
+                                    )
+                                })
                         })
                         .when(agent.is_none() && !loading, |column| {
                             column.child(

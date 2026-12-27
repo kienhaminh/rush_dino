@@ -8,8 +8,7 @@ use sqlx::SqlitePool;
 use rushdino_common::{AppError, Result};
 
 use crate::{
-    agent_manager::AgentManager, agent_task_memory::AgentTaskMemory, caller::TurnAuthority,
-    tool_contract::ToolContext,
+    agent_task_memory::AgentTaskMemory, caller::TurnAuthority, tool_contract::ToolContext,
 };
 
 const SELF_NOTES_MAX_CHARS: usize = 8000;
@@ -40,32 +39,22 @@ pub(crate) async fn injected_self_rules(pool: &SqlitePool, bot_id: &str) -> Resu
 
 pub(crate) struct BotSelf {
     pool: Arc<SqlitePool>,
-    agent_manager: Arc<AgentManager>,
 }
 
 pub(crate) struct SelfView {
     pub bot_id: String,
-    pub rules: String,
     pub self_rules: String,
     pub self_notes: String,
 }
 
 impl BotSelf {
-    pub(crate) fn new(pool: Arc<SqlitePool>, agent_manager: Arc<AgentManager>) -> Self {
-        Self {
-            pool,
-            agent_manager,
-        }
+    pub(crate) fn new(pool: Arc<SqlitePool>) -> Self {
+        Self { pool }
     }
 
     pub(crate) async fn read(&self, ctx: &ToolContext) -> Result<SelfView> {
         refuse_background(ctx)?;
         let bot_id = ctx.actor_or_main().to_owned();
-        let rules = self
-            .agent_manager
-            .get(&bot_id)
-            .and_then(|bot| bot.rules)
-            .unwrap_or_default();
         let self_notes = AgentTaskMemory::new(self.pool.clone())
             .current_seat_note(&bot_id)
             .await?
@@ -79,7 +68,6 @@ impl BotSelf {
                 .unwrap_or_default();
         Ok(SelfView {
             bot_id,
-            rules,
             self_rules,
             self_notes,
         })

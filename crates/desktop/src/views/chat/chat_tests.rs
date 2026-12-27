@@ -43,7 +43,6 @@ fn make_agent(id: &str, name: &str) -> AgentSummary {
         workspace: String::new(),
         description: format!("{name} description"),
         system_prompt: String::new(),
-        rules: None,
         inbox_enabled: false,
         data_capable: false,
         temperament: None,

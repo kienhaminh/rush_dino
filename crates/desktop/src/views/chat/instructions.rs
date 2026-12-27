@@ -1,4 +1,4 @@
-//! Edit the user-authored personality of the selected bot.
+//! Edit the selected bot's Markdown instructions.
 use crate::models::AgentSummary;
 use crate::state::AppState;
 use crate::theme::{ActiveRushTheme as _, field_area, primary_button};
@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{Disableable as _, WindowExt as _, input::TextareaState, v_flex};
 
-struct PersonalityEditor {
+struct InstructionsEditor {
     app: Entity<AppState>,
     bot_id: String,
     server_generation: u64,
@@ -23,10 +23,10 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
     let input = cx.new(|cx| {
         TextareaState::new(window, cx)
             .default_value(bot.system_prompt)
-            .placeholder("e.g. Curious, direct and friendly")
+            .placeholder("Be concise. Flag claims without sources.")
             .auto_grow(4, 12)
     });
-    let editor = cx.new(|_| PersonalityEditor {
+    let editor = cx.new(|_| InstructionsEditor {
         app,
         bot_id: bot.id,
         server_generation,
@@ -41,7 +41,7 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         let confirm = editor.clone();
         let cancel = editor.clone();
         dialog_frame(
-            crate::theme::titled(dialog, dialog_title("Edit Personality")),
+            crate::theme::titled(dialog, dialog_title("Edit Instructions")),
             DialogWidth::Large,
             cx,
         )
@@ -56,12 +56,12 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
         .footer(
             dialog_footer()
                 .child(
-                    crate::theme::cancel_button("cancel-personality")
+                    crate::theme::cancel_button("cancel-instructions")
                         .disabled(saving)
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
-                    primary_button("save-personality")
+                    primary_button("save-instructions")
                         .label(if saving { "Saving…" } else { "Save" })
                         .disabled(saving)
                         .on_click(move |_, window, cx| {
@@ -74,14 +74,14 @@ pub(super) fn open(app: Entity<AppState>, bot: AgentSummary, window: &mut Window
     });
     input.update(cx, |input, cx| input.focus(window, cx));
 }
-impl PersonalityEditor {
+impl InstructionsEditor {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
         let body = self.input.read(cx).value().to_string();
         let state = self.app.read(cx);
-        let changed_server = "The active server changed. Reopen the personality editor.";
+        let changed_server = "The active server changed. Reopen the instructions editor.";
         if state.connection_generation != self.server_generation {
             self.error = Some(changed_server.into());
         } else if let Some(api) = state.api.clone().filter(|_| state.server_status.is_ready()) {
@@ -95,14 +95,14 @@ impl PersonalityEditor {
             self.app.update(cx, |app, cx| {
                 app.spawn_tokio(
                     cx,
-                    async move { api.update_agent_personality(&bot_id, &body).await },
+                    async move { api.update_agent_instructions(&bot_id, &body).await },
                     move |app, result, cx| {
                         let error = if app.connection_generation != generation {
                             Some(changed_server.to_owned())
                         } else {
                             match result {
                                 Ok(bot) if bot.id == expected_id => {
-                                    app.apply_bot_personality(bot, cx);
+                                    app.apply_bot_instructions(bot, cx);
                                     None
                                 }
                                 Ok(_) => Some("The server returned a different bot.".into()),
@@ -122,7 +122,7 @@ impl PersonalityEditor {
                 );
             });
         } else {
-            self.error = Some("Connect to the server to save the personality.".into());
+            self.error = Some("Connect to the server to save the instructions.".into());
         }
         cx.notify();
     }

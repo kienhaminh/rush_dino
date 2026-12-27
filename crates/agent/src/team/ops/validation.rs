@@ -1,4 +1,4 @@
-use rushdino_common::{AppError, Result};
+use rushdino_common::{bot_identity, AppError, Result};
 
 /// Temperaments handed out when nobody chose one. The `avatar` skill defines what each looks like.
 pub const DEFAULT_TEMPERAMENTS: [&str; 10] = [
@@ -19,16 +19,21 @@ pub fn validate_capabilities(
     skills: &crate::skill_manager::SkillManager,
     configured_skills: Option<&str>,
 ) -> Result<()> {
-    if let Some(name) = configured_skills
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .find(|name| skills.is_disabled(name) || skills.load(name).is_err())
-    {
-        return Err(AppError::Validation(format!(
-            "skill is unavailable: {name}. Use an exact installed name from skill_search or omit skills and describe the work in rules."
-        )));
+    let Some(list) = configured_skills.filter(|list| !list.is_empty()) else {
+        return Ok(());
+    };
+    let mut seen = std::collections::HashSet::new();
+    for name in list.split(',').map(str::trim) {
+        if name.is_empty() || !seen.insert(name) {
+            return Err(AppError::Validation(
+                "each skill must have a unique, non-empty name".into(),
+            ));
+        }
+        if skills.is_disabled(name) || skills.load(name).is_err() {
+            return Err(AppError::Validation(format!(
+                "skill is unavailable: {name}. Use an exact installed name from skill_search or omit skills and describe the work in system_prompt."
+            )));
+        }
     }
     Ok(())
 }
@@ -41,19 +46,12 @@ pub fn default_temperament(name: &str) -> &'static str {
     DEFAULT_TEMPERAMENTS[seed % DEFAULT_TEMPERAMENTS.len()]
 }
 
-/// Spaced separators that typically mean a role was stuffed into `display_name`.
-const ROLE_SEPARATORS: [&str; 6] = [" - ", " – ", " — ", " · ", " | ", ": "];
-
 /// Validates a bot's short personal display name (1–40 chars, single line, no role separator).
 pub fn validate_display_name(value: &str) -> Result<String> {
     let text = value.trim();
-    if text.is_empty()
-        || text.chars().count() > 40
-        || text.contains(['\n', '\r'])
-        || ROLE_SEPARATORS.iter().any(|sep| text.contains(sep))
-    {
+    if !bot_identity::valid_display_name(text) {
         return Err(AppError::Validation(
-            "display_name must be a short personal name only (1-40 chars, e.g. \"Minh\"), without a role separator; put the position tag in team_role and duties in description/rules"
+            "display_name must be a personal name alone on one line (1–40 characters, e.g. Minh). Put the title in team_role and duties in system_prompt."
                 .to_owned(),
         ));
     }
@@ -63,9 +61,9 @@ pub fn validate_display_name(value: &str) -> Result<String> {
 /// Validates a bot's short position tag shown beside its name (1–40 chars, single line).
 pub fn validate_team_role(value: &str) -> Result<String> {
     let text = value.trim();
-    if text.is_empty() || text.chars().count() > 40 || text.contains(['\n', '\r']) {
+    if !bot_identity::valid_team_role(text) {
         return Err(AppError::Validation(
-            "team_role must be one line of 1-40 characters naming the bot's position (e.g. \"Media Lead\" or \"Trưởng nhóm Media\")"
+            "team_role must be a job title alone on one line (1–40 characters, e.g. Trưởng nhóm Media). Put the name in display_name and duties in system_prompt."
                 .to_owned(),
         ));
     }
@@ -123,7 +121,7 @@ pub fn assign_temperament(name: &str, current: Option<&str>, asked: &str) -> Res
     let asked = validate_temperament(asked)?;
     match current {
         Some(existing) if existing != asked => Err(AppError::Conflict(format!(
-            "agent {name:?} already has the temperament {existing:?}, which never changes. Adjust the bot’s role through its rules or create a different bot"
+            "agent {name:?} already has the temperament {existing:?}, which never changes. Adjust the bot’s duties in system_prompt or create a different bot"
         ))),
         _ => Ok(asked),
     }

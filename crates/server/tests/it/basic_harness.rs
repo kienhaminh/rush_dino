@@ -61,7 +61,7 @@ fn assert_main_chat_prompt(system: &str) {
     let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
     assert_eq!(system.matches(shared).count(), 1);
     let (identity, environment) = system.split_once(shared).unwrap();
-    let instructions = rushdino_common::bot_identity::MAIN_PERSONALITY.trim();
+    let instructions = rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim();
     assert_eq!(identity.matches(instructions).count(), 1);
     assert!(!identity.contains("## Role"));
     let delivery = rushdino_agent::reply_surface::WIDE_CHAT_HINT.trim();

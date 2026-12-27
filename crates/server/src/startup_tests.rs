@@ -37,7 +37,6 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             team_role: None,
             description: "Explicit test teammate".to_owned(),
             system_prompt: "Reply briefly.".to_owned(),
-            rules: None,
             icon: None,
             skills: None,
             color: None,

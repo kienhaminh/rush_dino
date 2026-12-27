@@ -448,7 +448,7 @@ impl Consolidator<'_> {
             return Ok(self.base_prompt.to_owned());
         };
         let Some(row) = sqlx::query(
-            "SELECT slug, is_main, display_name, system_prompt, rules, temperament FROM bots WHERE id = ?1",
+            "SELECT slug, is_main, display_name, system_prompt, temperament FROM bots WHERE id = ?1",
         )
         .bind(bot_id)
         .fetch_optional(&**self.pool)
@@ -463,7 +463,6 @@ impl Consolidator<'_> {
             display_name: row.try_get("display_name")?,
             team_role: None,
             system_prompt: row.try_get("system_prompt")?,
-            rules: row.try_get("rules")?,
             temperament: row.try_get("temperament")?,
             ..rushdino_agent::agent_manager::default_main_template()
         };

@@ -539,7 +539,7 @@ async fn disconnected_provider_allows_read_routes() {
         "/api/bots",
         Some(json!({
             "name": "Projects Manager",
-            "rules": "Always coordinate deliverables cleanly.",
+            "systemPrompt": "Always coordinate deliverables cleanly.",
             "create": true
         })),
     )
@@ -552,7 +552,12 @@ async fn disconnected_provider_allows_read_routes() {
     assert!(uuid::Uuid::parse_str(created["id"].as_str().unwrap()).is_ok());
     assert_eq!(created["slug"], "projects-manager");
     assert_eq!(created["name"], "Projects Manager");
-    assert_eq!(created["rules"], "Always coordinate deliverables cleanly.");
+    assert_eq!(
+        created["systemPrompt"],
+        "Always coordinate deliverables cleanly."
+    );
+    assert!(created.get("rules").is_none());
+    assert!(created.get("teamRole").is_none());
 
     let (agents_status, agents_body) = send_json(&app, Method::GET, "/api/bots", None).await;
     assert_eq!(agents_status, StatusCode::OK);

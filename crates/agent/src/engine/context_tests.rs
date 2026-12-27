@@ -37,11 +37,11 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
     std::fs::write(home.path().join("USER.md"), "Legacy User").unwrap();
 
     let main = crate::agent_manager::AgentTemplate {
-        system_prompt: "Custom Dino prompt".to_owned(),
-        rules: Some("Rule 1\nRule 2".to_owned()),
+        system_prompt: "Custom Dino prompt\n\n## Responsibilities\n\nRule 1\nRule 2".to_owned(),
         ..crate::agent_manager::default_main_template()
     };
-    let identity = "# Identity\n\nYou are Dino.\n\nCustom Dino prompt\n\nRule 1\nRule 2";
+    let identity = "# Identity\n\nYou are Dino.\n\n## Instructions\n\nCustom Dino prompt\n\n## Responsibilities\n\nRule 1\nRule 2";
+    assert_eq!(crate::system_prompt::bot_prompt(&main), identity);
     let prompt = runtime_prompt(&main);
     assert_eq!(prompt, format!("{identity}\n\n{}", SYSTEM_PROMPT.trim()));
     assert!(!prompt.contains("Legacy"));
@@ -51,8 +51,7 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
 fn default_main_and_peer_runtime_prompts_stay_under_400_tokens() {
     let main = crate::agent_manager::default_main_template();
     let main_prompt = runtime_prompt(&main);
-    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_PERSONALITY.trim()));
-    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_RULES.trim()));
+    assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim()));
     assert!(main_prompt.contains(SYSTEM_PROMPT.trim()));
     assert!(
         rushdino_providers::estimate_tokens(&main_prompt) < 400,
@@ -71,6 +70,7 @@ fn default_main_and_peer_runtime_prompts_stay_under_400_tokens() {
     };
     let peer_prompt = runtime_prompt(&peer);
     assert!(peer_prompt.starts_with("# Identity\n\nYou are Reviewer."));
+    assert!(peer_prompt.contains("## Instructions\n\nReview deliverables"));
     assert!(peer_prompt.contains(SYSTEM_PROMPT.trim()));
     assert!(
         rushdino_providers::estimate_tokens(&peer_prompt) < 400,

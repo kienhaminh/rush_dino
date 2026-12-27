@@ -25,7 +25,9 @@ use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button, side_panel, side_panel_share,
     side_panel_width,
 };
-use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
+use crate::views::chat::bot_form::{
+    BotFormError, BotFormValues, build_persist_request, validate_bot_form,
+};
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
 };
@@ -43,14 +45,13 @@ use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
+    pub title_input: Entity<InputState>,
     pub avatar: Option<super::avatar::ResolvedBotAvatar>,
     identity: Rc<()>,
-    pub error: Option<String>,
-    /// The error is about the name (empty or taken), so the Name field shows it.
-    pub name_invalid: bool,
+    pub error: Option<BotFormError>,
     pub saving: bool,
-    /// Enter in Name saves.
-    _submit_on_enter: Subscription,
+    /// Return in either field submits the form.
+    _submit_on_enter: [Subscription; 2],
 }
 
 #[derive(Clone)]
@@ -420,26 +421,31 @@ impl ChatView {
     }
 
     pub(crate) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. QA Reviewer"));
-        let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.save_bot_editor(cx);
-            } else if matches!(event, InputEvent::Change)
-                && let Some(editor) = this.bot_editor.as_mut()
-                && editor.name_invalid
-            {
-                editor.error = None;
-                editor.name_invalid = false;
-                cx.notify();
-            }
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Minh"));
+        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Media Lead"));
+        let submit_on_enter = [&name_input, &title_input].map(|input| {
+            cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_bot_editor(cx);
+                } else if matches!(event, InputEvent::Change)
+                    && let Some(editor) = this.bot_editor.as_mut()
+                    && matches!(
+                        editor.error,
+                        Some(BotFormError::Name(_) | BotFormError::JobTitle(_))
+                    )
+                {
+                    editor.error = None;
+                    cx.notify();
+                }
+            })
         });
         name_input.update(cx, |i, cx| i.focus(window, cx));
         self.bot_editor = Some(BotEditorState {
             name_input,
+            title_input,
             avatar: None,
             identity: Rc::new(()),
             error: None,
-            name_invalid: false,
             saving: false,
             _submit_on_enter: submit_on_enter,
         });
@@ -490,6 +496,7 @@ impl ChatView {
         }
         let values = BotFormValues {
             name: editor.name_input.read(cx).value().to_string(),
+            team_role: editor.title_input.read(cx).value().to_string(),
             avatar: editor
                 .avatar
                 .map(|avatar| crate::models::agents::BotAvatarSpec {
@@ -502,7 +509,6 @@ impl ChatView {
         if let Err(err) = validate_bot_form(&values, &state.agents) {
             if let Some(ed) = &mut self.bot_editor {
                 ed.error = Some(err);
-                ed.name_invalid = true;
             }
             cx.notify();
             return;
@@ -516,7 +522,6 @@ impl ChatView {
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
-            ed.name_invalid = false;
         }
         cx.notify();
 
@@ -532,7 +537,9 @@ impl ChatView {
                                 && Rc::ptr_eq(&editor.identity, &identity)
                             {
                                 editor.saving = false;
-                                editor.error = Some("The active server changed. Try again.".into());
+                                editor.error = Some(BotFormError::Save(
+                                    "The active server changed. Try again.".into(),
+                                ));
                                 cx.notify();
                             }
                         });
@@ -556,7 +563,7 @@ impl ChatView {
                             Err(err) if same_editor => {
                                 if let Some(ed) = &mut this.bot_editor {
                                     ed.saving = false;
-                                    ed.error = Some(err.message);
+                                    ed.error = Some(BotFormError::Save(err.message));
                                 }
                             }
                             Err(_) => {}

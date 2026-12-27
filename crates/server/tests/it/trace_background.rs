@@ -91,7 +91,6 @@ async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
             "name": "courier",
             "description": "Carries mail",
             "systemPrompt": "You carry mail for the team.",
-            "tools": "read",
             "inboxEnabled": true
         }),
     )
@@ -149,7 +148,6 @@ async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
             "name": "courier",
             "description": "Carries mail",
             "systemPrompt": "You carry mail for the team.",
-            "tools": "message_bot",
             "inboxEnabled": true
         }),
     )

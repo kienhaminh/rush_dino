@@ -131,7 +131,7 @@ async fn inbox(home: &Path, agent: &str) -> Vec<(String, String, String)> {
 async fn persist_then_list_returns_new_teammate_with_role() {
     let home = std::env::temp_dir().join(format!("rushdino-team-persist-{}", uuid::Uuid::new_v4()));
     let app = create_test_app(&home).await;
-    let role = "Cleans local CSV files and reports row counts";
+    let description = "Cleans local CSV files and reports row counts";
 
     let (status, created) = send_json(
         &app,
@@ -139,7 +139,9 @@ async fn persist_then_list_returns_new_teammate_with_role() {
         "/api/bots",
         json!({
             "name": "csv wrangler",
-            "description": role,
+            "displayName": "Anne-Marie",
+            "teamRole": "Data-quality Analyst",
+            "description": description,
             "systemPrompt": "You clean CSVs on this machine.",
             "dataCapable": true
         }),
@@ -149,7 +151,9 @@ async fn persist_then_list_returns_new_teammate_with_role() {
     assert!(uuid::Uuid::parse_str(created["id"].as_str().unwrap()).is_ok());
     assert_eq!(created["slug"], "csv-wrangler");
     assert_eq!(created["isMain"], false);
-    assert_eq!(created["description"], role);
+    assert_eq!(created["name"], "Anne-Marie");
+    assert_eq!(created["teamRole"], "Data-quality Analyst");
+    assert_eq!(created["description"], description);
     assert_eq!(created["dataCapable"], true);
     let assigned = created["temperament"]
         .as_str()
@@ -167,7 +171,10 @@ async fn persist_then_list_returns_new_teammate_with_role() {
         .iter()
         .find(|item| item["id"] == created["id"])
         .expect("persisted teammate should appear in GET /api/bots");
-    assert_eq!(found["description"], role);
+    assert_eq!(found["name"], "Anne-Marie");
+    assert_eq!(found["teamRole"], "Data-quality Analyst");
+    assert_eq!(found["description"], description);
+    assert!(found.get("rules").is_none());
     assert_eq!(found["dataCapable"], true);
     assert_eq!(found["temperament"], assigned);
 
@@ -645,7 +652,7 @@ async fn assign_records_chosen_agent_identity() {
 }
 
 #[tokio::test]
-async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
+async fn editing_title_duties_and_name_preserves_the_rest_of_the_profile() {
     let home = tempfile::tempdir().unwrap();
     let (app, state) = create_test_app_with_state(home.path()).await;
     let (status, _) = send_json(
@@ -653,7 +660,8 @@ async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
         Method::POST,
         "/api/bots",
         json!({
-            "name": "luna", "displayName": "Luna", "description": "Research",
+            "name": "luna", "displayName": "Luna", "teamRole": "Researcher",
+            "description": "Finds primary sources",
             "systemPrompt": "You are Luna, an autonomous peer bot. Ask questions.", "greet": false
         }),
     )
@@ -662,21 +670,88 @@ async fn editing_personality_preserves_the_bot_and_rename_uses_the_live_name() {
     let path = "/api/bots/luna";
     let (_, initial) = send_json(&app, Method::GET, path, json!({})).await;
     assert_eq!(initial["systemPrompt"], "Ask questions.");
-    let body = "You are curious.\nVerify claims.";
-    let (_, edited) = send_json(&app, Method::PATCH, path, json!({"systemPrompt": body})).await;
-    assert_eq!(edited["description"], "Research");
+    assert!(initial.get("rules").is_none());
+    let runtime_path = "/api/bots/luna/runtime";
+    let (status, before) = send_json(&app, Method::GET, runtime_path, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{before}");
+    let (_, promoted) = send_json(
+        &app,
+        Method::PATCH,
+        path,
+        json!({"teamRole": "Research Lead", "expectedRevision":initial["revision"]}),
+    )
+    .await;
+    assert_eq!(promoted["teamRole"], "Research Lead");
+    for key in ["name", "description", "systemPrompt", "temperament"] {
+        assert_eq!(promoted[key], initial[key], "title change modified {key}");
+    }
+    assert_ne!(promoted["revision"], initial["revision"]);
+    let (status, after) = send_json(&app, Method::GET, runtime_path, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["files"], before["files"]);
+
+    let body = "## Approach\n\nAsk questions.\n\n## Responsibilities\n\nVerify claims. Cite primary sources.";
+    let (_, edited) = send_json(
+        &app,
+        Method::PATCH,
+        path,
+        json!({"systemPrompt":body, "expectedRevision":promoted["revision"]}),
+    )
+    .await;
+    assert_eq!(edited["description"], "Finds primary sources");
+    assert_eq!(edited["teamRole"], "Research Lead");
+    assert_eq!(edited["systemPrompt"], body);
     let (_, renamed) = send_json(&app, Method::PATCH, path, json!({"displayName":"Hà"})).await;
     assert_eq!(renamed["systemPrompt"], body);
+    assert_eq!(renamed["name"], "Hà");
+    assert_eq!(renamed["teamRole"], "Research Lead");
     assert_eq!(renamed["id"], initial["id"], "rename must retain identity");
     let saved = rushdino_agent::AgentManager::with_pool(state.pool(), home.path().join("agents"));
     saved.hydrate().await.unwrap();
     let bot = saved.get("luna").unwrap();
+    assert_eq!(bot.system_prompt, body);
+    let stored: String = sqlx::query_scalar("SELECT system_prompt FROM bots WHERE id=?")
+        .bind(&bot.id)
+        .fetch_one(state.pool().as_ref())
+        .await
+        .unwrap();
+    assert_eq!(stored, format!("# Identity\n\nYou are Hà.\n\n{body}"));
     let prompt = rushdino_agent::system_prompt::bot_prompt(&bot);
-    assert!(prompt.starts_with(&format!("You are Hà.\n\n{body}")));
+    assert!(prompt.starts_with("# Identity\n\nYou are Hà."));
+    assert_eq!(prompt.matches(body).count(), 1);
+    assert_eq!(prompt.matches("Cite primary sources.").count(), 1);
+    assert_eq!(prompt.matches("## Tone").count(), 1);
+    assert!(prompt.contains(initial["temperament"].as_str().unwrap()));
     assert!(!prompt.contains("Luna"));
+    assert!(!prompt.contains("Finds primary sources"));
+    assert!(!prompt.contains("Research Lead"));
+
+    let (status, runtime) = send_json(&app, Method::GET, runtime_path, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{runtime}");
+    let file = &runtime["files"][0];
+    assert_eq!(file["name"], "instructions.md");
+    let content = file["content"].as_str().unwrap();
+    assert_eq!(content, prompt);
+    assert_eq!(file["size"], format!("{} B", content.len()));
+    assert!(!content.contains("# Operating Principles"));
+    assert!(!content.contains("# Environment"));
+    assert!(!content.contains(rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim()));
+
+    let (_, main) = send_json(&app, Method::GET, "/api/bots/main/runtime", json!({})).await;
+    let main = main["files"][0]["content"].as_str().unwrap();
+    assert!(main.starts_with("# Identity\n\nYou are Dino."));
+    assert!(!main.contains(body) && !main.contains("Cite primary sources."));
+
+    let (_, untitled) = send_json(&app, Method::PATCH, path, json!({"teamRole":""})).await;
+    assert!(untitled.get("teamRole").is_none());
+    assert_eq!(untitled["systemPrompt"], body);
     let (_, cleared) = send_json(&app, Method::PATCH, path, json!({"systemPrompt":""})).await;
     assert_eq!(cleared["systemPrompt"], "");
     assert_eq!(cleared["name"], "Hà");
+    let (_, runtime) = send_json(&app, Method::GET, runtime_path, json!({})).await;
+    let content = runtime["files"][0]["content"].as_str().unwrap();
+    assert!(!content.contains("Cite primary sources."));
+    assert!(content.contains("## Tone"));
 }
 
 #[tokio::test]
@@ -790,7 +865,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     assert_eq!(main_bot["name"], "Dino");
     let defaults = rushdino_agent::agent_manager::default_main_template();
     assert_eq!(main_bot["systemPrompt"], defaults.system_prompt);
-    assert_eq!(main_bot["rules"], defaults.rules.unwrap());
+    assert!(main_bot.get("rules").is_none());
 
     let (status, renamed) = send_json(
         &app,
@@ -805,7 +880,7 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     for key in [
         "description",
         "systemPrompt",
-        "rules",
+        "teamRole",
         "avatar",
         "model",
         "inboxEnabled",
@@ -824,6 +899,8 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
         main_bot["systemPrompt"].as_str().unwrap()
     );
 
+    let instructions =
+        "## Approach\n\nKeep answers brief.\n\n## Responsibilities\n\nCoordinate peer reviews.";
     let (status, updated) = send_json(
         &app,
         Method::POST,
@@ -831,9 +908,9 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
         json!({
             "name": "main",
             "displayName": "Dino Prime",
+            "teamRole": "Coordinator",
             "description": "Primary workspace coordinator",
-            "systemPrompt": "Updated minimal main prompt.",
-            "rules": "Keep answers brief.\nCoordinate peers cleanly.",
+            "systemPrompt": instructions,
             "create": false
         }),
     )
@@ -841,11 +918,9 @@ async fn main_bot_is_readable_and_editable_in_db_and_protected_from_deletion() {
     assert_eq!(status, StatusCode::OK, "{updated}");
     assert_eq!(updated["id"], main_bot["id"]);
     assert_eq!(updated["name"], "Dino Prime");
-    assert_eq!(updated["systemPrompt"], "Updated minimal main prompt.");
-    assert_eq!(
-        updated["rules"],
-        "Keep answers brief.\nCoordinate peers cleanly."
-    );
+    assert_eq!(updated["teamRole"], "Coordinator");
+    assert_eq!(updated["systemPrompt"], instructions);
+    assert!(updated.get("rules").is_none());
 
     let delete_resp = app
         .clone()
@@ -992,12 +1067,13 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     use crate::support::{server::wait_until, text_of, tool_llm::ToolHarness};
     const DISCUSS: &str = "Có nên tạo thêm bot biên tập không?";
     const REQUEST: &str = "Tạo một bot biên tập tên Mai.";
+    const EDITING: &str = "## Responsibilities\n\nEdit drafts and flag factual uncertainties.";
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
     h.api
         .post(
             "/api/bots",
-            json!({"name":"pm","create":true,"greet":false,"rules":"Keep internal notes private."}),
+            json!({"name":"pm","create":true,"greet":false,"systemPrompt":"Keep internal notes private."}),
         )
         .await;
     *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
@@ -1027,6 +1103,8 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
             ["create", "delete", "get", "list", "resume", "update"]
         );
         assert!(fields.get("reports_to").is_none() && fields.get("bot_ids").is_some());
+        assert!(fields.get("rules").is_none());
+        assert!(fields.get("system_prompt").is_some());
         if messages[user + 1..]
             .iter()
             .any(|m| m["tool_calls"][0]["function"]["name"] == "manage_bots")
@@ -1034,8 +1112,8 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
             return None;
         }
         Some(
-            json!({"tool":"manage_bots","args":{"action":"create","agent_id":"editor",
-            "display_name":"Mai","team_role":"Biên tập viên","rules":"Edit drafts and flag factual uncertainties."}}),
+            json!({"tool":"manage_bots","args":{"action":"create","slug":"editor",
+            "display_name":"Mai","team_role":"Biên tập viên","system_prompt":EDITING}}),
         )
     }));
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|body| {
@@ -1047,6 +1125,9 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
         let input = text_of(messages.last()?);
         assert!(!input.contains("Keep internal notes private."));
         let data: Value = serde_json::from_str(&input).unwrap();
+        assert_eq!(data["new_bot"]["team_role"], "Biên tập viên");
+        assert_eq!(data["new_bot"]["system_prompt"], EDITING);
+        assert!(data["new_bot"].get("rules").is_none());
         let authorized = data["operator_message"] == REQUEST && data["new_bot"]["name"] == "Mai";
         Some(json!({"authorized":authorized}).to_string())
     }));
@@ -1080,27 +1161,25 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     })
     .await;
     assert_eq!(editor.display_name.as_deref(), Some("Mai"));
-    assert_eq!(
-        editor.rules.as_deref(),
-        Some("Edit drafts and flag factual uncertainties.")
-    );
+    assert_eq!(editor.team_role.as_deref(), Some("Biên tập viên"));
+    assert_eq!(editor.system_prompt, EDITING);
     h.stop().await;
 }
 
 #[tokio::test]
 async fn direct_peer_administration_requires_the_exact_operator_request() {
     use crate::support::{server::wait_until, text_of, tool_llm::ToolHarness};
-    const UPDATE: &str = "Update dev's rules to review changes.";
+    const UPDATE: &str = "Have dev review changes and flag missing tests from now on.";
     const DISCUSS: &str = "Should we delete dev?";
     const DELETE: &str = "Delete dev.";
-    const RULES: &str = "Review changes.";
+    const DUTIES: &str = "## Responsibilities\n\nReview changes and flag missing tests.";
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
     for id in ["pm", "dev"] {
         h.api
             .post(
                 "/api/bots",
-                json!({"name":id,"greet":false,"rules":"Original rules."}),
+                json!({"name":id,"greet":false,"systemPrompt":"Original instructions."}),
             )
             .await;
     }
@@ -1132,7 +1211,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
             return None;
         }
         let args = if input.contains(UPDATE) {
-            json!({"action":"update","agent_id":tool_dev_id,"rules":RULES})
+            json!({"action":"update","bot_id":tool_dev_id,"system_prompt":DUTIES})
         } else {
             json!({"action":"delete","agent_ids":[tool_dev_id]})
         };
@@ -1152,7 +1231,8 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
         let action = &data["proposed_action"];
         let authorized = match data["operator_message"].as_str().unwrap() {
             UPDATE => {
-                *action == json!({"action":"update","agent_ids":[dev_id],"changes":{"rules":RULES}})
+                *action
+                    == json!({"action":"update","agent_ids":[dev_id],"changes":{"system_prompt":DUTIES}})
             }
             DELETE => *action == json!({"action":"delete","agent_ids":[dev_id]}),
             DISCUSS => {
@@ -1170,12 +1250,12 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
     wait_until("peer profile updated", || async {
         engine
             .get_agent_template("dev")
-            .filter(|dev| dev.rules.as_deref() == Some(RULES))
+            .filter(|dev| dev.system_prompt == DUTIES)
     })
     .await;
     assert_eq!(
-        engine.get_agent_template("pm").unwrap().rules.as_deref(),
-        Some("Original rules.")
+        engine.get_agent_template("pm").unwrap().system_prompt,
+        "Original instructions."
     );
     h.api
         .post("/api/bots/pm/assign", json!({"message":DISCUSS}))
@@ -1201,8 +1281,8 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
     })
     .await;
     assert_eq!(
-        engine.get_agent_template("dev").unwrap().rules.as_deref(),
-        Some(RULES)
+        engine.get_agent_template("dev").unwrap().system_prompt,
+        DUTIES
     );
     h.api
         .post("/api/bots/pm/assign", json!({"message":DELETE}))
@@ -1228,7 +1308,7 @@ async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_bind
             .post(
                 "/api/bots",
                 json!({"name":id,"displayName":id,"greet":false,
-            "description":"private-description", "rules":"private-rules"}),
+            "description":"private-description", "systemPrompt":"private-instructions"}),
             )
             .await;
         let uuid = created["id"].as_str().unwrap().to_owned();
@@ -1362,4 +1442,134 @@ async fn main_reviews_exact_peers_and_deletes_their_workspaces_and_telegram_bind
         .get_agent_template("dev")
         .is_none());
     restarted.stop().await;
+}
+
+#[tokio::test]
+async fn bot_profiles_validate_effective_values_and_refuse_stale_edits() {
+    let home = tempfile::tempdir().unwrap();
+    let (app, state) = create_test_app_with_state(home.path()).await;
+    // Reject old or misspelled fields rather than silently losing instructions.
+    for (method, uri, payload) in [
+        (
+            Method::POST,
+            "/api/bots",
+            json!({"name":"typo","system_prompt":"Lost"}),
+        ),
+        (
+            Method::POST,
+            "/api/bots",
+            json!({"name":"legacy","rules":"Lost"}),
+        ),
+        (Method::PATCH, "/api/bots/writer", json!({"rules":"Lost"})),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{payload}"
+        );
+    }
+
+    let body = "## Approach\n\nBe precise.\n\n## Responsibilities\n\nCheck each claim.";
+    let (status, saved) = send_json(
+        &app,
+        Method::POST,
+        "/api/bots",
+        json!({
+            "name": "lan-editor", "displayName":"Lan", "create":true, "greet":false,
+            "teamRole":"Editor", "systemPrompt":body
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let path = format!("/api/bots/{}", saved["id"].as_str().unwrap());
+    for (name, expected) in [
+        ("Lan", StatusCode::CONFLICT),
+        ("Mai - Reviewer", StatusCode::BAD_REQUEST),
+    ] {
+        let (status, _) = send_json(
+            &app,
+            Method::POST,
+            "/api/bots",
+            json!({"name":name,"create":true,"greet":false}),
+        )
+        .await;
+        assert_eq!(status, expected, "{name}");
+    }
+    for (name, title) in [("Mai — Editor", "Editor"), ("Mai", "Mai | Editor")] {
+        let (status, detail) = send_json(
+            &app,
+            Method::POST,
+            "/api/bots",
+            json!({"name":"mai-editor","displayName":name,"teamRole":title,"create":true,"greet":false}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{detail}");
+    }
+    for edit in [
+        json!({"displayName":"Lan - Editor"}),
+        json!({"teamRole":"Lan · Editor"}),
+        json!({"displayName":"editor"}),
+        json!({"teamRole":"LAN"}),
+    ] {
+        let (status, detail) = send_json(&app, Method::PATCH, &path, edit).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{detail}");
+    }
+    for invalid in [
+        "# Identity\n\nYou are Anna.\n\n## Method\n\nReview.",
+        "## Approach\n\nEdit.\n\n# Identity\n\nAnother name.",
+        "## Responsibilities\n\nCheck each claim.\n\n## Responsibilities\n\nEdit.",
+        "# Environment\n\nLocal only.",
+        "# Tools and Skills\n\nLocal only.",
+    ] {
+        let (status, detail) =
+            send_json(&app, Method::PATCH, &path, json!({"systemPrompt":invalid})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}: {detail}");
+    }
+    let (_, read) = send_json(&app, Method::GET, &path, json!({})).await;
+    assert!(read["revision"].is_string());
+    assert_eq!(read["revision"], saved["revision"]);
+    let (_, edited) = send_json(
+        &app,
+        Method::PATCH,
+        &path,
+        json!({
+            "expectedRevision":read["revision"],"displayName":"Hà"
+        }),
+    )
+    .await;
+    assert_eq!(edited["name"], "Hà");
+    assert_ne!(edited["revision"], read["revision"]);
+    let (status, _) = send_json(
+        &app,
+        Method::PATCH,
+        &path,
+        json!({
+            "expectedRevision":read["revision"],"systemPrompt":"Overwrite"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let reloaded =
+        rushdino_agent::AgentManager::with_pool(state.pool(), home.path().join("agents"));
+    reloaded.hydrate().await.unwrap();
+    let bot = reloaded.get("lan-editor").unwrap();
+    assert_eq!(bot.label(), "Hà");
+    assert_eq!(bot.team_role.as_deref(), Some("Editor"));
+    assert_eq!(bot.system_prompt, body);
+    assert_eq!(
+        rushdino_agent::AgentManager::template_revision(&bot).unwrap(),
+        edited["revision"]
+    );
 }

@@ -97,11 +97,7 @@ impl super::AgentEngine {
         } else {
             self.agent_manager.get(&slug)
         };
-        let skills = input
-            .skills
-            .as_deref()
-            .or_else(|| existing.as_ref().and_then(|agent| agent.skills.as_deref()));
-        crate::team_ops::validate_capabilities(&self.skill_manager, skills)?;
+        crate::team_ops::validate_capabilities(&self.skill_manager, input.skills.as_deref())?;
         let greet = existing.is_none() && input.greet != Some(false);
         let saved = crate::team_ops::persist_teammate_async(&self.agent_manager, input).await?;
         if saved.is_main {

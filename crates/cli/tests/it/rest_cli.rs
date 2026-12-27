@@ -157,7 +157,7 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
         .await;
     assert_eq!(status, 404);
 
-    // CLI `agent update` renames displayName while preserving description
+    // Name, role and instructions can change independently of the team summary.
     let updated = cli(
         home.path(),
         &[
@@ -166,6 +166,10 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
             "software-engineer",
             "--display-name",
             "Linh",
+            "--team-role",
+            "Editor",
+            "--system-prompt",
+            "Flag claims without sources.",
             "--json",
         ],
     )
@@ -174,7 +178,10 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     let updated_json = updated.json();
     assert_eq!(updated_json["id"], bot_id);
     assert_eq!(updated_json["name"], "Linh");
+    assert_eq!(updated_json["teamRole"], "Editor");
     assert_eq!(updated_json["description"], "Offline agent");
+    assert_eq!(updated_json["systemPrompt"], "Flag claims without sources.");
+    assert!(updated_json.get("rules").is_none());
 
     // CLI `agent update` fails cleanly on unknown bot
     let missing = cli(
@@ -195,6 +202,35 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     let got = cli(home.path(), &["agent", "get", "software-engineer"]).await;
     assert_eq!(got.code, 0, "{}", got.stderr);
     assert!(got.stdout.contains("Linh"), "{}", got.stdout);
+    assert!(got.stdout.contains("Team role: Editor"), "{}", got.stdout);
+    assert!(
+        got.stdout
+            .contains("Instructions: Flag claims without sources."),
+        "{}",
+        got.stdout
+    );
+
+    for args in [
+        &[
+            "agent",
+            "create",
+            "--name",
+            "Jen",
+            "--rules",
+            "Check citations.",
+        ][..],
+        &[
+            "agent",
+            "update",
+            "software-engineer",
+            "--rules",
+            "Check citations.",
+        ],
+    ] {
+        let rejected = cli(home.path(), args).await;
+        assert_ne!(rejected.code, 0);
+        assert!(rejected.stderr.contains("--rules"), "{}", rejected.stderr);
+    }
 
     server.stop().await;
 }

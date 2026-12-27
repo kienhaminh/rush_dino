@@ -92,7 +92,6 @@ async fn seed_agent(
             team_role: None,
             description: "test agent".to_owned(),
             system_prompt: format!("You are {name}. Reply briefly."),
-            rules: None,
             icon: None,
             skills: None,
             color: None,

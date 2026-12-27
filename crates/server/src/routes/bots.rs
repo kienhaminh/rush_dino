@@ -47,12 +47,15 @@ pub async fn get_agent(
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAgentRequest {
+    pub expected_revision: Option<String>,
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
     pub display_name: Option<String>,
     #[serde(alias = "position")]
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
     pub team_role: Option<String>,
     pub description: Option<String>,
+    /// Editable Markdown body without the generated introduction or tone.
     pub system_prompt: Option<String>,
-    pub rules: Option<String>,
     pub icon: Option<String>,
     pub skills: Option<String>,
     pub color: Option<String>,
@@ -74,11 +77,11 @@ pub async fn update_agent(
 ) -> Result<Json<AgentListItem>> {
     let input = PersistTeammateInput {
         name: id.clone(),
+        expected_revision: payload.expected_revision,
         display_name: payload.display_name,
         team_role: payload.team_role,
         description: payload.description,
         system_prompt: payload.system_prompt,
-        rules: payload.rules,
         icon: payload.icon,
         skills: payload.skills,
         color: payload.color,

@@ -56,7 +56,7 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
     changed.temperament = Some("shy".to_owned());
     let refusal = persist_teammate(&manager, changed).unwrap_err().to_string();
     assert!(
-        refusal.contains("never changes") && refusal.contains("rules"),
+        refusal.contains("never changes") && refusal.contains("system_prompt"),
         "{refusal}"
     );
 
@@ -134,13 +134,19 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
     let manager = AgentManager::new(dir.clone());
 
     let mut initial = persist_input("reviewer", "Reviews diffs");
-    initial.rules = Some("Audit PR diffs only".to_owned());
+    initial.system_prompt = Some("Audit PR diffs only".to_owned());
     let saved = persist_teammate(&manager, initial).unwrap();
-    assert_eq!(saved.rules.as_deref(), Some("Audit PR diffs only"));
+    assert_eq!(saved.system_prompt, "Audit PR diffs only");
+    assert!(saved.team_role.is_none());
 
-    // An unrelated update preserves existing rules and description when omitted.
-    let kept = persist_teammate(&manager, persist_input("reviewer", "Reviews code diffs")).unwrap();
-    assert_eq!(kept.rules, saved.rules);
+    let mut update = persist_input("reviewer", "Reviews code diffs");
+    update.system_prompt = None;
+    let kept = persist_teammate(&manager, update).unwrap();
+    assert_eq!(kept.system_prompt, saved.system_prompt);
+    assert_eq!(
+        crate::system_prompt::bot_prompt(&kept),
+        crate::system_prompt::bot_prompt(&saved)
+    );
 
     let partial = persist_teammate(
         &manager,
@@ -153,14 +159,14 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
     )
     .unwrap();
     assert_eq!(partial.description, "Reviews code diffs");
-    assert_eq!(partial.rules.as_deref(), Some("Audit PR diffs only"));
+    assert_eq!(partial.system_prompt, "Audit PR diffs only");
 
     // Passing empty strings explicitly clears optional text fields (model_tier still rejects "").
     let cleared = persist_teammate(
         &manager,
         PersistTeammateInput {
             name: "reviewer".to_owned(),
-            rules: Some(String::new()),
+            system_prompt: Some(String::new()),
             avatar: Some(BotAvatarSpec {
                 shape: "Pebble".to_owned(),
                 expression: "Happy".to_owned(),
@@ -170,7 +176,7 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
         },
     )
     .unwrap();
-    assert_eq!(cleared.rules, None);
+    assert!(cleared.system_prompt.is_empty());
     assert_eq!(
         cleared.avatar,
         Some(BotAvatarSpec {
@@ -181,6 +187,34 @@ fn persist_teammate_preserves_description_and_clears_optional_fields() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn editing_a_legacy_profile_only_validates_changed_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = AgentManager::new(dir.path().to_owned());
+    let mut bot = persist_teammate(&manager, persist_input("minh", "Reviews media")).unwrap();
+    bot.team_role = Some("Minh – Trưởng nhóm Media".into());
+    bot.system_prompt = "# Environment\n\nLegacy text.".into();
+    manager.save(&bot).unwrap();
+
+    let edit = PersistTeammateInput {
+        name: bot.id.clone(),
+        team_role: bot.team_role.clone(),
+        system_prompt: Some(bot.system_prompt.clone()),
+        description: Some("Reviews video".into()),
+        ..Default::default()
+    };
+    let saved = persist_teammate(&manager, edit.clone()).unwrap();
+    assert_eq!(saved.team_role, bot.team_role);
+    assert_eq!(saved.system_prompt, bot.system_prompt);
+    assert_eq!(saved.description, "Reviews video");
+    let invalid = PersistTeammateInput {
+        team_role: Some("Minh – Editor".into()),
+        ..edit
+    };
+    assert!(persist_teammate(&manager, invalid).is_err());
+    assert_eq!(manager.get(&bot.id).unwrap(), saved);
 }
 
 // Ways a new bot's color can go wrong: two bots share a color while others are free; an

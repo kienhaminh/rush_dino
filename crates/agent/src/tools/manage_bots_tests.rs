@@ -78,8 +78,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
             display_name: Some("Paper Raptor".to_owned()),
             team_role: None,
             description: "Writes drafts".to_owned(),
-            system_prompt: "You are Paper Raptor.".to_owned(),
-            rules: Some("Keep prose crisp.".to_owned()),
+            system_prompt: "You are Paper Raptor.\n\nKeep prose crisp.".to_owned(),
             icon: Some("🪶".to_owned()),
             skills: Some("writing".to_owned()),
             color: Some("#2563eb".to_owned()),
@@ -122,8 +121,11 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
     assert_eq!(saved.display_name.as_deref(), Some("Linh"));
     assert_eq!(saved.team_role.as_deref(), Some("Writer"));
     assert_eq!(saved.description, "Writes drafts");
-    assert_eq!(saved.system_prompt, "You are Paper Raptor.");
-    assert_eq!(saved.rules.as_deref(), Some("Keep prose crisp."));
+    assert_eq!(saved.system_prompt, "Keep prose crisp.");
+    let instructions = crate::system_prompt::bot_prompt(&saved);
+    assert!(instructions.starts_with("# Identity\n\nYou are Linh."));
+    assert!(!instructions.contains("Paper Raptor"));
+    assert_eq!(instructions.matches("Keep prose crisp.").count(), 1);
     assert_eq!(saved.icon.as_deref(), Some("🪶"));
     assert_eq!(saved.skills.as_deref(), Some("writing"));
     assert_eq!(saved.color.as_deref(), Some("#2563eb"));
@@ -238,7 +240,6 @@ async fn administration_refuses_peer_channel_and_background_callers() {
             team_role: None,
             description: "Scouts".to_owned(),
             system_prompt: "You are Scout.".to_owned(),
-            rules: None,
             icon: None,
             skills: None,
             color: None,
@@ -529,8 +530,8 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
         json!({"action":"delete","agent_ids":[dev,pm]}),
         json!({"action":"delete","agent_ids":[dev,"main"]}),
         json!({"action":"get","agent_id":"pm"}),
-        json!({"action":"update","agent_id":"MAIN","rules":"Test"}),
-        json!({"action":"update","agent_id":"PM","rules":"Test"}),
+        json!({"action":"update","agent_id":"MAIN","system_prompt":"Test"}),
+        json!({"action":"update","agent_id":"PM","system_prompt":"Test"}),
     ] {
         let err = tool
             .execute_with_context(&ctx, args.clone())
@@ -585,29 +586,66 @@ async fn create_takes_lists_and_closed_choices() {
 }
 
 #[tokio::test]
-async fn main_can_evolve_a_role_while_preserving_the_bots_identity() {
+async fn title_and_duties_can_change_independently() {
     let (_dir, manager, tool) = setup().await;
     let ctx = main_operator_turn();
-    for args in [
-        json!({"action":"create","agent_id":"dev","display_name":"June","team_role":"Engineer",
-            "system_prompt":"Methodical and concise.","rules":"Implement and test changes.",
-            "temperament":"diligent"}),
-        json!({"action":"update","agent_id":"dev","rules":"Implement and test changes. Review pull requests."}),
-    ] {
-        tool.execute_with_context(&ctx, args).await.unwrap();
-    }
+    let body = "## Approach\n\nMethodical and concise.\n\n## Responsibilities\n\nImplement and test changes.";
+    let created = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action":"create", "slug":"dev", "display_name":"June", "team_role":"Engineer",
+                "system_prompt":format!("# Identity\n\nYou are June.\n\n{body}"),
+                "description":"Maintains the mobile client", "temperament":"diligent"
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(!created.contains("Implement and test changes."));
+    let original = manager.get("dev").unwrap();
+    assert_eq!(original.system_prompt, body);
+    let prompt = crate::system_prompt::bot_prompt(&original);
+    assert!(prompt.starts_with("# Identity\n\nYou are June."));
+    assert!(!prompt.contains("Engineer"));
+    assert!(!prompt.contains("Maintains the mobile client"));
+
+    tool.execute_with_context(
+        &ctx,
+        json!({
+            "action":"update", "bot_id":original.id, "team_role":"Full-stack Engineer"
+        }),
+    )
+    .await
+    .unwrap();
+    let renamed = manager.get("dev").unwrap();
+    assert_eq!(renamed.team_role.as_deref(), Some("Full-stack Engineer"));
+    assert_eq!(renamed.system_prompt, body);
+    assert_eq!(crate::system_prompt::bot_prompt(&renamed), prompt);
+
+    let revised = format!("{body} Review pull requests.");
+    tool.execute_with_context(
+        &ctx,
+        json!({
+            "action":"update", "bot_id":original.id, "system_prompt":revised
+        }),
+    )
+    .await
+    .unwrap();
     let raw = tool
-        .execute_with_context(&ctx, json!({"action":"get","agent_id":"dev"}))
+        .execute_with_context(&ctx, json!({"action":"get","bot_id":original.id}))
         .await
         .unwrap();
     let settings: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(settings["system_prompt"], "Methodical and concise.");
+    assert_eq!(settings["system_prompt"], revised);
+    assert_eq!(settings["profile"]["display_name"], "June");
+    assert_eq!(settings["profile"]["team_role"], "Full-stack Engineer");
+    assert_eq!(settings["profile"]["description"], original.description);
+    assert_eq!(settings["temperament"], "diligent");
+    assert!(settings["profile"].get("rules").is_none());
     let dev = manager.get("dev").unwrap();
-    let initial = crate::system_prompt::bot_prompt(&dev);
-    assert!(initial.starts_with("You are June."));
-    assert!(!initial.contains("Review pull requests."));
-    assert!(crate::system_prompt::runtime_prompt(&dev)
-        .contains("Implement and test changes. Review pull requests."));
+    let runtime = crate::system_prompt::runtime_prompt(&dev);
+    assert_eq!(runtime.matches("You are June.").count(), 1);
+    assert_eq!(runtime.matches(revised.as_str()).count(), 1);
 }
 
 #[tokio::test]
@@ -712,11 +750,13 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
     let (_dir, manager, tool) = setup().await;
     let mut main = manager.get_main();
     main.description = "Coordinates work".into();
+    main.system_prompt = "Private Main instructions".into();
     main.skills = Some("writing".into());
     manager.save_bot(&main).await.unwrap();
     let mut peer = crate::agent_manager::default_main_template();
     peer.id = "writer".into();
     peer.description = "Writes documentation".into();
+    peer.system_prompt = "Private writer instructions".into();
     peer.skills = Some("writing".into());
     manager.save_bot(&peer).await.unwrap();
 
@@ -733,12 +773,54 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
         let roster: Value = serde_json::from_str(&raw).unwrap();
         let items = roster["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
+        assert!(!raw.contains("Private"));
+        for item in items {
+            assert!(item.get("system_prompt").is_none());
+            assert!(item.get("rules").is_none());
+        }
         let found_raw = tool
             .execute_with_context(&ctx, json!({"action": "get", "bot_id": "main"}))
             .await
             .unwrap();
         let found: Value = serde_json::from_str(&found_raw).unwrap();
         assert_eq!(found["skills"], "writing");
+        assert_eq!(
+            found,
+            *items.iter().find(|item| item["is_main"] == true).unwrap()
+        );
+    }
+}
+
+#[test]
+fn name_and_title_schemas_allow_hyphenated_words_and_reject_combined_labels() {
+    for spec in [
+        &crate::tool_catalog::MANAGE_BOTS,
+        &crate::tool_catalog::MANAGE_BOTS_PEER,
+    ] {
+        for key in ["display_name", "team_role"] {
+            let schema = &spec.parameters["properties"][key];
+            let pattern = regex::Regex::new(schema["pattern"].as_str().unwrap()).unwrap();
+            for allowed in ["Jean-Luc", "Full-stack Engineer", "Trưởng nhóm Media"] {
+                assert!(pattern.is_match(allowed), "{key}: {allowed}");
+            }
+            for invalid in [
+                "Minh – Trưởng nhóm Media",
+                "Minh—Lead",
+                "Minh - Lead",
+                "Minh- Lead",
+                "Minh -Lead",
+                "Minh|Lead",
+                "Minh · Lead",
+                "Minh:Lead",
+                "Minh\nLead",
+                "  ",
+            ] {
+                assert!(!pattern.is_match(invalid), "{key}: {invalid}");
+            }
+            if key == "team_role" {
+                assert!(pattern.is_match(""));
+            }
+        }
     }
 }
 
@@ -771,6 +853,24 @@ async fn create_and_update_validate_display_name_and_team_role() {
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Validation(_)), "{bad_name}: {err}");
+    }
+
+    for bad_title in [
+        "minh",
+        "Minh – Trưởng nhóm Media",
+        "Minh|Lead",
+        "Lead\nEditor",
+    ] {
+        let err = tool
+            .execute_with_context(&ctx, json!({
+                "action":"create", "slug":"minh-media", "display_name":"Minh", "team_role":bad_title
+            }))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, AppError::Validation(_)) && err.to_string().contains("team_role"),
+            "{bad_title}: {err}"
+        );
     }
 
     // Clean create with `position` alias persists team_role and returns it in create/get/list.
@@ -843,6 +943,22 @@ async fn create_and_update_validate_display_name_and_team_role() {
         matches!(bad_update, AppError::Validation(_)),
         "{bad_update}"
     );
+    for bad_title in ["MINH", "Minh — Editor", "Minh- Editor"] {
+        let err = tool
+            .execute_with_context(
+                &ctx,
+                json!({
+                    "action":"update", "bot_id":id, "team_role":bad_title
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)), "{bad_title}: {err}");
+    }
+    assert_eq!(
+        manager.get(&id).unwrap().team_role.as_deref(),
+        Some("Trưởng nhóm Media")
+    );
 
     // Updating team_role to empty string clears it.
     tool.execute_with_context(
@@ -852,4 +968,81 @@ async fn create_and_update_validate_display_name_and_team_role() {
     .await
     .unwrap();
     assert_eq!(manager.get(&id).unwrap().team_role, None);
+}
+
+#[tokio::test]
+async fn checked_profile_edits_preserve_unrelated_fields_and_reject_incomplete_actions() {
+    let (dir, manager, tool) = setup().await;
+    let ctx = main_operator_turn();
+    for args in [
+        json!({"action":"create","slug":"Bad slug","display_name":"B","team_role":"Editor"}),
+        json!({"action":"create","slug":"desktop","display_name":"B","team_role":"Editor"}),
+        json!({"action":"create","slug":"mai","bot_id":"m","display_name":"B","team_role":"Editor"}),
+        json!({"action":"create","slug":"mai","display_name":"Mai","team_role":"Editor","expected_revision":"old"}),
+        json!({"action":"list","system_prompt":"Edit"}),
+    ] {
+        assert!(
+            tool.execute_with_context(&ctx, args.clone()).await.is_err(),
+            "{args}"
+        );
+    }
+    let raw = tool.execute_with_context(&ctx, json!({
+        "action":"create","slug":"mai-review","display_name":"Mai","team_role":"Reviewer",
+        "system_prompt":"## Approach\n\nBe precise.\n\n## Responsibilities\n\nReview drafts.","skills":["writing"]
+    })).await.unwrap();
+    let saved: Value = serde_json::from_str(&raw).unwrap();
+    let id = saved["id"].as_str().unwrap();
+    let get = json!({"action":"get","bot_id":id});
+    let original: Value =
+        serde_json::from_str(&tool.execute_with_context(&ctx, get.clone()).await.unwrap()).unwrap();
+    assert!(original["revision"].is_string());
+    for args in [
+        json!({"action":"update","bot_id":id}),
+        json!({"action":"update","bot_id":id,"skills":["writing"," writing "]}),
+        json!({"action":"update","bot_id":id,"skills":["  "]}),
+        json!({"action":"update","bot_id":id,"display_name":" "}),
+        json!({"action":"update","bot_id":id,"slug":"other"}),
+        json!({"action":"update","bot_id":id,"rules":"Obsolete field"}),
+    ] {
+        assert!(
+            tool.execute_with_context(&ctx, args.clone()).await.is_err(),
+            "{args}"
+        );
+    }
+    std::fs::rename(
+        dir.path().join("skills/writing"),
+        dir.path().join("retired"),
+    )
+    .unwrap();
+    let revised = format!(
+        "{} Flag missing citations.",
+        original["system_prompt"].as_str().unwrap()
+    );
+    tool.execute_with_context(
+        &ctx,
+        json!({"action":"update","bot_id":id,
+            "expected_revision":original["revision"],"system_prompt":revised
+        }),
+    )
+    .await
+    .unwrap();
+    let result = tool
+        .execute_with_context(
+            &ctx,
+            json!({"action":"update","bot_id":id,
+                "expected_revision":original["revision"],"system_prompt":"Overwrite"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(result, AppError::Conflict(_)));
+    let after: Value =
+        serde_json::from_str(&tool.execute_with_context(&ctx, get).await.unwrap()).unwrap();
+    assert_ne!(after["revision"], original["revision"]);
+    assert_eq!(after["system_prompt"], revised);
+    assert_eq!(after["profile"]["skills"], "writing");
+    assert!(after["warnings"][0].as_str().unwrap().contains("writing"));
+    assert_eq!(after["profile"], original["profile"]);
+    assert_eq!(after["temperament"], original["temperament"]);
+    assert_eq!(manager.get(id).unwrap().slug, "mai-review");
 }

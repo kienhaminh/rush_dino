@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use rushdino_common::{AppError, Result};
+use rushdino_common::{bot_identity::NAME_OR_TITLE_PATTERN, AppError, Result};
 
 use super::{
     arg_types::{deserialize_names, EffortArg, ModelTierArg},
@@ -21,7 +21,7 @@ pub enum ManageBotsAction {
     /// List Main and teammates, including descriptions, auto-pause state and assigned skill names.
     #[serde(alias = "list_agents")]
     List,
-    /// Read a bot's profile (editable personality, rules and role on direct desktop requests).
+    /// Read a bot's profile, including its editable instructions on direct desktop requests.
     #[serde(alias = "get_agent")]
     Get,
     /// Add a new bot; it greets the operator first.
@@ -39,28 +39,33 @@ pub enum ManageBotsAction {
 pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
     /// Create only. Short address such as `minh-researcher`. The server assigns the UUID.
+    #[schemars(length(min = 1))]
     pub slug: Option<String>,
     /// Existing bot UUID from manage_bots list
     #[serde(alias = "agent_id")]
+    #[schemars(length(min = 1))]
     pub bot_id: Option<String>,
     /// For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
     #[serde(alias = "agent_ids")]
+    #[schemars(length(min = 1))]
     pub bot_ids: Option<Vec<String>>,
-    /// Short personal name only (1-40 chars, e.g. `Minh`, `An`, `Linh`). Never append a role or
-    /// separator (` - `, ` – `, ` — `, ` · `, ` | `, `: `). Required on create.
+    /// On update, copy the revision from get to guard against concurrent changes.
+    #[schemars(length(min = 1))]
+    pub expected_revision: Option<String>,
+    /// Unique personal name alone, e.g. Minh. Required on create.
+    #[schemars(length(min = 1, max = 40), regex(pattern = NAME_OR_TITLE_PATTERN))]
     pub display_name: Option<String>,
-    /// Short position tag shown beside the bot's name (1-40 chars, e.g. `Media Lead`,
-    /// `Trưởng nhóm Media`, `QA Engineer`). Required on create.
+    /// Public job title alone, e.g. Trưởng nhóm Media. Required on create, empty clears on update.
     #[serde(alias = "position")]
+    #[schemars(length(max = 40), regex(pattern = NAME_OR_TITLE_PATTERN))]
     pub team_role: Option<String>,
     /// One-line team-visible scope summary (<= 160 chars, separate from team_role). Keep private instructions out.
+    #[schemars(length(max = 160))]
     pub description: Option<String>,
-    /// Concise personality, omitting the generated name (empty string clears)
+    /// Complete editable instructions.md body, including style and duties. Omit the generated identity.
     pub system_prompt: Option<String>,
-    /// Lasting role in English. Cover owned work, relevant sources, independent decisions,
-    /// handoffs and when to escalate. Keep unrelated rules on update. Empty string clears.
-    pub rules: Option<String>,
     /// Optional permanent personality trait at creation
+    #[schemars(length(min = 1, max = 80))]
     pub temperament: Option<String>,
     /// Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
     #[serde(default, deserialize_with = "deserialize_names")]
@@ -74,10 +79,77 @@ pub struct ManageBotsArgs {
     pub inbox_enabled: Option<bool>,
     pub model_tier: Option<ModelTierArg>,
     /// Provider profile id (empty string clears)
+    #[schemars(length(max = 120))]
     pub profile_id: Option<String>,
     /// Pinned model id (empty string clears)
+    #[schemars(length(max = 120))]
     pub model: Option<String>,
     pub effort: Option<EffortArg>,
+}
+
+impl ManageBotsArgs {
+    fn validate_action(&self, ctx: &ToolContext) -> Result<()> {
+        let edits = self.display_name.is_some()
+            || self.team_role.is_some()
+            || self.description.is_some()
+            || self.system_prompt.is_some()
+            || self.temperament.is_some()
+            || self.skills.is_some()
+            || self.icon.is_some()
+            || self.color.is_some()
+            || self.avatar.is_some()
+            || self.inbox_enabled.is_some()
+            || self.model_tier.is_some()
+            || self.profile_id.is_some()
+            || self.model.is_some()
+            || self.effort.is_some();
+        if self.expected_revision.is_some() && !matches!(self.action, ManageBotsAction::Update) {
+            return Err(AppError::Validation(
+                "expected_revision is only for update".into(),
+            ));
+        }
+        match self.action {
+            ManageBotsAction::Create => {
+                if let Some(slug) = &self.slug {
+                    if slug.is_empty()
+                        || crate::team_ops::normalize_agent_name(slug) != *slug
+                        || uuid::Uuid::try_parse(slug).is_ok()
+                        || matches!(slug.as_str(), "main" | "desktop")
+                    {
+                        return Err(AppError::Validation(
+                            "Use an unused lowercase ASCII slug like minh-research, distinct from main, desktop and UUIDs".into(),
+                        ));
+                    }
+                }
+            }
+            ManageBotsAction::Update => {
+                // Peer review checks for an empty change after protecting Main and the actor.
+                // Other callers must reach the authorization check before this diagnostic.
+                if !edits && is_main_operator_turn(ctx) {
+                    return Err(AppError::Validation(
+                        "update requires at least one profile field".into(),
+                    ));
+                }
+                if self
+                    .display_name
+                    .as_deref()
+                    .is_some_and(|name| name.trim().is_empty())
+                {
+                    return Err(AppError::Validation("display_name cannot be blank".into()));
+                }
+            }
+            _ if edits => {
+                return Err(AppError::Validation(
+                    "profile fields are only for create or update".into(),
+                ))
+            }
+            ManageBotsAction::List if self.bot_id.is_some() => {
+                return Err(AppError::Validation("use get for one bot".into()))
+            }
+            _ => {}
+        }
+        Ok(())
+    }
 }
 
 /// Peer profile management is scoped to other bots in a direct desktop chat.
@@ -137,6 +209,7 @@ impl TypedTool for ManageBotsTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        args.validate_action(ctx)?;
         if args.slug.is_some()
             && (!matches!(args.action, ManageBotsAction::Create) || args.bot_id.is_some())
         {
@@ -191,11 +264,11 @@ impl TypedTool for ManageBotsTool {
                 };
                 let input = PersistTeammateInput {
                     name: bot,
+                    expected_revision: args.expected_revision,
                     display_name,
                     team_role,
                     description: args.description,
                     system_prompt: args.system_prompt,
-                    rules: args.rules,
                     temperament: args.temperament,
                     icon: args.icon,
                     skills: args.skills.map(|names| names.join(",")),

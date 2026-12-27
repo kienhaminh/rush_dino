@@ -85,8 +85,6 @@ pub struct AgentSummary {
     #[serde(default)]
     pub system_prompt: String,
     #[serde(default)]
-    pub rules: Option<String>,
-    #[serde(default)]
     pub inbox_enabled: bool,
     #[serde(default)]
     pub data_capable: bool,
@@ -165,10 +163,10 @@ pub struct PersistAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub system_prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

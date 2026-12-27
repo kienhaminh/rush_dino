@@ -145,8 +145,8 @@ pub(super) async fn authorize_peer_creation(
     input: &PersistTeammateInput,
 ) -> Result<()> {
     check_peer_fields(input)?;
-    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "team_role": input.team_role, "label": input.description,
-        "rules": input.rules, "personality": input.system_prompt, "skills": input.skills,
+    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "team_role": input.team_role, "description": input.description,
+        "system_prompt": input.system_prompt, "skills": input.skills,
         "temperament": input.temperament, "icon": input.icon, "avatar": input.avatar, "color": input.color,
         "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
         "effort": input.effort, "inbox_enabled": input.inbox_enabled}});
@@ -205,7 +205,7 @@ pub(super) async fn authorize_existing(
     if let Change::Update(input) = change {
         check_peer_fields(input)?;
         let mut changes = json!({"display_name": input.display_name, "team_role": input.team_role, "description": input.description,
-            "rules": input.rules, "system_prompt": input.system_prompt, "skills": input.skills,
+            "system_prompt": input.system_prompt, "skills": input.skills,
             "icon": input.icon, "avatar": input.avatar, "color": input.color,
             "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
             "effort": input.effort, "inbox_enabled": input.inbox_enabled});

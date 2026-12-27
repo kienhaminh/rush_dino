@@ -546,14 +546,10 @@ pub(crate) fn note_bot_identity<'a>(
     agents: &'a [crate::models::AgentSummary],
 ) -> (Option<&'a crate::models::AgentSummary>, String) {
     let agent = agents.iter().find(|a| a.matches_id(id));
-    let raw_name = crate::models::agent_display_name(id, agents);
-    let is_main = id == "main" || agent.is_some_and(|a| a.is_main());
-    let (name, _) = crate::views::chat::roster::split_bot_name_and_role(
-        raw_name,
-        agent.and_then(|a| a.team_role.as_deref()),
-        is_main,
-    );
-    (agent, name)
+    (
+        agent,
+        crate::models::agent_display_name(id, agents).to_owned(),
+    )
 }
 
 /// Developer mode: opens the message's trace (web `MessageTraceButton`).
@@ -769,10 +765,12 @@ mod tests {
             "teamRole": "Backend & Platform Engineer"
         }))
         .unwrap();
+        // A legacy label the server could not safely migrate must remain visible.
         let legacy: crate::models::AgentSummary = serde_json::from_value(serde_json::json!({
             "id": "legacy-owen",
             "slug": "legacy-owen",
             "name": "Owen · Backend & Platform Engineer",
+            "teamRole": "Editor",
             "isMain": false
         }))
         .unwrap();
@@ -780,6 +778,9 @@ mod tests {
 
         assert_eq!(note_bot_identity("main-uuid", &agents).1, "Zulius");
         assert_eq!(note_bot_identity("owen", &agents).1, "Owen");
-        assert_eq!(note_bot_identity("legacy-owen", &agents).1, "Owen");
+        assert_eq!(
+            note_bot_identity("legacy-owen", &agents).1,
+            "Owen · Backend & Platform Engineer"
+        );
     }
 }

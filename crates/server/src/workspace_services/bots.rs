@@ -42,7 +42,9 @@ pub struct AgentListItem {
     pub description: String,
     pub system_prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
+    pub skills: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub inbox_enabled: bool,
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,7 +108,8 @@ pub(crate) fn agent_to_list_item(
         workspace,
         description: agent.description,
         system_prompt: agent.system_prompt,
-        rules: agent.rules,
+        skills: agent.skills,
+        revision: None,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
         temperament: agent.temperament,
@@ -218,11 +221,14 @@ pub(crate) async fn hydrate_agent_item(
     state: &AppState,
     agent: AgentTemplate,
 ) -> Result<AgentListItem> {
-    Ok(hydrate_agent_items(state, vec![agent])
+    let revision = rushdino_agent::AgentManager::template_revision(&agent)?;
+    let mut item = hydrate_agent_items(state, vec![agent])
         .await?
         .into_iter()
         .next()
-        .expect("single agent hydrated into single item"))
+        .expect("single agent hydrated into single item");
+    item.revision = Some(revision);
+    Ok(item)
 }
 
 #[derive(Debug, Serialize)]
@@ -306,13 +312,14 @@ pub(crate) async fn get_agent_runtime(state: &AppState, id: &str) -> Result<Agen
     .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
     let id = &agent.id;
+    let content = rushdino_agent::system_prompt::bot_prompt(&agent);
     let file = AgentFileRecord {
         name: "instructions.md".to_owned(),
         path: format!("db:bots/{id}"),
-        size: format_bytes(agent.system_prompt.len() as u64),
+        size: format_bytes(content.len() as u64),
         updated_at: "Database".to_owned(),
         missing: false,
-        content: agent.system_prompt.clone(),
+        content,
     };
 
     let (tool_sections, skills) = match engine.as_ref() {
@@ -360,6 +367,10 @@ pub(crate) async fn persist_agent(
         Some(engine) => engine.persist_teammate(input).await?,
         None => {
             let offline = offline_agent_manager(&state.runtime).await?;
+            rushdino_agent::team_ops::validate_capabilities(
+                &super::offline_skill_manager(state),
+                input.skills.as_deref(),
+            )?;
             rushdino_agent::persist_teammate_async(&offline, input).await?
         }
     };

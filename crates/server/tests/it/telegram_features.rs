@@ -221,7 +221,7 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
                     Method::POST,
                     "/api/bots",
                     Some(json!({
-                        "name":id,"greet":false,"rules":"Original rules."
+                        "name":id,"greet":false,"systemPrompt":"Original instructions."
                     })),
                 )
                 .await;

@@ -139,6 +139,9 @@ const DETAILS_TOGGLE: ClickAt = |w, _| (w - 26.0, 26.0);
 /// The inspector's "Model" row.
 const SETUP_MODEL: ClickAt = |w, _| (w - 80.0, 691.0);
 
+/// The editable name under the portrait in Bot Info.
+const EDIT_BOT_NAME: ClickAt = |w, _| (w - 170.0, 242.0);
+
 /// The composer's text area, above the window's bottom edge.
 const COMPOSER: ClickAt = |w, h| (w / 2.0 - 40.0, h - 85.0);
 
@@ -436,12 +439,15 @@ fn scenes() -> Vec<Scene> {
         scene("home_question_reply", setup_home_question_reply, false),
         scene("home_computer", setup_home_computer, false),
         scene("home_bot", setup_home_bot, false),
-        click_scene("home_bot_personality", setup_home_bot, |w, _| {
-            (w - 40.0, 547.0)
+        click_scene("home_bot_instructions", setup_home_bot, |w, _| {
+            (w - 40.0, 483.0)
         }),
-        click_scene("home_bot_edit_name", setup_home_bot, |w, _| {
-            (w - 170.0, 133.0)
-        }),
+        click_scene("home_bot_edit_name", setup_home_bot, EDIT_BOT_NAME),
+        Scene {
+            text: Some("Minh – Trưởng nhóm Media"),
+            keys: Some("enter"),
+            ..click_scene("home_bot_edit_name_invalid", setup_home_bot, EDIT_BOT_NAME)
+        },
         scene("home_starting", setup_home_starting, false),
         // Right after connecting to a server: nothing of it has loaded yet.
         scene("home_connecting_fresh", setup_home_connecting_fresh, false),
@@ -622,7 +628,17 @@ fn scenes() -> Vec<Scene> {
         ),
         // The Bots section's "+" button.
         click_scene("home_bot_editor", setup_home, NEW_BOT),
-        // Create bot with no name: the Name field's red edge and the error under the form.
+        Scene {
+            text: Some("Trưởng nhóm Media"),
+            ..steps_scene(
+                "home_bot_editor_title",
+                setup_home,
+                Some(NEW_BOT),
+                &[|w, h| (w / 2.0, h / 2.0 - 156.0)],
+                None,
+            )
+        },
+        // Create bot with no name: the Name field's red edge and its inline error.
         steps_scene(
             "home_bot_editor_invalid",
             setup_home,
@@ -3120,12 +3136,21 @@ fn setup_home_computer(state: &mut AppState) {
 
 fn setup_home_bot(state: &mut AppState) {
     state.active_bot_id = Some("architect".to_owned());
+    if let Some(agent) = state
+        .agents
+        .iter_mut()
+        .find(|agent| agent.id == "architect")
+    {
+        agent.name = "Minh".to_owned();
+        agent.team_role = Some("Trưởng nhóm Media".to_owned());
+        agent.system_prompt = "Be concise.\n\n## Responsibilities\nReview scripts before publication. Flag claims without sources.".to_owned();
+    }
     state.direct_bot_messages = vec![
         team_message(
             "d1",
             "operator",
             "architect",
-            "Where are we on the schema sign-off?",
+            "Is the video script ready?",
             "2026-11-29T17:40:00Z",
             "delivered",
         ),
@@ -3133,7 +3158,7 @@ fn setup_home_bot(state: &mut AppState) {
             "d2",
             "architect",
             "operator",
-            "The Web task remains blocked on schema sign-off. I've drafted the migration and need Reviewer to confirm the lock order.",
+            "One figure still needs a source. I asked Reviewer to check it before we publish.",
             "2026-11-29T17:41:00Z",
             "delivered",
         ),
@@ -3141,7 +3166,7 @@ fn setup_home_bot(state: &mut AppState) {
             "d3",
             "architect",
             "reviewer",
-            "Please review the lock order in the draft migration.",
+            "Please verify the audience figures in the opening scene.",
             "2026-11-29T17:42:00Z",
             "delivered",
         ),
@@ -6268,7 +6293,6 @@ fn fixture_agent(
         workspace: format!("/tmp/agents/{id}"),
         description: description.to_owned(),
         system_prompt: "Curious and direct. Explain tradeoffs clearly.".to_owned(),
-        rules: None,
         inbox_enabled: true,
         data_capable: false,
         temperament: None,

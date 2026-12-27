@@ -231,8 +231,14 @@ async fn domain_commands_drive_skills_config_and_runs() {
         "create",
         "--name",
         "probe",
+        "--display-name",
+        "Minh",
+        "--team-role",
+        "Trưởng nhóm Media",
         "--description",
         "probe",
+        "--prompt",
+        "Review scripts before publication.",
         "--json"
     ]);
     call!(&[
@@ -253,6 +259,13 @@ async fn domain_commands_drive_skills_config_and_runs() {
         4
     );
     assert_eq!(got_probe["description"], "probe", "{got_probe}");
+    assert_eq!(got_probe["name"], "Minh");
+    assert_eq!(got_probe["teamRole"], "Trưởng nhóm Media");
+    assert_eq!(
+        got_probe["systemPrompt"],
+        "Review scripts before publication."
+    );
+    assert!(got_probe.get("rules").is_none());
     let got_main = call!(&["agent", "get", "main", "--json"]).json();
     assert_eq!(got_main["slug"], "main", "{got_main}");
     let main_id = got_main["id"].as_str().unwrap();

@@ -1,14 +1,15 @@
 name: manage_bots
 description: >-
-  Manage other teammates on direct desktop requests and inspect the team roster. Load the
-  manage-bots skill before creating or editing bots. Protect Main and yourself. Use exact IDs from
-  manage_bots list. Infer duties and skills for new roles. Read get before editing and preserve
-  unrelated rules. Use message_bot or group_chat for one-off work. Delete clearly requested peers
-  in one call without reconfirming. Clarify ambiguous targets.
+  Inspect the roster and manage other peers on direct desktop requests. Before creating or editing
+  bots, load the `manage-bots` skill with skill_load unless already provided. Do not manage Main or
+  yourself. Clarify ambiguous targets. Delete clearly requested peers in one call without reconfirming.
 parameters:
   additionalProperties: false
   properties:
     action:
+      description: >-
+        For update, send bot_id and only the fields to change. New bots greet the operator.
+        Deleting a peer removes its private workspace and chats. Shared history stays.
       type: string
       enum:
         - list
@@ -18,22 +19,29 @@ parameters:
         - resume
         - delete
     bot_id:
-      description: Existing bot UUID from manage_bots list
+      description: Exact UUID from list for get, update, resume or single delete.
+      minLength: 1
       type:
         - string
         - 'null'
     bot_ids:
-      description: >-
-        For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
+      description: Batch delete only. Supply distinct peer UUIDs from list instead of bot_id.
       items:
         type: string
+      minItems: 1
       type:
         - array
+        - 'null'
+    expected_revision:
+      description: Update only. Copy the top-level revision from get to reject stale edits.
+      minLength: 1
+      type:
+        - string
         - 'null'
     avatar:
       anyOf:
         - additionalProperties: false
-          description: Procedural face configuration stored per bot in `bots.avatar_json`.
+          description: The bot's portrait.
           properties:
             color:
               type: string
@@ -53,21 +61,23 @@ parameters:
         - string
         - 'null'
     description:
-      description: One-line team-visible scope summary (<= 160 chars, separate from team_role). Keep private instructions out.
+      description: One-line public scope for the roster. Empty string clears.
+      maxLength: 160
       type:
         - string
         - 'null'
     display_name:
-      description: >-
-        Short personal name only (1-40 chars, e.g. `Minh`, `An`, `Linh`). Never append a role or
-        separator (` - `, ` – `, ` — `, ` · `, ` | `, `: `). Required on create.
+      description: Unique personal name alone, e.g. Minh. Required on create.
+      maxLength: 40
+      minLength: 1
+      pattern: &name_or_title '^$|^[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+(?:(?: +|-+)[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+)*$'
       type:
         - string
         - 'null'
     team_role:
-      description: >-
-        Short position tag shown beside the bot's name (1-40 chars, e.g. `Media Lead`,
-        `Trưởng nhóm Media`, `QA Engineer`). Required on create.
+      description: Public job title alone, e.g. Trưởng nhóm Media. Required on create. Empty string clears on update.
+      maxLength: 40
+      pattern: *name_or_title
       type:
         - string
         - 'null'
@@ -101,6 +111,7 @@ parameters:
         - 'null'
     model:
       description: Pinned model id (empty string clears)
+      maxLength: 120
       type:
         - string
         - 'null'
@@ -120,38 +131,33 @@ parameters:
         - type: 'null'
     profile_id:
       description: Provider profile id (empty string clears)
-      type:
-        - string
-        - 'null'
-    rules:
-      description: |-
-        Lasting role contract in English covering four parts: (1) owned work and primary sources,
-        (2) independent decisions within authority, (3) collaboration, handoff and peer-review triggers,
-        and (4) escalation thresholds and expected proof bar. Keep unrelated rules on update. Empty string clears.
+      maxLength: 120
       type:
         - string
         - 'null'
     skills:
       default: null
-      description: >-
-        Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
+      description: Replace all assigned skills with exact names from skill_search. An empty list clears.
       items:
         type: string
       type:
         - array
         - 'null'
     slug:
-      description: Create only. Short address such as `minh-researcher`. The server assigns the UUID.
+      description: Required on create only. Lowercase ASCII address such as minh-researcher.
+      minLength: 1
       type:
         - string
         - 'null'
     system_prompt:
-      description: Concise personality, omitting the generated name (empty string clears)
+      description: Complete editable instructions.md body, including style and duties. Omit the generated identity. Empty string clears.
       type:
         - string
         - 'null'
     temperament:
-      description: Optional permanent personality trait at creation
+      description: Create only. Permanent personality trait on one line.
+      maxLength: 80
+      minLength: 1
       type:
         - string
         - 'null'

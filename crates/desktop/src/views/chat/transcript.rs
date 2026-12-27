@@ -1867,11 +1867,6 @@ fn render_transcript_header(
                 static_presence_avatar(agent, bot_id, f32::from(CONTROL_HEIGHT), presence, cx)
                     .into_any_element()
             };
-            let (display_name, _) = super::roster::split_bot_name_and_role(
-                bot_name,
-                agent.and_then(|a| a.team_role.as_deref()),
-                bot_id == "main",
-            );
             let name_el = if loading {
                 div()
                     .ml_2()
@@ -1890,7 +1885,7 @@ fn render_transcript_header(
                     .min_w_0()
                     .truncate()
                     .text_color(rush.text)
-                    .child(display_name)
+                    .child(bot_name.trim().to_owned())
                     .into_any_element()
             };
             let run_dot = active_run.filter(|r| r.is_active()).map(|run| {

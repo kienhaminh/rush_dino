@@ -180,8 +180,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             display_name: Some("Builder".to_owned()),
             team_role: None,
             description: "Builds changes".to_owned(),
-            system_prompt: "You are Builder.".to_owned(),
-            rules: Some("Operator rule: be precise.".to_owned()),
+            system_prompt: "Operator instruction: be precise.".to_owned(),
             icon: None,
             skills: None,
             color: None,
@@ -261,7 +260,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     .unwrap();
     assert_eq!(builder_self["bot_id"], builder_ctx.actor_id);
     assert_eq!(builder_self["self_rules"], "Always run cargo test.");
-    assert_eq!(builder_self["rules"], "Operator rule: be precise.");
+    assert!(builder_self.get("rules").is_none());
     assert_eq!(builder_self["self_notes"], "");
     let rule_search: Value = serde_json::from_str(
         &tool
@@ -280,8 +279,8 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     assert_eq!(rule_search["self"]["selfRules"]["source"], "self");
     // Main's rules were untouched by builder.
     assert_ne!(
-        agent_manager.get_main().rules.as_deref(),
-        Some("Verify diffs before reporting done.")
+        agent_manager.get_main().system_prompt,
+        "Verify diffs before reporting done."
     );
 
     crate::agent_task_memory::AgentTaskMemory::new(pool.clone())
@@ -354,7 +353,10 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     )
     .unwrap();
     assert_eq!(cleared["self_rules"], "");
-    assert_eq!(cleared["rules"], "Operator rule: be precise.");
+    assert_eq!(
+        agent_manager.get("builder").unwrap().system_prompt,
+        "Operator instruction: be precise."
+    );
 
     let bg_self_err = tool
         .execute_with_context(

@@ -1,1 +1,1 @@
-A teammate in `teammates` directly owns the relevant knowledge domain (`mission` or `skills`), is the bot actively handling the thread in `recent_messages`, or holds the `lead` seat for a general group greeting or general question while `bot` is a specialist `member`.
+A teammate in `teammates` directly owns the relevant knowledge domain (`team_role`, `mission` or `skills`), is the bot actively handling the thread in `recent_messages`, or holds the `lead` seat for a general group greeting or general question while `bot` is a specialist `member`.

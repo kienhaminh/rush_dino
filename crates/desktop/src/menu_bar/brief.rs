@@ -10,7 +10,7 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::parse_operator_message;
 use crate::views::chat::presence::{BotPresence, Work};
-use crate::views::chat::roster::{clean_message_preview, split_bot_name_and_role};
+use crate::views::chat::roster::clean_message_preview;
 
 /// Dino's id for faces and chats, whichever id the server gave it.
 pub(crate) const DINO: &str = "main";
@@ -133,7 +133,7 @@ fn sentence(words: &str) -> String {
 }
 
 pub(crate) fn bot_name(agent: &AgentSummary) -> String {
-    split_bot_name_and_role(&agent.name, agent.team_role.as_deref(), agent.is_main()).0
+    agent.name.trim().to_owned()
 }
 
 pub(crate) fn brief(state: &AppState, now: DateTime<Utc>) -> Brief {

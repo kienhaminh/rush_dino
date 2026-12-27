@@ -234,13 +234,16 @@ async fn guidance_waits_for_a_second_episode_then_passes_its_comprehension_test(
         "a held-out episode and a near-miss, before and after one rephrase"
     );
     assert_eq!(calls(&env, from, "rephrase").len(), 1);
-    let main_prefix: String = main_system.chars().take(300).collect();
+    // Dreaming uses the same bot and shared instructions, without chat delivery guidance.
+    let main = rushdino_agent::agent_manager::default_main_template();
+    let identity = rushdino_agent::system_prompt::bot_prompt(&main);
+    let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+    let expected = format!("{identity}\n\n{shared}");
+    assert!(main_system.starts_with(&expected));
+    assert_eq!(main_system.matches(shared).count(), 1);
     for call in &tested {
         let system = text_of(&call["messages"][0]);
-        assert!(
-            system.starts_with(&main_prefix),
-            "the assembled live system prompt: {system}"
-        );
+        assert_eq!(system, expected, "Dreaming should use the full bot prompt");
         let item = item_of(call);
         let review = text_of(&call["messages"][1]);
         assert!(!system.contains(&item));

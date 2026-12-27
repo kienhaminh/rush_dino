@@ -73,21 +73,29 @@ where
         List(Vec<String>),
         Text(String),
     }
-    Ok(
-        Option::<Names>::deserialize(deserializer)?.map(|names| match names {
-            Names::List(list) => list
-                .into_iter()
-                .map(|name| name.trim().to_owned())
-                .filter(|name| !name.is_empty())
-                .collect(),
-            Names::Text(text) => text
-                .split(',')
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        }),
-    )
+    let names = Option::<Names>::deserialize(deserializer)?;
+    if let Some(Names::List(list)) = &names {
+        if list
+            .iter()
+            .any(|name| name.trim().is_empty() || name.contains(','))
+        {
+            return Err(serde::de::Error::custom(
+                "use one non-empty skill name per entry",
+            ));
+        }
+    }
+    Ok(names.map(|names| match names {
+        Names::List(list) => list
+            .into_iter()
+            .map(|name| name.trim().to_owned())
+            .collect(),
+        Names::Text(text) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    }))
 }
 
 #[cfg(test)]

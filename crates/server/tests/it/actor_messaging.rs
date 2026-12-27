@@ -476,6 +476,7 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
     let (identity, _) = reviewer_system.split_once(shared).unwrap();
     assert!(identity.starts_with("# Identity\n\nYou are reviewer."));
     assert_eq!(identity.matches(REVIEW).count(), 1);
+    assert_eq!(identity.matches("## Tone").count(), 1);
     assert!(identity.contains(reviewer["temperament"].as_str().unwrap()));
     assert!(!reviewer_system.contains("## Role"));
     assert!(!reviewer_system.contains("# Environment"));
