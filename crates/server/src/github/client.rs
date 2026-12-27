@@ -2,62 +2,46 @@
 //! answer only GitHub's own one-line `message` reaches the operator, never headers, URLs or the
 //! rest of the body, and a redirect is an error.
 
-use std::sync::Arc;
-
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
 use rushdino_common::{AppError, Result};
 use serde_json::Value;
 
 use super::account::{Accounts, Token};
 
-pub(crate) const API: &str = "https://api.github.com";
 const MESSAGE_MAX_CHARS: usize = 300;
 
-pub(crate) const SIGNED_OUT: &str = "Not signed in to GitHub on the server's machine. Sign in \
+const SIGNED_OUT: &str = "Not signed in to GitHub on the server's machine. Sign in \
      to GitHub from the task, or run `gh auth login` there.";
 
-/// GitHub's API, as the account behind one token.
-pub struct GithubApi {
-    pub(crate) http: reqwest::Client,
-    pub(crate) base: String,
-    pub(crate) token: Token,
-    pub(crate) accounts: Arc<Accounts>,
-}
-
-impl GithubApi {
-    /// Calls a REST endpoint and returns its JSON answer (`null` for an empty one).
-    pub async fn rest(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
-        self.send(method, path, body).await
-    }
-
-    async fn send(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
-        let mut request = self
-            .http
-            .request(method, format!("{}{path}", self.base))
-            .bearer_auth(&self.token.value)
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
-        if let Some(body) = body {
-            request = request.json(body);
-        }
-        let response = request.send().await.map_err(|_| {
+pub(super) async fn current_user(
+    http: &reqwest::Client,
+    accounts: &Accounts,
+    token: &Token,
+) -> Result<Value> {
+    let response = http
+        .get("https://api.github.com/user")
+        .bearer_auth(&token.value)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|_| {
             AppError::Provider("Could not reach GitHub. Check the connection and try again.".into())
         })?;
-        let status = response.status();
-        let bytes = response.bytes().await.unwrap_or_default();
-        let json: Value = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-        };
-        if status.is_success() {
-            return Ok(json);
-        }
-        if status == StatusCode::UNAUTHORIZED {
-            self.accounts.rejected(&self.token).await;
-        }
-        Err(failure(status, &json))
+    let status = response.status();
+    let bytes = response.bytes().await.unwrap_or_default();
+    let json: Value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    if status.is_success() {
+        return Ok(json);
     }
+    if status == StatusCode::UNAUTHORIZED {
+        accounts.rejected(token).await;
+    }
+    Err(failure(status, &json))
 }
 
 fn unexpected() -> AppError {
@@ -65,7 +49,7 @@ fn unexpected() -> AppError {
 }
 
 /// The error for an answer GitHub refused, with GitHub's own reason where it gave one.
-pub(crate) fn failure(status: StatusCode, body: &Value) -> AppError {
+fn failure(status: StatusCode, body: &Value) -> AppError {
     let reason = reason(body);
     let with_reason = |text: &str| match &reason {
         Some(reason) => format!("{text}: {reason}"),

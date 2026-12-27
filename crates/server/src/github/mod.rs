@@ -4,14 +4,9 @@ pub(crate) mod account;
 mod client;
 pub(crate) mod login;
 
-use std::{
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use rushdino_common::{AppError, Result};
-
-pub(crate) use client::GithubApi;
 
 use crate::config_store::ConfigStore;
 
@@ -20,8 +15,7 @@ pub(crate) const SIGN_IN_TO_GITHUB: &str = "sign in to GitHub on the server's ma
 
 pub(crate) struct GithubService {
     accounts: Arc<account::Accounts>,
-    http: RwLock<reqwest::Client>,
-    base: RwLock<String>,
+    http: reqwest::Client,
     login: login::DeviceLogin,
     /// The last token's account name, so each look at the account need not ask GitHub.
     known_login: tokio::sync::Mutex<Option<(String, String)>>,
@@ -67,8 +61,7 @@ impl GithubService {
     pub(crate) fn new(store: Arc<ConfigStore>) -> Self {
         Self {
             accounts: Arc::new(account::Accounts::new(store)),
-            http: RwLock::new(http_client()),
-            base: RwLock::new(client::API.to_owned()),
+            http: http_client(),
             login: login::DeviceLogin::default(),
             known_login: tokio::sync::Mutex::new(None),
         }
@@ -89,22 +82,22 @@ impl GithubService {
             sign_in: self.login.state(),
             error: None,
         };
-        let Some(api) = self.api().await else {
+        let Some(token) = self.accounts.token().await else {
             return view;
         };
-        view.source = Some(api.token.source);
+        view.source = Some(token.source);
         let known = self.known_login.lock().await.clone();
-        if let Some((_, login)) = known.filter(|(token, _)| *token == api.token.value) {
+        if let Some((_, login)) = known.filter(|(cached, _)| *cached == token.value) {
             view.signed_in = true;
             view.login = Some(login);
             return view;
         }
-        match api.rest(reqwest::Method::GET, "/user", None).await {
+        match client::current_user(&self.http, &self.accounts, &token).await {
             Ok(user) => {
                 view.signed_in = true;
                 view.login = user["login"].as_str().map(str::to_owned);
                 if let Some(login) = &view.login {
-                    *self.known_login.lock().await = Some((api.token.value.clone(), login.clone()));
+                    *self.known_login.lock().await = Some((token.value, login.clone()));
                 }
             }
             Err(AppError::Refused {
@@ -143,33 +136,5 @@ impl GithubService {
     /// Stops a sign-in that waits for the operator.
     pub(crate) fn cancel_sign_in(&self) {
         self.login.cancel();
-    }
-
-    /// GitHub as the account this machine has, if it has one.
-    pub(crate) async fn api(&self) -> Option<GithubApi> {
-        let token = self.accounts.token().await?;
-        Some(GithubApi {
-            http: self.http.read().unwrap_or_else(|e| e.into_inner()).clone(),
-            base: self.base.read().unwrap_or_else(|e| e.into_inner()).clone(),
-            token,
-            accounts: Arc::clone(&self.accounts),
-        })
-    }
-
-    /// Points requests at a stand-in for GitHub and chooses which accounts to read.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn use_github_for_tests(
-        &self,
-        base: &str,
-        gh: Option<std::path::PathBuf>,
-        env: bool,
-    ) {
-        *self.base.write().unwrap_or_else(|e| e.into_inner()) = base.to_owned();
-        *self.http.write().unwrap_or_else(|e| e.into_inner()) = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .build()
-            .unwrap_or_default();
-        self.accounts.set_sources_for_tests(gh, env);
     }
 }

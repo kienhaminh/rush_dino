@@ -132,7 +132,7 @@ impl Accounts {
     }
 
     /// Which sources to read; tests point `gh` at a script or turn it off.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn set_sources_for_tests(&self, gh: Option<PathBuf>, env: bool) {
         *self.gh.write().unwrap_or_else(|e| e.into_inner()) = gh;
         *self.env.write().unwrap_or_else(|e| e.into_inner()) = env;
