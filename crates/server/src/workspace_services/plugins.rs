@@ -7,7 +7,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use sqlx::Row;
 
 use rushdino_common::plugins::{find_plugin, PluginManifest, PLUGINS};
 use rushdino_common::{AppError, Result};
@@ -60,6 +59,7 @@ pub struct UpdatePluginRequest {
     pub enabled: bool,
 }
 
+#[derive(sqlx::FromRow)]
 struct InstalledRow {
     id: String,
     name: String,
@@ -107,30 +107,13 @@ fn sync_disabled_marker(plugin_dir: &Path, enabled: bool) -> Result<()> {
 }
 
 async fn fetch_installed_rows(state: &AppState) -> Result<HashMap<String, InstalledRow>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query_as::<_, InstalledRow>(
         "SELECT id, name, version, description, source, enabled, manifest_json, installed_at \
-         FROM installed_plugins ORDER BY id ASC",
+         FROM installed_plugins",
     )
     .fetch_all(state.pool().as_ref())
     .await?;
-    let mut map = HashMap::new();
-    for row in rows {
-        let id: String = row.try_get("id")?;
-        map.insert(
-            id.clone(),
-            InstalledRow {
-                id,
-                name: row.try_get("name")?,
-                version: row.try_get("version")?,
-                description: row.try_get("description")?,
-                source: row.try_get("source")?,
-                enabled: row.try_get::<i64, _>("enabled")? != 0,
-                manifest_json: row.try_get("manifest_json")?,
-                installed_at: row.try_get("installed_at")?,
-            },
-        );
-    }
-    Ok(map)
+    Ok(rows.into_iter().map(|row| (row.id.clone(), row)).collect())
 }
 
 fn record_from_installed(row: InstalledRow, official: bool) -> PluginRecord {
@@ -430,10 +413,14 @@ pub(crate) async fn update_plugin(
     sync_disabled_marker(&plugins_root(state).join(id), payload.enabled)?;
     invalidate_skills_cache(state);
 
-    let mut installed = fetch_installed_rows(state).await?;
-    let row = installed
-        .remove(id)
-        .ok_or_else(|| AppError::NotFound(format!("plugin is not installed: {id}")))?;
+    let row = sqlx::query_as::<_, InstalledRow>(
+        "SELECT id, name, version, description, source, enabled, manifest_json, installed_at \
+         FROM installed_plugins WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(state.pool().as_ref())
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("plugin is not installed: {id}")))?;
     Ok(record_from_installed(row, find_plugin(id).is_some()))
 }
 

@@ -30,28 +30,51 @@ const BUNDLED_SKILLS: [&str; 5] = [
     "video",
 ];
 
+async fn install_packs(h: &ToolHarness) {
+    for id in ["design-studio", "web-platform"] {
+        let (status, body) = h
+            .api
+            .call(
+                Method::POST,
+                "/api/plugins/install",
+                Some(json!({"id": id})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{id}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn disabling_a_pack_returns_only_that_pack_and_preserves_its_peer() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    install_packs(&h).await;
+
+    let (status, updated) = h
+        .api
+        .call(
+            Method::PATCH,
+            "/api/plugins/web-platform",
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["id"], "web-platform");
+    assert_eq!(updated["enabled"], false);
+    let listed = h.api.get("/api/plugins").await;
+    let items = listed["items"].as_array().unwrap();
+    assert!(items.contains(&updated));
+    assert!(items
+        .iter()
+        .any(|p| p["id"] == "design-studio" && p["enabled"] == true));
+    h.stop().await;
+}
+
 #[tokio::test]
 async fn specialist_can_find_a_pack_and_read_its_local_reference() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
-    let (status, _) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/plugins/install",
-            Some(json!({"id": "design-studio"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/plugins/install",
-            Some(json!({"id": "web-platform"})),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    install_packs(&h).await;
     for (query, name, resource) in [
         ("video editing", "video", "references/editing.md"),
         (
