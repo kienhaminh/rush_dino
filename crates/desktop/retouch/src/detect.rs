@@ -22,7 +22,8 @@ const REVISION: usize = 3;
 
 /// The faces in a picture of BGRA pixels. It can run on several threads at once.
 pub fn find(pixels: &mut [u8], width: usize, height: usize) -> Result<Vec<Face>, String> {
-    if width == 0 || height == 0 || pixels.len() != width * height * 4 {
+    let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4));
+    if pixels.is_empty() || bytes != Some(pixels.len()) {
         return Err("The picture has another size.".into());
     }
     autoreleasepool(|_| {
@@ -51,8 +52,10 @@ pub fn find(pixels: &mut [u8], width: usize, height: usize) -> Result<Vec<Face>,
         Ok(found
             .iter()
             .flat_map(|faces| faces.iter())
-            // SAFETY: as above.
+            // SAFETY: Vision finished the request and we retain its observations while reading them.
             .filter(|face| unsafe { face.confidence() } > 0.5)
+            // SAFETY: The observation is immutable after completion. The returned
+            // landmarks stay retained until points has copied their coordinates.
             .filter_map(|face| points(&*unsafe { face.landmarks() }?))
             .collect())
     })

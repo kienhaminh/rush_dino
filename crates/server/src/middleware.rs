@@ -161,11 +161,14 @@ pub(crate) fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr
     if let Some(crate::remote::ClientIp(ip)) = request.extensions().get() {
         return *ip;
     }
-    let peer_ip = request
+    let Some(peer) = request
         .extensions()
         .get::<ConnectInfo<std::net::SocketAddr>>()
-        .map(|ci| ci.0.ip())
-        .unwrap_or_else(|| "0.0.0.0".parse().unwrap());
+    else {
+        // The fallback rate-limit bucket cannot establish a trusted proxy connection.
+        return std::net::Ipv4Addr::UNSPECIFIED.into();
+    };
+    let peer_ip = peer.0.ip();
 
     // Only honor XFF when the peer is a configured trusted proxy.
     if !trusted_proxies.is_empty() && trusted_proxies.iter().any(|net| net.contains(&peer_ip)) {
@@ -188,6 +191,30 @@ pub(crate) fn extract_ip(request: &Request, trusted_proxies: &[IpNet]) -> IpAddr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forwarded_address_requires_a_known_peer_even_when_all_ipv4_proxies_are_trusted() {
+        let mut request = Request::new(Body::empty());
+        request
+            .headers_mut()
+            .insert("X-Forwarded-For", HeaderValue::from_static("192.0.2.9"));
+        let trusted = ["0.0.0.0/0".parse().unwrap()];
+        assert_eq!(
+            extract_ip(&request, &trusted),
+            std::net::Ipv4Addr::UNSPECIFIED
+        );
+
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(std::net::SocketAddr::from((
+                [192, 0, 2, 1],
+                443,
+            ))));
+        assert_eq!(
+            extract_ip(&request, &trusted),
+            std::net::Ipv4Addr::new(192, 0, 2, 9)
+        );
+    }
 
     #[tokio::test]
     async fn read_bounded_body_handles_empty_and_bounded_payloads() {

@@ -244,6 +244,8 @@ pub(crate) async fn run_bounded(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     #[cfg(unix)]
+    // SAFETY: After fork the child only passes initialized stack values to the
+    // setrlimit syscall wrappers and reads errno. No allocation, locks or logging.
     unsafe {
         command.pre_exec(move || {
             let cpu = libc::rlimit {

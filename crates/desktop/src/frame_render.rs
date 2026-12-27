@@ -202,13 +202,18 @@ pub(crate) mod imp {
     }
 
     define_class!(
+        // SAFETY: This is a main-thread NSObject subclass with Rust-owned ivars.
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[ivars = Ivars]
         struct FrameDelegate;
 
+        // SAFETY: NSObject supplies the protocol methods unchanged.
         unsafe impl NSObjectProtocol for FrameDelegate {}
 
+        // SAFETY: The selectors and argument types match WKNavigationDelegate,
+        // including nullable navigations. WebKit calls on the main thread and
+        // decide invokes its borrowed decision handler exactly once.
         unsafe impl WKNavigationDelegate for FrameDelegate {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(
@@ -276,6 +281,8 @@ pub(crate) mod imp {
                 first: Cell::new(true),
                 reply: RefCell::new(Some(reply)),
             });
+            // SAFETY: The freshly allocated delegate has its ivars installed.
+            // NSObject's init consumes that allocation and returns a +1 object.
             unsafe { msg_send![super(this), init] }
         }
 
@@ -285,7 +292,10 @@ pub(crate) mod imp {
             };
             let ivars = self.ivars();
             let key = ivars.key;
+            // SAFETY: mtm verifies main-thread creation of this snapshot configuration.
             let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+            // SAFETY: The rect matches the hidden view's original bounds. The
+            // positive, finite width is copied from the temporary NSNumber.
             unsafe {
                 config.setRect(NSRect::new(
                     NSPoint::new(0.0, 0.0),
@@ -294,15 +304,20 @@ pub(crate) mod imp {
                 config.setSnapshotWidth(Some(&NSNumber::new_f64(ivars.pixels_wide)));
             }
             let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-                let result = match unsafe { image.as_ref() } {
+                // SAFETY: WebKit supplies nullable objects valid for this
+                // completion. Only owned PNG bytes or an error string escape.
+                let (image, error) = unsafe { (image.as_ref(), error.as_ref()) };
+                let result = match image {
                     Some(image) => png(image),
-                    None => Err(unsafe { error.as_ref() }.map_or_else(
+                    None => Err(error.map_or_else(
                         || "The frame could not be drawn.".to_owned(),
                         |e| e.localizedDescription().to_string(),
                     )),
                 };
                 finish_key(key, result);
             });
+            // SAFETY: The view and config are live on the main thread. WebKit
+            // copies the escaping block, which captures only the job key.
             unsafe {
                 web_view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done)
             };
@@ -329,6 +344,8 @@ pub(crate) mod imp {
             .ok_or("The frame image has no data.")?;
         let rep = NSBitmapImageRep::imageRepWithData(&tiff)
             .ok_or("The frame image could not be read.")?;
+        // SAFETY: The empty properties dictionary has no keys or values of a
+        // mismatched Objective-C type. AppKit uses its default PNG settings.
         let data = unsafe {
             rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
         }
@@ -337,6 +354,14 @@ pub(crate) mod imp {
     }
 
     pub fn render(html: &str, width: f64, height: f64, pixels_wide: f64, reply: Reply) {
+        // f64::clamp preserves NaN. Keep invalid geometry out of AppKit.
+        if ![width, height, pixels_wide]
+            .into_iter()
+            .all(|v| v.is_finite() && v > 0.0)
+        {
+            let _ = reply.send(Err("The frame dimensions are invalid.".to_owned()));
+            return;
+        }
         let Some(mtm) = MainThreadMarker::new() else {
             let _ = reply.send(Err("Frames are drawn on the main thread.".to_owned()));
             return;
@@ -399,20 +424,28 @@ pub(crate) mod imp {
     }
 
     fn compile_rules(source: RuleList, mtm: MainThreadMarker) {
+        // SAFETY: mtm proves this main-thread-only store is requested on
+        // the main thread. The default store can be unavailable.
         let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
             settle_rules(source.name, Err("The sandbox is not available.".to_owned()));
             return;
         };
         let done = RcBlock::new(move |list: *mut WKContentRuleList, error: *mut NSError| {
-            let result = match unsafe { list.as_ref() } {
+            // SAFETY: WebKit lends both nullable objects to the callback. We
+            // retain the list before caching it and copy the error text here.
+            let (list, error) = unsafe { (list.as_ref(), error.as_ref()) };
+            let result = match list {
                 Some(list) => Ok(list.retain()),
-                None => Err(unsafe { error.as_ref() }.map_or_else(
+                None => Err(error.map_or_else(
                     || "The sandbox could not be set up.".to_owned(),
                     |e| e.localizedDescription().to_string(),
                 )),
             };
             settle_rules(source.name, result);
         });
+        // SAFETY: The identifier, encoded rules and completion are all non-null.
+        // WebKit takes its own copies for the asynchronous compilation. The
+        // block captures only static strings and completes on the main thread.
         unsafe {
             store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
                 Some(&NSString::from_str(source.name)),
@@ -443,7 +476,11 @@ pub(crate) mod imp {
             n.set(key.wrapping_add(1));
             key
         });
+        // SAFETY: The rule callback runs on the main thread identified by mtm.
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
+        // SAFETY: This configuration is private until the view is created.
+        // It retains the temporary data store, and the user content controller
+        // retains the compiled rule list on the main thread.
         unsafe {
             config
                 .defaultWebpagePreferences()
@@ -455,17 +492,22 @@ pub(crate) mod imp {
             config.userContentController().addContentRuleList(rules);
         }
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(job.width, job.height));
+        // SAFETY: Initialize a fresh main-thread WKWebView once with the
+        // validated frame and a live configuration, which WebKit copies.
         let view = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
         };
         let delegate =
             FrameDelegate::new(mtm, key, job.width, job.height, job.pixels_wide, job.reply);
+        // SAFETY: FrameDelegate implements the protocol. WebKit holds it
+        // weakly, so LIVE retains both it and the view before loading starts.
         unsafe { view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
         // Frames draw in the light appearance whatever the app's or the Mac's theme, so a frame's
         // picture is the same for everyone (its `prefers-color-scheme` reads light).
-        if let Some(light) =
-            NSAppearance::appearanceNamed(unsafe { objc2_app_kit::NSAppearanceNameAqua })
-        {
+        // SAFETY: AppKit exports this immutable appearance name for the
+        // process lifetime. The lookup runs on the view's main thread.
+        let aqua = unsafe { objc2_app_kit::NSAppearanceNameAqua };
+        if let Some(light) = NSAppearance::appearanceNamed(aqua) {
             view.setAppearance(Some(&light));
         }
         LIVE.with(|live| {
@@ -478,13 +520,31 @@ pub(crate) mod imp {
             )
         });
         let html = NSString::from_str(&job.html);
-        unsafe { view.loadHTMLString_baseURL(&html, None) };
+        // SAFETY: The main-thread view and delegate are retained in LIVE.
+        // WebKit consumes the string during the call and permits a nil base URL.
+        if unsafe { view.loadHTMLString_baseURL(&html, None) }.is_none() {
+            finish_key(key, Err("The frame could not be loaded.".to_owned()));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn invalid_geometry_is_rejected_before_a_web_view_is_created() {
+        for mut reply in [
+            render_html("", f64::NAN, 200.0),
+            render_svg_at_scale("", 300.0, 200.0, f64::NAN),
+        ] {
+            assert_eq!(
+                reply.try_recv(),
+                Ok(Some(Err("The frame dimensions are invalid.".to_owned())))
+            );
+        }
+    }
 
     #[test]
     fn raster_width_tracks_zoom_and_display_density() {

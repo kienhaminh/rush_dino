@@ -47,7 +47,9 @@ fn main() {
     let framework_lib = resolve_framework_lib();
     let framework_cstr =
         CString::new(framework_lib.as_os_str().as_bytes()).expect("invalid framework path");
-    let loaded = unsafe { cef::load_library(Some(&*framework_cstr.as_ptr().cast())) };
+    // SAFETY: The helper loads CEF once before executing the subprocess. The CString
+    // keeps the entire NUL-terminated path readable throughout the synchronous load.
+    let loaded = unsafe { cef::sys::cef_load_library(framework_cstr.as_ptr()) };
     assert_eq!(
         loaded,
         1,

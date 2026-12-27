@@ -505,36 +505,8 @@ fn conversation_selection_prefers_first_existing_when_desktop_absent() {
 
 #[test]
 fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
-    // Environment changes stay in this test-only process and never inspect the caller's secret.
-    if std::env::var_os("RUSHDINO_TEST_LOCAL_CHILD").is_none() {
-        let desktop = tempfile::tempdir().unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "backend_starts_and_fetches_live_endpoints_with_a_retired_web_section",
-                "--nocapture",
-            ])
-            .env("RUSHDINO_TEST_LOCAL_CHILD", "1")
-            .env(
-                "RUSHDINO_DESKTOP_SERVERS_PATH",
-                desktop.path().join("servers.json"),
-            )
-            .env_remove("RUSHDINO_URL")
-            .env_remove("RUSH_DINO_API_SECRET")
-            .env_remove("RUSHDINO_HOME")
-            .env_remove("RUSHDINO_SERVER_BIN")
-            .status()
-            .expect("run isolated local-server test");
-        assert!(
-            status.success(),
-            "isolated local-server test failed: {status}"
-        );
-        return;
-    }
-    let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let server_bin = manifest_dir
-        .join("../..")
-        .join("target/debug")
+    let server_bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/debug")
         .join(SERVER_BINARY_NAME);
     if !server_bin.is_file() {
         eprintln!(
@@ -544,69 +516,43 @@ fn backend_starts_and_fetches_live_endpoints_with_a_retired_web_section() {
         return;
     }
 
+    // Configure only the child before it starts. Other test threads may read the environment.
+    let Some(home) = std::env::var_os("RUSHDINO_TEST_LOCAL_CHILD_HOME") else {
+        let desktop = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "backend_starts_and_fetches_live_endpoints_with_a_retired_web_section",
+                "--nocapture",
+            ])
+            .env("RUSHDINO_TEST_LOCAL_CHILD_HOME", home.path())
+            .env("RUSHDINO_HOME", home.path())
+            .env("RUSHDINO_SERVER_BIN", &server_bin)
+            .env(
+                "RUSHDINO_DESKTOP_SERVERS_PATH",
+                desktop.path().join("servers.json"),
+            )
+            .env_remove("RUSHDINO_URL")
+            .env_remove("RUSH_DINO_API_SECRET")
+            .status()
+            .expect("run isolated local-server test");
+        assert!(
+            status.success(),
+            "isolated local-server test failed: {status}"
+        );
+        return;
+    };
+    assert_eq!(std::env::var_os("RUSHDINO_HOME").as_ref(), Some(&home));
+    let home = std::path::PathBuf::from(home);
+
     let occupied_web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let occupied_port = occupied_web.local_addr().unwrap().port();
-    let home = tempfile_dir("rushdino-desktop-live-e2e");
     fs::write(
         home.join("config.toml"),
         format!("[web]\nenabled = true\nhost = \"127.0.0.1\"\nport = {occupied_port}\n"),
     )
     .unwrap();
-
-    struct EnvGuard {
-        prev_home: Option<std::ffi::OsString>,
-        prev_bin: Option<std::ffi::OsString>,
-        #[cfg(target_os = "macos")]
-        prev_url: Option<std::ffi::OsString>,
-        #[cfg(target_os = "macos")]
-        prev_secret: Option<std::ffi::OsString>,
-        home: std::path::PathBuf,
-    }
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            unsafe {
-                match &self.prev_home {
-                    Some(v) => std::env::set_var("RUSHDINO_HOME", v),
-                    None => std::env::remove_var("RUSHDINO_HOME"),
-                }
-                match &self.prev_bin {
-                    Some(v) => std::env::set_var("RUSHDINO_SERVER_BIN", v),
-                    None => std::env::remove_var("RUSHDINO_SERVER_BIN"),
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    match &self.prev_url {
-                        Some(v) => std::env::set_var("RUSHDINO_URL", v),
-                        None => std::env::remove_var("RUSHDINO_URL"),
-                    }
-                    match &self.prev_secret {
-                        Some(v) => std::env::set_var("RUSH_DINO_API_SECRET", v),
-                        None => std::env::remove_var("RUSH_DINO_API_SECRET"),
-                    }
-                }
-            }
-            let _ = fs::remove_dir_all(&self.home);
-        }
-    }
-
-    let _guard = EnvGuard {
-        prev_home: std::env::var_os("RUSHDINO_HOME"),
-        prev_bin: std::env::var_os("RUSHDINO_SERVER_BIN"),
-        #[cfg(target_os = "macos")]
-        prev_url: std::env::var_os("RUSHDINO_URL"),
-        #[cfg(target_os = "macos")]
-        prev_secret: std::env::var_os("RUSH_DINO_API_SECRET"),
-        home: home.clone(),
-    };
-    unsafe {
-        std::env::set_var("RUSHDINO_HOME", &home);
-        std::env::set_var("RUSHDINO_SERVER_BIN", &server_bin);
-        #[cfg(target_os = "macos")]
-        {
-            std::env::remove_var("RUSHDINO_URL");
-            std::env::remove_var("RUSH_DINO_API_SECRET");
-        }
-    }
 
     #[cfg(target_os = "macos")]
     struct LocalServerFixture(std::process::Child);

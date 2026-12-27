@@ -71,8 +71,10 @@ fn part(file: &[u8], name: &str) -> String {
 /// The body after `old` became `new` in the text, without the letter's own frame.
 fn changed(file: &[u8], old: &str, new: &str) -> Result<String, String> {
     let file = rewrite(DocumentKind::Docx, file, |text| {
-        assert!(text.contains(old), "{text}");
-        Ok(text.replacen(old, new, 1))
+        let (before, after) = text
+            .split_once(old)
+            .ok_or_else(|| format!("missing {old:?} in test document {text:?}"))?;
+        Ok(format!("{before}{new}{after}"))
     })?;
     let body = part(&file, "word/document.xml");
     let body = body.split("<w:body>").nth(1).unwrap();

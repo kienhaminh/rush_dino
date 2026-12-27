@@ -54,6 +54,7 @@ mod macos {
             return;
         };
         let app = NSApplication::sharedApplication(mtm);
+        // SAFETY: On the main thread, the decoded NSImage is non-null and retained through the call.
         unsafe { app.setApplicationIconImage(Some(&icon)) };
     }
 
@@ -86,6 +87,7 @@ mod macos {
         let mut keys: Vec<&NSAboutPanelOptionKey> = Vec::with_capacity(5);
         let mut values: Vec<&AnyObject> = Vec::with_capacity(5);
 
+        // SAFETY: These immutable NSString keys are exported by AppKit for its entire lifetime.
         unsafe {
             keys.push(NSAboutPanelOptionApplicationName);
             values.push(&name);
@@ -98,6 +100,7 @@ mod macos {
         values.push(&copyright);
 
         if let Some(ref icon) = icon {
+            // SAFETY: AppKit owns this immutable NSString constant for the life of the process.
             unsafe {
                 keys.push(NSAboutPanelOptionApplicationIcon);
             }
@@ -105,6 +108,8 @@ mod macos {
         }
 
         let options = NSDictionary::from_slices(&keys, &values);
+        // SAFETY: Each text key maps to an NSString and the optional icon to an NSImage.
+        // The dictionary retains them and the main-thread marker guards the panel call.
         unsafe { app.orderFrontStandardAboutPanelWithOptions(&options) };
     }
 }

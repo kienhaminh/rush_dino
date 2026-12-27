@@ -3,9 +3,10 @@
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::models::canvas::{CanvasDetail, CanvasFrame, CanvasPage, FrameKind};
 use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
@@ -32,26 +33,21 @@ fn root_fd(root: &Path) -> Result<File, String> {
     if !root.is_absolute() {
         return Err("Local root must be an absolute path".into());
     }
-    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(root.as_os_str());
-    let path = CString::new(bytes).map_err(err)?;
     #[cfg(target_os = "macos")]
     let strict = libc::O_NOFOLLOW_ANY;
     #[cfg(not(target_os = "macos"))]
     let strict = libc::O_NOFOLLOW;
-    let fd = unsafe {
-        libc::open(
-            path.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | strict | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    Ok(unsafe { File::from_raw_fd(fd) })
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | strict | libc::O_CLOEXEC)
+        .open(root)
+        .map_err(err)
 }
 
 fn open_at(dir: &File, part: &str, flags: i32) -> Result<File, String> {
     let c = name(part)?;
+    // SAFETY: The directory and NUL-terminated name live through openat. The mode
+    // argument is always supplied for callers that include O_CREAT.
     let fd = unsafe {
         libc::openat(
             dir.as_raw_fd(),
@@ -63,7 +59,58 @@ fn open_at(dir: &File, part: &str, flags: i32) -> Result<File, String> {
     if fd < 0 {
         return Err(io_err(std::io::Error::last_os_error()));
     }
+    // SAFETY: The nonnegative result is a fresh descriptor. Only this File closes it.
     Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn mode_at(dir: &File, part: &CStr) -> std::io::Result<libc::mode_t> {
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: dir and the terminated name stay borrowed. stat is aligned and
+    // exclusively writable for the duration of fstatat.
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            part.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: Successful fstatat initialized st_mode. No other fields are read.
+    Ok(unsafe { (*stat.as_ptr()).st_mode })
+}
+
+fn mkdir_at(dir: &File, part: &CStr, mode: libc::mode_t) -> std::io::Result<()> {
+    // SAFETY: mkdirat borrows the open directory and the NUL-terminated component.
+    if unsafe { libc::mkdirat(dir.as_raw_fd(), part.as_ptr(), mode) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Best-effort cleanup after a failed write. Preserve the original error.
+fn unlink_file_at(dir: &File, leaf: &str) {
+    if let Ok(c) = name(leaf) {
+        // SAFETY: The directory and CString remain live through unlinkat. Zero
+        // flags restrict cleanup to non-directory entries.
+        unsafe {
+            libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0);
+        }
+    }
+}
+
+fn rename_at(from: &File, old: &str, to: &File, new: &str) -> Result<(), String> {
+    let old = name(old)?;
+    let new = name(new)?;
+    // SAFETY: Both directory descriptors and their respective NUL-terminated
+    // names stay live until renameat returns, including same-directory renames.
+    if unsafe { libc::renameat(from.as_raw_fd(), old.as_ptr(), to.as_raw_fd(), new.as_ptr()) } != 0
+    {
+        return Err(err(std::io::Error::last_os_error()));
+    }
+    Ok(())
 }
 
 fn dir(root: &Path, components: &[&str]) -> Result<File, String> {
@@ -94,47 +141,53 @@ fn existing(root: &Path, path: &str) -> Result<File, String> {
     Ok(f)
 }
 
+struct DirStream(std::ptr::NonNull<libc::DIR>);
+
+impl Drop for DirStream {
+    fn drop(&mut self) {
+        // SAFETY: This is the sole owner of a successful fdopendir result.
+        // closedir releases both the stream and the descriptor it adopted.
+        unsafe {
+            libc::closedir(self.0.as_ptr());
+        }
+    }
+}
+
 fn entries(dir: &File) -> Result<Vec<String>, String> {
     // Open a separate directory description so repeated scans start at the beginning.
-    let dot = name(".")?;
-    let fd = unsafe {
-        libc::openat(
-            dir.as_raw_fd(),
-            dot.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
+    let listing = open_at(dir, ".", libc::O_RDONLY | libc::O_DIRECTORY)?;
+    // SAFETY: listing is a fresh readable directory. On failure it still owns
+    // the fd. On success we transfer ownership to the stream before any reads.
+    let stream = unsafe { libc::fdopendir(listing.as_raw_fd()) };
+    let Some(stream) = std::ptr::NonNull::new(stream) else {
+        return Err(err(std::io::Error::last_os_error()));
     };
-    if fd < 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    let stream = unsafe { libc::fdopendir(fd) };
-    if stream.is_null() {
-        unsafe {
-            libc::close(fd);
-        }
-        return Err(err(std::io::Error::last_os_error()));
-    }
+    let _ = listing.into_raw_fd();
+    let stream = DirStream(stream);
     let mut out = Vec::new();
     loop {
-        #[cfg(target_os = "macos")]
-        let errno = unsafe { libc::__error() };
-        #[cfg(not(target_os = "macos"))]
-        let errno = unsafe { libc::__errno_location() };
-        unsafe {
+        // SAFETY: Only this loop accesses the live stream. The errno pointer
+        // belongs to this thread, and we read it immediately after readdir
+        // to distinguish end-of-directory from an error.
+        let (item, code) = unsafe {
+            #[cfg(target_os = "macos")]
+            let errno = libc::__error();
+            #[cfg(not(target_os = "macos"))]
+            let errno = libc::__errno_location();
             *errno = 0;
-        }
-        let item = unsafe { libc::readdir(stream) };
+            let item = libc::readdir(stream.0.as_ptr());
+            (item, *errno)
+        };
         if item.is_null() {
-            let code = unsafe { *errno };
             if code != 0 {
-                unsafe {
-                    libc::closedir(stream);
-                }
                 return Err(err(std::io::Error::from_raw_os_error(code)));
             }
             break;
         }
-        let raw = unsafe { CStr::from_ptr((*item).d_name.as_ptr()) };
+        // SAFETY: readdir guarantees a NUL-terminated name until the next read
+        // or close. Use its raw address because a variable-length dirent can be
+        // shorter than the declared d_name array. Copy accepted names below.
+        let raw = unsafe { CStr::from_ptr((&raw const (*item).d_name).cast()) };
         let Ok(s) = raw.to_str() else {
             continue;
         };
@@ -142,41 +195,21 @@ fn entries(dir: &File) -> Result<Vec<String>, String> {
             out.push(s.to_owned());
         }
     }
-    unsafe {
-        libc::closedir(stream);
-    }
+    drop(stream);
     out.sort();
     let mut seen = std::collections::HashSet::with_capacity(out.len());
     out.retain(|s| seen.insert(s.to_lowercase()));
     Ok(out)
 }
 
-fn set_mtime(f: &File, sec: i64, nsec: i64) -> Result<(), String> {
-    let times = [
-        libc::timespec {
-            tv_sec: 0,
-            tv_nsec: libc::UTIME_OMIT,
-        },
-        libc::timespec {
-            tv_sec: sec as libc::time_t,
-            tv_nsec: nsec as _,
-        },
-    ];
-    if unsafe { libc::futimens(f.as_raw_fd(), times.as_ptr()) } != 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    Ok(())
-}
-
 /// Sets `f`'s modification time after `before`'s so `revision()` advances even on coarse filesystems.
 fn past(f: &File, before: &fs::Metadata, expected: &str) -> Result<(), String> {
-    let base_sec = before.mtime();
-    let base_nsec = before.mtime_nsec().clamp(0, 999_999_999);
-    for delta_ns in [1_i64, 1_000_000_i64, 1_000_000_000_i64] {
-        let total = base_nsec + delta_ns;
-        let sec = base_sec + total / 1_000_000_000;
-        let nsec = total % 1_000_000_000;
-        set_mtime(f, sec, nsec)?;
+    let base = before.modified().map_err(err)?;
+    for delta_ns in [1, 1_000_000, 1_000_000_000] {
+        let next = base
+            .checked_add(Duration::from_nanos(delta_ns))
+            .ok_or("Could not advance file modification time")?;
+        f.set_modified(next).map_err(err)?;
         if revision(&f.metadata().map_err(err)?) != expected {
             return Ok(());
         }
@@ -236,20 +269,10 @@ fn walk(
         let Ok(c) = name(&n) else {
             continue;
         };
-        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        if unsafe {
-            libc::fstatat(
-                dir.as_raw_fd(),
-                c.as_ptr(),
-                stat.as_mut_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } != 0
-        {
+        let Ok(mode) = mode_at(dir, &c) else {
             continue;
-        }
-        let stat = unsafe { stat.assume_init() };
-        if !matches!(stat.st_mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFDIR) {
+        };
+        if !matches!(mode & libc::S_IFMT, libc::S_IFREG | libc::S_IFDIR) {
             continue;
         }
         let Ok(f) = open_at(dir, &n, libc::O_RDONLY) else {
@@ -498,12 +521,8 @@ pub(in crate::client) fn publish_render(
         }
         rename_exclusive(&dir, &temp, &dir, leaf)
     })();
-    if result.is_err()
-        && let Ok(c) = name(&temp)
-    {
-        unsafe {
-            libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0);
-        }
+    if result.is_err() {
+        unlink_file_at(&dir, &temp);
     }
     result
 }
@@ -516,10 +535,7 @@ pub(in crate::client) fn create_bytes(
     let (d, leaf) = parent(root, path)?;
     let mut f = open_at(&d, leaf, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     if let Err(e) = f.write_all(bytes.as_ref()).and_then(|_| f.sync_all()) {
-        let c = name(leaf)?;
-        unsafe {
-            libc::unlinkat(d.as_raw_fd(), c.as_ptr(), 0);
-        }
+        unlink_file_at(&d, leaf);
         return Err(err(e));
     }
     entry(path, &f)
@@ -546,9 +562,8 @@ pub(in crate::client) fn write(
     let temp = format!(".rushdino-{}.tmp", uuid::Uuid::new_v4());
     let mut f = open_at(&d, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     let result = (|| {
-        if unsafe { libc::fchmod(f.as_raw_fd(), (before.mode() & 0o777) as libc::mode_t) } != 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
+        f.set_permissions(fs::Permissions::from_mode(before.mode() & 0o777))
+            .map_err(err)?;
         f.write_all(content).map_err(err)?;
         f.sync_all().map_err(err)?;
         // A save in the same clock tick as the change it replaces would keep that revision,
@@ -563,19 +578,11 @@ pub(in crate::client) fn write(
         {
             return Err("File changed; reload before saving".into());
         }
-        let a = name(&temp)?;
-        let b = name(leaf)?;
-        if unsafe { libc::renameat(d.as_raw_fd(), a.as_ptr(), d.as_raw_fd(), b.as_ptr()) } != 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
+        rename_at(&d, &temp, &d, leaf)?;
         entry(path, &f)
     })();
-    if result.is_err()
-        && let Ok(c) = name(&temp)
-    {
-        unsafe {
-            libc::unlinkat(d.as_raw_fd(), c.as_ptr(), 0);
-        }
+    if result.is_err() {
+        unlink_file_at(&d, &temp);
     }
     result
 }
@@ -602,46 +609,28 @@ pub(in crate::client) fn write_force(
         }
         Err(_) => {
             let c = name(leaf)?;
-            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-            let rc = unsafe {
-                libc::fstatat(
-                    d.as_raw_fd(),
-                    c.as_ptr(),
-                    stat.as_mut_ptr(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
+            return match mode_at(&d, &c) {
+                Ok(_) => Err("Unsupported file or hard link".into()),
+                Err(e) => Err(io_err(e)),
             };
-            if rc == 0 {
-                return Err("Unsupported file or hard link".into());
-            }
-            return Err(io_err(std::io::Error::last_os_error()));
         }
     };
     let expected = revision(&before);
     let temp = format!(".rushdino-{}.tmp", uuid::Uuid::new_v4());
     let mut f = open_at(&d, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     let result = (|| {
-        if unsafe { libc::fchmod(f.as_raw_fd(), (before.mode() & 0o777) as libc::mode_t) } != 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
+        f.set_permissions(fs::Permissions::from_mode(before.mode() & 0o777))
+            .map_err(err)?;
         f.write_all(content).map_err(err)?;
         f.sync_all().map_err(err)?;
         if revision(&f.metadata().map_err(err)?) == expected {
             past(&f, &before, &expected)?;
         }
-        let a = name(&temp)?;
-        let b = name(leaf)?;
-        if unsafe { libc::renameat(d.as_raw_fd(), a.as_ptr(), d.as_raw_fd(), b.as_ptr()) } != 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
+        rename_at(&d, &temp, &d, leaf)?;
         entry(path, &f)
     })();
-    if result.is_err()
-        && let Ok(c) = name(&temp)
-    {
-        unsafe {
-            libc::unlinkat(d.as_raw_fd(), c.as_ptr(), 0);
-        }
+    if result.is_err() {
+        unlink_file_at(&d, &temp);
     }
     result
 }
@@ -649,9 +638,7 @@ pub(in crate::client) fn write_force(
 pub(in crate::client) fn create_folder(root: &Path, path: &str) -> Result<TreeEntry, String> {
     let (d, leaf) = parent(root, path)?;
     let c = name(leaf)?;
-    if unsafe { libc::mkdirat(d.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
-        return Err(err(std::io::Error::last_os_error()));
-    }
+    mkdir_at(&d, &c, 0o755).map_err(err)?;
     entry(
         path,
         &open_at(&d, leaf, libc::O_RDONLY | libc::O_DIRECTORY)?,
@@ -663,30 +650,22 @@ pub(in crate::client) fn trash(root: &Path, path: &str) -> Result<(), String> {
     let _ = existing(root, path)?;
     let (source, leaf) = parent(root, path)?;
     let root = root_fd(root)?;
-    let trash = name(".rushdino-local-trash")?;
-    let rc = unsafe { libc::mkdirat(root.as_raw_fd(), trash.as_ptr(), 0o700) };
-    if rc != 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::AlreadyExists {
-        return Err(err(std::io::Error::last_os_error()));
+    if let Err(e) = mkdir_at(&root, c".rushdino-local-trash", 0o700)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(err(e));
     }
     let bin = open_at(
         &root,
         ".rushdino-local-trash",
         libc::O_RDONLY | libc::O_DIRECTORY,
     )?;
-    let src = name(leaf)?;
-    let dst = name(&format!("{}-{leaf}", uuid::Uuid::new_v4()))?;
-    if unsafe {
-        libc::renameat(
-            source.as_raw_fd(),
-            src.as_ptr(),
-            bin.as_raw_fd(),
-            dst.as_ptr(),
-        )
-    } != 0
-    {
-        return Err(err(std::io::Error::last_os_error()));
-    }
-    Ok(())
+    rename_at(
+        &source,
+        leaf,
+        &bin,
+        &format!("{}-{leaf}", uuid::Uuid::new_v4()),
+    )
 }
 
 fn frames(d: &File, prefix: &str, page: &str) -> Result<Vec<CanvasFrame>, String> {
@@ -779,30 +758,13 @@ fn copy_into(source: &File, target: &File, leaf: &str, depth: usize) -> Result<(
         return Err("Import nesting is too deep".into());
     }
     let meta = source.metadata().map_err(err)?;
-    let c = name(leaf)?;
     if meta.is_dir() {
-        if unsafe { libc::mkdirat(target.as_raw_fd(), c.as_ptr(), 0o755) } != 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
+        mkdir_at(target, &name(leaf)?, 0o755).map_err(err)?;
         let dest = open_at(target, leaf, libc::O_RDONLY | libc::O_DIRECTORY)?;
         for child in entries(source)? {
-            let mut raw = std::mem::MaybeUninit::<libc::stat>::uninit();
             let component = name(&child)?;
-            if unsafe {
-                libc::fstatat(
-                    source.as_raw_fd(),
-                    component.as_ptr(),
-                    raw.as_mut_ptr(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            } != 0
-            {
-                return Err(err(std::io::Error::last_os_error()));
-            }
-            if !matches!(
-                unsafe { raw.assume_init() }.st_mode & libc::S_IFMT,
-                libc::S_IFDIR | libc::S_IFREG
-            ) {
+            let mode = mode_at(source, &component).map_err(err)?;
+            if !matches!(mode & libc::S_IFMT, libc::S_IFDIR | libc::S_IFREG) {
                 continue;
             }
             let f = open_at(source, &child, libc::O_RDONLY)?;
@@ -833,10 +795,7 @@ fn copy_whole(source: &File, target: &File, leaf: &str) -> Result<(), String> {
         .and_then(|()| rename_exclusive(target, &stage, target, leaf));
     // An interrupted directory copy stays hidden for manual recovery.
     if staged.is_err() && source.metadata().map_err(err)?.is_file() {
-        let name = name(&stage)?;
-        unsafe {
-            libc::unlinkat(target.as_raw_fd(), name.as_ptr(), 0);
-        }
+        unlink_file_at(target, &stage);
     }
     staged
 }
@@ -865,18 +824,11 @@ pub(in crate::client) fn import(
         if !visible(leaf) {
             return Err("Cannot import private files".into());
         }
-        let raw = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(source.as_os_str()))
+        let f = File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(source)
             .map_err(err)?;
-        let fd = unsafe {
-            libc::open(
-                raw.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-            )
-        };
-        if fd < 0 {
-            return Err(err(std::io::Error::last_os_error()));
-        }
-        let f = unsafe { File::from_raw_fd(fd) };
         let meta = f.metadata().map_err(err)?;
         if meta.is_dir() {
             let source_path = source.canonicalize().map_err(err)?;
@@ -892,17 +844,10 @@ pub(in crate::client) fn import(
         let mut chosen = leaf.to_owned();
         for suffix in 2..10000 {
             let c = name(&chosen)?;
-            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-            let exists = unsafe {
-                libc::fstatat(
-                    target.as_raw_fd(),
-                    c.as_ptr(),
-                    stat.as_mut_ptr(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                )
-            } == 0;
-            if !exists {
-                break;
+            match mode_at(&target, &c) {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => return Err(err(e)),
             }
             chosen = if ext.is_empty() {
                 format!("{stem} {suffix}")
@@ -934,6 +879,8 @@ fn rename_exclusive(a: &File, old: &str, b: &File, new: &str) -> Result<(), Stri
     let old = name(old)?;
     let new = name(new)?;
     #[cfg(target_os = "macos")]
+    // SAFETY: Both directories and CStrings live through the call. RENAME_EXCL
+    // asks macOS to reject an existing destination atomically.
     let rc = unsafe {
         libc::renameatx_np(
             a.as_raw_fd(),
@@ -944,6 +891,8 @@ fn rename_exclusive(a: &File, old: &str, b: &File, new: &str) -> Result<(), Stri
         )
     };
     #[cfg(target_os = "linux")]
+    // SAFETY: renameat2 borrows both open directory fds and NUL-terminated
+    // names. RENAME_NOREPLACE is a valid stand-alone Linux flag.
     let rc = unsafe {
         libc::renameat2(
             a.as_raw_fd(),
@@ -964,4 +913,48 @@ fn rename_exclusive(a: &File, old: &str, b: &File, new: &str) -> Result<(), Stri
 /// Physical identity used to reconcile atomic replacements in the local catalog.
 pub(in crate::client) fn identity(root: &Path, path: &str) -> Result<String, String> {
     Ok(id(&existing(root, path)?.metadata().map_err(err)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_copy_variable_length_names_and_reopen_the_directory()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let dir = File::open(root.path())?;
+        let names = [1, 8, 73, 255].map(|len| "x".repeat(len));
+        for name in &names {
+            File::create(root.path().join(name))?;
+        }
+        for scan in 1..=2 {
+            let found = entries(&dir)?;
+            if found != names {
+                return Err(format!("unexpected names on directory scan {scan}: {found:?}").into());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn import_rejects_an_overlong_collision_name_before_staging()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        let root = target.path().canonicalize()?;
+        let name = "x".repeat(255);
+        let folder = source.path().join(&name);
+        fs::create_dir(&folder)?;
+        fs::create_dir(root.join(name))?;
+        // The collision suffix would exceed the component limit. No copy should start.
+        if import(&root, "", &[folder]).is_ok() {
+            return Err("import accepted an overlong destination name".into());
+        }
+        let entries = fs::read_dir(root)?.collect::<std::io::Result<Vec<_>>>()?;
+        if entries.len() != 1 {
+            return Err(format!("import left staging files behind: {entries:?}").into());
+        }
+        Ok(())
+    }
 }

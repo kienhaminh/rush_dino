@@ -68,9 +68,28 @@ fn open_inside_unix(
     display_name: &str,
     reject_git: bool,
 ) -> Result<std::fs::File> {
-    use std::ffi::CString;
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::ffi::{CStr, CString};
+    use std::fs::File;
+    use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    fn open_component(dir: &File, part: &CStr, flags: i32) -> std::io::Result<File> {
+        // SAFETY: The directory and NUL-terminated component stay borrowed through openat.
+        // Both callers open for reading without O_CREAT or O_TMPFILE, so no mode is needed.
+        let fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                part.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | flags,
+            )
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: A successful openat returns a fresh descriptor. This File alone closes it.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
 
     let rel = target
         .strip_prefix(canonical_root)
@@ -104,60 +123,23 @@ fn open_inside_unix(
             "`{display_name}` is not a regular file"
         )));
     };
-    let root_c = CString::new(canonical_root.as_os_str().as_bytes()).map_err(|_| {
-        AppError::Validation(format!("`{display_name}` leads outside the Space folder"))
-    })?;
-    // SAFETY: `root_c` is a valid NUL-terminated path; the returned fd is owned by `OwnedFd`.
-    let raw_root_fd = unsafe {
-        libc::open(
-            root_c.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-        )
-    };
-    if raw_root_fd < 0 {
-        return Err(AppError::Validation(format!(
-            "`{display_name}` is not a regular file"
-        )));
-    }
-    let mut dir_fd = unsafe { OwnedFd::from_raw_fd(raw_root_fd) };
+    let mut dir = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
+        .open(canonical_root)
+        .map_err(|_| AppError::Validation(format!("`{display_name}` is not a regular file")))?;
     for dir_name in dirs {
-        // SAFETY: `dir_fd` is a valid open directory fd and `dir_name` is NUL-terminated.
-        let next_fd = unsafe {
-            libc::openat(
-                dir_fd.as_raw_fd(),
-                dir_name.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            )
-        };
-        if next_fd < 0 {
-            return Err(AppError::Validation(format!(
-                "`{display_name}` leads outside the Space folder"
-            )));
-        }
-        dir_fd = unsafe { OwnedFd::from_raw_fd(next_fd) };
+        dir = open_component(&dir, dir_name, libc::O_DIRECTORY).map_err(|_| {
+            AppError::Validation(format!("`{display_name}` leads outside the Space folder"))
+        })?;
     }
-    // SAFETY: `dir_fd` is a valid open directory fd and `last` is NUL-terminated.
-    let file_fd = unsafe {
-        libc::openat(
-            dir_fd.as_raw_fd(),
-            last.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if file_fd < 0 {
-        let err = std::io::Error::last_os_error();
+    open_component(&dir, last, libc::O_NONBLOCK).map_err(|err| {
         if err.raw_os_error() == Some(libc::ELOOP) {
-            return Err(AppError::Validation(format!(
-                "`{display_name}` leads outside the Space folder"
-            )));
+            AppError::Validation(format!("`{display_name}` leads outside the Space folder"))
+        } else {
+            AppError::Validation(format!("`{display_name}` is not a regular file"))
         }
-        return Err(AppError::Validation(format!(
-            "`{display_name}` is not a regular file"
-        )));
-    }
-    Ok(std::fs::File::from(unsafe {
-        OwnedFd::from_raw_fd(file_fd)
-    }))
+    })
 }
 
 fn component_eq(a: Component<'_>, b: Component<'_>) -> bool {

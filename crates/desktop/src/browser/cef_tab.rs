@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use cef::{
@@ -29,6 +30,7 @@ use cef::{
     wrap_jsdialog_handler, wrap_life_span_handler, wrap_load_handler, wrap_request_handler,
     wrap_resource_request_handler,
 };
+use dispatch2::{DispatchQueue, MainThreadBound};
 use gpui::{App, NativeView, Window};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -57,12 +59,16 @@ define_class!(
     impl RushCefHostView {
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, new_size: NSSize) {
+            // SAFETY: Forward AppKit's NSSize unchanged to NSView's void setter on the
+            // same main-thread receiver. Super dispatch bypasses this override.
             let _: () = unsafe { msg_send![super(self), setFrameSize: new_size] };
             self.fit_subviews();
         }
 
         #[unsafe(method(resizeSubviewsWithOldSize:))]
         fn resize_subviews_with_old_size(&self, old_size: NSSize) {
+            // SAFETY: This is NSView's main-thread resize callback. Its superclass
+            // implementation takes the same old NSSize by value and returns void.
             let _: () = unsafe { msg_send![super(self), resizeSubviewsWithOldSize: old_size] };
             self.fit_subviews();
         }
@@ -76,6 +82,8 @@ impl RushCefHostView {
             NSSize::new(width.max(1.0), height.max(1.0)),
         );
         let view = RushCefHostView::alloc(mtm).set_ivars(());
+        // SAFETY: The subclass ivars are initialized. NSView's designated initializer
+        // consumes this fresh main-thread allocation and returns a +1 view for Retained.
         let view: Retained<Self> = unsafe { msg_send![super(view), initWithFrame: frame] };
         view.setAutoresizesSubviews(true);
         view
@@ -312,9 +320,31 @@ fn cef_userfree(s: cef::CefStringUserfree) -> String {
     CefString::from(&s).to_string()
 }
 
+// CEF can acquire and release handlers on its IO thread. Only their shared Arc may
+// cross threads. BrowserTab and the callbacks access the Rc on the AppKit thread.
+struct TabCallbacks(Option<MainThreadBound<Rc<RefCell<TabInner>>>>);
+
+impl TabCallbacks {
+    fn on_main(&self) -> Option<&RefCell<TabInner>> {
+        Some(self.0.as_ref()?.get(MainThreadMarker::new()?))
+    }
+}
+
+impl Drop for TabCallbacks {
+    fn drop(&mut self) {
+        // MainThreadBound normally waits for the main queue on drop. During shutdown
+        // that queue may itself be waiting for CEF's IO thread.
+        if MainThreadMarker::new().is_none()
+            && let Some(state) = self.0.take()
+        {
+            DispatchQueue::main().exec_async(move || drop(state));
+        }
+    }
+}
+
 wrap_dev_tools_message_observer! {
     struct RushDevToolsObserver {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
     }
 
     impl DevToolsMessageObserver {
@@ -324,6 +354,7 @@ wrap_dev_tools_message_observer! {
             method: Option<&CefString>,
             params: Option<&[u8]>,
         ) {
+            let Some(tab) = self.inner.on_main() else { return };
             let method = cef_str(method);
             let Some(bytes) = params else {
                 return;
@@ -338,21 +369,21 @@ wrap_dev_tools_message_observer! {
                             && !is_default
                             && let Some(id) = ctx["id"].as_i64()
                         {
-                            let mut inner = self.inner.borrow_mut();
+                            let mut inner = tab.borrow_mut();
                             inner.inspector_ctx_id = Some(id);
                             inner.sync_inspector_state();
                         }
                     }
                 }
                 "Runtime.executionContextsCleared" => {
-                    self.inner.borrow_mut().inspector_ctx_id = None;
+                    tab.borrow_mut().inspector_ctx_id = None;
                 }
                 "Runtime.bindingCalled" => {
                     if let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes)
                         && val["name"].as_str() == Some(INSPECTOR_BINDING)
                         && let Some(payload) = val["payload"].as_str()
                     {
-                        self.inner.borrow().handle_inspector_message(payload);
+                        tab.borrow().handle_inspector_message(payload);
                     }
                 }
                 _ => {}
@@ -366,7 +397,8 @@ wrap_dev_tools_message_observer! {
             success: i32,
             result: Option<&[u8]>,
         ) {
-            let cb = self.inner.borrow_mut().pending_snapshots.remove(&message_id);
+            let Some(tab) = self.inner.on_main() else { return };
+            let cb = tab.borrow_mut().pending_snapshots.remove(&message_id);
             let Some(cb) = cb else {
                 return;
             };
@@ -395,16 +427,16 @@ wrap_dev_tools_message_observer! {
 
 wrap_life_span_handler! {
     struct RushLifeSpanHandler {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
     }
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            let Some(browser) = browser else {
+            let (Some(tab), Some(browser)) = (self.inner.on_main(), browser) else {
                 return;
             };
             let cloned = browser.clone();
-            let mut inner = self.inner.borrow_mut();
+            let mut inner = tab.borrow_mut();
             if inner.browser.is_some() {
                 return;
             }
@@ -436,8 +468,9 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
+            let Some(tab) = self.inner.on_main() else { return 1 };
             let url = cef_str(target_url);
-            let inner = self.inner.borrow();
+            let inner = tab.borrow();
             if !url.is_empty() && (!url_scheme_allowed(&url) || url_is_blocked_api(&url, inner.blocked_port)) {
                 return 1;
             }
@@ -456,10 +489,11 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let Some(tab) = self.inner.on_main() else { return };
             if let Some(browser) = browser {
                 cef_runtime::unregister_browser(browser.identifier());
             }
-            let mut inner = self.inner.borrow_mut();
+            let mut inner = tab.borrow_mut();
             inner.devtools_reg = None;
             inner.browser = None;
         }
@@ -468,7 +502,7 @@ wrap_life_span_handler! {
 
 wrap_load_handler! {
     struct RushLoadHandler {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
     }
 
     impl LoadHandler {
@@ -479,8 +513,8 @@ wrap_load_handler! {
             can_go_back: i32,
             can_go_forward: i32,
         ) {
-            let inner = self.inner.clone();
-            let mut state = inner.borrow_mut();
+            let Some(tab) = self.inner.on_main() else { return };
+            let mut state = tab.borrow_mut();
             state.nav.is_loading = is_loading != 0;
             state.nav.can_go_back = can_go_back != 0;
             state.nav.can_go_forward = can_go_forward != 0;
@@ -494,8 +528,8 @@ wrap_load_handler! {
             _http_status_code: i32,
         ) {
             let is_main = frame.is_some_and(|f| f.is_main() != 0);
-            if is_main {
-                let mut state = self.inner.borrow_mut();
+            if is_main && let Some(tab) = self.inner.on_main() {
+                let mut state = tab.borrow_mut();
                 state.sync_inspector_state();
             }
         }
@@ -521,8 +555,8 @@ wrap_load_handler! {
             } else {
                 format!("{msg} ({url})")
             };
-            if !text.trim().is_empty() {
-                self.inner.borrow().emit(BrowserEvent::PageError(text));
+            if !text.trim().is_empty() && let Some(tab) = self.inner.on_main() {
+                tab.borrow().emit(BrowserEvent::PageError(text));
             }
         }
     }
@@ -530,7 +564,7 @@ wrap_load_handler! {
 
 wrap_display_handler! {
     struct RushDisplayHandler {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
     }
 
     impl DisplayHandler {
@@ -543,19 +577,22 @@ wrap_display_handler! {
             if !frame.is_some_and(|f| f.is_main() != 0) {
                 return;
             }
-            let mut state = self.inner.borrow_mut();
+            let Some(tab) = self.inner.on_main() else { return };
+            let mut state = tab.borrow_mut();
             state.nav.url = cef_str(url);
             state.emit_nav();
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
-            let mut state = self.inner.borrow_mut();
+            let Some(tab) = self.inner.on_main() else { return };
+            let mut state = tab.borrow_mut();
             state.nav.title = cef_str(title);
             state.emit_nav();
         }
 
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
-            let mut state = self.inner.borrow_mut();
+            let Some(tab) = self.inner.on_main() else { return };
+            let mut state = tab.borrow_mut();
             state.nav.progress = progress;
             state.emit_nav();
         }
@@ -569,7 +606,8 @@ wrap_display_handler! {
             line: i32,
         ) -> i32 {
             if level == LogSeverity::ERROR || level == LogSeverity::FATAL {
-                let mut state = self.inner.borrow_mut();
+                let Some(tab) = self.inner.on_main() else { return 0 };
+                let mut state = tab.borrow_mut();
                 if state.error_count < MAX_CONSOLE_ERRORS {
                     let msg = cef_str(message);
                     if !msg.trim().is_empty() {
@@ -617,7 +655,7 @@ wrap_resource_request_handler! {
 
 wrap_request_handler! {
     struct RushRequestHandler {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
         blocked_port: Option<u16>,
     }
 
@@ -660,14 +698,16 @@ wrap_request_handler! {
             _error_code: i32,
             _error_string: Option<&CefString>,
         ) {
-            self.inner.borrow().emit(BrowserEvent::ProcessTerminated);
+            if let Some(tab) = self.inner.on_main() {
+                tab.borrow().emit(BrowserEvent::ProcessTerminated);
+            }
         }
     }
 }
 
 wrap_download_handler! {
     struct RushDownloadHandler {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
     }
 
     impl DownloadHandler {
@@ -687,12 +727,12 @@ wrap_download_handler! {
             suggested_name: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
-            let Some(item) = download_item else {
+            let (Some(tab), Some(item)) = (self.inner.on_main(), download_item) else {
                 return 0;
             };
             let path = non_colliding_download_path(&cef_str(suggested_name));
             let path_str = path.to_string_lossy().into_owned();
-            self.inner.borrow_mut().downloads.insert(item.id(), path);
+            tab.borrow_mut().downloads.insert(item.id(), path);
             if let Some(cb) = callback {
                 cb.cont(Some(&CefString::from(path_str.as_str())), 0);
             }
@@ -705,27 +745,25 @@ wrap_download_handler! {
             download_item: Option<&mut DownloadItem>,
             _callback: Option<&mut DownloadItemCallback>,
         ) {
-            let Some(item) = download_item else {
+            let (Some(tab), Some(item)) = (self.inner.on_main(), download_item) else {
                 return;
             };
             let id = item.id();
             if item.is_complete() != 0 {
-                if let Some(path) = self.inner.borrow_mut().downloads.remove(&id) {
+                // Release the mutable borrow before notifying the app from CEF's callback.
+                let path = tab.borrow_mut().downloads.remove(&id);
+                if let Some(path) = path {
                     let filename = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("download")
                         .to_owned();
-                    self.inner
-                        .borrow()
-                        .emit(BrowserEvent::DownloadFinished { filename, path });
+                    tab.borrow().emit(BrowserEvent::DownloadFinished { filename, path });
                 }
             } else if item.is_canceled() != 0
-                && self.inner.borrow_mut().downloads.remove(&id).is_some()
+                && tab.borrow_mut().downloads.remove(&id).is_some()
             {
-                self.inner
-                    .borrow()
-                    .emit(BrowserEvent::DownloadFailed("Download canceled".to_owned()));
+                tab.borrow().emit(BrowserEvent::DownloadFailed("Download canceled".to_owned()));
             }
         }
     }
@@ -809,7 +847,7 @@ wrap_jsdialog_handler! {
 
 wrap_client! {
     struct RushCefClient {
-        inner: Rc<RefCell<TabInner>>,
+        inner: Arc<TabCallbacks>,
         blocked_port: Option<u16>,
     }
 
@@ -866,7 +904,8 @@ impl BrowserTab {
         let mtm = MainThreadMarker::new()
             .ok_or_else(|| "Browser tabs must be created on the main thread.".to_owned())?;
         let host_view = RushCefHostView::new(size.0, size.1, mtm);
-        // Attach the host NSView to GPUI's window hierarchy before creating the child CEF browser.
+        // SAFETY: This freshly retained NSView has no parent. GPUI retains the host and
+        // controls its frame and hierarchy. CEF is added only as its child below.
         let native_view = unsafe { NativeView::new(NonNull::from(&*host_view).cast(), window, cx) }
             .map_err(|e| format!("Could not attach browser view: {e}"))?;
 
@@ -903,7 +942,8 @@ impl BrowserTab {
         window_info.runtime_style = RuntimeStyle::ALLOY;
 
         let browser_settings = BrowserSettings::default();
-        let mut client: Client = RushCefClient::new(inner.clone(), blocked_port);
+        let callbacks = Arc::new(TabCallbacks(Some(MainThreadBound::new(inner.clone(), mtm))));
+        let mut client: Client = RushCefClient::new(callbacks.clone(), blocked_port);
         let mut req_ctx = if private {
             cef::request_context_create_context(Some(&RequestContextSettings::default()), None)
         } else {
@@ -925,7 +965,8 @@ impl BrowserTab {
             if state.browser.is_none() {
                 cef_runtime::register_browser(&browser);
                 let reg = browser.host().and_then(|host| {
-                    let mut obs: DevToolsMessageObserver = RushDevToolsObserver::new(inner.clone());
+                    let mut obs: DevToolsMessageObserver =
+                        RushDevToolsObserver::new(callbacks.clone());
                     host.add_dev_tools_message_observer(Some(&mut obs))
                 });
                 state.browser = Some(browser);

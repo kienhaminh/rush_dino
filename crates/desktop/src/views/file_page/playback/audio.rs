@@ -43,13 +43,18 @@ impl Prepared {
     fn seek(&self, seconds: f64) -> bool {
         // The device can finish opening after the last frame. AVAudioPlayer
         // wraps a seek at or beyond the end back to the start of the clip.
+        // SAFETY: new retains an AVAudioPlayer on this worker. Its duration
+        // getter returns NSTimeInterval (f64).
         let duration: f64 = unsafe { msg_send![&self.0, duration] };
         if !(0.0..duration).contains(&seconds) {
             return false;
         }
         // Re-seeking flushes the prepared audio. Allow rounding to one sample.
+        // SAFETY: currentTime on the same live player also returns NSTimeInterval.
         let current: f64 = unsafe { msg_send![&self.0, currentTime] };
         if (current - seconds).abs() > 1.0 / 48_000.0 {
+            // SAFETY: The player's void setter takes an NSTimeInterval. The
+            // range check above keeps the seek within this track.
             let _: () = unsafe { msg_send![&self.0, setCurrentTime: seconds] };
         }
         true
@@ -57,6 +62,8 @@ impl Prepared {
 
     pub(super) fn prepare_at(&mut self, seconds: f64) -> bool {
         self.pause();
+        // SAFETY: The retained, paused AVAudioPlayer is used only by this
+        // worker. prepareToPlay takes no arguments and objc2 converts its BOOL.
         autoreleasepool(|_| self.seek(seconds) && unsafe { msg_send![&self.0, prepareToPlay] })
     }
 
@@ -66,6 +73,8 @@ impl Prepared {
                 return false;
             }
             // A preloaded successor uses the same cut deadline as its video.
+            // SAFETY: Both play methods on this retained AVAudioPlayer return
+            // BOOL. playAtTime: takes an NSTimeInterval in its own device clock.
             unsafe {
                 if delay.is_zero() {
                     msg_send![&self.0, play]
@@ -78,12 +87,16 @@ impl Prepared {
     }
 
     pub(super) fn pause(&self) {
+        // SAFETY: The worker owns a live AVAudioPlayer. pause is a void,
+        // zero-argument message even when playback has not started.
         autoreleasepool(|_| unsafe { msg_send![&self.0, pause] })
     }
 }
 
 impl Drop for Prepared {
     fn drop(&mut self) {
+        // SAFETY: The AVAudioPlayer is still retained until after Drop runs
+        // on its worker. stop takes no arguments and returns void.
         autoreleasepool(|_| unsafe { msg_send![&self.0, stop] })
     }
 }

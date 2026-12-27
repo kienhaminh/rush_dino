@@ -59,9 +59,13 @@ impl Display {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<(Self, NativeView)> {
+        objc2::MainThreadMarker::new()?;
         raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
         // SAFETY: Created on the UI thread, unattached, and retained through attachment.
         let surface = Surface(NonNull::new(unsafe { rd_view_new() })?);
+        // SAFETY: rd_view_new returned a retained RDVideoView (an NSView) with
+        // no superview. GPUI retains it and owns its hierarchy and layout.
+        // Display only submits video samples to its renderer.
         let view = unsafe { NativeView::new(surface.0, window, cx) }.ok()?;
         Some((Self(Arc::new(Mutex::new(surface))), view))
     }
@@ -73,48 +77,65 @@ impl Display {
         restart: bool,
         active: impl FnOnce() -> bool,
     ) -> bool {
-        let view = self.0.lock().unwrap();
+        // Treat an interrupted submission like any other renderer failure.
+        let Ok(view) = self.0.lock() else {
+            return false;
+        };
         // SAFETY: Both handles stay live during submission. The renderer retains
         // queued buffers until presentation. Discard retired streams after locking.
         !active() || unsafe { rd_present(view.0.as_ptr(), pixel.0.as_ptr(), deadline, restart) }
     }
 }
 
-pub(super) struct Reader(Arc<Cancellation>);
+pub(super) struct Reader {
+    cancellation: Arc<Cancellation>,
+}
 
-pub(super) enum Cancellation {
+pub(super) struct Cancellation(ReaderHandle);
+
+enum ReaderHandle {
     Preview(NonNull<c_void>),
     Source(NonNull<c_void>),
 }
 
-// SAFETY: The decoder worker alone calls next. The only concurrent operation
-// is cancellation, which sets an atomic flag. Arc keeps the reader alive.
+// SAFETY: The retained readers are not UI objects. The last Arc releases
+// the reader via its matching drop function after all native calls return.
 unsafe impl Send for Cancellation {}
+// SAFETY: Reader::next needs exclusive access to the sole Reader. Shared
+// handles can only cancel, which atomically sets _cancelled in both readers.
 unsafe impl Sync for Cancellation {}
 
 impl Reader {
+    fn new(handle: ReaderHandle) -> Self {
+        Self {
+            cancellation: Arc::new(Cancellation(handle)),
+        }
+    }
+
     pub(super) fn open(path: &Path, at: u64) -> Option<Self> {
         let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
         // SAFETY: The null-terminated path is copied before return.
         NonNull::new(unsafe { rd_reader_new(path.as_ptr(), at) })
-            .map(|ptr| Self(Arc::new(Cancellation::Preview(ptr))))
+            .map(|ptr| Self::new(ReaderHandle::Preview(ptr)))
     }
 
     pub(super) fn source(timeline: &source::Timeline, at: u64, asset: u64) -> Option<(Self, u64)> {
         let clip = timeline.clips.get(timeline.index(at))?;
         let mut spec = clip.spec;
         spec.cache_key = asset;
-        // SAFETY: this is the repr(C) RDSourceSpec, and the URL is copied by the reader.
-        let ptr =
-            NonNull::new(unsafe { rd_source_new(clip.file.as_ptr(), &spec, at - clip.first) })?;
-        let reader = Self(Arc::new(Cancellation::Source(ptr)));
+        // SAFETY: The reader copies the C string and repr(C) RDSourceSpec
+        // before either can be dropped.
+        let ptr = unsafe { rd_source_new(clip.file.as_ptr(), &spec, at - clip.first) };
+        let ptr = NonNull::new(ptr)?;
+        let reader = Self::new(ReaderHandle::Source(ptr));
         for layer in &timeline.layers {
             if layer.end <= at || layer.first >= clip.end {
                 continue;
             }
             let first = layer.first.saturating_sub(clip.first);
             let end = layer.end.min(clip.end) - clip.first;
-            // SAFETY: the reader is exclusively owned until all layers are attached.
+            // SAFETY: The reader is exclusively owned until all layers are
+            // attached. The bridge copies the layer's C string into a URL.
             if !unsafe { rd_source_overlay(ptr.as_ptr(), layer.file.as_ptr(), first, end) } {
                 return None;
             }
@@ -123,15 +144,15 @@ impl Reader {
     }
 
     pub(super) fn cancellation(&self) -> Weak<Cancellation> {
-        Arc::downgrade(&self.0)
+        Arc::downgrade(&self.cancellation)
     }
 
     pub(super) fn next(&mut self) -> Option<Pixel> {
         // SAFETY: Called only by the single decoder worker. The returned buffer is retained.
         let pixel = unsafe {
-            match self.0.as_ref() {
-                Cancellation::Source(ptr) => rd_source_next(ptr.as_ptr()),
-                Cancellation::Preview(ptr) => rd_next(ptr.as_ptr()),
+            match self.cancellation.0 {
+                ReaderHandle::Source(ptr) => rd_source_next(ptr.as_ptr()),
+                ReaderHandle::Preview(ptr) => rd_next(ptr.as_ptr()),
             }
         };
         NonNull::new(pixel).map(Pixel)
@@ -142,9 +163,9 @@ impl Cancellation {
     pub(super) fn cancel(&self) {
         // SAFETY: The atomic flag is independent of the decoder's state.
         unsafe {
-            match self {
-                Self::Source(ptr) => rd_source_cancel(ptr.as_ptr()),
-                Self::Preview(ptr) => rd_reader_cancel(ptr.as_ptr()),
+            match self.0 {
+                ReaderHandle::Source(ptr) => rd_source_cancel(ptr.as_ptr()),
+                ReaderHandle::Preview(ptr) => rd_reader_cancel(ptr.as_ptr()),
             }
         }
     }
@@ -152,11 +173,11 @@ impl Cancellation {
 
 impl Drop for Cancellation {
     fn drop(&mut self) {
-        // SAFETY: Balances rd_reader_new after the last read.
+        // SAFETY: Balances rd_source_new or rd_reader_new on final Arc release.
         unsafe {
-            match self {
-                Self::Source(ptr) => rd_source_drop(ptr.as_ptr()),
-                Self::Preview(ptr) => rd_reader_drop(ptr.as_ptr()),
+            match self.0 {
+                ReaderHandle::Source(ptr) => rd_source_drop(ptr.as_ptr()),
+                ReaderHandle::Preview(ptr) => rd_reader_drop(ptr.as_ptr()),
             }
         }
     }
@@ -164,8 +185,11 @@ impl Drop for Cancellation {
 
 pub(super) struct Pixel(NonNull<c_void>);
 
-// SAFETY: Retained immutable CVPixelBuffer. CPU access is read-locked.
+// SAFETY: Both native readers return retained CVPixelBuffers. A buffer
+// remains leased until its final release, which may run on any thread.
 unsafe impl Send for Pixel {}
+// SAFETY: Published buffers are immutable. rd_light and rd_copy take a
+// read-only base-address lock, and rd_present only queues the buffer.
 unsafe impl Sync for Pixel {}
 
 impl Pixel {
@@ -187,8 +211,10 @@ impl Pixel {
     }
 
     pub(super) fn snapshot(&self, (width, height): (u32, u32)) -> Option<Shown> {
-        let mut bytes = vec![0; width as usize * height as usize * 4];
-        // SAFETY: rd_copy checks dimensions and copies exactly width * 4 bytes per row.
+        let len = width.checked_mul(4)?.checked_mul(height)?;
+        let mut bytes = vec![0; len as usize];
+        // SAFETY: rd_copy verifies the retained buffer's dimensions and BGRA
+        // format. Its width * 4 fits uint32_t and all rows fit this private Vec.
         if !unsafe { rd_copy(self.0.as_ptr(), width, height, bytes.as_mut_ptr()) } {
             return None;
         }
@@ -198,7 +224,7 @@ impl Pixel {
 
 impl Drop for Pixel {
     fn drop(&mut self) {
-        // SAFETY: Balances the retain in RDReader.nextFrame.
+        // SAFETY: Releases the single owned buffer from rd_next or rd_source_next.
         unsafe { rd_frame_drop(self.0.as_ptr()) }
     }
 }

@@ -30,14 +30,19 @@ impl ChildGuard {
         Self(child)
     }
 
+    #[cfg(unix)]
+    fn request_stop(&self) {
+        // SAFETY: We only signal the positive PID of our unreaped child.
+        // Both arguments are passed by value and the PID cannot yet be reused.
+        unsafe { libc::kill(self.0.id() as i32, libc::SIGTERM) };
+    }
+
     fn stop(&mut self) {
         if self.0.try_wait().expect("poll child").is_some() {
             return;
         }
         #[cfg(unix)]
-        unsafe {
-            libc::kill(self.0.id() as i32, libc::SIGTERM);
-        }
+        self.request_stop();
         #[cfg(not(unix))]
         self.0.kill().expect("stop child");
         let deadline = Instant::now() + Duration::from_secs(45);
@@ -55,11 +60,9 @@ impl ChildGuard {
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
+        if matches!(self.0.try_wait(), Ok(None)) {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(self.0.id() as i32, libc::SIGTERM);
-            }
+            self.request_stop();
             #[cfg(not(unix))]
             let _ = self.0.kill();
             let deadline = Instant::now() + Duration::from_secs(45);

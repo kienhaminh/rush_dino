@@ -6,11 +6,11 @@
 //! main dispatch queue.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_void};
+use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use cef::{
@@ -19,13 +19,9 @@ use cef::{
     WrapBrowserProcessHandler, args::Args, rc::Rc as _, wrap_app, wrap_browser_process_handler,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
-use objc2::ffi::{
-    class_addMethod, class_addProtocol, class_getInstanceMethod, method_getImplementation,
-    method_getTypeEncoding, method_setImplementation, objc_allocateProtocol, objc_getProtocol,
-    objc_registerProtocol, protocol_addProtocol,
-};
-use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, Sel};
-use objc2::{msg_send, sel};
+use objc2::ffi::{class_addMethod, class_addProtocol, method_getTypeEncoding};
+use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, Imp, ProtocolBuilder, Sel};
+use objc2::{MainThreadMarker, msg_send, sel};
 
 const FRAMEWORK_NAME: &str = "Chromium Embedded Framework.framework";
 const FRAMEWORK_BIN: &str = "Chromium Embedded Framework";
@@ -34,8 +30,7 @@ const PUMP_TICK_MS: u64 = 16;
 
 static INIT_RESULT: OnceLock<Result<(), String>> = OnceLock::new();
 static HANDLING_SEND_EVENT: AtomicBool = AtomicBool::new(false);
-static ORIG_SEND_EVENT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
-static APP_PATCHED: AtomicBool = AtomicBool::new(false);
+static ORIG_SEND_EVENT: OnceLock<Imp> = OnceLock::new();
 static PUMP_SCHEDULED: AtomicBool = AtomicBool::new(false);
 static TICK_RUNNING: AtomicBool = AtomicBool::new(false);
 static IN_PUMP: AtomicBool = AtomicBool::new(false);
@@ -64,45 +59,34 @@ extern "C" fn set_handling_send_event(_this: &AnyObject, _cmd: Sel, flag: Bool) 
 }
 
 extern "C-unwind" fn swizzled_send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObject) {
-    let orig_ptr = ORIG_SEND_EVENT.load(Ordering::SeqCst);
-    if orig_ptr.is_null() {
+    let Some(&original) = ORIG_SEND_EVENT.get() else {
         return;
-    }
+    };
     let prev = HANDLING_SEND_EVENT.swap(true, Ordering::SeqCst);
     let _guard = SendEventGuard(prev);
-    let orig: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) =
-        unsafe { std::mem::transmute(orig_ptr) };
-    orig(this, cmd, event);
+    // SAFETY: patch_gpui_application checks sendEvent:'s void/object signature before
+    // saving its IMP. Forward AppKit's receiver, selector and event unchanged.
+    unsafe {
+        let send: unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) =
+            std::mem::transmute(original);
+        send(this, cmd, event);
+    }
 }
 
-fn ensure_protocol(name: &CStr, parent: Option<&CStr>) -> *const AnyProtocol {
-    unsafe {
-        let existing = objc_getProtocol(name.as_ptr());
-        if !existing.is_null() {
-            return existing;
+fn ensure_protocol(name: &CStr, parent: Option<&AnyProtocol>) -> Option<&'static AnyProtocol> {
+    AnyProtocol::get(name).or_else(|| {
+        let mut protocol = ProtocolBuilder::new(name)?;
+        if let Some(parent) = parent {
+            protocol.add_protocol(parent);
         }
-        let proto = objc_allocateProtocol(name.as_ptr());
-        if proto.is_null() {
-            return std::ptr::null();
-        }
-        if let Some(parent_name) = parent {
-            let parent_proto = objc_getProtocol(parent_name.as_ptr());
-            if !parent_proto.is_null() {
-                protocol_addProtocol(proto, parent_proto);
-            }
-        }
-        objc_registerProtocol(proto);
-        proto
-    }
+        Some(protocol.register())
+    })
 }
 
 /// Patches `GPUIApplication` (or `NSApplication` if GPUI's subclass is absent) to conform to
 /// `CrAppProtocol`, `CrAppControlProtocol`, and `CefAppProtocol`, and ensures the global `NSApp`
 /// singleton is created with that class before `cef::initialize` executes.
-fn patch_gpui_application() {
-    if APP_PATCHED.swap(true, Ordering::SeqCst) {
-        return;
-    }
+fn patch_gpui_application(_mtm: MainThreadMarker) -> Result<(), String> {
     #[cfg(target_arch = "aarch64")]
     const GET_ENC: &CStr = c"B@:";
     #[cfg(not(target_arch = "aarch64"))]
@@ -114,14 +98,24 @@ fn patch_gpui_application() {
 
     let target_cls = AnyClass::get(c"GPUIApplication")
         .or_else(|| AnyClass::get(c"NSApplication"))
-        .expect("NSApplication class missing");
+        .ok_or("NSApplication class missing")?;
     let cls_ptr = target_cls as *const AnyClass as *mut AnyClass;
+    let send_sel = sel!(sendEvent:);
+    target_cls
+        .verify_sel::<(*mut AnyObject,), ()>(send_sel)
+        .map_err(|_| "Unexpected NSApplication sendEvent: signature")?;
+    let method = target_cls
+        .instance_method(send_sel)
+        .ok_or("NSApplication sendEvent: missing")?;
+    let cr_app = ensure_protocol(c"CrAppProtocol", None);
+    let cr_control = ensure_protocol(c"CrAppControlProtocol", cr_app);
+    let cef_app = ensure_protocol(c"CefAppProtocol", cr_control);
 
+    // SAFETY: INIT_RESULT installs these once on the main thread, before the event loop.
+    // The registered NSApplication subclass and protocols live for the process. The
+    // getter and setter match macOS BOOL (B on arm64, c on x86_64), and the replacement
+    // forwards the verified sendEvent: ABI. sharedApplication returns a borrowed object.
     unsafe {
-        let cr_app = ensure_protocol(c"CrAppProtocol", None);
-        let cr_control = ensure_protocol(c"CrAppControlProtocol", Some(c"CrAppProtocol"));
-        let cef_app = ensure_protocol(c"CefAppProtocol", Some(c"CrAppControlProtocol"));
-
         let get_imp: Imp = std::mem::transmute::<extern "C" fn(&AnyObject, Sel) -> Bool, Imp>(
             is_handling_send_event,
         );
@@ -142,34 +136,29 @@ fn patch_gpui_application() {
             SET_ENC.as_ptr(),
         );
 
-        for proto in [cr_app, cr_control, cef_app] {
-            if !proto.is_null() {
-                let _ = class_addProtocol(cls_ptr, proto);
-            }
+        for proto in [cr_app, cr_control, cef_app].into_iter().flatten() {
+            let _ = class_addProtocol(cls_ptr, proto);
         }
 
-        let send_sel = sel!(sendEvent:);
-        let method = class_getInstanceMethod(cls_ptr, send_sel);
-        if !method.is_null()
-            && let Some(orig_imp) = method_getImplementation(method)
-        {
-            let types = method_getTypeEncoding(method);
-            ORIG_SEND_EVENT.store(orig_imp as *mut c_void, Ordering::SeqCst);
-            let new_imp: Imp = std::mem::transmute::<
-                extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
-                Imp,
-            >(swizzled_send_event);
-            // Add an override on `GPUIApplication` itself first so `NSApplication` isn't mutated.
-            let added = class_addMethod(cls_ptr, send_sel, new_imp, types);
-            if !added.as_bool() {
-                let _ = method_setImplementation(method, new_imp);
-            }
+        let types = method_getTypeEncoding(method);
+        ORIG_SEND_EVENT
+            .set(method.implementation())
+            .map_err(|_| "sendEvent: already patched")?;
+        let new_imp: Imp = std::mem::transmute::<
+            extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            Imp,
+        >(swizzled_send_event);
+        // Add an override on `GPUIApplication` itself first so `NSApplication` isn't mutated.
+        let added = class_addMethod(cls_ptr, send_sel, new_imp, types);
+        if !added.as_bool() {
+            let _ = method.set_implementation(new_imp);
         }
 
         // CRITICAL: materialize `[GPUIApplication sharedApplication]` before CEF calls
         // `[NSApplication sharedApplication]`, preserving GPUI's `platform` ivar.
         let _: *mut AnyObject = msg_send![target_cls, sharedApplication];
     }
+    Ok(())
 }
 
 struct CefPaths {
@@ -336,13 +325,16 @@ fn path_to_cef_string(path: &Path) -> CefString {
 /// Initializes the process-wide CEF (Chromium) runtime. Must be called on the main thread
 /// before GPUI starts `[NSApp run]`.
 pub fn init_runtime() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("CEF must start on the main thread")?;
     INIT_RESULT
         .get_or_init(|| {
-            patch_gpui_application();
+            patch_gpui_application(mtm)?;
             let paths = resolve_cef_paths()?;
             let lib_cstr = CString::new(paths.framework_lib.as_os_str().as_bytes())
                 .map_err(|_| "CEF framework path contains NUL byte".to_owned())?;
-            if unsafe { cef::load_library(Some(&*lib_cstr.as_ptr().cast())) } != 1 {
+            // SAFETY: The CString owns the entire NUL-terminated path through this
+            // synchronous load. INIT_RESULT serializes loading before any CEF API use.
+            if unsafe { cef::sys::cef_load_library(lib_cstr.as_ptr()) } != 1 {
                 return Err(format!(
                     "failed to load CEF framework from {}",
                     paths.framework_lib.display()
@@ -391,7 +383,10 @@ pub fn is_initialized() -> bool {
 
 /// Drives one iteration of CEF's external message pump on the main thread.
 pub fn pump_events() {
-    if !is_initialized() || SHUTDOWN_DONE.load(Ordering::SeqCst) {
+    if MainThreadMarker::new().is_none()
+        || !is_initialized()
+        || SHUTDOWN_DONE.load(Ordering::SeqCst)
+    {
         return;
     }
     if IN_PUMP.swap(true, Ordering::SeqCst) {
@@ -431,7 +426,10 @@ pub fn unregister_browser(identifier: i32) {
 
 /// Closes all remaining CEF browsers and shuts down the CEF runtime. Safe to call repeatedly.
 pub fn shutdown() {
-    if !is_initialized() || SHUTDOWN_DONE.swap(true, Ordering::SeqCst) {
+    if MainThreadMarker::new().is_none()
+        || !is_initialized()
+        || SHUTDOWN_DONE.swap(true, Ordering::SeqCst)
+    {
         return;
     }
     SHUTTING_DOWN.store(true, Ordering::SeqCst);
@@ -451,4 +449,15 @@ pub fn shutdown() {
     cef::do_message_loop_work();
     BROWSER_REGISTRY.with(|list| list.borrow_mut().clear());
     cef::shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn worker_thread_cannot_initialize_appkit_or_cef() {
+        let result = std::thread::spawn(super::init_runtime)
+            .join()
+            .expect("initialization should return an error on a worker");
+        assert_eq!(result, Err("CEF must start on the main thread".to_owned()));
+    }
 }

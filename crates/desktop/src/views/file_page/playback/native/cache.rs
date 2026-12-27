@@ -2,7 +2,7 @@
 //! leases that surface from the pool, so budget the allocated bytes, not pixels.
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use super::Pixel;
@@ -30,6 +30,17 @@ impl<T: Clone> Cache<T> {
             capacity,
             bytes: 0,
         }
+    }
+
+    fn lock(cache: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        cache.lock().unwrap_or_else(|err| {
+            // A partially appended prefix may no longer match the byte count.
+            // All frames are reproducible from the source, so rebuild on demand.
+            let mut guard = err.into_inner();
+            *guard = Self::new(guard.capacity);
+            cache.clear_poison();
+            guard
+        })
     }
 
     fn get(&mut self, key: u64, at: usize) -> Vec<T> {
@@ -78,22 +89,37 @@ pub(super) fn get(key: u64, at: usize) -> Vec<Arc<Pixel>> {
     if key == 0 || at >= LENGTH {
         return Vec::new();
     }
-    PREFIXES.lock().unwrap().get(key, at)
+    Cache::lock(&PREFIXES).get(key, at)
 }
 
 pub(super) fn remember(key: u64, at: usize, frame: &Arc<Pixel>) {
     if key != 0 && at < LENGTH {
         let bytes = frame.storage_bytes();
-        PREFIXES
-            .lock()
-            .unwrap()
-            .append(key, at, frame.clone(), bytes);
+        Cache::lock(&PREFIXES).append(key, at, frame.clone(), bytes);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poisoned_cache_discards_incomplete_prefixes_and_reuses_its_budget() {
+        let cache = Mutex::new(Cache::new(10));
+        let interrupted = std::panic::catch_unwind(|| {
+            let mut guard = Cache::lock(&cache);
+            guard.append(1, 0, 10, 3);
+            guard.bytes = 9;
+            panic!("incomplete cache update");
+        });
+        assert!(interrupted.is_err());
+        let mut guard = Cache::lock(&cache);
+        assert!(guard.get(1, 0).is_empty());
+        assert_eq!(guard.bytes, 0);
+        guard.append(2, 0, 20, 10);
+        drop(guard);
+        assert_eq!(Cache::lock(&cache).get(2, 0), [20]);
+    }
 
     #[test]
     fn prefixes_are_contiguous_and_evict_the_least_recent_clip_by_bytes() {

@@ -276,38 +276,32 @@ pub fn window_drag_tracker() -> impl IntoElement {
 #[cfg(target_os = "macos")]
 mod native_window {
     use super::ScreenPoint;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect};
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::{NSApplication, NSEvent, NSWindow};
+    use objc2_foundation::NSPoint;
     use std::cell::RefCell;
 
     thread_local! {
         /// The window a press grabbed, taken from the press event itself.
-        static GRABBED: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        static GRABBED: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
     }
 
     pub fn pointer() -> ScreenPoint {
-        let at: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+        let at = NSEvent::mouseLocation();
         ScreenPoint { x: at.x, y: at.y }
     }
 
     /// Remembers the pressed window and returns the pointer and its origin.
     pub fn grab() -> (ScreenPoint, ScreenPoint) {
-        let window = unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let event: *mut AnyObject = msg_send![app, currentEvent];
-            if event.is_null() {
-                None
-            } else {
-                let window: *mut AnyObject = msg_send![event, window];
-                Retained::retain(window)
-            }
-        };
+        let window = MainThreadMarker::new().and_then(|mtm| {
+            NSApplication::sharedApplication(mtm)
+                .currentEvent()?
+                .window(mtm)
+        });
         let origin = window
             .as_ref()
             .map(|window| {
-                let frame: NSRect = unsafe { msg_send![&**window, frame] };
+                let frame = window.frame();
                 ScreenPoint {
                     x: frame.origin.x,
                     y: frame.origin.y,
@@ -325,14 +319,10 @@ mod native_window {
             let Some(window) = grabbed.borrow().clone() else {
                 return;
             };
-            unsafe {
-                let mut frame: NSRect = msg_send![&*window, frame];
-                frame.origin = NSPoint::new(origin.x, origin.y);
-                let screen: *mut AnyObject = msg_send![&*window, screen];
-                let frame: NSRect =
-                    msg_send![&*window, constrainFrameRect: frame, toScreen: screen];
-                let _: () = msg_send![&*window, setFrameOrigin: frame.origin];
-            }
+            let mut frame = window.frame();
+            frame.origin = NSPoint::new(origin.x, origin.y);
+            let frame = window.constrainFrameRect_toScreen(frame, window.screen().as_deref());
+            window.setFrameOrigin(frame.origin);
         });
     }
 }

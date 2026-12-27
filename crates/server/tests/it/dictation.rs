@@ -317,6 +317,8 @@ async fn dictation_disconnect_kills_the_worker_process_group() {
     socket.close(None).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
+            // SAFETY: Signal zero only probes the descendant PID by value.
+            // The kernel reports a missing process as an error.
             if unsafe { libc::kill(pid, 0) } == -1 {
                 break;
             }

@@ -5,7 +5,7 @@ mod cache;
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Condvar, Mutex, Weak},
+    sync::{Arc, Condvar, Mutex, MutexGuard, Weak},
     thread,
 };
 
@@ -136,7 +136,10 @@ impl Stream {
     }
 
     pub(super) fn play(&mut self, mut clock: Clock, replay: bool) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.lock();
+        if state.failed {
+            return;
+        }
         if replay {
             state.pass += self.shared.frames;
         }
@@ -168,7 +171,7 @@ impl Stream {
     // Use the same fixed origin as the video samples. Re-converting Instant
     // every paint would restart the Core Animation layer on clock jitter.
     pub(super) fn playhead_clock(&self) -> Option<(u64, f64)> {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.lock();
         Some((
             state.clock?.first.checked_sub(state.pass)?,
             state.host_start,
@@ -176,12 +179,12 @@ impl Stream {
     }
 
     pub(super) fn position(&self) -> Option<u64> {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.lock();
         state.current.as_ref()?.number.checked_sub(state.pass)
     }
 
     pub(super) fn sample(&self) -> Option<(u64, Option<Arc<gpui::RenderImage>>)> {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.lock();
         let current = state.current.as_ref()?;
         let position = current.number.checked_sub(state.pass)?;
         bridge::trace("ui", position, 0);
@@ -189,23 +192,23 @@ impl Stream {
     }
 
     pub(super) fn buffered(&self) -> bool {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.lock();
         !state.failed && !state.queue.is_empty()
     }
 
     pub(super) fn failed(&self) -> bool {
-        self.shared.state.lock().unwrap().failed
+        self.shared.lock().failed
     }
 
     pub(super) fn snapshot(&self, size: (u32, u32)) -> Option<Shown> {
-        let pixel = self.shared.state.lock().unwrap().visible()?.pixel.clone();
+        let pixel = self.shared.lock().visible()?.pixel.clone();
         pixel.snapshot(size)
     }
 
     // The initial frame remains in the queue. Its audio and timestamp must
     // start at the seek target, unlike a resume from a consumed frame.
     pub(super) fn park(&mut self) -> Option<u64> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.lock();
         self.stop_clock(&mut state);
         let frame = state.visible()?.clone();
         let index = frame.number % self.shared.frames;
@@ -229,7 +232,7 @@ impl Stream {
 
     pub(super) fn pause(&self, size: (u32, u32)) -> Option<(u64, Shown)> {
         let frame = {
-            let mut state = self.shared.state.lock().unwrap();
+            let mut state = self.shared.lock();
             self.stop_clock(&mut state);
             self.shared.wake.notify_all();
             state.current.clone()?
@@ -243,15 +246,8 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        let mut state = self.shared.state.lock().unwrap();
-        state.stopped = true;
-        if state.clock.take().is_some() {
-            self.shared.pressure.set(false);
-        }
-        if let Some(reader) = state.reader.upgrade() {
-            reader.cancel();
-        }
-        self.shared.wake.notify_all();
+        let mut state = self.shared.lock();
+        self.shared.stop(&mut state);
     }
 }
 
@@ -272,8 +268,46 @@ impl Shared {
         }
     }
 
+    fn stop(&self, state: &mut State) {
+        state.stopped = true;
+        if state.clock.take().is_some() {
+            self.pressure.set(false);
+        }
+        if let Some(reader) = state.reader.upgrade() {
+            reader.cancel();
+        }
+        self.wake.notify_all();
+    }
+
+    // A panic can leave queue indices and timestamps out of sync. Cancel the
+    // reader and retire this stream. Player::tick handles the failure as it
+    // would a decoder error. Never let Drop or a waiting worker panic again.
+    fn poisoned<'a>(&self, mut state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        self.stop(&mut state);
+        *state = State {
+            stopped: true,
+            failed: true,
+            ..Default::default()
+        };
+        self.state.clear_poison();
+        self.ready.notify_one();
+        state
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|err| self.poisoned(err.into_inner()))
+    }
+
+    fn wait<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        self.wake
+            .wait(state)
+            .unwrap_or_else(|err| self.poisoned(err.into_inner()))
+    }
+
     fn fail(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         if !state.stopped {
             state.failed = true;
             self.ready.notify_one();
@@ -282,7 +316,7 @@ impl Shared {
     }
 
     fn active(&self, clock: Option<Clock>) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
         !state.stopped && !state.failed && state.clock.map(|c| c.start) == clock.map(|c| c.start)
     }
 
@@ -293,7 +327,7 @@ impl Shared {
         const LEAD: std::time::Duration = std::time::Duration::from_millis(900);
         let mut origin = None;
         let mut scheduled = 0;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         while !state.stopped && !state.failed {
             if let Some(frame) = state.still.take() {
                 drop(state);
@@ -302,11 +336,11 @@ impl Shared {
                     self.fail();
                     return;
                 }
-                state = self.state.lock().unwrap();
+                state = self.lock();
                 continue;
             }
             let (Some(clock), Some(next)) = (state.clock, state.queue.front()) else {
-                state = self.wake.wait(state).unwrap();
+                state = self.wait(state);
                 continue;
             };
             if origin != Some(clock.start) {
@@ -346,21 +380,23 @@ impl Shared {
                     self.fail();
                     return;
                 }
-                state = self.state.lock().unwrap();
+                state = self.lock();
                 continue;
             }
             if next.number >= end {
-                state = self.wake.wait(state).unwrap();
+                state = self.wait(state);
                 continue;
             }
             let visible = clock.deadline(next.number);
             let wake_at =
                 upcoming.map_or(visible, |f| visible.min(clock.deadline(f.number) - LEAD));
-            state = self
+            state = match self
                 .wake
                 .wait_timeout(state, wake_at.saturating_duration_since(now))
-                .unwrap()
-                .0;
+            {
+                Ok((state, _)) => state,
+                Err(err) => self.poisoned(err.into_inner().0),
+            };
         }
     }
 }
@@ -385,12 +421,12 @@ impl Producer {
         let mut light = None;
         loop {
             let index = number % shared.frames;
-            let mut state = shared.state.lock().unwrap();
+            let mut state = shared.lock();
             while !state.stopped
                 && !state.failed
                 && state.full(&request.mode, index, request.source.is_some())
             {
-                state = shared.wake.wait(state).unwrap();
+                state = shared.wait(state);
             }
             if state.stopped || state.failed {
                 return Some(());
@@ -431,8 +467,8 @@ impl Producer {
                     } else {
                         Reader::open(&request.path, index)?
                     };
-                    let mut state = shared.state.lock().unwrap();
-                    if state.stopped {
+                    let mut state = shared.lock();
+                    if state.stopped || state.failed {
                         return Some(());
                     }
                     state.reader = opened.cancellation();
@@ -458,7 +494,10 @@ impl Producer {
             if update_light {
                 light = pixel.light();
             }
-            let mut state = shared.state.lock().unwrap();
+            let mut state = shared.lock();
+            if state.stopped || state.failed {
+                return Some(());
+            }
             state.queue.push_back(Frame {
                 number,
                 pixel,
@@ -480,6 +519,40 @@ impl Producer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_poisoned_stream_stops_and_wakes_the_player_even_on_drop() {
+        use futures::FutureExt as _;
+
+        for drop_first in [false, true] {
+            let shared = Arc::new(Shared::new(8, PlaybackPressure::default(), Arc::default()));
+            let mut stream = Stream {
+                shared: shared.clone(),
+                surface: None,
+            };
+            let clock = Clock {
+                start: std::time::Instant::now(),
+                first: 0,
+            };
+            stream.play(clock, false);
+            let worker = shared.clone();
+            let crashed = thread::spawn(move || {
+                let _guard = worker.lock();
+                panic!("interrupted while updating the playback queue");
+            });
+            assert!(crashed.join().is_err());
+            if !drop_first {
+                assert!(stream.failed());
+                stream.play(clock, false);
+                assert!(stream.playhead_clock().is_none());
+            }
+            drop(stream);
+            assert!(!shared.active(None));
+            assert!(shared.lock().stopped);
+            assert!(shared.ready.notified().now_or_never().is_some());
+            assert!(!shared.state.is_poisoned());
+        }
+    }
 
     #[test]
     fn direct_reader_seeks_into_reordered_source_and_composites_only_active_layers() {

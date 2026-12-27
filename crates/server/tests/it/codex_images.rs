@@ -305,6 +305,8 @@ async fn cancelled_image_call_stops_its_worker_and_removes_temporary_runtime() {
     let (pid, codex_home) = wait.expect("worker reached generation");
     let scratch = codex_home.parent().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        // SAFETY: Signal zero probes the worker PID without sending a signal.
+        // Both arguments are integers, even if the worker has already exited.
         while unsafe { libc::kill(pid, 0) } == 0 || scratch.exists() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
