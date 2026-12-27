@@ -18,17 +18,20 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::plugins::{PluginRecord, PluginsLoad};
-use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
+use crate::shell::{
+    HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, page_width, window_drag,
+};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
-    ActiveRushTheme as _, Confirm, ICON_SM, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_BODY,
-    TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY, TagTone, action_icon, confirm_dialog,
-    destructive_button, error_line, kv_row, load_failed, loading_line, notice,
-    page_content_padding, secondary_button, segmented_labeled, side_panel, side_panel_share, tag,
-    toggle, toolbar_group, toolbar_search, toolbar_title,
+    ActiveRushTheme as _, CONTROL_HEIGHT, Confirm, ICON_SM, KeyboardStop as _, RADIUS_MD,
+    RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO, TYPE_SECONDARY,
+    choice_grid_with_gap, confirm_dialog, destructive_button, error_line, kv_row, load_failed,
+    loading_line, notice, page_content_padding, secondary_button, segmented_labeled, side_panel,
+    side_panel_share, toggle, toolbar_search, toolbar_title,
 };
 
+const GRID_GAP: gpui::Pixels = px(12.0);
 const INSPECTOR_WIDTH: f32 = 324.0;
 const INSPECTOR_DOCK_MIN: f32 = 1100.0;
 
@@ -225,9 +228,11 @@ impl PluginsView {
                 });
             },
         )
-        .toolbar();
+        .toolbar()
+        .fill(true);
         let search = if self.search_shown() {
             div()
+                .min_w_0()
                 .w(px(220.0))
                 .child(toolbar_search(&self.search, &rush))
                 .into_any_element()
@@ -256,13 +261,13 @@ impl PluginsView {
                     .text_color(rush.text)
                     .child("Plugins"),
             )
-            .child(tabs)
+            .child(div().w(px(240.0)).flex_shrink_0().child(tabs))
             .child(window_drag(div().id("plugins-drag")).flex_1().h_full())
             .child(search)
             .into_any_element()
     }
 
-    fn plugin_row(
+    fn plugin_card(
         &self,
         plugin: &PluginRecord,
         busy: Option<&str>,
@@ -312,66 +317,74 @@ impl PluginsView {
                 .into_any_element()
         };
 
-        h_flex()
+        v_flex()
             .id(gpui::SharedString::from(format!(
-                "plugin-row-{}",
+                "plugin-card-{}",
                 plugin.id
             )))
             .w_full()
-            .px_3()
-            .py_2p5()
-            .gap_3()
-            .items_center()
+            .min_w_0()
+            .p_4()
+            .gap_2()
+            .keyboard_stop_on(&self.focus_handle)
             .rounded(RADIUS_MD)
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.border_color(rush.focus_edge()))
+            .bg(if selected {
+                rush.selection
+            } else {
+                rush.inset()
+            })
             .cursor_pointer()
-            .when(selected, |row| row.bg(rush.selection))
             .smooth()
-            .when(!selected, |row| row.hover_bg(rush.fill))
+            .when(!selected, |card| card.hover_bg(rush.fill))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select(Some(select_id.clone()), cx);
             }))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .type_size(TYPE_BODY)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .truncate()
-                                    .child(plugin.name.clone()),
-                            )
-                            .when(!plugin.category.is_empty(), |row| {
-                                row.child(tag(
-                                    category_label(&plugin.category),
-                                    TagTone::Neutral,
-                                    &rush,
-                                ))
-                            })
-                            .child(
-                                div()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_subtle)
-                                    .child(meta),
-                            ),
-                    )
-                    .when(!plugin.description.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .type_size(TYPE_SECONDARY)
-                                .text_color(rush.text_muted)
-                                .truncate()
-                                .child(plugin.description.clone()),
-                        )
-                    }),
+                div()
+                    .type_size(TYPE_BODY)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rush.text)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(plugin.name.clone()),
             )
-            .child(div().flex_shrink_0().child(trailing))
+            .child(
+                div()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .h(crate::theme::line_height(TYPE_SECONDARY) * 2.0)
+                    .line_clamp(2)
+                    .text_ellipsis()
+                    .child(plugin.description.clone()),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .h(CONTROL_HEIGHT)
+                    .when(!plugin.category.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .child(category_label(&plugin.category)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_subtle)
+                            .flex_shrink_0()
+                            .child(meta),
+                    )
+                    .child(div().flex_1())
+                    .child(div().flex_shrink_0().child(trailing)),
+            )
             .into_any_element()
     }
 
@@ -516,19 +529,17 @@ impl PluginsView {
             .gap_2()
             .items_center()
             .justify_between()
-            .border_b_1()
-            .border_color(rush.hair)
-            .child(
-                div()
-                    .type_size(TYPE_BODY)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rush.text)
-                    .child("Plugin"),
-            )
-            .child(toolbar_group(
-                [action_icon("plugins-inspector-close", KitIcon::X, "Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))],
-                &rush,
+            .child(toolbar_title(div()).text_color(rush.text).child("Plugin"))
+            .child(crate::theme::glass_button(
+                "plugins-inspector-close",
+                KitIcon::X,
+                "Close",
+                {
+                    let view = cx.weak_entity();
+                    move |_, cx| {
+                        let _ = view.update(cx, |this, cx| this.select(None, cx));
+                    }
+                },
             ));
 
         let shadow = cx.rush_theme().shadow_float();
@@ -540,7 +551,9 @@ impl PluginsView {
                 if floating {
                     this.bg(rush.raised).shadow(shadow)
                 } else {
-                    this.bg(rush.canvas).border_l_1().border_color(rush.hair)
+                    this.when(!rush.native_toolbar, |panel| panel.bg(rush.canvas))
+                        .border_l_1()
+                        .border_color(rush.hair)
                 }
             })
             .child(header)
@@ -591,7 +604,7 @@ impl Render for PluginsView {
                     .into_any_element()
             }
             PluginsLoad::Ready(items) => {
-                let shown = self.filtered(items);
+                let mut shown = self.filtered(items);
                 if shown.is_empty() {
                     div()
                         .p(padding)
@@ -611,38 +624,22 @@ impl Render for PluginsView {
                         ))
                         .into_any_element()
                 } else {
-                    let installed: Vec<_> = shown.iter().copied().filter(|p| p.installed).collect();
-                    let available: Vec<_> =
-                        shown.iter().copied().filter(|p| !p.installed).collect();
-                    let mut sections: Vec<AnyElement> = Vec::new();
-                    if !installed.is_empty() {
-                        sections.push(
-                            v_flex()
-                                .w_full()
-                                .gap_1()
-                                .child(section_heading("Installed", rush))
-                                .children(
-                                    installed
-                                        .into_iter()
-                                        .map(|p| self.plugin_row(p, busy.as_deref(), rush, cx)),
-                                )
-                                .into_any_element(),
-                        );
-                    }
-                    if !available.is_empty() {
-                        sections.push(
-                            v_flex()
-                                .w_full()
-                                .gap_1()
-                                .child(section_heading("Catalog", rush))
-                                .children(
-                                    available
-                                        .into_iter()
-                                        .map(|p| self.plugin_row(p, busy.as_deref(), rush, cx)),
-                                )
-                                .into_any_element(),
-                        );
-                    }
+                    shown.sort_by_key(|plugin| !plugin.installed);
+                    let panel_width = if floating {
+                        0.0
+                    } else {
+                        INSPECTOR_WIDTH * self.inspector_share
+                    };
+                    let width = page_width(self.app_state.read(cx), window)
+                        - padding * 2.0
+                        - px(panel_width);
+                    let grid = choice_grid_with_gap(
+                        plugin_columns(width),
+                        GRID_GAP,
+                        shown
+                            .into_iter()
+                            .map(|p| self.plugin_card(p, busy.as_deref(), rush, cx)),
+                    );
                     div()
                         .id("plugins-scroll")
                         .size_full()
@@ -654,7 +651,7 @@ impl Render for PluginsView {
                                 .px(padding)
                                 .py(padding)
                                 .when_some(error, |col, msg| col.child(error_line(&msg, &rush)))
-                                .children(sections),
+                                .child(grid),
                         )
                         .into_any_element()
                 }
@@ -726,5 +723,26 @@ fn category_label(raw: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
+    }
+}
+
+fn plugin_columns(width: gpui::Pixels) -> usize {
+    let min_card = px(288.0);
+    (((width + GRID_GAP) / (min_card + GRID_GAP)) as usize).clamp(1, 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_grid_adapts_to_available_space() {
+        assert_eq!(plugin_columns(px(280.0)), 1);
+        assert_eq!(plugin_columns(px(587.0)), 1);
+        assert_eq!(plugin_columns(px(588.0)), 2);
+        assert_eq!(plugin_columns(px(960.0) - px(INSPECTOR_WIDTH)), 2);
+        assert_eq!(plugin_columns(px(800.0)), 2);
+        assert_eq!(plugin_columns(px(960.0)), 3);
+        assert_eq!(plugin_columns(px(1550.0)), 4);
     }
 }

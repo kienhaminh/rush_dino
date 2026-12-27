@@ -1005,6 +1005,7 @@ fn scenes() -> Vec<Scene> {
         },
         // Channels: the chosen chat's review beside its bots, people and notes; the small
         // window stacks the panel under the chat.
+        scene("plugins", setup_plugins, true),
         scene("channels_active", setup_channels_active, true),
         scene("channels_pending_group", setup_channels, true),
         scene(
@@ -4043,6 +4044,22 @@ fn setup_channels(state: &mut AppState) {
           "role": "customer", "isOperator": false, "messageCount": 1, "lastMessageAt": null },
     ]);
     channels_snapshot::set(Some(fixture));
+}
+
+fn setup_plugins(state: &mut AppState) {
+    use rushdino_desktop::models::plugins::PluginsLoad;
+    state.active_section = NavSection::Plugins;
+    state.plugins.items = PluginsLoad::Ready(
+        [
+            include_str!("../../catalog/plugins/design-studio/plugin.json"),
+            include_str!("../../catalog/plugins/product-marketing/plugin.json"),
+            include_str!("../../catalog/plugins/software-factory/plugin.json"),
+            include_str!("../../catalog/plugins/web-platform/plugin.json"),
+        ]
+        .into_iter()
+        .map(|manifest| serde_json::from_str(manifest).expect("plugin manifest"))
+        .collect(),
+    );
 }
 
 /// The active group with every section: what the bots remember, started work and rules.

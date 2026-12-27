@@ -6,7 +6,7 @@ title: "Plugins"
 
 Plugins bundle optional skills (and, in upcoming releases, connectors and bot templates) so you can keep your core workspace lean and install extra capabilities only when you need them.
 
-Open **Plugins** from the left sidebar (`⌘6`).
+Open **Plugins** from the left sidebar (`⌘6`). The grid shows installed plugins first. Click a card to see its included skills.
 
 ## Built-in skills vs. plugins
 
