@@ -26,21 +26,6 @@ pub struct PluginsListResponse {
     pub items: Vec<PluginRecord>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallPluginRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatePluginRequest {
-    pub enabled: bool,
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum PluginsLoad {
     #[default]

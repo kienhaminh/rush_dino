@@ -132,11 +132,6 @@ impl SkillManager {
         }
     }
 
-    pub fn with_plugins_dir(mut self, dir: PathBuf) -> Self {
-        self.plugins_dir = Some(dir);
-        self
-    }
-
     pub fn with_disabled(mut self, disabled: Vec<String>) -> Self {
         self.disabled = disabled;
         self
