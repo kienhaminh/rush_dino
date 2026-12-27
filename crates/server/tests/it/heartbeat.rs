@@ -78,6 +78,32 @@ async fn heartbeat_wakes_on_pending_backlog_and_cools_down_on_heartbeat_ok() {
     })
     .await;
 
+    {
+        let requests = harness.requests.lock().unwrap();
+        let first = &requests[0];
+        let messages = first["messages"].as_array().unwrap();
+        let system = crate::support::text_of(&messages[0]);
+        assert!(system.starts_with("# Identity\n\nYou are Dino."));
+        assert_eq!(
+            system
+                .matches(rushdino_agent::system_prompt::SYSTEM_PROMPT.trim())
+                .count(),
+            1
+        );
+        assert!(!system.contains("# Environment"));
+        assert!(!system.contains("Heartbeat wake"));
+        let user = crate::support::text_of(messages.last().unwrap());
+        assert_eq!(user.matches("periodic Heartbeat wake").count(), 1);
+        assert!(user.contains("failed inbox message"));
+        let tools: Vec<_> = first["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["function"]["name"].as_str())
+            .collect();
+        assert!(tools.contains(&"tool_search"));
+        assert!(!tools.contains(&"message_bot"));
+    }
     // Silent HEARTBEAT_OK must not post into desktop chat and must cool down.
     let desktop_msgs: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM messages WHERE conversation_id = 'desktop' AND role = 'assistant'",

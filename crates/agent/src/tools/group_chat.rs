@@ -162,20 +162,7 @@ impl TypedTool for GroupChatTool {
                         args.limit.unwrap_or(20).clamp(1, 50),
                     )
                     .await?;
-                let detail = json!(view);
-                if let Some(last_id) = detail["messages"]
-                    .as_array()
-                    .and_then(|arr| arr.last())
-                    .and_then(|m| m["id"].as_str())
-                {
-                    crate::tools::context_map::record_passive_read(
-                        self.groups.pool(),
-                        ctx,
-                        &rushdino_context::gmsg_node_id(last_id),
-                    )
-                    .await;
-                }
-                detail
+                json!(view)
             }
             Action::Create => json!(
                 self.groups

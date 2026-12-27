@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Read,
     path::PathBuf,
@@ -221,29 +221,14 @@ impl SkillManager {
 
     /// Searches current skill files and returns only deterministic, lightweight summaries.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SkillSummary>> {
-        let query = query.trim();
-        if query.is_empty() {
-            return Err(AppError::Validation(
-                "query must be a nonempty string".into(),
-            ));
-        }
-        if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
-            return Err(AppError::Validation(format!(
-                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
-            )));
-        }
-        let terms: Vec<String> = query
-            .to_lowercase()
-            .split(|character: char| !character.is_alphanumeric() && character != '-')
-            .filter(|term| !term.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if terms.is_empty() {
-            return Err(AppError::Validation(
-                "query must contain at least one letter or digit".into(),
-            ));
-        }
+        self.search_query(&SkillQuery::parse(query)?, limit)
+    }
 
+    pub(crate) fn search_query(
+        &self,
+        query: &SkillQuery,
+        limit: usize,
+    ) -> Result<Vec<SkillSummary>> {
         let mut seen = std::collections::BTreeSet::new();
         let mut roots: Vec<PathBuf> = vec![self.skills_dir.clone()];
         roots.extend(
@@ -273,7 +258,6 @@ impl SkillManager {
         }
         let names: Vec<String> = seen.into_iter().collect();
 
-        let normalized_query = query.to_lowercase();
         let mut matches = Vec::new();
         for name in names {
             let (document, _, _, plugin_id) = match self.read_document(&name) {
@@ -283,9 +267,15 @@ impl SkillManager {
                     continue;
                 }
             };
-            let name_lower = document.frontmatter.name.to_lowercase();
-            let description_lower = document.frontmatter.description.to_lowercase();
-            let score = score_skill(&normalized_query, &terms, &name_lower, &description_lower);
+            let score = query.score(
+                &document.frontmatter.name,
+                &document.frontmatter.description,
+                document
+                    .frontmatter
+                    .metadata
+                    .get("tags")
+                    .map(String::as_str),
+            );
             if score > 0 {
                 matches.push((
                     score,
@@ -502,20 +492,55 @@ impl SkillManager {
     }
 }
 
-pub(crate) fn score_skill(
-    normalized_query: &str,
-    terms: &[String],
-    name_lower: &str,
-    description_lower: &str,
-) -> usize {
-    if name_lower == normalized_query {
-        usize::MAX
-    } else {
-        terms.iter().fold(0, |score, term| {
-            score
-                + usize::from(name_lower.contains(term)) * 3
-                + usize::from(description_lower.contains(term))
-        })
+pub(crate) struct SkillQuery {
+    normalized: String,
+    terms: HashSet<String>,
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+impl SkillQuery {
+    pub(crate) fn parse(query: &str) -> Result<Self> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Err(AppError::Validation(
+                "query must be a nonempty string".into(),
+            ));
+        }
+        if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(AppError::Validation(format!(
+                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
+            )));
+        }
+        let normalized = query.to_lowercase();
+        let terms: HashSet<_> = words(&normalized).map(str::to_owned).collect();
+        if terms.is_empty() {
+            return Err(AppError::Validation(
+                "query must contain at least one letter or digit".into(),
+            ));
+        }
+        Ok(Self { normalized, terms })
+    }
+
+    pub(crate) fn score(&self, name: &str, description: &str, tags: Option<&str>) -> usize {
+        let name = name.to_lowercase();
+        if name == self.normalized {
+            return usize::MAX;
+        }
+
+        // Tags supplement the description. Repeating a word in either field adds no weight.
+        let description = description.to_lowercase();
+        let tags = tags.unwrap_or_default().to_lowercase();
+        let matches = |word: &&str| self.terms.contains(*word);
+        let name_hits: HashSet<_> = words(&name).filter(matches).collect();
+        let detail_hits: HashSet<_> = words(&description)
+            .chain(words(&tags))
+            .filter(matches)
+            .collect();
+        3 * name_hits.len() + detail_hits.len()
     }
 }
 

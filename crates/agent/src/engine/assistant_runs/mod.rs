@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-use rushdino_common::chat_prompt;
 use rushdino_common::models::{Message, Role};
 #[cfg(test)]
 use rushdino_common::Result;
@@ -166,22 +165,6 @@ pub(crate) fn history_ids(messages: &[Message]) -> Vec<String> {
         .filter(|m| m.role != Role::System && m.is_ephemeral != Some(true))
         .map(|m| m.id.clone())
         .collect()
-}
-
-pub(crate) fn selected_skills_prompt(
-    skills: &[crate::skill_manager::LoadedSkill],
-) -> Option<String> {
-    if skills.is_empty() {
-        return None;
-    }
-    let mut prompt = String::from(concat!(chat_prompt!(context.selected_skills), "\n"));
-    for skill in skills {
-        prompt.push_str(&format!(
-            concat!("\n", chat_prompt!(context.selected_skill), "\n"),
-            skill.name, skill.description, skill.path, skill.hash, skill.instructions
-        ));
-    }
-    Some(prompt)
 }
 
 #[cfg(test)]

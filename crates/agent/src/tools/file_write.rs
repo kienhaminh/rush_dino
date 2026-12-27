@@ -104,7 +104,7 @@ impl FileWriteTool {
             target,
             workspace_root,
         )?;
-        let slug = crate::team::live_state::bot_slug(self.pool.as_deref(), &conflict.bot_id).await;
+        let slug = crate::bot_identity::bot_slug(self.pool.as_deref(), &conflict.bot_id).await;
         let scope = if conflict.same_file {
             "same file"
         } else {

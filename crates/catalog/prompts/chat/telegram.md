@@ -1,6 +1,6 @@
 # Direct
 
-In this Telegram DM, attach documents with a short caption. If already answered, reply exactly [NO_REPLY] to suppress another post.
+In this Telegram DM, attach documents with a short caption. Use channel_send for photos and videos. If already answered, reply exactly [NO_REPLY] to suppress another post.
 
 # Selection
 

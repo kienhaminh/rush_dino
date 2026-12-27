@@ -1,5 +1,5 @@
 //! Executes a coalesced persistent-bot Heartbeat wake turn using the bot's normal tools
-//! and the concise `heartbeat.md` prompt. Silent (`HEARTBEAT_OK`) by default; any operator-facing
+//! and the queued message. Silent (`HEARTBEAT_OK`) by default; any operator-facing
 //! note passes through `AttentionGuard`.
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use super::InboxDispatcher;
 use crate::{
     agent_message_store::AgentMessage,
     engine::{
-        bootstrap::{Audience, TurnContext, TurnEnvelope},
+        context::{Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{assemble_turn_messages, run_and_complete_turn, TurnExecutionInput},
         AgentConfig,
     },
@@ -28,7 +28,6 @@ use crate::{
     usage_metrics_store::UsageMetricsStore,
 };
 
-const HEARTBEAT_PROMPT: &str = include_str!("../../../../catalog/prompts/jobs/heartbeat.md");
 const HEARTBEAT_OK: &str = "HEARTBEAT_OK";
 const HEARTBEAT_MAX_ITERATIONS: usize = 12;
 
@@ -81,17 +80,7 @@ impl InboxDispatcher {
             .create_agent_conversation_with_id(&conv_id, &format!("{}: heartbeat", template.slug))
             .await?;
 
-        let mut preloaded = Vec::new();
-        if message.content.contains("auto-paused bot") {
-            preloaded.push("manage_bots");
-        }
-        if message.content.contains("failed routine") {
-            preloaded.push("routines");
-        }
-        if message.content.contains("failed inbox message") {
-            preloaded.push("message_bot");
-        }
-        let scoped_ctx = Arc::new(session_ctx.workspace().with_at_hand(&preloaded));
+        let scoped_ctx = Arc::new(session_ctx.workspace());
         let agent_workspace = self.home_dir.join("agents").join(&bot_id).join("workspace");
         std::fs::create_dir_all(&agent_workspace)
             .map_err(|e| AppError::Agent(format!("failed to create agent workspace: {e}")))?;
@@ -104,15 +93,7 @@ impl InboxDispatcher {
         .fetch_optional(pool.as_ref())
         .await?
         .flatten();
-        let user_prompt = match message.content.find("Pending items:") {
-            Some(idx) => format!(
-                "{}\n\n{}",
-                HEARTBEAT_PROMPT.trim_end(),
-                &message.content[idx..]
-            ),
-            None => HEARTBEAT_PROMPT.to_owned(),
-        };
-
+        let user_prompt = &message.content;
         let effective_run_id = format!("heartbeat:{}", message.id);
         let (tracked_run_id, cancellation_token) = if let Some(runtime) = self.runtime.as_ref() {
             let run_id = Uuid::new_v4().to_string();
@@ -124,7 +105,7 @@ impl InboxDispatcher {
                         session_id: &conv_id,
                         conversation_id: &conv_id,
                         title: &format!("{}: heartbeat", template.slug),
-                        input_text: &user_prompt,
+                        input_text: user_prompt,
                         provider: &provider_label,
                         model: &active_model,
                         fallback_profile_id: template.profile_id.as_deref(),
@@ -155,19 +136,15 @@ impl InboxDispatcher {
         let mut prior_history = Vec::new();
         let system_msg = TurnContext {
             bot: &template,
-            tools: &scoped_ctx,
             scope: TurnEnvelope {
-                event: &effective_run_id,
                 policy_key: &effective_run_id,
                 chat: &conv_id,
                 mission: None,
                 space: &space_binding,
                 receipt: None,
-                trigger_text: Some(&user_prompt),
-                trigger_node_id: Some(&conv_id),
                 audience: Audience::Team,
             },
-            source: Some("heartbeat"),
+            source: None,
             selected: &[],
         }
         .prepare(
@@ -194,7 +171,7 @@ impl InboxDispatcher {
             .spans
             .with_identity(metrics_identity.clone())
             .root(SpanStart {
-                input_excerpt: Some(&user_prompt),
+                input_excerpt: Some(user_prompt),
                 attributes: Some(serde_json::json!({
                     "messageId": message.id,
                     "purpose": "heartbeat",

@@ -319,7 +319,7 @@ async fn child_context_preserves_taint_and_fence_while_stripping_authority() {
 
 #[tokio::test]
 async fn fork_clones_exact_prefix_with_cache_breakpoints_without_mutating_parent() {
-    let (runner, _pool, _runtime, conversation, _safety, _reg, session_ctx) = test_runner(4).await;
+    let (runner, _pool, _runtime, conversation, _safety, _reg, _session_ctx) = test_runner(4).await;
     conversation
         .create_user_conversation_with_id("parent-conv", "Parent", "local", "desktop")
         .await
@@ -351,7 +351,6 @@ async fn fork_clones_exact_prefix_with_cache_breakpoints_without_mutating_parent
         ..Default::default()
     };
 
-    let child_session = SubagentRunner::build_child_session_ctx(&session_ctx, true);
     let (fork_msgs, _) = runner
         .prepare_messages(
             &parent_ctx,
@@ -360,7 +359,6 @@ async fn fork_clones_exact_prefix_with_cache_breakpoints_without_mutating_parent
             "Focused fork task",
             SubagentMode::Fork,
             "stub-model",
-            &child_session,
         )
         .await
         .unwrap();
@@ -394,7 +392,6 @@ async fn fork_clones_exact_prefix_with_cache_breakpoints_without_mutating_parent
             "Fallback fork task",
             SubagentMode::Fork,
             "stub-model",
-            &child_session,
         )
         .await
         .unwrap();
@@ -575,7 +572,7 @@ async fn read_only_preserves_tool_metrics_and_secret_redactor() {
 
 #[tokio::test]
 async fn fresh_subagent_omits_ui_action_and_tainted_parent_omits_pins() {
-    let (runner, pool, _runtime, _conv, _safety, _reg, session_ctx) = test_runner(2).await;
+    let (runner, pool, _runtime, _conv, _safety, _reg, _session_ctx) = test_runner(2).await;
     sqlx::query(
         "INSERT INTO pinned_instructions (id, text, subject, attribute, created_at, updated_at) \
          VALUES ('pin-1', 'TOP_SECRET_OPERATOR_PIN', 'user', 'response tone', datetime('now'), datetime('now'))",
@@ -584,7 +581,6 @@ async fn fresh_subagent_omits_ui_action_and_tainted_parent_omits_pins() {
     .await
     .unwrap();
 
-    let child_session = SubagentRunner::build_child_session_ctx(&session_ctx, true);
     let clean_ctx = ToolExecutionContext {
         actor_id: "main".to_owned(),
         conversation_id: Some("desktop".to_owned()),
@@ -598,7 +594,6 @@ async fn fresh_subagent_omits_ui_action_and_tainted_parent_omits_pins() {
             "check status",
             SubagentMode::Fresh,
             "stub-model",
-            &child_session,
         )
         .await
         .unwrap();
@@ -628,7 +623,6 @@ async fn fresh_subagent_omits_ui_action_and_tainted_parent_omits_pins() {
             "check status",
             SubagentMode::Fresh,
             "stub-model",
-            &child_session,
         )
         .await
         .unwrap();

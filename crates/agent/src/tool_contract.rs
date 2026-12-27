@@ -223,8 +223,7 @@ pub trait Tool: Send + Sync {
     fn description(&self) -> &str;
     fn parameters(&self) -> Value;
 
-    /// How and when to use this tool, for the system prompt of a turn that has it. A tool brings
-    /// its own guide, so the prompt builder never names a tool.
+    /// Guidance carried in this tool's description when its schema reaches the model.
     fn prompt_guide(&self) -> Option<&str> {
         None
     }

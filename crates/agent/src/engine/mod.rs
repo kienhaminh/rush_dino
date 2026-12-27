@@ -22,7 +22,7 @@ pub(crate) mod assistant_runs;
 pub(crate) mod background;
 pub mod background_model;
 pub mod background_processes;
-pub mod bootstrap;
+pub mod context;
 pub mod conversations;
 pub mod decisions;
 pub mod deps;

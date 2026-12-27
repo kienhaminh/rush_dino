@@ -81,7 +81,7 @@ pub async fn get_system_prompt(
     State(state): State<AppState>,
 ) -> Result<Json<SystemPromptResponse>> {
     let engine = state.runtime.engine()?;
-    let content = rushdino_agent::system_prompt::bot_prompt(&engine.agent_manager().get_main());
+    let content = rushdino_agent::system_prompt::runtime_prompt(&engine.agent_manager().get_main());
     let token_estimate = rushdino_providers::estimate_tokens(&content);
     Ok(Json(SystemPromptResponse {
         content,

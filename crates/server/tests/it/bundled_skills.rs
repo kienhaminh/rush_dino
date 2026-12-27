@@ -4,8 +4,8 @@
 //! `$CARGO_TARGET_TMPDIR/bundled_skills/`.
 //!
 //! Failure modes this guards:
-//! - a bundled skill is missing on disk, from `/api/skills`, or from the
-//!   prompt's skill index, or breaks the Agent Skills format;
+//! - a bundled skill is missing on disk, from `/api/skills`, or from
+//!   search, or breaks the Agent Skills format;
 //! - a skill in the pre-standard format is dropped instead of migrated, loses
 //!   its tools or metadata, or a migrated pristine bundled file stops being
 //!   updatable;
@@ -74,22 +74,34 @@ async fn specialist_can_find_a_pack_and_read_its_local_reference() {
             .steps(
                 "desktop",
                 vec![
-                    vec![("tool_search", json!({"query": "skill_search, skill_load"}))],
                     vec![("skill_search", json!({"query":query, "limit":1}))],
                     vec![("skill_load", json!({"name":name}))],
                 ],
             )
             .await;
-        let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+        let found: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
         assert_eq!(found["skills"][0]["name"], name, "{query}");
-        let skill: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+        let skill: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
         let body = skill["instructions"].as_str().unwrap();
         assert!(body.contains(resource));
         let dir = std::path::Path::new(skill["path"].as_str().unwrap())
             .parent()
             .unwrap();
+        if name != "video" {
+            assert!(
+                dir.starts_with(home.path().join("plugins").canonicalize().unwrap()),
+                "expected the installed plugin's skill, got {}",
+                dir.display()
+            );
+        }
         let path = dir.join(resource);
-        let expected = std::fs::read_to_string(&path).unwrap();
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|err| {
+            panic!(
+                "skill {name} references {} in test home {}: {err}",
+                path.display(),
+                home.path().display()
+            )
+        });
         let read = h
             .tool("desktop", "read", json!({"path":path,"limit":4}))
             .await;
@@ -394,7 +406,6 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
             .steps(
                 "desktop",
                 vec![
-                    vec![("tool_search", json!({"query":"skill_search, skill_load"}))],
                     vec![("skill_search", json!({"query":query,"limit":1}))],
                     vec![("skill_load", json!({"name":name}))],
                 ],
@@ -403,8 +414,8 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
         let result = |index: usize| {
             serde_json::from_str::<Value>(results[index]["content"].as_str().unwrap()).unwrap()
         };
-        assert_eq!(result(1)["skills"][0]["name"], name);
-        assert!(result(2)["instructions"]
+        assert_eq!(result(0)["skills"][0]["name"], name);
+        assert!(result(1)["instructions"]
             .as_str()
             .unwrap()
             .contains(evidence));
@@ -465,7 +476,7 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
             &matches[0]["function"]
         };
         let hint = definition("tool_search")["description"].as_str().unwrap();
-        assert_eq!(hint.matches("a video in My Space with video").count(), 1);
+        assert!(!hint.contains("video"), "{hint}");
         let wait = definition("space")["parameters"]["properties"]["wait_ms"]["description"]
             .as_str()
             .unwrap();

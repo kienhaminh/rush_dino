@@ -8,7 +8,7 @@ use crate::{
     background_scope::BackgroundKind,
     caller::{self, TurnAuthority},
     engine::{
-        bootstrap::{Audience, TurnContext, TurnEnvelope},
+        context::{Audience, TurnContext, TurnEnvelope},
         AgentEngine,
     },
 };
@@ -93,21 +93,19 @@ impl AgentEngine {
         excluded_ids.push(request_id.clone());
         let outside = source.as_deref() == Some("channel")
             || origin == AdmissionOrigin::TelegramCardSelection;
-        let (mut prior_history, other_channel, space_binding) = tokio::try_join!(
+        let (mut prior_history, space_binding) = tokio::try_join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
                 conversation_id,
                 &model_key,
                 &excluded_ids,
             ),
-            crate::operator_chat::recent_context(&self.pool, &main.id, operator_chat_id),
             crate::space_binding::SpaceBinding::resolve(
                 &self.pool,
                 mission_id,
                 Some(conversation_id),
             ),
         )?;
-        prior_history.extend(other_channel);
         let session_ctx = std::sync::Arc::new(match background {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.workspace(),
@@ -115,41 +113,15 @@ impl AgentEngine {
         let desktop_turn = turn == TurnAuthority::Main
             && speaks_for_user
             && matches!(source.as_deref(), Some("desktop" | "session"));
-        let group_wake_msg_id = ephemeral_context
-            .iter()
-            .find_map(|m| m.id.strip_prefix("group-context:"))
-            .filter(|id| !id.is_empty());
-        let group_trigger_text = if let Some(msg_id) = group_wake_msg_id {
-            sqlx::query_scalar::<_, String>(
-                "SELECT p.body FROM group_wakes w JOIN group_messages p ON p.id = w.group_message_id WHERE w.message_id = ?1",
-            )
-            .bind(msg_id)
-            .fetch_optional(self.pool.as_ref())
-            .await?
-        } else {
-            None
-        };
-        let trigger_node_id = group_wake_msg_id
-            .map(rushdino_context::msg_node_id)
-            .or_else(|| match origin {
-                AdmissionOrigin::ChannelMessage(id) => {
-                    Some(rushdino_context::msg_node_id(&id.to_string()))
-                }
-                _ => None,
-            });
         let system_message = TurnContext {
             bot: &main,
-            tools: &session_ctx,
             scope: TurnEnvelope {
-                event: &format!("run:{run_id}"),
                 policy_key: run_id,
                 chat: conversation_id,
                 mission: mission_id,
                 space: &space_binding,
                 receipt: matches!(origin, AdmissionOrigin::ChannelMessage(_))
                     .then_some(request_id.as_str()),
-                trigger_text: Some(group_trigger_text.as_deref().unwrap_or(user_input)),
-                trigger_node_id: trigger_node_id.as_deref(),
                 audience: if outside {
                     Audience::Outside
                 } else if desktop_turn {

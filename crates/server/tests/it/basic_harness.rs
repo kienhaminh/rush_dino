@@ -43,6 +43,32 @@ fn system_text(request: &Value) -> String {
         .join("\n")
 }
 
+fn assert_main_chat_prompt(system: &str) {
+    assert!(system.starts_with("# Identity\n\nYou are Dino."));
+    assert_eq!(
+        system
+            .lines()
+            .filter(|line| line.starts_with("# "))
+            .collect::<Vec<_>>(),
+        [
+            "# Identity",
+            "# Operating Principles",
+            "# Tools and Skills",
+            "# Communication",
+            "# Environment"
+        ]
+    );
+    let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+    assert_eq!(system.matches(shared).count(), 1);
+    let (identity, environment) = system.split_once(shared).unwrap();
+    let instructions = rushdino_common::bot_identity::MAIN_PERSONALITY.trim();
+    assert_eq!(identity.matches(instructions).count(), 1);
+    assert!(!identity.contains("## Role"));
+    let delivery = rushdino_agent::reply_surface::WIDE_CHAT_HINT.trim();
+    assert_eq!(system.matches(delivery).count(), 1);
+    assert!(environment.contains(delivery));
+}
+
 #[tokio::test]
 async fn main_turns_send_the_basic_tools() {
     let captured: Captured = Arc::default();
@@ -101,12 +127,11 @@ async fn main_turns_send_the_basic_tools() {
     assert_eq!(
         names,
         [
-            "bash",
-            "memory",
             "read",
             "send_user",
-            "tool_search",
-            "update_plan"
+            "skill_load",
+            "skill_search",
+            "tool_search"
         ]
     );
     let description = |name: &str| {
@@ -120,24 +145,15 @@ async fn main_turns_send_the_basic_tools() {
     };
     let search = description("tool_search");
     assert!(search.contains("exact name") && !search.contains("English"));
-    let bash = description("bash");
-    assert!(bash.contains("Never run coding CLIs") && bash.contains("through scripts"));
     let system = system_text(&request);
     assert_eq!(system.matches("search installed skills").count(), 1);
     assert_eq!(system.matches("look them up early").count(), 0);
     assert!(!system.contains("target=client"), "{system}");
-    assert!(
-        system.contains("reply in the user's language")
-            && system.contains("Use English for internal work")
-    );
+    assert_main_chat_prompt(&system);
     assert!(
         !system.contains("Tool name index") && !system.contains("operator-only"),
         "the tool schemas list the tools and the server refuses operator-only actions: {system}"
     );
-    assert!(!system.contains("Use tool_search"), "{system}");
-
-    // Matching memory stays out of the cached system prompt; it may only appear
-    // in the frozen ephemeral Context Map tail message.
     assert!(
         !system.contains("PRIVATE_TAIL_MARKER"),
         "Memory leaked into system prompt: {system}"
@@ -155,18 +171,9 @@ async fn main_turns_send_the_basic_tools() {
     );
     let sent = messages.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(!sent.contains("## Recall hint"));
-    for msg in messages {
-        let body = text(msg);
-        if body.contains("The price page lists every plan in euros.")
-            || body.contains("PRIVATE_TAIL_MARKER")
-        {
-            assert!(
-                body.starts_with("## Context Map"),
-                "imported memory appeared outside frozen Context Map tail: {body}"
-            );
-        }
-    }
-    assert!(system.contains("You are Dino."));
+    assert!(!sent.contains("The price page lists every plan in euros."));
+    assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
+    assert!(!sent.contains("## Context Map"));
     assert!(!system.contains("## Peer Bots"));
 }
 
@@ -185,25 +192,28 @@ async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
     assert!(status.is_success(), "{session}");
     let chat = session["id"].as_str().unwrap();
     let (_, first) = h
-        .tool_request(
-            chat,
-            "tool_search",
-            json!({"query": "skill_search, skill_load, message_bot"}),
+        .tool_request(chat, "tool_search", json!({"query": "message_bot"}))
+        .await;
+    let updated = h
+        .api
+        .post(
+            "/api/bots",
+            json!({"name":"main", "teamRole":"Studio Lead", "description":"Routes incoming studio work"}),
         )
         .await;
+    assert_eq!(updated["teamRole"], "Studio Lead");
+    assert_eq!(updated["description"], "Routes incoming studio work");
     let (_, next) = h
         .tool_request(chat, "tool_search", json!({"query": "group_chat"}))
         .await;
     let guide = system_text(&first);
-    assert_eq!(guide.matches("All bots are peers").count(), 1);
-    assert!(!guide.contains("team_room"));
-    assert!(guide.contains("reuse a suitable group"));
-    assert_eq!(
-        guide.matches("When asking the operator to approve").count(),
-        1
-    );
+    assert_main_chat_prompt(&guide);
+    assert!(!guide.contains("Teammate roster"));
     assert_eq!(guide.matches("search installed skills").count(), 1);
     assert_eq!(guide, system_text(&next));
+    assert!(!next["messages"]
+        .to_string()
+        .contains("Routes incoming studio work"));
     assert!(tool_names(&first).iter().any(|name| name == "message_bot"));
     assert!(tool_names(&next).iter().any(|name| name == "group_chat"));
     assert!(!guide.contains("## Peer Bots"));
@@ -223,7 +233,7 @@ async fn disabled_discovery_does_not_direct_main_to_unavailable_tools() {
     let guide = system_text(&request);
     assert!(!guide.contains("look them up early"));
     assert!(!guide.contains("my_board"));
-    assert!(!guide.contains("search installed skills"));
+    assert!(!tool_names(&request).iter().any(|name| name == "skill_load"));
     let search = request["tools"]
         .as_array()
         .unwrap()
@@ -246,10 +256,10 @@ async fn main_can_delegate_without_group_chat() {
         .tool_request("desktop", "tool_search", json!({"query":"message_bot"}))
         .await;
     let guide = system_text(&request);
-    assert!(guide.contains("All bots are peers"));
+    assert!(guide.contains("Coordinate asynchronously"));
     assert!(!guide.contains("team_room"));
     assert!(!guide.contains("reuse a suitable group"));
-    assert!(guide.contains("When asking the operator to approve"));
+    assert!(guide.contains("obtain required approvals"));
     assert!(tool_names(&request)
         .iter()
         .any(|name| name == "message_bot"));
@@ -264,7 +274,6 @@ async fn workspace_discovers_and_loads_bundled_guidance_on_demand() {
         .steps(
             "desktop",
             vec![
-                vec![("tool_search", json!({"query":"skill_search, skill_load"}))],
                 vec![("skill_search", json!({"query":"manage bots team_role"}))],
                 vec![("skill_load", json!({"name":"manage-bots"}))],
                 vec![("skill_search", json!({"query":"video editing"}))],
@@ -272,16 +281,16 @@ async fn workspace_discovers_and_loads_bundled_guidance_on_demand() {
             ],
         )
         .await;
-    let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
-    let loaded: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+    let found: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(found["skills"][0]["name"], "manage-bots");
     assert_eq!(loaded["name"], found["skills"][0]["name"]);
     assert!(loaded["instructions"]
         .as_str()
         .unwrap()
         .contains("display_name"));
-    let found: Value = serde_json::from_str(results[3]["content"].as_str().unwrap()).unwrap();
-    let loaded: Value = serde_json::from_str(results[4]["content"].as_str().unwrap()).unwrap();
+    let found: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+    let loaded: Value = serde_json::from_str(results[3]["content"].as_str().unwrap()).unwrap();
     assert_eq!(found["skills"][0]["name"], "video");
     assert_eq!(loaded["name"], found["skills"][0]["name"]);
     assert!(loaded["instructions"]
@@ -316,18 +325,21 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
     for name in [
         "message_bot",
         "space",
-        "skill_search",
-        "skill_load",
         "write",
         "edit",
         "glob",
         "grep",
-        "glob",
         "video",
     ] {
         assert!(available.contains(&json!(name)), "{listing}");
     }
-    for name in ["browser", "channel_history", "tool_search"] {
+    for name in [
+        "browser",
+        "channel_history",
+        "tool_search",
+        "skill_search",
+        "skill_load",
+    ] {
         assert!(!available.contains(&json!(name)), "{listing}");
     }
     let requests = h.requests.lock().unwrap();
@@ -402,7 +414,7 @@ async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses(
             .find(|t| t["function"]["name"] == "tool_search")
             .unwrap();
         let description = discovery["function"]["description"].as_str().unwrap();
-        assert!(description.contains("message_bot"));
+        assert!(!description.contains("message_bot"));
         assert!(!description.contains("manage_bots"));
         assert_eq!(menus.len(), 5);
         assert_eq!(menus[0], menus[1]);

@@ -370,6 +370,12 @@ pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     }
 }
 
+fn paired_operator_dm(ctx: &ToolContext) -> bool {
+    ctx.operator_chat_id
+        .as_deref()
+        .is_some_and(|id| crate::operator_chat::is_dm(&ctx.actor_id, id))
+}
+
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
@@ -377,8 +383,6 @@ pub struct SessionToolContext {
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
     workspace_catalog: bool,
     group_operator: bool,
-    at_hand: Vec<&'static str>,
-    activity: Option<Arc<crate::tool_activity::ToolActivityLog>>,
 }
 
 impl SessionToolContext {
@@ -390,14 +394,11 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
-            at_hand: Vec::new(),
-            activity: None,
         }
     }
 
     /// A context that also offers the registry's current external tools.
     pub fn with_external(tools: Vec<Arc<dyn Tool>>, registry: Arc<ToolRegistry>) -> Self {
-        let activity = Some(registry.activity().clone());
         Self {
             tools,
             external: Some(registry),
@@ -405,8 +406,6 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
-            at_hand: Vec::new(),
-            activity,
         }
     }
 
@@ -423,23 +422,7 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: true,
             group_operator: false,
-            at_hand: Vec::new(),
-            activity: self.activity.clone(),
         }
-    }
-
-    pub fn activity(&self) -> Option<&crate::tool_activity::ToolActivityLog> {
-        self.activity.as_deref()
-    }
-
-    /// Pre-loads specific deferred tools for this turn so the model skips a `tool_search` hop.
-    pub fn with_at_hand(mut self, names: &[&'static str]) -> Self {
-        for &name in names {
-            if !self.at_hand.contains(&name) {
-                self.at_hand.push(name);
-            }
-        }
-        self
     }
 
     /// Creates a context with only the named built-in tools and no external tools or tool
@@ -457,8 +440,6 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
-            at_hand: Vec::new(),
-            activity: self.activity.clone(),
         }
     }
 
@@ -476,8 +457,6 @@ impl SessionToolContext {
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
             group_operator: false,
-            at_hand: Vec::new(),
-            activity: self.activity.clone(),
         }
     }
 
@@ -546,13 +525,6 @@ impl SessionToolContext {
         self.tools.iter()
     }
 
-    pub(crate) fn has_workspace_tool(&self, name: &str) -> bool {
-        self.workspace_catalog
-            && self.visible_tools().any(|tool| {
-                tool.name() == name && matches!(tool.metadata().source, ToolSource::BuiltIn)
-            })
-    }
-
     fn tool_sources(&self) -> HashMap<String, (String, String)> {
         let external = self
             .external
@@ -603,8 +575,6 @@ impl SessionToolContext {
                 cached_base_defs: OnceLock::new(),
                 workspace_catalog: self.workspace_catalog,
                 group_operator: false,
-                at_hand: self.at_hand.clone(),
-                activity: Some(registry.activity().clone()),
             },
         )
     }
@@ -628,24 +598,6 @@ impl SessionToolContext {
             self.cached_base_defs.take();
         }
         self
-    }
-
-    /// The prompt guides of this context's own tools, in tool-name order
-    /// ([`Tool::prompt_guide`]).
-    pub fn active_prompt_guides(&self, space: &crate::space_binding::SpaceBinding) -> Vec<String> {
-        let mut tools = dedup_tools(
-            self.visible_tools()
-                .filter(|tool| !unavailable_in_space(space, tool.name()))
-                .filter(|tool| !self.workspace_catalog || !is_workspace_work_tool(tool.as_ref()))
-                .cloned(),
-        );
-        tools.sort_by(|a, b| a.name().cmp(b.name()));
-        tools
-            .iter()
-            // There bash is only for checks ([`crate::tools::bash::for_file_chat`]).
-            .filter(|tool| !(space.is_desktop_space() && tool.name() == "bash"))
-            .filter_map(|tool| tool.prompt_guide().map(str::to_owned))
-            .collect()
     }
 
     /// Definitions of this context's tools and the enabled external ones, sorted by name.
@@ -686,39 +638,55 @@ impl SessionToolContext {
         let discover = self.workspace_catalog
             && ctx.telegram_card_dm_id.is_none()
             && crate::channel_turn::channel_of_context(ctx).is_none();
-        let mut at_hand = self.at_hand.clone();
-        if ctx
+        let group = ctx
             .conversation_id
             .as_deref()
-            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
-        {
-            at_hand.push("group_chat");
-        }
-        if ctx.is_desktop_space() {
-            at_hand.push("space");
-        }
+            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some());
+        let paired_dm = ctx.delegation_depth == 0 && paired_operator_dm(ctx);
         crate::tool_search::TurnTools::new(
             self.offered_definitions(ctx),
             registry,
             discover,
-            &at_hand,
+            |name| match name {
+                // Skill instructions may reference additional files read by path.
+                "read" | "skill_load" | "skill_search" => true,
+                "send_user" => ctx.desktop_turn || paired_dm,
+                "group_chat" => group,
+                "space" => ctx.is_desktop_space(),
+                // The Telegram memory receipt check can retry a skipped write immediately.
+                "memory" => paired_dm,
+                _ => false,
+            },
         )
     }
 
     /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
     /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
     pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
-        let withheld: HashSet<String> = dedup_tools(self.visible_tools().cloned())
-            .into_iter()
-            .filter(|tool| {
-                !tool.offered(ctx) || unavailable_in_space(&ctx.space_binding, tool.name())
-            })
-            .map(|tool| tool.name().to_owned())
-            .collect();
-        let mut defs = self.active_definitions();
-        if !withheld.is_empty() {
-            defs.retain(|def| !withheld.contains(def.name.as_str()));
+        let outside = ctx.telegram_card_dm_id.is_some()
+            || crate::channel_turn::channel_of_context(ctx).is_some();
+        let mut by_name = HashMap::new();
+        for tool in self.visible_tools() {
+            by_name.entry(tool.name()).or_insert(tool.as_ref());
         }
+        let mut defs = self.active_definitions();
+        defs.retain_mut(|def| {
+            let Some(&tool) = by_name.get(def.name.as_str()) else {
+                return true;
+            };
+            if !tool.offered(ctx) || unavailable_in_space(&ctx.space_binding, tool.name()) {
+                return false;
+            }
+            // Outside chats omit private guides except Git safeguards for an operator's shell.
+            let show_guide = !outside || (self.group_operator && tool.name() == "bash");
+            if show_guide && !(self.workspace_catalog && is_workspace_work_tool(tool)) {
+                if let Some(guide) = tool.prompt_guide() {
+                    def.description.push('\n');
+                    def.description.push_str(guide);
+                }
+            }
+            true
+        });
         if crate::team_ops::is_peer_operator_turn(ctx) {
             if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
                 crate::tools::manage_bots::peer_actions(bots);
@@ -733,28 +701,9 @@ impl SessionToolContext {
                 crate::tools::bash::for_file_chat(shell);
             }
         }
-        let outside = ctx.telegram_card_dm_id.is_some()
-            || crate::channel_turn::channel_of_context(ctx).is_some();
-        // The shared channel prompt omits private tool guides. Keep the Git
-        // safeguards with the shell when this specific sender may use it.
-        if self.group_operator {
-            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
-                if let Some(guide) = self
-                    .visible_tools()
-                    .find(|t| t.name() == "bash")
-                    .and_then(|t| t.prompt_guide())
-                {
-                    shell.description.push('\n');
-                    shell.description.push_str(guide);
-                }
-            }
-        }
         if let Some(send) = defs.iter_mut().find(|t| t.name == "channel_send") {
             let direct = ctx.telegram_card_dm_id.is_none() && ctx.delegation_depth == 0;
-            let paired_dm = ctx
-                .operator_chat_id
-                .as_deref()
-                .is_some_and(|id| crate::operator_chat::is_dm(&ctx.actor_id, id));
+            let paired_dm = paired_operator_dm(ctx);
             if let Some(fields) = send.parameters["properties"].as_object_mut() {
                 if outside {
                     fields.remove("list_channels");

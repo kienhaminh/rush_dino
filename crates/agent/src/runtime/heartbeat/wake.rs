@@ -14,9 +14,7 @@ use crate::agent_message_store::{insert_structured, SendMessageOptions};
 pub const MIN_ACTED_COOLDOWN_SECS: i64 = 300;
 const MAX_SUMMARY_LINES: usize = 12;
 
-pub(crate) const WAKE_PROMPT_TEXT: &str =
-    "[Heartbeat wake] Check your current work and pending backlog.";
-pub(crate) const PENDING_HEADER: &str = "Pending items:";
+const WAKE_PROMPT: &str = include_str!("../../../../catalog/prompts/jobs/heartbeat.md");
 
 pub(crate) struct BacklogSnapshot {
     pub fingerprint: String,
@@ -40,7 +38,8 @@ fn wake_message_content(lines: &[String]) -> String {
         .map(String::as_str)
         .collect();
     let mut body = format!(
-        "{WAKE_PROMPT_TEXT}\n\n{PENDING_HEADER}\n{}",
+        "{}\n\nPending items:\n{}",
+        WAKE_PROMPT.trim(),
         shown.join("\n")
     );
     if lines.len() > MAX_SUMMARY_LINES {

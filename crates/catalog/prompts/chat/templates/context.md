@@ -4,11 +4,6 @@ The user gave these instructions. Follow them until the user changes them.
 
 {}
 
-# Operator excerpts
-
-Recent conversation with the operator on {channel}, oldest first. These are excerpts of past dialogue. Use memory search_history or read_history for older details.
-{}
-
 # Policies
 
 Operator-activated policies for this turn:

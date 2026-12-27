@@ -2,7 +2,6 @@
 use std::time::{Duration, Instant};
 
 use reqwest::Method;
-use rushdino_common::chat_prompt;
 use serde_json::{json, Value};
 
 use crate::support::tool_llm::ToolHarness;
@@ -14,7 +13,7 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
             "/api/bots",
             json!({
                 "name": name, "description": "group test bot",
-                "systemPrompt": format!("You are {name}, a group test bot."),
+                "systemPrompt": "Keep group updates brief.",
                 "inboxEnabled": true, "greet": false, "create": true
             }),
         )
@@ -217,18 +216,19 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
             assert!(!instructions.contains("look them up early"));
             assert!(!instructions.contains("Use team_room"));
             assert!(!instructions.contains("When asking the operator to approve"));
-            assert!(!instructions.contains("search installed skills"));
-            for shared in [chat_prompt!(core.rules), chat_prompt!(core.chat_style)] {
-                assert_eq!(
-                    instructions.matches(shared).count(),
-                    1,
-                    "shared rules for Main and peers"
-                );
-            }
-            let hints = instructions
-                .matches(rushdino_agent::reply_surface::GROUP_CHAT_HINT)
-                .count();
-            assert_eq!(hints, 1, "each group turn gets one chat delivery hint");
+            let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+            assert_eq!(instructions.matches(shared).count(), 1);
+            let (identity, _) = instructions.split_once(shared).unwrap();
+            let mentioned = request["messages"]
+                .to_string()
+                .contains("group-only mention marker");
+            let name = if mentioned { "group-peer" } else { "Dino" };
+            assert!(identity.starts_with(&format!("# Identity\n\nYou are {name}.")));
+            assert_eq!(identity.contains("Keep group updates brief."), mentioned);
+            assert!(!instructions.contains("group test bot"));
+            assert!(!instructions.contains("## Role"));
+            assert!(!instructions.contains("# Environment"));
+            assert!(!instructions.contains(rushdino_agent::reply_surface::WIDE_CHAT_HINT.trim()));
         }
     }
     h.stop().await;

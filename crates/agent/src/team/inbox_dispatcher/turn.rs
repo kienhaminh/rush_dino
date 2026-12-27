@@ -14,7 +14,7 @@ use crate::{
     background_processes::DelegationProcessGuard,
     engine::{
         assistant_runs::forward_runtime_events_with_live_stream,
-        bootstrap::{title_from, Audience, TurnContext, TurnEnvelope},
+        context::{title_from, Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
             TurnExecutionInput,
@@ -259,7 +259,7 @@ impl InboxDispatcher {
             direct_peer_desktop(&pool, agent_name, &message, operator_chat_id.as_deref()).await?;
 
         // Run independent pre-TTFT DB lookups & conversation setup concurrently.
-        let (space_binding_res, prior_res, other_channel) = tokio::join!(
+        let (space_binding_res, prior_res) = tokio::join!(
             crate::space_binding::SpaceBinding::resolve(
                 &pool,
                 message.mission_id.as_deref(),
@@ -281,7 +281,6 @@ impl InboxDispatcher {
                 )
                 .await
             },
-            crate::operator_chat::recent_context(&pool, agent_name, operator_chat_id.as_deref()),
         );
         // A turn on a Space file's mission works in, and writes only to, the Space folder.
         let space_binding = space_binding_res?;
@@ -339,7 +338,6 @@ impl InboxDispatcher {
             scoped_ctx
         };
         let mut prior_history = prior_res?;
-        prior_history.extend(other_channel?);
         if let Some(ctx) = &routine_ctx {
             prior_history.extend(ctx.ephemeral_messages.iter().cloned());
         }
@@ -381,25 +379,15 @@ impl InboxDispatcher {
                 .agent_manager
                 .get_by_id(&message.from_agent)
                 .is_some();
-        let trigger_node_id = rushdino_context::msg_node_id(&message.id);
-        let trigger_text = group_input
-            .as_ref()
-            .map(|input| input.trigger_body.as_str())
-            .unwrap_or(message.content.as_str());
         let system_msg = TurnContext {
             bot: &template,
-            tools: &scoped_ctx,
             scope: TurnEnvelope {
-                event: &delivery_key,
                 policy_key: &delivery_key,
                 chat: handoff_chat,
                 mission: message.mission_id.as_deref(),
                 space: &space_binding,
                 receipt: (message.loop_id.is_none() && channel_chat.is_some())
                     .then_some(message.id.as_str()),
-                trigger_text: Some(trigger_text),
-                trigger_node_id: Some(&trigger_node_id),
-                // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
                 audience: if outside || !message.outside_sources.is_empty() {
                     Audience::Outside
                 } else if internal_peer_assignment {

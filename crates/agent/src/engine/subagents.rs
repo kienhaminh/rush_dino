@@ -33,7 +33,7 @@ use crate::{
     conversation::ConversationManager,
     engine::{
         assistant_runs::history_ids,
-        bootstrap::{title_from, Audience, TurnContext, TurnEnvelope},
+        context::{title_from, Audience, TurnContext, TurnEnvelope},
         turn_pipeline::{
             assemble_turn_messages, prepare_prior_history, run_and_complete_turn,
             TurnExecutionInput,
@@ -435,7 +435,6 @@ impl SubagentRunner {
     /// In `fork` mode, clones the parent's `turn_prefix_snapshot` (preserving `cache_breakpoint`
     /// markers) and appends only the focused task message; falls back to `prepare_prior_history`
     /// when no snapshot is present.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn prepare_messages(
         &self,
         parent_ctx: &ToolExecutionContext,
@@ -444,7 +443,6 @@ impl SubagentRunner {
         task: &str,
         mode: SubagentMode,
         active_model: &str,
-        child_session_ctx: &SessionToolContext,
     ) -> Result<(Vec<Message>, Vec<String>)> {
         let request = Message::new(Uuid::new_v4().to_string(), Role::User, task.to_owned());
         if mode == SubagentMode::Fork {
@@ -463,26 +461,14 @@ impl SubagentRunner {
                 prepare_prior_history(&self.conversation, parent_conv_id, active_model, &[])
                     .await?;
             let system = self
-                .prepare_system_message(
-                    parent_ctx,
-                    subagent_conv_id,
-                    child_session_ctx,
-                    task,
-                    &mut history,
-                )
+                .prepare_system_message(parent_ctx, subagent_conv_id, &mut history)
                 .await?;
             return Ok(assemble_turn_messages(system, history, request));
         }
 
         let mut history = Vec::new();
         let system = self
-            .prepare_system_message(
-                parent_ctx,
-                subagent_conv_id,
-                child_session_ctx,
-                task,
-                &mut history,
-            )
+            .prepare_system_message(parent_ctx, subagent_conv_id, &mut history)
             .await?;
         Ok(assemble_turn_messages(system, history, request))
     }
@@ -491,8 +477,6 @@ impl SubagentRunner {
         &self,
         parent_ctx: &ToolExecutionContext,
         subagent_conv_id: &str,
-        child_session_ctx: &SessionToolContext,
-        task: &str,
         history: &mut Vec<Message>,
     ) -> Result<Message> {
         let actor_id = parent_ctx.actor_or_main();
@@ -509,16 +493,12 @@ impl SubagentRunner {
         };
         let turn_ctx = TurnContext {
             bot: &bot,
-            tools: child_session_ctx,
             scope: TurnEnvelope {
-                event: subagent_conv_id,
                 policy_key: subagent_conv_id,
                 chat: subagent_conv_id,
                 mission: parent_ctx.mission_id.as_deref(),
                 space: &parent_ctx.space_binding,
                 receipt: None,
-                trigger_text: Some(task),
-                trigger_node_id: None,
                 audience,
             },
             source: Some("subagent"),
@@ -653,7 +633,6 @@ impl SubagentRunner {
                 &task,
                 params.mode,
                 &active_model,
-                &child_session_ctx,
             )
             .await
         {

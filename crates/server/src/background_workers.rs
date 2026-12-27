@@ -75,7 +75,11 @@ impl AppState {
                     });
                 }
 
-                if !cfg!(test) && std::env::var_os("RUSHDINO_SKIP_ONLINE_SKILL_SYNC").is_none() {
+                // Integration homes already have the local catalog. An online sync can
+                // replace those fixtures with a different release while tools read them.
+                if !cfg!(any(test, feature = "test-support"))
+                    && std::env::var_os("RUSHDINO_SKIP_ONLINE_SKILL_SYNC").is_none()
+                {
                     let data_dir = self.config().data_dir.clone();
                     tokio::spawn(async move {
                         match rushdino_common::asset_sync::sync_skills_online(&data_dir).await {

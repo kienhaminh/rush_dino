@@ -17,7 +17,6 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-const CORE: &[&str] = &["bash", "memory", "read", "send_user", "update_plan"];
 /// Tools no turn starts with, not even one that cannot search: a bot has to look for them.
 const ON_DEMAND: &[&str] = &["video"];
 
@@ -33,24 +32,23 @@ pub(crate) struct TurnTools {
 }
 
 impl TurnTools {
-    /// `at_hand` names tools this turn is sure to need, offered without a search.
+    /// Split the permitted tools into the initial menu and a searchable catalog.
     pub fn new(
-        initial: Vec<ToolDefinition>,
+        offered: Vec<ToolDefinition>,
         registry: &ToolRegistry,
         discover: bool,
-        at_hand: &[&str],
+        initially_visible: impl Fn(&str) -> bool,
     ) -> Self {
         let name = crate::tool_catalog::TOOL_SEARCH.name;
         if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
             return Self {
-                initial: without_search(initial),
+                initial: without_search(offered),
                 search: None,
             };
         }
-        let (mut core, catalog): (Vec<_>, Vec<_>) = initial.into_iter().partition(|def| {
-            let name = def.name.as_str();
-            CORE.contains(&name) || at_hand.contains(&name)
-        });
+        let (mut core, catalog): (Vec<_>, Vec<_>) = offered
+            .into_iter()
+            .partition(|def| initially_visible(&def.name));
         if catalog.is_empty() {
             return Self {
                 initial: core,
@@ -63,70 +61,7 @@ impl TurnTools {
             index: OnceLock::new(),
             runtimes: registry.runtimes().clone(),
         });
-        let mut definition = crate::tool_registry::tool_to_definition(search.clone());
-        for (name, hint) in [
-            (
-                "manage_bots",
-                include_str!("../../catalog/prompts/tools/find-manage-bots.md"),
-            ),
-            (
-                "group_chat",
-                include_str!("../../catalog/prompts/tools/find-group-chat.md"),
-            ),
-            (
-                "skill_search",
-                include_str!("../../catalog/prompts/tools/find-skill-search.md"),
-            ),
-            (
-                "skill_load",
-                include_str!("../../catalog/prompts/tools/find-skill-load.md"),
-            ),
-            (
-                "view_image",
-                include_str!("../../catalog/prompts/tools/find-view-image.md"),
-            ),
-            (
-                "video",
-                include_str!("../../catalog/prompts/tools/find-video.md"),
-            ),
-            (
-                "context_source",
-                include_str!("../../catalog/prompts/tools/find-context-source.md"),
-            ),
-            (
-                "preview_html",
-                include_str!("../../catalog/prompts/tools/find-preview-html.md"),
-            ),
-            (
-                "message_bot",
-                include_str!("../../catalog/prompts/tools/find-message-bot.md"),
-            ),
-            (
-                "context_map",
-                include_str!("../../catalog/prompts/tools/find-context-map.md"),
-            ),
-            (
-                "routines",
-                include_str!("../../catalog/prompts/tools/find-routines.md"),
-            ),
-            (
-                "request_user_input",
-                include_str!("../../catalog/prompts/tools/find-request-user-input.md"),
-            ),
-            (
-                "render_ui",
-                include_str!("../../catalog/prompts/tools/find-render-ui.md"),
-            ),
-            (
-                "app_guide",
-                include_str!("../../catalog/prompts/tools/find-app-guide.md"),
-            ),
-        ] {
-            if search.catalog.iter().any(|tool| tool.name == name) {
-                definition.description.push_str(hint);
-            }
-        }
-        core.push(definition);
+        core.push(crate::tool_registry::tool_to_definition(search.clone()));
         registry.insert(search.clone());
         Self {
             initial: core,

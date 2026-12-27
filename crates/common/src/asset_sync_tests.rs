@@ -137,6 +137,33 @@ async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
 }
 
 #[tokio::test]
+async fn stale_catalog_does_not_shadow_plugins_or_publish_incomplete_skills() {
+    let home = tempfile::tempdir().unwrap();
+    let entry = |path: &str| serde_json::json!({"path": path, "sha256": sha256_hex(b"body")});
+    let manifest = serde_json::json!({"files": [
+        entry("modern-web-guidance/SKILL.md"),
+        entry("z-sample/SKILL.md"),
+        entry("z-sample/references/missing.md")
+    ]});
+    let app = Router::new()
+        .route(
+            "/manifest.json",
+            get(move || async move { axum::Json(manifest) }),
+        )
+        .route("/modern-web-guidance/SKILL.md", get(|| async { "body" }))
+        .route("/z-sample/SKILL.md", get(|| async { "body" }));
+    let (url, server) = serve(app).await;
+    let err = sync_skills_from(home.path(), &url).await.unwrap_err();
+    assert!(err.to_string().contains("z-sample/references/missing.md"));
+    assert!(!home
+        .path()
+        .join("skills/modern-web-guidance/SKILL.md")
+        .exists());
+    assert!(!home.path().join("skills/z-sample/SKILL.md").exists());
+    server.abort();
+}
+
+#[tokio::test]
 async fn online_sync_rejects_checksum_mismatch() {
     let app = Router::new()
         .route(

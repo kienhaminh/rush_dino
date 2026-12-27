@@ -42,6 +42,8 @@ Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create 
 3. **Model tier & profile** — configure a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
 4. **Assigned skills** — attach installed skills the bot loads on demand when relevant.
 
+A bot starts with the current conversation and a small set of tools for that environment. It can discover additional permitted tools and [skills](skills.md) as needed. Team rosters, Context Map results and excerpts from other private chats are no longer added to every new chat. Mention the task or conversation you want the bot to look up.
+
 ## Connecting tools
 
 Open **Settings → Connectors**. Choose **Apps** to add a listed service such as Gmail or GitHub, or **MCP servers** to add a server by address. Each tab remembers its own search while you switch between them.
@@ -54,7 +56,7 @@ All bots (including **Dino**) operate as equal peers with no hierarchy or Kanban
 
 - **Direct teammate messages (`message_bot`):** One-to-one requests, handoffs, questions, review requests, deliverables, or blockers.
 - **Optional group chats:** Bots decide on their own when multiple teammates need a shared room — see [Groups](groups.md).
-- **Live team state:** Each turn sees a compact live snapshot of what active peers are doing, running turns, active group wakes, and recent teammate messages.
+- **Team lookup:** Bots can look up teammates and linked work when they need help or context.
 - **Mid-turn teammate updates:** While a bot is running, incoming direct messages and `@mention` posts from teammates are absorbed between tool rounds so bots react without waiting for the turn to end. These updates are strictly separate from your own operator instructions.
 - **Soft file/directory overlap guard:** Before editing or writing a file another active bot recently modified in the same file or folder, the first attempt pauses with a heads-up naming that teammate so the bots can check in with each other first; retrying proceeds normally.
 

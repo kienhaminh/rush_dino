@@ -70,7 +70,12 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let last = messages
         .iter()
         .rev()
-        .find(|message| !support::is_runtime_context(message))
+        // A previous worker's acknowledgement can arrive after the next command.
+        // The scripted provider should still act on that command.
+        .find(|message| {
+            !support::is_runtime_context(message)
+                && !text_of(message).starts_with("[Live update from @")
+        })
         .cloned()
         .unwrap_or_default();
     let last_text = text_of(&last);

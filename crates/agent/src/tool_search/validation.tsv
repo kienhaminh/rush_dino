@@ -1,4 +1,7 @@
 # expected_tool	task_query
+bash	Run a command in the terminal to check the installed version.
+memory	Recall an earlier discussion about our release and any saved preferences.
+update_plan	Show my current progress in the live status line.
 space	Find my named project and list its saved deliverables.
 request_user_input	Ask me whether I prefer blue or orange before continuing.
 group_chat	Change the lead of our group chat and add a member.

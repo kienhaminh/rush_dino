@@ -457,7 +457,14 @@ async fn desktop_turn(api: &Signed, state: &rushdino_server::AppState, bot: &str
 }
 
 fn assert_request_contains(request: &Value, included: &[&str], excluded: &[&str]) {
-    let text = request["messages"].to_string();
+    // Compare multiline Markdown with decoded message text. JSON escapes newlines.
+    let text = request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(support::text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
     for marker in included {
         assert!(text.contains(marker), "missing {marker}: {text}");
     }
@@ -566,7 +573,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
 }
 
 #[tokio::test]
-async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate() {
+async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
     for bot in ["main", "sales"] {
         let home = tempfile::tempdir().expect("home");
         let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
@@ -610,11 +617,16 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &dm_request,
             &[
-                "cedar desktop question",
-                "cedar desktop answer",
+                "# Environment",
                 rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
             ],
-            &["cedar other bot secret", "cedar external channel secret"],
+            &[
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+                "cedar desktop question",
+                "cedar desktop answer",
+                "cedar other bot secret",
+                "cedar external channel secret",
+            ],
         );
 
         if bot == "sales" {
@@ -643,11 +655,16 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &desktop_request,
             &[
-                "cedar DM question",
-                "cedar DM answer",
+                "# Environment",
                 rushdino_agent::reply_surface::WIDE_CHAT_HINT,
             ],
-            &["cedar other bot secret", "cedar external channel secret"],
+            &[
+                rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
+                "cedar DM question",
+                "cedar DM answer",
+                "cedar other bot secret",
+                "cedar external channel secret",
+            ],
         );
 
         let search = json!({"tool":"memory", "args":{"action":"search_history", "query":"cedar"}})
@@ -692,8 +709,9 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         let fresh = provider_request(&tg, "new operator followup", false).await;
         assert_request_contains(
             &fresh,
-            &["cedar desktop question"],
+            &[rushdino_agent::reply_surface::TELEGRAM_DM_HINT],
             &[
+                "cedar desktop question",
                 "cedar DM question",
                 "cedar DM answer",
                 rushdino_agent::reply_surface::WIDE_CHAT_HINT,

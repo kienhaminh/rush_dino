@@ -20,7 +20,6 @@ async fn create_agent(h: &ToolHarness, name: &str) {
                 "greet": false,
                 "description": format!("{name} specialist"),
                 "systemPrompt": format!("You are {name}, an autonomous teammate."),
-                "tools": "read, message_agent",
                 "inboxEnabled": true,
                 "create": true,
             })),
@@ -369,6 +368,7 @@ async fn a_new_bot_greets_the_operator_first_and_an_update_does_not() {
 
 #[tokio::test]
 async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered() {
+    const REVIEW: &str = "## Approach\n\nCheck permissions.\n\n## Responsibilities\n\nFlag missing authorization checks.";
     let home = tempfile::tempdir().expect("temp home");
     let h = ToolHarness::start(home.path(), |_| {}).await;
 
@@ -381,7 +381,6 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
                 "greet": false,
                 "description": "Log analyst",
                 "systemPrompt": "You are analyst, an autonomous teammate.",
-                "tools": "read, message_agent",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -396,10 +395,10 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
             json!({
                 "name": "reviewer",
                 "greet": false,
-                "description": "Security reviewer",
-                "systemPrompt": "You are reviewer, an autonomous teammate.",
+                "teamRole": "Security Reviewer",
+                "description": "Reviews authentication changes for the team",
+                "systemPrompt": REVIEW,
                 "skills": "verify-work",
-                "tools": "read, message_agent, memory, skill_load",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -447,28 +446,23 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
     analyst_barrier.wait_for_request().await;
 
     let expected_sender = format!("Incoming team message from `{reviewer_id}`");
-    let main_wake_req = wait_for_request_matching(&h, "Main wake with live team state", |req| {
+    let main_wake_req = wait_for_request_matching(&h, "Main wake on reviewer reply", |req| {
         req["messages"]
             .as_array()
             .is_some_and(|msgs| msgs.iter().any(|m| text_of(m).contains(&expected_sender)))
     })
     .await;
     let msgs = main_wake_req["messages"].as_array().expect("messages");
-    let live_state_text = msgs
+    assert!(msgs
         .iter()
         .map(text_of)
-        .find(|t| t.contains("Live team state"))
-        .unwrap_or_default();
-    assert!(
-        live_state_text.contains("@analyst"),
-        "expected live team state to list active @analyst: {live_state_text}"
-    );
+        .all(|s| !s.contains("Live team state") && !s.contains("Teammate roster")));
 
     let reviewer_req = wait_for_request_matching(&h, "reviewer inbox turn", |req| {
         req["messages"].as_array().is_some_and(|msgs| {
             msgs.first()
                 .map(text_of)
-                .is_some_and(|s| s.contains("You are reviewer, an autonomous teammate."))
+                .is_some_and(|s| s.contains("Check permissions."))
                 && msgs
                     .last()
                     .map(text_of)
@@ -477,15 +471,18 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
     })
     .await;
     let reviewer_system = text_of(&reviewer_req["messages"][0]);
+    let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+    assert_eq!(reviewer_system.matches(shared).count(), 1);
+    let (identity, _) = reviewer_system.split_once(shared).unwrap();
+    assert!(identity.starts_with("# Identity\n\nYou are reviewer."));
+    assert_eq!(identity.matches(REVIEW).count(), 1);
+    assert!(identity.contains(reviewer["temperament"].as_str().unwrap()));
+    assert!(!reviewer_system.contains("## Role"));
+    assert!(!reviewer_system.contains("# Environment"));
     assert!(
-        reviewer_system.contains(chat_prompt!(teamwork.coordination).trim()),
+        !reviewer_system.contains("verify-work"),
         "{reviewer_system}"
     );
-    assert!(
-        reviewer_system.contains(&format!(chat_prompt!(teamwork.role), "Security reviewer")),
-        "{reviewer_system}"
-    );
-    assert!(reviewer_system.contains("verify-work"), "{reviewer_system}");
     let reviewer_all = reviewer_req["messages"]
         .as_array()
         .unwrap()
@@ -493,6 +490,8 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
         .map(text_of)
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(!reviewer_all.contains("Reviews authentication changes for the team"));
+    assert!(!reviewer_all.contains("Security Reviewer"));
     assert!(
         reviewer_all.contains("Always cite exact signatures."),
         "{reviewer_all}"
@@ -516,6 +515,7 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
     })
     .await;
     let analyst_user = text_of(analyst_req["messages"].as_array().unwrap().last().unwrap());
+    assert!(!analyst_req["messages"].to_string().contains("Log analyst"));
     assert!(
         analyst_user.contains(chat_prompt!(inbox.kind_request)),
         "{analyst_user}"

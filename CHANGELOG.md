@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Bots: each bot starts with its own Markdown identity before shared instructions
+* Bots: discover skills directly and look up team context when needed
 * Desktop: keep sidebar icons outlined when selected and center toolbar search fields
 * Desktop: align macOS toolbar controls and use native Liquid Glass for floating tools
 * Plugins: browse plugin packs in a grid that adapts to the window width

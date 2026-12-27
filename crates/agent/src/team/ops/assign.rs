@@ -5,7 +5,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore, SendMessageOptions},
     conversation::ConversationManager,
-    engine::bootstrap::title_from,
+    engine::context::title_from,
 };
 
 use super::{

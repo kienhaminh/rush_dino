@@ -106,3 +106,24 @@ parameters:
   required:
     - action
   type: object
+discovery:
+  summary: Recall prior conversations, personal or team-wide preferences, instructions and notes.
+  aliases:
+    - remember_instruction
+    - list_instructions
+    - update_instruction
+    - forget_instruction
+    - search_memory
+    - search_experience
+    - search_history
+    - read_history
+    - get_history
+    - read_self
+    - update_self_notes
+    - update_self_rules
+    - note_observation
+    - inbox
+  keywords: remember forget recall preference standing instruction pin self note lesson earlier chat history
+  examples:
+    - remember a preference for future conversations
+    - search past conversations for a previous decision

@@ -41,6 +41,25 @@ struct RemoteSkillManifest {
     files: Vec<RemoteSkillFile>,
 }
 
+impl RemoteSkillManifest {
+    fn installation_order(mut self) -> Vec<RemoteSkillFile> {
+        // A catalog from an older release can still list retired skills. Restoring
+        // those files would shadow the enabled plugin that now owns the skill.
+        self.files
+            .retain(|file| !RETIRED_SKILL_PATHS.contains(&file.path.as_str()));
+        // Search discovers a new skill as soon as SKILL.md exists. Install the
+        // files it references first, one package at a time.
+        fn key(file: &RemoteSkillFile) -> (&str, bool) {
+            (
+                file.path.split_once('/').map_or("", |(name, _)| name),
+                file.path.ends_with("/SKILL.md"),
+            )
+        }
+        self.files.sort_by(|a, b| key(a).cmp(&key(b)));
+        self.files
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct RemoteSkillFile {
     path: String,
@@ -292,7 +311,7 @@ async fn sync_skills_from_inner(
         ..Default::default()
     };
 
-    for entry in remote_manifest.files {
+    for entry in remote_manifest.installation_order() {
         if !is_safe_relative_path(&entry.path) {
             return Err(SyncError::Other(AppError::Validation(format!(
                 "unsafe skill path in manifest: {}",
@@ -395,7 +414,7 @@ pub fn sync_skills_from_dir(home: &Path, source_dir: &Path) -> Result<SkillSyncR
     let remote_manifest: RemoteSkillManifest = serde_json::from_str(&raw)
         .map_err(|e| AppError::Validation(format!("invalid skills manifest: {e}")))?;
 
-    for entry in remote_manifest.files {
+    for entry in remote_manifest.installation_order() {
         if !is_safe_relative_path(&entry.path) {
             return Err(AppError::Validation(format!(
                 "unsafe skill path in manifest: {}",

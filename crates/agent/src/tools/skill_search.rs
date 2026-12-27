@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use crate::{
     caller::TurnAuthority,
     runtime_registry::{RuntimeKind, RuntimeRegistry, CLOUD_RUNTIME_ID},
-    skill_manager::SkillManager,
+    skill_manager::{SkillManager, SkillQuery},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -101,7 +101,8 @@ impl TypedTool for SkillSearchTool {
                 ));
             }
         };
-        let server_skills = self.skills.search(&args.query, limit)?;
+        let query = SkillQuery::parse(&args.query)?;
+        let server_skills = self.skills.search_query(&query, limit)?;
         let mut results: Vec<Value> = server_skills
             .into_iter()
             .map(|skill| json!(skill))
@@ -113,23 +114,12 @@ impl TypedTool for SkillSearchTool {
                         .iter()
                         .filter_map(|v| v["name"].as_str().map(str::to_owned))
                         .collect();
-                    let normalized_query = args.query.trim().to_lowercase();
-                    let terms: Vec<String> = normalized_query
-                        .split(|character: char| !character.is_alphanumeric() && character != '-')
-                        .filter(|term| !term.is_empty())
-                        .map(str::to_owned)
-                        .collect();
                     let mut device_matches = Vec::new();
                     for (device_name, skill) in runtimes.device_skills(runtime_scope.as_deref()) {
                         if self.skills.is_disabled(&skill.name) || seen.contains(&skill.name) {
                             continue;
                         }
-                        let score = crate::skill_manager::score_skill(
-                            &normalized_query,
-                            &terms,
-                            &skill.name.to_lowercase(),
-                            &skill.description.to_lowercase(),
-                        );
+                        let score = query.score(&skill.name, &skill.description, None);
                         if score > 0 {
                             seen.insert(skill.name.clone());
                             device_matches.push((score, device_name, skill));

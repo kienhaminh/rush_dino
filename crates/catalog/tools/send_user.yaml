@@ -4,7 +4,7 @@ description: >-
   `final: true`) right away on multi-step, slow, or delegated tasks to acknowledge and say what
   you're checking or doing next, and again for meaningful progress updates or blockers. Skip
   acknowledgements for quick one-step answers. Plain text alongside tool calls stays internal and
-  is never shown to the user. For Telegram photos and videos, use channel_send.
+  is never shown to the user.
   Set `final: true` only for your final text answer (ends your turn immediately). Give your final
   answer either via `send_user` (`final: true`) or as closing text, never both.
 parameters:
@@ -24,13 +24,9 @@ parameters:
     ui:
       default: null
       description: >-
-        Optional compact YAML string (like Slack Block Kit) for an interactive native view in the
-        same message bubble: cards, KPIs, sliders, toggles, tabs, charts, tables, diagrams or action
-        buttons (optional `title`, `summary`, `state`, plus `blocks` array of native nodes). Quick
-        example:
+        Optional compact YAML for an interactive card, chart, table or diagram in this message.
+        Use a `blocks` array of native nodes with optional `title`, `summary` and `state`.
         `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.
-        For multi-widget layouts, interactive controls, live formulas, charts, diagrams, and full
-        node specs, load the `interactive-ui` skill.
       maxLength: 65536
       minLength: 1
       type:

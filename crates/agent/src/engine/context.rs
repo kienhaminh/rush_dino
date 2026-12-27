@@ -1,0 +1,172 @@
+//! Turn context shared by Main and inbox deliveries. The bot definition is stable;
+//! the harness adds only instructions and session data applicable to this request.
+use rushdino_common::{
+    chat_prompt,
+    models::{Message, Role},
+    Result,
+};
+use sqlx::SqlitePool;
+
+use crate::{
+    agent_manager::AgentTemplate, pinned_instructions::PinnedInstructions,
+    skill_manager::LoadedSkill, system_prompt::runtime_prompt,
+};
+
+pub fn title_from(input: &str) -> &str {
+    if input.len() <= 60 {
+        return input;
+    }
+    &input[..input.floor_char_boundary(60)]
+}
+
+#[derive(Debug)]
+pub(crate) enum Audience {
+    Outside,
+    Team,
+    Personal,
+    DesktopMain,
+}
+
+pub(crate) struct TurnEnvelope<'a> {
+    pub policy_key: &'a str,
+    pub chat: &'a str,
+    pub mission: Option<&'a str>,
+    pub space: &'a crate::space_binding::SpaceBinding,
+    pub receipt: Option<&'a str>,
+    pub audience: Audience,
+}
+
+pub(crate) struct TurnContext<'a> {
+    pub bot: &'a AgentTemplate,
+    pub scope: TurnEnvelope<'a>,
+    pub source: Option<&'a str>,
+    pub selected: &'a [LoadedSkill],
+}
+
+fn selected_skills_prompt(skills: &[LoadedSkill]) -> Option<String> {
+    if skills.is_empty() {
+        return None;
+    }
+    let mut prompt = String::from(concat!(chat_prompt!(context.selected_skills), "\n"));
+    for skill in skills {
+        prompt.push_str(&format!(
+            concat!("\n", chat_prompt!(context.selected_skill), "\n"),
+            skill.name, skill.description, skill.path, skill.hash, skill.instructions
+        ));
+    }
+    Some(prompt)
+}
+
+impl TurnContext<'_> {
+    pub async fn prepare(
+        &self,
+        pool: &SqlitePool,
+        pins: PinnedInstructions,
+        history: &mut Vec<Message>,
+    ) -> Result<Message> {
+        let scope = &self.scope;
+        let bot = self.bot.id.as_str();
+        let private = !matches!(scope.audience, Audience::Outside)
+            && !matches!(self.source, Some("group" | "background" | "subagent"));
+        let mut text = runtime_prompt(self.bot);
+        // Trace fragment IDs only. Dynamic bodies can contain private pins and paths.
+        let mut fragments = Vec::new();
+        let mut append = |id: &'static str, section: &str| {
+            let section = section.trim();
+            if !section.is_empty() {
+                fragments.push(id);
+                text.push_str("\n\n");
+                text.push_str(section);
+            }
+        };
+        if private {
+            if let Some(rules) = crate::bot_self::injected_self_rules(pool, bot).await? {
+                let mut msg = Message::new(
+                    format!("self-rules:{bot}"),
+                    Role::User,
+                    format!(chat_prompt!(teamwork.self_rules), rules),
+                );
+                msg.is_ephemeral = Some(true);
+                history.insert(0, msg);
+            }
+        }
+
+        let mut environment = Vec::new();
+        if !matches!(scope.audience, Audience::Outside) {
+            if let crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } = scope.space
+            {
+                if !root.as_os_str().is_empty() {
+                    environment.push(format!(chat_prompt!(space.folder), root.display()));
+                }
+            }
+        }
+        if self.source == Some("background") {
+            environment.push(chat_prompt!(desktop.ui_action).to_owned());
+        }
+        if let Some(hint) = self
+            .source
+            .and_then(crate::reply_surface::reply_surface_hint)
+        {
+            if !scope.space.is_space() || hint != crate::reply_surface::WIDE_CHAT_HINT {
+                environment.push(hint.to_owned());
+            }
+        }
+        if !environment.is_empty() {
+            append(
+                "environment",
+                &format!("# Environment\n\n{}", environment.join("\n\n")),
+            );
+        }
+        let pin_body = match scope.audience {
+            Audience::Outside => None,
+            Audience::Team => pins.section().await?,
+            Audience::Personal | Audience::DesktopMain => pins.section_for(bot).await?,
+        };
+        if let Some(body) = pin_body {
+            append("pins", &crate::pinned_instructions::titled(&body));
+        }
+        if let Some(skill) = selected_skills_prompt(self.selected) {
+            append("selected-skills", &skill);
+        }
+        let timing = rushdino_common::timing::Stage::new("context_hub", "prepare");
+        let policies =
+            crate::context_policy::for_turn(pool, scope.policy_key, bot, scope.chat, scope.mission)
+                .await?;
+        if !policies.is_empty() {
+            fragments.push("policies");
+            text.push_str(&policies);
+        }
+        timing.finish();
+        if let Some(channel) = crate::channel_turn::channel_of_conversation(scope.chat) {
+            if let Some(memory) = crate::channel_memory::chat_memory(pool, channel).await? {
+                history.push(memory);
+            }
+            if let Some(receipt) = scope.receipt {
+                if let Some(discussion) =
+                    crate::channel_discussion::recent_discussion(pool, channel, receipt).await?
+                {
+                    fragments.push("channel-group");
+                    text.push_str(crate::channel_turn::GROUP_PARTICIPATION);
+                    history.push(discussion);
+                }
+            }
+        }
+        tracing::debug!(
+            catalog_revision = 4,
+            audience = ?scope.audience,
+            surface = ?self.source,
+            ?fragments,
+            "assembled bot prompt with additional guidance"
+        );
+        let mut message = Message::new(uuid::Uuid::new_v4().to_string(), Role::System, text);
+        message.cache_breakpoint = Some(true);
+        for skill in self.selected {
+            crate::memory::exposure::record(pool, bot, "skill", &skill.name, &skill.hash).await;
+        }
+        Ok(message)
+    }
+}
+
+#[cfg(test)]
+#[path = "context_tests.rs"]
+mod tests;

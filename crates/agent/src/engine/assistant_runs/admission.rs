@@ -14,7 +14,7 @@ use crate::{
     caller::{self, Caller, TurnAuthority},
     channel_turn::NO_REPLY,
     engine::{
-        bootstrap::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
+        context::title_from, AgentEngine, AssistantRunJob, AssistantRunOutput,
         AssistantRunOverrides,
     },
     runtime::{

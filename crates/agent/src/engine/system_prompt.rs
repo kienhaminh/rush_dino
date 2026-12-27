@@ -59,10 +59,11 @@ pub fn bot_prompt(bot: &crate::AgentTemplate) -> String {
     text
 }
 
+pub const SYSTEM_PROMPT: &str = include_str!("../../../catalog/prompts/system.md");
+
 /// Stable instructions shared by interactive turns and the Dreaming evaluator.
 pub fn runtime_prompt(bot: &crate::AgentTemplate) -> String {
-    let mut text = bot_prompt(bot);
-    text.push_str(concat!("\n\n", chat_prompt!(core.rules)));
+    let mut text = format!("# Identity\n\n{}", bot_prompt(bot));
     if let Some(rules) = bot
         .rules
         .as_deref()
@@ -72,6 +73,8 @@ pub fn runtime_prompt(bot: &crate::AgentTemplate) -> String {
         text.push_str("\n\n");
         text.push_str(rules);
     }
+    text.push_str("\n\n");
+    text.push_str(SYSTEM_PROMPT.trim());
     text
 }
 

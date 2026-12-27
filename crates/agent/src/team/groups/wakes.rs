@@ -246,7 +246,6 @@ pub(super) async fn wake_bot(
 pub struct GroupTurnInput {
     pub conversation_id: String,
     pub prompt: String,
-    pub trigger_body: String,
     pub ephemeral_context: Message,
 }
 
@@ -361,7 +360,6 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<Group
     Ok(Some(GroupTurnInput {
         conversation_id: conversation_id(&group, &bot),
         prompt,
-        trigger_body,
         ephemeral_context,
     }))
 }

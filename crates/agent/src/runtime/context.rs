@@ -116,7 +116,7 @@ pub struct ToolExecutionContext {
     /// When `true` on a `subagent:` context, `ToolRouter` enforces `READ_ONLY_TOOLS` at dispatch
     /// time so `fork` subagents can keep parent tool definitions byte-identical for cache hits.
     pub subagent_read_only: bool,
-    /// Exact event key under which this turn's frozen Context Map snapshot was saved.
+    /// Event key for telemetry on explicit Context Map queries.
     pub context_map_event_key: Option<String>,
 }
 

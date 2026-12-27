@@ -1,4 +1,9 @@
 # expected_tool	task_query
+bash	Execute the build script and run its tests in the shell.
+bash	Check the logs of a background process I started earlier.
+memory	Remember my preference for short answers in future chats.
+memory	Find the decision from our previous conversation.
+update_plan	Mark the first milestone complete and update the remaining steps.
 space	List the files in my named design project and open the selected canvas frame.
 space	Save this draft as a text document in the named project.
 space	List the files in my design project and open the selected frame.
