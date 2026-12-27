@@ -69,28 +69,20 @@ impl FilePage {
                 .child(text)
         };
         h_flex()
-            .h(px(52.0))
+            .h(crate::shell::WINDOW_HEADER_HEIGHT)
             .px_3()
-            .gap_1()
+            .gap_2()
             .items_center()
             .flex_shrink_0()
-            .border_b_1()
-            .border_color(rush.hair)
-            .child(
-                secondary_button("song-play")
-                    .icon(icon)
-                    .w(px(40.0))
-                    .p_0()
+            .child(crate::theme::toolbar_group(
+                [crate::shell::header_icon_button("song-play", icon, label)
                     .loading(state.preparing)
-                    .tooltip(label)
-                    .accessibility_label(label)
                     .disabled(song.total_bars() == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx))),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_playback(cx)))],
+                &rush,
+            ))
             .child(
                 h_flex()
-                    .ml_2()
-                    .mr_3()
                     .gap_2()
                     .items_baseline()
                     .child(time(clock(elapsed), TYPE_TITLE, rush.text))
@@ -100,22 +92,24 @@ impl FilePage {
                         rush.text_muted,
                     )),
             )
-            .child(
-                action_icon("song-tempo-down", KitIcon::Minus, "Decrease tempo")
-                    .disabled(song.tempo <= 20.0)
-                    .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(-1.0, cx))),
-            )
-            .child(
-                div()
-                    .type_size(TYPE_SECONDARY)
-                    .text_color(rush.text)
-                    .child(format!("{} BPM", song.tempo.round())),
-            )
-            .child(
-                action_icon("song-tempo-up", KitIcon::Plus, "Increase tempo")
-                    .disabled(song.tempo >= 300.0)
-                    .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(1.0, cx))),
-            )
+            .child(crate::theme::toolbar_group(
+                [
+                    action_icon("song-tempo-down", KitIcon::Minus, "Decrease tempo")
+                        .disabled(song.tempo <= 20.0)
+                        .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(-1.0, cx)))
+                        .into_any_element(),
+                    div()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.text)
+                        .child(format!("{} BPM", song.tempo.round()))
+                        .into_any_element(),
+                    action_icon("song-tempo-up", KitIcon::Plus, "Increase tempo")
+                        .disabled(song.tempo >= 300.0)
+                        .on_click(cx.listener(|this, _, _, cx| this.adjust_tempo(1.0, cx)))
+                        .into_any_element(),
+                ],
+                &rush,
+            ))
             .child(
                 div()
                     .ml_2()
@@ -126,17 +120,18 @@ impl FilePage {
                     .children(self.mark(place::TEMPO, "Tempo")),
             )
             .child(div().flex_1())
-            .child(
-                action_icon(
+            .child(crate::theme::toolbar_group(
+                [action_icon(
                     "song-duplicate-section",
                     KitIcon::Copy,
                     "Duplicate selected section",
                 )
                 .disabled(self.song.section.is_none())
-                .on_click(cx.listener(|this, _, _, cx| this.duplicate_section(cx))),
-            )
+                .on_click(cx.listener(|this, _, _, cx| this.duplicate_section(cx)))],
+                &rush,
+            ))
             .child(
-                ghost_button("song-add-section")
+                toolbar_button("song-add-section", &rush)
                     .icon(KitIcon::Plus)
                     .label("Section")
                     .tooltip("Add a section")

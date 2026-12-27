@@ -29,7 +29,7 @@ use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, segmented_labeled, side_panel_share,
-    toolbar_search, toolbar_title,
+    toolbar_search_with, toolbar_title,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -256,13 +256,15 @@ impl BrainView {
 
     /// The search field in the header row.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
-        let field = toolbar_search(&self.search, &rush).suffix(
-            div()
-                .font_family(MONO_FONT_FAMILY)
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_subtle)
-                .child("/"),
-        );
+        let field = toolbar_search_with(&self.search, &rush, |input| {
+            input.suffix(
+                div()
+                    .font_family(MONO_FONT_FAMILY)
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("/"),
+            )
+        });
         div().w(px(220.0)).child(field).into_any_element()
     }
 

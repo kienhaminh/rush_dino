@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Desktop: keep sidebar icons outlined when selected and center toolbar search fields
+* Desktop: align macOS toolbar controls and use native Liquid Glass for floating tools
 * Documents: prevent repeated lines when copying text across PDF page breaks
 * Chat: verify file links automatically and open My Space or local file:// links
 * Bots: replace Kanban Board and hierarchy with peer messaging, live status, and overlap warnings

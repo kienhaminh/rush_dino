@@ -15,7 +15,7 @@ impl FilePage {
     ) -> AnyElement {
         let tab = self.song.tab;
         let page = cx.entity();
-        let tabs = segmented_control(
+        let tabs = crate::theme::segmented(
             "song-tab",
             &SongTab::ALL.map(|item| (item, item.label())),
             tab,
@@ -26,7 +26,8 @@ impl FilePage {
                     cx.notify();
                 });
             },
-        );
+        )
+        .toolbar();
         let body = match tab {
             SongTab::Beats => self.render_beats(song, rush, editor_width, cx),
             SongTab::Lyrics => self.workbench_lyrics(song, rush, cx),

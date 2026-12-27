@@ -2,7 +2,10 @@
 //! title bare, and the controls on capsules that float over the page, grouped by what they do.
 //! The row has no background of its own.
 
-use gpui::{Div, ElementId, Entity, IntoElement, ParentElement as _, Pixels, Styled, px};
+use gpui::{
+    Div, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    Styled, div, prelude::FluentBuilder as _, px,
+};
 use gpui_component::{
     Icon, IconName, Sizable as _, Size, h_flex,
     input::{Input, InputState},
@@ -22,9 +25,45 @@ pub const TOOLBAR_HEIGHT: Pixels = px(36.0);
 /// Side inset of a labelled button as tall as that.
 const TOOLBAR_BUTTON_INSET: Pixels = px(14.0);
 
-/// The capsule itself, for a control that is one (a name pill, a search field): opaque, since
-/// what scrolls under it cannot be blurred here, and lifted off the page.
-pub fn toolbar_face<T: Styled>(control: T, rush: &RushTheme) -> T {
+/// Positions the page background below all toolbar capsules and above the sidebar glass.
+/// Call once on the main content column, including any split browser.
+pub fn toolbar_page(page: Div, rush: &RushTheme) -> Div {
+    let page = page.relative();
+    if !rush.native_toolbar {
+        return page.bg(rush.canvas);
+    }
+    let background = rush.canvas;
+    page.child(
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                #[cfg(target_os = "macos")]
+                crate::toolbar_glass::layout(bounds, background, window, cx);
+                #[cfg(not(target_os = "macos"))]
+                let _ = (bounds, background, window, cx);
+            },
+        )
+        .absolute()
+        .inset_0(),
+    )
+}
+
+/// A layout probe for the system material. It has no hit target or paint of its own.
+pub(super) fn material(id: ElementId, dark: bool, tint: Option<Hsla>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            #[cfg(target_os = "macos")]
+            crate::toolbar_glass::draw(id, bounds, dark, tint, window, cx);
+            #[cfg(not(target_os = "macos"))]
+            let _ = (id, bounds, dark, tint, window, cx);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn opaque<T: Styled>(control: T, rush: &RushTheme) -> T {
     control
         .h(TOOLBAR_HEIGHT)
         .flex_shrink_0()
@@ -35,17 +74,57 @@ pub fn toolbar_face<T: Styled>(control: T, rush: &RushTheme) -> T {
         .shadow(rush.shadow_lift())
 }
 
+/// The fallback's edge occupies a pixel inside the standard four-point inset.
+pub(crate) fn toolbar_padding(rush: &RushTheme) -> Pixels {
+    if rush.native_toolbar {
+        TOOLBAR_INSET
+    } else {
+        TOOLBAR_INSET - px(1.0)
+    }
+}
+
+/// The system owns the capsule. GPUI keeps the foreground, hit testing and focus.
+#[track_caller]
+pub fn toolbar_face<T: Styled + ParentElement>(control: T, rush: &RushTheme) -> T {
+    if !rush.native_toolbar {
+        return opaque(control, rush);
+    }
+    control
+        .relative()
+        .h(TOOLBAR_HEIGHT)
+        .flex_shrink_0()
+        .rounded(RADIUS_PILL)
+        .child(material(
+            ElementId::CodeLocation(*std::panic::Location::caller()),
+            rush.is_dark,
+            None,
+        ))
+}
+
+/// Toolbar actions on a glass sidebar or a navigation trail. Their ordinary fallback
+/// stays bare, as these controls already sit on the frame or beside a page title.
+#[track_caller]
+pub fn toolbar_navigation(row: Div, rush: &RushTheme) -> Div {
+    if rush.native_toolbar {
+        toolbar_face(row, rush)
+            .flex_shrink_1()
+            .px(toolbar_padding(rush))
+    } else {
+        row
+    }
+}
+
 /// One group of a header row's controls: icon buttons that belong together, never with a labelled
 /// one among them ([`toolbar_button`]). Groups stand 8px apart, three at most in a row, and the
 /// one that matters most stands last.
+#[track_caller]
 pub fn toolbar_group<E: IntoElement>(
     controls: impl IntoIterator<Item = E>,
     rush: &RushTheme,
 ) -> Div {
     toolbar_face(h_flex(), rush)
         .items_center()
-        // The capsule's own 1px edge is part of the inset.
-        .p(TOOLBAR_INSET - px(1.0))
+        .p(toolbar_padding(rush))
         .gap(px(2.0))
         .children(controls)
 }
@@ -61,7 +140,8 @@ pub fn toolbar_button(id: impl Into<ElementId>, rush: &RushTheme) -> ThemeButton
         face(rush.tonal_press),
         rush.text,
     );
-    toolbar_face(button.with_size(Size::XSmall), rush)
+    opaque(button.with_size(Size::XSmall), rush)
+        .on_toolbar()
         .px(TOOLBAR_BUTTON_INSET)
         .type_size(BUTTON_TEXT)
 }
@@ -70,20 +150,70 @@ pub fn toolbar_button(id: impl Into<ElementId>, rush: &RushTheme) -> ThemeButton
 /// It stands last, and a page has one at most.
 pub fn toolbar_primary(id: impl Into<ElementId>) -> ThemeButton {
     primary_button(id)
+        .on_toolbar()
         .h(TOOLBAR_HEIGHT)
         .px(TOOLBAR_BUTTON_INSET)
 }
 
+/// A floating control over content. The foreground hitbox sits above the native
+/// material so the page keeps its hover, keyboard focus and pointer handling.
+#[track_caller]
+pub(crate) fn floating_toolbar(row: impl IntoElement, rush: &RushTheme, opacity: f32) -> Div {
+    let surface = div().relative();
+    #[cfg(target_os = "macos")]
+    let surface = if rush.native_toolbar {
+        surface.child(crate::toolbar_glass::FloatingMaterial {
+            id: ElementId::CodeLocation(*std::panic::Location::caller()),
+            dark: rush.is_dark,
+            opacity,
+            fallback: rush.raised,
+        })
+    } else {
+        super::capsule_surface(surface, rush)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let surface = super::capsule_surface(surface, rush);
+    surface.opacity(opacity).child(div().occlude().child(row))
+}
+
 /// The search field of a header row.
-pub fn toolbar_search(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
-    toolbar_face(search_control(editor, rush), rush)
+pub fn toolbar_search(editor: &Entity<InputState>, rush: &RushTheme) -> Div {
+    toolbar_search_with(editor, rush, |input| input)
+}
+
+/// A toolbar search field with page-specific accessories inside the same glass.
+pub fn toolbar_search_with(
+    editor: &Entity<InputState>,
+    rush: &RushTheme,
+    customize: impl FnOnce(Input) -> Input,
+) -> Div {
+    let input = customize(search_control(editor, rush));
+    div()
+        .relative()
+        .w_full()
+        .h(TOOLBAR_HEIGHT)
+        .when(rush.native_toolbar, |d| {
+            d.child(material(
+                ("toolbar-search", editor.entity_id()).into(),
+                rush.is_dark,
+                None,
+            ))
+        })
+        .child(if rush.native_toolbar {
+            // Input::h only sizes multiline editors. Set the single-line frame itself.
+            Styled::h(input.appearance(false), TOOLBAR_HEIGHT)
+                .w_full()
+                .rounded(RADIUS_PILL)
+                .bg(gpui::transparent_black())
+        } else {
+            opaque(input, rush)
+        })
 }
 
 /// A search field that stands on its own among other controls or heads a list: a capsule, which
 /// tells it from the fields a form fills in.
 pub fn search_field(editor: &Entity<InputState>, rush: &RushTheme) -> Input {
-    search_control(editor, rush)
-        .h(CONTROL_HEIGHT)
+    Styled::h(search_control(editor, rush), CONTROL_HEIGHT)
         .rounded(RADIUS_PILL)
         .bg(rush.tonal)
         .border_0()
@@ -134,6 +264,20 @@ mod tests {
             height_of(toolbar_primary("primary")),
         ] {
             assert_eq!(height, Some(TOOLBAR_HEIGHT));
+        }
+    }
+
+    #[test]
+    fn glass_has_no_opaque_face_or_extra_edge() {
+        for mut rush in [RushTheme::light(), RushTheme::dark()] {
+            let fallback = toolbar_padding(&rush);
+            rush.native_toolbar = true;
+            let mut group = toolbar_group([div()], &rush);
+            assert_eq!(toolbar_padding(&rush), fallback + px(1.0));
+            assert!(group.style().background.is_none());
+            assert!(group.style().box_shadow.is_none());
+            assert_eq!(height_of(group), Some(TOOLBAR_HEIGHT));
+            assert!(toolbar_page(div(), &rush).style().background.is_none());
         }
     }
 

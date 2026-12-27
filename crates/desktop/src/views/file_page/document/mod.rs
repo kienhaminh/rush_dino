@@ -44,8 +44,8 @@ use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, capsule_surface, field_control,
-    floating_surface, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
+    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control, floating_surface,
+    floating_toolbar, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
 
 pub(super) struct DocumentState {
@@ -2116,11 +2116,8 @@ impl FilePage {
                                         };
                                     let link_rich = rich.clone();
                                     wrap.child(
-                                        capsule_surface(h_flex(), &rush)
+                                        floating_toolbar(h_flex()
                                             .id("doc-selection-toolbar")
-                                            .absolute()
-                                            .left(pos.x)
-                                            .top(pos.y)
                                             .h(px(selection_bar::TOOLBAR_HEIGHT))
                                             .px_1p5()
                                             .gap_0p5()
@@ -2228,7 +2225,7 @@ impl FilePage {
                                                                 rush.icon
                                                             }),
                                                     ),
-                                            ),
+                                            ), &rush, 1.).absolute().left(pos.x).top(pos.y),
                                     )
                                 }),
                         ),

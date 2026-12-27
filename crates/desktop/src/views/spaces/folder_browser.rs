@@ -42,21 +42,23 @@ impl SpacesView {
             .px(px(TRAIL_PAD_X))
             .into_any_element();
         let entity = cx.entity().downgrade();
-        trail(
-            parent_path(folder),
-            title,
-            false,
-            &rush,
-            move |path, window, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    this.library_search
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    this.browse(path, cx);
-                });
-            },
-        )
-        .flex_1()
-        .into_any_element()
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .child(trail(
+                parent_path(folder),
+                title,
+                false,
+                &rush,
+                move |path, window, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.library_search
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.browse(path, cx);
+                    });
+                },
+            ))
+            .into_any_element()
     }
 
     /// Both folder tiles and file rows use the same open, import and context menu actions.
@@ -486,7 +488,7 @@ impl SpacesView {
         }
         let at_root = parent == ROOT;
 
-        let mut tools = h_flex().flex_shrink_0().items_center().gap_1();
+        let mut tools = h_flex().flex_shrink_0().items_center().gap_2();
         let listing = match tree {
             Some(Load::Ready(_)) if !mount_available => self
                 .unavailable(
@@ -511,7 +513,7 @@ impl SpacesView {
                 if can_filter {
                     tools = tools.child(self.render_filter_menu(contents.counts.clone(), cx));
                 }
-                tools = tools.child(div().ml_1().child(self.render_new_menu(cx)));
+                tools = tools.child(self.render_new_menu(cx));
                 v_flex()
                     .gap_2()
                     .child(self.listing(
@@ -558,7 +560,7 @@ impl SpacesView {
                 .gap(px(SECTION_GAP))
                 .child(
                     h_flex()
-                        .min_h(px(28.0))
+                        .min_h(crate::theme::TOOLBAR_HEIGHT)
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().min_w_0().px(px(2.0)).child(

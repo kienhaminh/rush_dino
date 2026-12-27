@@ -58,11 +58,15 @@ impl GroupsView {
                     .max_w_full()
                     .min_w_0()
                     .items_center()
-                    .pl_1p5()
+                    .pl(crate::theme::toolbar_padding(&rush) + px(1.0))
                     .pr(px(14.0))
                     .cursor_pointer()
                     .smooth()
-                    .hover_bg(rush.raised)
+                    .hover_bg(if rush.native_toolbar {
+                        rush.fill
+                    } else {
+                        rush.raised
+                    })
                     .hover_border(rush.border_strong)
                     .active_bg(rush.selection)
                     .tooltip(|window, cx| {

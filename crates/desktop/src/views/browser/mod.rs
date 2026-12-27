@@ -29,9 +29,9 @@ use crate::state::AppState;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
-    ActiveRushTheme as _, DotTone, ICON_SM, RADIUS_MD, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
+    ActiveRushTheme as _, DotTone, ICON_SM, RADIUS_PILL, RushTheme, TYPE_MICRO, TYPE_SECONDARY,
     action_icon, floating_surface, ghost_button, primary_button, status_dot, toolbar_group,
-    toolbar_search,
+    toolbar_search_with,
 };
 
 mod dispatch;
@@ -856,7 +856,7 @@ impl BrowserPane {
             #[cfg(not(target_os = "macos"))]
             let _ = this;
         }));
-        let more_btn = action_icon("browser-more", KitIcon::Ellipsis, "More")
+        let more_btn = header_icon_button("browser-more", KitIcon::Ellipsis, "More")
             .dropdown_menu({
                 let pane = cx.entity().downgrade();
                 let url_ext = url.clone();
@@ -959,7 +959,7 @@ impl BrowserPane {
                 }
             })
             .into_any_element();
-        let comment_btn = action_icon(
+        let comment_btn = header_icon_button(
             "browser-comment",
             KitIcon::MessageSquareText,
             if active_pin_count > 0 {
@@ -973,7 +973,7 @@ impl BrowserPane {
         .on_click(cx.listener(|this, _, _, cx| this.toggle_comment_mode(cx)))
         .into_any_element();
         let tools_group = if wide_header {
-            let vp_btn = action_icon("browser-viewport", KitIcon::Monitor, viewport.label())
+            let vp_btn = header_icon_button("browser-viewport", KitIcon::Monitor, viewport.label())
                 .dropdown_menu(move |menu: Menu, _, _| build_viewport_menu(menu))
                 .into_any_element();
             toolbar_group([comment_btn, vp_btn, more_btn], &rush)
@@ -1017,34 +1017,33 @@ impl BrowserPane {
                 ],
                 &rush,
             ))
-            .child(
-                div().flex_1().min_w_0().child(
-                    toolbar_search(&self.url_input, &rush)
-                        .cleanable(false)
-                        .w_full()
-                        .suffix(
-                            h_flex()
-                                .items_center()
-                                .gap_1p5()
-                                .when(error_count > 0 && wide_header, |row| {
-                                    row.child(status_dot(DotTone::Bad, &rush)).child(
-                                        div()
-                                            .type_size(TYPE_MICRO)
-                                            .text_color(rush.text_muted)
-                                            .child(if error_count == 1 {
-                                                "1 error".to_owned()
-                                            } else {
-                                                format!("{error_count} errors")
-                                            }),
-                                    )
-                                })
-                                .when(error_count > 0 && !wide_header, |row| {
-                                    row.child(status_dot(DotTone::Bad, &rush))
-                                })
-                                .child(reload_suffix),
-                        ),
-                ),
-            )
+            .child(div().flex_1().min_w_0().child(toolbar_search_with(
+                &self.url_input,
+                &rush,
+                |input| {
+                    input.cleanable(false).w_full().suffix(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .when(error_count > 0 && wide_header, |row| {
+                                row.child(status_dot(DotTone::Bad, &rush)).child(
+                                    div()
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(rush.text_muted)
+                                        .child(if error_count == 1 {
+                                            "1 error".to_owned()
+                                        } else {
+                                            format!("{error_count} errors")
+                                        }),
+                                )
+                            })
+                            .when(error_count > 0 && !wide_header, |row| {
+                                row.child(status_dot(DotTone::Bad, &rush))
+                            })
+                            .child(reload_suffix),
+                    )
+                },
+            )))
             .child(tools_group)
             .child(toolbar_group(
                 [
@@ -1081,63 +1080,72 @@ impl BrowserPane {
             return None;
         }
         Some(
-            h_flex()
-                .w_full()
-                .h(px(32.0))
+            div()
+                .px(crate::shell::HEADER_EDGE_INSET)
+                .pb_2()
                 .flex_shrink_0()
-                .px_2()
-                .gap_1()
-                .items_center()
-                .border_b_1()
-                .border_color(rush.hair)
-                .bg(rush.sunken)
-                .children(self.tabs.iter().enumerate().map(|(i, tab)| {
-                    let active = i == self.active_tab;
-                    h_flex()
-                        .id(("browser-tab", i))
-                        .max_w(px(180.0))
-                        .h(px(24.0))
-                        .px_2()
+                .child(
+                    crate::theme::toolbar_face(h_flex(), &rush)
+                        .w_full()
+                        .p(crate::theme::toolbar_padding(&rush))
                         .gap_1()
-                        .rounded(RADIUS_MD)
                         .items_center()
-                        .cursor_pointer()
-                        .when(active, |el| el.bg(rush.canvas))
-                        .when(!active, |el| el.hover(|s| s.bg(rush.fill)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.active_tab = i;
-                            this.open_pin = None;
-                            this.sync_url_bar(window, cx);
-                            this.sync_overlay_pins();
-                            cx.notify();
+                        .children(self.tabs.iter().enumerate().map(|(i, tab)| {
+                            let active = i == self.active_tab;
+                            h_flex()
+                                .id(("browser-tab", i))
+                                .max_w(px(180.0))
+                                .h(crate::theme::CONTROL_HEIGHT)
+                                .min_w_0()
+                                .px_2()
+                                .gap_1()
+                                .rounded(RADIUS_PILL)
+                                .items_center()
+                                .cursor_pointer()
+                                .when(active, |el| el.bg(rush.selection))
+                                .when(!active, |el| el.hover(|s| s.bg(rush.fill)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.active_tab = i;
+                                    this.open_pin = None;
+                                    this.sync_url_bar(window, cx);
+                                    this.sync_overlay_pins();
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .type_size(TYPE_MICRO)
+                                        .text_color(if active {
+                                            rush.text
+                                        } else {
+                                            rush.text_muted
+                                        })
+                                        .child(tab.display_title()),
+                                )
+                                .child(
+                                    div()
+                                        .id(("browser-tab-close", i))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.active_tab = i;
+                                            this.close_active_tab(window, cx);
+                                        }))
+                                        .child(
+                                            Icon::new(KitIcon::X)
+                                                .size(ICON_SM)
+                                                .text_color(rush.icon),
+                                        ),
+                                )
                         }))
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .type_size(TYPE_MICRO)
-                                .text_color(if active { rush.text } else { rush.text_muted })
-                                .child(tab.display_title()),
-                        )
-                        .child(
-                            div()
-                                .id(("browser-tab-close", i))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.active_tab = i;
-                                    this.close_active_tab(window, cx);
-                                }))
-                                .child(Icon::new(KitIcon::X).size(ICON_SM).text_color(rush.icon)),
-                        )
-                }))
-                .child(
-                    action_icon("browser-tab-add", KitIcon::Plus, "New tab").on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.new_tab(false, None, window, cx);
-                        },
-                    )),
+                            header_icon_button("browser-tab-add", KitIcon::Plus, "New tab")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.new_tab(false, None, window, cx);
+                                })),
+                        ),
                 )
                 .into_any_element(),
         )
@@ -1218,37 +1226,36 @@ impl BrowserPane {
                 .left_0()
                 .right_0()
                 .justify_center()
-                .child(
-                    floating_surface(
-                        h_flex()
-                            .id("browser-batch-bar")
-                            .px_3()
-                            .py_2()
-                            .gap_2()
-                            .items_center()
-                            .rounded_full()
-                            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            }),
-                        &rush,
-                    )
-                    .child(
-                        ghost_button("browser-batch-discard")
-                            .label("Discard Drafts")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                for id in &discard_ids {
-                                    this.delete_pin(id, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        primary_button("browser-batch-send")
-                            .label(format!("Send {count} to {}", target.display_name()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.send_pins(send_ids.clone(), target.clone(), None, cx);
-                            })),
-                    ),
-                )
+                .child(crate::theme::floating_toolbar(
+                    h_flex()
+                        .id("browser-batch-bar")
+                        .px_3()
+                        .py_2()
+                        .gap_2()
+                        .items_center()
+                        .rounded_full()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                            window.prevent_default()
+                        })
+                        .child(
+                            ghost_button("browser-batch-discard")
+                                .label("Discard Drafts")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    for id in &discard_ids {
+                                        this.delete_pin(id, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            primary_button("browser-batch-send")
+                                .label(format!("Send {count} to {}", target.display_name()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.send_pins(send_ids.clone(), target.clone(), None, cx);
+                                })),
+                        ),
+                    &rush,
+                    1.,
+                ))
                 .into_any_element(),
         )
     }
@@ -1269,43 +1276,44 @@ impl BrowserPane {
             .map(|t| t.title.clone())
             .unwrap_or_default();
         Some(
-            floating_surface(
+            crate::theme::floating_toolbar(
                 h_flex()
                     .id("browser-selection-pill")
-                    .absolute()
-                    .bottom(px(16.0))
-                    .left_4()
                     .px_2()
                     .py_1()
-                    .rounded_full(),
+                    .rounded_full()
+                    .child(
+                        ghost_button("browser-comment-selection")
+                            .label("Comment on Selection")
+                            .icon(KitIcon::MessageSquareText)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let point = PickedPoint {
+                                    url: url.clone(),
+                                    title: title.clone(),
+                                    selector: String::new(),
+                                    tag: "selection".to_owned(),
+                                    label: selection.chars().take(48).collect(),
+                                    text: selection.clone(),
+                                    aria_label: String::new(),
+                                    styles: BTreeMap::new(),
+                                    rect: [40.0, 80.0, 200.0, 24.0],
+                                    rel: [0.5, 0.5],
+                                    doc: [140.0, 92.0],
+                                    viewport: [
+                                        this.viewport_bounds.0.max(320.0) as u32,
+                                        this.viewport_bounds.1.max(240.0) as u32,
+                                    ],
+                                    region: None,
+                                };
+                                this.create_pin_from_point(point, window, cx);
+                            })),
+                    ),
                 &rush,
+                1.,
             )
-            .child(
-                ghost_button("browser-comment-selection")
-                    .label("Comment on Selection")
-                    .icon(KitIcon::MessageSquareText)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let point = PickedPoint {
-                            url: url.clone(),
-                            title: title.clone(),
-                            selector: String::new(),
-                            tag: "selection".to_owned(),
-                            label: selection.chars().take(48).collect(),
-                            text: selection.clone(),
-                            aria_label: String::new(),
-                            styles: BTreeMap::new(),
-                            rect: [40.0, 80.0, 200.0, 24.0],
-                            rel: [0.5, 0.5],
-                            doc: [140.0, 92.0],
-                            viewport: [
-                                this.viewport_bounds.0.max(320.0) as u32,
-                                this.viewport_bounds.1.max(240.0) as u32,
-                            ],
-                            region: None,
-                        };
-                        this.create_pin_from_point(point, window, cx);
-                    })),
-            )
+            .absolute()
+            .bottom(px(16.0))
+            .left_4()
             .into_any_element(),
         )
     }
@@ -1492,7 +1500,7 @@ impl Render for BrowserPane {
         v_flex()
             .id("browser-pane")
             .size_full()
-            .bg(rush.canvas)
+            .when(!rush.native_toolbar, |area| area.bg(rush.canvas))
             .child(self.render_header(rush, cx))
             .children(self.render_tab_bar(rush, cx))
             .child(

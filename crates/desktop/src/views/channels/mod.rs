@@ -1050,11 +1050,7 @@ impl ChannelsView {
                     .child("Channels"),
             )
             .when_some(count, |this, n| {
-                this.child(
-                    line(n.to_string(), TYPE_MICRO, rush.text_subtle)
-                        .relative()
-                        .top(px(1.0)),
-                )
+                this.child(line(n.to_string(), TYPE_MICRO, rush.text_subtle))
             });
 
         // One tab stop for the whole list; ↑/↓/Home/End open the previous/next channel.

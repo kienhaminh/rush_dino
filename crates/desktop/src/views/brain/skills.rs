@@ -238,7 +238,7 @@ fn render_inspector(
         "Skill".to_owned(),
         body,
         floating,
-        cx.listener(|this, _, window, cx| this.select(None, window, cx)),
+        cx.weak_entity(),
         rush,
         shadow,
     )

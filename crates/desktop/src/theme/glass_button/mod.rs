@@ -81,7 +81,11 @@ impl RenderOnce for GlassButton {
             toggled,
             act,
         } = self;
-        let rush = *cx.rush_theme();
+        // This button already has its own AppKit bezel.
+        let rush = super::RushTheme {
+            native_toolbar: false,
+            ..*cx.rush_theme()
+        };
         let button = icon_button(id.clone())
             .p_0()
             .accessibility_label(label.clone())

@@ -31,8 +31,8 @@ use crate::theme::TypeScale as _;
 use crate::theme::menu::{ContextMenu as _, DropdownMenu as _, MenuItem};
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_PILL, RushTheme, SmoothHoverExt as _, TYPE_BODY, TYPE_MICRO,
-    TYPE_SECONDARY, field_control, menu_button, primary_button, secondary_button, toolbar_group,
-    toolbar_search,
+    TYPE_SECONDARY, field_control, menu_label, secondary_button, toolbar_button, toolbar_group,
+    toolbar_primary, toolbar_search,
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
@@ -318,7 +318,7 @@ impl SpacesView {
         let item = |label: &'static str, icon: KitIcon, keys: &'static str| {
             MenuItem::new(label).icon(icon).keys(keys)
         };
-        primary_button("spaces-new")
+        toolbar_primary("spaces-new")
             .icon(Icon::new(KitIcon::Plus).size(crate::theme::ICON_MD))
             .label("New")
             .dropdown_menu(move |menu, _, _| {
@@ -387,7 +387,8 @@ impl SpacesView {
                 filter.label()
             }
         };
-        menu_button("spaces-file-filter", label(selected), cx.rush_theme())
+        toolbar_button("spaces-file-filter", cx.rush_theme())
+            .child(menu_label(label(selected), cx.rush_theme()))
             .dropdown_menu(move |menu, _, _| {
                 filters
                     .iter()
@@ -781,7 +782,7 @@ impl Render for SpacesView {
                     .gap(px(SECTION_GAP))
                     .child(
                         h_flex()
-                            .min_h(px(28.0))
+                            .min_h(crate::theme::TOOLBAR_HEIGHT)
                             .items_center()
                             .px(px(2.0))
                             .child(crate::theme::section_label("Files", &rush)),

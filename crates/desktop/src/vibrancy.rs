@@ -132,6 +132,8 @@ pub fn refresh(window: &mut Window, cx: &mut App) {
             glass.lift();
         }
     }
+    #[cfg(target_os = "macos")]
+    crate::toolbar_glass::enable(window, now == Backdrop::Glass, cx);
     let preference = crate::theme::RushTheme::global(cx).preference;
     crate::theme::apply_appearance(preference, Some(window), cx);
     window.refresh();

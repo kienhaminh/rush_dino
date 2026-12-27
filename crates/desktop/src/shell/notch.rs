@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    Window, div, px,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use gpui_kit_assets::IconName as KitIcon;
@@ -20,7 +20,7 @@ use crate::theme::RushTheme;
 /// lights.
 pub fn work_area(content: AnyElement, rush: RushTheme) -> AnyElement {
     div()
-        .bg(rush.canvas)
+        .when(!rush.native_toolbar, |area| area.bg(rush.canvas))
         .relative()
         .flex_1()
         .min_w_0()

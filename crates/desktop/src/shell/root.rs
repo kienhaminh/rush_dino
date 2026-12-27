@@ -501,6 +501,7 @@ impl Render for RootShell {
             active_view
         };
 
+        let page = crate::theme::toolbar_page(v_flex().flex_1().min_w_0().h_full(), &rush);
         v_flex()
             .size_full()
             .track_focus(&self.focus_handle)
@@ -569,13 +570,7 @@ impl Render for RootShell {
                     .min_h_0()
                     .children(sidebar_el)
                     .child(
-                        // Every page paints its own `canvas` (`shell::work_area`).
-                        v_flex()
-                            .relative()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .when(is_unconfigured || gated, |page| page.bg(rush.canvas))
+                        page.when(is_unconfigured || gated, |page| page.bg(rush.canvas))
                             .child(
                                 div()
                                     .flex_1()

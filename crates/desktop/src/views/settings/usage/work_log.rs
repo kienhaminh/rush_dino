@@ -165,13 +165,16 @@ impl UsagePanel {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(
-                    crate::theme::action_icon("usage-back", KitIcon::ArrowLeft, "All bots")
-                        .on_click(cx.listener(|panel, _, _, cx| {
-                            panel.log.reset();
-                            cx.notify();
-                        })),
-                )
+                .child(crate::theme::toolbar_group(
+                    [
+                        crate::theme::action_icon("usage-back", KitIcon::ArrowLeft, "All bots")
+                            .on_click(cx.listener(|panel, _, _, cx| {
+                                panel.log.reset();
+                                cx.notify();
+                            })),
+                    ],
+                    rush,
+                ))
                 .child(render_bot_avatar(
                     agents.iter().find(|a| a.id == id),
                     id,

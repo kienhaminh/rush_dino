@@ -1259,7 +1259,11 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        WINDOW_HEADER_HEIGHT + padding
+        if rush.native_toolbar {
+            padding
+        } else {
+            WINDOW_HEADER_HEIGHT + padding
+        }
     } else if starts_group {
         MESSAGE_GROUP_GAP
     } else {
@@ -1689,12 +1693,15 @@ pub fn render_transcript_area(
     let md_style = view.markdown_style(&rush);
     let view_entity = cx.entity();
 
+    // A native toolbar is below the Metal view. Keep scrolling text out of its bounds.
     let transcript = v_flex()
         .size_full()
+        .when(rush.native_toolbar, |page| page.pt(WINDOW_HEADER_HEIGHT))
         .relative()
         .child(
             div()
                 .id("chat-transcript-scroll")
+                .when(rush.native_toolbar, |scroll| scroll.overflow_hidden())
                 .flex_1()
                 .min_h_0()
                 .w_full()
@@ -1734,14 +1741,11 @@ pub fn render_transcript_area(
                         div()
                             .absolute()
                             .bottom(composer_inset + px(12.0) - POPOVER_TRAVEL * (1.0 - jump_share))
-                            .opacity(jump_share)
                             .left_0()
                             .right_0()
                             .flex()
                             .justify_center()
-                            .child(
-                                // Same lifted pill as the bot header pill, so the two
-                                // floating controls over the transcript read as one family.
+                            .child(crate::theme::floating_toolbar(
                                 h_flex()
                                     .id("chat-jump-latest")
                                     .h(px(32.0))
@@ -1750,10 +1754,6 @@ pub fn render_transcript_area(
                                     .pl(px(10.0))
                                     .pr(px(14.0))
                                     .rounded(RADIUS_PILL)
-                                    .bg(rush.raised)
-                                    .border_1()
-                                    .border_color(rush.hair)
-                                    .shadow(rush.shadow_lift())
                                     .cursor_pointer()
                                     .smooth()
                                     .hover_bg(rush.fill)
@@ -1773,7 +1773,9 @@ pub fn render_transcript_area(
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.scroll_to_bottom(cx);
                                     })),
-                            ),
+                                &rush,
+                                jump_share,
+                            )),
                     )
                 }),
         )
@@ -1786,23 +1788,25 @@ pub fn render_transcript_area(
                 .top_0()
                 .left_0()
                 .right_0()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(HEADER_FADE_HEIGHT)
-                        .bg({
-                            #[allow(clippy::disallowed_methods)]
-                            // Floating chat header fade exception.
-                            gpui::linear_gradient(
-                                180.0,
-                                gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
-                                gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
-                            )
-                        }),
-                )
+                .when(!rush.native_toolbar, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(HEADER_FADE_HEIGHT)
+                            .bg({
+                                #[allow(clippy::disallowed_methods)]
+                                // Floating chat header fade exception.
+                                gpui::linear_gradient(
+                                    180.0,
+                                    gpui::linear_color_stop(rush.canvas.opacity(0.92), 0.0),
+                                    gpui::linear_color_stop(rush.canvas.opacity(0.0), 1.0),
+                                )
+                            }),
+                    )
+                })
                 .child(header),
         )
         .into_any_element();
@@ -1919,11 +1923,15 @@ fn render_transcript_header(
             .max_w_full()
             .min_w_0()
             .items_center()
-            .pl(px(3.0))
+            .pl(crate::theme::toolbar_padding(&rush))
             .pr(px(14.0))
             .cursor_pointer()
             .smooth()
-            .hover_bg(rush.raised)
+            .hover_bg(if rush.native_toolbar {
+                rush.fill
+            } else {
+                rush.raised
+            })
             .hover_border(accent.fill.opacity(0.45))
             .active_bg(rush.selection)
             .on_click(on_click)

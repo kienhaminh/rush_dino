@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-use super::{RushTheme, TYPE_MICRO, TypeScale as _, capsule_surface};
+use super::{RushTheme, TYPE_MICRO, TypeScale as _, floating_toolbar};
 
 /// The room a dock takes from the bottom of its stage: its own height and a gap on each side.
 pub const DOCK_CLEARANCE: gpui::Pixels = px(72.0);
@@ -29,15 +29,17 @@ pub fn dock(tools: impl IntoIterator<Item = gpui::AnyElement>, rush: &RushTheme)
         .right_0()
         .bottom(px(16.0))
         .justify_center()
-        .child(
-            capsule_surface(h_flex(), rush)
+        .child(floating_toolbar(
+            h_flex()
                 .occlude()
                 .h(px(40.0))
                 .px(px(6.0))
                 .gap(px(2.0))
                 .items_center()
                 .children(tools),
-        )
+            rush,
+            1.,
+        ))
 }
 
 /// The hairline between two groups in a [`dock`].

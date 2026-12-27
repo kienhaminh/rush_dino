@@ -431,7 +431,7 @@ pub fn render_providers_section(
         .gap_1()
         .child(page_title_row(
             "Providers",
-            [refresh_btn.into_any_element()],
+            [crate::theme::toolbar_group([refresh_btn], rush).into_any_element()],
             rush,
         ))
         .child(

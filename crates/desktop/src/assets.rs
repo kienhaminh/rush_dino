@@ -1,4 +1,4 @@
-//! App asset source: RushDino's own icons (selected sidebar pages and bot status indicators)
+//! App asset source: RushDino's own icons (status indicators and canvas cursors)
 //! layered over the Lucide set from `gpui_kit_assets`.
 
 use std::borrow::Cow;
@@ -8,17 +8,9 @@ use gpui_kit_assets::AllAssets;
 
 /// Bundled RushDino icons, served at their `assets/` relative path.
 const RUSH_ICONS: &[(&str, &[u8])] = &[
-    (HOUSE_FILL, include_bytes!("../assets/icons/house-fill.svg")),
     (
         COLUMNS_3_FILL,
         include_bytes!("../assets/icons/columns-3-fill.svg"),
-    ),
-    (BOXES_FILL, include_bytes!("../assets/icons/boxes-fill.svg")),
-    (PLUG_FILL, include_bytes!("../assets/icons/plug-fill.svg")),
-    (BRAIN_FILL, include_bytes!("../assets/icons/brain-fill.svg")),
-    (
-        MESSAGES_SQUARE_FILL,
-        include_bytes!("../assets/icons/messages-square-fill.svg"),
     ),
     (
         SLIDERS_HORIZONTAL_FILL,
@@ -42,13 +34,8 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
     ),
 ];
 
-pub const HOUSE_FILL: &str = "icons/house-fill.svg";
 pub const COLUMNS_3_FILL: &str = "icons/columns-3-fill.svg";
-pub const BOXES_FILL: &str = "icons/boxes-fill.svg";
-pub const PLUG_FILL: &str = "icons/plug-fill.svg";
 pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
-pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
-pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
 pub const CIRCLE_QUESTION_FILL: &str = "icons/circle-question-fill.svg";
 pub const TRIANGLE_ALERT_FILL: &str = "icons/triangle-alert-fill.svg";
 /// A bot's cursor on a canvas: the arrow, and the halo drawn under it.
@@ -95,12 +82,8 @@ mod tests {
     #[test]
     fn rush_icons_load_and_lucide_still_resolves() {
         for path in [
-            HOUSE_FILL,
             COLUMNS_3_FILL,
-            BOXES_FILL,
-            PLUG_FILL,
             SLIDERS_HORIZONTAL_FILL,
-            MESSAGES_SQUARE_FILL,
             CIRCLE_QUESTION_FILL,
             TRIANGLE_ALERT_FILL,
         ] {
@@ -112,6 +95,9 @@ mod tests {
             icon.starts_with(b"\x89PNG\r\n\x1a\n"),
             "{APP_ICON} is not a PNG"
         );
-        assert!(RushAssets.load("icons/house.svg").unwrap().is_some());
+        for icon in ["house", "brain", "messages-square", "boxes", "plug"] {
+            let path = format!("icons/{icon}.svg");
+            assert!(RushAssets.load(&path).unwrap().is_some(), "{path}");
+        }
     }
 }

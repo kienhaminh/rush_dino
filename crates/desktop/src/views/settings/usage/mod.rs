@@ -1036,6 +1036,7 @@ impl Render for UsagePanel {
             &rush,
             move |next, _, cx| entity.update(cx, |panel, cx| panel.set_range(next, cx)),
         )
+        .toolbar()
         .disabled(!ready);
         let refresh =
             crate::theme::action_icon("metrics-refresh", KitIcon::RotateCw, "Refresh usage")
@@ -1046,7 +1047,7 @@ impl Render for UsagePanel {
         let header = crate::shell::window_drag(h_flex().id("metrics-header"))
             .w_full()
             .justify_between()
-            .items_start()
+            .items_center()
             .gap_4()
             .child(
                 crate::theme::page_title(div())
@@ -1058,7 +1059,7 @@ impl Render for UsagePanel {
                     .gap_2()
                     .items_center()
                     .child(range_control)
-                    .child(refresh),
+                    .child(crate::theme::toolbar_group([refresh], &rush)),
             );
 
         // Without data the page is the failure: the shared notice with Try again. With older

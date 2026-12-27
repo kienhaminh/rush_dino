@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use super::notion;
 use crate::models::markdown;
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY, ghost_button};
+use crate::theme::{
+    ActiveRushTheme as _, TYPE_SECONDARY, toolbar_button, toolbar_page, toolbar_title,
+};
 use crate::views::links;
 use gpui::{
     AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -22,8 +24,9 @@ struct ReadonlyView {
 }
 
 impl Render for ReadonlyView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rush = *cx.rush_theme();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut rush = *cx.rush_theme();
+        rush.native_toolbar &= !window.is_fullscreen();
         let meta = markdown::frontmatter_meta(&self.content);
         let (_, body) = markdown::parts(&self.content);
         let entity = cx.entity().downgrade();
@@ -55,20 +58,21 @@ impl Render for ReadonlyView {
             .pb(px(96.0))
             .children(header)
             .child(content);
-        v_flex()
-            .size_full()
-            .bg(rush.canvas)
+        toolbar_page(v_flex().size_full(), &rush)
             .text_color(rush.text)
             .children(crate::shell::window_titlebar(self.title.clone(), cx))
             .child(
                 h_flex()
-                    .h(px(40.0))
+                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
                     .flex_shrink_0()
-                    .px_5()
+                    .pl(crate::shell::lights_padding(
+                        px(20.),
+                        px(0.),
+                        crate::shell::traffic_lights_hidden(window),
+                    ))
+                    .pr(crate::shell::HEADER_EDGE_INSET)
                     .gap_2()
                     .items_center()
-                    .border_b_1()
-                    .border_color(rush.hair)
                     .child(
                         h_flex()
                             .flex_1()
@@ -76,11 +80,9 @@ impl Render for ReadonlyView {
                             .items_center()
                             .gap_2()
                             .child(
-                                div()
+                                toolbar_title(div())
                                     .min_w_0()
                                     .truncate()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(rush.text)
                                     .child(self.title.clone()),
                             )
@@ -94,7 +96,7 @@ impl Render for ReadonlyView {
                     )
                     .when_some(self.local_path.clone(), |row, path| {
                         row.child(
-                            ghost_button("revision-reveal")
+                            toolbar_button("revision-reveal", &rush)
                                 .label("Show in Finder")
                                 .on_click(move |_, _, _| {
                                     let _ = links::reveal_source(&path);
@@ -133,8 +135,11 @@ pub fn open_markdown(
         app_id: Some(crate::macos_app::APP_BUNDLE_ID.to_owned()),
         titlebar: Some(gpui::TitlebarOptions {
             title: Some(title.clone().into()),
+            traffic_light_position: Some(crate::shell::TRAFFIC_LIGHTS_ORIGIN),
             ..TitleBar::title_bar_options()
         }),
+        #[cfg(target_os = "macos")]
+        window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..TitleBar::window_options()
     };
     let _ = cx.open_window(options, move |window, cx| {
@@ -147,6 +152,7 @@ pub fn open_markdown(
         });
         cx.new(|cx| {
             Root::new(view, window, cx)
+                .bg(gpui::transparent_black())
                 .font_weight(crate::fonts::UI_BODY_WEIGHT)
                 .font_features(crate::fonts::ui_font_features())
         })

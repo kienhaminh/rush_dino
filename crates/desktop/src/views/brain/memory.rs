@@ -109,7 +109,7 @@ fn render_header(
         .into_iter()
         .map(|part| div().child(part).into_any_element())
         .collect();
-    let menu = ghost_button("brain-filter")
+    let menu = crate::theme::toolbar_button("brain-filter", &rush)
         .child(
             h_flex()
                 .gap_2p5()
@@ -195,7 +195,7 @@ fn render_header(
                 )
         });
 
-    let history_button = ghost_button("brain-history")
+    let history_button = crate::theme::toolbar_button("brain-history", &rush)
         .label("History")
         .selected(view.history)
         .on_click(cx.listener(|this, _, _, cx| {
@@ -208,12 +208,7 @@ fn render_header(
         filters.push(picker);
     }
     filters.push(menu.into_any_element());
-    // The filters have no face at rest, so the first one's label starts at the page's edge.
-    let leading = h_flex()
-        .ml(px(-8.0))
-        .gap_3()
-        .items_center()
-        .children(filters);
+    let leading = h_flex().gap_2().items_center().children(filters);
     view.sub_row(
         "brain-memory-drag",
         vec![leading.into_any_element()],
@@ -241,7 +236,7 @@ fn scope_picker(
     let current_label = current.map_or_else(|| "All".to_owned(), |s| s.label.clone());
     let current_key = view.filter.scope.clone();
     let brain = cx.entity();
-    let button = ghost_button("brain-scope")
+    let button = crate::theme::toolbar_button("brain-scope", &rush)
         .child(
             h_flex()
                 .gap_1p5()
@@ -1041,7 +1036,7 @@ fn render_inspector(
         title.join(", "),
         body,
         floating,
-        cx.listener(|this, _, window, cx| this.select(None, window, cx)),
+        cx.weak_entity(),
         rush,
         shadow,
     ))

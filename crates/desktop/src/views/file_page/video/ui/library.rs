@@ -30,6 +30,7 @@ impl FilePage {
                 });
             },
         )
+        .toolbar()
         .fill(true);
         v_flex()
             .w(px(if compact { 238. } else { LIBRARY_WIDTH }))

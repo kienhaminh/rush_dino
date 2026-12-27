@@ -1361,7 +1361,7 @@ fn scenes() -> Vec<Scene> {
         click_scene(
             "settings_connectors_github_sign_in",
             setup_settings_connectors_github_signed_out,
-            |w, _| (w - 215., 183.),
+            |w, _| (w - 232., 199.),
         ),
         scene(
             "settings_connectors_add_supabase",
@@ -1436,7 +1436,7 @@ fn scenes() -> Vec<Scene> {
         scene("settings_usage_dreaming", setup_usage_dreaming, true),
         scene("settings_usage_tasks", setup_usage_tasks, true),
         click_scene("settings_usage_tasks_trace", setup_usage_tasks, |_, _| {
-            (1024.0, 304.0)
+            (1040.0, 338.0)
         }),
         scene("settings_usage_sparse", setup_metrics_sparse, false),
         scene("settings_usage_empty", setup_metrics_empty, false),
@@ -1485,8 +1485,8 @@ fn scenes() -> Vec<Scene> {
         ),
         steps_scene(
             "settings_usage_tabs_keyboard",
-            setup_metrics_bottlenecks,
-            Some(|w, _| (755.0 + shift(w) / 2.0, 126.0)),
+            setup_metrics_tools,
+            Some(|w, _| (755.0 + shift(w) / 2.0, 138.0)),
             &[],
             Some("left"),
         ),
@@ -5240,11 +5240,11 @@ fn setup_settings_connectors_error(state: &mut AppState) {
 const CONNECTORS_GMAIL_MORE: ClickAt =
     |w, _| (page_x0(w) + (w - page_x0(w) + 640.0) / 2.0 - 28.0, 191.0);
 
-// 30d segment: 57 px left of the 688 px page column's right padding edge.
+// 30d segment: 72 px left of the 688 px page column's right padding edge.
 const METRICS_RANGE_30D: ClickAt = |w, _| {
     (
-        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 57.0,
-        67.0,
+        page_x0(w) + (w - page_x0(w) + 688.0) / 2.0 - 24.0 - 72.0,
+        78.0,
     )
 };
 
@@ -5787,6 +5787,7 @@ fn brain_fixture() -> BrainData {
         path: format!("~/.rushdino/skills/{name}/SKILL.md"),
         tools: vec!["read".to_owned(), "shell".to_owned()],
         is_built_in: built_in,
+        plugin_id: None,
         enabled: true,
         used_by: used_by
             .iter()

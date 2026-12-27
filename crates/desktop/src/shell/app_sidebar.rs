@@ -39,31 +39,26 @@ const NAV_ITEMS: [NavItem; 5] = [
         section: NavSection::Chat,
         id: "nav-home",
         icon: KitIcon::House,
-        filled: crate::assets::HOUSE_FILL,
     },
     NavItem {
         section: NavSection::Brain,
         id: "nav-brain",
         icon: KitIcon::Brain,
-        filled: crate::assets::BRAIN_FILL,
     },
     NavItem {
         section: NavSection::Channels,
         id: "nav-channels",
         icon: KitIcon::MessagesSquare,
-        filled: crate::assets::MESSAGES_SQUARE_FILL,
     },
     NavItem {
         section: NavSection::Spaces,
         id: "nav-spaces",
         icon: KitIcon::Boxes,
-        filled: crate::assets::BOXES_FILL,
     },
     NavItem {
         section: NavSection::Plugins,
         id: "nav-plugins",
         icon: KitIcon::Plug,
-        filled: crate::assets::PLUG_FILL,
     },
 ];
 
@@ -71,7 +66,6 @@ struct NavItem {
     section: NavSection,
     id: &'static str,
     icon: KitIcon,
-    filled: &'static str,
 }
 
 #[cfg(any(test, feature = "visual-snapshot"))]
@@ -170,7 +164,7 @@ fn render(
         return v_flex()
             .id("app-sidebar")
             .size_full()
-            .child(settings_header(window))
+            .child(settings_header(window, cx.rush_theme()))
             .child(nav)
             .into_any_element();
     }
@@ -179,7 +173,7 @@ fn render(
     v_flex()
         .id("app-sidebar")
         .size_full()
-        .child(header(app_state, chat_view, window))
+        .child(header(app_state, chat_view, window, cx.rush_theme()))
         .child(navigation(app_state, cx))
         .children(
             super::needs_you::nav_row(app_state, cx)
@@ -198,6 +192,7 @@ fn header(
     app_state: &Entity<AppState>,
     chat_view: &Entity<ChatView>,
     window: &Window,
+    rush: &crate::theme::RushTheme,
 ) -> AnyElement {
     let chat_view = chat_view.clone();
     let app_state = app_state.clone();
@@ -214,33 +209,37 @@ fn header(
         .gap(px(2.0))
         .items_center()
         .child(div().flex_1())
-        .child(hide_sidebar_button("sidebar-hide"))
-        .child(
-            header_icon_button("sidebar-browser", KitIcon::AppWindow, "Open Browser").on_click(
-                move |_, _, cx| {
-                    app_state.update(cx, |s, cx| s.toggle_browser(cx));
-                },
-            ),
-        )
-        .child(
-            header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
-                .on_click(move |_, window, cx| {
-                    chat_view.update(cx, |view, cx| view.toggle_search(window, cx));
-                }),
-        )
-        .child(
-            header_icon_button("sidebar-new-chat", KitIcon::SquarePen, "New chat").on_click(
-                |_, window, cx| {
-                    window.dispatch_action(Box::new(NewConversation), cx);
-                },
-            ),
-        )
+        .child(crate::theme::toolbar_navigation(
+            h_flex()
+                .items_center()
+                .gap(px(2.0))
+                .child(hide_sidebar_button("sidebar-hide"))
+                .child(
+                    header_icon_button("sidebar-browser", KitIcon::AppWindow, "Open Browser")
+                        .on_click(move |_, _, cx| {
+                            app_state.update(cx, |s, cx| s.toggle_browser(cx));
+                        }),
+                )
+                .child(
+                    header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
+                        .on_click(move |_, window, cx| {
+                            chat_view.update(cx, |view, cx| view.toggle_search(window, cx));
+                        }),
+                )
+                .child(
+                    header_icon_button("sidebar-new-chat", KitIcon::SquarePen, "New chat")
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(NewConversation), cx);
+                        }),
+                ),
+            rush,
+        ))
         .into_any_element()
 }
 
 /// Settings' header row: drags the window, clears the traffic lights, and ends with Hide
 /// sidebar (search and new chat belong to the app's pages).
-fn settings_header(window: &Window) -> AnyElement {
+fn settings_header(window: &Window, rush: &crate::theme::RushTheme) -> AnyElement {
     window_drag(h_flex().id("app-sidebar-header"))
         .w_full()
         .h(WINDOW_HEADER_HEIGHT)
@@ -253,11 +252,16 @@ fn settings_header(window: &Window) -> AnyElement {
         .pr_2()
         .items_center()
         .child(div().flex_1())
-        .child(hide_sidebar_button("sidebar-hide"))
+        .child(crate::theme::toolbar_navigation(
+            h_flex()
+                .items_center()
+                .child(hide_sidebar_button("sidebar-hide")),
+            rush,
+        ))
         .into_any_element()
 }
 
-/// Home, Brain, Board, Channels, Spaces. Home carries the old rail's chat dot.
+/// All pages keep their outline icon when selected. Home also carries the chat dot.
 fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
@@ -284,7 +288,7 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
             let section = item.section;
             let app_state = app_state.clone();
             // On Home the open bot or group further down holds the selection fill, so the sidebar
-            // marks one place at a time; Home itself keeps its filled icon and strong label.
+            // marks one place at a time; Home itself keeps a strong label.
             let is_home = section == NavSection::Chat;
             let dot = is_home.then_some(chat_dot).flatten();
             crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
@@ -295,14 +299,7 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
                 .on_click(move |_, _, cx| {
                     app_state.update(cx, |s, cx| s.navigate(section, cx));
                 })
-                .child(sidebar_icon(
-                    if selected {
-                        Icon::empty().path(item.filled)
-                    } else {
-                        Icon::new(item.icon)
-                    },
-                    &rush,
-                ))
+                .child(sidebar_icon(Icon::new(item.icon), &rush))
                 .child(div().flex_1().min_w_0().truncate().child(section.label()))
                 .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
                 .into_any_element()
