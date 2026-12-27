@@ -31,7 +31,7 @@ jobs:
         with:
           cache-on-failure: true
       - name: Lint workspace
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: ./scripts/clippy.sh --workspace --all-targets --locked
       - name: Test workspace
         run: cargo test --workspace --locked --no-fail-fast
       - name: Script tests

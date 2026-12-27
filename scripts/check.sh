@@ -225,12 +225,12 @@ if [[ "$level" == focus ]]; then
   echo "check: focused checks for $focus ${lib:-all targets}${filter:+ (tests matching $filter)}"
   if [[ "$focus" == desktop ]]; then
     in_desktop cargo fmt -- --check &&
-      in_desktop cargo clippy --locked "$lint_target" -- -D warnings &&
+      in_desktop "$root/scripts/clippy.sh" --locked "$lint_target" &&
       in_desktop run_rust_tests ${lib:+"$lib"}
   else
     package="rushdino-$focus"
     cargo fmt -p "$package" -- --check &&
-      cargo clippy --locked "$lint_target" -p "$package" -- -D warnings &&
+      "$root/scripts/clippy.sh" --locked "$lint_target" -p "$package" &&
       { [[ "$focus" != server || -n "$lib" ]] || build_cli; } &&
       run_rust_tests -p "$package" ${lib:+"$lib"}
   fi
@@ -263,6 +263,7 @@ else
     case "$path" in
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
       crates/desktop/* | DESIGN_RULES.md) desktop=1 ;;
+      scripts/clippy.sh) desktop=1 scripts=1 ;;
       crates/catalog/*)
         for dir in agent dreaming server providers common; do
           if [[ "$crate_dirs" != *" $dir "* ]]; then
@@ -310,7 +311,7 @@ fi
 
 step "rustfmt (workspace)" cargo fmt --all -- --check
 step "rustfmt (desktop)" in_desktop cargo fmt -- --check
-step "clippy (workspace)" cargo clippy --workspace --all-targets --locked -- -D warnings
+step "clippy (workspace)" "$root/scripts/clippy.sh" --workspace --all-targets --locked
 # Both nextest and cargo test include the repo_rules integration target in common.
 if (( ! all_workspace )) && [[ "$crate_dirs" != *" common "* ]]; then
   step "repo rules" cargo test --locked -p rushdino-common --test repo_rules
@@ -338,7 +339,7 @@ else
 fi
 
 if ((desktop)); then
-  step "clippy (desktop)" in_desktop cargo clippy --locked --all-targets -- -D warnings
+  step "clippy (desktop)" in_desktop "$root/scripts/clippy.sh" --locked --all-targets
   step "tests (desktop)" in_desktop run_rust_tests
 else
   skip "desktop clippy and tests" "crates/desktop did not change"

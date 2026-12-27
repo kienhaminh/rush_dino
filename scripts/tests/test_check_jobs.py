@@ -82,6 +82,7 @@ fi
             manifest.parent.mkdir(parents=True)
             manifest.write_text(f'[package]\nname = "rushdino-{crate}"\n')
         shutil.copy(CHECK, root / "scripts" / "check.sh")
+        shutil.copy(CHECK.with_name("clippy.sh"), root / "scripts" / "clippy.sh")
         return root / "scripts" / "check.sh"
 
     def run_check(self, *args, **env):
@@ -93,6 +94,23 @@ fi
             timeout=15,
         )
 
+    def assert_clippy_policy(self, count):
+        commands = [line for line in self.log.read_text().splitlines() if "clippy " in line]
+        self.assertEqual(len(commands), count)
+        for command in commands:
+            flags = command.split(" -- ", 1)[1].split()
+            denied = {name for flag, name in zip(flags, flags[1:]) if flag == "-D"}
+            self.assertTrue({
+                "warnings", "unsafe_op_in_unsafe_fn", "clippy::undocumented_unsafe_blocks",
+                "clippy::panic_in_result_fn", "clippy::dbg_macro", "clippy::todo",
+            } <= denied, command)
+            self.assertNotIn("clippy::unwrap_used", denied)
+
+    def test_workspace_and_desktop_enforce_the_same_clippy_policy(self):
+        result = self.run_check(CHANGED="crates/desktop/src/main.rs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_clippy_policy(2)
+
     def test_focus_server_builds_cli_before_filtered_nextest(self):
         self.stub("cargo-nextest", "exit 0")
         result = self.run_check("focus", "server", "group_chat", RUN_ID="focus", RUSHDINO_NO_NEXTEST="")
@@ -101,12 +119,14 @@ fi
         self.assertEqual([line.split()[1] for line in lines], ["fmt", "clippy", "build", "nextest"])
         self.assertIn("-p rushdino-server group_chat", lines[-1])
         self.assertIn("-p rushdino-cli --bin rushdino", lines[-2])
+        self.assert_clippy_policy(1)
 
     def test_focus_desktop_stops_on_lint_failure(self):
         result = self.run_check("focus", "desktop", FAIL_STEP="clippy")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("clippy", self.log.read_text())
         self.assertNotIn("test ", self.log.read_text())
+        self.assert_clippy_policy(1)
 
     def test_focus_filter_with_cargo_test(self):
         result = self.run_check("focus", "server", "--lib", "migration", RUSHDINO_NO_NEXTEST="1")
