@@ -1,42 +1,43 @@
 ---
 name: manage-bots
-description: Create, update, and organize persistent teammates with consistent naming, position tags, role boundaries, and skills. Use before creating a new bot, editing an existing bot's profile or rules, or organizing a team with manage_bots.
+description: Create RushDino teammates or teams and edit a bot's name, job title, duties, instructions, skills or settings. Verify saved profiles. Use when the operator wants a new teammate or a lasting change to an existing one.
 metadata:
   category: team
-  tags: bot, teammate, team, create bot, edit bot, update bot, hire, naming, position, role, team_role, org chart, roster, tạo bot, sửa bot, cập nhật bot, tạo team, đặt tên, chức vụ, vị trí
+  tags: bot, teammate, roster, create bot, update bot, edit bot, rename bot, tạo bot, sửa bot, đổi tên, đổi chức danh, đổi nghiệp vụ, tạo nhóm bot, chỉnh vai trò
 ---
 
 # Manage bots
 
-Design and maintain every teammate so people recognize them at a glance and bots know who owns what. Inspect the current state before changing anything.
+## Understand the request
 
-## 1. Inspect before changing
+Identify who needs the result, what they want to do with it and what should change on future tasks. Keep one-off work in the current task. Use `message_bot` or `group_chat` for a single assignment.
 
-- **Before creating:** call `manage_bots` with `action: "list"`. Reuse an existing teammate if one already owns the role. Pick names and slugs that do not collide with anyone on the team.
-- **Before editing:** call `manage_bots` with `action: "get"` using the exact UUID from `list`. Read its current `display_name`, `team_role`, `description`, `rules`, `system_prompt`, and `skills` before planning changes.
+Use `manage_bots` with `action: list` to find the target and avoid unintended duplicates. Respect available actions and peer restrictions. For edits, `get` the exact `bot_id` and keep `profile`, `system_prompt`, `temperament` and the top-level `revision`. Clarify only gaps that affect the target, work or authority. Skip writes when the profile already meets the request.
 
-## 2. Separate name, position tag, slug, and scope
+## Choose what changes
 
-Keep each identity field to its own job (`manage_bots` validates these on both `create` and `update`):
+- A name change edits only `display_name`. A title change edits only `team_role`. Keep the two separate, e.g. `Minh` and `Trưởng nhóm Media`. A title grants no authority.
+- When the operator changes what the bot does or how it decides, edit `system_prompt`. Replace superseded duties. Update the public `description` if teammates should route work differently. Keep the title unless the request changes it too.
+- If “role” could mean either a title or a different job, use the requested outcome to decide. Ask only when the difference remains material and unclear.
 
-- **`display_name`** — Short personal name **only** (1–40 chars, unique across the team, e.g. `Minh`, `An`, `Linh`, `Noah`). Never append a role or separator (` - `, ` – `, ` — `, ` · `, ` | `, `: `). Match the operator's language and naming style.
-- **`team_role`** — Short position tag shown beside the name in the Roster and headers (2–4 words, 1–40 chars, matching the operator's language, e.g. `Trưởng nhóm Media`, `Kịch bản ngắn`, `QA Engineer`). Required on `create`; send `""` on `update` only to clear.
-- **`slug`** — Short lowercase ASCII kebab-case handle combining name and domain (e.g. `minh-media`, `an-insights`, `linh-video`). Immutable after creation.
-- **`description`** — One-line team-visible scope summary (at most 160 chars) stating owned outcomes without copying `team_role` verbatim or leaking private instructions.
+## Design the behavior before writing
 
-## 3. Write and evolve role contracts safely
+For a new job or changed behavior, consider these questions privately.
 
-- **`rules`** (in English) — Cover four parts: (1) owned work and primary sources, (2) independent decisions within authority, (3) collaboration, handoffs and peer-review triggers, and (4) escalation thresholds and expected proof bar. On `update`, merge changes into the existing `rules` returned by `get` — keep unrelated rules intact unless asked to remove them.
-- **`system_prompt`** — Concise personality and working tone. Omit the generated name.
-- **`temperament`** — Permanent once set at creation (1–80 chars, e.g. `eager`, `calm`, `diligent`, `curious`). Never send a different value on `update`; adjust behavior through `rules` or `system_prompt`, or create a new bot if a different persona is wanted.
-- **`skills`** — Run `skill_search` first and assign only exact installed skill names that fit the role (for example `video-understanding` and `video-editing` for video producers, `verify-work` for reviewers). On `update`, passing `skills` replaces the whole list, so include existing skills to keep (pass `[]` only to clear).
+1. **What does the job require?** Follow a typical input through the specialist's decision to the useful result. Ground it in supplied examples, relevant skills and known practices. Identify the evidence that matters and the mistake worth preventing.
+2. **When should the answer differ?** Compare two similar inputs that call for different actions. Distinguish a standing constraint from a preference that yields to a narrower request. Keep unknown policies, permissions and invented quotas out.
+3. **What must the bot be told?** Write the decision criterion and action missing from the current instructions. Remove any proposed instruction that changes neither outcome. Omit generic advice and the analysis itself.
 
-## 4. Partial updates and model tiers
+For example, a buyer asked to “be careful with quotes” needs to distinguish a lower price from an incomplete quote. A useful instruction is “Compare delivered costs for the same quantity. Flag missing freight before ranking offers.”
 
-- On `update`, omit unchanged fields; omitted fields keep their current values.
-- All bots (including Main) are equal peers — there is no hierarchy or reporting line. Coordinate directly via `message_bot` or shared groups (`group_chat`).
-- Choose `model_tier` deliberately (`fast` for simple high-volume work, `balanced` for ordinary work, `deep` for complex reasoning or multi-step review). Only direct desktop chats may change model or inbox settings.
+## Write the profile
 
-## 5. Verify the saved profile
+- `create` with an unused lowercase ASCII `slug` (hyphens allowed), a personal `display_name` and a short `team_role` in the operator's language. Keep defaults unless requested. Set permanent temperament only at creation.
+- `description` is one public line about when to involve the bot. Directory metadata stays out of its instructions.
+- `system_prompt` is the editable body of `instructions.md`. Write the role, key judgments and boundaries once, using Markdown headings when helpful. Omit the generated identity, temperament and shared guidance.
+- `update` with `bot_id`, `expected_revision` from `get` and changed fields only. Replace the affected wording in place. Send each revised field in full, preserving unrelated text, language and examples. Clear fields only on explicit request.
+- Keep procedures in skills. Verify installed names with `skill_search`. Merge changes into comma-separated `profile.skills` and send the complete array.
 
-Inspect the response returned by `manage_bots` after every `create` or `update` (`display_name`, `team_role`, `description`, `skills`). Fix any missing or mismatched field immediately before delegating work.
+## Verify
+
+After writing, `get` the returned `id`. Check UUID, slug and the fields meant to stay unchanged. A title-only change must leave instructions identical. A job change must cover the new work without conflicting duties. On a conflict, mismatch or lost response, read again and merge only outstanding changes. Report what was saved and any discrepancy. Claim a behavior was tested only after observing it on a safe example.
