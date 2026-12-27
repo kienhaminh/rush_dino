@@ -2,9 +2,10 @@
 # Remove every build of the workspace crates from target/; third-party artifacts stay.
 #
 #   scripts/prune-target.sh              prune this checkout's target/ now
-#   scripts/prune-target.sh stale        remove workspace crates' target/debug/deps artifacts
+#   scripts/prune-target.sh stale        prune superseded debug units in both workspaces
 #                                        older than PRUNE_STALE_DAYS (default 3, 0 = off)
-#                                        with workspace dep-info but no Cargo fingerprint
+#                                        above PRUNE_ROOT_GIB=10 / PRUNE_DESKTOP_GIB=15 (0 disables)
+#   scripts/prune-target.sh auto         same check at most once daily per modern target
 #   scripts/prune-target.sh stale --dry-run  report candidates and bytes without deleting
 #   scripts/prune-target.sh run <command...> hold a managed execution lease, then prune on success
 #   scripts/prune-target.sh install      install pruning hooks shared by all worktrees
@@ -42,7 +43,7 @@ if args[:1] == ["run"]:
     rc = subprocess.call(args[1:], cwd=cwd, env=env, stdin=3)
     if rc == 0:
         try:
-            subprocess.call(["bash", script, "stale"], env=env, stdout=sys.stderr)
+            subprocess.call(["bash", script, "auto"], env=env, stdout=sys.stderr)
         except OSError as error:
             print(f"prune-target: cleanup failed; keeping command status ({error})", file=sys.stderr)
 else:
@@ -103,20 +104,27 @@ prune() {
   echo "prune-target: target/ $before -> $(du -sh target | cut -f1)"
 }
 
-# A fingerprint may belong to build, test, check, clippy or a feature variant.
-# Keep them all; age alone never establishes that a Cargo unit is obsolete.
+# Older Cargo layouts: only orphan dep-info without a live fingerprint.
 prune_stale() {
   local days="${PRUNE_STALE_DAYS:-3}" deps=target/debug/deps
-  [[ "$days" == 0 || ! -d "$deps" ]] && return 0
+  [[ "$days" =~ ^0+([.]0+)?$ ]] && return 0
   if [[ ! "$days" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "prune-target: PRUNE_STALE_DAYS must be a number of days, not '$days'" >&2
     return 1
   fi
+  case "${1:-}" in
+    ""|--dry-run|auto) ;;
+    *) echo "prune-target: expected stale [--dry-run]" >&2; return 2 ;;
+  esac
+  if [[ -d target/debug/build || -d crates/desktop/target/debug/build ]]; then
+    python3 "$(dirname "$SELF")/prune_cargo.py" "$days" "${1:-}"
+  fi
+  [[ -d "$deps" && ! -e target/debug/.cargo-build-lock ]] || return 0
   python3 - "$deps" "$days" "${1:-}" <<'PY'
 import fcntl, json, os, pathlib, re, shutil, subprocess, sys, time
 
 deps, days, option = pathlib.Path(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
-if option not in ("", "--dry-run"):
+if option not in ("", "--dry-run", "auto"):
     sys.exit("prune-target: expected stale [--dry-run]")
 profile = deps.parent
 fingerprints = profile / ".fingerprint"
@@ -221,13 +229,13 @@ run_hook() {
   shift
   case "$name" in
     post-checkout)
-      [[ "${3:-0}" == 1 && "$1" != "$NULL_SHA" ]] && lock_changed "$1" "$2" && prune
+      [[ "${3:-0}" == 1 && "$1" != "$NULL_SHA" ]] && lock_changed "$1" "$2" && prune_stale auto
       ;;
     post-merge)
-      lock_changed ORIG_HEAD HEAD && prune
+      lock_changed ORIG_HEAD HEAD && prune_stale auto
       ;;
     post-rewrite)
-      [[ "${1:-}" == rebase ]] && lock_changed ORIG_HEAD HEAD && prune
+      [[ "${1:-}" == rebase ]] && lock_changed ORIG_HEAD HEAD && prune_stale auto
       ;;
   esac
   return 0
@@ -235,6 +243,7 @@ run_hook() {
 
 case "${1:-}" in
   "") prune ;;
+  auto) prune_stale auto ;;
   stale) shift; prune_stale "$@" ;;
   install)
     if [[ $# != 1 ]]; then

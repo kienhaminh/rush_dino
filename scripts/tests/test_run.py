@@ -352,6 +352,28 @@ exit 0
         ]
         self.assertTrue(desktop_events, combined_events)
 
+    def test_desktop_reload_survives_cleanup_failure_and_preserves_arguments(self):
+        self._write_stub('cargo-watch', 'exit 0')
+        self._write_stub('cargo', """
+if [[ "$1" == watch ]]; then
+  while [[ "$1" != -s ]]; do shift; done
+  /bin/sh -c "$2"
+else
+  printf '%s\\n' "$@" >> "$LOG"
+fi
+""")
+        cleanup = self.root / 'scripts/prune-target.sh'
+        cleanup.write_text('#!/bin/bash\necho "$1:$SCCACHE_CACHE_SIZE" >> "$LOG"\nexit 2\n')
+        cleanup.chmod(0o755)
+        args = ['--', 'title with spaces', '$(echo literal)']
+        result = subprocess.run(
+            ['bash', str(self.script), '--desktop', '--pair', *args], cwd=self.root,
+            env={**self.env, 'SCCACHE_CACHE_SIZE': '3G'}, text=True, capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), ['auto:3G', 'auto:3G', 'run', *args])
+
     def test_desktop_watch_skips_clear_screen_without_tty(self):
         dev_env = self.root / 'tmp' / 'rushdino-dev-server.env'
         dev_env.write_text(

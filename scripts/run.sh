@@ -93,6 +93,13 @@ if [[ "$RUN_ONCE" != "1" ]] && ! command -v cargo-watch >/dev/null 2>&1; then
   exit 1
 fi
 
+# Best effort, throttled per target. Never restart an existing shared daemon.
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-5G}"
+export RUSHDINO_PRUNE_SCRIPT="$ROOT/scripts/prune-target.sh"
+PRUNE_BEFORE_RELOAD='"$RUSHDINO_PRUNE_SCRIPT" auto || true;'
+if [[ -x "$RUSHDINO_PRUNE_SCRIPT" ]]; then
+  (cd "$ROOT" && "$RUSHDINO_PRUNE_SCRIPT" auto) || true
+fi
 # Cargo can persist a failed rustc target query across watcher restarts.
 export CARGO_CACHE_RUSTC_INFO="${CARGO_CACHE_RUSTC_INFO:-0}"
 
@@ -162,9 +169,13 @@ run_desktop() {
   fi
 
   echo "[run] Desktop watch: crates/desktop/{src,native,dino,assets,build.rs,Cargo.toml}"
-  local run_cmd="run"
+  local run_cmd='exec cargo run'
   if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
-    run_cmd="run ${EXTRA_ARGS[*]}"
+    local arg quoted
+    for arg in "${EXTRA_ARGS[@]}"; do
+      printf -v quoted '%q' "$arg"
+      run_cmd+=" $quoted"
+    done
   fi
 
   local watch_args=(-d 0.25 --why)
@@ -180,7 +191,7 @@ run_desktop() {
     -w assets \
     -w build.rs \
     -w Cargo.toml \
-    -x "$run_cmd"
+    -s "$PRUNE_BEFORE_RELOAD $run_cmd"
 }
 
 if [[ "$MODE" == "server" ]]; then
@@ -234,7 +245,7 @@ if [[ "$MODE" == "server" ]]; then
   fi
 
   echo "[run] Server watch: crates/{agent,auth,catalog,cli,common,providers,security,server}, Cargo.toml"
-  SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
+  SERVER_CMD="$PRUNE_BEFORE_RELOAD cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
   cd "$ROOT"
   RUSHDINO_HOST=127.0.0.1 \
   RUSHDINO_PORT="$API_PORT" \
@@ -370,7 +381,7 @@ s.close()
       env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     fi
     echo "[run] Starting watched server on ${RUSHDINO_URL}…"
-    SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
+    SERVER_CMD="$PRUNE_BEFORE_RELOAD cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
     (
       cd "$ROOT"
       unset RUSHDINO_URL RUSHDINO_SERVER

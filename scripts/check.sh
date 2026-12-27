@@ -162,6 +162,8 @@ if [[ -f .git && -x .rushdino/hooks/worktree-setup ]]; then
   RUSHDINO_WORKTREE_SOURCE="$main_root" RUSHDINO_WORKTREE="$root" .rushdino/hooks/worktree-setup --cache-only || exit 2
 fi
 
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-5G}"
+
 # A machine-local wrapper may be installed but unable to contact its daemon in a sandbox.
 if [[ -z "${RUSTC_WRAPPER+set}" && -z "${CARGO_BUILD_RUSTC_WRAPPER+set}" ]]; then
   if ! command -v sccache >/dev/null || ! sccache "$(command -v rustc)" -vV >/dev/null 2>&1; then

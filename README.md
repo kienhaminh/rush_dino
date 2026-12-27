@@ -131,6 +131,12 @@ Follow the pairing instructions printed in the terminal. This mode uses a separa
 | Validate the canonical root eval pack (`evals/`) | `RUSTC_WRAPPER="" cargo test -p rushdino-dreaming --lib golden_eval` validates schema v1, and **Settings › Evals** runs suites via Main. |
 | Preview the landing and docs site locally | `cd landing && bun run dev` |
 
+### Local Rust build cache
+
+Run `scripts/prune-target.sh stale --dry-run` to preview cleanup. On the current Cargo layout, dev startup, watcher reloads and successful workspace builds check each target at most once per day. Above 10 GiB for the root or 15 GiB for Desktop, cleanup considers superseded debug units older than three days. It keeps the newest build per variant and dependencies of retained builds. Release outputs stay untouched. Busy targets are retried later.
+
+Override `PRUNE_ROOT_GIB`, `PRUNE_DESKTOP_GIB` or `PRUNE_STALE_DAYS` to tune the policy. Set the age to `0` to disable automatic pruning. Running `scripts/prune-target.sh` **without arguments** explicitly cleans workspace packages, including the latest build. The dev, build and check scripts default `SCCACHE_CACHE_SIZE` to `5G` when starting a new shared daemon.
+
 ### Where to look
 
 | If you're working on… | Start here |

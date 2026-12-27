@@ -5,7 +5,7 @@
 #   scripts/build.sh [--app|--release|--open|--dmg]
 #
 # - (default, no args): debug-build the workspace with sccache fallback and
-#   prune stale target/debug/deps artifacts via scripts/prune-target.sh.
+#   prune stale Cargo artifacts via scripts/prune-target.sh.
 # - `--app` / `--release`: build `crates/desktop/` into `dist/RushDino.app` (debug or release).
 # - `--open`: build `dist/RushDino.app` and open it.
 # - `--dmg`: build a release `RushDino.app` in a temporary stage, sign/notarize if
@@ -14,6 +14,7 @@
 # Live development with hot-reload is `scripts/run.sh`.
 # Signing for distribution is explicit through `scripts/sign-and-notarize.sh`.
 set -euo pipefail
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-5G}"
 
 usage() {
   echo "usage: $0 [--app|--release|--open|--dmg]" >&2
