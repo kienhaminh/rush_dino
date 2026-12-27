@@ -81,7 +81,7 @@ fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
         AudienceKind::Team
     } else if ctx.desktop_turn {
         AudienceKind::DesktopMain
-    } else if ctx.internal_peer_assignment || ctx.group_task_receipt.is_some() {
+    } else if ctx.internal_peer_assignment {
         AudienceKind::Team
     } else {
         AudienceKind::Personal
@@ -92,7 +92,6 @@ fn event_key_for_context(ctx: &ToolContext) -> Option<&str> {
     ctx.context_map_event_key
         .as_deref()
         .or(ctx.channel_receipt_id.as_deref())
-        .or(ctx.group_task_receipt.as_deref())
         .or(ctx.conversation_id.as_deref())
 }
 

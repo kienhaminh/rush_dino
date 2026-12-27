@@ -104,11 +104,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     }
 
     // 3. Operator HMAC keeps working on operator routes.
-    for path in [
-        "/api/conversations/summaries",
-        "/api/tasks",
-        "/api/system/capabilities",
-    ] {
+    for path in ["/api/conversations/summaries", "/api/system/capabilities"] {
         let (status, _) = api.call(reqwest::Method::GET, path, None).await;
         assert_eq!(status, reqwest::StatusCode::OK, "HMAC GET {path}");
     }
@@ -136,19 +132,13 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
     };
     let registry = engine.tool_registry();
 
-    let created = registry
-        .get("team_tasks")
-        .expect("team_tasks")
-        .execute_with_context(
-            &ctx,
-            json!({
-                "action": "create",
-                "title": "In-process board task"
-            }),
-        )
+    let listed = registry
+        .get("manage_bots")
+        .expect("manage_bots")
+        .execute_with_context(&ctx, json!({ "action": "list" }))
         .await
-        .expect("team_tasks create");
-    assert!(created.contains("In-process board task"), "{created}");
+        .expect("manage_bots list");
+    assert!(listed.contains("main"), "{listed}");
 
     let recalled = registry
         .get("memory")

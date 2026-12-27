@@ -22,30 +22,38 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 16] = [
-    "art-direction",
-    "cli-delegation",
-    "design-handoff",
-    "design-iteration",
-    "emil-design-eng",
-    "frontend-design",
-    "git-worktrees",
+const BUNDLED_SKILLS: [&str; 5] = [
     "interactive-ui",
-    "modern-web-guidance",
-    "product-marketing",
+    "manage-bots",
+    "skill-creator",
     "verify-work",
-    "video-editing",
-    "video-understanding",
-    "visual-critique",
-    "visual-design",
-    "visual-research",
+    "video",
 ];
 
 #[tokio::test]
 async fn specialist_can_find_a_pack_and_read_its_local_reference() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/plugins/install",
+            Some(json!({"id": "design-studio"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/plugins/install",
+            Some(json!({"id": "web-platform"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
     for (query, name, resource) in [
+        ("video editing", "video", "references/editing.md"),
         (
             "frontend composition",
             "frontend-design",
@@ -239,7 +247,7 @@ async fn bundled_skills_install_and_survive_restarts() {
         .call(
             Method::POST,
             "/api/skills",
-            Some(json!({"name": "cli-delegation", "description": "mine", "instructions": "x"})),
+            Some(json!({"name": "manage-bots", "description": "mine", "instructions": "x"})),
         )
         .await;
     evidence.record("upsert.built_in", refused.clone());
@@ -269,7 +277,7 @@ async fn bundled_skills_install_and_survive_restarts() {
             Method::POST,
             "/api/bots",
             Some(json!({"name": "note taker", "description": "Takes notes",
-                        "systemPrompt": "You take notes.", "skills": "standup, cli-delegation"})),
+                        "systemPrompt": "You take notes.", "skills": "standup, manage-bots"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{teammate}");
@@ -291,24 +299,24 @@ async fn bundled_skills_install_and_survive_restarts() {
     );
     let taker = json!([{"id": taker_id, "name": "note taker"}]);
     assert_eq!(skill("standup")["usedBy"], taker);
-    assert_eq!(skill("cli-delegation")["usedBy"], taker);
+    assert_eq!(skill("manage-bots")["usedBy"], taker);
     evidence.record(
         "skills.used_by",
-        json!({"standup": skill("standup"), "cli-delegation": skill("cli-delegation")}),
+        json!({"standup": skill("standup"), "manage-bots": skill("manage-bots")}),
     );
 
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
     assert!(
-        !main.contains("\n- cli-delegation: "),
+        !main.contains("\n- manage-bots: "),
         "installed skills are discovered live rather than frozen into the prompt"
     );
     evidence.record("prompt.main", json!(main));
 
     // A restart keeps edits and restores deletions.
-    let bundled = skills_dir.join("cli-delegation/SKILL.md");
+    let bundled = skills_dir.join("manage-bots/SKILL.md");
     let edited = std::fs::read_to_string(&bundled)
         .unwrap()
-        .replace("# CLI Delegation", "# CLI Delegation (house rules)");
+        .replace("# Manage bots", "# Manage bots (house rules)");
     std::fs::write(&bundled, &edited).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     assert_eq!(std::fs::read_to_string(&bundled).unwrap(), edited);
@@ -379,16 +387,8 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
         .await;
     let id = peer["id"].as_str().unwrap();
     for (query, name, evidence) in [
-        (
-            "screen recording motion",
-            "video-understanding",
-            "frame_times",
-        ),
-        (
-            "trim montage",
-            "video-editing",
-            "Audition the assembled draft",
-        ),
+        ("screen recording motion", "video", "frame_times"),
+        ("trim montage", "video", "references/editing.md"),
     ] {
         let results = h
             .steps(

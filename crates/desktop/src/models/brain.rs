@@ -102,6 +102,7 @@ pub struct SkillRecord {
     pub tools: Vec<String>,
     pub is_built_in: bool,
     pub enabled: bool,
+    pub plugin_id: Option<String>,
     pub used_by: Vec<SkillUser>,
 }
 

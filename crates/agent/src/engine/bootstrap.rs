@@ -19,8 +19,8 @@ async fn team_roster(pool: &SqlitePool, bot: &str) -> Result<Option<(Message, Op
     if !has_peers {
         return Ok(None);
     }
-    let rows: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(
-        "SELECT b.id, b.slug, substr(b.description, 1, 100), COALESCE(b.claim_tags, ''), COALESCE(b.reports_to, ''), \
+    let rows: Vec<(String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT b.id, b.slug, COALESCE(b.team_role, ''), substr(b.description, 1, 100), \
                 EXISTS(SELECT 1 FROM auto_pause p WHERE p.item_kind = 'agent' AND p.item_id = b.id AND p.paused_reason IS NOT NULL) AS paused \
          FROM bots b \
          WHERE b.id <> ?1 AND (b.is_main = 1 OR b.inbox_enabled = 1) \
@@ -36,27 +36,23 @@ async fn team_roster(pool: &SqlitePool, bot: &str) -> Result<Option<(Message, Op
     let mut paused_slugs = Vec::new();
     let items: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|(id, slug, role, tags, reports_to, paused)| {
+        .map(|(id, slug, team_role, role, paused)| {
             if paused {
                 paused_slugs.push(format!("@{slug}"));
             }
             let mut obj = serde_json::Map::new();
             obj.insert("id".into(), serde_json::Value::String(id));
             obj.insert("slug".into(), serde_json::Value::String(slug));
+            let team_role = team_role.trim();
+            if !team_role.is_empty() {
+                obj.insert(
+                    "team_role".into(),
+                    serde_json::Value::String(team_role.to_owned()),
+                );
+            }
             let role = role.trim();
             if !role.is_empty() {
                 obj.insert("role".into(), serde_json::Value::String(role.to_owned()));
-            }
-            let tags = tags.trim();
-            if !tags.is_empty() {
-                obj.insert("tags".into(), serde_json::Value::String(tags.to_owned()));
-            }
-            let reports_to = reports_to.trim();
-            if !reports_to.is_empty() {
-                obj.insert(
-                    "reports_to".into(),
-                    serde_json::Value::String(reports_to.to_owned()),
-                );
             }
             serde_json::Value::Object(obj)
         })
@@ -278,7 +274,9 @@ impl TurnContext<'_> {
                 if direct_desktop {
                     append("desktop", chat_prompt!(desktop.work));
                 }
-                if self.tools.has_workspace_tool("team_tasks") {
+                if self.tools.has_workspace_tool("message_bot")
+                    || self.tools.has_workspace_tool("group_chat")
+                {
                     append("teamwork", chat_prompt!(teamwork.coordination));
                     if !self.bot.description.trim().is_empty() {
                         append(
@@ -380,6 +378,23 @@ impl TurnContext<'_> {
                     fragments.push("channel-group");
                     text.push_str(crate::channel_turn::GROUP_PARTICIPATION);
                     history.push(discussion);
+                }
+            }
+        }
+        if !matches!(scope.audience, Audience::Outside) && !is_background {
+            let group_id = crate::groups::wakes::group_of_conversation(scope.chat);
+            match crate::team::live_state::live_team_state(
+                pool,
+                self.tools.activity(),
+                bot,
+                group_id,
+            )
+            .await
+            {
+                Ok(Some(live_msg)) => tail_ephemeral.push(live_msg),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, bot, "failed to build live team state");
                 }
             }
         }

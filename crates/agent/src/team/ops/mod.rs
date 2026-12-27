@@ -22,8 +22,8 @@ pub use teammates::{
 };
 pub use validation::{
     assign_temperament, default_temperament, normalize_agent_name, teammate_is_data_capable,
-    validate_capabilities, validate_effort, validate_model_tier, validate_temperament,
-    DEFAULT_TEMPERAMENTS,
+    validate_capabilities, validate_description, validate_display_name, validate_effort,
+    validate_model_tier, validate_team_role, validate_temperament, DEFAULT_TEMPERAMENTS,
 };
 
 use crate::agent_manager::BotAvatarSpec;
@@ -42,6 +42,9 @@ pub const OPERATOR_ID: &str = "operator";
 pub struct PersistTeammateInput {
     pub name: String,
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (e.g. "Media Lead", "Trưởng nhóm Media").
+    #[serde(alias = "position")]
+    pub team_role: Option<String>,
     /// Omitted (`None`) preserves the existing bot's description on update or defaults to `""` on create.
     pub description: Option<String>,
     /// Editable personality text. Omit to preserve it, send an empty string to clear it.
@@ -54,7 +57,6 @@ pub struct PersistTeammateInput {
     pub inbox_enabled: Option<bool>,
     #[serde(default)]
     pub data_capable: bool,
-    pub claim_tags: Option<String>,
     /// The personality to assign. Omitted on create, a stable default is assigned; omitted on
     /// update, the existing one is kept. A bot that has one can never be given another.
     pub temperament: Option<String>,

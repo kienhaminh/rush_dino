@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
-    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, Minimize,
+    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces, Minimize,
     NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
 };
 use crate::dev_state::{self, SavedWindowBounds};
@@ -21,7 +21,7 @@ use crate::theme::TypeScale as _;
 use crate::theme::{ActiveRushTheme, TYPE_BODY, sync_system_appearance};
 use crate::views::file_page::Leave;
 use crate::views::{
-    BoardView, BrainView, BrowserPane, ChannelsView, ChatView, GroupsView, ServerConnectView,
+    BrainView, BrowserPane, ChannelsView, ChatView, GroupsView, PluginsView, ServerConnectView,
     SettingsView, SpacesView,
 };
 
@@ -34,9 +34,9 @@ pub struct RootShell {
     connect_view: Option<Entity<ServerConnectView>>,
     chat_view: Option<Entity<ChatView>>,
     brain_view: Option<Entity<BrainView>>,
+    plugins_view: Option<Entity<PluginsView>>,
     groups_view: Option<Entity<GroupsView>>,
     groups_sub: Option<Subscription>,
-    board_view: Option<Entity<BoardView>>,
     channels_view: Option<Entity<ChannelsView>>,
     spaces_view: Option<Entity<SpacesView>>,
     settings_view: Option<Entity<SettingsView>>,
@@ -104,9 +104,9 @@ impl RootShell {
             connect_view: None,
             chat_view: None,
             brain_view: None,
+            plugins_view: None,
             groups_view: None,
             groups_sub: None,
-            board_view: None,
             channels_view: None,
             spaces_view: None,
             settings_view: None,
@@ -277,11 +277,6 @@ impl RootShell {
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
                 .clone()
                 .into_any_element(),
-            NavSection::Board => self
-                .board_view
-                .get_or_insert_with(|| cx.new(|cx| BoardView::new(app_state, window, cx)))
-                .clone()
-                .into_any_element(),
             NavSection::Channels => self
                 .channels_view
                 .get_or_insert_with(|| cx.new(|cx| ChannelsView::new(app_state, window, cx)))
@@ -290,6 +285,11 @@ impl RootShell {
             NavSection::Spaces => self
                 .spaces_view
                 .get_or_insert_with(|| cx.new(|cx| SpacesView::new(app_state, window, cx)))
+                .clone()
+                .into_any_element(),
+            NavSection::Plugins => self
+                .plugins_view
+                .get_or_insert_with(|| cx.new(|cx| PluginsView::new(app_state, window, cx)))
                 .clone()
                 .into_any_element(),
             NavSection::Settings => self.ensure_settings_view(window, cx).into_any_element(),
@@ -533,11 +533,13 @@ impl Render for RootShell {
                 }))
                 .on_action(cx.listener(|this, _: &GoHome, _, cx| this.go(NavSection::Chat, cx)))
                 .on_action(cx.listener(|this, _: &GoBrain, _, cx| this.go(NavSection::Brain, cx)))
-                .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
                 .on_action(
                     cx.listener(|this, _: &GoChannels, _, cx| this.go(NavSection::Channels, cx)),
                 )
                 .on_action(cx.listener(|this, _: &GoSpaces, _, cx| this.go(NavSection::Spaces, cx)))
+                .on_action(
+                    cx.listener(|this, _: &GoPlugins, _, cx| this.go(NavSection::Plugins, cx)),
+                )
                 .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
                     this.app_state.update(cx, |s, cx| s.toggle_browser(cx));
                 }))

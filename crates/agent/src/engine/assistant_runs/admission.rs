@@ -4,7 +4,6 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use rushdino_common::{
-    chat_prompt,
     models::{DESKTOP_CONVERSATION_ID, LOCAL_CONVERSATION_OWNER_ID},
     timing::{self, Stage},
     AppError, Result,
@@ -326,26 +325,18 @@ impl AgentEngine {
             && crate::channel_turn::channel_of_sender(&message.from_agent).is_none()
             && !crate::process_wake::is_process_sender(&message.from_agent)
             && message.loop_id.is_none();
-        let active_siblings_summary = if is_team_update {
+        let has_active_siblings = if is_team_update {
             if let Some(mission_id) = message.mission_id.as_deref() {
-                let siblings =
-                    crate::agent_message_store::AgentMessageStore::new(self.pool.clone())
-                        .active_siblings_for_mission(mission_id)
-                        .await?;
-                (!siblings.is_empty()).then(|| {
-                    siblings
-                        .iter()
-                        .map(|(slug, state, _)| format!("@{slug} ({state})"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
+                !crate::agent_message_store::AgentMessageStore::new(self.pool.clone())
+                    .active_siblings_for_mission(mission_id)
+                    .await?
+                    .is_empty()
             } else {
-                None
+                false
             }
         } else {
-            None
+            false
         };
-        let has_active_siblings = active_siblings_summary.is_some();
         let body = if messages.len() > 1 {
             let mut sections = Vec::with_capacity(messages.len());
             for item in messages {
@@ -419,14 +410,6 @@ impl AgentEngine {
                 )
             }
         };
-        let mut body = body;
-        if let Some(summary) = active_siblings_summary {
-            body.push_str("\n\n");
-            body.push_str(&format!(chat_prompt!(teamwork.mission_siblings), summary));
-        }
-        let group_task = messages.len() == 1
-            && group_input.is_none()
-            && crate::group_work::attach_discussion(&self.pool, message, &mut body).await?;
         let input = caller::turn_input(Some(&wake_caller), &body);
         let mut outside_sources: Vec<String> = Vec::new();
         for item in messages {
@@ -516,10 +499,6 @@ impl AgentEngine {
             && message.from_agent == crate::agent_message_store::TELEGRAM_CARD_SENDER
         {
             AdmissionOrigin::TelegramCardSelection
-        } else if group_task {
-            Uuid::parse_str(&message.id)
-                .map(AdmissionOrigin::GroupTask)
-                .unwrap_or(AdmissionOrigin::Untrusted)
         } else {
             AdmissionOrigin::Untrusted
         };
@@ -608,11 +587,7 @@ impl AgentEngine {
                 .await?;
             if !(conversation_id.starts_with("routine:")
                 && matches!(origin, AdmissionOrigin::Routine(_))
-                || group_conversation
-                    && matches!(
-                        origin,
-                        AdmissionOrigin::Untrusted | AdmissionOrigin::GroupTask(_)
-                    ))
+                || group_conversation && matches!(origin, AdmissionOrigin::Untrusted))
                 || record.conversation.owner_id != "local"
                 || record.conversation.source != "agent"
                 || record.conversation.kind != rushdino_common::models::ConversationKind::Agent

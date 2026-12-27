@@ -76,6 +76,7 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
             slug: "paper-raptor".to_owned(),
             is_main: false,
             display_name: Some("Paper Raptor".to_owned()),
+            team_role: None,
             description: "Writes drafts".to_owned(),
             system_prompt: "You are Paper Raptor.".to_owned(),
             rules: Some("Keep prose crisp.".to_owned()),
@@ -92,7 +93,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
             model_tier: Some("deep".to_owned()),
             effort: Some(rushdino_providers::types::ThinkingLevel::High),
             inbox_enabled: false,
-            claim_tags: Some("writing,docs".to_owned()),
             temperament: Some("diligent".to_owned()),
         })
         .await
@@ -106,7 +106,8 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
             json!({
                 "action": "update",
                 "agent_id": "paper-raptor",
-                "display_name": "Linh - Writer"
+                "display_name": "Linh",
+                "team_role": "Writer"
             }),
         )
         .await
@@ -114,10 +115,12 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
     let updated: Value = serde_json::from_str(&updated_raw).unwrap();
     assert_eq!(updated["id"], manager.resolve("paper-raptor").unwrap());
     assert_eq!(updated["slug"], "paper-raptor");
-    assert_eq!(updated["display_name"], "Linh - Writer");
+    assert_eq!(updated["display_name"], "Linh");
+    assert_eq!(updated["team_role"], "Writer");
 
     let saved = manager.get("paper-raptor").unwrap();
-    assert_eq!(saved.display_name.as_deref(), Some("Linh - Writer"));
+    assert_eq!(saved.display_name.as_deref(), Some("Linh"));
+    assert_eq!(saved.team_role.as_deref(), Some("Writer"));
     assert_eq!(saved.description, "Writes drafts");
     assert_eq!(saved.system_prompt, "You are Paper Raptor.");
     assert_eq!(saved.rules.as_deref(), Some("Keep prose crisp."));
@@ -140,7 +143,6 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
         Some(rushdino_providers::types::ThinkingLevel::High)
     );
     assert!(!saved.inbox_enabled);
-    assert_eq!(saved.claim_tags.as_deref(), Some("writing,docs"));
     assert_eq!(saved.temperament.as_deref(), Some("diligent"));
 }
 
@@ -156,7 +158,8 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
             json!({
                 "action": "create",
                 "slug": "minh-researcher",
-                "display_name": "Minh - Tech Researcher",
+                "display_name": "Minh",
+                "team_role": "Tech Researcher",
                 "description": "Researches systems",
                 "skills": "writing"
             }),
@@ -166,7 +169,8 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
     let created: Value = serde_json::from_str(&created_raw).unwrap();
     assert_eq!(created["slug"], "minh-researcher");
     assert_eq!(created["id"], manager.resolve("minh-researcher").unwrap());
-    assert_eq!(created["display_name"], "Minh - Tech Researcher");
+    assert_eq!(created["display_name"], "Minh");
+    assert_eq!(created["team_role"], "Tech Researcher");
     let saved = manager.get("minh-researcher").unwrap();
     assert_eq!(saved.model, None);
     assert_eq!(saved.model_tier, None);
@@ -178,7 +182,8 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
             json!({
                 "action": "create",
                 "agent_id": "minh-researcher",
-                "display_name": "Duplicate"
+                "display_name": "Duplicate",
+                "team_role": "Analyst"
             }),
         )
         .await
@@ -192,6 +197,8 @@ async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplic
             json!({
                 "action": "create",
                 "agent_id": "bad-bot",
+                "display_name": "Bad",
+                "team_role": "Tester",
                 "skills": "missing-skill"
             }),
         )
@@ -228,6 +235,7 @@ async fn administration_refuses_peer_channel_and_background_callers() {
             slug: "scout".to_owned(),
             is_main: false,
             display_name: Some("Scout".to_owned()),
+            team_role: None,
             description: "Scouts".to_owned(),
             system_prompt: "You are Scout.".to_owned(),
             rules: None,
@@ -240,7 +248,6 @@ async fn administration_refuses_peer_channel_and_background_callers() {
             model_tier: None,
             effort: None,
             inbox_enabled: true,
-            claim_tags: None,
             temperament: None,
         })
         .await
@@ -301,7 +308,8 @@ async fn administration_refuses_peer_channel_and_background_callers() {
             json!({
                 "action": "create",
                 "bot_id": "new-bot",
-                "display_name": "New Bot"
+                "display_name": "New",
+                "team_role": "Helper"
             }),
             json!({
                 "action": "update",
@@ -327,44 +335,6 @@ async fn administration_refuses_peer_channel_and_background_callers() {
         Some("Scout")
     );
     assert!(manager.get("new-bot").is_none());
-}
-
-#[tokio::test]
-async fn only_main_in_operator_chat_sets_reporting_lines() {
-    let (_dir, manager, tool) = setup().await;
-    for id in ["pm", "dev", "writer"] {
-        let mut bot = crate::agent_manager::default_main_template();
-        bot.id = id.to_owned();
-        manager.save_bot(&bot).await.unwrap();
-    }
-    let pm = ToolExecutionContext {
-        actor_id: "pm".to_owned(),
-        ..Default::default()
-    };
-    let refused = tool
-        .execute_with_context(
-            &pm,
-            json!({"action": "set_reports_to", "agent_id": "writer", "reports_to": "pm"}),
-        )
-        .await;
-    assert!(refused.is_err(), "{refused:?}");
-    let main_ctx = main_operator_turn();
-    let raw = tool
-        .execute_with_context(
-            &main_ctx,
-            json!({"action": "set_reports_to", "agent_id": "writer", "reports_to": "dev"}),
-        )
-        .await
-        .unwrap();
-    let set: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(set["reports_to"], manager.resolve("dev").unwrap());
-    let cycle = tool
-        .execute_with_context(
-            &main_ctx,
-            json!({"action": "set_reports_to", "agent_id": "dev", "reports_to": "writer"}),
-        )
-        .await;
-    assert!(cycle.is_err());
 }
 
 #[tokio::test]
@@ -432,7 +402,7 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
     {
         let ctx = &home;
         assert!(Tool::offered(&tool, ctx));
-        for action in ["delete", "get", "update", "set_reports_to", "resume"] {
+        for action in ["delete", "get", "update", "resume"] {
             let result = tool
                 .execute_with_context(ctx, json!({"action":action, "agent_id":"main"}))
                 .await;
@@ -441,12 +411,8 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
                 "{action}: {result:?}"
             );
         }
-        for extra in [
-            json!({}),
-            json!({"reports_to":"pm"}),
-            json!({"profile_id":"private"}),
-        ] {
-            let mut args = json!({"action":"create","agent_id":"writer"});
+        for extra in [json!({}), json!({"profile_id":"private"})] {
+            let mut args = json!({"action":"create","agent_id":"writer","display_name":"Writer","team_role":"Copywriter"});
             args.as_object_mut()
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());
@@ -496,9 +462,12 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
         },
     ] {
         for action in ["create", "update", "delete"] {
-            let result = tool
-                .execute_with_context(&ctx, json!({"action":action,"bot_id":"writer"}))
-                .await;
+            let payload = if action == "create" {
+                json!({"action":action,"bot_id":"writer","display_name":"Writer","team_role":"Copywriter"})
+            } else {
+                json!({"action":action,"bot_id":"writer"})
+            };
+            let result = tool.execute_with_context(&ctx, payload).await;
             assert!(
                 matches!(result, Err(AppError::Refused { .. })),
                 "{action}: {result:?}"
@@ -562,11 +531,6 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
         json!({"action":"get","agent_id":"pm"}),
         json!({"action":"update","agent_id":"MAIN","rules":"Test"}),
         json!({"action":"update","agent_id":"PM","rules":"Test"}),
-        json!({"action":"update","agent_id":"dev","model":"other"}),
-        json!({"action":"update","agent_id":"dev","inbox_enabled":false}),
-        json!({"action":"update","agent_id":"dev","reports_to":"pm"}),
-        json!({"action":"set_reports_to","agent_id":"dev","reports_to":"pm"}),
-        json!({"action":"resume","agent_id":"dev"}),
     ] {
         let err = tool
             .execute_with_context(&ctx, args.clone())
@@ -585,8 +549,9 @@ async fn create_takes_lists_and_closed_choices() {
         json!({
             "action": "create",
             "agent_id": "lan-writer",
+            "display_name": "Lan",
+            "team_role": "Writer",
             "skills": ["writing"],
-            "claim_tags": ["docs", "copy"],
             "model_tier": "deep",
             "effort": "high"
         }),
@@ -595,7 +560,6 @@ async fn create_takes_lists_and_closed_choices() {
     .unwrap();
     let saved = manager.get("lan-writer").unwrap();
     assert_eq!(saved.skills.as_deref(), Some("writing"));
-    assert_eq!(saved.claim_tags.as_deref(), Some("docs,copy"));
     assert_eq!(saved.model_tier.as_deref(), Some("deep"));
     assert_eq!(
         saved.effort,
@@ -621,22 +585,13 @@ async fn create_takes_lists_and_closed_choices() {
 }
 
 #[tokio::test]
-async fn main_can_evolve_a_role_while_preserving_the_bots_identity_and_reporting_line() {
+async fn main_can_evolve_a_role_while_preserving_the_bots_identity() {
     let (_dir, manager, tool) = setup().await;
     let ctx = main_operator_turn();
-    let premature = tool
-        .execute_with_context(
-            &ctx,
-            json!({"action":"create","agent_id":"dev","reports_to":"pm"}),
-        )
-        .await;
-    assert!(premature.is_err());
-    assert!(manager.get("dev").is_none());
     for args in [
-        json!({"action":"create","agent_id":"pm","rules":"Plan and assign work to your team."}),
-        json!({"action":"create","agent_id":"dev","display_name":"June","reports_to":"pm",
+        json!({"action":"create","agent_id":"dev","display_name":"June","team_role":"Engineer",
             "system_prompt":"Methodical and concise.","rules":"Implement and test changes.",
-            "claim_tags":["code"], "temperament":"diligent"}),
+            "temperament":"diligent"}),
         json!({"action":"update","agent_id":"dev","rules":"Implement and test changes. Review pull requests."}),
     ] {
         tool.execute_with_context(&ctx, args).await.unwrap();
@@ -646,11 +601,6 @@ async fn main_can_evolve_a_role_while_preserving_the_bots_identity_and_reporting
         .await
         .unwrap();
     let settings: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(
-        settings["profile"]["reports_to"],
-        manager.resolve("pm").unwrap()
-    );
-    assert_eq!(settings["profile"]["claim_tags"], "code");
     assert_eq!(settings["system_prompt"], "Methodical and concise.");
     let dev = manager.get("dev").unwrap();
     let initial = crate::system_prompt::bot_prompt(&dev);
@@ -767,7 +717,6 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
     let mut peer = crate::agent_manager::default_main_template();
     peer.id = "writer".into();
     peer.description = "Writes documentation".into();
-    peer.claim_tags = Some("docs,copy".into());
     peer.skills = Some("writing".into());
     manager.save_bot(&peer).await.unwrap();
 
@@ -791,4 +740,116 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
         let found: Value = serde_json::from_str(&found_raw).unwrap();
         assert_eq!(found["skills"], "writing");
     }
+}
+
+#[tokio::test]
+async fn create_and_update_validate_display_name_and_team_role() {
+    let (_dir, manager, tool) = setup().await;
+    let ctx = main_operator_turn();
+
+    // Missing display_name or team_role is rejected on create.
+    for missing in [
+        json!({"action": "create", "slug": "an-media", "team_role": "Nghiên cứu"}),
+        json!({"action": "create", "slug": "an-media", "display_name": "An"}),
+    ] {
+        let err = tool.execute_with_context(&ctx, missing).await.unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)), "{err}");
+    }
+
+    // Role separators inside display_name are rejected on create.
+    for bad_name in ["Minh – Trưởng nhóm Media", "Minh - Lead", "Minh · Lead"] {
+        let err = tool
+            .execute_with_context(
+                &ctx,
+                json!({
+                    "action": "create",
+                    "slug": "minh-media",
+                    "display_name": bad_name,
+                    "team_role": "Trưởng nhóm Media"
+                }),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::Validation(_)), "{bad_name}: {err}");
+    }
+
+    // Clean create with `position` alias persists team_role and returns it in create/get/list.
+    let created_raw = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create",
+                "slug": "minh-media",
+                "display_name": "Minh",
+                "position": "Trưởng nhóm Media",
+                "description": "Coordinates media production and reviews exports"
+            }),
+        )
+        .await
+        .unwrap();
+    let created: Value = serde_json::from_str(&created_raw).unwrap();
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert_eq!(created["display_name"], "Minh");
+    assert_eq!(created["team_role"], "Trưởng nhóm Media");
+
+    let list_raw = tool
+        .execute_with_context(&ctx, json!({"action": "list"}))
+        .await
+        .unwrap();
+    let list: Value = serde_json::from_str(&list_raw).unwrap();
+    let minh = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(minh["team_role"], "Trưởng nhóm Media");
+
+    let get_raw = tool
+        .execute_with_context(&ctx, json!({"action": "get", "bot_id": id}))
+        .await
+        .unwrap();
+    let got: Value = serde_json::from_str(&get_raw).unwrap();
+    assert_eq!(got["profile"]["team_role"], "Trưởng nhóm Media");
+
+    // Duplicate display_name (case-insensitive) is rejected on create.
+    let dup_err = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "create",
+                "slug": "minh-copy",
+                "display_name": "minh",
+                "team_role": "Copywriter"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(dup_err, AppError::Conflict(_)), "{dup_err}");
+
+    // Role separators are also rejected on update.
+    let bad_update = tool
+        .execute_with_context(
+            &ctx,
+            json!({
+                "action": "update",
+                "bot_id": id,
+                "display_name": "Minh – Media"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(bad_update, AppError::Validation(_)),
+        "{bad_update}"
+    );
+
+    // Updating team_role to empty string clears it.
+    tool.execute_with_context(
+        &ctx,
+        json!({"action": "update", "bot_id": id, "team_role": ""}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(manager.get(&id).unwrap().team_role, None);
 }

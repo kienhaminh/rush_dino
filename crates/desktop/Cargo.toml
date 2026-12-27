@@ -6,6 +6,7 @@ version = "0.1.10"
 edition = "2024"
 license = "MIT"
 authors = ["RushDino Contributors"]
+default-run = "RushDino"
 
 # Produce executable `RushDino` so unbundled macOS runs show "RushDino" in the Menu Bar, Dock, and Cmd+Tab.
 [[bin]]

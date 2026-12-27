@@ -21,9 +21,9 @@ actions!(
         ToggleBrowser,
         GoHome,
         GoBrain,
-        GoBoard,
         GoChannels,
         GoSpaces,
+        GoPlugins,
         Hide,
         HideOthers,
         ShowAll,
@@ -48,9 +48,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
         KeyBinding::new("cmd-1", GoHome, None),
         KeyBinding::new("cmd-2", GoBrain, None),
-        KeyBinding::new("cmd-3", GoBoard, None),
-        KeyBinding::new("cmd-4", GoChannels, None),
-        KeyBinding::new("cmd-5", GoSpaces, None),
+        KeyBinding::new("cmd-3", GoChannels, None),
+        KeyBinding::new("cmd-4", GoSpaces, None),
+        KeyBinding::new("cmd-5", GoPlugins, None),
     ]
 }
 
@@ -91,9 +91,9 @@ pub fn app_menus() -> Vec<Menu> {
         Menu::new("Go").items([
             MenuItem::action("Home", GoHome),
             MenuItem::action("Brain", GoBrain),
-            MenuItem::action("Board", GoBoard),
             MenuItem::action("Channels", GoChannels),
             MenuItem::action("My Space", GoSpaces),
+            MenuItem::action("Plugins", GoPlugins),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
@@ -164,9 +164,9 @@ mod tests {
         assert_eq!(bound_action("cmd-shift-b"), Some(ToggleBrowser.name()));
         assert_eq!(bound_action("cmd-1"), Some(GoHome.name()));
         assert_eq!(bound_action("cmd-2"), Some(GoBrain.name()));
-        assert_eq!(bound_action("cmd-3"), Some(GoBoard.name()));
-        assert_eq!(bound_action("cmd-4"), Some(GoChannels.name()));
-        assert_eq!(bound_action("cmd-5"), Some(GoSpaces.name()));
+        assert_eq!(bound_action("cmd-3"), Some(GoChannels.name()));
+        assert_eq!(bound_action("cmd-4"), Some(GoSpaces.name()));
+        assert_eq!(bound_action("cmd-5"), Some(GoPlugins.name()));
     }
 
     #[test]

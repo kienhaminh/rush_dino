@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use std::sync::Arc;
 
-pub use store::working_areas;
 pub use wakes::{is_group_sender, turn_input};
 
 #[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]

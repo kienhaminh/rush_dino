@@ -86,7 +86,6 @@ mod startup;
 mod state;
 pub mod state_transfer;
 mod system_diagnostics;
-mod task_retention;
 pub(crate) use channels::telegram;
 mod trace_retention;
 mod update_maintenance;

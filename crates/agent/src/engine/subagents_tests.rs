@@ -68,7 +68,6 @@ const NON_READ_ONLY_TOOLS: &[&str] = &[
     "routines",
     "manage_bots",
     "message_bot",
-    "team_tasks",
     "group_chat",
     "send_user",
     "request_user_input",

@@ -31,7 +31,7 @@ use rushdino_desktop::models::brain::{
 };
 use rushdino_desktop::models::cursors::{Change, ChangeVerb};
 use rushdino_desktop::models::{
-    AgentMood, AgentSummary, AvailableModel, BotTask, BotTelegramStatus, ChatMessage, ChatRole,
+    AgentMood, AgentSummary, AvailableModel, BotTelegramStatus, ChatMessage, ChatRole,
     CliModelEntry, CliProviderStatus, CliSignInSession, ConversationRun, ConversationState,
     ConversationSummary, HealthResponse, InputRequest, LocalCliSummary, ProviderProfileSummary,
     QuotaCredits, QuotaWindow, SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage,
@@ -51,10 +51,10 @@ use rushdino_desktop::views::settings::snapshot::{
     ServerAuth, SettingsFixture,
 };
 use rushdino_desktop::views::{
-    board::pull_request_snapshot, channels::snapshot as channels_snapshot,
-    chat::routines::snapshot as routines_snapshot, chat::telegram::snapshot as telegram_snapshot,
-    chat::trace::snapshot as dev_snapshot, connect::snapshot as connect_snapshot,
-    github_sign_in::snapshot as github_sign_in_snapshot, groups::snapshot as groups_snapshot,
+    channels::snapshot as channels_snapshot, chat::routines::snapshot as routines_snapshot,
+    chat::telegram::snapshot as telegram_snapshot, chat::trace::snapshot as dev_snapshot,
+    connect::snapshot as connect_snapshot, github_sign_in::snapshot as github_sign_in_snapshot,
+    groups::snapshot as groups_snapshot,
 };
 use rushdino_desktop::{dev_state, fonts, fonts::UI_FONT_FAMILY};
 
@@ -79,7 +79,7 @@ const SMALL: (f32, f32) = (960.0, 680.0);
 
 /// Scenes captured on a plain frame too, as Windows, Linux, full screen and Reduce transparency
 /// draw it.
-const ON_OPAQUE: [&str; 2] = ["home", "board"];
+const ON_OPAQUE: [&str; 1] = ["home"];
 const OPAQUE: &str = "_opaque";
 
 /// A click point in window coordinates, given the window's width and height, so
@@ -620,13 +620,6 @@ fn scenes() -> Vec<Scene> {
             ],
             None,
         ),
-        steps_scene(
-            "groups_cancel_board",
-            setup_board,
-            Some(NEW_GROUP),
-            &[|w, h| (w / 2. + 36., h / 2. + 215.)],
-            None,
-        ),
         // The Bots section's "+" button.
         click_scene("home_bot_editor", setup_home, NEW_BOT),
         // Create bot with no name: the Name field's red edge and the error under the form.
@@ -647,7 +640,6 @@ fn scenes() -> Vec<Scene> {
             None,
         ),
         // Inspector Work button opens that task's dialog on the Board.
-        click_scene("home_work_board", setup_home, |w, _| (w - 40.0, 357.0)),
         // Inspector Setup "Model" select opens its popup menu.
         click_scene("home_setup_model", setup_home, SETUP_MODEL),
         // The picker with many providers: what bots use first, one of them out of quota, a long
@@ -671,187 +663,6 @@ fn scenes() -> Vec<Scene> {
             ),
         ),
         click_scene("home_models_failed", setup_home_models_failed, SETUP_MODEL),
-        // Board: view picker, columns, dialog, empty, loading and error; the small window
-        // scrolls sideways.
-        scene("board", setup_board, true),
-        Scene {
-            small: true,
-            ..click_scene("board_list", setup_board, |w, _| (board_page_x(w, 1), 23.))
-        },
-        Scene {
-            small: true,
-            ..click_scene("board_archived", setup_board, |w, _| {
-                (board_page_x(w, 2), 23.)
-            })
-        },
-        click_scene("board_filters", setup_board, |w, _| {
-            (board_start(w) + 252., 114.)
-        }),
-        click_scene("board_needs_you", setup_board, |w, _| {
-            (board_start(w) + 222., 78.)
-        }),
-        click_scene("board_merge_offline", setup_board, |w, _| (w - 158., 277.)),
-        click_scene("board_card_dialog", setup_board, |w, _| {
-            (board_start(w) + 90., 209.)
-        }),
-        steps_scene(
-            "board_list_dialog",
-            setup_board,
-            Some(|w, _| (board_page_x(w, 1), 23.)),
-            &[|w, _| (board_start(w) + 166., 184.)],
-            None,
-        ),
-        steps_scene(
-            "board_archive_dialog",
-            setup_board,
-            Some(|w, _| (board_page_x(w, 2), 23.)),
-            &[|w, _| (board_start(w) + 166., 136.)],
-            None,
-        ),
-        scene("board_task", setup_board_task, true),
-        click_scene("board_details_collapsed", setup_board_task, |w, _| {
-            (w / 2. + 203., 214.)
-        }),
-        click_scene("board_request_reply", setup_board_task, |w, _| {
-            (w / 2. + 105., 220.)
-        }),
-        // Signed out of GitHub: the task offers to sign in, under its pull requests.
-        scene("board_pr_signed_out", setup_board_pr_signed_out, false),
-        click_scene("board_pr_sign_in", setup_board_pr_signed_out, |w, _| {
-            (w / 2. + 73., 478.)
-        }),
-        // A linked pull request: its review dialog from the task's Evidence.
-        click_scene("board_pr_dialog", setup_board_pr, |w, _| {
-            (w / 2. + 102., 430.)
-        }),
-        click_scene("board_pr_ready", setup_board_pr_ready, |w, _| {
-            (w / 2. + 102., 430.)
-        }),
-        // Its parts open on demand: Checks, then Changes (the dialog recentres).
-        steps_scene(
-            "board_pr_parts",
-            setup_board_pr,
-            Some(|w, _| (w / 2. + 102., 430.)),
-            &[|w, _| (w / 2. - 214., 483.), |w, _| (w / 2. - 214., 548.)],
-            None,
-        ),
-        // Review… opens the review form.
-        steps_scene(
-            "board_pr_review",
-            setup_board_pr_ready,
-            Some(|w, _| (w / 2. + 102., 430.)),
-            &[|w, _| (w / 2. + 105., 581.)],
-            None,
-        ),
-        // Merge… asks how to merge in its own confirmation.
-        steps_scene(
-            "board_pr_merge",
-            setup_board_pr_ready,
-            Some(|w, _| (w / 2. + 102., 430.)),
-            &[|w, _| (w / 2. + 215., 581.)],
-            None,
-        ),
-        scene("board_done", setup_board_done, true),
-        click_scene("board_delete_confirm", setup_board_done, |w, _| {
-            (w / 2. + 431., 196.)
-        }),
-        scene(
-            "board_peer_wait",
-            |state| {
-                setup_board_wait(state);
-                let task = state
-                    .bot_tasks
-                    .iter_mut()
-                    .find(|task| task.id == "k1")
-                    .unwrap();
-                task.status = "in_progress".into();
-                task.wait.as_mut().unwrap().waiting_for = "reviewer".into();
-                task.description.clear();
-            },
-            true,
-        ),
-        scene("board_wait_reason", setup_board_wait, true),
-        scene(
-            "board_deliverables",
-            |state| {
-                setup_board(state);
-                let task = state
-                    .bot_tasks
-                    .iter_mut()
-                    .find(|task| task.id == "k1")
-                    .unwrap();
-                task.title = "Compare rendered alternatives and hand off selected design".into();
-                task.description.clear();
-                task.expected_proof = Some("Two distinct rendered studies\nSelection rationale\nAccessible reference and final art assets with responsive intent".into());
-                state.board_task_id = Some(task.id.clone());
-            },
-            true,
-        ),
-        scene("work_wait", setup_board_wait, true),
-        scene("work_member", setup_member_queue, true),
-        scene("board_empty", setup_board_empty, false),
-        scene("board_loading", setup_board_loading, false),
-        scene("board_error", setup_board_error, false),
-        // The app sidebar hidden: the notch keeps Show sidebar, the page takes the width.
-        scene("board_collapsed", setup_board_collapsed, true),
-        scene("board_collapsed_task", setup_board_collapsed_task, false),
-        // The app sidebar's Hide button hides it; ⌘\ hides it from the keyboard.
-        click_scene("board_collapse_click", setup_board, |_, _| (214., 23.0)),
-        steps_scene("board_collapse_key", setup_board, None, &[], Some("cmd-\\")),
-        // Show sidebar in the notch brings it back.
-        click_scene("board_expand_click", setup_board_collapsed, |_, _| {
-            (106.0, 23.0)
-        }),
-        // The view picker's menu (All tasks, then each bot with its count).
-        click_scene("board_view_menu", setup_board, |w, _| {
-            (board_start(w) + 330., 114.)
-        }),
-        // A bot view: open the picker, choose the first bot (Dino).
-        steps_scene(
-            "board_view_bot",
-            setup_board,
-            Some(|w, _| (board_start(w) + 330., 114.)),
-            &[|w, _| (board_start(w) + 330., 205.)],
-            None,
-        ),
-        // Walk the open picker with the arrow keys and confirm the focused view.
-        steps_scene(
-            "board_keyboard_view",
-            setup_board,
-            Some(|w, _| (board_start(w) + 330., 114.)),
-            &[],
-            Some("down down enter"),
-        ),
-        // Many bots: the picker's menu lists them all.
-        click_scene("board_many_bots", setup_board_many_bots, |w, _| {
-            (board_start(w) + 330., 114.)
-        }),
-        // A click on the scrim closes the modal without opening the card under it.
-        click_scene("board_task_scrim", setup_board_task, |_, _| (48.0, 160.0)),
-        // Esc closes the dialog.
-        steps_scene(
-            "board_task_escape",
-            setup_board_task,
-            None,
-            &[],
-            Some("escape"),
-        ),
-        // A search that matches nothing: every column says so.
-        steps_scene(
-            "board_filter_none",
-            setup_board,
-            Some(|w, _| (board_start(w) + 90., 114.)),
-            &[],
-            Some("z z z"),
-        ),
-        // Esc in search clears it and leaves it.
-        steps_scene(
-            "board_search_escape",
-            setup_board,
-            Some(|w, _| (board_start(w) + 90., 114.)),
-            &[],
-            Some("z z z escape"),
-        ),
         // Brain: Memory list, inspector (docked and floating), History with Undo, Skills,
         // Learning, loading and error. The tabs sit in the header row; the
         // Memory rows used below are a pin (152), Guidance (262), a bot's (409) and a
@@ -1778,9 +1589,6 @@ fn main() {
             let mut sizes = vec![(LARGE, "")];
             if scene.small {
                 sizes.push((SMALL, "_small"));
-            }
-            if scene.name == "board_task" {
-                sizes.push(((780., 680.), "_narrow"));
             }
             if ON_OPAQUE.contains(&scene.name) {
                 sizes.push((LARGE, OPAQUE));
@@ -3309,25 +3117,6 @@ fn setup_home_computer(state: &mut AppState) {
     );
 }
 
-fn setup_member_queue(state: &mut AppState) {
-    setup_home_bot(state);
-    for (id, title, status, priority) in [
-        ("w1", "Verify migration rollback", "in_progress", "high"),
-        ("w2", "Document the schema changes", "todo", "medium"),
-        ("w3", "Check index coverage", "todo", "high"),
-        ("w4", "Confirm the lock order", "needs_you", "high"),
-    ] {
-        state.bot_tasks.push(BotTask {
-            id: id.into(),
-            title: title.into(),
-            status: status.into(),
-            priority: priority.into(),
-            assigned_agent: Some("architect".into()),
-            ..Default::default()
-        });
-    }
-}
-
 fn setup_home_bot(state: &mut AppState) {
     state.active_bot_id = Some("architect".to_owned());
     state.direct_bot_messages = vec![
@@ -3382,7 +3171,6 @@ fn clear_server_data(state: &mut AppState) {
     state.conversation_state = None;
     state.team_activity.clear();
     state.direct_bot_messages.clear();
-    state.bot_tasks.clear();
     state.work_loaded = false;
     state.subscriptions.clear();
     state.capabilities = None;
@@ -3496,268 +3284,6 @@ fn setup_server_connect_waiting(state: &mut AppState) {
         "https://rushdino.example.com".to_owned(),
         "K7M-9P2".to_owned(),
     )));
-}
-
-/// The Board with more bots than the filter menu shows at once.
-fn setup_board_many_bots(state: &mut AppState) {
-    setup_board(state);
-    for (id, name) in [
-        ("scout", "Scout"),
-        ("tester", "Tester"),
-        ("writer", "Writer"),
-        ("designer", "Designer"),
-        ("experimenter", "Experimenter"),
-    ] {
-        state.agents.push(fixture_agent(id, name, "", None, None));
-    }
-}
-
-/// Centre of the Board header's page `index` (Board, List, Archived); in a small window the row
-/// starts past the window controls.
-fn board_page_x(w: f32, index: usize) -> f32 {
-    let first = if w < 1000. { 226. } else { 402. };
-    first + [0., 48., 110.][index]
-}
-
-fn board_start(w: f32) -> f32 {
-    if w < 1000. { 0. } else { 296. }
-}
-
-fn setup_board(state: &mut AppState) {
-    state.active_section = NavSection::Board;
-    let task = |id: &str,
-                title: &str,
-                status: &str,
-                priority: &str,
-                agent: Option<&str>,
-                position: i64| BotTask {
-        id: id.to_owned(),
-        title: title.to_owned(),
-        status: status.to_owned(),
-        priority: priority.to_owned(),
-        assigned_agent: agent.map(str::to_owned),
-        position,
-        created_by: "main".to_owned(),
-        created_at: "2026-11-29T16:05:00Z".to_owned(),
-        updated_at: "2026-11-29T18:00:00Z".to_owned(),
-        ..Default::default()
-    };
-    // Done at 09:41 today in the local zone, so its card shows the same time on every run.
-    let done_today = chrono::Local::now()
-        .date_naive()
-        .and_hms_opt(9, 41, 0)
-        .and_then(|at| at.and_local_timezone(chrono::Local).single())
-        .expect("09:41 today exists locally")
-        .to_rfc3339();
-    state.bot_tasks = vec![
-        BotTask {
-            description: "Dark mode for the Board columns and dialog, matching the mock.".to_owned(),
-            expected_proof: Some("https://github.com/rushdino/rushdino/pull/493".to_owned()),
-            labels: vec!["desktop".to_owned(), "build:3e8379".to_owned()],
-            ..task("b1", "Dark mode for Board", "todo", "medium", Some("main"), 0)
-        },
-        BotTask {
-            description: "Show how to import local files into My Space and organize them in folders.".to_owned(),
-            labels: vec!["docs".to_owned(), "office:p-install".to_owned()],
-            ..task("7df50b2d-0c07-4715-9b68-b11b63edd59c", "Write docs for importing files into My Space", "todo", "low", Some("linh-nguyen"), 1)
-        },
-        task("b3", "Plan Q1 roadmap", "todo", "high", None, 2),
-        BotTask {
-            description: "Retry with backoff after a 503, then switch to the fallback model and record which one answered.".to_owned(),
-            labels: vec!["build:3e8379".to_owned()],
-            ..task("p1", "Retry provider after 503", "in_progress", "urgent", Some("builder"), 0)
-        },
-        BotTask {
-            labels: vec!["release".to_owned()],
-            ..task("db67c7c2-08a1-480e-b0da-f24abcba2e12", "Draft release notes 0.9.2", "in_progress", "medium", Some("linh-nguyen"), 1)
-        },
-        BotTask {
-            description: "The send button stays enabled during upload, and ⌘↵ sends twice while the IME is composing.".to_owned(),
-            evidence: vec!["https://github.com/rushdino/rushdino/pull/482".to_owned()],
-            labels: vec!["web".to_owned(), "build:de84b4".to_owned(), "build-thread:ime".to_owned()],
-            comment_count: 1,
-            needs_operator_reply: true,
-            origin_group_id:Some("desktop".into()),group_name:Some("Desktop".into()),space_id:Some("app".into()),space_name:Some("App".into()),
-            ..task("r1", "Fix 2 bugs from the PR #482 review", "needs_you", "high", Some("reviewer"), 0)
-        },
-        BotTask {
-            description: "Needs the operator to confirm the lock order before it runs.".to_owned(),
-            expected_proof: Some("Migration dry run passes".to_owned()),
-            ..task("k1", "Migrate bots to SQLite", "in_progress", "high", Some("architect"), 0)
-        },
-        BotTask {
-            completed_at: Some(done_today),
-            evidence: vec!["https://github.com/rushdino/rushdino/pull/474".into()],
-            summary: Some("Reconnected the event stream using the last acknowledged cursor.".into()),
-            labels: vec!["build:3e8379".to_owned()],
-            ..task("d1", "Fix SSE reconnect cursor", "completed", "medium", Some("builder"), 0)
-        },
-        BotTask {
-            archived_at: Some("2026-12-06T17:20:00Z".into()),
-            completed_at: Some("2026-11-29T17:20:00Z".to_owned()),
-            created_by: "operator".to_owned(),
-            ..task("d2", "Review PR #482", "completed", "low", Some("reviewer"), 1)
-        },
-    ];
-    state.board_pulls = serde_json::from_value(board_pulls()).expect("valid pull request fixture");
-}
-
-/// GitHub status for the pull requests linked to the board's tasks.
-fn board_pulls() -> serde_json::Value {
-    json!({
-        "account": {"login": "rushdino-dev", "source": "github_cli"},
-        "pulls": {
-            "https://github.com/rushdino/rushdino/pull/482": {
-                "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
-                "title": "Guard uploads and IME Enter in the composer", "stage": "open",
-                "checks": "failing", "review": "review_required", "merge": "blocked",
-                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/ime-enter"
-            },
-            "https://github.com/rushdino/rushdino/pull/474": {
-                "url": "https://github.com/rushdino/rushdino/pull/474", "number": 474,
-                "title": "Reconnect SSE from the last cursor", "stage": "merged",
-                "author": "rushdino-dev", "yours": true, "base": "dev", "head": "fix/sse-cursor"
-            }
-        }
-    })
-}
-
-/// The task's pull requests on a server not signed in to GitHub.
-fn setup_board_pr_signed_out(state: &mut AppState) {
-    setup_board_task(state);
-    state.board_pulls = serde_json::from_value(json!({
-        "signedOut": true,
-        "error": "Not signed in to GitHub on the server's machine. Sign in to GitHub from the task, or run `gh auth login` there.",
-    }))
-    .expect("valid signed-out fixture");
-    github_sign_in_snapshot::set(Some("AB12-CD34".to_owned()));
-}
-
-/// The task with PR #482 open, its review dialog seeded with what GitHub answered.
-fn setup_board_pr(state: &mut AppState) {
-    setup_board_task(state);
-    pull_request_snapshot::set(Some(pull_482()));
-}
-
-/// The same pull request opened by someone else, approved and ready to merge.
-fn setup_board_pr_ready(state: &mut AppState) {
-    setup_board_task(state);
-    let mut pr = pull_482();
-    pr["mergeableState"] = json!("clean");
-    pr["canReview"] = json!(true);
-    pr["status"]["yours"] = json!(false);
-    pr["status"]["author"] = json!("linh-nguyen");
-    pr["status"]["checks"] = json!("passing");
-    pr["status"]["review"] = json!("approved");
-    pr["status"]["merge"] = json!("ready");
-    pr["checkRuns"][0]["state"] = json!("passing");
-    pr["reviews"] = json!([
-        {"author": "reviewer", "state": "approved", "body": "", "at": "2026-11-30T10:02:00Z"}
-    ]);
-    pull_request_snapshot::set(Some(pr));
-}
-
-/// What GitHub answers for PR #482 in the board fixture.
-fn pull_482() -> serde_json::Value {
-    let status = board_pulls()["pulls"]["https://github.com/rushdino/rushdino/pull/482"].clone();
-    json!({
-        "url": "https://github.com/rushdino/rushdino/pull/482", "number": 482,
-        "title": "Guard uploads and IME Enter in the composer",
-        "state": "open", "base": "dev", "head": "fix/ime-enter", "sha": "9f3c2a17b84e5d06c1a2f3e4d5c6b7a8091a2b3c",
-        "merged": false, "draft": false, "mergeable": true, "mergeableState": "blocked",
-        "status": status, "viewer": "rushdino-dev", "canReview": false,
-        "body": "<!-- template -->\nThe send button stays disabled while files upload, and **⌘↵** no longer sends twice while the IME is composing.\n\n- Disable Send during upload\n- Ignore Enter while composing",
-        "additions": 86, "deletions": 14, "changedFiles": 3,
-        "files": [
-            {"path": "crates/desktop/src/views/composer/mod.rs", "additions": 54, "deletions": 9, "change": "modified"},
-            {"path": "crates/desktop/src/views/composer/upload.rs", "additions": 21, "deletions": 5, "change": "modified"},
-            {"path": "crates/desktop/tests/composer_ime.rs", "additions": 11, "deletions": 0, "change": "added"}
-        ],
-        "checkRuns": [
-            {"name": "check / desktop", "state": "failing", "url": "https://github.com/rushdino/rushdino/actions/runs/1"},
-            {"name": "check / server", "state": "passing", "url": null},
-            {"name": "check / scripts", "state": "passing", "url": null}
-        ],
-        "reviews": [],
-        "comments": [
-            {"author": "reviewer", "body": "Patched upload guard and IME Enter handling. Please take a final look before merge.", "at": "2026-11-30T09:10:00Z"}
-        ]
-    })
-}
-
-fn setup_board_collapsed(state: &mut AppState) {
-    setup_board(state);
-    state.sidebar.toggle(None);
-}
-
-fn setup_board_collapsed_task(state: &mut AppState) {
-    setup_board_collapsed(state);
-    state.board_task_id = Some("r1".to_owned());
-}
-
-fn setup_board_task(state: &mut AppState) {
-    setup_board(state);
-    state.board_task_notes.insert(
-        "r1".to_owned(),
-        vec![
-            rushdino_desktop::models::BotTaskNote {
-                id: "n-sys".to_owned(),
-                task_id: "r1".to_owned(),
-                author: "system".to_owned(),
-                body: "Dispatched to Reviewer.".to_owned(),
-                created_at: "2026-11-30T08:15:00Z".to_owned(),
-                kind: "system_event".to_owned(),
-                ..Default::default()
-            },
-            rushdino_desktop::models::BotTaskNote {
-                id: "n-rev".to_owned(),
-                task_id: "r1".to_owned(),
-                author: "reviewer".to_owned(),
-                body: "Patched upload guard and IME Enter handling on PR #482. @you please take a final look before merge.".to_owned(),
-                created_at: "2026-11-30T09:10:00Z".to_owned(),
-                kind: "comment".to_owned(),
-                mentions: vec!["operator".to_owned()],
-                ..Default::default()
-            },
-        ],
-    );
-    state.board_task_id = Some("r1".to_owned());
-}
-
-fn setup_board_done(state: &mut AppState) {
-    setup_board(state);
-    state.board_task_id = Some("d1".to_owned());
-}
-
-fn setup_board_wait(state: &mut AppState) {
-    setup_board(state);
-    let task = state.bot_tasks.iter_mut().find(|t| t.id == "k1").unwrap();
-    task.status = "needs_you".into();
-    task.wait = Some(rushdino_desktop::models::BotTaskWait {
-        state: "overdue".into(),
-        reason: "Confirm the lock order before the migration dry run.".into(),
-        waiting_for: "operator".into(),
-        due_at: Some("2026-11-30T09:00:00Z".into()),
-        ..Default::default()
-    });
-    state.board_task_id = Some(task.id.clone());
-}
-
-fn setup_board_empty(state: &mut AppState) {
-    setup_board(state);
-    state.bot_tasks.clear();
-}
-
-fn setup_board_loading(state: &mut AppState) {
-    setup_board(state);
-    state.bot_tasks.clear();
-    state.work_loaded = false;
-}
-
-fn setup_board_error(state: &mut AppState) {
-    setup_board(state);
-    state.work_error =
-        Some("error sending request for url (http://127.0.0.1:4100/api/tasks)".to_owned());
 }
 
 const PERSONAL_ID: &str = rushdino_desktop::models::spaces::FolderSpace::PERSONAL_ID;
@@ -4525,17 +4051,6 @@ fn setup_channels_active(state: &mut AppState) {
     let mut fixture = channels_fixture();
     fixture["picked"] = json!("c1");
     channels_snapshot::set(Some(fixture));
-    // The task the first work row opens on the Board.
-    state.bot_tasks = vec![BotTask {
-        id: "t1".to_owned(),
-        title: "Confirm the A-1042 ship date with the warehouse".to_owned(),
-        status: "in_progress".to_owned(),
-        assigned_agent: Some("builder".to_owned()),
-        created_by: "main".to_owned(),
-        updated_at: "2026-12-04T18:00:00Z".to_owned(),
-        created_at: "2026-12-04T18:00:00Z".to_owned(),
-        ..Default::default()
-    }];
     state.work_loaded = true;
 }
 
@@ -6431,7 +5946,6 @@ fn apply_base_fixture(state: &mut AppState) {
     groups_snapshot::set(None);
     settings_snapshot::usage::set(None);
     dev_snapshot::set(None);
-    pull_request_snapshot::set(None);
     github_sign_in_snapshot::set(None);
     state.show_server_connect = false;
     state.api = None;
@@ -6583,65 +6097,8 @@ fn apply_base_fixture(state: &mut AppState) {
     });
 
     state.spaces = Default::default();
-
-    let task =
-        |id: &str, title: &str, status: &str, agent: Option<&str>, done_at: Option<&str>| BotTask {
-            id: id.to_owned(),
-            title: title.to_owned(),
-            status: status.to_owned(),
-            assigned_agent: agent.map(str::to_owned),
-            updated_at: "2026-11-29T18:00:00Z".to_owned(),
-            completed_at: done_at.map(str::to_owned),
-            ..Default::default()
-        };
-    state.bot_tasks = vec![
-        task(
-            "t1",
-            "Run web tests for PR #482",
-            "in_progress",
-            Some("builder"),
-            None,
-        ),
-        task(
-            "t2",
-            "Draft release notes 0.9.2",
-            "in_progress",
-            Some("linh-nguyen"),
-            None,
-        ),
-        task(
-            "t3",
-            "Fix SSE reconnect cursor",
-            "completed",
-            Some("builder"),
-            Some("2026-11-29T17:40:00Z"),
-        ),
-        task(
-            "t4",
-            "Review PR #482",
-            "completed",
-            Some("reviewer"),
-            Some("2026-11-29T17:20:00Z"),
-        ),
-        task(
-            "t5",
-            "Remove legacy icon rail",
-            "completed",
-            Some("architect"),
-            Some("2026-11-29T16:00:00Z"),
-        ),
-        task(
-            "t6",
-            "Migrate bots to SQLite",
-            "completed",
-            Some("build-lead"),
-            Some("2026-11-29T15:00:00Z"),
-        ),
-        task("t7", "Plan Q1 roadmap", "todo", Some("main"), None),
-    ];
     state.work_loaded = true;
     state.work_error = None;
-    state.board_task_id = None;
     state.sidebar = Default::default();
     let profile = |id: &str, name: &str, kind: &str, default_model: &str| ProviderProfileSummary {
         id: id.to_owned(),
@@ -6796,13 +6253,10 @@ fn fixture_agent(
         rules: None,
         inbox_enabled: true,
         data_capable: false,
-        claim_tags: None,
         temperament: None,
         color: None,
         avatar: None,
         team_role: None,
-        reports_to: None,
-        autopull_paused: false,
         model_tier: None,
         profile_id: None,
         model: None,

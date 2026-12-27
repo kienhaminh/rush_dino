@@ -89,6 +89,7 @@ async fn seed_agent(
             slug: name.to_owned(),
             is_main: false,
             display_name: None,
+            team_role: None,
             description: "test agent".to_owned(),
             system_prompt: format!("You are {name}. Reply briefly."),
             rules: None,
@@ -101,7 +102,6 @@ async fn seed_agent(
             model_tier: None,
             effort: None,
             inbox_enabled,
-            claim_tags: None,
             temperament: None,
         })
         .await
@@ -859,21 +859,6 @@ async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
         .await
         .unwrap();
 
-    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
-    let task = tasks
-        .create(crate::bot_tasks::CreateBotTaskInput {
-            title: "Reply to channel".to_owned(),
-            assigned_agent: Some(main.clone()),
-            created_by: Some("channel:tg-1".to_owned()),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    tasks
-        .mark_dispatched(&task.id, &main, &message.id)
-        .await
-        .unwrap();
-
     let registry = Arc::new(ToolRegistry::new());
     let session_ctx = Arc::new(SessionToolContext::new(vec![]));
     let dispatcher = InboxDispatcher::new(
@@ -900,11 +885,6 @@ async fn process_main_message_without_engine_requeues_and_does_not_mark_done() {
     assert!(err.to_string().contains("unavailable"));
     let kept = store.get(&message.id).await.unwrap().unwrap();
     assert_eq!(kept.state, AgentMessageState::Pending);
-    let task_after = tasks.get(&task.id).await.unwrap().unwrap();
-    assert_ne!(
-        task_after.status,
-        crate::bot_tasks::BotTaskStatus::Completed
-    );
 
     // poll_once also leaves it Pending without spinning or marking Done.
     dispatcher.poll_once().await.unwrap();
@@ -1355,91 +1335,6 @@ async fn inbox_retry_deduplicates_user_message_and_uses_provider_label() {
         assert!(users[0].contains(&format!(" | request {}]", original.id)));
         assert!(users[0].contains("Do the task cleanly."));
     }
-
-    let _ = fs::remove_dir_all(&temp_dir);
-}
-
-#[tokio::test]
-async fn finished_board_task_hands_the_bot_its_next_task() {
-    let pool = make_pool().await;
-    let main = rushdino_common::bot_identity::main_id(pool.as_ref())
-        .await
-        .unwrap();
-    let temp_dir = std::env::temp_dir().join(format!("inbox-autopull-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&temp_dir).unwrap();
-    let writer_id = seed_agent(&pool, &temp_dir, "writer", true).await;
-
-    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
-    let new_task = |title: &str| crate::bot_tasks::CreateBotTaskInput {
-        title: title.to_owned(),
-        assigned_agent: Some(writer_id.clone()),
-        ..Default::default()
-    };
-    let first = tasks.create(new_task("Draft intro")).await.unwrap();
-    let second = tasks.create(new_task("Draft outro")).await.unwrap();
-
-    let store = Arc::new(AgentMessageStore::new(pool.clone()));
-    let handed = store
-        .send(
-            &main,
-            &writer_id,
-            &crate::team_board::task_brief(&first),
-            AgentMessageState::Pending,
-            None,
-        )
-        .await
-        .unwrap();
-    tasks
-        .mark_dispatched(&first.id, &writer_id, &handed.id)
-        .await
-        .unwrap();
-    // The bot marks its task done during its turn (`team_tasks complete`).
-    tasks
-        .update(
-            &first.id,
-            crate::bot_tasks::UpdateBotTaskInput {
-                status: Some("done".to_owned()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-
-    let registry = Arc::new(ToolRegistry::new());
-    let session_ctx = Arc::new(SessionToolContext::new(vec![]));
-    let dispatcher = InboxDispatcher::new(
-        turn_ctx(
-            &pool,
-            &temp_dir,
-            spawn_sse_provider("intro drafted").await,
-            Arc::downgrade(&registry),
-            Arc::downgrade(&session_ctx),
-        )
-        .await,
-        store.clone(),
-        Arc::new(AgentTaskMemory::new(pool.clone())),
-        temp_dir.clone(),
-        Arc::new(tokio::sync::Notify::new()),
-        crate::safety::test_safety().await,
-    );
-    dispatcher.poll_once().await.unwrap();
-
-    // The pulled task was handed over and picked up in the same poll (the mock provider then
-    // fails that second turn, so its status is not checked here).
-    let next = tasks.get(&second.id).await.unwrap().unwrap();
-    assert_ne!(next.status, crate::bot_tasks::BotTaskStatus::Todo);
-    let pulled_id = next.last_message_id.clone().expect("next task handed over");
-    let pulled = store.get(&pulled_id).await.unwrap().unwrap();
-    assert_eq!(pulled.to_agent, writer_id);
-    assert_eq!(
-        pulled.from_agent, main,
-        "the bot's manager hands the next task over"
-    );
-    assert!(pulled.content.contains(&second.id));
-    assert_eq!(
-        tasks.get(&first.id).await.unwrap().unwrap().status,
-        crate::bot_tasks::BotTaskStatus::Completed
-    );
 
     let _ = fs::remove_dir_all(&temp_dir);
 }

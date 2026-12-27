@@ -14,7 +14,8 @@ use super::{
     ensure_main_operator_turn, is_peer_operator_turn,
     validation::{
         assign_temperament, default_temperament, normalize_agent_name, validate_capabilities,
-        validate_effort, validate_model_tier,
+        validate_description, validate_display_name, validate_effort, validate_model_tier,
+        validate_team_role,
     },
     PersistTeammateInput,
 };
@@ -118,7 +119,6 @@ fn build_teammate_template(
         ("skills", &input.skills),
         ("icon", &input.icon),
         ("color", &input.color),
-        ("claim_tags", &input.claim_tags),
         ("temperament", &input.temperament),
         ("profile_id", &input.profile_id),
         ("model", &input.model),
@@ -159,7 +159,7 @@ fn build_teammate_template(
         .map_or_else(|| Uuid::new_v4().to_string(), |bot| bot.id.clone());
     let slug = existing.as_ref().map_or(selector, |bot| bot.slug.clone());
     let description = match input.description.as_deref() {
-        Some(raw) => raw.trim().to_owned(),
+        Some(raw) => validate_description(raw)?,
         None => existing
             .as_ref()
             .map(|prev| prev.description.clone())
@@ -174,7 +174,11 @@ fn build_teammate_template(
     let display_name = match input.display_name.as_deref() {
         Some(raw) => {
             let trimmed = raw.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(validate_display_name(trimmed)?)
+            }
         }
         None => match &existing {
             Some(prev) => {
@@ -186,6 +190,30 @@ fn build_teammate_template(
             }
             None => Some(raw_name.to_owned()),
         },
+    };
+    if input.display_name.is_some() {
+        if let Some(name) = display_name.as_deref() {
+            let main = manager.get_main();
+            let duplicate = std::iter::once(main)
+                .chain(manager.list())
+                .any(|other| other.id != id && other.label().eq_ignore_ascii_case(name));
+            if duplicate {
+                return Err(AppError::Conflict(format!(
+                    "a bot named {name:?} already exists"
+                )));
+            }
+        }
+    }
+    let team_role = match input.team_role.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(validate_team_role(trimmed)?)
+            }
+        }
+        None => existing.as_ref().and_then(|t| t.team_role.clone()),
     };
     let system_prompt = match input.system_prompt.as_deref() {
         Some(text) => {
@@ -300,6 +328,7 @@ fn build_teammate_template(
         slug,
         is_main,
         display_name,
+        team_role,
         description,
         system_prompt,
         rules,
@@ -318,9 +347,6 @@ fn build_teammate_template(
         inbox_enabled: input
             .inbox_enabled
             .unwrap_or_else(|| existing.as_ref().map(|t| t.inbox_enabled).unwrap_or(true)),
-        claim_tags: input
-            .claim_tags
-            .or_else(|| existing.as_ref().and_then(|t| t.claim_tags.clone())),
         temperament,
     })
 }

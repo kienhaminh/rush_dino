@@ -1,16 +1,12 @@
 pub mod agent_manager;
-pub mod board;
-pub(crate) mod board_work;
 pub mod bot_greeting;
 pub(crate) mod bot_identity;
 pub(crate) mod bot_messages;
 pub(crate) mod bot_self;
-pub(crate) mod bot_tasks;
-pub(crate) mod group_work;
 pub mod groups;
-pub mod hierarchy;
 pub mod inbox;
 pub(crate) mod inbox_dispatcher;
+pub mod live_state;
 pub(crate) mod loops;
 pub mod message_store;
 pub mod ops;

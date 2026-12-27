@@ -461,6 +461,7 @@ impl Consolidator<'_> {
             slug: row.try_get("slug")?,
             is_main: row.try_get("is_main")?,
             display_name: row.try_get("display_name")?,
+            team_role: None,
             system_prompt: row.try_get("system_prompt")?,
             rules: row.try_get("rules")?,
             temperament: row.try_get("temperament")?,

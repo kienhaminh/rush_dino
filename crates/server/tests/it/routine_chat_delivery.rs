@@ -200,7 +200,6 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         let calls = [
             json!({"tool":"message_bot", "args":{"to":target, "content":"provisional escape"}}),
             json!({"tool":"group_chat", "args":{"action":"create", "title":"escape", "members":[target]}}),
-            json!({"tool":"team_tasks", "args":{"action":"dispatch", "id":"missing"}}),
             json!({"tool":"bash", "args":{"process":{"action":"start"}, "command":"true"}}),
             json!({"tool":"bash", "args":{"async_after_ms":1, "command":"true"}}),
             json!({"tool":"channel_send", "args":{"channel_id":"missing", "text":"provisional escape"}}),
@@ -253,7 +252,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
                 .iter()
                 .filter(|message| message["role"] == "tool")
                 .collect::<Vec<_>>();
-            assert_eq!(tools.len(), 8, "{marker}: {last}");
+            assert_eq!(tools.len(), 7, "{marker}: {last}");
             for tool in tools {
                 assert!(
                     tool["content"]

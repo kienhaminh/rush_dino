@@ -1,6 +1,6 @@
 name: context_map
 description: >-
-  Navigate the frozen Context Map without replacing team_tasks, memory, or group_chat.
+  Navigate the frozen Context Map without replacing memory, message_bot, or group_chat.
   Use `inspect` to read full details (notes, evidence, waits, messages) for 1..=5 map node IDs,
   `expand` to zoom 1..=2 hops around a node (`causes`, `effects`, or `neighbors`), or `find` to
   run a unified graph-connected search across tasks, messages, and memories.

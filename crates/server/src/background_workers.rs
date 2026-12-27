@@ -50,25 +50,6 @@ impl AppState {
                     .spawn_cancellable(move |cancel| async move { egress.run(cancel).await })
                     .await;
 
-                {
-                    let tracker_pool = pool.clone();
-                    self.workers
-                        .spawn_periodic(
-                            Arc::downgrade(&self.github),
-                            crate::github::EVERY,
-                            false,
-                            move |github| {
-                                let pool = tracker_pool.clone();
-                                async move {
-                                    if let Err(error) = github.refresh(&pool).await {
-                                        tracing::warn!(%error, "github: pull request refresh failed");
-                                    }
-                                }
-                            },
-                        )
-                        .await;
-                }
-
                 if !cfg!(test) {
                     let pool_bg = pool.clone();
                     tokio::spawn(async move {
@@ -188,24 +169,6 @@ impl AppState {
                                 .await
                             {
                                 tracing::warn!(%error, "subscription quota refresh failed");
-                            }
-                        },
-                    )
-                    .await;
-
-                self.workers
-                    .spawn_periodic(
-                        Arc::downgrade(&self.runtime),
-                        std::time::Duration::from_secs(60 * 60),
-                        false,
-                        |runtime| async move {
-                            if let Err(error) = crate::task_retention::run_once(
-                                runtime.pool().as_ref(),
-                                chrono::Utc::now(),
-                            )
-                            .await
-                            {
-                                tracing::warn!(%error, "board task retention failed");
                             }
                         },
                     )

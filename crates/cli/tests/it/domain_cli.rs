@@ -258,7 +258,6 @@ async fn domain_commands_drive_skills_config_and_runs() {
     let main_id = got_main["id"].as_str().unwrap();
     assert_eq!(uuid::Uuid::parse_str(main_id).unwrap().get_version_num(), 4);
     assert_ne!(probe_id, main_id);
-    assert_eq!(got_probe["reportsTo"], main_id);
 
     let deleted = call!(&["agent", "delete", "probe", "--json"]).json();
     assert_eq!(deleted["deleted"], true, "{deleted}");

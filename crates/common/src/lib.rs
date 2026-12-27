@@ -3,6 +3,7 @@
 use rushdino_workspace_hack as _;
 
 pub use rushdino_catalog::chat_prompt;
+pub use rushdino_catalog::plugins;
 
 pub mod asset_sync;
 pub mod bot_identity;

@@ -1,7 +1,5 @@
 //! Operator attention inbox aggregation service.
 
-use std::{collections::HashMap, sync::Arc};
-
 use chrono::Utc;
 use serde::Serialize;
 use sqlx::Row;
@@ -119,11 +117,6 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
     }
 
     let pool = state.pool();
-    // One blocker per Board follow-up removed in Wave 1.
-
-    let board = board_questions(pool.clone(), None).await?;
-    questions += board.len();
-    items.extend(board.into_values());
 
     // Recent failed recurring routines (latest run per loop when currently failed).
     let loop_rows = sqlx::query(
@@ -248,66 +241,4 @@ pub(crate) async fn collect_attention(state: &AppState) -> Result<AttentionRespo
         budget,
         items,
     })
-}
-
-/// One outstanding question per card. Prefer the explicit mention when a bot
-/// also armed a wait. A recorded answer clears the wait before the next tick.
-pub(crate) async fn board_questions(
-    pool: Arc<sqlx::SqlitePool>,
-    channel: Option<&str>,
-) -> Result<HashMap<String, AttentionItem>> {
-    let summaries = rushdino_agent::BotTaskStore::new(pool.clone())
-        .comment_summaries()
-        .await?;
-    let rows = sqlx::query(
-        "SELECT t.id, t.title, t.assigned_agent AS owner, NULL AS reason, t.updated_at AS created_at
-         FROM bot_tasks t
-         WHERE t.status='needs_you' AND (?1 IS NULL OR t.origin_channel_id=?1)",
-    )
-    .bind(channel)
-
-    .fetch_all(pool.as_ref())
-    .await?;
-    let mut questions = HashMap::new();
-    for row in rows {
-        let task_id: String = row.get("id");
-        let task_title: String = row.get("title");
-        let (id, title, detail, agent, timestamp) = if let Some(note) = summaries
-            .get(&task_id)
-            .and_then(|s| s.latest_operator_mention.as_ref())
-        {
-            (
-                format!("task-comment:{}", note.id),
-                format!("{} mentioned you on \"{}\"", note.author, task_title),
-                note.body.clone(),
-                note.author.clone(),
-                note.created_at.clone(),
-            )
-        } else {
-            (
-                format!("task-wait:{task_id}"),
-                format!("Input needed on \"{task_title}\""),
-                row.get::<Option<String>, _>("reason")
-                    .unwrap_or_else(|| task_title.clone()),
-                row.get::<Option<String>, _>("owner").unwrap_or_default(),
-                row.get("created_at"),
-            )
-        };
-        questions.insert(
-            task_id,
-            AttentionItem {
-                id,
-                kind: "question".to_owned(),
-                severity: "high".to_owned(),
-                title,
-                detail,
-                agent_id: Some(agent),
-                conversation_id: None,
-                loop_id: None,
-                request_id: None,
-                timestamp,
-            },
-        );
-    }
-    Ok(questions)
 }

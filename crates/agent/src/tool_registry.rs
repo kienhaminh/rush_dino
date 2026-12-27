@@ -378,6 +378,7 @@ pub struct SessionToolContext {
     workspace_catalog: bool,
     group_operator: bool,
     at_hand: Vec<&'static str>,
+    activity: Option<Arc<crate::tool_activity::ToolActivityLog>>,
 }
 
 impl SessionToolContext {
@@ -390,11 +391,13 @@ impl SessionToolContext {
             workspace_catalog: false,
             group_operator: false,
             at_hand: Vec::new(),
+            activity: None,
         }
     }
 
     /// A context that also offers the registry's current external tools.
     pub fn with_external(tools: Vec<Arc<dyn Tool>>, registry: Arc<ToolRegistry>) -> Self {
+        let activity = Some(registry.activity().clone());
         Self {
             tools,
             external: Some(registry),
@@ -403,6 +406,7 @@ impl SessionToolContext {
             workspace_catalog: false,
             group_operator: false,
             at_hand: Vec::new(),
+            activity,
         }
     }
 
@@ -420,7 +424,12 @@ impl SessionToolContext {
             workspace_catalog: true,
             group_operator: false,
             at_hand: Vec::new(),
+            activity: self.activity.clone(),
         }
+    }
+
+    pub fn activity(&self) -> Option<&crate::tool_activity::ToolActivityLog> {
+        self.activity.as_deref()
     }
 
     /// Pre-loads specific deferred tools for this turn so the model skips a `tool_search` hop.
@@ -449,6 +458,7 @@ impl SessionToolContext {
             workspace_catalog: false,
             group_operator: false,
             at_hand: Vec::new(),
+            activity: self.activity.clone(),
         }
     }
 
@@ -467,6 +477,7 @@ impl SessionToolContext {
             workspace_catalog: false,
             group_operator: false,
             at_hand: Vec::new(),
+            activity: self.activity.clone(),
         }
     }
 
@@ -593,6 +604,7 @@ impl SessionToolContext {
                 workspace_catalog: self.workspace_catalog,
                 group_operator: false,
                 at_hand: self.at_hand.clone(),
+                activity: Some(registry.activity().clone()),
             },
         )
     }

@@ -423,12 +423,6 @@ impl AgentMessageStore {
                     )
                     .await?;
                 }
-                crate::bot_tasks::BotTaskStore::sync_from_message_in(
-                    &mut tx,
-                    &message.id,
-                    crate::bot_tasks::BotTaskStatus::InProgress,
-                )
-                .await?;
                 message.state = AgentMessageState::Failed;
                 interrupted.push(message);
             }
@@ -619,16 +613,6 @@ impl AgentMessageStore {
                     "failed to fail loop run during inbox reconciliation"
                 );
             }
-        }
-        if let Err(error) = crate::bot_tasks::BotTaskStore::new(self.pool.clone())
-            .sync_from_message(message_id, crate::bot_tasks::BotTaskStatus::InProgress)
-            .await
-        {
-            tracing::warn!(
-                %message_id,
-                %error,
-                "failed to sync bot task during inbox reconciliation"
-            );
         }
     }
 }

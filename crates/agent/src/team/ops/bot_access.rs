@@ -113,18 +113,7 @@ pub(super) fn current_request(ctx: &ToolExecutionContext) -> Result<OperatorMess
         })
 }
 
-fn check_peer_fields(input: &PersistTeammateInput) -> Result<()> {
-    if input.profile_id.is_some()
-        || input.model.is_some()
-        || input.model_tier.is_some()
-        || input.effort.is_some()
-        || input.inbox_enabled.is_some()
-    {
-        return Err(AppError::forbidden(
-            "main_operator_turn_required",
-            "Only Main can configure model and inbox settings",
-        ));
-    }
+fn check_peer_fields(_input: &PersistTeammateInput) -> Result<()> {
     Ok(())
 }
 
@@ -156,9 +145,11 @@ pub(super) async fn authorize_peer_creation(
     input: &PersistTeammateInput,
 ) -> Result<()> {
     check_peer_fields(input)?;
-    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "label": input.description,
-        "rules": input.rules, "personality": input.system_prompt, "skills": input.skills, "claim_tags": input.claim_tags,
-        "temperament": input.temperament, "icon": input.icon, "avatar": input.avatar, "color": input.color}});
+    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "team_role": input.team_role, "label": input.description,
+        "rules": input.rules, "personality": input.system_prompt, "skills": input.skills,
+        "temperament": input.temperament, "icon": input.icon, "avatar": input.avatar, "color": input.color,
+        "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
+        "effort": input.effort, "inbox_enabled": input.inbox_enabled}});
     review(ctx, "bot creation", CREATION_PROMPT, request).await
 }
 
@@ -178,7 +169,7 @@ pub(super) async fn authorize_existing(
     change: Change<'_>,
 ) -> Result<Vec<PeerIdentity>> {
     let peer = is_peer_operator_turn(ctx);
-    if !peer || matches!(change, Change::Resume(_)) {
+    if !peer {
         ensure_main_operator_turn_to(ctx, "administer teammates")?;
     }
     let (action, ids): (_, Vec<&str>) = match change {
@@ -213,9 +204,11 @@ pub(super) async fn authorize_existing(
     let mut proposal = json!({"action": action, "agent_ids": ids});
     if let Change::Update(input) = change {
         check_peer_fields(input)?;
-        let mut changes = json!({"display_name": input.display_name, "description": input.description,
+        let mut changes = json!({"display_name": input.display_name, "team_role": input.team_role, "description": input.description,
             "rules": input.rules, "system_prompt": input.system_prompt, "skills": input.skills,
-            "claim_tags": input.claim_tags, "icon": input.icon, "avatar": input.avatar, "color": input.color});
+            "icon": input.icon, "avatar": input.avatar, "color": input.color,
+            "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
+            "effort": input.effort, "inbox_enabled": input.inbox_enabled});
         let fields = changes
             .as_object_mut()
             .expect("profile changes are an object");

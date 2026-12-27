@@ -3,16 +3,12 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable, Icon, h_flex,
-    input::{InputEvent, TextareaState},
-    v_flex,
-};
+use gpui_component::{Disableable, Icon, h_flex, v_flex};
 use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
@@ -22,7 +18,7 @@ use crate::{
     state::AppState,
     theme::{
         ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
-        field_area, ghost_button, portrait_aura, secondary_button, section_heading,
+        ghost_button, portrait_aura, section_heading,
     },
     views::chat::avatar::{bot_accent, render_bot_avatar},
     views::chat::message_row::{
@@ -81,23 +77,12 @@ struct Message {
     #[serde(default)]
     deliveries: Vec<Delivery>,
 }
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Work {
-    id: String,
-    title: String,
-    status: String,
-    #[serde(default)]
-    archived_at: Option<String>,
-    assigned_agent: Option<String>,
-}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Detail {
     group: Group,
     messages: Vec<Message>,
     has_more: bool,
-    tasks: Vec<Work>,
     #[serde(default)]
     round: Option<GroupRound>,
 }
@@ -129,7 +114,6 @@ pub struct GroupFeed {
     stopping: bool,
     group: Option<Group>,
     messages: Vec<Message>,
-    tasks: Vec<Work>,
     active: bool,
     loaded: bool,
     loading: bool,
@@ -139,12 +123,8 @@ pub struct GroupFeed {
     action_error: Option<String>,
     composer: Entity<Composer>,
     uploaded: Option<(String, Vec<String>)>,
-    task_input: Entity<TextareaState>,
-    task_draft: String,
     reply: Option<String>,
     sending: bool,
-    creating_task: bool,
-    board: bool,
     details_open: bool,
     scroll: ScrollHandle,
     drag_over: bool,
@@ -291,11 +271,6 @@ impl GroupFeed {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let task_input = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("New task title")
-                .auto_grow(1, 2)
-        });
         let sub = cx.subscribe(
             &composer,
             |this, _, event: &ComposerEvent, cx| match event {
@@ -308,12 +283,6 @@ impl GroupFeed {
                 }
             },
         );
-        let task_sub = cx.subscribe(&task_input, |this, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.task_draft = input.read(cx).value().to_string();
-                cx.notify();
-            }
-        });
         let mut view = Self {
             app_state,
             window: window.window_handle(),
@@ -324,7 +293,6 @@ impl GroupFeed {
             stopping: false,
             group: None,
             messages: Vec::new(),
-            tasks: Vec::new(),
             active: true,
             loaded: false,
             loading: false,
@@ -334,19 +302,15 @@ impl GroupFeed {
             action_error: None,
             composer,
             uploaded: None,
-            task_input,
-            task_draft: String::new(),
             reply: None,
             sending: false,
-            creating_task: false,
-            board: false,
             details_open: false,
             scroll: ScrollHandle::new(),
             drag_over: false,
             drag_icon: gpui_kit_assets::IconName::Upload,
             drag_label: String::new(),
             _tasks: Vec::new(),
-            _subscriptions: vec![sub, task_sub],
+            _subscriptions: vec![sub],
         };
         view.hydrate_from_cache(cx);
         view.reload(false, cx);
@@ -382,12 +346,11 @@ impl GroupFeed {
         self.scroll.offset().y + self.scroll.max_offset().y <= px(20.)
     }
 
-    pub fn set_layout(&mut self, board: bool, details_open: bool, cx: &mut Context<Self>) {
-        if self.board != board || self.details_open != details_open {
-            if !board && self.at_bottom() {
+    pub fn set_layout(&mut self, details_open: bool, cx: &mut Context<Self>) {
+        if self.details_open != details_open {
+            if self.at_bottom() {
                 self.scroll.scroll_to_bottom();
             }
-            self.board = board;
             self.details_open = details_open;
             cx.notify();
         }
@@ -528,12 +491,11 @@ impl GroupFeed {
         let follow = !self.loaded || (!older && self.at_bottom());
         let offset = self.scroll.offset();
         let max_offset = self.scroll.max_offset();
-        let preserve_scroll = earliest_page && !self.board;
+        let preserve_scroll = earliest_page;
         self.loaded = true;
         if !older {
             let members = detail.group.members.iter().map(|m| m.id.clone()).collect();
             self.group = Some(detail.group);
-            self.tasks = detail.tasks;
             self.round = detail.round;
             self.stopping &= self.working();
             let (working, label) = (self.working(), self.working_label(cx));
@@ -752,46 +714,6 @@ fn composer(
 }
 
 impl GroupFeed {
-    fn create_task(&mut self, cx: &mut Context<Self>) {
-        let title = self.task_draft.trim().to_owned();
-        if title.is_empty() || self.creating_task {
-            return;
-        }
-        let Some(api) = self.app_state.read(cx).api.clone() else {
-            self.action_error = Some("Server is not connected".into());
-            return;
-        };
-        let sent = self.task_draft.clone();
-        let path = format!("/api/groups/{}/tasks", self.id);
-        self.creating_task = true;
-        self.action_error = None;
-        self.run(
-            cx,
-            async move {
-                api.send_json::<Work>(Method::POST, &path, Some(&json!({"title": title})))
-                    .await
-            },
-            move |view, result, cx| {
-                view.creating_task = false;
-                match result {
-                    Ok(task) => {
-                        if !view.tasks.iter().any(|t| t.id == task.id) {
-                            view.tasks.push(task);
-                        }
-                        if view.task_draft == sent {
-                            view.task_draft.clear();
-                            let input = view.task_input.clone();
-                            let _ = view.window.update(cx, |_, window, cx| {
-                                input.update(cx, |input, cx| input.set_value("", window, cx))
-                            });
-                        }
-                        view.reload(false, cx);
-                    }
-                    Err(err) => view.action_error = Some(err.message),
-                }
-            },
-        );
-    }
     fn name(&self, id: &str, cx: &App) -> String {
         if id == "operator" {
             return "You".into();
@@ -1011,106 +933,6 @@ impl GroupFeed {
         .actions(actions)
         .into_any_element()
     }
-    fn render_board(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
-        let stages: std::collections::HashMap<_, _> = self
-            .app_state
-            .read(cx)
-            .bot_tasks
-            .iter()
-            .map(|task| (task.id.as_str(), task.board_stage()))
-            .collect();
-        let columns = crate::models::board::BOARD_COLUMNS
-            .iter()
-            .map(|column| {
-                let rows =
-                    self.tasks
-                        .iter()
-                        .filter(|t| {
-                            let stage = stages.get(t.id.as_str()).copied().unwrap_or(
-                                match t.status.as_str() {
-                                    "review" | "blocked" => "in_progress",
-                                    "backlog" => "todo",
-                                    "done" => "completed",
-                                    other => other,
-                                },
-                            );
-                            t.archived_at.is_none() && column.matches(stage)
-                        })
-                        .map(|task| {
-                            v_flex()
-                                .p_3()
-                                .gap_1()
-                                .rounded(RADIUS_LG)
-                                .bg(rush.item)
-                                .child(
-                                    div()
-                                        .type_size(TYPE_SECONDARY)
-                                        .text_color(rush.text)
-                                        .child(task.title.clone()),
-                                )
-                                .when_some(task.assigned_agent.as_ref(), |v, id| {
-                                    v.child(
-                                        div()
-                                            .type_size(TYPE_MICRO)
-                                            .text_color(rush.text_muted)
-                                            .child(self.name(id, cx)),
-                                    )
-                                })
-                                .into_any_element()
-                        })
-                        .collect::<Vec<_>>();
-                v_flex()
-                    .flex_1()
-                    .min_w(px(180.0))
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .gap_1p5()
-                            .items_center()
-                            .child(crate::views::board::board_dot(column.tone, rush))
-                            .child(
-                                div()
-                                    .type_size(TYPE_SECONDARY)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rush.text)
-                                    .child(format!("{}  {}", column.label, rows.len())),
-                            ),
-                    )
-                    .children(rows)
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
-        v_flex()
-            .size_full()
-            .gap_3()
-            .p_4()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(div().flex_1().child(field_area(&self.task_input, &rush)))
-                    .child(
-                        secondary_button("group-add-task")
-                            .label("Add Task")
-                            .disabled(self.creating_task || self.task_draft.trim().is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.create_task(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .id("group-board-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_x_scroll()
-                    .overflow_y_scroll()
-                    .child(
-                        v_flex()
-                            .gap_4()
-                            .child(h_flex().w_full().items_start().gap_3().children(columns)),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
 impl Render for GroupFeed {
@@ -1234,7 +1056,7 @@ impl Render for GroupFeed {
             self.drag_icon = gpui_kit_assets::IconName::Upload;
             self.drag_label.clear();
         }
-        let show_drop_overlay = !self.board && self.drag_over && cx.has_active_drag();
+        let show_drop_overlay = self.drag_over && cx.has_active_drag();
         let drop_icon = self.drag_icon;
         let drop_label = self.drag_label.clone();
         v_flex()
@@ -1242,42 +1064,38 @@ impl Render for GroupFeed {
             .relative()
             .size_full()
             .min_h_0()
-            .when(!self.board, |pane| {
-                pane.on_drag_move::<ExternalPaths>(cx.listener(
-                    |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
-                        let over = event.bounds.contains(&event.event.position);
-                        let (icon, label) =
-                            crate::views::composer::drop_overlay_copy(event.drag(cx).paths());
-                        if over != this.drag_over
-                            || icon != this.drag_icon
-                            || label != this.drag_label
-                        {
-                            this.drag_over = over;
-                            this.drag_icon = icon;
-                            this.drag_label = label;
-                            cx.notify();
-                        }
-                    },
-                ))
-                .on_file_drop_exit(cx.listener(|this, _, _, cx| {
-                    if this.drag_over {
-                        this.drag_over = false;
-                        this.drag_icon = gpui_kit_assets::IconName::Upload;
-                        this.drag_label.clear();
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, event: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
+                    let over = event.bounds.contains(&event.event.position);
+                    let (icon, label) =
+                        crate::views::composer::drop_overlay_copy(event.drag(cx).paths());
+                    if over != this.drag_over || icon != this.drag_icon || label != this.drag_label
+                    {
+                        this.drag_over = over;
+                        this.drag_icon = icon;
+                        this.drag_label = label;
                         cx.notify();
                     }
-                }))
-                .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                },
+            ))
+            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                if this.drag_over {
                     this.drag_over = false;
                     this.drag_icon = gpui_kit_assets::IconName::Upload;
                     this.drag_label.clear();
-                    let items: Vec<_> = paths.paths().to_vec();
-                    this.composer.update(cx, |composer, cx| {
-                        composer.add_attachments(items, cx);
-                    });
                     cx.notify();
-                }))
-            })
+                }
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.drag_over = false;
+                this.drag_icon = gpui_kit_assets::IconName::Upload;
+                this.drag_label.clear();
+                let items: Vec<_> = paths.paths().to_vec();
+                this.composer.update(cx, |composer, cx| {
+                    composer.add_attachments(items, cx);
+                });
+                cx.notify();
+            }))
             .when_some(self.error.clone(), |v, error| {
                 v.child(
                     h_flex()
@@ -1302,79 +1120,74 @@ impl Render for GroupFeed {
                         .child(error),
                 )
             })
-            .when(self.board, |v| v.child(self.render_board(rush, cx)))
-            .when(!self.board, |v| {
-                v.child(
-                    div()
-                        .id("group-transcript")
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .min_h_full()
-                                .justify_end()
-                                .p(padding)
-                                .gap(px(2.0))
-                                .when(self.has_more, |v| {
-                                    v.child(
-                                        ghost_button("group-earlier")
-                                            .label(if self.loading_older {
-                                                "Loading…"
-                                            } else {
-                                                "Load Earlier Messages"
-                                            })
-                                            .disabled(self.loading_older)
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.reload(true, cx)),
-                                            ),
-                                    )
-                                })
-                                .when(
-                                    quiet.is_none() && !self.loaded && self.error.is_none(),
-                                    |v| {
-                                        v.child(
-                                            div()
-                                                .text_color(rush.text_muted)
-                                                .child("Loading conversation…"),
-                                        )
-                                    },
-                                )
-                                .children(quiet)
-                                .children(rows),
-                        ),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .px(padding)
-                        .pb(padding)
-                        .gap_2()
-                        .when_some(reply_label, |v, label| {
-                            v.child(
-                                h_flex()
-                                    .gap_2()
-                                    .type_size(TYPE_MICRO)
-                                    .text_color(rush.text_muted)
-                                    .min_w_0()
-                                    .child(div().flex_1().min_w_0().truncate().child(label))
-                                    .child(
-                                        crate::theme::cancel_button("group-cancel-reply").on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.reply = None;
-                                                cx.notify();
-                                            }),
+            .child(
+                div()
+                    .id("group-transcript")
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_h_full()
+                            .justify_end()
+                            .p(padding)
+                            .gap(px(2.0))
+                            .when(self.has_more, |v| {
+                                v.child(
+                                    ghost_button("group-earlier")
+                                        .label(if self.loading_older {
+                                            "Loading…"
+                                        } else {
+                                            "Load Earlier Messages"
+                                        })
+                                        .disabled(self.loading_older)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.reload(true, cx)),
                                         ),
-                                    ),
+                                )
+                            })
+                            .when(
+                                quiet.is_none() && !self.loaded && self.error.is_none(),
+                                |v| {
+                                    v.child(
+                                        div()
+                                            .text_color(rush.text_muted)
+                                            .child("Loading conversation…"),
+                                    )
+                                },
                             )
-                        })
-                        .flex_shrink_0()
-                        .child(self.composer.clone()),
-                )
-            })
+                            .children(quiet)
+                            .children(rows),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .px(padding)
+                    .pb(padding)
+                    .gap_2()
+                    .when_some(reply_label, |v, label| {
+                        v.child(
+                            h_flex()
+                                .gap_2()
+                                .type_size(TYPE_MICRO)
+                                .text_color(rush.text_muted)
+                                .min_w_0()
+                                .child(div().flex_1().min_w_0().truncate().child(label))
+                                .child(crate::theme::cancel_button("group-cancel-reply").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.reply = None;
+                                        cx.notify();
+                                    }),
+                                )),
+                        )
+                    })
+                    .flex_shrink_0()
+                    .child(self.composer.clone()),
+            )
             .when(show_drop_overlay, |pane| {
                 pane.child(
                     h_flex()
@@ -1401,19 +1214,17 @@ mod tests {
     use super::Detail;
 
     #[test]
-    fn detail_accepts_server_messages_and_linked_tasks() {
+    fn detail_accepts_server_messages() {
         let detail: Detail = serde_json::from_value(serde_json::json!({
             "group": {"title":"Launch", "lead":"lead", "spaceId":"space", "members":[{"id":"lead", "slug":"dino", "displayName":"Dino"}]},
             "messages": [{"id":"m1", "seq":1, "author":"operator", "body":"@dino hello", "parentId":null, "createdAt":"2026-12-14T00:00:00Z", "deliveries":[{"botId":"lead", "state":"failed", "error":"offline"}]}],
-            "hasMore":true,
-            "tasks":[{"id":"t1", "title":"Ship", "status":"in_progress", "assignedAgent":"lead"}]
+            "hasMore":true
         })).unwrap();
         assert_eq!(detail.group.members[0].id, "lead");
         assert_eq!(
             detail.messages[0].deliveries[0].error.as_deref(),
             Some("offline")
         );
-        assert_eq!(detail.tasks[0].assigned_agent.as_deref(), Some("lead"));
         assert!(detail.has_more);
     }
 }

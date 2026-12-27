@@ -1,7 +1,7 @@
-//! Shared bot workspace, offline manager, skill, board, and routine service helpers.
+//! Shared bot workspace, offline manager, skill, and routine service helpers.
 
-mod board;
 mod bots;
+mod plugins;
 mod routines;
 mod skills;
 
@@ -14,15 +14,13 @@ use rushdino_common::Result;
 
 use crate::{runtime_state::RuntimeState, state::AppState};
 
-pub(crate) use board::{
-    decorate_board_tasks, dispatch_board_task, list_team_activity, post_board_comment,
-    validate_assigned_agent,
-};
 pub(crate) use bots::{
     assign_agent_work, bot_filter, delete_agent, get_agent, get_agent_runtime, get_main_agent,
     list_agents, optional_bot_filter, persist_agent, resume_agent, update_agent,
 };
 pub use bots::{AgentListItem, AgentRuntimeResponse};
+pub(crate) use plugins::{install_plugin, list_plugins, uninstall_plugin, update_plugin};
+pub use plugins::{InstallPluginRequest, PluginRecord, PluginsListResponse, UpdatePluginRequest};
 pub(crate) use routines::{
     create_loop, delete_loop, get_loop, list_loop_runs, list_loops, update_loop,
 };

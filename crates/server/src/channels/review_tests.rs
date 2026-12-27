@@ -23,84 +23,9 @@ async fn pool() -> (tempfile::TempDir, SqlitePool) {
     (dir, pool)
 }
 
-async fn task(
-    pool: &SqlitePool,
-    id: &str,
-    title: &str,
-    origin: Option<&str>,
-    assignee: Option<&str>,
-    status: &str,
-    at: &str,
-) {
-    sqlx::query(
-        "INSERT INTO bot_tasks (id, title, status, assigned_agent, created_by, origin_channel_id, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, ?4, '00000000-0000-4000-8000-000000000011', ?5, ?6, ?6)",
-    )
-    .bind(id)
-    .bind(title)
-    .bind(status)
-    .bind(assignee)
-    .bind(origin)
-    .bind(at)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
 #[tokio::test]
-async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
+async fn needs_you_follows_the_attention_rule() {
     let (_dir, pool) = pool().await;
-    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
-
-    task(
-        &pool,
-        "t-old",
-        "First task",
-        Some("vip"),
-        Some("00000000-0000-4000-8000-000000000015"),
-        "completed",
-        "2026-12-01T10:00:00Z",
-    )
-    .await;
-    task(
-        &pool,
-        "t-new",
-        "Second task",
-        Some("vip"),
-        None,
-        "in_progress",
-        "2026-12-03T10:00:00Z",
-    )
-    .await;
-    task(
-        &pool,
-        "t-other",
-        "Elsewhere",
-        Some("other"),
-        None,
-        "todo",
-        "2026-12-03T10:00:00Z",
-    )
-    .await;
-
-    task(
-        &pool,
-        "t-ask",
-        "Pick a date",
-        Some("vip"),
-        Some(&main_id),
-        "needs_you",
-        "2026-11-01T10:00:00Z",
-    )
-    .await;
-    sqlx::query(
-        "INSERT INTO bot_task_notes (id,task_id,author,body,kind,mentions_json,created_at)
-         VALUES ('n-ask','t-ask',?1,'@operator which date?','comment','[\"operator\"]',CURRENT_TIMESTAMP)",
-    )
-    .bind(&main_id)
-    .execute(&pool)
-    .await
-    .unwrap();
     let questions = [
         PendingQuestion {
             request_id: "in-1".to_owned(),
@@ -127,22 +52,14 @@ async fn needs_you_follows_the_attention_rule_and_comes_before_started_tasks() {
             )
         })
         .collect();
-    assert_eq!(
-        rows,
-        [
-            ("input:in-1", "question", "needs_you", true),
-            ("task:t-ask", "task", "needs_you", true),
-            ("task:t-new", "task", "in_progress", false),
-            ("task:t-old", "task", "completed", false),
-        ]
-    );
+    assert_eq!(rows, [("input:in-1", "question", "needs_you", true)]);
     assert_eq!(
         items[0].bot_id.as_deref(),
         Some("00000000-0000-4000-8000-000000000015")
     );
     assert_eq!(items[0].title, "Which date works?");
     assert_eq!(items[0].request_id.as_deref(), Some("in-1"));
-    assert_eq!(items[3].bot_name.as_deref(), Some("Researcher"));
+    assert_eq!(items[0].bot_name.as_deref(), Some("Researcher"));
 }
 
 #[tokio::test]

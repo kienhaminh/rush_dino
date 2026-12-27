@@ -1,6 +1,6 @@
 //! Bot roster, hydration, profile/runtime views, mutations, and direct-message previews.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -35,6 +35,8 @@ pub struct AgentListItem {
     pub slug: String,
     pub is_main: bool,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
     pub emoji: String,
     pub workspace: String,
     pub description: String,
@@ -44,19 +46,11 @@ pub struct AgentListItem {
     pub inbox_enabled: bool,
     pub data_capable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim_tags: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub temperament: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<rushdino_agent::BotAvatarSpec>,
-    /// Manager UUID. Absent for Main.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reports_to: Option<String>,
-    /// Whether this bot's own auto-pull of its next board task is paused.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub autopull_paused: bool,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
@@ -107,6 +101,7 @@ pub(crate) fn agent_to_list_item(
         slug: agent.slug,
         is_main: agent.is_main,
         name: display_name,
+        team_role: agent.team_role,
         emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
         workspace,
         description: agent.description,
@@ -114,12 +109,9 @@ pub(crate) fn agent_to_list_item(
         rules: agent.rules,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
-        claim_tags: agent.claim_tags,
         temperament: agent.temperament,
         color: agent.color,
         avatar: agent.avatar,
-        reports_to: None,
-        autopull_paused: false,
         model_tier: agent.model_tier,
         profile_id: agent.profile_id,
         model: agent.model,
@@ -167,22 +159,11 @@ pub(crate) async fn hydrate_agent_items(
             .await?
         }
     };
-    let org = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool())
-        .org()
-        .await?;
-    let paused: HashSet<String> =
-        sqlx::query_scalar("SELECT id FROM bots WHERE autopull_paused <> 0")
-            .fetch_all(state.pool().as_ref())
-            .await?
-            .into_iter()
-            .collect();
     let latest_direct = latest_direct_messages_by_agent(state.pool().as_ref()).await?;
     Ok(agents
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.id);
-            let reports_to = org.manager_of(&agent.id).map(str::to_owned);
-            let autopull_paused = paused.contains(&agent.id);
             let status = statuses.remove(&agent.id).unwrap_or_default();
             let last_direct_message = if agent.is_main {
                 None
@@ -227,8 +208,6 @@ pub(crate) async fn hydrate_agent_items(
                 health: status.health,
                 resolved_model,
                 model_source,
-                reports_to,
-                autopull_paused,
                 ..agent_to_list_item(agent, workspace)
             }
         })

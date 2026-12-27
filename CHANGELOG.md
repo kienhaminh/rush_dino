@@ -4,6 +4,13 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Bots: replace Kanban Board and hierarchy with peer messaging, live status, and overlap warnings
+* Plugins: add Plugins sidebar page, official skill packs, and streamlined built-in skills
+* Desktop: align top-right header controls evenly with the window corner
+* Bots: add dedicated position tags, naming validation, and a bot-management skill
+* Chat: hide internal system wake rows such as system:process from transcripts
+* Chat: table corner menu opens copy and CSV export options with clearer spacing below
+
 * Video: previews sharpen sooner after scrubbing and start and replay faster
 * Video: play compatible edits directly on Mac with faster reopening and smoother playhead movement
 * Video: inspect cuts before playback and follow selected footage through team edits

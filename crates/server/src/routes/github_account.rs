@@ -21,7 +21,6 @@ pub async fn sign_in(
         .sign_in(Box::new(move || {
             Box::pin(async move {
                 after.mcp_manager.restart_github_account_servers();
-                after.github.refresh_soon(after.pool());
             })
         }))
         .await?;

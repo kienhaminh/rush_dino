@@ -50,8 +50,9 @@ pub struct FileEditTool {
     /// The workspace root. All edits are restricted to this directory unless `allow_absolute_paths` is enabled.
     workspace: PathBuf,
     states: Arc<FileStateStore>,
-    /// Set in the app so a write in another bot's work area carries a heads-up.
+    /// Set in the app so pre-write checks warn when another bot is actively editing the same area.
     pool: Option<Arc<sqlx::SqlitePool>>,
+    activity: Option<Arc<crate::tool_activity::ToolActivityLog>>,
     /// Relative paths of a bot without a workspace of its own start in the `work` folder.
     start_in_work: bool,
     /// Allow editing absolute / `~/` paths on the host when not workspace-fenced.
@@ -64,6 +65,7 @@ impl FileEditTool {
             workspace,
             states,
             pool: None,
+            activity: None,
             start_in_work: false,
             allow_absolute_paths: false,
         }
@@ -99,25 +101,41 @@ impl FileEditTool {
         self
     }
 
-    async fn with_area_warning(
+    pub fn with_activity(mut self, activity: Arc<crate::tool_activity::ToolActivityLog>) -> Self {
+        self.activity = Some(activity);
+        self
+    }
+
+    async fn check_pre_write_area(
         &self,
         ctx: &ToolContext,
         target: &std::path::Path,
-        out: String,
-    ) -> String {
-        let Some(pool) = self.pool.clone() else {
-            return out;
-        };
-        match crate::team_board::area_warning(
-            pool,
+        workspace_root: &std::path::Path,
+    ) -> Option<String> {
+        let activity = self.activity.as_deref()?;
+        let run_key = ctx
+            .run_id
+            .as_deref()
+            .or(ctx.conversation_id.as_deref())
+            .unwrap_or("default");
+        let conflict = activity.check_pre_write_conflict(
+            run_key,
             ctx.actor_or_main(),
-            &target.display().to_string(),
-        )
-        .await
-        {
-            Some(warning) => format!("{out}\n\n{warning}"),
-            None => out,
-        }
+            target,
+            workspace_root,
+        )?;
+        let slug = crate::team::live_state::bot_slug(self.pool.as_deref(), &conflict.bot_id).await;
+        let scope = if conflict.same_file {
+            "same file"
+        } else {
+            "same directory"
+        };
+        Some(format!(
+            "Heads-up (not written yet): @{slug} is actively working on {} ({}, {scope}). \
+             Coordinate via `message_bot` or `group_chat` to avoid overlap, or re-run this call \
+             if you've already agreed to proceed.",
+            conflict.path, conflict.tool
+        ))
     }
 }
 
@@ -199,6 +217,12 @@ impl TypedTool for FileEditTool {
             crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
             crate::space_binding::check_write(&effective_workspace, &target)?;
         }
+        if let Some(warning) = self
+            .check_pre_write_area(ctx, &target, &effective_workspace)
+            .await
+        {
+            return Ok(warning);
+        }
         let changed = file_edit_ops::edit_file(
             &self.states,
             &session_key(Some(ctx)),
@@ -216,7 +240,7 @@ impl TypedTool for FileEditTool {
             if changed.replacements == 1 { "" } else { "s" },
             changed.diff
         );
-        Ok(self.with_area_warning(ctx, &target, out).await)
+        Ok(out)
     }
 }
 

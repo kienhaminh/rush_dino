@@ -159,7 +159,7 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "message_bot" => (CursorAction::Message, None),
         "group_chat" if call.arg("action") == Some("send_message") => (CursorAction::Message, None),
         "group_chat" => (CursorAction::Plan, None),
-        "update_plan" | "team_tasks" => (CursorAction::Plan, None),
+        "update_plan" => (CursorAction::Plan, None),
         "web_search" | "web_fetch" => (CursorAction::Research, None),
         "send_user" => (CursorAction::Reply, None),
         "request_user_input" => (CursorAction::Ask, None),

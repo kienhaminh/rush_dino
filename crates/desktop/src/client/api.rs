@@ -10,13 +10,13 @@ use tokio::sync::mpsc;
 
 use crate::client::credential::Credential;
 use crate::models::{
-    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel, BotTask,
-    BotTaskListResponse, BotTaskNote, BotTaskNotesResponse, BotTelegramStatus, ChatSteering,
-    CliProviderStatus, ConversationHistory, ConversationListResponse, ConversationRun,
-    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
-    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, UpdateBotTaskPatch, UpdateMode, UpdateStatusSnapshot,
+    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
+    BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
+    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
+    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
+    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
+    UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -729,85 +729,6 @@ impl ApiClient {
 
     pub async fn list_agents(&self) -> Result<AgentListResponse, ApiError> {
         self.get("/api/bots").await
-    }
-
-    pub async fn task_retention(&self) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
-        self.get("/api/tasks/retention").await
-    }
-
-    pub async fn update_task_retention(
-        &self,
-        policy: crate::models::TaskRetentionPolicy,
-    ) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
-        self.send_json(Method::PUT, "/api/tasks/retention", Some(&json!(policy)))
-            .await
-    }
-
-    pub async fn keep_task(&self, id: &str, keep: bool) -> Result<Value, ApiError> {
-        self.send_json(
-            Method::PUT,
-            &format!("/api/tasks/{}/keep", Self::path_segment(id)),
-            Some(&json!({"keep":keep})),
-        )
-        .await
-    }
-
-    pub async fn link_evidence(&self, id: &str, url: &str) -> Result<Value, ApiError> {
-        self.post_json(
-            &format!("/api/tasks/{}/evidence", Self::path_segment(id)),
-            Some(&json!({"url":url})),
-        )
-        .await
-    }
-
-    pub async fn list_tasks(&self) -> Result<BotTaskListResponse, ApiError> {
-        self.get("/api/tasks").await
-    }
-
-    /// The status of every GitHub pull request linked to a task, as the server last saw it.
-    pub async fn task_pull_requests(&self) -> Result<crate::models::TrackedPulls, ApiError> {
-        self.get("/api/tasks/pull-requests").await
-    }
-
-    pub async fn delete_completed_task(&self, id: &str) -> Result<(), ApiError> {
-        let path = format!("/api/tasks/{}/completed", Self::path_segment(id));
-        self.send_json::<Value>(Method::DELETE, &path, None).await?;
-        Ok(())
-    }
-
-    pub async fn list_task_notes(&self, id: &str) -> Result<BotTaskNotesResponse, ApiError> {
-        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
-        self.get(&path).await
-    }
-
-    pub async fn add_task_note(
-        &self,
-        id: &str,
-        body: &str,
-        reply_to_note_id: Option<&str>,
-    ) -> Result<BotTaskNote, ApiError> {
-        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
-        let mut payload = json!({ "body": body });
-        if let Some(reply_id) = reply_to_note_id.filter(|s| !s.trim().is_empty()) {
-            payload["replyToNoteId"] = json!(reply_id);
-        }
-        self.send_json(Method::POST, &path, Some(&payload)).await
-    }
-
-    pub async fn update_task(
-        &self,
-        id: &str,
-        patch: &UpdateBotTaskPatch,
-    ) -> Result<BotTask, ApiError> {
-        let path = format!("/api/tasks/{}", Self::path_segment(id));
-        let payload = serde_json::to_value(patch)
-            .map_err(|err| ApiError::new(err.to_string(), None, None))?;
-        self.send_json(Method::PATCH, &path, Some(&payload)).await
-    }
-
-    pub async fn dispatch_task(&self, id: &str) -> Result<Value, ApiError> {
-        let path = format!("/api/tasks/{}/dispatch", Self::path_segment(id));
-        self.send_json(Method::POST, &path, Some(&json!({}))).await
     }
 
     pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {

@@ -165,7 +165,7 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
             "update",
             "software-engineer",
             "--display-name",
-            "Linh - Engineer",
+            "Linh",
             "--json",
         ],
     )
@@ -173,7 +173,7 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     assert_eq!(updated.code, 0, "{}", updated.stderr);
     let updated_json = updated.json();
     assert_eq!(updated_json["id"], bot_id);
-    assert_eq!(updated_json["name"], "Linh - Engineer");
+    assert_eq!(updated_json["name"], "Linh");
     assert_eq!(updated_json["description"], "Offline agent");
 
     // CLI `agent update` fails cleanly on unknown bot
@@ -194,7 +194,7 @@ async fn agents_get_and_patch_endpoints_and_cli_update_work() {
     // CLI `agent get` shows displayName prominently
     let got = cli(home.path(), &["agent", "get", "software-engineer"]).await;
     assert_eq!(got.code, 0, "{}", got.stderr);
-    assert!(got.stdout.contains("Linh - Engineer"), "{}", got.stdout);
+    assert!(got.stdout.contains("Linh"), "{}", got.stdout);
 
     server.stop().await;
 }

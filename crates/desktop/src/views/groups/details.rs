@@ -146,34 +146,7 @@ impl GroupsView {
                 .child(div().flex_1().type_size(TYPE_BODY).child("You"))
                 .into_any_element(),
         );
-        let mut links = vec![
-            h_flex()
-                .id("group-board")
-                .items_center()
-                .gap_2()
-                .h(px(INSPECTOR_ROW_HEIGHT))
-                .rounded(crate::theme::RADIUS_MD)
-                .px_2()
-                .cursor_pointer()
-                .smooth()
-                .hover_bg(rush.fill)
-                .active_bg(rush.selection)
-                .child(Icon::new(KitIcon::Columns3).size(ICON_LG))
-                .child(div().flex_1().type_size(TYPE_BODY).child("Board"))
-                .child(
-                    Icon::new(KitIcon::ChevronRight)
-                        .size(ICON_MD)
-                        .text_color(rush.text_muted),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.board = true;
-                    if compact {
-                        this.inspector = false;
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ];
+        let mut links: Vec<AnyElement> = Vec::new();
         if group.space_id.as_deref() == Some(crate::models::spaces::FolderSpace::PERSONAL_ID) {
             let label = "My Space";
             links.push(

@@ -817,7 +817,7 @@ impl Render for SpacesView {
                 self.app_state.read(cx),
                 window,
             ))
-            .pr(padding)
+            .pr(crate::shell::HEADER_EDGE_INSET)
             .child(self.location(
                 if self.library_search.read(cx).value().trim().is_empty() {
                     &self.target_folder

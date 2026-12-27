@@ -30,6 +30,7 @@ async fn setup_routines_tool() -> (
                 slug: id.to_owned(),
                 is_main: false,
                 display_name: Some(name.to_owned()),
+                team_role: None,
                 description: format!("{name} bot"),
                 system_prompt: format!("Work as {name}."),
                 rules: None,
@@ -42,7 +43,6 @@ async fn setup_routines_tool() -> (
                 model_tier: None,
                 effort: None,
                 inbox_enabled: true,
-                claim_tags: None,
                 temperament: None,
             })
             .await

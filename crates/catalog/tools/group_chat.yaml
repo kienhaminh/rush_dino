@@ -1,49 +1,29 @@
 name: group_chat
 description: >-
-  Use a group when a shared conversation helps. Reuse a suitable group or create one and send the opening
-  message yourself. Use get for history, members and linked work. Use send_message for the group, @slug
+  Use a group when a shared conversation helps. Reuse a suitable group or create one and send the
+  opening message yourself. Use get for history and members. Use send_message for the group, @slug
   to address someone, or parent_id to reply to the author. Share only information appropriate for all
-  members. On a card, omit group_id to use its group. In a group reply, use your final answer to post
-  and @mention teammates. Only a lead can update the group. create_task adds a Kanban card linked to the
-  group; one with an owner starts by itself. Group messages natively render ```ui compact YAML cards,
-  ```mermaid diagrams, and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui`
-  skill for full YAML UI node specs.
+  members. In a group reply, use your final answer to post and @mention teammates. Only a lead can
+  update the group. Group messages natively render ```ui compact YAML cards, ```mermaid diagrams,
+  and structured data fences (`csv`/`json`/`yaml`/`toml`); load the `interactive-ui` skill for full
+  YAML UI node specs.
 parameters:
   additionalProperties: false
   properties:
     action:
-      oneOf:
-        - enum:
-            - list
-            - get
-            - create
-            - update
-            - send_message
-          type: string
-        - const: create_task
-          description: Add a Kanban card linked to the group; one with an owner starts right away.
-          type: string
-        - const: complete_task
-          description: Record the outcome of the currently dispatched group card.
-          type: string
+      enum:
+        - list
+        - get
+        - create
+        - update
+        - send_message
+      type: string
     add:
       description: Members to invite on update.
       items:
         type: string
       type:
         - array
-        - 'null'
-    area:
-      description: Optional place in a shared Space file this task works on (`create_task`).
-      type:
-        - string
-        - 'null'
-    assignee:
-      description: >-
-        A member's bot ID or slug, subject to normal board permissions. Inside a group turn, defaults
-        to you when omitted.
-      type:
-        - string
         - 'null'
     before:
       description: Read messages older than this sequence number.
@@ -54,30 +34,9 @@ parameters:
     body:
       description: >-
         Message to send (supports ```ui YAML cards, ```mermaid diagrams, and `csv`/`json`/`yaml`/`toml`
-        fences; load skill `interactive-ui` for full UI specs), or a one-line result for complete_task.
+        fences; load skill `interactive-ui` for full UI specs).
       type:
         - string
-        - 'null'
-    checked:
-      description: >-
-        What you tested in the result itself, what came out, and what you could not check
-        (`complete_task` with status completed).
-      type:
-        - string
-        - 'null'
-    description:
-      description: Task details.
-      type:
-        - string
-        - 'null'
-    evidence:
-      description: >-
-        HTTP(S) or Space file links supporting the result (`complete_task`). Name other files and
-        commits in `body`.
-      items:
-        type: string
-      type:
-        - array
         - 'null'
     group_id:
       description: Required except when creating, listing or working inside the current group.
@@ -118,13 +77,8 @@ parameters:
       type:
         - string
         - 'null'
-    status:
-      description: 'Required for complete_task: completed, in_progress or needs_you.'
-      type:
-        - string
-        - 'null'
     title:
-      description: Group or task title.
+      description: Group title.
       type:
         - string
         - 'null'
@@ -137,7 +91,7 @@ discovery:
     - group chat
     - group messages
   keywords: >-
-    group chat member invite remove mention thread reply lead history shared space kanban discuss
+    group chat member invite remove mention thread reply lead history shared space discuss
   examples:
     - create a group chat
     - invite a bot to a group

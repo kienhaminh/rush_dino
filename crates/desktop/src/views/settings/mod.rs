@@ -5,7 +5,6 @@ pub use components::{settings_group, settings_row};
 mod connectors;
 mod dialogs;
 mod providers;
-mod retention;
 mod sandbox;
 mod server;
 #[cfg(feature = "visual-snapshot")]
@@ -122,8 +121,6 @@ pub struct SettingsView {
 
     // Connectors: the operator's MCP servers
     pub(crate) connectors: connectors::ConnectorsState,
-
-    retention: retention::RetentionState,
 
     // Server -> Computers (remote servers only)
     pub(crate) devices: devices::DevicesState,
@@ -289,7 +286,6 @@ impl SettingsView {
             config_error: None,
             connectors,
             devices: Default::default(),
-            retention: Default::default(),
             sandbox: Default::default(),
             background: Default::default(),
             move_data: None,
@@ -527,7 +523,6 @@ impl SettingsView {
         self.loading_data = false;
         self.connectors.loading = false;
         self.devices.clear_loading();
-        self.retention.clear_busy();
         self.sandbox.loading = false;
         self.background.loading = false;
         self.cli_providers_loading = false;
@@ -610,9 +605,6 @@ impl SettingsView {
         {
             self.background.settings = Some(Ok(settings));
         }
-        if let Some(policy) = entry.task_retention {
-            self.retention.hydrate(policy);
-        }
     }
 
     pub(crate) fn persist_settings_cache(
@@ -642,7 +634,6 @@ impl SettingsView {
         self.config_error = None;
         self.connectors.reset();
         self.devices = Default::default();
-        self.retention = Default::default();
         self.sandbox = Default::default();
         self.background = Default::default();
         self.cli_providers = None;
@@ -674,7 +665,6 @@ impl SettingsView {
         }
         self.refresh_sandbox(cx);
         self.refresh_background_with_config(false, cx);
-        self.load_retention(cx);
 
         self.spawn_api(
             cx,

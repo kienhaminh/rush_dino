@@ -6,7 +6,7 @@ Edit the topic that owns the instruction, then rebuild the server. Keep instruct
 | --- | --- |
 | [Core](core.md) | Shared bot rules and chat writing style. Reply and delivery failure guidance wrap the instructions for supported chat surfaces. |
 | [Desktop](desktop.md) | Direct work, evidence-first checks, skill discovery, wide chat delivery and background UI actions. |
-| [Teamwork](teamwork.md) | Delegation, channel selection and board guidance for bots with team tasks, plus role, roster, assigned skills, self rules, mission siblings, assignment and handoff templates. |
+| [Teamwork](teamwork.md) | Flat peer coordination guidance (`message_bot`, `group_chat`, ambient live state, soft pre-write area guard), plus role, roster, assigned skills, and self rules templates. |
 | [Group](group.md) | Group tool guidance, lead/member turns and group cards. |
 | [Telegram](telegram.md) | Direct message delivery, selections and cards. |
 | [Space](space.md) | Project folder scope and file chat messages. |

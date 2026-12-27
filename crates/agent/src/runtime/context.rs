@@ -58,8 +58,6 @@ pub struct ToolExecutionContext {
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
-    /// Inbox delivery of an assigned group card. Tools recheck the assignment on use.
-    pub group_task_receipt: Option<String>,
     /// A request from a known teammate in the internal inbox, without outside provenance.
     pub internal_peer_assignment: bool,
     /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.

@@ -962,6 +962,7 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
             id: actor.into(),
             slug: actor.into(),
             display_name: Some(actor.into()),
+            team_role: None,
             ..crate::agent_manager::default_main_template()
         };
         let mut previous = None;

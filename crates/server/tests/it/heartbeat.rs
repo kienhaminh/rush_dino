@@ -50,9 +50,10 @@ async fn heartbeat_wakes_on_pending_backlog_and_cools_down_on_heartbeat_ok() {
 
     let old = (Utc::now() - Duration::minutes(30)).to_rfc3339();
     sqlx::query(
-        "INSERT INTO bot_tasks (id, title, status, created_at, updated_at) \
-         VALUES ('hb-t1', 'Check pending backlog', 'todo', ?1, ?1)",
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, kind, state, created_at) \
+         VALUES ('hb-m1', 'operator', ?1, 'Check pending backlog', 'request', 'failed', ?2)",
     )
+    .bind(&main_id)
     .bind(&old)
     .execute(pool.as_ref())
     .await

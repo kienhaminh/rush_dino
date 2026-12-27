@@ -176,19 +176,6 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     .await
     .unwrap();
 
-    let tasks = crate::bot_tasks::BotTaskStore::new(pool.clone());
-    let task = tasks
-        .create(crate::bot_tasks::CreateBotTaskInput {
-            title: "Build task".to_owned(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    tasks
-        .mark_dispatched(&task.id, "ankylo", &processing.id)
-        .await
-        .unwrap();
-
     let count = store
         .reconcile_interrupted_processing("server restarted before inbox message finished")
         .await
@@ -229,12 +216,6 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     );
     assert!(content.contains("`ankylo`"), "{content}");
     assert!(content.contains("stuck build"), "{content}");
-
-    let updated_task = tasks.get(&task.id).await.unwrap().unwrap();
-    assert_eq!(
-        updated_task.status,
-        crate::bot_tasks::BotTaskStatus::InProgress
-    );
 
     let loop_status: String =
         sqlx::query_scalar("SELECT status FROM routine_runs WHERE id = 'loop-run-1'")

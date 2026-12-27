@@ -398,8 +398,8 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
                 "greet": false,
                 "description": "Security reviewer",
                 "systemPrompt": "You are reviewer, an autonomous teammate.",
-                "skills": "visual-critique",
-                "tools": "read, message_agent, team_tasks, memory, skill_load",
+                "skills": "verify-work",
+                "tools": "read, message_agent, memory, skill_load",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -447,29 +447,21 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
     analyst_barrier.wait_for_request().await;
 
     let expected_sender = format!("Incoming team message from `{reviewer_id}`");
-    let main_wake_req = wait_for_request_matching(&h, "Main wake with active sibling", |req| {
+    let main_wake_req = wait_for_request_matching(&h, "Main wake with live team state", |req| {
         req["messages"]
             .as_array()
             .is_some_and(|msgs| msgs.iter().any(|m| text_of(m).contains(&expected_sender)))
     })
     .await;
-    let wake_text = text_of(
-        main_wake_req["messages"]
-            .as_array()
-            .and_then(|msgs| msgs.last())
-            .expect("wake message"),
-    );
+    let msgs = main_wake_req["messages"].as_array().expect("messages");
+    let live_state_text = msgs
+        .iter()
+        .map(text_of)
+        .find(|t| t.contains("Live team state"))
+        .unwrap_or_default();
     assert!(
-        wake_text.contains("Mission status: other teammates are still working on this mission"),
-        "{wake_text}"
-    );
-    assert!(
-        wake_text.contains("@analyst (processing)") || wake_text.contains("@analyst (pending)"),
-        "{wake_text}"
-    );
-    assert!(
-        wake_text.contains("avoid synthesizing a premature final answer yet"),
-        "{wake_text}"
+        live_state_text.contains("@analyst"),
+        "expected live team state to list active @analyst: {live_state_text}"
     );
 
     let reviewer_req = wait_for_request_matching(&h, "reviewer inbox turn", |req| {
@@ -493,10 +485,7 @@ async fn mission_siblings_summary_and_peer_inbox_prompt_sections_are_delivered()
         reviewer_system.contains(&format!(chat_prompt!(teamwork.role), "Security reviewer")),
         "{reviewer_system}"
     );
-    assert!(
-        reviewer_system.contains("visual-critique"),
-        "{reviewer_system}"
-    );
+    assert!(reviewer_system.contains("verify-work"), "{reviewer_system}");
     let reviewer_all = reviewer_req["messages"]
         .as_array()
         .unwrap()

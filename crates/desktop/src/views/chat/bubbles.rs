@@ -547,20 +547,39 @@ pub(crate) fn render_presegmented_message_bubbles(
     v_flex()
         .w_full()
         .items_start()
-        .gap_1p5()
+        .gap_3()
         .children(bubbles.iter().enumerate().map(|(ix, bubble)| {
             let bubble_id = SharedString::from(format!("{element_id}-seg-{ix}"));
             let bubble_copy = SharedString::from(format!("{copy_prefix}-seg-{ix}"));
-            render_single_bubble(
+            let rendered = render_single_bubble(
                 bubble_id,
                 bubble_copy,
                 bubble.clone(),
                 rush,
                 md_style.clone(),
                 on_send.clone(),
-            )
+            );
+            if ix > 0
+                && matches!(bubble, MessageBubble::Prose(text) if prose_starts_with_heading(text))
+            {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pt_1p5()
+                    .child(rendered)
+                    .into_any_element()
+            } else {
+                rendered
+            }
         }))
         .into_any_element()
+}
+
+/// True when a prose segment starts with an ATX Markdown heading (`#`..`######` + space).
+fn prose_starts_with_heading(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')
 }
 
 /// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
@@ -1031,7 +1050,7 @@ fn render_data_table_bubble(
     let actions = table_actions(&headers, &rows, raw_markdown);
     let columns = table_columns(&headers, &rows);
     let table = Rc::new((headers, rows));
-    let contents = table.clone();
+    let menu = actions.build.clone();
     let cells = move |prefix: &str| -> TableCells {
         let cell = |id: String, value: &str| -> AnyElement {
             if value.contains(['*', '`', '[', '_', '~', '<']) {
@@ -1064,14 +1083,7 @@ fn render_data_table_bubble(
     let (header, body) = cells(&element_id);
     let card = data_table(scroll_id, &columns, header, body, &rush)
         .viewable(move || cells("whole-table"))
-        // As the cells read, without their Markdown markers.
-        .copyable(move || {
-            let read = |cells: &Vec<String>| -> Vec<String> {
-                cells.iter().map(|cell| inline_text(cell)).collect()
-            };
-            let (headers, rows) = &*contents;
-            table_text(&read(headers), &rows.iter().map(read).collect::<Vec<_>>())
-        })
+        .menu(move |m, window, cx| menu(m, window, cx))
         .into_any_element();
 
     with_part_menu(card_id, true, card, actions)
@@ -2123,6 +2135,16 @@ mod tests {
         assert_eq!(data_file_extension("yml"), "yaml");
         assert_eq!(data_file_extension("json"), "json");
         assert_eq!(data_file_extension("unknown"), "txt");
+    }
+
+    #[test]
+    fn detects_prose_segments_starting_with_markdown_heading() {
+        assert!(prose_starts_with_heading("# Title\nBody"));
+        assert!(prose_starts_with_heading("  ### 2. Quy trình vận hành"));
+        assert!(prose_starts_with_heading("###### Sixth"));
+        assert!(!prose_starts_with_heading("####### Too deep"));
+        assert!(!prose_starts_with_heading("#hashtag"));
+        assert!(!prose_starts_with_heading("Normal paragraph"));
     }
 
     #[test]

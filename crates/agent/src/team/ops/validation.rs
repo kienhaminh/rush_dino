@@ -41,6 +41,48 @@ pub fn default_temperament(name: &str) -> &'static str {
     DEFAULT_TEMPERAMENTS[seed % DEFAULT_TEMPERAMENTS.len()]
 }
 
+/// Spaced separators that typically mean a role was stuffed into `display_name`.
+const ROLE_SEPARATORS: [&str; 6] = [" - ", " – ", " — ", " · ", " | ", ": "];
+
+/// Validates a bot's short personal display name (1–40 chars, single line, no role separator).
+pub fn validate_display_name(value: &str) -> Result<String> {
+    let text = value.trim();
+    if text.is_empty()
+        || text.chars().count() > 40
+        || text.contains(['\n', '\r'])
+        || ROLE_SEPARATORS.iter().any(|sep| text.contains(sep))
+    {
+        return Err(AppError::Validation(
+            "display_name must be a short personal name only (1-40 chars, e.g. \"Minh\"), without a role separator; put the position tag in team_role and duties in description/rules"
+                .to_owned(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// Validates a bot's short position tag shown beside its name (1–40 chars, single line).
+pub fn validate_team_role(value: &str) -> Result<String> {
+    let text = value.trim();
+    if text.is_empty() || text.chars().count() > 40 || text.contains(['\n', '\r']) {
+        return Err(AppError::Validation(
+            "team_role must be one line of 1-40 characters naming the bot's position (e.g. \"Media Lead\" or \"Trưởng nhóm Media\")"
+                .to_owned(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// Validates a bot's one-line scope description (<= 160 chars, single line).
+pub fn validate_description(value: &str) -> Result<String> {
+    let text = value.trim();
+    if text.chars().count() > 160 || text.contains(['\n', '\r']) {
+        return Err(AppError::Validation(
+            "description must be a single line of 160 characters or fewer".to_owned(),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
 /// A temperament is one line naming a primary trait, optionally followed by a secondary one.
 pub fn validate_temperament(value: &str) -> Result<String> {
     let text = value.trim();

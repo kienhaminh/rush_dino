@@ -152,7 +152,15 @@ async fn fresh_database_migrates_and_reopens() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions, vec![20270121000000]);
+    assert_eq!(
+        applied_versions,
+        vec![
+            20270121000000,
+            20270122000000,
+            20270123000000,
+            20270124000000
+        ]
+    );
 
     let main = crate::bot_identity::main_id(&pool).await.unwrap();
     assert!(uuid::Uuid::try_parse(&main).is_ok());
@@ -367,7 +375,6 @@ async fn performance_indexes_and_pragmas_are_applied() {
         "idx_agent_loop_runs_message",
         "idx_tool_logs_created",
         "idx_tool_invocations_created_status",
-        "idx_bot_tasks_pos_updated",
         "idx_channels_state_created",
         "idx_agent_loops_last_status_updated",
         "idx_observations_kind_created",

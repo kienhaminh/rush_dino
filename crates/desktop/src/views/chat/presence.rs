@@ -198,7 +198,6 @@ fn tool_status_label(tool: &str) -> String {
         "render_ui" | "preview_html" | "generate_image" => "Building visual".to_owned(),
         "message_bot" | "group_chat" => "Coordinating with team".to_owned(),
         "memory" => "Checking memory".to_owned(),
-        "team_tasks" => "Updating tasks".to_owned(),
         other => format!("Using {}", humanize_tool(other)),
     }
 }

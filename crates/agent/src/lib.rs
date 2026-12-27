@@ -22,16 +22,11 @@ pub(crate) use sandbox::shell_guard_lift;
 pub use sandbox::shell_runner;
 pub mod team;
 pub use team::agent_manager;
-pub use team::board as team_board;
-pub(crate) use team::board_work;
 pub use team::bot_greeting;
 pub(crate) use team::bot_identity;
 pub(crate) use team::bot_messages;
 pub(crate) use team::bot_self;
-pub(crate) use team::bot_tasks;
-pub(crate) use team::group_work;
 pub use team::groups;
-pub use team::hierarchy as team_hierarchy;
 pub use team::inbox as team_inbox;
 pub(crate) use team::inbox_dispatcher;
 pub(crate) use team::loops as agent_loops;
@@ -86,8 +81,6 @@ pub(crate) use runtime::registry as runtime_registry;
 pub use runtime::sessions;
 pub use runtime::system_broker;
 pub mod skills;
-#[path = "team/evidence.rs"]
-pub mod task_evidence;
 pub use skills as skill_manager;
 mod source_reads;
 pub mod tool_activity;
@@ -119,11 +112,6 @@ pub use agent_progress::{
     AgentOutcome,
 };
 pub use background_scope::BackgroundKind;
-pub use bot_tasks::retention as task_retention;
-pub use bot_tasks::{
-    BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
-    TaskCommentSummary, TurnTaskOutcome, UpdateBotTaskInput,
-};
 pub use client_gateway::{
     build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, RemoteSkillContent,
     SharedClientGateway,

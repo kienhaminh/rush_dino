@@ -690,7 +690,9 @@ async fn drive_cli_headless(
         crate::runtime::check_active_execution(Some(exec_ctx)).await?;
 
         let seen = messages.iter().map(|message| message.id.as_str()).collect();
-        let pending = crate::steering::take(exec_ctx, &seen, true).await?;
+        let mut pending = crate::steering::take(exec_ctx, &seen, true).await?;
+        let deltas = crate::steering::take_teammate_deltas(exec_ctx).await?;
+        pending.extend(deltas);
         if pending.is_empty() {
             let response = turns
                 .conclude(response, outcome.presented, ui_widgets, &mut messages)
@@ -756,7 +758,9 @@ async fn inject_steering(
         .chain(archived)
         .map(|message| message.id.as_str())
         .collect();
-    let pending = crate::steering::take(context, &seen, close).await?;
+    let mut pending = crate::steering::take(context, &seen, close).await?;
+    let deltas = crate::steering::take_teammate_deltas(context).await?;
+    pending.extend(deltas);
     let changed = !pending.is_empty();
     messages.extend(pending);
     Ok(changed)

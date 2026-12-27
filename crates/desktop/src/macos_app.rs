@@ -129,7 +129,6 @@ mod tests {
     fn window_title_formats_each_section_and_open_space() {
         assert_eq!(window_title(NavSection::Chat, None), "RushDino");
         assert_eq!(window_title(NavSection::Brain, None), "RushDino — Brain");
-        assert_eq!(window_title(NavSection::Board, None), "RushDino — Board");
         assert_eq!(
             window_title(NavSection::Channels, None),
             "RushDino — Channels"

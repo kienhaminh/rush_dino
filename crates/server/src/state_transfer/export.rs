@@ -383,7 +383,6 @@ pub(super) const COUNTED: &[(&str, &str)] = &[
     ("conversations", "conversations"),
     ("messages", "messages"),
     ("memory", "derived_records"),
-    ("tasks", "bot_tasks"),
     ("spaces", "spaces"),
     ("channels", "channels"),
     ("routines", "routines"),

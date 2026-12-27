@@ -48,6 +48,7 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
                 slug: name.to_owned(),
                 is_main: false,
                 display_name: None,
+                team_role: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
                 rules: None,
@@ -60,7 +61,6 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
                 model_tier: None,
                 effort: None,
                 inbox_enabled: true,
-                claim_tags: None,
                 temperament: None,
             })
             .await
@@ -172,6 +172,7 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
                 slug: name.to_owned(),
                 is_main: false,
                 display_name: None,
+                team_role: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
                 rules: None,
@@ -184,7 +185,6 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
                 model_tier: None,
                 effort: None,
                 inbox_enabled: false,
-                claim_tags: None,
                 temperament: None,
             })
             .await
@@ -260,6 +260,7 @@ async fn team(
                 slug: (*name).to_owned(),
                 is_main: false,
                 display_name: None,
+                team_role: None,
                 description: "test agent".to_owned(),
                 system_prompt: format!("You are {name}."),
                 rules: None,
@@ -272,7 +273,6 @@ async fn team(
                 model_tier: None,
                 effort: None,
                 inbox_enabled: true,
-                claim_tags: None,
                 temperament: None,
             })
             .await

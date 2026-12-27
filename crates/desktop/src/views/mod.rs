@@ -1,4 +1,3 @@
-pub mod board;
 pub mod brain;
 pub mod browser;
 pub mod channels;
@@ -10,15 +9,16 @@ pub mod github_sign_in;
 pub mod groups;
 pub mod inspector_box;
 pub mod links;
+pub mod plugins;
 pub mod settings;
 pub mod spaces;
 
-pub use board::BoardView;
 pub use brain::BrainView;
 pub use browser::BrowserPane;
 pub use channels::ChannelsView;
 pub use chat::ChatView;
 pub use connect::ServerConnectView;
 pub use groups::GroupsView;
+pub use plugins::PluginsView;
 pub use settings::SettingsView;
 pub use spaces::SpacesView;

@@ -10,9 +10,9 @@ fn nav_entry(section: NavSection) -> Option<&'static str> {
         NavSection::Chat => Some("home"),
         NavSection::Brain => Some("brain"),
         NavSection::Groups => Some("groups"),
-        NavSection::Board => Some("board"),
         NavSection::Channels => Some("channels"),
         NavSection::Spaces => Some("my_space"),
+        NavSection::Plugins => Some("plugins"),
         NavSection::Settings => None,
     }
 }
@@ -41,9 +41,9 @@ fn every_screen_has_a_guide_entry() {
         NavSection::Chat,
         NavSection::Brain,
         NavSection::Groups,
-        NavSection::Board,
         NavSection::Channels,
         NavSection::Spaces,
+        NavSection::Plugins,
         NavSection::Settings,
     ];
     let settings = [

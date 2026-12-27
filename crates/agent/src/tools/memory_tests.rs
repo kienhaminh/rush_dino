@@ -178,6 +178,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             slug: "builder".to_owned(),
             is_main: false,
             display_name: Some("Builder".to_owned()),
+            team_role: None,
             description: "Builds changes".to_owned(),
             system_prompt: "You are Builder.".to_owned(),
             rules: Some("Operator rule: be precise.".to_owned()),
@@ -190,7 +191,6 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
             model_tier: None,
             effort: None,
             inbox_enabled: true,
-            claim_tags: None,
             temperament: None,
         })
         .await

@@ -10,10 +10,8 @@ request_user_input	Ask me to choose one of three deployment regions and continue
 request_user_input	Stop and ask me to confirm yes or no before you delete the old builds.
 group_chat	Create a persistent group chat and invite our project bots.
 group_chat	Read the group messages and post a note in the group thread.
-team_tasks	Create a Kanban card for the migration and dispatch it to the engineer.
-team_tasks	Show the shared board's blocked tasks and inspect the assigned bot's details.
-team_tasks	Create a data migration card on the Kanban board and dispatch it to the engineer.
-team_tasks	Show the blocked work on the shared board and details of the assigned bot.
+message_bot	Delegate a migration task directly to the engineer.
+message_bot	Ask a teammate to review the latest diff.
 browser	Open the signed-in dashboard, click the settings tab and take a screenshot.
 browser	Using an interactive web session, fill the search field on the site and inspect the resulting page.
 browser	Open the signed-in dashboard, click settings, and capture the screen.

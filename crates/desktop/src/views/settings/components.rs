@@ -111,17 +111,6 @@ pub fn item_row_min_height() -> gpui::Pixels {
     line_height(TYPE_SECONDARY) + ROW_LINE_GAP + line_height(TYPE_MICRO) + ROW_PADDING_Y * 2.0
 }
 
-/// What stands on a group's sheet in place of its rows: that they load, that there are none, or an
-/// error with its retry. As tall as a row, so the sheet keeps its shape when they arrive.
-pub fn line_row(line: impl IntoElement) -> AnyElement {
-    h_flex()
-        .w_full()
-        .min_h(ROW_MIN_HEIGHT)
-        .py_2()
-        .child(div().flex_1().min_w_0().child(line))
-        .into_any_element()
-}
-
 pub fn settings_row(
     label: impl Into<SharedString>,
     status: Option<AnyElement>,

@@ -5,7 +5,7 @@ use rushdino_agent::{AgentMessage, AgentMessageState};
 use rushdino_common::{AppError, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{routes::common::TimestampCursor, state::AppState, workspace_services};
+use crate::{routes::common::TimestampCursor, state::AppState};
 
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 100;
@@ -127,19 +127,40 @@ pub(crate) async fn list_team_activity(
     let before = cursor
         .as_ref()
         .map(|cursor| (cursor.created_at.as_str(), cursor.id.as_str()));
-    let mut items = workspace_services::list_team_activity(
-        &state,
-        i64::from(limit) + 1,
-        before,
-        query.agent.as_deref(),
-        state_filter,
-        since.as_deref(),
-        until.as_deref(),
-        kind_filter,
-        mission_filter,
-        query.exclude_root_source.as_deref(),
-    )
-    .await?;
+    let agent_filter =
+        crate::workspace_services::optional_bot_filter(&state, query.agent.as_deref()).await?;
+    let mut items = match state.engine_opt() {
+        Some(engine) => {
+            engine
+                .list_team_activity_messages_filtered(
+                    i64::from(limit) + 1,
+                    before,
+                    agent_filter.as_deref(),
+                    state_filter,
+                    since.as_deref(),
+                    until.as_deref(),
+                    kind_filter,
+                    mission_filter,
+                    query.exclude_root_source.as_deref(),
+                )
+                .await?
+        }
+        None => {
+            rushdino_agent::AgentMessageStore::new(state.pool())
+                .list_page_filtered(
+                    i64::from(limit) + 1,
+                    before,
+                    agent_filter.as_deref(),
+                    state_filter,
+                    since.as_deref(),
+                    until.as_deref(),
+                    kind_filter,
+                    mission_filter,
+                    query.exclude_root_source.as_deref(),
+                )
+                .await?
+        }
+    };
 
     let has_more = items.len() > limit as usize;
     if has_more {

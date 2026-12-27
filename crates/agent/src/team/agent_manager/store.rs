@@ -22,13 +22,14 @@ async fn write_bot(
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let result = sqlx::query(
         "INSERT INTO bots (
-            id, slug, is_main, display_name, description, system_prompt, rules, icon, skills,
-            color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
+            id, slug, is_main, display_name, team_role, description, system_prompt, rules, icon, skills,
+            color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled,
             temperament, created_at, updated_at
          ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE ? OR EXISTS (SELECT 1 FROM bots WHERE id=?)
          ON CONFLICT(id) DO UPDATE SET
             display_name = excluded.display_name,
+            team_role = excluded.team_role,
             description = excluded.description,
             system_prompt = excluded.system_prompt,
             rules = excluded.rules,
@@ -41,7 +42,6 @@ async fn write_bot(
             model_tier = excluded.model_tier,
             effort = excluded.effort,
             inbox_enabled = excluded.inbox_enabled,
-            claim_tags = excluded.claim_tags,
             temperament = excluded.temperament,
             updated_at = excluded.updated_at
          WHERE NOT ?",
@@ -50,6 +50,7 @@ async fn write_bot(
     .bind(&template.slug)
     .bind(template.is_main)
     .bind(template.display_name.as_deref().unwrap_or(""))
+    .bind(template.team_role.as_deref())
     .bind(&template.description)
     .bind(&template.system_prompt)
     .bind(template.rules.as_deref())
@@ -62,7 +63,6 @@ async fn write_bot(
     .bind(template.model_tier.as_deref())
     .bind(template.effort.as_ref().map(|level| level.as_str()))
     .bind(i64::from(template.inbox_enabled))
-    .bind(template.claim_tags.as_deref())
     .bind(template.temperament.as_deref())
     .bind(&now)
     .bind(&now)
@@ -97,8 +97,8 @@ impl AgentManager {
             return Ok(());
         };
         let rows = sqlx::query(
-            "SELECT id, slug, is_main, display_name, description, system_prompt, rules, icon, skills, \
-             color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament \
+            "SELECT id, slug, is_main, display_name, team_role, description, system_prompt, rules, icon, skills, \
+             color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, temperament \
              FROM bots ORDER BY id",
         )
         .fetch_all(pool.as_ref())
@@ -126,6 +126,9 @@ impl AgentManager {
                 )
                 .to_owned(),
                 display_name,
+                team_role: row
+                    .get::<Option<String>, _>("team_role")
+                    .and_then(non_empty_opt),
                 rules: row.get("rules"),
                 icon: row.get("icon"),
                 skills: row.get("skills"),
@@ -138,7 +141,6 @@ impl AgentManager {
                     .as_deref()
                     .and_then(rushdino_providers::types::ThinkingLevel::parse),
                 inbox_enabled: row.get::<i64, _>("inbox_enabled") != 0,
-                claim_tags: row.get("claim_tags"),
                 temperament: row.get("temperament"),
             };
             loaded.insert(id, template);
@@ -435,11 +437,6 @@ impl AgentManager {
                 }
             }
             for name in &unique {
-                let subordinates: Vec<String> =
-                    sqlx::query_scalar("SELECT id FROM bots WHERE reports_to = ?")
-                        .bind(name)
-                        .fetch_all(&mut *tx)
-                        .await?;
                 // Preserve shared group/channel and inter-bot history while removing private 1-1 chats and retiring active bindings for this UUID.
                 for statement in [
                     "DELETE FROM conversations
@@ -449,7 +446,6 @@ impl AgentManager {
                         OR id = 'inbox-' || ?1
                         OR (substr(id, 1, length('inbox-' || ?1 || '@')) = 'inbox-' || ?1 || '@'
                             AND instr(id, '@channel-') = 0)",
-                    "UPDATE bots SET reports_to=NULL WHERE reports_to=?",
                     "DELETE FROM auto_pause WHERE item_kind='agent' AND item_id=?",
                     "UPDATE routines SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
                     "UPDATE pinned_instructions SET removed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -466,9 +462,6 @@ impl AgentManager {
                     .await?;
                 rushdino_context::delete_node_in(&mut tx, &rushdino_context::bot_node_id(name))
                     .await?;
-                for sub_id in subordinates {
-                    rushdino_context::sync_bot_by_id_in(&mut tx, &sub_id).await?;
-                }
             }
             tx.commit().await?;
         } else {
@@ -590,12 +583,6 @@ mod deletion_tests {
         manager.save_bot(&pm).await.unwrap();
         let original = manager.get("pm").unwrap();
         let old_id = &original.id;
-        sqlx::query("INSERT INTO bots(id,slug,reports_to) VALUES(?, 'dev',?)")
-            .bind(uuid::Uuid::new_v4().to_string())
-            .bind(old_id)
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
         sqlx::query("INSERT INTO routines(id,agent_id,name,prompt,created_at,updated_at) VALUES('r',?,'name','task','now','now')").bind(old_id).execute(pool.as_ref()).await.unwrap();
         let notes = crate::agent_task_memory::AgentTaskMemory::new(pool.clone());
         notes
@@ -624,12 +611,6 @@ mod deletion_tests {
             .unwrap_err();
         assert!(matches!(err, AppError::Conflict(_)));
         assert!(manager.get("pm").is_some());
-        let parent: Option<String> =
-            sqlx::query_scalar("SELECT reports_to FROM bots WHERE slug='dev'")
-                .fetch_one(pool.as_ref())
-                .await
-                .unwrap();
-        assert!(parent.is_none());
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM routines WHERE id='r'")
             .fetch_one(pool.as_ref())
             .await

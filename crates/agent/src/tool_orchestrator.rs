@@ -282,7 +282,6 @@ async fn run_guarded(
                     .is_some_and(|value| !value.is_null())
             }),
             "group_chat" => !matches!(action, Some("get" | "list")),
-            "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
             "bash" => {
                 invocation.arguments["process"]["action"] == "start"
                     || !invocation.arguments["async_after_ms"].is_null()

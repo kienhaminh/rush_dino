@@ -15,11 +15,10 @@ use crate::client::{
 use crate::dev_state;
 use crate::menu_bar::Watch;
 use crate::models::{
-    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote,
-    BotTelegramStatus, ChatMessage, ChatSteering, ConversationRun, ConversationSelection,
-    ConversationState, ConversationSummary, HealthResponse, ProviderProfileSummary,
-    SubscriptionMetrics, SystemCapabilitiesResponse, TeamMessage, UpdateBotTaskPatch,
-    board_open_task,
+    AgentSetupPatch, AgentSummary, AttentionItem, AvailableModel, BotTelegramStatus, ChatMessage,
+    ChatSteering, ConversationRun, ConversationSelection, ConversationState, ConversationSummary,
+    HealthResponse, ProviderProfileSummary, SubscriptionMetrics, SystemCapabilitiesResponse,
+    TeamMessage,
 };
 use crate::theme::{AppearancePreference, apply_appearance};
 use crate::views::chat::{is_human, is_visible_peer_chat_item, legacy_operator_board_wake_ids};
@@ -74,9 +73,9 @@ pub enum NavSection {
     Chat,
     Brain,
     Groups,
-    Board,
     Channels,
     Spaces,
+    Plugins,
     Settings,
 }
 
@@ -86,9 +85,9 @@ impl NavSection {
             Self::Chat => "Home",
             Self::Brain => "Brain",
             Self::Groups => "Groups",
-            Self::Board => "Board",
             Self::Channels => "Channels",
             Self::Spaces => "My Space",
+            Self::Plugins => "Plugins",
             Self::Settings => "Settings",
         }
     }
@@ -380,30 +379,18 @@ pub struct AppState {
     pub feed_connected: bool,
     pub feed_error: Option<String>,
     pub last_error: Option<String>,
-    /// Board tasks and attention items behind the inspector's Work list.
-    pub bot_tasks: Vec<BotTask>,
-    pub purged_tasks: crate::models::PurgedStats,
+    /// Attention items surfaced on Home.
     pub attention_items: Vec<AttentionItem>,
     /// Whether the first Work load finished (success or error).
     pub work_loaded: bool,
-    // A slower refresh must not put a reassigned card back in the previous queue.
+    // A slower refresh must not overwrite a newer response.
     work_generation: u64,
     pub work_error: Option<String>,
-    /// GitHub status of the pull requests linked to tasks. A failed load keeps the last one.
-    pub board_pulls: crate::models::TrackedPulls,
-    /// Task whose Board dialog is open; the dialog reads it from `bot_tasks` each render.
-    pub board_task_id: Option<String>,
-    pub board_task_notes: HashMap<String, Vec<BotTaskNote>>,
-    pub board_task_notes_loading: Option<String>,
-    pub board_task_notes_error: Option<(String, String)>,
-    pub(crate) board_task_busy: Option<String>,
-    pub(crate) board_task_action_error: Option<(String, String)>,
-    pub(crate) deleting_task: Option<String>,
-    pub(crate) task_delete_error: Option<(String, String)>,
     /// Whether the app sidebar shows (every page but an open file's), for this session only.
     pub sidebar: crate::shell::SidebarState,
     /// The Brain page's data (`views::brain` loads it).
     pub brain: crate::models::brain::BrainData,
+    pub plugins: crate::models::plugins::PluginsData,
     /// The file My Space shows as a page now, if one is open.
     pub file_page: Option<crate::views::file_page::FilePlace>,
     /// Live handle to the open `FilePage` view, used for local watcher reloads, renames, and deletes.
@@ -881,23 +868,13 @@ impl AppState {
             feed_connected: false,
             feed_error: None,
             last_error: None,
-            bot_tasks: Vec::new(),
-            purged_tasks: Default::default(),
             attention_items: Vec::new(),
             work_loaded: false,
             work_generation: 0,
             work_error: None,
-            board_pulls: Default::default(),
-            board_task_id: None,
-            board_task_notes: HashMap::new(),
-            board_task_notes_loading: None,
-            board_task_notes_error: None,
-            board_task_busy: None,
-            board_task_action_error: None,
-            deleting_task: None,
-            task_delete_error: None,
             sidebar: Default::default(),
             brain: Default::default(),
+            plugins: Default::default(),
             file_page: None,
             open_file_page: None,
             file_request: None,
@@ -1188,12 +1165,10 @@ impl AppState {
         {
             self.conversations = convs;
         }
-        if let Some(tasks) = ws.bot_tasks
+        if let Some(items) = ws.attention_items
             && !self.work_loaded
         {
-            self.bot_tasks = tasks;
-            self.purged_tasks = ws.purged_tasks.unwrap_or_default();
-            self.attention_items = ws.attention_items.unwrap_or_default();
+            self.attention_items = items;
             self.work_loaded = true;
         }
         for (bot_id, status) in ws.telegram_status {
@@ -1220,9 +1195,6 @@ impl AppState {
             && self.capabilities.is_none()
         {
             self.capabilities = Some(caps);
-        }
-        for (task_id, cached) in ws.board_task_notes {
-            self.board_task_notes.entry(task_id).or_insert(cached.items);
         }
 
         if self.subscriptions.is_empty()
@@ -1725,21 +1697,10 @@ impl AppState {
         self.feed_error = None;
         self.last_error = None;
         self.work_generation = self.work_generation.wrapping_add(1);
-        self.bot_tasks.clear();
-        self.purged_tasks = Default::default();
         self.attention_items.clear();
         self.runs_since.clear();
         self.work_loaded = false;
         self.work_error = None;
-        self.board_pulls = Default::default();
-        self.board_task_id = None;
-        self.board_task_notes.clear();
-        self.board_task_notes_loading = None;
-        self.board_task_notes_error = None;
-        self.board_task_busy = None;
-        self.board_task_action_error = None;
-        self.deleting_task = None;
-        self.task_delete_error = None;
         self.brain = Default::default();
         self.telegram_status.clear();
         self.hand_over = None;
@@ -1816,10 +1777,6 @@ impl AppState {
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
-            // The dialog belongs to the visit: leaving the Board closes it.
-            if self.active_section == NavSection::Board {
-                self.board_task_id = None;
-            }
             if section == NavSection::Spaces {
                 self.spaces.action_error = None;
             }
@@ -1848,9 +1805,6 @@ impl AppState {
                 self.refresh_work(cx);
                 self.refresh_setup_catalog(cx);
             }
-            NavSection::Board => {
-                self.refresh_work(cx);
-            }
             NavSection::Spaces => {
                 self.refresh_spaces(cx);
             }
@@ -1864,6 +1818,9 @@ impl AppState {
             NavSection::Groups => {
                 self.refresh_agents(cx);
                 self.refresh_spaces(cx);
+            }
+            NavSection::Plugins => {
+                self.load_plugins(cx);
             }
             NavSection::Brain | NavSection::Channels => {}
         }
@@ -1894,241 +1851,12 @@ impl AppState {
         }
     }
 
-    /// Shows the Board with `task_id`'s dialog open (`None` closes it).
-    pub fn open_board_task(&mut self, task_id: Option<String>, cx: &mut Context<Self>) {
-        self.navigate(NavSection::Board, cx);
-        self.board_task_id = task_id.clone();
-        self.board_task_action_error = None;
-        if let Some(id) = task_id {
-            self.refresh_board_task_notes(id, cx);
-        } else {
-            self.board_task_notes_loading = None;
-            self.board_task_notes_error = None;
-        }
-        cx.notify();
-    }
-
-    pub(crate) fn refresh_board_task_notes(&mut self, task_id: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        let server = self.server_identity();
-        self.board_task_notes_loading = Some(task_id.clone());
-        self.board_task_notes_error = None;
-        cx.notify();
-        self.spawn_tokio(
-            cx,
-            async move {
-                let result = api.list_task_notes(&task_id).await;
-                (task_id, result)
-            },
-            move |state, (task_id, result), cx| {
-                if state.server_identity() != server {
-                    return;
-                }
-                if state.board_task_notes_loading.as_deref() == Some(task_id.as_str()) {
-                    state.board_task_notes_loading = None;
-                }
-                match result {
-                    Ok(resp) => {
-                        if let Some(identity) = state.server_identity() {
-                            let cached_id = task_id.clone();
-                            let cached_items = resp.items.clone();
-                            let rt = state.runtime().clone();
-                            crate::client::app_cache::update_workspace(
-                                &identity,
-                                rt.handle(),
-                                |ws| {
-                                    ws.put_board_task_notes(cached_id, cached_items);
-                                },
-                            );
-                        }
-                        state.board_task_notes.insert(task_id, resp.items);
-                    }
-                    Err(err) => {
-                        state.board_task_notes_error = Some((task_id, err.message));
-                    }
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    pub(crate) fn update_board_task(
-        &mut self,
-        id: String,
-        patch: UpdateBotTaskPatch,
-        cx: &mut Context<Self>,
-    ) {
-        if self.board_task_busy.is_some() {
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            self.board_task_action_error = Some((id, "Reconnect to update this task.".into()));
-            cx.notify();
-            return;
-        };
-        let closing_done = patch.status.as_deref() == Some("completed");
-        let server = self.server_identity();
-        self.board_task_busy = Some(id.clone());
-        self.board_task_action_error = None;
-        cx.notify();
-        let task_id = id.clone();
-        self.spawn_tokio(
-            cx,
-            async move {
-                let result = api.update_task(&task_id, &patch).await;
-                (task_id, result)
-            },
-            move |state, (id, result), cx| {
-                if state.server_identity() != server {
-                    return;
-                }
-                if state.board_task_busy.as_deref() == Some(id.as_str()) {
-                    state.board_task_busy = None;
-                }
-                match result {
-                    Ok(updated) => {
-                        if let Some(slot) = state.bot_tasks.iter_mut().find(|t| t.id == id) {
-                            *slot = updated;
-                        }
-                        if closing_done && state.board_task_id.as_ref() == Some(&id) {
-                            state.board_task_id = None;
-                        }
-                        state.refresh_work(cx);
-                    }
-                    Err(err) => {
-                        state.board_task_action_error = Some((id, err.message));
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
-    pub(crate) fn post_board_comment(
-        &mut self,
-        id: String,
-        body: String,
-        reply_to_note_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.board_task_busy.is_some() {
-            return;
-        }
-        let trimmed = body.trim().to_owned();
-        if trimmed.is_empty() {
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            self.board_task_action_error = Some((id, "Reconnect to comment on this task.".into()));
-            cx.notify();
-            return;
-        };
-        let server = self.server_identity();
-        self.board_task_busy = Some(id.clone());
-        self.board_task_action_error = None;
-        cx.notify();
-        let task_id = id.clone();
-        self.spawn_tokio(
-            cx,
-            async move {
-                api.add_task_note(&task_id, &trimmed, reply_to_note_id.as_deref())
-                    .await
-            },
-            move |state, result, cx| {
-                if state.server_identity() != server {
-                    return;
-                }
-                state.board_task_busy = None;
-                match result {
-                    Ok(note) => {
-                        state
-                            .board_task_notes
-                            .entry(id.clone())
-                            .or_default()
-                            .push(note);
-                        state.refresh_work(cx);
-                        state.refresh_board_task_notes(id, cx);
-                    }
-                    Err(err) => {
-                        state.board_task_action_error = Some((id, err.message));
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
-    pub(crate) fn dispatch_board_task_action(
-        &mut self,
-        id: String,
-        note: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.board_task_busy.is_some() {
-            return;
-        }
-        let has_assignee = self
-            .bot_tasks
-            .iter()
-            .find(|t| t.id == id)
-            .and_then(|t| t.assigned_agent.as_deref())
-            .is_some_and(|a| !a.trim().is_empty());
-        let trimmed_note = note.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        if trimmed_note.is_none() && !has_assignee {
-            self.board_task_action_error =
-                Some((id, "Assign a bot or enter guidance first.".into()));
-            cx.notify();
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            self.board_task_action_error = Some((id, "Reconnect to update this task.".into()));
-            cx.notify();
-            return;
-        };
-        let server = self.server_identity();
-        self.board_task_busy = Some(id.clone());
-        self.board_task_action_error = None;
-        cx.notify();
-        let task_id = id.clone();
-        self.spawn_tokio(
-            cx,
-            async move {
-                if let Some(ref body) = trimmed_note {
-                    api.add_task_note(&task_id, body, None).await?;
-                }
-                if has_assignee {
-                    api.dispatch_task(&task_id).await?;
-                }
-                Ok::<_, crate::client::ApiError>(())
-            },
-            move |state, result, cx| {
-                if state.server_identity() != server {
-                    return;
-                }
-                state.board_task_busy = None;
-                match result {
-                    Ok(()) => {
-                        state.refresh_work(cx);
-                        state.refresh_board_task_notes(id, cx);
-                    }
-                    Err(err) => {
-                        state.board_task_action_error = Some((id, err.message));
-                        cx.notify();
-                    }
-                }
-            },
-        );
-    }
-
     pub(crate) fn open_group_chat(&mut self, id: String, cx: &mut Context<Self>) {
         self.navigate(NavSection::Groups, cx);
         cx.emit(OpenGroupChat(id));
     }
 
     pub(crate) fn open_bot_chat(&mut self, bot_id: String, cx: &mut Context<Self>) {
-        self.board_task_id = None;
         self.select_bot(Some(bot_id), cx);
         self.navigate(NavSection::Chat, cx);
     }
@@ -2229,51 +1957,6 @@ impl AppState {
                 self.open_group_chat(group_id.clone(), cx);
             }
         }
-    }
-
-    pub(crate) fn delete_completed_task(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.deleting_task.is_some()
-            || self.board_task_id.as_ref() != Some(&id)
-            || !self
-                .bot_tasks
-                .iter()
-                .any(|t| t.id == id && t.status == "completed")
-        {
-            return;
-        }
-        let Some(api) = self.api.clone() else {
-            self.task_delete_error = Some((id, "Reconnect to delete this task.".into()));
-            cx.notify();
-            return;
-        };
-        let server = self.server_identity();
-        self.deleting_task = Some(id.clone());
-        self.task_delete_error = None;
-        cx.notify();
-        self.spawn_tokio(
-            cx,
-            async move {
-                let result = api.delete_completed_task(&id).await;
-                (id, result)
-            },
-            move |state, (id, result), cx| {
-                if state.server_identity() != server || state.deleting_task.as_ref() != Some(&id) {
-                    return;
-                }
-                state.deleting_task = None;
-                match result {
-                    Ok(()) => {
-                        state.bot_tasks.retain(|task| task.id != id);
-                        if state.board_task_id.as_ref() == Some(&id) {
-                            state.board_task_id = None;
-                        }
-                    }
-                    Err(err) => state.task_delete_error = Some((id, err.message)),
-                }
-                // Invalidate reads started before the deletion and reconcile reopened tasks.
-                state.refresh_work(cx);
-            },
-        );
     }
 
     /// Settings' "Back to app": the page shown before Settings opened.
@@ -2467,9 +2150,10 @@ impl AppState {
                 self.refresh_setup_catalog(cx);
             }
             NavSection::Spaces | NavSection::Groups => self.refresh_spaces(cx),
+            NavSection::Plugins => self.load_plugins(cx),
             NavSection::Settings => self.refresh_setup_catalog(cx),
             NavSection::Brain => self.load_brain(cx),
-            NavSection::Board | NavSection::Channels => {}
+            NavSection::Channels => {}
         }
     }
 
@@ -2736,53 +2420,27 @@ impl AppState {
         let generation = self.work_generation;
         self.spawn_tokio(
             cx,
-            async move {
-                let (tasks_res, attention_res, pulls_res) = tokio::join!(
-                    api.list_tasks(),
-                    api.get_attention(),
-                    api.task_pull_requests()
-                );
-                let tasks = tasks_res?;
-                // Attention only feeds Dino's list; a missing route leaves it empty.
-                let attention = attention_res.map(|a| a.items).unwrap_or_default();
-                // Pull request status only adds to cards; a failure keeps the last one.
-                Ok::<_, crate::client::ApiError>((tasks, attention, pulls_res.ok()))
-            },
+            async move { api.get_attention().await },
             move |state, result, _| {
                 if generation != state.work_generation {
                     return;
                 }
                 state.work_loaded = true;
                 match result {
-                    Ok((tasks, attention, pulls)) => {
+                    Ok(attention) => {
                         if let Some(identity) = state.server_identity() {
-                            let cached_tasks = tasks.items.clone();
-                            let cached_purged = tasks.purged;
-                            let cached_attention = attention.clone();
+                            let cached_attention = attention.items.clone();
                             let rt = state.runtime().clone();
                             crate::client::app_cache::update_workspace(
                                 &identity,
                                 rt.handle(),
                                 |ws| {
-                                    ws.bot_tasks = Some(cached_tasks);
-                                    ws.purged_tasks = Some(cached_purged);
                                     ws.attention_items = Some(cached_attention);
                                 },
                             );
                         }
-                        state.purged_tasks = tasks.purged;
-                        state.bot_tasks = tasks.items;
-                        state.attention_items = attention;
-                        if let Some(pulls) = pulls {
-                            state.board_pulls = pulls;
-                        }
+                        state.attention_items = attention.items;
                         state.work_error = None;
-                        // The dialog closes once its task is gone from the board.
-                        if board_open_task(&state.bot_tasks, state.board_task_id.as_deref())
-                            .is_none()
-                        {
-                            state.board_task_id = None;
-                        }
                     }
                     Err(err) => state.work_error = Some(err.message),
                 }
@@ -2872,9 +2530,7 @@ impl AppState {
                     if state.server_status.is_ready() && panel_open {
                         state.refresh_agents(cx);
                     }
-                    if state.server_status.is_ready()
-                        && (panel_open || state.active_section == NavSection::Board)
-                    {
+                    if state.server_status.is_ready() && panel_open {
                         state.refresh_work(cx);
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces
@@ -4076,13 +3732,10 @@ mod tests {
             rules: None,
             inbox_enabled: false,
             data_capable: false,
-            claim_tags: None,
             temperament: None,
             color: None,
             avatar: None,
             team_role: None,
-            reports_to: None,
-            autopull_paused: false,
             model_tier: None,
             profile_id: None,
             model: None,

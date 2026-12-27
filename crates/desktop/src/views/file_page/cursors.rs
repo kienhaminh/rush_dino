@@ -19,7 +19,14 @@ use gpui_component::h_flex;
 use super::{FilePage, spawn_api};
 use crate::assets::{CURSOR_FILL, CURSOR_OUTLINE};
 use crate::models::AgentSummary;
-use crate::models::board::board_agent_name;
+
+fn board_agent_name(id: &str, agents: &[AgentSummary]) -> String {
+    agents
+        .iter()
+        .find(|a| a.matches_id(id))
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| id.to_owned())
+}
 use crate::models::cursors::{
     CURSOR_POLL, Change, CursorAction, CursorStatus, FileCursor, Glide, Spot, find_area,
     parked_spot, step_label,

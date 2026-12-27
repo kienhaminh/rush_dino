@@ -14,6 +14,7 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/columns-3-fill.svg"),
     ),
     (BOXES_FILL, include_bytes!("../assets/icons/boxes-fill.svg")),
+    (PLUG_FILL, include_bytes!("../assets/icons/plug-fill.svg")),
     (BRAIN_FILL, include_bytes!("../assets/icons/brain-fill.svg")),
     (
         MESSAGES_SQUARE_FILL,
@@ -44,6 +45,7 @@ const RUSH_ICONS: &[(&str, &[u8])] = &[
 pub const HOUSE_FILL: &str = "icons/house-fill.svg";
 pub const COLUMNS_3_FILL: &str = "icons/columns-3-fill.svg";
 pub const BOXES_FILL: &str = "icons/boxes-fill.svg";
+pub const PLUG_FILL: &str = "icons/plug-fill.svg";
 pub const SLIDERS_HORIZONTAL_FILL: &str = "icons/sliders-horizontal-fill.svg";
 pub const BRAIN_FILL: &str = "icons/brain-fill.svg";
 pub const MESSAGES_SQUARE_FILL: &str = "icons/messages-square-fill.svg";
@@ -96,6 +98,7 @@ mod tests {
             HOUSE_FILL,
             COLUMNS_3_FILL,
             BOXES_FILL,
+            PLUG_FILL,
             SLIDERS_HORIZONTAL_FILL,
             MESSAGES_SQUARE_FILL,
             CIRCLE_QUESTION_FILL,

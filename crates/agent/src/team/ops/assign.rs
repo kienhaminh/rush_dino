@@ -41,7 +41,6 @@ pub(crate) enum AssignmentRoute<'a> {
     Inbox,
     Direct(&'a str),
     Retriable(&'a str),
-    Board(&'a str),
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn assign_work_with_root(
@@ -152,14 +151,6 @@ pub(crate) async fn assign_work_with_root(
             ctx.root_run_id.clone().or_else(|| ctx.run_id.clone()),
             Some(next_hop),
         )
-    } else if matches!(route, AssignmentRoute::Board(_)) {
-        (
-            crate::team_board::BOARD_SENDER.to_owned(),
-            None,
-            direct_root.map(str::to_owned),
-            None,
-            None,
-        )
     } else {
         (
             OPERATOR_ID.to_owned(),
@@ -205,20 +196,11 @@ pub(crate) async fn assign_work_with_root(
             .send_operator_assignment_once(conversations, request_id, &agent_name, &title, options)
             .await;
     }
-    let delivered = match route {
-        AssignmentRoute::Board(task) => messages.send_board_task(task, options).await?,
-        _ => messages.send_structured(options).await?,
-    };
-
-    let group_root = delivered.root_chat_conversation_id.as_deref().filter(|id| {
-        matches!(route, AssignmentRoute::Board(_))
-            && crate::groups::wakes::group_of_conversation(id).is_some()
-    });
+    let delivered = messages.send_structured(options).await?;
     let conversation_id = direct_root
-        .or(group_root)
         .map(str::to_owned)
         .unwrap_or_else(|| agent_id.clone());
-    if direct_root.is_none() && group_root.is_none() {
+    if direct_root.is_none() {
         let title = format!("{agent_name}: {}", title_from(message));
         conversations
             .create_agent_conversation_with_id(&conversation_id, &title)

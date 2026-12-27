@@ -22,7 +22,6 @@ pub mod send_user;
 pub mod skill_load;
 pub mod skill_search;
 pub mod subagent;
-pub mod team_tasks;
 pub mod update_plan;
 pub mod web_fetch;
 pub mod web_search;
@@ -65,7 +64,6 @@ use runtime::RuntimeTool;
 use send_user::SendUserTool;
 use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
-use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
@@ -91,6 +89,7 @@ pub struct BuiltinToolContributor {
     pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
     pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
+    pub activity: Arc<crate::tool_activity::ToolActivityLog>,
     pub subagent_runner: Option<Arc<crate::engine::subagents::SubagentRunner>>,
 }
 
@@ -122,13 +121,15 @@ impl ToolContributor for BuiltinToolContributor {
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
                     .allowing_absolute_paths()
-                    .with_pool(self.pool.clone()),
+                    .with_pool(self.pool.clone())
+                    .with_activity(self.activity.clone()),
             ),
             Arc::new(
                 FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
                     .allowing_absolute_paths()
-                    .with_pool(self.pool.clone()),
+                    .with_pool(self.pool.clone())
+                    .with_activity(self.activity.clone()),
             ),
             Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
             Arc::new(GrepSearchTool::new(self.home_dir.clone()).starting_in_work()),
@@ -159,11 +160,6 @@ impl ToolContributor for BuiltinToolContributor {
             )),
             Arc::new(RenderUiTool),
             Arc::new(AppGuideTool),
-            Arc::new(TeamTasksTool::new(
-                self.pool.clone(),
-                self.message_store.clone(),
-                self.agent_manager.clone(),
-            )),
             Arc::new(ManageBotsTool::new(
                 BotAdmin::new(
                     self.pool.clone(),
@@ -260,7 +256,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
     check_schema::<subagent::SubagentTool>();
-    check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();

@@ -167,10 +167,13 @@ run_desktop() {
     run_cmd="run ${EXTRA_ARGS[*]}"
   fi
 
+  local watch_args=(-d 0.25 --why)
+  if [[ -t 1 && -n "${TERM:-}" && "${TERM:-}" != "dumb" ]]; then
+    watch_args+=(-c)
+  fi
+
   cargo watch \
-    -d 0.25 \
-    -c \
-    --why \
+    "${watch_args[@]}" \
     -w src \
     -w native \
     -w dino \
@@ -190,18 +193,19 @@ if [[ "$MODE" == "server" ]]; then
     SECRET="$(generate_secret)"
   fi
 
-  export RUSHDINO_URL="http://127.0.0.1:${API_PORT}"
+  SERVER_URL="http://127.0.0.1:${API_PORT}"
+  unset RUSHDINO_URL RUSHDINO_SERVER
   export RUSH_DINO_API_SECRET="$SECRET"
-  write_dev_env "$RUSHDINO_URL" "$SECRET"
+  write_dev_env "$SERVER_URL" "$SECRET"
 
   SERVER_BIN="${RUSHDINO_SERVER_BIN:-$ROOT/target/debug/rushdino}"
 
-  echo "[run] API:       $RUSHDINO_URL"
+  echo "[run] API:       $SERVER_URL"
   echo "[run] Env file:  $DEV_ENV_FILE"
   if [[ "$PAIR_MODE" == "1" ]]; then
     echo "[run] Pair mode: RUSHDINO_HOME=$PAIR_HOME"
     echo "[run] Approve:   RUSHDINO_HOME=\"$PAIR_HOME\" \"$SERVER_BIN\" pair approve <CODE>"
-    echo "[run] Or paste:  RUSHDINO_HOME=\"$PAIR_HOME\" \"$SERVER_BIN\" connect-code --url $RUSHDINO_URL"
+    echo "[run] Or paste:  RUSHDINO_HOME=\"$PAIR_HOME\" \"$SERVER_BIN\" connect-code --url $SERVER_URL"
   fi
 
   if [[ "$RUN_ONCE" == "1" ]]; then
@@ -213,7 +217,7 @@ if [[ "$MODE" == "server" ]]; then
       RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
       export RUSHDINO_HOME="$PAIR_HOME"
     fi
-    echo "[run] Starting server (--once) on ${RUSHDINO_URL}…"
+    echo "[run] Starting server (--once) on ${SERVER_URL}…"
     cd "$HOME"
     RUSHDINO_HOST=127.0.0.1 \
     RUSHDINO_PORT="$API_PORT" \
@@ -343,11 +347,12 @@ s.close()
       (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     fi
     if [[ "$PAIR_MODE" == "1" ]]; then
-      RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
+      env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$SERVER_BIN" init >/dev/null
     fi
     echo "[run] Starting server on ${RUSHDINO_URL}…"
     (
       cd "$HOME"
+      unset RUSHDINO_URL RUSHDINO_SERVER
       if [[ "$PAIR_MODE" == "1" ]]; then
         export RUSHDINO_HOME="$PAIR_HOME"
       fi
@@ -362,12 +367,13 @@ s.close()
     echo "[run] Ensuring rushdino-cli is built…"
     (cd "$ROOT" && cargo build -p rushdino-cli --bin rushdino)
     if [[ "$PAIR_MODE" == "1" ]]; then
-      RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
+      env -u RUSHDINO_URL -u RUSHDINO_SERVER RUSHDINO_HOME="$PAIR_HOME" "$ROOT/target/debug/rushdino" init >/dev/null
     fi
     echo "[run] Starting watched server on ${RUSHDINO_URL}…"
     SERVER_CMD="cargo build -p rushdino-cli --bin rushdino && cd \"$HOME\" && exec \"$ROOT/target/debug/rushdino\" start --foreground"
     (
       cd "$ROOT"
+      unset RUSHDINO_URL RUSHDINO_SERVER
       if [[ "$PAIR_MODE" == "1" ]]; then
         export RUSHDINO_HOME="$PAIR_HOME"
       fi

@@ -1,0 +1,10 @@
+{
+  "id": "software-factory",
+  "name": "Software Factory",
+  "version": "1.0.0",
+  "description": "Coding agent delegation and isolated git worktree workflows.",
+  "category": "coding",
+  "skills": ["cli-delegation", "git-worktrees"],
+  "connectors": [],
+  "botTemplates": []
+}

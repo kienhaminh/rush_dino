@@ -68,7 +68,6 @@ pub struct GroupsView {
     selected: Option<String>,
     feeds: HashMap<String, Entity<feed::GroupFeed>>,
     inspector: bool,
-    board: bool,
     loading: bool,
     generation: u64,
     connection: u64,
@@ -123,7 +122,6 @@ impl GroupsView {
                     this.selected = None;
                     this.feeds.clear();
                     this.inspector = false;
-                    this.board = false;
                     this.loading = false;
                     this.hydrate_from_cache(next_identity.as_ref());
                 }
@@ -153,7 +151,6 @@ impl GroupsView {
             &app_state,
             |this, _, event: &crate::state::OpenGroupChat, cx| {
                 this.selected = Some(event.0.clone());
-                this.board = false;
                 cx.notify();
             },
         );
@@ -179,7 +176,6 @@ impl GroupsView {
             selected: None,
             feeds: HashMap::new(),
             inspector: false,
-            board: false,
             loading: false,
             generation: 0,
             connection,
@@ -328,7 +324,6 @@ impl GroupsView {
                         theme::sidebar_row(format!("group-row-{}", g.id), selected, &rush)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected = Some(id.clone());
-                                this.board = false;
                                 this.app_state.update(cx, |s, cx| {
                                     s.active_group_id = Some(id.clone());
                                     s.active_group_title = Some(title.clone());
@@ -391,34 +386,10 @@ impl Render for GroupsView {
                 .clone();
             let group = self.list().iter().find(|g| g.id == id).cloned();
             let compact = window.viewport_size().width < px(1020.);
-            let show_details = self.inspector && !self.board && group.is_some();
-            feed.update(cx, |view, cx| view.set_layout(self.board, show_details, cx));
+            let show_details = self.inspector && group.is_some();
+            feed.update(cx, |view, cx| view.set_layout(show_details, cx));
             let share = theme::side_panel_share("group-details-share", show_details, window, cx);
-            let header = if self.board {
-                h_flex()
-                    .w_full()
-                    .h(crate::shell::WINDOW_HEADER_HEIGHT)
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .pl(crate::shell::row_start(
-                        px(16.),
-                        self.app_state.read(cx),
-                        window,
-                    ))
-                    .pr_4()
-                    .child(
-                        theme::toolbar_button("group-chat-back", &rush)
-                            .icon(gpui_kit_assets::IconName::ChevronLeft)
-                            .label("Chat")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.board = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(theme::toolbar_title(div().truncate()).child("Board"))
-                    .into_any_element()
-            } else if let Some(group) = group.as_ref() {
+            let header = if let Some(group) = group.as_ref() {
                 self.group_header(group, share, window, cx)
             } else {
                 div().into_any_element()
@@ -427,7 +398,7 @@ impl Render for GroupsView {
                 .size_full()
                 .child(header)
                 .child(div().flex_1().min_h_0().w_full().child(feed));
-            let toggle = (!self.board && group.is_some()).then(|| {
+            let toggle = group.is_some().then(|| {
                 crate::shell::details_toggle(
                     &self.app_state,
                     "group-details-toggle",

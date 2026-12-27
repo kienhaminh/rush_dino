@@ -180,6 +180,7 @@ async fn build_server(
         slug: "software-engineer".to_owned(),
         is_main: false,
         display_name: None,
+        team_role: None,
         description: "Offline agent".to_owned(),
         system_prompt: "Offline agent.".to_owned(),
         rules: None,
@@ -192,7 +193,6 @@ async fn build_server(
         model_tier: None,
         effort: None,
         inbox_enabled: true,
-        claim_tags: None,
         temperament: None,
     })
     .await

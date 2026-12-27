@@ -1,0 +1,10 @@
+{
+  "id": "design-studio",
+  "name": "Design Studio",
+  "version": "1.0.0",
+  "description": "Visual design, frontend aesthetics, and interaction polish skills.",
+  "category": "design",
+  "skills": ["visual-design", "frontend-design", "emil-design-eng"],
+  "connectors": [],
+  "botTemplates": []
+}

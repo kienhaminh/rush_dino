@@ -200,6 +200,7 @@ pub fn build_engine_deps(
         pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
         runtimes: registry.runtimes().clone(),
+        activity: registry.activity().clone(),
         subagent_runner: Some(subagent_runner.clone()),
     });
     for contributor in tool_contributors {

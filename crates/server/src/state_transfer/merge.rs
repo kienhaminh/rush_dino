@@ -20,15 +20,12 @@ use super::{
 pub(super) const KEPT_AS_IS: &[&str] = &[
     "conversation_change_meta",
     "conversation_changes",
-    // Aggregated days cannot be deduplicated against live cards in another home.
-    "deleted_task_counts",
     "dream_checkpoints",
     "fresh_install_bootstrap",
     "heartbeat_settings",
     "kg_meta",
     "memory_file_import",
     "operator",
-    "task_retention_policy",
 ];
 
 /// Tables keyed by a row number of their own: the bundle's rows get new numbers, and those this
@@ -91,7 +88,6 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.path != '' AND m.id <> s.id AND s.id NOT IN (SELECT id FROM main.spaces) GROUP BY s.id",
         refs: &[
             ("policy_revisions", "space_id"),
-            ("document_reviews", "space_id"),
             ("context_policy_bindings", "space_id"),
             ("bot_task_log", "space_id"),
             ("group_chats", "space_id"),
@@ -110,7 +106,6 @@ pub(super) const MATCHES: &[Match] = &[
                 AND m.external_thread_id = s.external_thread_id \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.channels) GROUP BY s.id",
         refs: &[
-            ("bot_tasks", "origin_channel_id"),
             ("channel_memory_items", "channel_id"),
             ("channel_messages", "channel_id"),
             ("channel_seats", "channel_id"),

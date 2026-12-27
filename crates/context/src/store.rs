@@ -376,7 +376,6 @@ pub struct BotGraphRecord {
     pub slug: String,
     pub display_name: String,
     pub description: String,
-    pub reports_to: Option<String>,
     pub updated_at: String,
 }
 
@@ -390,7 +389,7 @@ pub async fn sync_bot_in(conn: &mut SqliteConnection, rec: &BotGraphRecord) -> R
     upsert_node_in(
         conn,
         &UpsertNode {
-            id: id.clone(),
+            id,
             kind: NodeKind::Bot,
             layer: NodeLayer::Entity,
             summary: label,
@@ -404,40 +403,6 @@ pub async fn sync_bot_in(conn: &mut SqliteConnection, rec: &BotGraphRecord) -> R
         },
     )
     .await?;
-
-    deactivate_edges_by_src_rel_in(conn, &id, "reports_to", "bot updated", &rec.updated_at).await?;
-    if let Some(manager) = rec
-        .reports_to
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let mgr_id = bot_node_id(manager);
-        ensure_stub_node_in(
-            conn,
-            &mgr_id,
-            NodeKind::Bot,
-            NodeLayer::Entity,
-            ScopeKind::Team,
-            "",
-            &format!("@{manager}"),
-            &rec.updated_at,
-        )
-        .await?;
-        upsert_edge_in(
-            conn,
-            &UpsertEdge {
-                src: id,
-                dst: mgr_id,
-                rel: "reports_to".to_owned(),
-                edge_class: EdgeClass::Structural,
-                weight: 0.70,
-                provenance: EdgeProvenance::DbFk,
-                created_at: rec.updated_at.clone(),
-            },
-        )
-        .await?;
-    }
     Ok(())
 }
 
@@ -1801,7 +1766,7 @@ pub async fn record_telemetry(pool: &SqlitePool, rec: &TelemetryRecord) -> Resul
 /// Reads a single `bots` row on `conn` and synchronizes it into `kg_nodes` and `kg_edges`.
 pub async fn sync_bot_by_id_in(conn: &mut SqliteConnection, id: &str) -> Result<()> {
     let row = sqlx::query(
-        "SELECT id, slug, display_name, description, reports_to, updated_at FROM bots WHERE id = ?1",
+        "SELECT id, slug, display_name, description, updated_at FROM bots WHERE id = ?1",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
@@ -1814,7 +1779,6 @@ pub async fn sync_bot_by_id_in(conn: &mut SqliteConnection, id: &str) -> Result<
         slug: row.try_get("slug")?,
         display_name: row.try_get("display_name")?,
         description: row.try_get("description")?,
-        reports_to: row.try_get("reports_to")?,
         updated_at: row.try_get("updated_at")?,
     };
     sync_bot_in(conn, &rec).await

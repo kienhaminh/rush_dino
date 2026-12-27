@@ -3,7 +3,7 @@ title: "Groups"
 description: "Talk with multiple bots in one shared conversation."
 ---
 
-[Direct chats](bots.md) are best for one-on-one tasks. In a **Group** you keep several bots in one shared conversation, mention teammates with `@`, reply in context, and link longer work to the Board. The [chat beside a file](spaces.md) works the same way.
+[Direct chats](bots.md) are best for one-on-one conversations. In a **Group** you keep several bots in one shared conversation, mention teammates with `@`, and reply in context. Bots can also decide to create a group when multi-bot coordination benefits from a shared thread. The [chat beside a file](spaces.md) works the same way.
 
 ## Create or edit a group
 
@@ -15,7 +15,7 @@ To update a group, click its name above the conversation and choose **Edit group
 
 - Coordinating several specialists in one thread, such as an engineer bot and a reviewer bot.
 - Discussing or editing a shared Space file with multiple bots.
-- Keeping one record of what was decided and which Board cards were created.
+- Keeping one shared record of what was decided across the team.
 
 ## How messages are routed
 
@@ -34,5 +34,4 @@ To update a group, click its name above the conversation and choose **Edit group
 ## Good to know
 
 - **Members:** only bots in the group can read it and answer. Removing a bot cancels what was waiting for it there.
-- **The Board:** use `group_chat create_task` (or **Add task** in the group's board view) to create Kanban cards linked to the group. A card with an owner starts right away.
 - **Private context:** a bot keeps its direct chats with you out of the group.

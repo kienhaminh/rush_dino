@@ -273,6 +273,114 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('cannot be combined', result.stderr)
 
+    def test_server_does_not_inherit_remote_target_env_vars(self):
+        dev_env = self.root / 'tmp' / 'server-env.env'
+        self.env['RUSHDINO_DEV_ENV'] = str(dev_env)
+        self.env['RUSHDINO_URL'] = 'https://remote.example'
+        self.env['RUSHDINO_SERVER'] = 'remote'
+
+        self._write_stub(
+            'cargo',
+            f'''echo "cargo:$PWD:$*:url=${{RUSHDINO_URL:-}}:server=${{RUSHDINO_SERVER:-}}" >> "$LOG"
+if [[ "${{1:-}}" == "build" ]]; then
+  cat > "{self.root}/target/debug/rushdino" <<'SRV'
+#!/usr/bin/env bash
+echo "server:url=${{RUSHDINO_URL:-}}:server=${{RUSHDINO_SERVER:-}}:$*" >> "$LOG"
+SRV
+  chmod +x "{self.root}/target/debug/rushdino"
+fi
+exit 0
+''',
+        )
+
+        server_only = subprocess.run(
+            ['bash', str(self.script), '--server', '--once'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(server_only.returncode, 0, server_only.stderr + server_only.stdout)
+        saved_env = dict(
+            line.split('=', 1) for line in dev_env.read_text().splitlines() if '=' in line
+        )
+        self.assertEqual(saved_env.get('RUSHDINO_URL'), 'http://127.0.0.1:28848')
+        events = self.log.read_text().splitlines()
+        self.assertIn('server:url=:server=:start --foreground', events)
+
+        self.log.write_text('')
+        (self.root / 'target' / 'debug' / 'rushdino').unlink(missing_ok=True)
+        combined_env = self.env.copy()
+        combined_env.pop('RUSHDINO_URL', None)
+        combined_env['RUSHDINO_SERVER'] = 'remote'
+        server_pid_file = self.root / 'server.pid'
+        combined_env['SERVER_PID_FILE'] = str(server_pid_file)
+        self._write_stub('curl', '[[ -s "$SERVER_PID_FILE" ]]\n')
+        self._write_stub(
+            'cargo',
+            f'''echo "cargo:$PWD:$*:url=${{RUSHDINO_URL:-}}:server=${{RUSHDINO_SERVER:-}}" >> "$LOG"
+if [[ "${{1:-}}" == "build" ]]; then
+  cat > "{self.root}/target/debug/rushdino" <<'SRV'
+#!/usr/bin/env bash
+echo "server:url=${{RUSHDINO_URL:-}}:server=${{RUSHDINO_SERVER:-}}:$*" >> "$LOG"
+echo $$ > "$SERVER_PID_FILE"
+trap 'exit 0' TERM INT
+while true; do sleep 0.2; done
+SRV
+  chmod +x "{self.root}/target/debug/rushdino"
+fi
+exit 0
+''',
+        )
+
+        combined = subprocess.run(
+            ['bash', str(self.script), '--once'],
+            cwd=self.root,
+            env=combined_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(combined.returncode, 0, combined.stderr + combined.stdout)
+        combined_events = self.log.read_text().splitlines()
+        self.assertIn('server:url=:server=:start --foreground', combined_events)
+        desktop_events = [
+            line
+            for line in combined_events
+            if line.startswith(f"cargo:{self.root / 'crates' / 'desktop'}:run:url=http://127.0.0.1:")
+        ]
+        self.assertTrue(desktop_events, combined_events)
+
+    def test_desktop_watch_skips_clear_screen_without_tty(self):
+        dev_env = self.root / 'tmp' / 'rushdino-dev-server.env'
+        dev_env.write_text(
+            'RUSHDINO_URL=http://127.0.0.1:28848\n'
+            'RUSH_DINO_API_SECRET=deadbeef0123456789\n'
+        )
+        self.env['RUSHDINO_DEV_ENV'] = str(dev_env)
+        self.env.pop('TERM', None)
+
+        self._write_stub('cargo-watch', 'exit 0\n')
+        self._write_stub(
+            'cargo',
+            'echo "cargo:$*" >> "$LOG"\nexit 0\n',
+        )
+
+        result = subprocess.run(
+            ['bash', str(self.script), '--desktop'],
+            cwd=self.root,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        events = self.log.read_text().splitlines()
+        watch_calls = [line for line in events if line.startswith('cargo:watch ')]
+        self.assertEqual(len(watch_calls), 1, events)
+        self.assertNotIn(' -c ', f'{watch_calls[0]} ')
+
 
 if __name__ == '__main__':
     unittest.main()

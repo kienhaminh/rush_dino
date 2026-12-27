@@ -12,7 +12,6 @@ use rushdino_agent::channel_turn::channel_of_conversation;
 use rushdino_common::{AppError, Result};
 
 use super::platform::ChannelPlatformRegistry;
-use crate::attention_service::board_questions;
 
 const NEEDS_YOU_TITLE_CHARS: usize = 140;
 
@@ -165,34 +164,7 @@ pub(crate) async fn channel_work(
 
     needs_you.sort_by_key(|b| std::cmp::Reverse(b.0));
 
-    let board = board_questions(std::sync::Arc::new(pool.clone()), Some(channel_id)).await?;
-    let tasks = sqlx::query(
-        "SELECT id, title, status, assigned_agent, created_at, updated_at FROM bot_tasks \
-         WHERE origin_channel_id = ?1 \
-         ORDER BY id IN (SELECT value FROM json_each(?2)) DESC, created_at DESC LIMIT 100",
-    )
-    .bind(channel_id)
-    .bind(serde_json::json!(board.keys().collect::<Vec<_>>()).to_string())
-    .fetch_all(pool)
-    .await?;
-    let mut items: Vec<ChannelWorkItem> = needs_you.into_iter().map(|(_, item)| item).collect();
-    for row in tasks {
-        let id: String = row.get("id");
-        let assignee: Option<String> = row.get("assigned_agent");
-        items.push(ChannelWorkItem {
-            id: format!("task:{id}"),
-            kind: "task".to_owned(),
-            title: one_line(&row.get::<String, _>("title"), 200),
-            bot_name: assignee.as_deref().map(|bot| name_of(&names, bot)),
-            bot_id: assignee,
-            status: row.get("status"),
-            needs_you: board.contains_key(&id),
-            task_id: Some(id),
-            request_id: None,
-            created_at: stamp(instant(&row.get::<String, _>("created_at"))),
-            updated_at: stamp(instant(&row.get::<String, _>("updated_at"))),
-        });
-    }
+    let items: Vec<ChannelWorkItem> = needs_you.into_iter().map(|(_, item)| item).collect();
     Ok(items)
 }
 

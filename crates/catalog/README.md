@@ -53,7 +53,6 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [skill_search](tools/skill_search.yaml) | [SkillSearchTool](../agent/src/tools/skill_search.rs) |
 | [space](tools/space.yaml) | [SpaceTool](../server/src/agent_tools/spaces.rs) |
 | [subagent](tools/subagent.yaml) | [SubagentTool](../agent/src/tools/subagent.rs) |
-| [team_tasks](tools/team_tasks.yaml) | [TeamTasksTool](../agent/src/tools/team_tasks.rs) |
 | [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
 | [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
 | [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |

@@ -26,6 +26,8 @@ pub struct SkillRecord {
     /// Teammates that list the skill. Main can use any installed skill.
     pub used_by: Vec<SkillUser>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
 }
 
@@ -135,6 +137,12 @@ pub(crate) async fn upsert_user_skill(
             payload.name
         )));
     }
+    if let Some(plugin_id) = owning_plugin(state, &payload.name) {
+        return Err(AppError::Validation(format!(
+            "skill {:?} is managed by plugin {:?}; manage it from Plugins",
+            payload.name, plugin_id
+        )));
+    }
     let config = state.config();
     let skill = Skill {
         name: payload.name,
@@ -145,6 +153,7 @@ pub(crate) async fn upsert_user_skill(
         license: None,
         compatibility: None,
         playbook: None,
+        plugin_id: None,
     };
     match state.engine_opt() {
         Some(engine) => {
@@ -171,6 +180,12 @@ pub(crate) fn delete_user_skill(state: &AppState, name: &str) -> Result<()> {
             name
         )));
     }
+    if let Some(plugin_id) = owning_plugin(state, name) {
+        return Err(AppError::Validation(format!(
+            "skill {:?} is managed by plugin {:?}; manage it from Plugins",
+            name, plugin_id
+        )));
+    }
     match state.engine_opt() {
         Some(engine) => engine.delete_skill(name)?,
         None => offline_skill_manager(state).delete(name)?,
@@ -178,15 +193,40 @@ pub(crate) fn delete_user_skill(state: &AppState, name: &str) -> Result<()> {
     Ok(())
 }
 
+fn owning_plugin(state: &AppState, name: &str) -> Option<String> {
+    let engine = state.engine_opt();
+    let offline = engine.is_none().then(|| offline_skill_manager(state));
+    let skill_mgr = engine
+        .as_ref()
+        .map(|e| e.skill_manager())
+        .or(offline.as_ref())
+        .expect("skill manager available");
+    skill_mgr
+        .list()
+        .ok()?
+        .into_iter()
+        .find(|skill| skill.name == name)
+        .and_then(|skill| skill.plugin_id)
+}
+
 fn map_skill(config: &AppConfig, skill: Skill, used_by: Vec<SkillUser>) -> SkillRecord {
     let is_built_in = is_built_in_skill_name(&skill.name);
-    let path = config
-        .data_dir
-        .join("skills")
-        .join(&skill.name)
-        .join("SKILL.md")
-        .display()
-        .to_string();
+    let path = match skill.plugin_id.as_deref() {
+        Some(plugin_id) => config
+            .data_dir
+            .join("plugins")
+            .join(plugin_id)
+            .join("skills")
+            .join(&skill.name)
+            .join("SKILL.md"),
+        None => config
+            .data_dir
+            .join("skills")
+            .join(&skill.name)
+            .join("SKILL.md"),
+    }
+    .display()
+    .to_string();
     SkillRecord {
         enabled: !config.capabilities.disabled_skills.contains(&skill.name),
         path,
@@ -196,6 +236,7 @@ fn map_skill(config: &AppConfig, skill: Skill, used_by: Vec<SkillUser>) -> Skill
         tools: skill.tools.unwrap_or_default(),
         is_built_in,
         used_by,
+        plugin_id: skill.plugin_id,
         playbook: skill.playbook,
     }
 }

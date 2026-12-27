@@ -353,9 +353,7 @@ fn metapath_allowed(
                 return false;
             }
         }
-        if incoming_rel == Some("assigned_to")
-            && !matches!(edge.rel.as_str(), "reports_to" | "waiting_on")
-        {
+        if incoming_rel == Some("assigned_to") && edge.rel != "waiting_on" {
             return false;
         }
     }
@@ -443,22 +441,38 @@ fn build_seed_vector(
         }
     }
 
-    // 2. Active board work for viewer_bot (0.35)
-    let mut active_tasks: Vec<&KgNode> = graph
+    // 2. Active board work and recent teammate messages for viewer_bot (0.35)
+    let mut active_seeds: Vec<&KgNode> = graph
         .nodes()
         .filter(|n| {
-            n.kind == NodeKind::Task
-                && n.owner_bot.as_deref() == Some(input.viewer_bot.as_str())
-                && matches!(n.status.as_deref(), Some("in_progress" | "needs_you"))
+            n.owner_bot.as_deref() == Some(input.viewer_bot.as_str())
                 && viewer.is_visible(n)
+                && ((n.kind == NodeKind::Task
+                    && matches!(n.status.as_deref(), Some("in_progress" | "needs_you")))
+                    || (n.kind == NodeKind::Msg
+                        && n.scope_kind == ScopeKind::Team
+                        && !n.summary.starts_with("@operator -> ")
+                        && matches!(
+                            n.status.as_deref(),
+                            None | Some(
+                                "request"
+                                    | "handoff"
+                                    | "question"
+                                    | "blocker"
+                                    | "deliverable"
+                                    | "review_request"
+                                    | "comment"
+                                    | "pending"
+                            )
+                        )))
         })
         .collect();
-    active_tasks.sort_by(|a, b| b.event_at.cmp(&a.event_at).then_with(|| a.id.cmp(&b.id)));
-    active_tasks.truncate(6);
+    active_seeds.sort_by(|a, b| b.event_at.cmp(&a.event_at).then_with(|| a.id.cmp(&b.id)));
+    active_seeds.truncate(6);
 
-    if !active_tasks.is_empty() {
-        let share = 0.35 / (active_tasks.len() as f64);
-        for t in active_tasks {
+    if !active_seeds.is_empty() {
+        let share = 0.35 / (active_seeds.len() as f64);
+        for t in active_seeds {
             *raw.entry(t.id.clone()).or_insert(0.0) += share;
         }
     }

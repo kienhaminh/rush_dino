@@ -40,7 +40,7 @@ parameters:
       description: >-
         Message intent: request (default), handoff, question, deliverable, review_request, or blocker
     to:
-      description: Bot UUID from team_tasks list_agents. The address 'main' also selects Main.
+      description: Bot UUID from manage_bots list. The address 'main' also selects Main.
       type: string
   required:
     - to
@@ -51,7 +51,7 @@ discovery:
   aliases:
     - message teammate
     - delegate to bot
-  keywords: agent inbox direct assignment delegate work deliverable send message reply
+  keywords: agent inbox direct assignment delegate work deliverable send message reply blocked blocker
   examples:
     - assign work to a teammate
     - ask one teammate to review work and return findings

@@ -48,6 +48,8 @@ pub async fn get_agent(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAgentRequest {
     pub display_name: Option<String>,
+    #[serde(alias = "position")]
+    pub team_role: Option<String>,
     pub description: Option<String>,
     pub system_prompt: Option<String>,
     pub rules: Option<String>,
@@ -57,7 +59,6 @@ pub struct UpdateAgentRequest {
     pub avatar: Option<rushdino_agent::BotAvatarSpec>,
     pub inbox_enabled: Option<bool>,
     pub data_capable: Option<bool>,
-    pub claim_tags: Option<String>,
     pub temperament: Option<String>,
     pub profile_id: Option<String>,
     pub model: Option<String>,
@@ -74,6 +75,7 @@ pub async fn update_agent(
     let input = PersistTeammateInput {
         name: id.clone(),
         display_name: payload.display_name,
+        team_role: payload.team_role,
         description: payload.description,
         system_prompt: payload.system_prompt,
         rules: payload.rules,
@@ -83,7 +85,6 @@ pub async fn update_agent(
         avatar: payload.avatar,
         inbox_enabled: payload.inbox_enabled,
         data_capable: payload.data_capable.unwrap_or(false),
-        claim_tags: payload.claim_tags,
         temperament: payload.temperament,
         profile_id: payload.profile_id,
         model: payload.model,

@@ -67,20 +67,6 @@ pub enum GroupsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Create a Kanban task linked to a group
-    Task {
-        /// Group id
-        #[arg(long = "group", alias = "id")]
-        group: String,
-        #[arg(long)]
-        title: String,
-        #[arg(long, default_value = "")]
-        description: String,
-        #[arg(long, alias = "bot")]
-        assignee: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 pub async fn run(args: GroupsArgs) -> Result<()> {
@@ -174,33 +160,6 @@ pub async fn run(args: GroupsArgs) -> Result<()> {
             }
             let stopped = data["stopped"].as_u64().unwrap_or(0);
             println!("{} Stopped {stopped} group run(s).", "✔".green());
-        }
-        GroupsAction::Task {
-            group,
-            title,
-            description,
-            assignee,
-            json: raw,
-        } => {
-            let mut payload = json!({
-                "title": title,
-                "description": description,
-            });
-            if let Some(assignee) = assignee.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                payload["assignee"] = json!(assignee);
-            }
-            let path = format!("/api/groups/{}/tasks", segment(&group));
-            let data = client.post(&path, payload).await?;
-            if raw {
-                return print_json(&data);
-            }
-            let task_id = data["id"].as_str().unwrap_or("-");
-            println!(
-                "{} Created task {} in group {}",
-                "✔".green(),
-                task_id.bold(),
-                group
-            );
         }
     }
     Ok(())

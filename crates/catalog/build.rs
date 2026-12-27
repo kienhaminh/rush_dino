@@ -46,6 +46,7 @@ fn main() {
     compile_chat_prompts(&out);
     compile_tool_catalog(&out);
     compile_guide(&out);
+    compile_plugins(&out);
 }
 
 fn compile_chat_prompts(out: &Path) {
@@ -284,4 +285,112 @@ fn slug(heading: &str) -> String {
         }
     }
     slug.trim_matches('-').to_owned()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginManifestBuild {
+    id: String,
+    name: String,
+    version: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    category: String,
+    #[serde(default)]
+    skills: Vec<String>,
+}
+
+fn compile_plugins(out: &Path) {
+    let root = PathBuf::from("plugins");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    dirs.sort();
+
+    let mut code = String::from("pub static PLUGINS: &[CatalogPlugin] = &[\n");
+    let mut seen_ids = BTreeSet::new();
+
+    for dir in dirs {
+        let dir_name = dir.file_name().unwrap().to_str().unwrap();
+        let manifest_path = dir.join("plugin.json");
+        let manifest_raw = fs::read_to_string(&manifest_path)
+            .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
+        let manifest: PluginManifestBuild = serde_json::from_str(&manifest_raw)
+            .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
+        assert_eq!(
+            manifest.id, dir_name,
+            "plugin id {:?} must match folder {:?}",
+            manifest.id, dir_name
+        );
+        assert!(
+            !manifest.id.is_empty()
+                && manifest
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            "invalid plugin id {:?}",
+            manifest.id
+        );
+        assert!(seen_ids.insert(manifest.id.clone()), "duplicate plugin id");
+        for skill in &manifest.skills {
+            let skill_md = dir.join("skills").join(skill).join("SKILL.md");
+            assert!(
+                skill_md.is_file(),
+                "plugin {} lists missing skill {}",
+                manifest.id,
+                skill_md.display()
+            );
+        }
+
+        let mut files = Vec::new();
+        collect_plugin_files(&dir, &dir, &mut files);
+        files.sort();
+
+        writeln!(
+            code,
+            "    CatalogPlugin {{\n        id: {:?},\n        name: {:?},\n        version: {:?},\n        description: {:?},\n        category: {:?},\n        skills: &{:?},\n        manifest_json: {:?},\n        files: &[",
+            manifest.id,
+            manifest.name,
+            manifest.version,
+            manifest.description,
+            manifest.category,
+            manifest.skills,
+            manifest_raw,
+        )
+        .unwrap();
+        for rel in files {
+            let full = dir.join(&rel).canonicalize().unwrap();
+            writeln!(
+                code,
+                "            CatalogPluginFile {{ path: {:?}, contents: include_bytes!({:?}) }},",
+                rel,
+                full.to_string_lossy(),
+            )
+            .unwrap();
+        }
+        code.push_str("        ],\n    },\n");
+    }
+
+    code.push_str("];\n");
+    fs::write(out.join("plugins.rs"), code).unwrap();
+}
+
+fn collect_plugin_files(root: &Path, current: &Path, out: &mut Vec<String>) {
+    for entry in fs::read_dir(current).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_plugin_files(root, &path, out);
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push(rel);
+        }
+    }
 }

@@ -48,12 +48,6 @@ const NAV_ITEMS: [NavItem; 5] = [
         filled: crate::assets::BRAIN_FILL,
     },
     NavItem {
-        section: NavSection::Board,
-        id: "nav-board",
-        icon: KitIcon::Columns3,
-        filled: crate::assets::COLUMNS_3_FILL,
-    },
-    NavItem {
         section: NavSection::Channels,
         id: "nav-channels",
         icon: KitIcon::MessagesSquare,
@@ -64,6 +58,12 @@ const NAV_ITEMS: [NavItem; 5] = [
         id: "nav-spaces",
         icon: KitIcon::Boxes,
         filled: crate::assets::BOXES_FILL,
+    },
+    NavItem {
+        section: NavSection::Plugins,
+        id: "nav-plugins",
+        icon: KitIcon::Plug,
+        filled: crate::assets::PLUG_FILL,
     },
 ];
 

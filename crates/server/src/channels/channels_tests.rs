@@ -493,6 +493,7 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
             slug: "design".to_owned(),
             is_main: false,
             display_name: Some("Mica".to_owned()),
+            team_role: None,
             description: "Design specialist".to_owned(),
             system_prompt: "Help with UI.".to_owned(),
             rules: None,
@@ -505,7 +506,6 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
             model_tier: None,
             effort: None,
             inbox_enabled: true,
-            claim_tags: Some("design,ui".to_owned()),
             temperament: None,
         })
         .await

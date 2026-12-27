@@ -210,13 +210,8 @@ impl InboxDispatcher {
                         break;
                     }
                     let err_text = err.to_string();
-                    let tasks =
-                        crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone());
                     for msg in &batch {
                         self.fail_message(&msg.id, &err_text).await?;
-                        let _ = tasks
-                            .sync_from_message(&msg.id, crate::bot_tasks::BotTaskStatus::InProgress)
-                            .await;
                         tracing::warn!(
                             agent = %agent_id,
                             queue_key,
@@ -257,13 +252,6 @@ impl InboxDispatcher {
                     // Stopped on purpose: not the teammate's failure, nothing for Main to redo.
                     self.fail_message(&message.id, super::OPERATOR_CANCELLED)
                         .await?;
-                    let _ =
-                        crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-                            .sync_from_message(
-                                &message.id,
-                                crate::bot_tasks::BotTaskStatus::InProgress,
-                            )
-                            .await;
                     tracing::info!(
                         agent = %agent_id,
                         queue_key,
@@ -279,9 +267,6 @@ impl InboxDispatcher {
             if let Err(err) = processed {
                 let err_text = err.to_string();
                 let blocked = self.fail_message(&message.id, &err_text).await?;
-                let _ = crate::bot_tasks::BotTaskStore::new(self.turn.conversation.pool().clone())
-                    .sync_from_message(&message.id, crate::bot_tasks::BotTaskStatus::InProgress)
-                    .await;
                 if !blocked {
                     self.notify_of_teammate_failure(
                         &agent_id,

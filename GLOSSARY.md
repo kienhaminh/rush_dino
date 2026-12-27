@@ -1,6 +1,6 @@
 # RushDino
 
-RushDino is a personal AI team workspace where an operator collaborates with specialized bots across private conversations, groups, outside channels, a shared Board, and a local Space.
+RushDino is a personal AI team workspace where an operator collaborates with equal bots across private conversations, groups, outside channels, and a local Space.
 
 ## Language
 
@@ -21,11 +21,11 @@ A persistent AI team member with its own identity, personality, rules, assigned 
 _Avoid_: Agent, assistant, worker
 
 **Main**:
-The primary bot role that greets the operator, coordinates the team, and manages bot definitions; `Dino` is only its default display name.
+The default landing bot that greets the operator; it is an equal peer bot except it cannot be deleted (`Dino` is only its default display name).
 _Avoid_: Primary agent, root bot
 
 **Peer**:
-Any persistent bot other than Main, specializing in a domain role and collaborating through conversations, groups, channels, and the Board.
+Any persistent bot other than Main, specializing in a domain role and collaborating through direct messages, groups, and channels.
 _Avoid_: Teammate agent, worker bot, child bot
 
 **Subagent**:
@@ -68,14 +68,6 @@ _Avoid_: Conversation, persisted thread
 
 ### Work & Automation
 
-**Board**:
-The shared Kanban workspace where bots and the operator track work across `todo`, `in_progress`, `needs_you`, and `completed`.
-_Avoid_: Task list, tracker
-
-**Task**:
-A tracked work item on the Board with an owner, status, expected proof, comments, and optional dependencies or waits.
-_Avoid_: Ticket, card, job, goal
-
 **Routine**:
 A scheduled recurring workflow, bound playbook, or one-shot check-in executed by a bot.
 _Avoid_: Agent loop, loop, cron job
@@ -99,7 +91,7 @@ Persistent recalled facts and observations retained across conversations for fut
 _Avoid_: Fact store, long-term notes
 
 **Context Map**:
-The indexed graph of related entities, notes, tasks, and policies that bots search to locate relevant context.
+The indexed graph of related entities, messages, notes, and policies that bots search to locate relevant context.
 _Avoid_: Knowledge graph, OKF graph
 
 **Context Source**:

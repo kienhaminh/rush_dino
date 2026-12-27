@@ -5,7 +5,7 @@ use super::{
     Member, PostMessage, UpdateGroup,
 };
 use rushdino_common::{AppError, Result};
-use sqlx::{Row, SqliteConnection, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
 fn invalid(s: impl Into<String>) -> AppError {
@@ -241,25 +241,6 @@ async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<G
         parts: Vec::new(),
         working,
     }))
-}
-
-/// First working area declared on any in-progress board card linked to `group`, per bot.
-pub async fn working_areas(pool: &SqlitePool, group: &str) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT assigned_agent, json_extract(areas_json, '$[0]') \
-         FROM bot_tasks \
-         WHERE origin_group_id = ? AND status = 'in_progress' \
-           AND assigned_agent IS NOT NULL AND json_extract(areas_json, '$[0]') IS NOT NULL \
-         ORDER BY updated_at DESC",
-    )
-    .bind(group)
-    .fetch_all(pool)
-    .await?;
-    let mut areas = HashMap::new();
-    for (bot, area) in rows {
-        areas.entry(bot).or_insert(area);
-    }
-    Ok(areas)
 }
 
 /// The chat of a file: one group per file. Bots added since it was last used join it, except

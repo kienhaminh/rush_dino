@@ -33,7 +33,6 @@ pub(super) fn resolve_turn(
             AdmissionOrigin::Untrusted
             | AdmissionOrigin::Routine(_)
             | AdmissionOrigin::TelegramCardSelection
-            | AdmissionOrigin::GroupTask(_)
             | AdmissionOrigin::ChannelMessage(_),
             _,
         ) => TurnAuthority::Agent,
@@ -133,7 +132,7 @@ impl AgentEngine {
         let trigger_node_id = group_wake_msg_id
             .map(rushdino_context::msg_node_id)
             .or_else(|| match origin {
-                AdmissionOrigin::GroupTask(id) | AdmissionOrigin::ChannelMessage(id) => {
+                AdmissionOrigin::ChannelMessage(id) => {
                     Some(rushdino_context::msg_node_id(&id.to_string()))
                 }
                 _ => None,

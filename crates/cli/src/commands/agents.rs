@@ -52,6 +52,9 @@ pub struct CreateAgentArgs {
     pub name: String,
     #[arg(long)]
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (1-40 chars)
+    #[arg(long = "team-role", alias = "position")]
+    pub team_role: Option<String>,
     #[arg(long)]
     pub description: Option<String>,
     #[arg(long, alias = "system-prompt")]
@@ -91,6 +94,9 @@ pub struct UpdateAgentArgs {
     pub id: String,
     #[arg(long)]
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (1-40 chars)
+    #[arg(long = "team-role", alias = "position")]
+    pub team_role: Option<String>,
     #[arg(long)]
     pub description: Option<String>,
     #[arg(long = "system-prompt", alias = "prompt")]
@@ -103,8 +109,6 @@ pub struct UpdateAgentArgs {
     pub icon: Option<String>,
     #[arg(long)]
     pub color: Option<String>,
-    #[arg(long)]
-    pub claim_tags: Option<String>,
     /// fast, balanced or deep
     #[arg(long)]
     pub model_tier: Option<String>,
@@ -140,9 +144,20 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 for item in &items {
                     let id = item["id"].as_str().unwrap_or("-");
                     let display_name = item["name"].as_str().unwrap_or("-");
+                    let team_role = item["teamRole"].as_str().unwrap_or("");
                     let emoji = item["emoji"].as_str().unwrap_or("🤖");
                     let role = item["description"].as_str().unwrap_or("");
-                    println!("  {} {} ({})", emoji, display_name.bold(), id.dimmed());
+                    if team_role.is_empty() {
+                        println!("  {} {} ({})", emoji, display_name.bold(), id.dimmed());
+                    } else {
+                        println!(
+                            "  {} {} [{}] ({})",
+                            emoji,
+                            display_name.bold(),
+                            team_role.dimmed(),
+                            id.dimmed()
+                        );
+                    }
                     if !role.is_empty() {
                         println!("      {}", role.dimmed());
                     }
@@ -154,6 +169,7 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let CreateAgentArgs {
                 name,
                 display_name,
+                team_role,
                 description,
                 prompt,
                 rules,
@@ -176,6 +192,9 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 "modelTier": model_tier,
                 "create": new,
             });
+            if let Some(team_role) = team_role {
+                body["teamRole"] = json!(team_role);
+            }
             if let Some(description) = description {
                 body["description"] = json!(description);
             }
@@ -211,13 +230,13 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let UpdateAgentArgs {
                 id,
                 display_name,
+                team_role,
                 description,
                 system_prompt,
                 rules,
                 skills,
                 icon,
                 color,
-                claim_tags,
                 model_tier,
                 profile_id,
                 model,
@@ -228,13 +247,13 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let mut body = Map::new();
             for (key, value) in [
                 ("displayName", display_name),
+                ("teamRole", team_role),
                 ("description", description),
                 ("systemPrompt", system_prompt),
                 ("rules", rules),
                 ("skills", skills),
                 ("icon", icon),
                 ("color", color),
-                ("claimTags", claim_tags),
                 ("modelTier", model_tier),
                 ("profileId", profile_id),
                 ("model", model),

@@ -53,9 +53,6 @@ pub(crate) struct BotEditorState {
     _submit_on_enter: Subscription,
 }
 
-/// Inspector Work rows per page (web `BotPanelWork`).
-pub(crate) const WORK_PAGE_SIZE: usize = 5;
-
 #[derive(Clone)]
 pub(crate) struct PinnedStatusData {
     pub element_id: SharedString,
@@ -159,8 +156,6 @@ pub struct ChatView {
     inspector_open: bool,
     /// How much of the inspector is on screen, from this render's slide.
     pub(crate) inspector_share: f32,
-    /// Work rows shown in the inspector; grows by [`WORK_PAGE_SIZE`] with "Show more".
-    work_visible: usize,
     /// Inspector "Suggested" shortcuts folded away with Hide.
     suggested_hidden: bool,
     bot_editor: Option<BotEditorState>,
@@ -294,7 +289,6 @@ impl ChatView {
             model_picker,
             inspector_open: true,
             inspector_share: 1.0,
-            work_visible: WORK_PAGE_SIZE,
             suggested_hidden: false,
             bot_editor: None,
             bot_editor_dialog_open: false,
@@ -349,15 +343,6 @@ impl ChatView {
         &self.model_picker
     }
 
-    pub(crate) fn work_visible(&self) -> usize {
-        self.work_visible
-    }
-
-    pub(crate) fn show_more_work(&mut self, cx: &mut Context<Self>) {
-        self.work_visible += WORK_PAGE_SIZE;
-        cx.notify();
-    }
-
     pub(crate) fn suggested_hidden(&self) -> bool {
         self.suggested_hidden
     }
@@ -401,7 +386,7 @@ impl ChatView {
     }
 
     pub(crate) fn select_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
-        self.work_visible = WORK_PAGE_SIZE;
+        // Work queue removed alongside Kanban Board.
         self.app_state
             .update(cx, |state, cx| state.select_bot(Some(bot_id), cx));
         cx.notify();

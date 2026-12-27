@@ -32,7 +32,6 @@ pub(crate) fn allows_device_skills(ctx: &ToolContext) -> bool {
         && crate::channel_turn::channel_of_context(ctx).is_none()
         && ctx.telegram_card_dm_id.is_none()
         && ctx.channel_receipt_id.is_none()
-        && ctx.group_task_receipt.is_none()
         && ctx.loop_id.is_none()
         && ctx.pause_operator.is_none()
         && !ctx.channel_group

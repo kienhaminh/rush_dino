@@ -82,9 +82,6 @@ impl InboxDispatcher {
             .await?;
 
         let mut preloaded = Vec::new();
-        if message.content.contains("task") {
-            preloaded.push("team_tasks");
-        }
         if message.content.contains("auto-paused bot") {
             preloaded.push("manage_bots");
         }

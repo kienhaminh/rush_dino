@@ -206,7 +206,7 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
     .await
     .unwrap();
 
-    for (id, slug, desc, mgr) in [
+    for (id, slug, desc, _mgr) in [
         (main_id.as_str(), "main", "Lead", None),
         (coder_id, "coder", "Rust engineer", Some(main_id.as_str())),
         (
@@ -223,28 +223,12 @@ async fn tier1_causal_lineage_lifecycle_and_backfill_invariants() {
                 slug: slug.to_owned(),
                 display_name: slug.to_owned(),
                 description: desc.to_owned(),
-                reports_to: mgr.map(str::to_owned),
                 updated_at: now.to_owned(),
             },
         )
         .await
         .unwrap();
     }
-
-    sqlx::query(
-        "INSERT INTO bot_tasks (id, title, description, status, priority, assigned_agent, created_by, created_at, updated_at)
-         VALUES ('T-11', 'Split prefix_ephemeral', 'In crates/agent/src/engine/bootstrap.rs', 'in_progress', 'high', 'reviewer', 'main', ?1, ?1),
-                ('T-14', 'Stabilize TurnContext cache', 'Depends on T-11', 'in_progress', 'high', 'coder', 'main', ?1, ?1),
-                ('T-15', 'Subtask tests', 'Add test', 'todo', 'medium', 'coder', 'coder', ?1, ?1)",
-    )
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-    sqlx::query("UPDATE bot_tasks SET parent_id = 'T-14' WHERE id = 'T-15'")
-        .execute(&mut *tx)
-        .await
-        .unwrap();
 
     sync_bot_task_in(
         &mut tx,

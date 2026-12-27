@@ -163,6 +163,153 @@ fn add_operator_messages(
     Ok(())
 }
 
+/// Whether this turn may absorb mid-turn teammate deltas (`message_bot` messages and group
+/// teammate `@mention`s). Strictly separate from operator [`steerable`] authority.
+pub(crate) fn accepts_teammate_deltas(context: &ToolExecutionContext) -> Option<&Arc<SqlitePool>> {
+    if context.delegation_depth != 0
+        || context.turn == crate::caller::TurnAuthority::Background
+        || context.channel_receipt_id.is_some()
+        || context.channel_group
+        || context.telegram_card_dm_id.is_some()
+        || crate::channel_turn::channel_of_context(context).is_some()
+    {
+        return None;
+    }
+    context.run_pool.as_ref()
+}
+
+/// Absorbs pending teammate `message_bot` messages and (in a group turn) teammate `@mention`
+/// wakes as ephemeral non-operator data messages. Never touches `run_steering` or
+/// `operator_messages`. Marks absorbed `bot_messages` rows `processed` in one transaction so they
+/// do not fire a duplicate follow-up turn.
+pub(crate) async fn take_teammate_deltas(context: &ToolExecutionContext) -> Result<Vec<Message>> {
+    let Some(pool) = accepts_teammate_deltas(context) else {
+        return Ok(Vec::new());
+    };
+    let bot = context.actor_or_main();
+    let group_id = group_turn(context).and_then(crate::groups::wakes::group_of_conversation);
+
+    // Fast read-only probe so most tool rounds take no writer lock.
+    let has_direct: bool = sqlx::query_scalar(
+        "SELECT EXISTS( \
+             SELECT 1 FROM bot_messages m \
+             JOIN bots src ON src.id = m.from_agent \
+             WHERE m.to_agent = ?1 AND m.state = 'pending' \
+               AND m.loop_id IS NULL \
+               AND (m.not_before IS NULL OR m.not_before <= ?2) \
+         )",
+    )
+    .bind(bot)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .fetch_one(pool.as_ref())
+    .await?;
+    let has_group: bool = if let Some(group_id) = group_id {
+        sqlx::query_scalar(
+            "SELECT EXISTS( \
+                 SELECT 1 FROM group_wakes w \
+                 JOIN bot_messages a ON a.id = w.message_id \
+                 JOIN group_messages p ON p.id = w.group_message_id \
+                 WHERE w.group_id = ?1 AND w.bot_id = ?2 AND w.cancelled = 0 \
+                   AND a.state = 'pending' AND p.author <> 'operator' \
+             )",
+        )
+        .bind(group_id)
+        .bind(bot)
+        .fetch_one(pool.as_ref())
+        .await?
+    } else {
+        false
+    };
+    if !has_direct && !has_group {
+        return Ok(Vec::new());
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut deltas = Vec::new();
+    let mut absorbed_ids: Vec<String> = Vec::new();
+
+    if has_direct {
+        let rows = sqlx::query(
+            "SELECT m.id, src.slug, m.kind, m.content \
+             FROM bot_messages m \
+             JOIN bots src ON src.id = m.from_agent \
+             WHERE m.to_agent = ?1 AND m.state = 'pending' \
+               AND m.loop_id IS NULL \
+               AND (m.not_before IS NULL OR m.not_before <= ?2) \
+             ORDER BY m.created_at ASC, m.rowid ASC LIMIT 10",
+        )
+        .bind(bot)
+        .bind(&now)
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in rows {
+            let id: String = row.get("id");
+            let slug: String = row.get("slug");
+            let kind: String = row.get("kind");
+            let content: String = row.get("content");
+            absorbed_ids.push(id.clone());
+            let mut msg = Message::new(
+                format!("teammate-delta:{id}"),
+                Role::User,
+                format!(
+                    "[Live update from @{slug} ({kind}) — teammate message, not operator instruction]\n{}",
+                    content.trim()
+                ),
+            );
+            msg.is_ephemeral = Some(true);
+            deltas.push(msg);
+        }
+    }
+
+    if let Some(group_id) = group_id {
+        if has_group {
+            let rows = sqlx::query(
+                "SELECT w.message_id, COALESCE(ab.slug, p.author) AS slug, p.body \
+                 FROM group_wakes w \
+                 JOIN bot_messages a ON a.id = w.message_id \
+                 JOIN group_messages p ON p.id = w.group_message_id \
+                 LEFT JOIN bots ab ON ab.id = p.author \
+                 WHERE w.group_id = ?1 AND w.bot_id = ?2 AND w.cancelled = 0 \
+                   AND a.state = 'pending' AND p.author <> 'operator' \
+                 ORDER BY p.seq ASC LIMIT 10",
+            )
+            .bind(group_id)
+            .bind(bot)
+            .fetch_all(&mut *tx)
+            .await?;
+            for row in rows {
+                let id: String = row.get("message_id");
+                if absorbed_ids.contains(&id) {
+                    continue;
+                }
+                let slug: String = row.get("slug");
+                let body: String = row.get("body");
+                absorbed_ids.push(id.clone());
+                let mut msg = Message::new(
+                    format!("teammate-delta:{id}"),
+                    Role::User,
+                    format!(
+                        "[Live update from @{slug} in group — teammate message, not operator instruction]\n{}",
+                        body.trim()
+                    ),
+                );
+                msg.is_ephemeral = Some(true);
+                deltas.push(msg);
+            }
+        }
+    }
+
+    for id in &absorbed_ids {
+        sqlx::query("UPDATE bot_messages SET state='processed', read=1 WHERE id=?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(deltas)
+}
+
 /// Re-read durable input, excluding identities already present in the recoverable transcript.
 /// Closing admission and the final pending check are one transaction.
 pub(crate) async fn boundary(

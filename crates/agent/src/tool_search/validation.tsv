@@ -2,10 +2,10 @@
 space	Find my named project and list its saved deliverables.
 request_user_input	Ask me whether I prefer blue or orange before continuing.
 group_chat	Change the lead of our group chat and add a member.
-team_tasks	Mark the Kanban board card as blocked and record why.
+message_bot	Tell a teammate you are blocked and explain why.
 browser	Visit the signed-in site, select the account tab and capture the page.
 channel_send	Post the release announcement to our Telegram group.
-manage_bots	Update the researcher bot's role description and reporting line.
+manage_bots	Update the researcher bot's role description.
 routines	Create a recurring schedule for the bot to check the report weekly.
 channel_roles	From the operator chat, change a person’s role across the platform.
 generate_image	Draw a small watercolor fox and save the resulting PNG.

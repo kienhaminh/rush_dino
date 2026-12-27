@@ -154,6 +154,7 @@ pub fn bot_template(
         slug: name.to_owned(),
         is_main: false,
         display_name: None,
+        team_role: None,
         description: description.to_owned(),
         system_prompt: system_prompt.to_owned(),
         rules: None,
@@ -166,7 +167,6 @@ pub fn bot_template(
         model_tier: None,
         effort: None,
         inbox_enabled: true,
-        claim_tags: None,
         temperament: None,
     }
 }

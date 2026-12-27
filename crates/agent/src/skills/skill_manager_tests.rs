@@ -154,3 +154,48 @@ fn snapshot_rejects_skill_files_that_resolve_outside_the_skills_directory() {
         .to_string()
         .contains("outside the skills directory"));
 }
+
+#[test]
+fn discovers_enabled_plugin_skills_skips_disabled_and_prefers_local() {
+    let home = tempdir().unwrap();
+    let skills_dir = home.path().join("skills");
+    let plugins_dir = home.path().join("plugins");
+    fs::create_dir_all(&skills_dir).unwrap();
+    write_skill(
+        &plugins_dir.join("software-factory/skills"),
+        "git-worktrees",
+        "Plugin worktrees",
+        "Use worktrees.",
+    );
+    write_skill(
+        &plugins_dir.join("software-factory/skills"),
+        "shared-skill",
+        "From plugin",
+        "Plugin body.",
+    );
+    write_skill(&skills_dir, "shared-skill", "From local", "Local body.");
+    write_skill(
+        &plugins_dir.join("disabled-pack/skills"),
+        "hidden-skill",
+        "Hidden",
+        "Hidden body.",
+    );
+    fs::write(plugins_dir.join("disabled-pack/.disabled"), b"").unwrap();
+
+    let manager = SkillManager::new(skills_dir);
+    let listed = manager.list().unwrap();
+    let worktrees = listed.iter().find(|s| s.name == "git-worktrees").unwrap();
+    assert_eq!(worktrees.plugin_id.as_deref(), Some("software-factory"));
+
+    let shared = listed.iter().find(|s| s.name == "shared-skill").unwrap();
+    assert_eq!(shared.plugin_id, None);
+    assert_eq!(shared.description, "From local");
+    assert!(!listed.iter().any(|s| s.name == "hidden-skill"));
+
+    assert_eq!(manager.search("worktrees", 5).unwrap().len(), 1);
+    assert!(manager.search("hidden", 5).unwrap().is_empty());
+    assert_eq!(
+        manager.load("git-worktrees").unwrap().plugin_id.as_deref(),
+        Some("software-factory")
+    );
+}

@@ -9,16 +9,9 @@ use rushdino_common::{digest::sha256_null_delimited, Result};
 use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
-use crate::{
-    agent_message_store::{insert_structured, SendMessageOptions},
-    bot_tasks::BotTaskStore,
-};
+use crate::agent_message_store::{insert_structured, SendMessageOptions};
 
 pub const MIN_ACTED_COOLDOWN_SECS: i64 = 300;
-const PEER_TODO_STALE_MINUTES: i64 = 5;
-const PEER_STALE_MINUTES: i64 = 15;
-const MAIN_UNASSIGNED_MINUTES: i64 = 5;
-const MAIN_STALLED_HOURS: i64 = 2;
 const MAX_SUMMARY_LINES: usize = 12;
 
 pub(crate) const WAKE_PROMPT_TEXT: &str =
@@ -79,108 +72,16 @@ pub(crate) async fn backlog_snapshot(
 
 async fn backlog_snapshot_with_running(
     pool: &SqlitePool,
-    bot_id: &str,
+    _bot_id: &str,
     is_main: bool,
     now: DateTime<Utc>,
-    running_bots: &HashSet<String>,
+    _running_bots: &HashSet<String>,
 ) -> Result<Option<BacklogSnapshot>> {
     let now_str = now.to_rfc3339();
     let mut keys: Vec<String> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
 
     if is_main {
-        let unassigned: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT id, title, COALESCE(description, ''), updated_at FROM bot_tasks \
-             WHERE status = 'todo' \
-               AND (assigned_agent IS NULL OR assigned_agent = '') \
-               AND julianday(updated_at) <= julianday(?1) - (?2 / 1440.0) \
-             ORDER BY id LIMIT 25",
-        )
-        .bind(&now_str)
-        .bind(MAIN_UNASSIGNED_MINUTES as f64)
-        .fetch_all(pool)
-        .await?;
-        let has_unassigned = !unassigned.is_empty();
-        for (id, title, desc, updated) in unassigned {
-            keys.push(format!("task_unassigned:{id}:{updated}"));
-            let desc_part = if desc.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", clip(&desc, 240))
-            };
-            lines.push(format!(
-                "- unassigned todo task (>{MAIN_UNASSIGNED_MINUTES}m) {id}: \"{}\"{desc_part}",
-                clip(&title, 80)
-            ));
-        }
-        if has_unassigned {
-            let teammates: Vec<(String, String)> = sqlx::query_as(
-                "SELECT slug, COALESCE(description, '') FROM bots \
-                 WHERE is_main = 0 AND inbox_enabled = 1 \
-                   AND NOT EXISTS ( \
-                       SELECT 1 FROM auto_pause p \
-                       WHERE p.item_kind = 'agent' AND p.item_id = bots.id AND p.paused_at IS NOT NULL \
-                   ) \
-                 ORDER BY slug LIMIT 10",
-            )
-            .fetch_all(pool)
-            .await?;
-            if !teammates.is_empty() {
-                let roster = teammates
-                    .into_iter()
-                    .map(|(slug, desc)| {
-                        let d = clip(&desc, 48);
-                        if d.is_empty() {
-                            format!("@{slug}")
-                        } else {
-                            format!("@{slug} ({d})")
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                lines.push(format!("  Available teammates: {roster}"));
-            }
-        }
-
-        let stalled: Vec<(String, String, String, Option<String>, String)> = sqlx::query_as(
-            "SELECT id, title, COALESCE(description, ''), assigned_agent, updated_at FROM bot_tasks \
-             WHERE status = 'in_progress' \
-               AND julianday(updated_at) <= julianday(?1) - (?2 / 24.0) \
-             ORDER BY id LIMIT 25",
-        )
-        .bind(&now_str)
-        .bind(MAIN_STALLED_HOURS as f64)
-        .fetch_all(pool)
-        .await?;
-        for (id, title, desc, assignee, updated) in stalled {
-            if assignee
-                .as_deref()
-                .is_some_and(|a| running_bots.contains(a))
-            {
-                continue;
-            }
-            keys.push(format!("task_stalled:{id}:{updated}"));
-            let latest_note: Option<String> = sqlx::query_scalar(
-                "SELECT body FROM bot_task_notes WHERE task_id = ?1 \
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            )
-            .bind(&id)
-            .fetch_optional(pool)
-            .await?;
-            let mut detail = if desc.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", clip(&desc, 160))
-            };
-            if let Some(note) = latest_note {
-                detail.push_str(&format!(" (latest note: {})", clip(&note, 120)));
-            }
-            lines.push(format!(
-                "- stalled in_progress task (>{MAIN_STALLED_HOURS}h) {id}: \"{}\"{detail}",
-                clip(&title, 80)
-            ));
-        }
-
         let paused: Vec<(String, String, String)> = sqlx::query_as(
             "SELECT p.item_id, COALESCE(b.slug, p.item_id), COALESCE(p.paused_at, p.updated_at) \
              FROM auto_pause p LEFT JOIN bots b ON b.id = p.item_id \
@@ -231,51 +132,6 @@ async fn backlog_snapshot_with_running(
                 clip(&reason, 80)
             ));
         }
-    } else {
-        let assigned: Vec<(String, String, String, String, String)> = sqlx::query_as(
-            "SELECT id, title, COALESCE(description, ''), status, updated_at FROM bot_tasks \
-             WHERE assigned_agent = ?1 \
-               AND ((status = 'todo' \
-                     AND julianday(updated_at) <= julianday(?2) - (?4 / 1440.0)) \
-                    OR (status = 'in_progress' \
-                        AND julianday(updated_at) <= julianday(?2) - (?3 / 1440.0))) \
-             ORDER BY id LIMIT 25",
-        )
-        .bind(bot_id)
-        .bind(&now_str)
-        .bind(PEER_STALE_MINUTES as f64)
-        .bind(PEER_TODO_STALE_MINUTES as f64)
-        .fetch_all(pool)
-        .await?;
-        for (id, title, desc, status, updated) in assigned {
-            keys.push(format!("task:{id}:{status}:{updated}"));
-            let mut detail = if desc.trim().is_empty() {
-                String::new()
-            } else {
-                format!(" — {}", clip(&desc, 200))
-            };
-            if status == "todo" {
-                lines.push(format!(
-                    "- todo task (>{PEER_TODO_STALE_MINUTES}m) {id}: \"{}\"{detail}",
-                    clip(&title, 80)
-                ));
-            } else {
-                let latest_note: Option<String> = sqlx::query_scalar(
-                    "SELECT body FROM bot_task_notes WHERE task_id = ?1 \
-                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                )
-                .bind(&id)
-                .fetch_optional(pool)
-                .await?;
-                if let Some(note) = latest_note {
-                    detail.push_str(&format!(" (latest note: {})", clip(&note, 120)));
-                }
-                lines.push(format!(
-                    "- stalled in_progress task (>{PEER_STALE_MINUTES}m) {id}: \"{}\"{detail}",
-                    clip(&title, 80)
-                ));
-            }
-        }
     }
 
     if keys.is_empty() {
@@ -318,70 +174,6 @@ async fn bot_is_busy(pool: &SqlitePool, bot_id: &str, is_main: bool) -> Result<b
     Ok(has_active_run)
 }
 
-/// Dispatches an idle peer's oldest stale `todo` card directly as `system:board` instead of
-/// spending a generic Heartbeat wake turn.
-async fn try_direct_dispatch_stale_todo(
-    pool: &SqlitePool,
-    bot_id: &str,
-    now_str: &str,
-) -> Result<bool> {
-    let tasks = BotTaskStore::new(std::sync::Arc::new(pool.clone()));
-    if tasks.in_progress_count(bot_id).await? > 0 {
-        return Ok(false);
-    }
-    let stale_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM bot_tasks \
-         WHERE assigned_agent = ?1 AND status = 'todo' \
-           AND julianday(updated_at) <= julianday(?2) - (?3 / 1440.0) \
-         ORDER BY created_at ASC, id ASC LIMIT 1",
-    )
-    .bind(bot_id)
-    .bind(now_str)
-    .bind(PEER_TODO_STALE_MINUTES as f64)
-    .fetch_optional(pool)
-    .await?;
-    let Some(task_id) = stale_id else {
-        return Ok(false);
-    };
-    let Some(task) = tasks.get(&task_id).await? else {
-        return Ok(false);
-    };
-    let prompt = crate::team_board::task_brief(&task);
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let still_todo: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE id = ?1 AND assigned_agent = ?2 AND status = 'todo')",
-    )
-    .bind(&task_id)
-    .bind(bot_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    let already_queued: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM bot_messages WHERE to_agent = ?1 AND state IN ('pending', 'processing'))",
-    )
-    .bind(bot_id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if !still_todo || already_queued {
-        return Ok(false);
-    }
-    let msg_id = Uuid::new_v4().to_string();
-    insert_structured(
-        &mut tx,
-        SendMessageOptions {
-            id: Some(msg_id.clone()),
-            from: crate::team_board::BOARD_SENDER.into(),
-            to: bot_id.to_owned(),
-            content: prompt,
-            kind: Some("request".into()),
-            ..Default::default()
-        },
-    )
-    .await?;
-    BotTaskStore::mark_dispatched_in(&mut tx, &task_id, bot_id, &msg_id).await?;
-    tx.commit().await?;
-    Ok(true)
-}
-
 /// Checks eligible bots in SQLite and enqueues at most one coalesced `heartbeat` wake per bot
 /// whose pending backlog changed or whose cooldown elapsed. Uses zero LLM tokens when idle.
 #[cfg(test)]
@@ -394,7 +186,7 @@ pub async fn sweep_and_enqueue_wakes(
 }
 
 /// Same as [`sweep_and_enqueue_wakes`], skipping bots that currently own a running background
-/// process/script and directly dispatching stale `todo` cards for idle peers as `system:board`.
+/// process/script.
 pub async fn sweep_and_enqueue_wakes_with_processes(
     pool: &SqlitePool,
     now: DateTime<Utc>,
@@ -412,7 +204,6 @@ pub async fn sweep_and_enqueue_wakes_with_processes(
         "SELECT b.id, b.is_main \
          FROM bots b \
          WHERE (b.is_main = 1 OR b.inbox_enabled = 1) \
-           AND b.autopull_paused = 0 \
            AND NOT EXISTS ( \
                SELECT 1 FROM auto_pause p \
                WHERE p.item_kind = 'agent' AND p.item_id = b.id AND p.paused_at IS NOT NULL \
@@ -433,10 +224,6 @@ pub async fn sweep_and_enqueue_wakes_with_processes(
         let is_main: bool = row.get::<i64, _>("is_main") != 0;
 
         if running_bots.contains(&bot_id) || bot_is_busy(pool, &bot_id, is_main).await? {
-            continue;
-        }
-        if !is_main && try_direct_dispatch_stale_todo(pool, &bot_id, &now_str).await? {
-            enqueued += 1;
             continue;
         }
         let Some(snapshot) =

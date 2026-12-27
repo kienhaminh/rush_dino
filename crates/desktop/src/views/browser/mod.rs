@@ -985,7 +985,7 @@ impl BrowserPane {
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .px_3()
+            .px(crate::shell::HEADER_EDGE_INSET)
             .gap_2()
             .items_center()
             .child(toolbar_group(

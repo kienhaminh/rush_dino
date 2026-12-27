@@ -90,12 +90,9 @@ enum Command {
     /// Bots: list, get, create, update, assign work and delete
     #[command(aliases = ["agents", "bot", "bots"])]
     Agent(commands::agents::AgentsArgs),
-    /// Groups: list, inspect, post messages, stop turns and create tasks
+    /// Groups: list, inspect, post messages and stop turns
     #[command(alias = "groups")]
     Group(commands::groups::GroupsArgs),
-    /// Board tasks: list, create, update, dispatch and delete Kanban cards
-    #[command(alias = "tasks")]
-    Task(commands::tasks::TaskArgs),
     /// Recurring routines (agent loops): list, get, create, update, delete, trigger and view runs
     #[command(aliases = ["routines", "loop", "loops"])]
     Routine(commands::routines::RoutinesArgs),
@@ -113,6 +110,9 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
+    /// Plugins: list, install, enable, disable and remove
+    #[command(alias = "plugin")]
+    Plugins(commands::plugins::PluginsArgs),
     /// Inspect the desktop Space catalog
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
@@ -288,13 +288,13 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Session(args) => commands::sessions::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
         Command::Group(args) => commands::groups::run(args).await,
-        Command::Task(args) => commands::tasks::run(args).await,
         Command::Routine(args) => commands::routines::run(args).await,
         Command::Channel(args) => commands::channels::run(args).await,
         Command::Profile(args) => commands::profiles::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
+        Command::Plugins(args) => commands::plugins::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,

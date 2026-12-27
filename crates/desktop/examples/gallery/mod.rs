@@ -446,7 +446,6 @@ impl Gallery {
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
                 let columns = t::table_columns(&headers, &rows);
-                let text = t::table_text(&headers, &rows);
                 let cells = move || {
                     let draw = |row: &Vec<String>| {
                         row.iter()
@@ -458,7 +457,10 @@ impl Gallery {
                 let (header, body) = cells();
                 t::data_table("wide-table", &columns, header, body, r)
                     .viewable(cells)
-                    .copyable(move || text.clone())
+                    .menu(|menu, _, _| {
+                        menu.item(t::menu::MenuItem::new("Copy as CSV"))
+                            .item(t::menu::MenuItem::new("Copy as TSV"))
+                    })
             }))
             .child(
                 row("Pick several", r).child(

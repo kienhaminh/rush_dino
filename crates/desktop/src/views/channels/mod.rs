@@ -62,7 +62,6 @@ use crate::theme::{
     self, ActiveRushTheme as _, RushTheme, SmoothHoverExt as _, TYPE_MICRO, TYPE_SECONDARY,
     detail_heading, field_area, secondary_button,
 };
-use crate::views::board::board_dot;
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::inspector_box::{INSPECTOR_ROW_PAD_X, inspector_section};
 
@@ -788,14 +787,12 @@ impl ChannelsView {
     }
 
     fn open_work(&self, link: &WorkLink, cx: &mut Context<Self>) {
-        // A task opens its Board drawer; what needs the operator goes where the Attention
-        // List sends it (the Board).
-        let task_id = match link {
-            WorkLink::Task(id) => Some(id.clone()),
-            WorkLink::Attention => None,
-        };
-        self.app_state
-            .update(cx, |s, cx| s.open_board_task(task_id, cx));
+        match link {
+            WorkLink::Attention => {
+                self.app_state
+                    .update(cx, |s, cx| s.navigate(NavSection::Chat, cx));
+            }
+        }
     }
 }
 
@@ -1288,7 +1285,8 @@ impl ChannelsView {
             .w_full()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
-            .px(padding)
+            .pl(padding)
+            .pr(crate::shell::HEADER_EDGE_INSET)
             .items_center()
             .child(heading)
             .into_any_element()
@@ -1815,9 +1813,7 @@ fn work_row(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(rush.attention)
                 .child(dot(rush.attention_fill)),
-            ChipTone::Board(tone) => this
-                .text_color(rush.text_muted)
-                .child(board_dot(tone, *rush)),
+            ChipTone::Neutral => this.text_color(rush.text_muted).child(dot(rush.text_muted)),
         })
         .child(label);
     let link = item.link();

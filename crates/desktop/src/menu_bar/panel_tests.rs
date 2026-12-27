@@ -15,12 +15,13 @@ mod moves {
 
     use super::*;
 
-    fn waiting(tasks: usize) -> Vec<crate::models::BotTask> {
-        (0..tasks)
-            .map(|task| {
+    fn waiting_requests(count: usize) -> Vec<crate::models::InputRequest> {
+        (0..count)
+            .map(|i| {
                 serde_json::from_value(json!({
-                    "id": format!("t{task}"), "title": "Check the draft", "status": "needs_you",
-                    "assignedAgent": "main", "updatedAt": "2026-12-24T17:00:00Z",
+                    "requestId": format!("r{i}"),
+                    "agentId": "main",
+                    "payload": { "spec": { "kind": "question", "version": 1, "title": "Check the draft", "fields": [] } },
                 }))
                 .unwrap()
             })
@@ -152,7 +153,7 @@ mod moves {
         assert_eq!((whole.solid, whole.content), (1.0, 1.0));
 
         state.update(cx, |state, cx| {
-            state.bot_tasks = waiting(3);
+            state.needs_you = waiting_requests(3);
             cx.notify();
         });
         draw(cx);
@@ -170,9 +171,9 @@ mod moves {
         let small = frames(&view, 400, cx).last().unwrap().0.sheet.size.height;
 
         let mut heights = vec![small];
-        for tasks in [3, 0] {
+        for count in [3, 0] {
             state.update(cx, |state, cx| {
-                state.bot_tasks = waiting(tasks);
+                state.needs_you = waiting_requests(count);
                 cx.notify();
             });
             draw(cx);

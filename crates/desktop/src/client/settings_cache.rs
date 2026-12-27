@@ -15,9 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::models::chat::ServerHost;
-use crate::models::{
-    CliProviderStatus, ProviderProfileSummary, SubscriptionMetrics, TaskRetentionPolicy,
-};
+use crate::models::{CliProviderStatus, ProviderProfileSummary, SubscriptionMetrics};
 use crate::state::ServerIdentity;
 
 pub const SETTINGS_CACHE_PATH_ENV: &str = "RUSHDINO_DESKTOP_SETTINGS_CACHE_PATH";
@@ -88,8 +86,6 @@ pub struct CachedSettingsEntry {
     pub background_status: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub heartbeat_settings: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_retention: Option<TaskRetentionPolicy>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub usage_overviews: HashMap<String, Value>,
 }
@@ -297,11 +293,6 @@ mod tests {
                 base_url: None,
                 default_model: "gpt-5".into(),
             }]),
-            task_retention: Some(TaskRetentionPolicy {
-                archive_days: 7,
-                trim_days: 30,
-                delete_days: 90,
-            }),
             ..Default::default()
         };
         entry_a.set_credentials(&json!({

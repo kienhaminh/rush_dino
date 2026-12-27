@@ -66,10 +66,6 @@ impl TurnTools {
         let mut definition = crate::tool_registry::tool_to_definition(search.clone());
         for (name, hint) in [
             (
-                "team_tasks",
-                include_str!("../../catalog/prompts/tools/find-team-tasks.md"),
-            ),
-            (
                 "manage_bots",
                 include_str!("../../catalog/prompts/tools/find-manage-bots.md"),
             ),

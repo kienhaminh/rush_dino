@@ -18,21 +18,16 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManageBotsAction {
-    /// List Main and teammates, including descriptions, claim tags, auto-pause state and assigned skill names.
+    /// List Main and teammates, including descriptions, auto-pause state and assigned skill names.
     #[serde(alias = "list_agents")]
     List,
     /// Read a bot's profile (editable personality, rules and role on direct desktop requests).
     #[serde(alias = "get_agent")]
     Get,
-    /// What every bot is doing now, and requests waiting between bots.
-    #[serde(alias = "team_now")]
-    TeamStatus,
     /// Add a new bot; it greets the operator first.
     Create,
     /// Change a bot; fields you leave out keep their value.
     Update,
-    /// Set whom a bot reports to.
-    SetReportsTo,
     /// Clear a peer's automatic pause only when directly requested.
     Resume,
     /// Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from manage_bots list.
@@ -51,9 +46,14 @@ pub struct ManageBotsArgs {
     /// For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
     #[serde(alias = "agent_ids")]
     pub bot_ids: Option<Vec<String>>,
-    /// Name shown to people
+    /// Short personal name only (1-40 chars, e.g. `Minh`, `An`, `Linh`). Never append a role or
+    /// separator (` - `, ` – `, ` — `, ` · `, ` | `, `: `). Required on create.
     pub display_name: Option<String>,
-    /// Short team-visible label. Keep private instructions out.
+    /// Short position tag shown beside the bot's name (1-40 chars, e.g. `Media Lead`,
+    /// `Trưởng nhóm Media`, `QA Engineer`). Required on create.
+    #[serde(alias = "position")]
+    pub team_role: Option<String>,
+    /// One-line team-visible scope summary (<= 160 chars, separate from team_role). Keep private instructions out.
     pub description: Option<String>,
     /// Concise personality, omitting the generated name (empty string clears)
     pub system_prompt: Option<String>,
@@ -70,9 +70,6 @@ pub struct ManageBotsArgs {
     /// Accent color (empty string clears)
     pub color: Option<String>,
     pub avatar: Option<BotAvatarSpec>,
-    /// Tags of board work the bot picks up (an empty list clears)
-    #[serde(default, deserialize_with = "deserialize_names")]
-    pub claim_tags: Option<Vec<String>>,
     /// Whether the bot takes work from other bots
     pub inbox_enabled: Option<bool>,
     pub model_tier: Option<ModelTierArg>,
@@ -81,8 +78,6 @@ pub struct ManageBotsArgs {
     /// Pinned model id (empty string clears)
     pub model: Option<String>,
     pub effort: Option<EffortArg>,
-    /// Manager UUID from the roster. Use `main` for Main.
-    pub reports_to: Option<String>,
 }
 
 /// Peer profile management is scoped to other bots in a direct desktop chat.
@@ -123,7 +118,7 @@ impl TypedTool for ManageBotsTool {
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
         matches!(
             args.get("action").and_then(Value::as_str),
-            Some("list" | "list_agents" | "get" | "get_agent" | "team_status" | "team_now")
+            Some("list" | "list_agents" | "get" | "get_agent")
         )
     }
 
@@ -156,7 +151,6 @@ impl TypedTool for ManageBotsTool {
         }
         match args.action {
             ManageBotsAction::List => self.admin.list_roster().await,
-            ManageBotsAction::TeamStatus => self.admin.team_status().await,
             ManageBotsAction::Delete => {
                 let ids = match (args.bot_id, args.bot_ids) {
                     (Some(id), None) => vec![id],
@@ -183,25 +177,22 @@ impl TypedTool for ManageBotsTool {
                 self.admin.resume(ctx, &id).await?;
                 Ok(json!({"resumed":true,"bot_id":id,"agent_id":id}))
             }
-            ManageBotsAction::SetReportsTo => {
-                let id = require_non_empty(args.bot_id, "bot_id")?;
-                let (bot, manager) = self
-                    .admin
-                    .set_reports_to(ctx, &id, args.reports_to.as_deref())
-                    .await?;
-                Ok(json!({ "agent": bot, "reports_to": manager }))
-            }
             ManageBotsAction::Create | ManageBotsAction::Update => {
-                let bot = if matches!(args.action, ManageBotsAction::Create) {
+                let is_create = matches!(args.action, ManageBotsAction::Create);
+                let (bot, display_name, team_role) = if is_create {
                     // Older clients used bot_id/agent_id for the proposed address.
-                    require_non_empty(args.slug.or(args.bot_id), "slug")?
+                    let slug = require_non_empty(args.slug.or(args.bot_id), "slug")?;
+                    let display_name = require_non_empty(args.display_name, "display_name")?;
+                    let team_role = require_non_empty(args.team_role, "team_role")?;
+                    (slug, Some(display_name), Some(team_role))
                 } else {
-                    require_non_empty(args.bot_id, "bot_id")?
+                    let bot_id = require_non_empty(args.bot_id, "bot_id")?;
+                    (bot_id, args.display_name, args.team_role)
                 };
-                let reports_to = args.reports_to;
                 let input = PersistTeammateInput {
                     name: bot,
-                    display_name: args.display_name,
+                    display_name,
+                    team_role,
                     description: args.description,
                     system_prompt: args.system_prompt,
                     rules: args.rules,
@@ -211,7 +202,6 @@ impl TypedTool for ManageBotsTool {
                     color: args.color,
                     avatar: args.avatar,
                     inbox_enabled: args.inbox_enabled,
-                    claim_tags: args.claim_tags.map(|names| names.join(",")),
                     profile_id: args.profile_id,
                     model: args.model,
                     model_tier: args.model_tier.map(|tier| tier.as_str().to_owned()),
@@ -219,9 +209,9 @@ impl TypedTool for ManageBotsTool {
                     ..PersistTeammateInput::default()
                 };
                 let saved = if matches!(args.action, ManageBotsAction::Create) {
-                    self.admin.create(ctx, input, reports_to.as_deref()).await?
+                    self.admin.create(ctx, input).await?
                 } else {
-                    self.admin.update(ctx, input, reports_to.as_deref()).await?
+                    self.admin.update(ctx, input).await?
                 };
                 Ok(json!(saved))
             }

@@ -277,14 +277,6 @@ async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
     assert!(memory.concurrency_safe_for_args(&json!({"action": "read_self"})));
     assert!(!memory.concurrency_safe_for_args(&json!({"action": "update_self_notes"})));
 
-    let tasks =
-        crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "list"})));
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "get"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "update"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
-
     let routines = crate::tools::routines::RoutinesTool::new(pool, agents);
     assert!(routines.concurrency_safe_for_args(&json!({"action": "list"})));
     assert!(routines.concurrency_safe_for_args(&json!({"action": "get"})));

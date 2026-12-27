@@ -10,9 +10,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, StatefulInteractiveElement as _, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, RenderOnce, StatefulInteractiveElement as _, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Icon, WindowExt as _,
@@ -22,6 +22,7 @@ use gpui_component::{
     v_flex,
 };
 
+use super::menu::{DropdownMenu as _, Menu, MenuButton};
 use super::sideways::{
     SCROLLBAR_ROOM, SideScroll, Sideways, fade, measure, more_beside, on_surface, side_fade,
 };
@@ -81,6 +82,8 @@ const VIEW_PADDING: Pixels = px(42.0);
 
 /// A table's cells, header first.
 pub type TableCells = (Vec<AnyElement>, Vec<Vec<AnyElement>>);
+
+type TableMenu = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
 
 /// A table's contents as text, header first: tabs between cells and a line per row, so it
 /// pastes into a spreadsheet as cells. Rows may be ragged.
@@ -183,6 +186,7 @@ pub fn data_table(
         button: None,
         whole: None,
         text: None,
+        menu: None,
         surface: None,
         rush: *rush,
     }
@@ -201,6 +205,8 @@ pub struct DataTable {
     whole: Option<Rc<dyn Fn() -> TableCells>>,
     /// What the copy button puts on the clipboard.
     text: Option<Rc<dyn Fn() -> String>>,
+    /// Actions menu shown from a `⋯` button at the table's top right.
+    menu: Option<TableMenu>,
     /// `None` on the page, whose message row tints under the pointer.
     surface: Option<Hsla>,
     rush: RushTheme,
@@ -230,6 +236,13 @@ impl DataTable {
     /// is what the button copies (see [`table_text`]).
     pub fn copyable(mut self, text: impl Fn() -> String + 'static) -> Self {
         self.text = Some(Rc::new(text));
+        self
+    }
+
+    /// Lets the table open its actions from a `⋯` button at its top right, here and in its dialog
+    /// (replacing [`Self::copyable`] when both are set).
+    pub fn menu(mut self, build: impl Fn(Menu, &mut Window, &mut App) -> Menu + 'static) -> Self {
+        self.menu = Some(Rc::new(build));
         self
     }
 
@@ -361,6 +374,14 @@ fn copy_button(id: impl Into<ElementId>, text: Rc<dyn Fn() -> String>) -> Clipbo
         .accessibility_label("Copy table")
 }
 
+/// The `⋯` button that opens a table's actions menu.
+fn table_menu_button(id: impl Into<ElementId>, build: TableMenu) -> MenuButton {
+    corner_icon(id, gpui_kit_assets::IconName::Ellipsis, "Table actions")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+            build(menu.min_w(px(176.0)), window, cx)
+        })
+}
+
 impl RenderOnce for DataTable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rush = self.rush;
@@ -373,7 +394,8 @@ impl RenderOnce for DataTable {
             0 => px(0.0),
             buttons => BUTTON_ROOM * buttons as f32 + BUTTON_GAP,
         };
-        let always = usize::from(self.text.is_some()) + usize::from(self.button.is_some());
+        let has_action = self.menu.is_some() || self.text.is_some();
+        let always = usize::from(has_action) + usize::from(self.button.is_some());
         let least: Pixels = self.columns.iter().map(|col| col.min).sum();
         let roomy = sideways
             .shown()
@@ -388,14 +410,25 @@ impl RenderOnce for DataTable {
                 least
             };
         let width = widest + end + BAND_REACH * 2.0;
-        let copy = self.text.clone().map(|text| {
-            div()
-                .debug_selector(|| "table-copy".into())
-                .child(copy_button((self.id.clone(), "copy"), text))
-        });
+        let primary = if let Some(menu) = self.menu.clone() {
+            Some(
+                div()
+                    .debug_selector(|| "table-menu".into())
+                    .child(table_menu_button((self.id.clone(), "menu"), menu))
+                    .into_any_element(),
+            )
+        } else {
+            self.text.clone().map(|text| {
+                div()
+                    .debug_selector(|| "table-copy".into())
+                    .child(copy_button((self.id.clone(), "copy"), text))
+                    .into_any_element()
+            })
+        };
         let view = whole.map(|cells| {
             let columns = self.columns.clone();
             let text = self.text.clone();
+            let menu = self.menu.clone();
             div().debug_selector(|| "table-view".into()).child(
                 corner_icon(
                     (self.id.clone(), "view"),
@@ -403,7 +436,14 @@ impl RenderOnce for DataTable {
                     "View full table",
                 )
                 .on_click(move |_, window, cx| {
-                    view_table(columns.clone(), cells.clone(), text.clone(), window, cx);
+                    view_table(
+                        columns.clone(),
+                        cells.clone(),
+                        text.clone(),
+                        menu.clone(),
+                        window,
+                        cx,
+                    );
                 }),
             )
         });
@@ -423,7 +463,7 @@ impl RenderOnce for DataTable {
                         .justify_end()
                         .gap(BUTTON_GAP)
                         .children(self.button)
-                        .children(copy)
+                        .children(primary)
                         .children(view),
                 )
         });
@@ -457,6 +497,7 @@ fn view_table(
     columns: Vec<TableColumn>,
     cells: Rc<dyn Fn() -> TableCells>,
     text: Option<Rc<dyn Fn() -> String>>,
+    menu: Option<TableMenu>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -476,12 +517,20 @@ fn view_table(
         let needed = columns.iter().map(|col| col.max).sum::<Pixels>()
             + if tall { SCROLLBAR_ROOM } else { px(0.0) };
         let width = needed.max(DIALOG_WIDTH_MD - VIEW_PADDING).min(room.width);
+        let action = if let Some(menu) = menu.clone() {
+            Some(
+                div()
+                    .debug_selector(|| "whole-table-menu".into())
+                    .child(table_menu_button("whole-table-menu", menu))
+                    .into_any_element(),
+            )
+        } else {
+            text.clone()
+                .map(|text| copy_button("whole-table-copy", text).into_any_element())
+        };
         titled(
             dialog_frame(dialog, DialogWidth::Viewer(width + VIEW_PADDING), cx),
-            h_flex().gap_2().child(dialog_title(size)).children(
-                text.clone()
-                    .map(|text| copy_button("whole-table-copy", text)),
-            ),
+            h_flex().gap_2().child(dialog_title(size)).children(action),
         )
         .child(WholeTable {
             columns: columns.clone(),
@@ -758,5 +807,68 @@ mod tests {
         assert!(whole.size.width > px(1000.0), "every column has its room");
         assert!(whole.bottom() < px(700.0), "its end is inside the window");
         assert!(whole.top() > px(0.0));
+    }
+
+    struct MenuProbe(f32);
+
+    impl Render for MenuProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let headers = ["Cách chạy", "Phù hợp khi", "Rủi ro"]
+                .map(String::from)
+                .to_vec();
+            let text = "Muốn chạy liên tục mà không phải tự quản một máy riêng cho việc đó";
+            let rows = vec![["Railway", text, text].map(String::from).to_vec(); 60];
+            let columns = table_columns(&headers, &rows);
+            let cells = move || {
+                let draw = |row: &Vec<String>| {
+                    row.iter()
+                        .map(|cell| div().child(cell.clone()).into_any_element())
+                        .collect::<Vec<_>>()
+                };
+                (draw(&headers), rows.iter().map(draw).collect())
+            };
+            let (header, body) = cells();
+            let table = data_table("menu-probe", &columns, header, body, &RushTheme::light())
+                .viewable(cells)
+                .copyable(|| "the contents".to_owned())
+                .menu(|m, _, _| m.item(crate::theme::menu::MenuItem::new("Copy as CSV")));
+            div().w(px(self.0)).child(table)
+        }
+    }
+
+    #[gpui::test]
+    fn table_with_menu_shows_menu_button_and_keeps_it_in_dialog(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::init_theme(cx);
+        });
+        let probe = cx.new(|_| MenuProbe(1000.0));
+        let (_, cx) = cx.add_window_view(|window, cx| Root::new(probe.clone(), window, cx));
+        let draw = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update(|window, _| window.refresh());
+            }
+            cx.run_until_parked();
+        };
+        cx.simulate_resize(gpui::size(px(1200.0), px(700.0)));
+        draw(cx);
+        assert!(cx.debug_bounds("table-menu").is_some());
+        assert!(cx.debug_bounds("table-copy").is_none());
+
+        probe.update(cx, |probe, cx| {
+            probe.0 = 400.0;
+            cx.notify();
+        });
+        draw(cx);
+        let menu = cx
+            .debug_bounds("table-menu")
+            .expect("the menu button stays visible");
+        let view = cx.debug_bounds("table-view").expect("the table is cut off");
+        assert!(menu.right() < view.left(), "the two sit side by side");
+        cx.simulate_click(view.center(), Default::default());
+        draw(cx);
+        assert!(cx.debug_bounds("whole-table").is_some());
+        assert!(cx.debug_bounds("whole-table-menu").is_some());
     }
 }

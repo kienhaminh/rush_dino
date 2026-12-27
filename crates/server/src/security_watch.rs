@@ -38,7 +38,6 @@ const BOT_COLUMNS: &[&str] = &[
     "effort",
     "profile_id",
     "inbox_enabled",
-    "reports_to",
     "slug",
     "is_main",
 ];

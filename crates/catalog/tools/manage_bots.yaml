@@ -1,10 +1,10 @@
 name: manage_bots
 description: >-
-  Manage bots and inspect the team roster. Check `list` before creating. On direct desktop requests,
-  for create send slug and display_name, with duties in rules. Assign only verified skill names. For a
-  team, infer rules, claim_tags and reports_to for each role. Create managers first. Read get before
-  changing lasting duties. Route one-off work via team_tasks or message_bot. Roles share enabled
-  tools and cannot grant admin rights. Delete clearly requested peers in one call without reconfirming.
+  Manage bots and inspect the team roster. Check `list` before creating. Load the create-bot skill
+  before creating bots or a team. On direct desktop requests, for create send slug, display_name
+  and team_role, with duties in rules. Assign only verified skill names. Read get before changing
+  lasting duties. Route one-off work via message_bot or group_chat. Roles share enabled tools and
+  cannot grant admin rights. Delete clearly requested peers in one call without reconfirming.
   Clarify ambiguous targets.
 parameters:
   additionalProperties: false
@@ -12,22 +12,16 @@ parameters:
     action:
       oneOf:
         - const: list
-          description: List Main and teammates, including descriptions, claim tags, auto-pause state and assigned skill names.
+          description: List Main and teammates, including descriptions, auto-pause state and assigned skill names.
           type: string
         - const: get
           description: Read a bot's profile (editable personality, rules and role on direct desktop requests).
-          type: string
-        - const: team_status
-          description: What every bot is doing now, and requests waiting between bots.
           type: string
         - const: create
           description: Add a new bot; it greets the operator first.
           type: string
         - const: update
           description: Change a bot; fields you leave out keep their value.
-          type: string
-        - const: set_reports_to
-          description: Set whom a bot reports to.
           type: string
         - const: resume
           description: Clear a peer's automatic pause only when directly requested.
@@ -65,26 +59,27 @@ parameters:
             - color
           type: object
         - type: 'null'
-    claim_tags:
-      default: null
-      description: Tags of board work the bot picks up (an empty list clears)
-      items:
-        type: string
-      type:
-        - array
-        - 'null'
     color:
       description: Accent color (empty string clears)
       type:
         - string
         - 'null'
     description:
-      description: Short team-visible label. Keep private instructions out.
+      description: One-line team-visible scope summary (<= 160 chars, separate from team_role). Keep private instructions out.
       type:
         - string
         - 'null'
     display_name:
-      description: Name shown to people
+      description: >-
+        Short personal name only (1-40 chars, e.g. `Minh`, `An`, `Linh`). Never append a role or
+        separator (` - `, ` – `, ` — `, ` · `, ` | `, `: `). Required on create.
+      type:
+        - string
+        - 'null'
+    team_role:
+      description: >-
+        Short position tag shown beside the bot's name (1-40 chars, e.g. `Media Lead`,
+        `Trưởng nhóm Media`, `QA Engineer`). Required on create.
       type:
         - string
         - 'null'
@@ -140,11 +135,6 @@ parameters:
       type:
         - string
         - 'null'
-    reports_to:
-      description: Manager UUID from the roster. Use `main` for Main.
-      type:
-        - string
-        - 'null'
     rules:
       description: |-
         Lasting role contract in English covering four parts: (1) owned work and primary sources,
@@ -181,18 +171,17 @@ parameters:
     - action
   type: object
 discovery:
-  summary: Inspect the team roster and manage bots, their roles, instructions and reporting relationships.
+  summary: Inspect the team roster and manage bots, their roles, instructions and models.
   aliases:
     - manage bots
     - create bot
     - list bots
     - team roster
-    - team status
   keywords: >-
-    roster teammates list status create delete remove team bot definition reports manager model instructions configure rename
-    main resume role responsibilities inspect
+    roster teammates list create update delete remove team bot definition description model
+    instructions configure rename main resume role responsibilities inspect
   examples:
-    - list the team roster or check what every bot is doing
+    - list the team roster
     - add or delete teammates
     - resume a bot or inspect and edit its role instructions
     - read and update this bot's instructions

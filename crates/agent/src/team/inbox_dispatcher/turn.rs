@@ -184,18 +184,7 @@ impl InboxDispatcher {
             .upgrade()
             .ok_or_else(|| AppError::Agent("session context unavailable".to_owned()))?;
 
-        let mut scoped_ctx = session_ctx.workspace();
-        if message.from_agent == crate::team_board::BOARD_SENDER
-            || sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE last_message_id = ?1)",
-            )
-            .bind(&message.id)
-            .fetch_one(self.store.pool().as_ref())
-            .await
-            .unwrap_or(false)
-        {
-            scoped_ctx = scoped_ctx.with_at_hand(&["team_tasks"]);
-        }
+        let scoped_ctx = session_ctx.workspace();
 
         let (provider, child_config, identity) =
             self.resolve_teammate_model(&template, &message).await?;
@@ -370,7 +359,7 @@ impl InboxDispatcher {
         let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
         let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
         let is_operator_direct = matches!(message.from_agent.as_str(), "operator" | "user");
-        let mut user_content = if is_operator_direct {
+        let user_content = if is_operator_direct {
             message.content.clone()
         } else if crate::bot_greeting::is_greeting_sender(&message.from_agent) {
             crate::bot_greeting::turn_input()
@@ -381,11 +370,7 @@ impl InboxDispatcher {
         } else {
             peer_turn_input(&message, channel, provisional, same_thread)
         };
-        let group_task = !outside
-            && group_input.is_none()
-            && crate::group_work::attach_discussion(&pool, &message, &mut user_content).await?;
-        let internal_peer_assignment = !group_task
-            && group_input.is_none()
+        let internal_peer_assignment = group_input.is_none()
             && !outside
             && message.loop_id.is_none()
             && message.outside_sources.is_empty()
@@ -417,7 +402,7 @@ impl InboxDispatcher {
                 // Keep pre-turn Context Map audience aligned with `context_map::audience_for_context`.
                 audience: if outside || !message.outside_sources.is_empty() {
                     Audience::Outside
-                } else if group_task || internal_peer_assignment {
+                } else if internal_peer_assignment {
                     Audience::Team
                 } else {
                     Audience::Personal
@@ -443,20 +428,6 @@ impl InboxDispatcher {
             &mut prior_history,
         )
         .await?;
-        if !outside && !is_operator_direct && group_input.is_none() && message.loop_id.is_none() {
-            match crate::team_board::board_context(pool.clone(), agent_name, &message.id).await {
-                Ok(Some(board)) => {
-                    let mut notes =
-                        Message::new(format!("board:{}", message.id), Role::User, board);
-                    notes.is_ephemeral = Some(true);
-                    prior_history.push(notes);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(agent = agent_name, %error, "could not read task notes")
-                }
-            }
-        }
         let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());
         self.turn
             .conversation
@@ -652,7 +623,6 @@ impl InboxDispatcher {
                 }),
             generated_channel_images: None,
             internal_peer_assignment,
-            group_task_receipt: group_task.then(|| message.id.clone()),
             channel_receipt_id: (message.loop_id.is_none()
                 && crate::channel_turn::channel_of_sender(&message.from_agent).is_some())
             .then(|| message.id.clone()),
@@ -816,7 +786,6 @@ impl InboxDispatcher {
             self.store.mark_processed(&message.id).await?;
             return Ok(());
         }
-        self.settle_board_task(agent_name, &message).await;
         let sender_is_enabled_teammate = !self.turn.agent_manager.is_main(&message.from_agent)
             && self
                 .turn
@@ -838,20 +807,7 @@ impl InboxDispatcher {
         } else {
             message.from_agent.clone()
         };
-        let mut content = response.content.clone();
-        if should_wake_sender && deliverable_to == message.from_agent {
-            if let Some(request) = crate::team_board::completion_review(
-                pool.clone(),
-                &message.id,
-                agent_name,
-                &deliverable_to,
-            )
-            .await?
-            {
-                content.push_str("\n\n");
-                content.push_str(&request);
-            }
-        }
+        let content = response.content.clone();
         let reply_opts = SendMessageOptions {
             from: agent_name.to_owned(),
             to: deliverable_to,
@@ -900,27 +856,6 @@ impl InboxDispatcher {
         };
         if let Err(e) = self.task_memory.append_task(agent_name, entry).await {
             tracing::warn!(agent = agent_name, error = %e, "failed to write inbox task log");
-        }
-    }
-
-    /// Settles the board task a finished turn carried (the bot marks it itself; an unmarked
-    /// task goes to review) and hands the bot its next backlog task when it marked it done.
-    async fn settle_board_task(&self, agent_name: &str, message: &AgentMessage) {
-        match crate::team_board::settle_and_pull(
-            self.turn.conversation.pool().clone(),
-            &self.store,
-            agent_name,
-            message,
-        )
-        .await
-        {
-            Ok(crate::team_board::AfterTurn::Pulled { next, .. }) => {
-                tracing::info!(agent = agent_name, task = %next.id, "bot pulled its next board task");
-            }
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(agent = agent_name, message_id = %message.id, %error, "could not settle board task");
-            }
         }
     }
 
@@ -1058,8 +993,6 @@ impl InboxDispatcher {
             if !from_channel {
                 self.store.mark_processed(&message.id).await?;
             }
-            self.settle_board_task(&self.turn.agent_manager.get_main().id, message)
-                .await;
         }
         Ok(())
     }

@@ -14,8 +14,8 @@ use crate::{
     map_builder::{estimate_tokens, InMemoryGraph},
     store::{get_snapshot, record_telemetry, TelemetryRecord},
     types::{
-        gmsg_node_id, mem_node_id, msg_node_id, note_node_id, task_node_id, truncate_summary,
-        EdgeClass, KgNode, MapSelectedEdge, NodeKind, TelemetrySignal, ViewerScope,
+        gmsg_node_id, mem_node_id, msg_node_id, truncate_summary, EdgeClass, KgNode,
+        MapSelectedEdge, NodeKind, TelemetrySignal, ViewerScope,
     },
 };
 
@@ -99,83 +99,7 @@ fn raw_id<'a>(canonical_id: &'a str, prefix: &str) -> &'a str {
 
 async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
     match node.kind {
-        NodeKind::Task => {
-            let tid = raw_id(&node.id, "task:");
-            let row = sqlx::query(
-                "SELECT id, title, description, status, priority, assigned_agent, expected_proof,
-                        labels_json, areas_json, created_by, created_at, updated_at, completed_at
-                 FROM bot_tasks WHERE id = ?1",
-            )
-            .bind(tid)
-            .fetch_optional(pool)
-            .await?;
-
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-
-            let notes = sqlx::query(
-                "SELECT id, author, kind, body, created_at
-                 FROM bot_task_notes WHERE task_id = ?1
-                 ORDER BY created_at DESC, rowid DESC LIMIT 12",
-            )
-            .bind(tid)
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .map(|r| {
-                let body: String = r.get("body");
-                json!({
-                    "id": r.get::<String, _>("id"),
-                    "author": r.get::<String, _>("author"),
-                    "kind": r.get::<String, _>("kind"),
-                    "body": truncate_summary(&body, 400),
-                    "createdAt": r.get::<String, _>("created_at"),
-                })
-            })
-            .collect::<Vec<_>>();
-
-            let wait: Option<serde_json::Value> = None;
-
-            let evidence = sqlx::query(
-                "SELECT summary, urls_json, merged_json, verification_pending
-                 FROM task_evidence WHERE task_id = ?1",
-            )
-            .bind(tid)
-            .fetch_optional(pool)
-            .await?
-            .map(|r| {
-                let urls_raw: String = r.get("urls_json");
-                let merged_raw: String = r.get("merged_json");
-                json!({
-                    "summary": r.get::<Option<String>, _>("summary"),
-                    "urls": serde_json::from_str::<Value>(&urls_raw).unwrap_or_else(|_| json!([])),
-                    "merged": serde_json::from_str::<Value>(&merged_raw).unwrap_or_else(|_| json!([])),
-                    "verificationPending": r.get::<i64, _>("verification_pending") == 1,
-                })
-            });
-
-            let desc: String = row.get("description");
-            let labels_raw: String = row.get("labels_json");
-            let areas_raw: String = row.get("areas_json");
-            Ok(json!({
-                "title": row.get::<String, _>("title"),
-                "description": truncate_summary(&desc, 2000),
-                "status": row.get::<String, _>("status"),
-                "priority": row.get::<String, _>("priority"),
-                "assignedAgent": row.get::<Option<String>, _>("assigned_agent"),
-                "expectedProof": row.get::<Option<String>, _>("expected_proof"),
-                "labels": serde_json::from_str::<Value>(&labels_raw).unwrap_or_else(|_| json!([])),
-                "areas": serde_json::from_str::<Value>(&areas_raw).unwrap_or_else(|_| json!([])),
-                "createdBy": row.get::<String, _>("created_by"),
-                "createdAt": row.get::<String, _>("created_at"),
-                "updatedAt": row.get::<String, _>("updated_at"),
-                "completedAt": row.get::<Option<String>, _>("completed_at"),
-                "notes": notes,
-                "wait": wait,
-                "evidence": evidence,
-            }))
-        }
+        NodeKind::Task | NodeKind::Note => Ok(json!({ "summary": node.summary })),
         NodeKind::Msg => {
             let mid = raw_id(&node.id, "msg:");
             let row = sqlx::query(
@@ -224,52 +148,7 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
                 "createdAt": row.get::<String, _>("created_at"),
             }))
         }
-        NodeKind::Note => {
-            let nid = raw_id(&node.id, "note:");
-            let row = sqlx::query(
-                "SELECT task_id, author, kind, body, reply_to_note_id, created_at
-                 FROM bot_task_notes WHERE id = ?1",
-            )
-            .bind(nid)
-            .fetch_optional(pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-            let body: String = row.get("body");
-            Ok(json!({
-                "taskId": row.get::<String, _>("task_id"),
-                "author": row.get::<String, _>("author"),
-                "kind": row.get::<String, _>("kind"),
-                "body": truncate_summary(&body, 1500),
-                "replyToNoteId": row.get::<Option<String>, _>("reply_to_note_id"),
-                "createdAt": row.get::<String, _>("created_at"),
-            }))
-        }
-        NodeKind::Review => {
-            let rid = raw_id(&node.id, "review:");
-            let row = sqlx::query(
-                "SELECT space_id, path, revision, task_id, reviewer, status, comment, created_at, decided_at
-                 FROM document_reviews WHERE id = ?1",
-            )
-            .bind(rid)
-            .fetch_optional(pool)
-            .await?;
-            let Some(row) = row else {
-                return Ok(json!({ "summary": node.summary }));
-            };
-            Ok(json!({
-                "spaceId": row.get::<String, _>("space_id"),
-                "path": row.get::<String, _>("path"),
-                "revision": row.get::<String, _>("revision"),
-                "taskId": row.get::<String, _>("task_id"),
-                "reviewer": row.get::<String, _>("reviewer"),
-                "status": row.get::<String, _>("status"),
-                "comment": row.get::<Option<String>, _>("comment"),
-                "createdAt": row.get::<String, _>("created_at"),
-                "decidedAt": row.get::<Option<String>, _>("decided_at"),
-            }))
-        }
+        NodeKind::Review => Ok(json!({ "summary": node.summary })),
         NodeKind::Mem => {
             let rid = raw_id(&node.id, "mem:");
             let row = sqlx::query(
@@ -320,7 +199,7 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
         NodeKind::Bot => {
             let bid = raw_id(&node.id, "bot:");
             let row = sqlx::query(
-                "SELECT slug, display_name, description, claim_tags, reports_to
+                "SELECT slug, display_name, description
                  FROM bots WHERE id = ?1 OR slug = ?1 COLLATE NOCASE LIMIT 1",
             )
             .bind(bid)
@@ -333,8 +212,6 @@ async fn load_node_detail(pool: &SqlitePool, node: &KgNode) -> Result<Value> {
                 "slug": row.get::<String, _>("slug"),
                 "displayName": row.get::<Option<String>, _>("display_name"),
                 "description": row.get::<String, _>("description"),
-                "claimTags": row.get::<Option<String>, _>("claim_tags"),
-                "reportsTo": row.get::<Option<String>, _>("reports_to"),
             }))
         }
         NodeKind::Anchor | NodeKind::Wait => Ok(json!({
@@ -786,11 +663,6 @@ pub async fn search_context_map(
             let pattern = format!("%{escaped}%");
             for (sql, to_node_id, weight) in [
                 (
-                    "SELECT id FROM bot_tasks WHERE title LIKE ?1 ESCAPE '#' OR description LIKE ?1 ESCAPE '#' ORDER BY updated_at DESC LIMIT 8",
-                    task_node_id as fn(&str) -> String,
-                    1.0,
-                ),
-                (
                     "SELECT id FROM bot_messages WHERE content LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
                     msg_node_id as fn(&str) -> String,
                     0.9,
@@ -799,11 +671,6 @@ pub async fn search_context_map(
                     "SELECT id FROM group_messages WHERE body LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
                     gmsg_node_id as fn(&str) -> String,
                     0.9,
-                ),
-                (
-                    "SELECT id FROM bot_task_notes WHERE body LIKE ?1 ESCAPE '#' ORDER BY created_at DESC LIMIT 8",
-                    note_node_id as fn(&str) -> String,
-                    0.8,
                 ),
             ] {
                 if let Ok(ids) = sqlx::query_scalar::<_, String>(sql)
@@ -826,11 +693,6 @@ pub async fn search_context_map(
             // SQLite's built-in LIKE only case-folds ASCII; filter non-ASCII terms (e.g. Vietnamese) in Rust.
             for (sql, to_node_id, weight) in [
                 (
-                    "SELECT id, COALESCE(title, '') || ' ' || COALESCE(description, '') FROM bot_tasks ORDER BY updated_at DESC LIMIT 200",
-                    task_node_id as fn(&str) -> String,
-                    1.0,
-                ),
-                (
                     "SELECT id, COALESCE(content, '') FROM bot_messages ORDER BY created_at DESC LIMIT 200",
                     msg_node_id as fn(&str) -> String,
                     0.9,
@@ -839,11 +701,6 @@ pub async fn search_context_map(
                     "SELECT id, COALESCE(body, '') FROM group_messages ORDER BY created_at DESC LIMIT 200",
                     gmsg_node_id as fn(&str) -> String,
                     0.9,
-                ),
-                (
-                    "SELECT id, COALESCE(body, '') FROM bot_task_notes ORDER BY created_at DESC LIMIT 200",
-                    note_node_id as fn(&str) -> String,
-                    0.8,
                 ),
             ] {
                 if let Ok(rows) = sqlx::query_as::<_, (String, String)>(sql)

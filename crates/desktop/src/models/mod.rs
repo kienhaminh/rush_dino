@@ -1,5 +1,4 @@
 pub mod agents;
-pub mod board;
 pub mod brain;
 pub mod canvas;
 pub mod chat;
@@ -7,7 +6,7 @@ pub mod cursors;
 pub mod export;
 pub mod markdown;
 pub mod media;
-pub mod pull_request;
+pub mod plugins;
 pub mod settings;
 pub mod setup;
 pub mod sheet;
@@ -16,9 +15,7 @@ pub mod spaces;
 pub mod video_media;
 
 pub use agents::*;
-pub use board::*;
 pub use chat::*;
-pub use pull_request::*;
 pub use settings::*;
 pub use setup::*;
 pub use spaces::*;

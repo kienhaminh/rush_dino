@@ -279,11 +279,6 @@ mod tests {
             },
             ToolContext {
                 desktop_turn: true,
-                group_task_receipt: Some("task-1".into()),
-                ..Default::default()
-            },
-            ToolContext {
-                desktop_turn: true,
                 loop_id: Some("routine-1".into()),
                 ..Default::default()
             },

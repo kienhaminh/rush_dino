@@ -1741,7 +1741,6 @@ struct CachedDirectBot in src/client/app_cache.rs
 struct CachedFileDetail in src/client/app_cache.rs
 struct CachedJsonEntry in src/client/app_cache.rs
 struct CachedSettingsEntry in src/client/settings_cache.rs
-struct CachedTaskNotes in src/client/app_cache.rs
 struct ChatsCache in src/client/app_cache.rs
 struct ComposerDraft in src/client/composer_drafts.rs
 struct ComposerToken in src/client/composer_drafts.rs
@@ -1808,3 +1807,26 @@ struct PickedPoint in src/browser/mod.rs
 struct PinOverlaySpec in src/browser/mod.rs
 struct PinReply in src/browser/pins.rs
 struct Pos in src/browser/cef_tab.rs
+
+[level 16]
+field InstallPluginRequest.id
+field InstallPluginRequest.path
+field PluginRecord.bot_template_count
+field PluginRecord.category
+field PluginRecord.connector_count
+field PluginRecord.description
+field PluginRecord.enabled
+field PluginRecord.id
+field PluginRecord.installed
+field PluginRecord.installed_at
+field PluginRecord.name
+field PluginRecord.official
+field PluginRecord.skills
+field PluginRecord.source
+field PluginRecord.version
+field PluginsListResponse.items
+field SkillRecord.plugin_id
+field UpdatePluginRequest.enabled
+route /api/plugins
+route /api/plugins/install
+route /api/plugins/{}
