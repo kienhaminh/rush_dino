@@ -16,9 +16,19 @@ Use `manage_bots` with `action: list` to find the target and avoid unintended du
 
 ## Choose what changes
 
-- A name change edits only `display_name`. A title change edits only `team_role`. Keep the two separate, e.g. `Minh` and `Trưởng nhóm Media`. A title grants no authority.
+- A name change edits only `display_name`. A title change edits only `team_role`. A title grants no authority.
 - When the operator changes what the bot does or how it decides, edit `system_prompt`. Replace superseded duties. Update the public `description` if teammates should route work differently. Keep the title unless the request changes it too.
 - If “role” could mean either a title or a different job, use the requested outcome to decide. Ask only when the difference remains material and unclear.
+
+## Choose a job title
+
+The badge beside each name answers “Who should I ask?” For a team request, read all targeted profiles first. Compare the work each bot owns.
+
+Honor an explicit title or language request. Otherwise write `team_role` in English Title Case, even when replying in another language.
+
+- Pick one primary occupation in **one word**, like `Developer`, `Designer` or `Manager`. Keep other duties in the instructions.
+- If that word is ambiguous on this team, add **one** distinguishing word, as in `Web Developer` and `iOS Developer`.
+- Before saving, check the whole requested roster, including existing titles. Use one or two words per badge. Drop any qualifier that doesn't change who gets the work.
 
 ## Design the behavior before writing
 
@@ -32,7 +42,7 @@ For example, a buyer asked to “be careful with quotes” needs to distinguish 
 
 ## Write the profile
 
-- `create` with an unused lowercase ASCII `slug` (hyphens allowed), a personal `display_name` and a short `team_role` in the operator's language. Keep defaults unless requested. Set permanent temperament only at creation.
+- `create` with an unused lowercase ASCII `slug` (hyphens allowed), a personal `display_name` and a `team_role`. Keep defaults unless requested. Set permanent temperament only at creation.
 - `description` is one public line about when to involve the bot. Directory metadata stays out of its instructions.
 - `system_prompt` is the editable body of `instructions.md`. Write the role, key judgments and boundaries once, using Markdown headings when helpful. Omit the generated identity, temperament and shared guidance.
 - `update` with `bot_id`, `expected_revision` from `get` and changed fields only. Replace the affected wording in place. Send each revised field in full, preserving unrelated text, language and examples. Clear fields only on explicit request.
