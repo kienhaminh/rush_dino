@@ -1453,19 +1453,31 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
-/// A file of My Space shows what it is; any other link leaves the app.
+/// A file of My Space or on this computer shows what it is; any other link leaves the app.
 fn link_icon(url: &str) -> Icon {
     match message_link(url) {
         MessageLink::SpaceFile { path, .. } => Icon::new(crate::views::composer::path_icon(&path)),
+        MessageLink::LocalFile(path) => {
+            Icon::new(crate::views::composer::path_icon(&path.to_string_lossy()))
+        }
         _ => Icon::new(IconName::ExternalLink),
     }
 }
 
 /// A web address as a person reads it: no scheme, `www.` or trailing slash. A file of My Space
-/// goes by its path there.
+/// goes by its path there; a local file abbreviates the home directory to `~/`.
 fn link_address(url: &str) -> String {
-    if let MessageLink::SpaceFile { path, .. } = message_link(url) {
-        return path;
+    match message_link(url) {
+        MessageLink::SpaceFile { path, .. } => return path,
+        MessageLink::LocalFile(path) => {
+            if let Some(home) = dirs::home_dir()
+                && let Ok(rel) = path.strip_prefix(&home)
+            {
+                return format!("~/{}", rel.display());
+            }
+            return path.display().to_string();
+        }
+        _ => {}
     }
     let bare = url
         .strip_prefix("https://")
@@ -2065,7 +2077,9 @@ mod tests {
         assert!(is_openable_message_link("https://docs.rushdino.app"));
         assert!(is_openable_message_link("http://localhost:8080"));
         assert!(is_openable_message_link("rushdino://space/s1/readme.md"));
-        assert!(!is_openable_message_link("file:///tmp/out.png"));
+        assert!(is_openable_message_link("file:///tmp/out.png"));
+        assert!(!is_openable_message_link("file:///etc/passwd"));
+        assert!(!is_openable_message_link("file://evil.example/a.mp4"));
         assert!(!is_openable_message_link("~/Desktop/shot.png"));
         assert!(!is_openable_message_link("assets/pic.jpeg"));
     }

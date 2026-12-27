@@ -12,9 +12,9 @@ Start from the operator's question. Work coarse-to-fine, listen to native audio 
 
 ## Choose the source
 
-- **My Space** — Locate the exact relative path with `space` → `list_files`, then use `video`. A `.rdvideo` project preview reflects the timeline; only a rendered MP4 proves what was exported.
+- **My Space** — Locate the exact relative path with `space` → `list_files`, then use `video`. A `.rdvideo` project preview reflects the timeline; only a rendered MP4 proves what was exported. Editing in RushDino's built-in Video Editor (`.rdvideo`) requires the source video to be in My Space.
 - **Chat attachment** — Pass the revision ID from the conversation's `rushdino://source/` link to `context_source` as `source_id`, reuse it for follow-ups, and cite the returned link.
-- **Server workspace** — Use `view_image` on the allowed local path (`frame_sec` or `frame_times`, up to 12 moments per picture). A web URL is not a local path.
+- **Server workspace** — Use `view_image` on the allowed local path (`frame_sec` or `frame_times`, up to 12 moments per picture). A web URL is not a local path. If the operator wants to edit a file outside My Space inside RushDino's Video Editor, ask them to add it to My Space first; otherwise link any local export outside Space as `[name](file:///absolute/path)`.
 
 ## Understand (coarse to fine)
 

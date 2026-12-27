@@ -5652,7 +5652,7 @@ fn brain_fixture() -> BrainData {
         in_project(record(
             "rec-schema",
             "memory",
-            "Schema changes go in new migrations only, such as `crates/common/migrations/20270121000000_initial.sql`.",
+            "Schema changes go in new migrations only, such as `crates/common/migrations/20270124000000_initial.sql`.",
             1,
             "2026-11-18T09:00:00Z",
         )),

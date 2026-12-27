@@ -103,7 +103,7 @@ pub(crate) async fn dispatch_tool_calls(
     let mut allowed: Vec<ToolCall> = Vec::new();
     let mut evidence: Option<String> = None;
 
-    for call in calls {
+    for mut call in calls {
         let tool = registry.get(&call.name);
         let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
         let is_status_poll = tool
@@ -112,6 +112,62 @@ pub(crate) async fn dispatch_tool_calls(
         if let Some(refusal) = guard.refusal(&call, max_per_turn, is_status_poll) {
             refused.push((call, refusal));
             continue;
+        }
+        if call.name == "send_user" {
+            let runtime_home = rushdino_common::init::default_home_dir();
+            let user_home = crate::safety::link_check::env_user_home();
+            let check_local_disk = exec_ctx.active_runtime().is_none();
+            if let Some(raw_text) = call.arguments.get("text").and_then(|v| v.as_str()) {
+                let normalized = crate::safety::link_check::normalize_links(
+                    raw_text,
+                    Some(&runtime_home),
+                    user_home.as_deref(),
+                );
+                if normalized != raw_text {
+                    call.arguments["text"] = serde_json::Value::String(normalized);
+                }
+            }
+            let mut broken = if let Some(text) = call.arguments.get("text").and_then(|v| v.as_str())
+            {
+                crate::safety::link_check::check_links(
+                    text,
+                    exec_ctx.run_pool.as_deref(),
+                    Some(&runtime_home),
+                    check_local_disk,
+                )
+                .await
+            } else {
+                Vec::new()
+            };
+            if let Some(ui_text) = call.arguments.get("ui").and_then(|v| v.as_str()) {
+                broken.extend(
+                    crate::safety::link_check::check_ui_links(
+                        ui_text,
+                        exec_ctx.run_pool.as_deref(),
+                        Some(&runtime_home),
+                        check_local_disk,
+                    )
+                    .await,
+                );
+            }
+            if let Some(refusal) = guard.hold_broken_links(&call.name, &broken) {
+                refused.push((call, refusal));
+                continue;
+            }
+        } else if call.name == "render_ui" {
+            let runtime_home = rushdino_common::init::default_home_dir();
+            let check_local_disk = exec_ctx.active_runtime().is_none();
+            let broken = crate::safety::link_check::check_ui_links(
+                &call.arguments.to_string(),
+                exec_ctx.run_pool.as_deref(),
+                Some(&runtime_home),
+                check_local_disk,
+            )
+            .await;
+            if let Some(refusal) = guard.hold_broken_links(&call.name, &broken) {
+                refused.push((call, refusal));
+                continue;
+            }
         }
         let outbound = tool
             .as_ref()

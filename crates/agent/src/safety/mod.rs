@@ -10,6 +10,7 @@ mod concurrency;
 mod delivery;
 pub mod grounding;
 pub mod input_validation;
+pub mod link_check;
 mod maintenance;
 
 pub(crate) use attention_guard::evaluate_proactive_in;

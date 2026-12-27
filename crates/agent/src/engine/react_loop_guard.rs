@@ -210,6 +210,30 @@ impl TurnGuard {
         })
     }
 
+    /// Holds a `send_user` / `render_ui` call once for broken or blocked file links (see
+    /// [`crate::safety::link_check`]): sending the exact same link again lets it through.
+    pub(crate) fn hold_broken_links(
+        &mut self,
+        tool: &str,
+        broken: &[crate::safety::link_check::BrokenLink],
+    ) -> Option<Refusal> {
+        let new: Vec<crate::safety::link_check::BrokenLink> = broken
+            .iter()
+            .filter(|item| !self.held.contains(&format!("link\0{tool}\0{}", item.href)))
+            .cloned()
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        for item in &new {
+            self.held.insert(format!("link\0{tool}\0{}", item.href));
+        }
+        Some(Refusal {
+            kind: "broken_link",
+            message: crate::safety::link_check::hold_message(&new),
+        })
+    }
+
     /// Shuts `tool` out for the rest of the turn when `kind` will not clear within it.
     pub(crate) fn record_failure(&mut self, tool: &str, kind: &str) {
         if shuts_out_for_turn(kind) {

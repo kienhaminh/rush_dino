@@ -632,6 +632,21 @@ impl ApiClient {
     pub fn local_space_path(&self, id: &str, path: &str) -> Result<PathBuf, ApiError> {
         local_disk::resolve(&self.local_space_root(id)?, path).map_err(error)
     }
+    /// Returns the Space-relative `/` path if `target` resolves inside Space `id`'s local root.
+    pub fn local_space_relative_path(&self, id: &str, target: &std::path::Path) -> Option<String> {
+        let root = self.local_space_root(id).ok()?.canonicalize().ok()?;
+        let canonical = target.canonicalize().ok()?;
+        let rel = canonical.strip_prefix(&root).ok()?;
+        let parts: Vec<String> = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(seg) => seg.to_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect();
+        let joined = parts.join("/");
+        crate::models::spaces::space_relative_path(&joined).then_some(joined)
+    }
     async fn send_catalog(&self, id: &str, b: &Binding, action: &str) -> Result<(), ApiError> {
         let entries = if matches!(action, "link" | "relink" | "sync") {
             let _disk = self.gate(id).disk.clone().lock_owned().await;

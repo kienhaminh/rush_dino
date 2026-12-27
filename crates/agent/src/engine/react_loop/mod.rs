@@ -232,6 +232,7 @@ async fn drive(
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
     let mut memory_recheck = false;
+    let mut link_recheck = false;
     let mut final_step_noted = false;
     let mut iteration = 0;
     // A routine run asks the user at its limit whether to keep going (`run_pause`); keeping
@@ -332,7 +333,7 @@ async fn drive(
         let mut continuation_messages = Vec::new();
         let mut content = String::new();
         let mut thinking: Option<String> = None;
-        let response = loop {
+        let mut response = loop {
             if !continuation_messages.is_empty()
                 && inject_steering(exec_ctx, &mut messages, &archived, false).await?
             {
@@ -483,6 +484,39 @@ async fn drive(
                     let _ = tx.send(StreamingEvent::DraftReset).await;
                 }
                 continue;
+            }
+            if !response.content.is_empty() {
+                let runtime_home = rushdino_common::init::default_home_dir();
+                let user_home = crate::safety::link_check::env_user_home();
+                response.content = crate::safety::link_check::normalize_links(
+                    &response.content,
+                    Some(&runtime_home),
+                    user_home.as_deref(),
+                );
+                if !link_recheck && iteration < limit {
+                    let check_local_disk = exec_ctx.active_runtime().is_none();
+                    let broken = crate::safety::link_check::check_links(
+                        &response.content,
+                        exec_ctx.run_pool.as_deref(),
+                        Some(&runtime_home),
+                        check_local_disk,
+                    )
+                    .await;
+                    if !broken.is_empty() {
+                        link_recheck = true;
+                        let mut reminder = Message::new(
+                            Uuid::new_v4().to_string(),
+                            Role::User,
+                            crate::safety::link_check::recheck_prompt(&broken),
+                        );
+                        reminder.is_ephemeral = Some(true);
+                        messages.push(reminder);
+                        if let Some(tx) = tool_events {
+                            let _ = tx.send(StreamingEvent::DraftReset).await;
+                        }
+                        continue;
+                    }
+                }
             }
             if inject_steering(exec_ctx, &mut messages, &archived, true).await? {
                 last_sent_user_content = None;

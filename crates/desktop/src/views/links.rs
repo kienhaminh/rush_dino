@@ -268,6 +268,12 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             };
             let _ = target.update(cx, |state, cx| state.open_file(&space_id, &path, cx));
         }
+        MessageLink::LocalFile(path) => {
+            let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
+                return;
+            };
+            let _ = target.update(cx, |state, cx| open_local_file_link(state, path, cx));
+        }
         MessageLink::External => {
             if is_web_url(href) && crate::browser::AVAILABLE {
                 open_in_built_in_browser(href, cx);
@@ -276,6 +282,32 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             }
         }
         MessageLink::Ignored => {}
+    }
+}
+
+fn open_local_file_link(state: &mut AppState, path: PathBuf, cx: &mut gpui::Context<AppState>) {
+    let personal_id = crate::models::spaces::FolderSpace::PERSONAL_ID;
+    if let Some(rel) = state
+        .api
+        .as_ref()
+        .and_then(|api| api.local_space_relative_path(personal_id, &path))
+    {
+        state.open_file(personal_id, &rel, cx);
+        return;
+    }
+    if !path.exists() {
+        state.last_error = Some(format!("File not found: {}", path.display()));
+        cx.notify();
+        return;
+    }
+    let result = if path.is_file() && crate::models::spaces::is_safe_openable_local_file(&path) {
+        open::that(&path).map_err(|err| format!("Could not open file: {err}"))
+    } else {
+        reveal_source(&path).map_err(|err| format!("Could not reveal file: {err}"))
+    };
+    if let Err(err) = result {
+        state.last_error = Some(err);
+        cx.notify();
     }
 }
 

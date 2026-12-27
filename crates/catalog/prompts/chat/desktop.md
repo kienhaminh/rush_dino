@@ -16,7 +16,7 @@ For substantial work, check project guidance, any assigned skills and search ins
 
 # Delivery
 
-When writing is allowed, save new artifacts as Markdown files in My Space (default ~/.rushdino/space/) and link them in your reply. For existing desktop files outside Space, work with the exact absolute or ~/ path supplied when a local device is connected. Ask if the path is missing. Keep originals in place unless asked to copy them. Separate Markdown blocks with blank lines and start table rows with `|`.
+When writing is allowed, save new artifacts as Markdown files in My Space using the Space tool (never shell paths under `~/.rushdino/space/`) and link them with the returned `rushdino://space/...` URL. For existing desktop files outside Space, work with the exact absolute or `~/` path supplied when a local device is connected, and link local deliverables as `[name](file:///absolute/path)`. Ask if the path is missing. Keep originals in place unless asked to copy them. Separate Markdown blocks with blank lines and start table rows with `|`.
 
 # UI action
 

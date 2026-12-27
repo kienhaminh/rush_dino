@@ -963,6 +963,8 @@ impl SpacesData {
 pub enum MessageLink {
     /// `rushdino://space/<spaceId>/<url-encoded path>`: opens that file's window.
     SpaceFile { space_id: String, path: String },
+    /// A valid local `file:///` (or `file://localhost/`) path on this computer.
+    LocalFile(std::path::PathBuf),
     /// An `http(s)` link: the system browser opens it.
     External,
     /// Anything else does nothing.
@@ -982,11 +984,133 @@ pub fn message_link(href: &str) -> MessageLink {
             path,
         };
     }
+    if let Some(path) = parse_local_file_uri(href) {
+        return MessageLink::LocalFile(path);
+    }
     if href.starts_with("http://") || href.starts_with("https://") {
         MessageLink::External
     } else {
         MessageLink::Ignored
     }
+}
+
+/// Parses a local `file:///` or `file://localhost/` URI into a path, rejecting remote hosts,
+/// control characters, parent traversal (`..`), and system directories.
+fn parse_local_file_uri(href: &str) -> Option<std::path::PathBuf> {
+    let raw_path = href
+        .strip_prefix("file:///")
+        .or_else(|| href.strip_prefix("file://localhost/"))?;
+    let decoded = percent_decode(raw_path)?;
+    if decoded.is_empty() || decoded.chars().any(char::is_control) {
+        return None;
+    }
+    #[cfg(unix)]
+    let path = {
+        let candidate = std::path::PathBuf::from(format!("/{decoded}"));
+        if candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        const BLOCKED_PREFIXES: &[&str] = &[
+            "/etc",
+            "/private/etc",
+            "/System",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/dev",
+            "/proc",
+            "/sys",
+        ];
+        if BLOCKED_PREFIXES
+            .iter()
+            .any(|prefix| candidate.starts_with(prefix))
+        {
+            return None;
+        }
+        if candidate == std::path::Path::new("/") {
+            return None;
+        }
+        candidate
+    };
+    #[cfg(windows)]
+    let path = {
+        let bytes = decoded.as_bytes();
+        if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            return None;
+        }
+        let candidate = std::path::PathBuf::from(&decoded);
+        if candidate
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        candidate
+    };
+    Some(path)
+}
+
+/// Explicit allowlist of non-executable media and document extensions safe to open with the
+/// system's default viewer. Everything else (apps, scripts, installers, HTML, directories) is
+/// only revealed in the file manager.
+pub fn is_safe_openable_local_file(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "mp4"
+            | "mov"
+            | "m4v"
+            | "mkv"
+            | "webm"
+            | "avi"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "aac"
+            | "flac"
+            | "ogg"
+            | "aiff"
+            | "aif"
+            | "mid"
+            | "midi"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "tiff"
+            | "heic"
+            | "svg"
+            | "pdf"
+            | "md"
+            | "markdown"
+            | "txt"
+            | "csv"
+            | "tsv"
+            | "rtf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "srt"
+            | "vtt"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "log"
+    )
 }
 
 /// A path a Space link may name: relative to the Space folder and staying inside it. A bot

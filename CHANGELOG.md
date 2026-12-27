@@ -5,6 +5,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 ## Unreleased
 
 * Documents: prevent repeated lines when copying text across PDF page breaks
+* Chat: verify file links automatically and open My Space or local file:// links
 * Bots: replace Kanban Board and hierarchy with peer messaging, live status, and overlap warnings
 * Plugins: add Plugins sidebar page, official skill packs, and streamlined built-in skills
 * Desktop: align top-right header controls evenly with the window corner

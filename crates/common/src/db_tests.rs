@@ -152,15 +152,7 @@ async fn fresh_database_migrates_and_reopens() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(
-        applied_versions,
-        vec![
-            20270121000000,
-            20270122000000,
-            20270123000000,
-            20270124000000
-        ]
-    );
+    assert_eq!(applied_versions, vec![20270124000000]);
 
     let main = crate::bot_identity::main_id(&pool).await.unwrap();
     assert!(uuid::Uuid::try_parse(&main).is_ok());
