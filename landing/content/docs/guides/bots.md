@@ -39,7 +39,8 @@ Ask Dino for a lasting role in your own words. For example, “I'd like someone 
 
 Tell Dino what decision you need help with and what could go wrong. For example, “I want to know which customer messages need my attention first. A checkout outage can be urgent even if the customer sounds calm.” Dino can turn that distinction into a specific instruction for your teammate.
 
-- Give your teammate a unique personal name such as *Mai*. Keep the job title, such as *Editor*, separate. Dino sets both fields when creating a bot. Each can have up to 40 characters on one line. A hyphen within a name like *Jean-Luc* is fine.
+- Give your teammate a unique personal name such as *Mai*. Dino sets the name and job title separately. Each can have up to 40 characters on one line. A hyphen within a name like *Jean-Luc* is fine.
+- By default, Dino uses one or two English words for the title. For example, *Developer* may be enough for one bot. With two, *Web Developer* and *iOS Developer* help you choose. You can specify the exact title or ask for titles in another language.
 - Use **Instructions** for the bot’s role, working style, sources, decisions and when to ask you. Teammates can use the public title and one-line description to find the right person.
 - Assign installed skills only when needed. You can also choose a [model tier or profile](../models/providers.md).
 

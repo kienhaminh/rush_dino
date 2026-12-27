@@ -4,7 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
-* Bots: keep titles separate from names and edit duties together in Instructions
+* Bots: distinguish teammates with short job titles and edit duties in Instructions
 * Bots: verify saved profiles and flag conflicting edits
 * Bots: each bot starts with its own Markdown identity before shared instructions
 * Bots: discover skills directly and look up team context when needed
