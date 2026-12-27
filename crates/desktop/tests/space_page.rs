@@ -17,9 +17,8 @@ mod native {
     use std::time::{Duration, Instant};
 
     use gpui::{AppContext as _, VisualTestAppContext, px, size};
-    use objc2::rc::Retained;
-    use objc2::{AllocAnyThread as _, msg_send};
-    use objc2_foundation::{NSArray, NSData};
+    use objc2::AllocAnyThread as _;
+    use objc2_foundation::NSData;
     use objc2_pdf_kit::{PDFDisplayBox, PDFDocument};
     use rushdino_desktop::{
         assets::RushAssets,
@@ -98,30 +97,36 @@ mod native {
         }
         println!("on paper: {:?}", seen.problems);
         assert_eq!(seen.told.as_deref(), Some("[\"img/no.png\"]"));
-        let (words, links) = unsafe {
-            let pdf = NSData::with_bytes(&seen.picture);
-            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &pdf).unwrap();
-            let pages: Vec<_> = (0..pdf.pageCount())
-                .map(|ix| pdf.pageAtIndex(ix).unwrap())
-                .collect();
-            for page in &pages {
-                let sheet = page.boundsForBox(PDFDisplayBox::MediaBox).size;
-                assert_eq!((sheet.width, sheet.height), (595., 842.));
-            }
-            assert!((10..16).contains(&pages.len()), "{} pages", pages.len());
-            let words = pages.iter().map(|page| page.string().unwrap().to_string());
-            let links = pages.iter().map(|page| {
-                let links: Retained<NSArray> = msg_send![&**page, annotations];
-                links.count()
-            });
-            (words.collect::<Vec<_>>(), links.collect::<Vec<_>>())
+        let data = NSData::with_bytes(&seen.picture);
+        // SAFETY: Initialize a fresh document from NSData's copy. It stays alive and
+        // unmodified on this thread while we read each in-bounds page and its annotations.
+        let pages: Vec<_> = unsafe {
+            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &data)
+                .expect("PDFKit could not open the exported document");
+            (0..pdf.pageCount())
+                .map(|ix| {
+                    let page = pdf.pageAtIndex(ix).unwrap();
+                    let sheet = page.boundsForBox(PDFDisplayBox::MediaBox).size;
+                    let text = page.string().unwrap().to_string();
+                    (sheet, text, page.annotations().count())
+                })
+                .collect()
         };
-        assert!(words[0].starts_with("Kế hoạch"), "{}", words[0]);
-        assert!(words[0].contains("Thiếu"), "{}", words[0]);
-        assert_eq!((links[0], links.iter().sum::<usize>()), (1, 1));
+        assert!((10..16).contains(&pages.len()), "{} pages", pages.len());
+        for (sheet, _, _) in &pages {
+            assert_eq!((sheet.width, sheet.height), (595., 842.));
+        }
+        let (_, first, links) = &pages[0];
+        assert!(first.starts_with("Kế hoạch"), "{first}");
+        assert!(first.contains("Thiếu"), "{first}");
+        assert_eq!(*links, 1);
+        assert!(pages[1..].iter().all(|(_, _, links)| *links == 0));
         for n in 1..=400 {
             let line = format!("Dòng {n:03} của kế hoạch.");
-            let on = words.iter().filter(|words| words.contains(&line)).count();
+            let on = pages
+                .iter()
+                .filter(|(_, text, _)| text.contains(&line))
+                .count();
             assert_eq!(on, 1, "{line}");
         }
     }

@@ -132,21 +132,30 @@ mod control {
 
     pub async fn render(html: &str, cx: &mut gpui::AsyncApp) -> Option<Vec<u8>> {
         let mtm = MainThreadMarker::new()?;
+        // SAFETY: The marker proves we're on the main thread for WebKit's default initializer.
         let config = unsafe { WKWebViewConfiguration::new(mtm) };
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0));
+        // SAFETY: Initialize a fresh main-thread view once with a finite frame and a live
+        // configuration, which WebKit copies during initialization.
         let view = unsafe {
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
         };
+        // SAFETY: The view and HTML string are live on the main thread for the load call.
+        // WebKit accepts a nil base URL for inline HTML.
         unsafe { view.loadHTMLString_baseURL(&NSString::from_str(html), None) };
         cx.background_executor()
             .timer(Duration::from_millis(1200))
             .await;
         let (tx, rx) = oneshot::channel();
-        let tx = std::cell::RefCell::new(Some(tx));
+        let tx = std::cell::Cell::new(Some(tx));
         let done = RcBlock::new(move |image: *mut NSImage, _error: *mut NSError| {
+            // SAFETY: WebKit supplies nil or an NSImage valid for this callback. Only the
+            // copied PNG bytes leave the callback.
             let png = unsafe { image.as_ref() }.and_then(|image| {
                 let tiff = image.TIFFRepresentation()?;
                 let rep = NSBitmapImageRep::imageRepWithData(&tiff)?;
+                // SAFETY: An empty dictionary has no mistyped property keys or values and
+                // selects AppKit's default PNG encoding.
                 unsafe {
                     rep.representationUsingType_properties(
                         NSBitmapImageFileType::PNG,
@@ -155,10 +164,12 @@ mod control {
                 }
                 .map(|d| d.to_vec())
             });
-            if let Some(tx) = tx.borrow_mut().take() {
+            if let Some(tx) = tx.take() {
                 let _ = tx.send(png);
             }
         });
+        // SAFETY: The live view uses the default snapshot configuration on the main thread.
+        // WebKit copies the block for main-thread completion. It owns its sender.
         unsafe { view.takeSnapshotWithConfiguration_completionHandler(None, &done) };
         let png = rx.await.ok().flatten();
         // Keep the view alive until its timed navigation has had time to try.
@@ -206,9 +217,7 @@ fn main() {
             // Turn the app dark, so the light-appearance check below would fail without the override.
             #[cfg(target_os = "macos")]
             if let Some(mtm) = objc2::MainThreadMarker::new()
-                && let Some(dark) = objc2_app_kit::NSAppearance::appearanceNamed(unsafe {
-                    objc2_app_kit::NSAppearanceNameDarkAqua
-                })
+                && let Some(dark) = rushdino_desktop::web_page::appearance(true)
             {
                 objc2_app_kit::NSApplication::sharedApplication(mtm).setAppearance(Some(&dark));
             }

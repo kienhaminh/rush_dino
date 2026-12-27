@@ -1,18 +1,13 @@
 //! Stands in for the system's glass, which no capture has: a grey desktop under as thin a veil as
 //! the system leaves over it. It has no colour of its own, for the app gives the glass none.
 use gpui::{
-    AnyView, Background, Context, Hsla, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, div, linear_color_stop, linear_gradient,
+    AnyView, Context, Hsla, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
 };
 use rushdino_desktop::theme::{ActiveRushTheme as _, RushTheme};
 
 /// What lies behind the window.
-pub fn desktop(rush: &RushTheme) -> Background {
-    linear_gradient(
-        160.0,
-        linear_color_stop(rush.series.grey.alpha(0.35), 0.0),
-        linear_color_stop(rush.series.grey.alpha(0.7), 1.0),
-    )
+pub fn desktop(rush: &RushTheme) -> Hsla {
+    rush.series.grey.alpha(0.525)
 }
 
 /// What the glass leaves over it.

@@ -82,6 +82,7 @@ visual-snapshot = [
     "gpui/test-support",
     "gpui-platform/test-support",
     "image/default",
+    "objc2-pdf-kit/PDFAnnotation",
 ]
 
 [[example]]
