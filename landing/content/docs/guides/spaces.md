@@ -34,6 +34,7 @@ Click the download button in the page header to save what you made as a file tha
 | Song, video project | WAV, MP4 and SRT, from their own **Export** buttons |
 
 - **You get what is on the screen**, with edits you haven't saved, or the earlier version you are looking at.
+- **Document PDFs** use A4 pages with searchable text. You can select and copy text across page breaks.
 - **PowerPoint slides stay editable.** Titles, texts and lists can be rewritten. Everything behind them, such as charts, shapes and backgrounds, is one picture. Animations and buttons don't come along, and neither do the slides you skip when presenting.
 - **A page in one file** opens in any browser, offline too. It holds the data the page has kept so far, so look at what is in it before you send it. What it uses from your connectors or asks your bot works only in RushDino.
 - **A line under the header** names any picture or file that could not be read and is missing from the export.
