@@ -425,10 +425,11 @@ async fn hydrate_bytes(
     filename: &str,
     bytes: Vec<u8>,
     source_id: Option<&str>,
-    provider: &Provider,
+    capabilities: (bool, bool),
     audio: &crate::audio_transcribe::AudioTranscriptionService,
     out: &mut HydratedAttachments,
 ) -> bool {
+    let (native_pdf, native_audio) = capabilities;
     let ext = filename
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
@@ -461,7 +462,7 @@ async fn hydrate_bytes(
         }
         MediaKind::Pdf => {
             if out.attachments.len() < MAX_INLINE_ATTACHMENTS
-                && provider.supports_native_pdf()
+                && native_pdf
                 && bytes.len() <= MAX_NATIVE_PDF_BYTES
                 && documents::is_pdf_bytes(&bytes)
             {
@@ -585,7 +586,7 @@ async fn hydrate_bytes(
             } else {
                 format!(" ({meta})")
             };
-            if provider.supports_native_audio() && out.attachments.len() < MAX_INLINE_ATTACHMENTS {
+            if native_audio && out.attachments.len() < MAX_INLINE_ATTACHMENTS {
                 match media_extract::prepare_input_audio(bytes, &ext).await {
                     Ok((format, mime_type, audio_bytes)) => {
                         out.attachments.push(UserAttachment::Audio {
@@ -654,6 +655,14 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
         message_text: &str,
     ) -> HydratedAttachments {
         let mut out = HydratedAttachments::default();
+        let capabilities = (
+            provider.supports_native_pdf(),
+            provider.supports_native_audio_for_model(
+                ctx.turn_model
+                    .as_deref()
+                    .unwrap_or_else(|| provider.model()),
+            ),
+        );
 
         for source_id in extract_source_ids(message_text) {
             let Ok(source) = context_sources::metadata(&self.pool, &source_id).await else {
@@ -681,7 +690,7 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
                 &source.name,
                 bytes,
                 Some(&source.id),
-                provider,
+                capabilities,
                 &self.audio,
                 &mut out,
             )
@@ -724,7 +733,7 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
                 &meta.filename,
                 bytes,
                 None,
-                provider,
+                capabilities,
                 &self.audio,
                 &mut out,
             )
@@ -827,8 +836,16 @@ impl AttachmentHydrator for ServerAttachmentHydrator {
                 if bytes.len() > max_bytes {
                     continue;
                 }
-                let _ =
-                    hydrate_bytes(kind, &name, bytes, None, provider, &self.audio, &mut out).await;
+                let _ = hydrate_bytes(
+                    kind,
+                    &name,
+                    bytes,
+                    None,
+                    capabilities,
+                    &self.audio,
+                    &mut out,
+                )
+                .await;
             }
         }
 

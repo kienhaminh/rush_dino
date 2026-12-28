@@ -43,10 +43,17 @@ const CHANGELOG_OPERATIONS: &str = "'add','merge','split','rephrase','retire','r
 
 /// Whether undo can restore a change now, as far as a read can tell: it was applied by the
 /// Dreamer, is not undone, and nothing it wrote moved on since.
-const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND NOT EXISTS (\
+const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND
+     CASE json_extract(detail_json,'$.maintenance')
+       WHEN 'lesson' THEN EXISTS(SELECT 1 FROM memory_lessons WHERE id=json_extract(detail_json,'$.lessonId')
+            AND version=json_extract(detail_json,'$.version'))
+       WHEN 'chat' THEN EXISTS(SELECT 1 FROM channel_memory_items WHERE id=json_extract(detail_json,'$.kept')
+            AND channel_id=json_extract(detail_json,'$.channelId') AND updated_at=json_extract(detail_json,'$.stamp')
+            AND kind<>'instruction' AND (SELECT count(*) FROM channel_memory_items WHERE channel_id=json_extract(detail_json,'$.channelId'))<30)
+       ELSE NOT EXISTS (\
      SELECT 1 FROM json_each(COALESCE(json_extract(detail_json,'$.undo.versions'),'{}')) v \
      WHERE v.value IS NOT COALESCE((SELECT version FROM derived_records WHERE id=v.key), \
-       (SELECT updated_at FROM pinned_instructions WHERE id=v.key))))";
+       (SELECT updated_at FROM pinned_instructions WHERE id=v.key))) END)";
 
 /// Brain's changelog, newest first: applied dream changes and operator pins.
 pub async fn changelog(pool: &SqlitePool, limit: i64) -> Result<Vec<BrainChange>> {

@@ -109,6 +109,9 @@ fn a_server_below_the_apps_api_level_is_behind_it() {
     assert!(server_behind_app(&health(
         serde_json::json!({ "status": "ok", "api_version": 3 })
     )));
+    assert!(server_behind_app(&health(
+        serde_json::json!({ "status": "ok", "api_level": DESKTOP_API_LEVEL - 1 })
+    )));
     assert!(!server_behind_app(&health(
         serde_json::json!({ "status": "ok", "api_level": DESKTOP_API_LEVEL })
     )));

@@ -19,19 +19,9 @@ pub(crate) async fn run_due_dream_once(runtime: &RuntimeState, booted: DateTime<
 async fn run_due_dream(runtime: &RuntimeState, booted: DateTime<Utc>) -> Result<()> {
     let pool = runtime.pool();
     let settings = runtime.config().dreaming.clone();
-    if let Err(error) =
-        dreaming::flush_staged_changes(pool.as_ref(), settings.idle_commit_cooldown_minutes).await
-    {
-        tracing::warn!(%error, "could not flush staged dream changes");
-    }
-    if settings.scheduled {
-        if let Err(error) = dreaming::collect_task_signals(pool.as_ref()).await {
-            tracing::warn!(%error, "task diagnostics deferred");
-        }
-    }
-    let Some(engine) = runtime.engine_opt() else {
+    if !settings.scheduled {
         return Ok(());
-    };
+    }
     let last_started = dreaming::runs::last_started(pool.as_ref())
         .await?
         .and_then(|started| DateTime::parse_from_rfc3339(&started).ok())
@@ -45,10 +35,7 @@ async fn run_due_dream(runtime: &RuntimeState, booted: DateTime<Utc>) -> Result<
     ) {
         return Ok(());
     }
-    match rushdino_dreaming::Dreamer::from_engine(&engine)
-        .run(settings)
-        .await
-    {
+    match dreaming::Dreamer::new(pool).run(settings).await {
         Ok(_) | Err(AppError::Conflict(_)) => Ok(()),
         Err(error) => Err(error),
     }

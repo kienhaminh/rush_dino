@@ -22,14 +22,47 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
     let other_id = other["id"].as_str().unwrap().to_owned();
     let mut ids = Vec::new();
     let mut probe_ids = Vec::new();
+    // The harness submits session turns as Main. Use Scout's own operator turn
+    // for its routines, keeping the same session as the delivery destination.
+    let routines = h
+        .state
+        .engine()
+        .unwrap()
+        .tool_registry()
+        .get("routines")
+        .unwrap();
+    let scout_turn = rushdino_agent::ToolExecutionContext {
+        actor_id: scout_id.clone(),
+        conversation_id: Some(chat_id.clone()),
+        turn: rushdino_agent::caller::TurnAuthority::Operator,
+        desktop_turn: true,
+        ..Default::default()
+    };
     for agent in ["main", "scout"] {
-        let result = h.tool(&chat_id, "routines", json!({"action":"create", "agent_id":agent, "name":format!("{agent} check"), "prompt":"Check the marker.", "interval_secs":3600, "quiet_if_empty":true})).await;
-        let item: Value = serde_json::from_str(&result).unwrap();
-        assert_eq!(item["origin_chat_id"], chat_id);
-        ids.push(item["id"].as_str().unwrap().to_owned());
-        let result = h.tool(&chat_id, "routines", json!({"action":"create", "agent_id":agent, "name":format!("{agent} provisional"), "prompt":format!("probe-{agent}"), "interval_secs":3600, "quiet_if_empty":true})).await;
-        let item: Value = serde_json::from_str(&result).unwrap();
-        probe_ids.push(item["id"].as_str().unwrap().to_owned());
+        for (name, prompt, targets) in [
+            ("check", "Check the marker.".to_owned(), &mut ids),
+            ("provisional", format!("probe-{agent}"), &mut probe_ids),
+        ] {
+            let args = json!({
+                "action":"create", "name":format!("{agent} {name}"),
+                "prompt":prompt, "interval_secs":3600, "quiet_if_empty":true
+            });
+            let result = if agent == "main" {
+                h.tool(&chat_id, "routines", args).await
+            } else {
+                routines
+                    .execute_with_context(&scout_turn, args)
+                    .await
+                    .unwrap()
+            };
+            let item: Value = serde_json::from_str(&result)
+                .unwrap_or_else(|err| panic!("{agent} routine creation failed: {err}: {result}"));
+            assert_eq!(item["origin_chat_id"], chat_id);
+            if agent == "scout" {
+                assert_eq!(item["agent_id"], scout_id);
+            }
+            targets.push(item["id"].as_str().unwrap().to_owned());
+        }
     }
     let pool = h.state.pool();
     let other_before: i64 =
@@ -200,7 +233,6 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
         let calls = [
             json!({"tool":"message_bot", "args":{"to":target, "content":"provisional escape"}}),
             json!({"tool":"group_chat", "args":{"action":"create", "title":"escape", "members":[target]}}),
-            json!({"tool":"team_tasks", "args":{"action":"dispatch", "id":"missing"}}),
             json!({"tool":"bash", "args":{"process":{"action":"start"}, "command":"true"}}),
             json!({"tool":"bash", "args":{"async_after_ms":1, "command":"true"}}),
             json!({"tool":"channel_send", "args":{"channel_id":"missing", "text":"provisional escape"}}),
@@ -253,7 +285,7 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
                 .iter()
                 .filter(|message| message["role"] == "tool")
                 .collect::<Vec<_>>();
-            assert_eq!(tools.len(), 8, "{marker}: {last}");
+            assert_eq!(tools.len(), 7, "{marker}: {last}");
             for tool in tools {
                 assert!(
                     tool["content"]
@@ -378,29 +410,58 @@ async fn routines_deliver_only_useful_results_to_the_original_chat() {
             None
         }
     }));
-    let legacy = h.api.post("/api/routines", json!({"agentId":"main", "name":"Legacy", "prompt":"Legacy check", "intervalSecs":3600})).await;
-    let legacy_id = legacy["id"].as_str().unwrap();
-    h.api
-        .post(&format!("/api/routines/{legacy_id}/run"), json!({}))
+    // With no origin, both bots return a deliverable to the operator inbox.
+    // Neither bot can infer a public chat from its identity.
+    let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    for (bot, prompt) in [(&main_id, "Legacy check"), (&scout_id, "Legacy peer check")] {
+        let legacy = h
+            .api
+            .post(
+                "/api/routines",
+                json!({
+                    "agentId":bot, "name":prompt, "prompt":prompt,
+                    "intervalSecs":3600, "quietIfEmpty":false
+                }),
+            )
+            .await;
+        let id = legacy["id"].as_str().unwrap();
+        let dispatched = h
+            .api
+            .post(&format!("/api/routines/{id}/run"), json!({}))
+            .await;
+        let receipt = dispatched["message"]["id"].as_str().unwrap();
+        wait_until("originless routine operator delivery", || async {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM bot_messages WHERE from_agent=? AND to_agent='operator' \
+                 AND reply_to_message_id=? AND root_chat_conversation_id IS NULL \
+                 AND content='Result after deletion'",
+            )
+            .bind(bot)
+            .bind(receipt)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+            (count == 1).then_some(())
+        })
         .await;
-    wait_until("legacy default delivery", || async {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE conversation_id='desktop' AND content='Result after deletion'").fetch_one(pool.as_ref()).await.unwrap();
-        (count == 1).then_some(())
-    }).await;
-    let progress: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_notifications WHERE conversation_id='desktop' AND text='legacy progress'").fetch_one(pool.as_ref()).await.unwrap();
-    assert_eq!(
-        progress, 1,
-        "non-quiet legacy routine retains explicit progress"
-    );
+        if bot == &main_id {
+            let progress: Vec<String> = sqlx::query_scalar(
+                "SELECT conversation_id FROM user_notifications WHERE text='legacy progress'",
+            )
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+            assert_eq!(progress, vec![format!("routine:{receipt}")]);
+        }
+    }
     *h.llm.tool_responder.lock().unwrap() = None;
-    let legacy_peer = h.api.post("/api/routines", json!({"agentId":"scout", "name":"Legacy peer", "prompt":"Legacy peer check", "intervalSecs":3600})).await;
-    let legacy_peer_id = legacy_peer["id"].as_str().unwrap();
-    h.api
-        .post(&format!("/api/routines/{legacy_peer_id}/run"), json!({}))
-        .await;
-    wait_until("legacy peer operator delivery", || async {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE from_agent=? AND to_agent='operator' AND content='Result after deletion'").bind(&scout_id).fetch_one(pool.as_ref()).await.unwrap();
-        (count == 1).then_some(())
-    }).await;
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id \
+         WHERE m.content='Result after deletion' AND c.source IN ('desktop','session','desktop_peer')",
+    ).fetch_one(pool.as_ref()).await.unwrap();
+    assert_eq!(
+        leaked, 0,
+        "originless routines must not fall back to a public chat"
+    );
     h.stop().await;
 }

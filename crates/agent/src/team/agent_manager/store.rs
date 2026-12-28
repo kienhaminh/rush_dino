@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
+use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 use rushdino_common::{AppError, Result};
@@ -13,6 +14,112 @@ use super::{
     AgentManager, PeerIdentity,
 };
 
+struct ProfileChecks<'a> {
+    expected_revision: Option<&'a str>,
+    reviewed: Option<&'a [PeerIdentity]>,
+}
+
+fn bot_from_row(row: &sqlx::sqlite::SqliteRow) -> AgentTemplate {
+    let id: String = row.get("id");
+    let slug: String = row.get("slug");
+    let display_name = non_empty_opt(row.get("display_name"));
+    let effort_raw: Option<String> = row.get("effort");
+    let avatar_raw: Option<String> = row.get("avatar_json");
+    let avatar = avatar_raw
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<BotAvatarSpec>(raw).ok());
+    AgentTemplate {
+        id,
+        is_main: row.get("is_main"),
+        description: row.get("description"),
+        system_prompt: rushdino_common::bot_identity::instructions_body(
+            &slug,
+            display_name.as_deref(),
+            row.get("system_prompt"),
+        )
+        .to_owned(),
+        slug,
+        display_name,
+        team_role: row
+            .get::<Option<String>, _>("team_role")
+            .and_then(non_empty_opt),
+        icon: row.get("icon"),
+        skills: row.get("skills"),
+        color: row.get("color"),
+        avatar,
+        profile_id: row.get("profile_id"),
+        model: row.get("model"),
+        model_tier: row.get("model_tier"),
+        effort: effort_raw
+            .as_deref()
+            .and_then(rushdino_providers::types::ThinkingLevel::parse),
+        inbox_enabled: row.get::<i64, _>("inbox_enabled") != 0,
+        temperament: row.get("temperament"),
+    }
+}
+
+async fn load_bot<'e>(
+    conn: impl sqlx::SqliteExecutor<'e>,
+    id: &str,
+) -> Result<Option<AgentTemplate>> {
+    let row = sqlx::query("SELECT * FROM bots WHERE id = ?")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.as_ref().map(bot_from_row))
+}
+
+fn stale_profile() -> AppError {
+    AppError::Conflict(
+        "The bot profile changed. Read the latest profile and retry the edit.".into(),
+    )
+}
+
+fn check_label(name: &str, mut others: impl Iterator<Item = String>) -> Result<()> {
+    let normalized = name.to_lowercase();
+    if others.any(|label| label.to_lowercase() == normalized) {
+        return Err(AppError::Conflict(format!(
+            "a bot named {name:?} already exists"
+        )));
+    }
+    Ok(())
+}
+
+async fn avatar_for_write(
+    conn: &mut sqlx::SqliteConnection,
+    saved: &mut AgentTemplate,
+    allocate: bool,
+) -> Result<Option<String>> {
+    if allocate {
+        let roster: Vec<(String, Option<String>)> =
+            sqlx::query_as("SELECT id, avatar_json FROM bots ORDER BY id")
+                .fetch_all(conn)
+                .await?;
+        let mut avatars = Vec::with_capacity(roster.len());
+        for (id, raw) in roster {
+            let avatar = raw
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok());
+            if id == saved.id {
+                saved.avatar = avatar;
+                return Ok(raw);
+            }
+            avatars.push((id, avatar));
+        }
+        let refs: Vec<_> = avatars
+            .iter()
+            .map(|(id, avatar)| (id.as_str(), avatar.as_ref()))
+            .collect();
+        saved.avatar = Some(default_avatar_for_roster(&saved.id, &refs));
+    }
+    saved
+        .avatar
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|e| AppError::Agent(format!("avatar json for {}: {e}", saved.id)))
+}
+
 async fn write_bot(
     connection: &mut sqlx::SqliteConnection,
     template: &AgentTemplate,
@@ -22,16 +129,16 @@ async fn write_bot(
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let result = sqlx::query(
         "INSERT INTO bots (
-            id, slug, is_main, display_name, description, system_prompt, rules, icon, skills,
-            color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags,
+            id, slug, is_main, display_name, team_role, description, system_prompt, icon, skills,
+            color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled,
             temperament, created_at, updated_at
-         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE ? OR EXISTS (SELECT 1 FROM bots WHERE id=?)
          ON CONFLICT(id) DO UPDATE SET
             display_name = excluded.display_name,
+            team_role = excluded.team_role,
             description = excluded.description,
             system_prompt = excluded.system_prompt,
-            rules = excluded.rules,
             icon = excluded.icon,
             skills = excluded.skills,
             color = excluded.color,
@@ -41,7 +148,6 @@ async fn write_bot(
             model_tier = excluded.model_tier,
             effort = excluded.effort,
             inbox_enabled = excluded.inbox_enabled,
-            claim_tags = excluded.claim_tags,
             temperament = excluded.temperament,
             updated_at = excluded.updated_at
          WHERE NOT ?",
@@ -50,9 +156,12 @@ async fn write_bot(
     .bind(&template.slug)
     .bind(template.is_main)
     .bind(template.display_name.as_deref().unwrap_or(""))
+    .bind(template.team_role.as_deref())
     .bind(&template.description)
-    .bind(&template.system_prompt)
-    .bind(template.rules.as_deref())
+    .bind(rushdino_common::bot_identity::identity_markdown(
+        &template.label(),
+        &template.system_prompt,
+    ))
     .bind(template.icon.as_deref())
     .bind(template.skills.as_deref())
     .bind(template.color.as_deref())
@@ -62,7 +171,6 @@ async fn write_bot(
     .bind(template.model_tier.as_deref())
     .bind(template.effort.as_ref().map(|level| level.as_str()))
     .bind(i64::from(template.inbox_enabled))
-    .bind(template.claim_tags.as_deref())
     .bind(template.temperament.as_deref())
     .bind(&now)
     .bind(&now)
@@ -91,14 +199,23 @@ async fn write_bot(
 }
 
 impl AgentManager {
+    /// Bind the revision to the exact profile the caller read, including its UUID.
+    /// Millisecond timestamps alone cannot distinguish two rapid edits.
+    pub fn template_revision(template: &AgentTemplate) -> Result<String> {
+        let bytes = serde_json::to_vec(template)
+            .map_err(|e| AppError::Agent(format!("bot revision for {}: {e}", template.id)))?;
+        Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+
     /// Loads all bot definitions from SQLite `bots` into the live in-memory map.
     pub async fn hydrate(&self) -> Result<()> {
         let Some(pool) = &self.pool else {
             return Ok(());
         };
+        let _mutation = self.mutation_lock.lock().await;
         let rows = sqlx::query(
-            "SELECT id, slug, is_main, display_name, description, system_prompt, rules, icon, skills, \
-             color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, claim_tags, temperament \
+            "SELECT id, slug, is_main, display_name, team_role, description, system_prompt, icon, skills, \
+             color, avatar_json, profile_id, model, model_tier, effort, inbox_enabled, temperament \
              FROM bots ORDER BY id",
         )
         .fetch_all(pool.as_ref())
@@ -106,42 +223,8 @@ impl AgentManager {
 
         let mut loaded = BTreeMap::new();
         for row in rows {
-            let id: String = row.get("id");
-            let slug: String = row.get("slug");
-            let display_name = non_empty_opt(row.get("display_name"));
-            let effort_raw: Option<String> = row.get("effort");
-            let avatar_raw: Option<String> = row.get("avatar_json");
-            let avatar = avatar_raw
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<BotAvatarSpec>(raw).ok());
-            let template = AgentTemplate {
-                id: id.clone(),
-                is_main: row.get("is_main"),
-                slug: slug.clone(),
-                description: row.get("description"),
-                system_prompt: crate::system_prompt::personality_body(
-                    &slug,
-                    display_name.as_deref(),
-                    row.get("system_prompt"),
-                )
-                .to_owned(),
-                display_name,
-                rules: row.get("rules"),
-                icon: row.get("icon"),
-                skills: row.get("skills"),
-                color: row.get("color"),
-                avatar,
-                profile_id: row.get("profile_id"),
-                model: row.get("model"),
-                model_tier: row.get("model_tier"),
-                effort: effort_raw
-                    .as_deref()
-                    .and_then(rushdino_providers::types::ThinkingLevel::parse),
-                inbox_enabled: row.get::<i64, _>("inbox_enabled") != 0,
-                claim_tags: row.get("claim_tags"),
-                temperament: row.get("temperament"),
-            };
-            loaded.insert(id, template);
+            let template = bot_from_row(&row);
+            loaded.insert(template.id.clone(), template);
         }
 
         let current: Vec<(String, Option<BotAvatarSpec>)> = loaded
@@ -257,6 +340,12 @@ impl AgentManager {
             create = current.is_none();
             saved.id = current.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         }
+        saved.system_prompt = rushdino_common::bot_identity::instructions_body(
+            &saved.slug,
+            saved.display_name.as_deref(),
+            &saved.system_prompt,
+        )
+        .to_owned();
         self.save_bot_inner(&saved, false, create).await
     }
 
@@ -266,40 +355,63 @@ impl AgentManager {
         &self,
         template: &AgentTemplate,
         reviewed: &[PeerIdentity],
+        expected_revision: Option<&str>,
     ) -> Result<()> {
         Self::validate_name(&template.id)?;
         if !reviewed.iter().any(|bot| bot.id == template.id) {
             return Err(AppError::Validation("Expected a reviewed peer ID".into()));
         }
-        let _mutation = self.mutation_lock.lock().await;
-        let pool = self
-            .pool
-            .as_deref()
-            .ok_or_else(|| AppError::Agent("Bot roster unavailable".into()))?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        PeerIdentity::verify(&mut tx, reviewed).await?;
-        let avatar_json = template
-            .avatar
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|e| AppError::Agent(format!("avatar json for {}: {e}", template.id)))?;
-        write_bot(&mut tx, template, avatar_json.as_deref(), false).await?;
-        tx.commit().await?;
-        self.bots
-            .write()
-            .expect("bots lock poisoned")
-            .insert(template.id.clone(), template.clone());
-        Ok(())
+        if self.pool.is_none() {
+            return Err(AppError::Agent("Bot roster unavailable".into()));
+        }
+        self.persist_bot(
+            template,
+            false,
+            false,
+            Some(ProfileChecks {
+                expected_revision,
+                reviewed: Some(reviewed),
+            }),
+        )
+        .await
     }
 
-    /// Rechecks the authoritative roster while holding SQLite's write lock before
-    /// assigning an avatar to a new bot. Existing IDs retain their saved avatar.
+    /// Save a low-level definition without applying the profile editor's naming rules.
     pub async fn save_bot_inner(
         &self,
         template: &AgentTemplate,
         allocate: bool,
         create: bool,
+    ) -> Result<()> {
+        self.persist_bot(template, allocate, create, None).await
+    }
+
+    /// Serialize profile edits with roster checks and avatar allocation across managers.
+    pub async fn save_bot_checked(
+        &self,
+        template: &AgentTemplate,
+        allocate: bool,
+        create: bool,
+        expected_revision: Option<&str>,
+    ) -> Result<()> {
+        self.persist_bot(
+            template,
+            allocate,
+            create,
+            Some(ProfileChecks {
+                expected_revision,
+                reviewed: None,
+            }),
+        )
+        .await
+    }
+
+    async fn persist_bot(
+        &self,
+        template: &AgentTemplate,
+        allocate: bool,
+        create: bool,
+        checks: Option<ProfileChecks<'_>>,
     ) -> Result<()> {
         Self::validate_name(&template.id)?;
         let _mutation = self.mutation_lock.lock().await;
@@ -319,61 +431,60 @@ impl AgentManager {
                 template.id
             )));
         }
+        if checks.is_some() && !create && previous.is_none() {
+            return Err(stale_profile());
+        }
+        if let Some(expected) = checks.as_ref().and_then(|checks| checks.expected_revision) {
+            let current = previous.as_ref().ok_or_else(stale_profile)?;
+            if Self::template_revision(current)? != expected {
+                return Err(stale_profile());
+            }
+        }
+        let check_name = checks.is_some()
+            && previous
+                .as_ref()
+                .is_none_or(|p| p.label() != template.label());
         let mut saved = template.clone();
 
         if let Some(pool) = &self.pool {
-            if allocate {
-                let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-                let rows = sqlx::query("SELECT id, avatar_json FROM bots ORDER BY id")
-                    .fetch_all(&mut *tx)
-                    .await?;
-                let roster: Vec<(String, Option<String>)> = rows
-                    .into_iter()
-                    .map(|row| (row.get("id"), row.get("avatar_json")))
-                    .collect();
-                let existing = roster.iter().find(|(id, _)| id == &template.id);
-                let avatar_json = if let Some((_, raw)) = existing {
-                    saved.avatar = raw
-                        .as_deref()
-                        .and_then(|raw| serde_json::from_str(raw).ok());
-                    raw.clone()
-                } else {
-                    let avatars: Vec<(String, Option<BotAvatarSpec>)> = roster
-                        .into_iter()
-                        .map(|(id, raw)| {
-                            (
-                                id,
-                                raw.as_deref()
-                                    .and_then(|raw| serde_json::from_str(raw).ok()),
-                            )
-                        })
-                        .collect();
-                    let refs: Vec<_> = avatars
-                        .iter()
-                        .map(|(id, avatar)| (id.as_str(), avatar.as_ref()))
-                        .collect();
-                    saved.avatar = Some(default_avatar_for_roster(&saved.id, &refs));
-                    saved
-                        .avatar
-                        .as_ref()
-                        .map(serde_json::to_string)
-                        .transpose()
-                        .map_err(|e| {
-                            AppError::Agent(format!("avatar json for {}: {e}", saved.id))
-                        })?
-                };
-                write_bot(&mut tx, &saved, avatar_json.as_deref(), create).await?;
-                tx.commit().await?;
-            } else {
-                let avatar_json = saved
-                    .avatar
-                    .as_ref()
-                    .and_then(|avatar| serde_json::to_string(avatar).ok());
-                let mut connection = pool.acquire().await?;
-                write_bot(&mut connection, &saved, avatar_json.as_deref(), create).await?;
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(checks) = &checks {
+                if let Some(reviewed) = checks.reviewed {
+                    PeerIdentity::verify(&mut tx, reviewed).await?;
+                }
+                // The candidate was built from the cache. Even a current client
+                // revision must never authorize overwriting a newer database row.
+                if !create && load_bot(&mut *tx, &template.id).await? != previous {
+                    return Err(stale_profile());
+                }
+                if check_name {
+                    let others: Vec<(String, String)> =
+                        sqlx::query_as("SELECT slug, display_name FROM bots WHERE id <> ?")
+                            .bind(&template.id)
+                            .fetch_all(&mut *tx)
+                            .await?;
+                    check_label(
+                        &template.label(),
+                        others.into_iter().map(|(slug, name)| {
+                            non_empty_opt(name).unwrap_or_else(|| crate::humanize_agent_name(&slug))
+                        }),
+                    )?;
+                }
             }
-
-            drop(previous);
+            let avatar_json = avatar_for_write(&mut tx, &mut saved, allocate).await?;
+            write_bot(&mut tx, &saved, avatar_json.as_deref(), create).await?;
+            if checks.is_some() && load_bot(&mut *tx, &saved.id).await?.as_ref() != Some(&saved) {
+                return Err(AppError::Agent(
+                    "Bot profile verification failed. The edit was rolled back.".into(),
+                ));
+            }
+            tx.commit().await?;
+        } else if check_name {
+            let others = std::iter::once(self.get_main())
+                .chain(self.list())
+                .filter(|bot| bot.id != saved.id)
+                .map(|bot| bot.label());
+            check_label(&saved.label(), others)?;
         }
 
         self.bots
@@ -435,11 +546,6 @@ impl AgentManager {
                 }
             }
             for name in &unique {
-                let subordinates: Vec<String> =
-                    sqlx::query_scalar("SELECT id FROM bots WHERE reports_to = ?")
-                        .bind(name)
-                        .fetch_all(&mut *tx)
-                        .await?;
                 // Preserve shared group/channel and inter-bot history while removing private 1-1 chats and retiring active bindings for this UUID.
                 for statement in [
                     "DELETE FROM conversations
@@ -449,7 +555,6 @@ impl AgentManager {
                         OR id = 'inbox-' || ?1
                         OR (substr(id, 1, length('inbox-' || ?1 || '@')) = 'inbox-' || ?1 || '@'
                             AND instr(id, '@channel-') = 0)",
-                    "UPDATE bots SET reports_to=NULL WHERE reports_to=?",
                     "DELETE FROM auto_pause WHERE item_kind='agent' AND item_id=?",
                     "UPDATE routines SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
                     "UPDATE pinned_instructions SET removed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
@@ -466,9 +571,6 @@ impl AgentManager {
                     .await?;
                 rushdino_context::delete_node_in(&mut tx, &rushdino_context::bot_node_id(name))
                     .await?;
-                for sub_id in subordinates {
-                    rushdino_context::sync_bot_by_id_in(&mut tx, &sub_id).await?;
-                }
             }
             tx.commit().await?;
         } else {
@@ -532,6 +634,134 @@ impl AgentManager {
 }
 
 #[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn peer(slug: &str, name: &str) -> AgentTemplate {
+        AgentTemplate {
+            id: uuid::Uuid::new_v4().to_string(),
+            slug: slug.into(),
+            is_main: false,
+            display_name: Some(name.into()),
+            system_prompt: "## Approach\nRead the brief first.".into(),
+            avatar: Some(default_avatar_for_roster(slug, &[])),
+            ..default_main_template()
+        }
+    }
+
+    #[tokio::test]
+    async fn revisions_reject_stale_edits_even_when_the_roster_timestamp_did_not_change() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let manager = AgentManager::with_pool(pool.clone(), home.path().to_owned());
+        let mut bot = peer("reviewer", "Remy");
+        manager
+            .save_bot_checked(&bot, false, true, None)
+            .await
+            .unwrap();
+        let revision = AgentManager::template_revision(&bot).unwrap();
+        let reviewed = PeerIdentity::roster(pool.as_ref()).await.unwrap();
+        sqlx::query("UPDATE bots SET system_prompt = 'New duties' WHERE id = ?")
+            .bind(&bot.id)
+            .execute(pool.as_ref())
+            .await
+            .unwrap();
+        bot.description = "Review the report".into();
+        assert!(matches!(
+            manager
+                .save_reviewed_update(&bot, &reviewed, Some(&revision))
+                .await,
+            Err(AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            manager.save_bot_checked(&bot, false, false, None).await,
+            Err(AppError::Conflict(_))
+        ));
+        manager.hydrate().await.unwrap();
+        let mut latest = manager.get_by_id(&bot.id).unwrap();
+        assert_eq!(latest.system_prompt, "New duties");
+        assert_ne!(latest.description, bot.description);
+        assert!(matches!(
+            manager
+                .save_bot_checked(&bot, false, false, Some(&revision))
+                .await,
+            Err(AppError::Conflict(_))
+        ));
+        let fresh = AgentManager::template_revision(&latest).unwrap();
+        latest.description = bot.description;
+        manager
+            .save_reviewed_update(&latest, &reviewed, Some(&fresh))
+            .await
+            .unwrap();
+        assert_eq!(
+            load_bot(pool.as_ref(), &latest.id).await.unwrap().as_ref(),
+            Some(&latest)
+        );
+    }
+
+    #[tokio::test]
+    async fn two_managers_cannot_create_the_same_display_name_with_different_slugs() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = Arc::new(
+            rushdino_common::test_db::file_pool(&home.path().join("team.db"))
+                .await
+                .unwrap(),
+        );
+        let left = AgentManager::with_pool(pool.clone(), home.path().to_owned());
+        let right = AgentManager::with_pool(pool.clone(), home.path().to_owned());
+        let first = peer("writer", "HÀ");
+        let second = peer("reviewer", "Hà");
+        let saves = tokio::join!(
+            left.save_bot_checked(&first, true, true, None),
+            right.save_bot_checked(&second, false, true, None)
+        );
+        assert!(matches!(
+            saves,
+            (Ok(()), Err(AppError::Conflict(_))) | (Err(AppError::Conflict(_)), Ok(()))
+        ));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bots WHERE is_main = 0")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(left.list().len() + right.list().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mismatched_readback_rolls_back_an_edit_and_preserves_the_cache() {
+        let home = tempfile::tempdir().unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let manager = AgentManager::with_pool(pool.clone(), home.path().to_owned());
+        let bot = peer("writer", "Alex");
+        manager
+            .save_bot_checked(&bot, false, true, None)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER mismatch AFTER UPDATE OF system_prompt ON bots BEGIN
+                UPDATE bots SET description = 'Unexpected change' WHERE id = NEW.id;
+             END",
+        )
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
+        let mut edited = bot.clone();
+        edited.system_prompt = "Draft the report".into();
+        let revision = AgentManager::template_revision(&bot).unwrap();
+        let saved = manager
+            .save_bot_checked(&edited, false, false, Some(&revision))
+            .await;
+        assert!(matches!(saved, Err(AppError::Agent(message)) if message.contains("verification")));
+        assert_eq!(manager.get_by_id(&bot.id).as_ref(), Some(&bot));
+        assert_eq!(
+            load_bot(pool.as_ref(), &bot.id).await.unwrap().as_ref(),
+            Some(&bot)
+        );
+    }
+}
+
+#[cfg(test)]
 mod deletion_tests {
     use super::*;
     use std::sync::Arc;
@@ -590,12 +820,6 @@ mod deletion_tests {
         manager.save_bot(&pm).await.unwrap();
         let original = manager.get("pm").unwrap();
         let old_id = &original.id;
-        sqlx::query("INSERT INTO bots(id,slug,reports_to) VALUES(?, 'dev',?)")
-            .bind(uuid::Uuid::new_v4().to_string())
-            .bind(old_id)
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
         sqlx::query("INSERT INTO routines(id,agent_id,name,prompt,created_at,updated_at) VALUES('r',?,'name','task','now','now')").bind(old_id).execute(pool.as_ref()).await.unwrap();
         let notes = crate::agent_task_memory::AgentTaskMemory::new(pool.clone());
         notes
@@ -615,7 +839,9 @@ mod deletion_tests {
         assert!(manager.get_by_id("pm").is_none());
         assert!(manager.get_by_id(old_id).is_none());
         replacement.description = "Edit authorized for the previous account".to_owned();
-        let edit = manager.save_reviewed_update(&replacement, &snapshot).await;
+        let edit = manager
+            .save_reviewed_update(&replacement, &snapshot, None)
+            .await;
         assert!(matches!(edit, Err(AppError::Conflict(_))));
         assert_eq!(manager.get("pm").unwrap().description, pm.description);
         let err = manager
@@ -624,12 +850,6 @@ mod deletion_tests {
             .unwrap_err();
         assert!(matches!(err, AppError::Conflict(_)));
         assert!(manager.get("pm").is_some());
-        let parent: Option<String> =
-            sqlx::query_scalar("SELECT reports_to FROM bots WHERE slug='dev'")
-                .fetch_one(pool.as_ref())
-                .await
-                .unwrap();
-        assert!(parent.is_none());
         let enabled: bool = sqlx::query_scalar("SELECT enabled FROM routines WHERE id='r'")
             .fetch_one(pool.as_ref())
             .await
@@ -646,24 +866,26 @@ mod deletion_tests {
         let home = tempfile::tempdir().unwrap();
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         let manager = AgentManager::with_pool(pool.clone(), home.path().to_owned());
-        sqlx::query("INSERT INTO bots(id, slug, rules) VALUES (?, 'reviewer', 'Original duties')")
-            .bind(uuid::Uuid::new_v4().to_string())
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO bots(id, slug, system_prompt) VALUES (?, 'reviewer', 'Original duties')",
+        )
+        .bind(uuid::Uuid::new_v4().to_string())
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
         let request = crate::team_ops::PersistTeammateInput {
             name: "reviewer".into(),
             create: true,
             avatar: Some(default_avatar_for_roster("reviewer", &[])),
-            rules: Some("Replacement duties".into()),
+            system_prompt: Some("Replacement duties".into()),
             ..Default::default()
         };
         let result = crate::team_ops::persist_teammate_async(&manager, request).await;
         assert!(matches!(result, Err(AppError::Conflict(_))));
         manager.hydrate().await.unwrap();
         assert_eq!(
-            manager.get("reviewer").unwrap().rules.as_deref(),
-            Some("Original duties")
+            manager.get("reviewer").unwrap().system_prompt,
+            "Original duties"
         );
     }
 

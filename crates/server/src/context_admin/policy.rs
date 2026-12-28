@@ -103,8 +103,9 @@ async fn load_policy_revision(
 pub(crate) async fn activate(state: &AppState, mut req: Activation) -> Result<Value> {
     let pool = state.pool();
     if req.subject_kind == "bot" {
-        req.subject_id =
-            crate::workspace_services::validate_assigned_agent(state, &req.subject_id).await?;
+        req.subject_id = rushdino_common::bot_identity::resolve(&pool, &req.subject_id)
+            .await
+            .map_err(|_| AppError::Validation(format!("unknown agent: {}", req.subject_id)))?;
     }
     if !matches!(req.subject_kind.as_str(), "team" | "bot")
         || !matches!(

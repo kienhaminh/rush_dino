@@ -6,27 +6,28 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 
 | Start here | What it controls |
 | --- | --- |
-| [Core](prompts/chat/core.md) · [Chat assembly](prompts/chat/README.md) | Shared rules, identity, Main and teammate guidance, groups, channels and delivery |
-| [Tool guidance](prompts/tools/) | Git rules, Codex capability guidance and conditional tool search hints |
+| [System](prompts/system.md) · [Chat assembly](prompts/chat/README.md) | Shared rules, identity, Main and teammate guidance, groups, channels and delivery |
+| [Tool guidance](prompts/tools/) | Git rules, tool search results and capability guidance |
 | [Recovery](prompts/recovery/) | Retry, interruption and teammate failure messages |
 | [Background jobs](prompts/jobs/README.md) | Compaction, authorization, Heartbeat, web extraction, Dreaming and evaluations |
 | [Media](prompts/media/) | Image worker instructions and dictation |
 | [Provider prompts](prompts/providers/) | Provider-specific identity, kept out of the shared chat prompt |
 | [Bundled skills](skills/) | Versioned skill packages installed into the operator's home and loaded separately |
 
-[TurnContext::prepare](../agent/src/engine/bootstrap.rs) selects and orders the chat fragments. Preserve whitespace and format placeholders when editing templates. Names, personality overrides, pins, selected skills, workspace context and other live data come from the current turn or storage.
+[TurnContext::prepare](../agent/src/engine/context.rs) selects and orders the chat fragments. Preserve whitespace and format placeholders when editing templates. Names, personality overrides, pins, selected skills, workspace context and other live data come from the current turn or storage.
 
 ## Tool schemas
 
-The YAML defines the name, description and JSON Schema parameters. Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [peer](tools/variants/manage_bots_peer.yaml), [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+The YAML defines the name, description and JSON Schema parameters. Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
 
 | Tool | Implementation |
 | --- | --- |
 | [app_guide](tools/app_guide.yaml) | [AppGuideTool](../agent/src/tools/app_guide.rs) |
 | [bash](tools/bash.yaml) | [ShellExecTool](../agent/src/tools/bash.rs) |
+| [bot_search](tools/bot_search.yaml) | [BotSearchTool](../agent/src/tools/bot_search.rs) |
 | [browser](tools/browser.yaml) | [BrowserTool](../server/src/agent_tools/browser.rs) |
 | [channel_history](tools/channel_history.yaml) | [ChannelHistoryTool](../server/src/agent_tools/channel_history.rs) |
-| [channel_memory](tools/channel_memory.yaml) | [ChannelMemoryTool](../server/src/agent_tools/channels.rs) |
+| [history](tools/history.yaml) | [HistoryTool](../agent/src/tools/memory.rs) |
 | [channel_profile](tools/channel_profile.yaml) | [ChannelProfileTool](../server/src/agent_tools/channel_profile.rs) |
 | [channel_roles](tools/channel_roles.yaml) | [ChannelRolesTool](../server/src/agent_tools/channels.rs) |
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
@@ -52,8 +53,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [skill_load](tools/skill_load.yaml) | [SkillLoadTool](../agent/src/tools/skill_load.rs) |
 | [skill_search](tools/skill_search.yaml) | [SkillSearchTool](../agent/src/tools/skill_search.rs) |
 | [space](tools/space.yaml) | [SpaceTool](../server/src/agent_tools/spaces.rs) |
-| [subagent](tools/subagent.yaml) | [SubagentTool](../agent/src/tools/subagent.rs) |
-| [team_tasks](tools/team_tasks.yaml) | [TeamTasksTool](../agent/src/tools/team_tasks.rs) |
+| [tasks](tools/tasks.yaml) · [worker](tools/variants/tasks_worker.yaml) | [TasksTool](../agent/src/tools/tasks.rs) |
 | [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
 | [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
 | [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |
@@ -66,4 +66,4 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 
 - Change tool wording in YAML. Keep schema changes compatible with the handler's Rust argument type. The handler owns decoding, access checks, side effects and timeouts.
 - To add a tool, add `tools/<name>.yaml`, bind its generated constant in `TypedTool::SPEC`, register the handler and add it to the corresponding `yaml_matches_tool_arguments` test. Update this index.
-- Check argument compatibility with `cargo test --locked -p rushdino-agent -p rushdino-server --lib yaml_matches_tool_arguments`. Run `cargo test --locked -p rushdino-agent --lib -- engine::bootstrap tool_search tool_registry` for prompt assembly and discovery.
+- Check argument compatibility with `cargo test --locked -p rushdino-agent -p rushdino-server --lib yaml_matches_tool_arguments`. Run `cargo test --locked -p rushdino-agent --lib -- engine::context tool_search tool_registry` for prompt assembly and discovery.

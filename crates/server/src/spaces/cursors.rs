@@ -159,14 +159,14 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "message_bot" => (CursorAction::Message, None),
         "group_chat" if call.arg("action") == Some("send_message") => (CursorAction::Message, None),
         "group_chat" => (CursorAction::Plan, None),
-        "update_plan" | "team_tasks" => (CursorAction::Plan, None),
+        "update_plan" => (CursorAction::Plan, None),
         "web_search" | "web_fetch" => (CursorAction::Research, None),
         "send_user" => (CursorAction::Reply, None),
         "request_user_input" => (CursorAction::Ask, None),
         "space" => space_step(call, space_id),
         "video" => (
             match call.arg("action") {
-                Some("retouch") => CursorAction::Edit,
+                Some("retouch" | "cut") => CursorAction::Edit,
                 Some("extract_audio") => CursorAction::Run,
                 _ => CursorAction::View,
             },
@@ -218,7 +218,7 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
                 .and_then(|k| serde_json::from_value::<NewFileKind>(k.into()).ok());
             (CursorAction::Create, path(created(call, kind).as_deref()))
         }
-        "list_files" | "list_spaces" => (CursorAction::Search, None),
+        "list" | "search" | "list_spaces" => (CursorAction::Search, None),
         _ => (CursorAction::Other, None),
     }
 }

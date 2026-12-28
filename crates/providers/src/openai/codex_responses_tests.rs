@@ -98,6 +98,53 @@ async fn a_conversation_keeps_its_calls_on_one_prompt_cache() {
 }
 
 #[test]
+fn codex_audio_is_inline_for_user_and_correlated_tool_results() {
+    use rushdino_common::models::{ToolCall, ToolImage, UserAttachment};
+    use std::sync::Arc;
+
+    let audio = UserAttachment::Audio {
+        filename: "clip.mp3".into(),
+        format: "mp3",
+        mime_type: "audio/mpeg",
+        data: Arc::from(&b"aud"[..]),
+    };
+    let mut user = Message::new("u", Role::User, "Check this edit");
+    user.attachments.push(audio.clone());
+    let id = "call-join|fc_1";
+    let mut assistant = Message::new("a", Role::Assistant, "");
+    assistant.tool_calls = Some(vec![ToolCall {
+        id: id.into(),
+        name: "video".into(),
+        arguments: json!({"action": "review_joins"}),
+    }]);
+    let mut result = Message::new(id, Role::Tool, "join metadata");
+    result.attachments.push(audio);
+    result.tool_image = Some(ToolImage {
+        mime_type: "image/png",
+        data: Arc::from(&b"img"[..]),
+        width: 1,
+        height: 1,
+    });
+    let mut request: ChatRequest = serde_json::from_value(json!({"messages": []})).unwrap();
+    request.model = Some("gpt-6.3-astra".into());
+    request.messages = vec![user, assistant, result];
+    let body = CodexResponsesProvider::new("gpt-6-luna".into(), token()).request_body(request);
+    let input = &body["input"];
+    let part = json!({"type":"input_audio", "audio_url":"data:audio/mpeg;base64,YXVk"});
+    assert_eq!(input[0]["content"][1], part);
+    assert_eq!(input[1]["call_id"], input[2]["call_id"]);
+    assert_eq!(input[2]["type"], "function_call_output");
+    assert_eq!(
+        input[2]["output"],
+        json!([
+            {"type":"input_text", "text":"join metadata"},
+            {"type":"input_image", "image_url":"data:image/png;base64,aW1n"},
+            part,
+        ])
+    );
+}
+
+#[test]
 fn request_body_prefers_system_layers_over_system_message() {
     let provider = CodexResponsesProvider::new(crate::catalog::DEFAULT_MAIN_MODEL.into(), token());
     let body = provider.request_body(ChatRequest {

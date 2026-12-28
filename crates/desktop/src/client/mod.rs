@@ -23,6 +23,7 @@ mod page_data;
 mod page_files;
 mod page_host;
 pub mod pairing;
+pub mod plugins;
 pub mod profiles;
 pub mod settings_cache;
 pub mod signer;

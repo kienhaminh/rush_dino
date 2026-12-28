@@ -7,6 +7,7 @@ use crate::client::PageFiles;
 use crate::exports::{self, Exported};
 use crate::models::sheet;
 use crate::models::spaces::{file_stem, is_office};
+use local_versions::sections::{Outcome, Record};
 
 /// The most a document may say for its text to be changed.
 const MAX_DOCUMENT_TEXT: usize = 8 * 1024 * 1024;
@@ -21,6 +22,17 @@ pub(super) struct Place<'a> {
     pub space: &'a str,
     pub root: &'a Path,
     pub receipt: &'a Path,
+    pub conflict: Option<&'a Mutex<Option<Value>>>,
+    pub authorize: Option<&'a dyn Fn() -> Result<(), String>>,
+}
+
+impl Place<'_> {
+    fn authorize_write(self) -> Result<(), String> {
+        if let Some(authorize) = self.authorize {
+            authorize()?;
+        }
+        Ok(())
+    }
 }
 
 /// A change that is in: where the result is, and what the bot should know of it.
@@ -52,6 +64,8 @@ struct Receipt {
     path: String,
     /// The digest of what the file was about to hold, or the identity of what was about to go.
     of: String,
+    #[serde(default)]
+    output: Option<(String, u64, String)>,
     notes: Vec<String>,
 }
 
@@ -122,6 +136,19 @@ impl Job {
         let is_project = self.path.to_ascii_lowercase().ends_with(".rdvideo");
         match self.local_id.split(':').next().unwrap_or_default() {
             "move" | "copy" | "trash" => self.arrange_once(place, made),
+            "cut" => {
+                if !is_project
+                    || self.cut.is_none()
+                    || self.size != 0
+                    || !self.modified_at.is_empty()
+                {
+                    return Err("Expected a new .rdvideo project".into());
+                }
+                if let Some(done) = self.is_in(place, &local_disk::whole(place.root, &self.path)) {
+                    return Ok(done);
+                }
+                self.put(place, None, made.ok_or(MISSING)?.into())
+            }
             "retouch" => {
                 let ask = self.retouch.clone().ok_or(MISSING)?;
                 self.edit_text_once(place, |text| local_video::retouched(text, ask))
@@ -130,6 +157,9 @@ impl Job {
                 Err("Video projects change only through their editor".into())
             }
             "write" => self.write_once(place, self.write.as_ref().ok_or(MISSING)?),
+            "edit" if FileKind::from_name(&self.path) == FileKind::Doc => {
+                self.patch_once(place, self.edit.as_ref().ok_or(MISSING)?)
+            }
             "edit" => {
                 let edits = &self.edit.as_ref().ok_or(MISSING)?.edits;
                 let change = |text: &str, most: usize| {
@@ -165,8 +195,16 @@ impl Job {
                 })
             }
             _ if is_document && self.local_id != "folder" => Err(NO_TEXT.into()),
-            _ => self
-                .create_once(place.root, place.receipt)
+            _ => place
+                .authorize_write()
+                .and_then(|()| {
+                    let parent = self.write_parent(place)?;
+                    self.create_under(
+                        place.root,
+                        place.receipt,
+                        parent.as_ref().map(|(folder, id)| (*folder, id.as_str())),
+                    )
+                })
                 .map(|path| Done {
                     path,
                     notes: Vec::new(),
@@ -174,12 +212,66 @@ impl Job {
         }
     }
 
+    pub(super) fn is_new_write(&self) -> bool {
+        self.local_id.starts_with("write:")
+            && self.write.as_ref().is_some_and(|w| w.revision.is_none())
+    }
+
+    pub(super) fn write_parent(&self, place: Place<'_>) -> Result<Option<(&str, String)>, String> {
+        let Some(expected) = &self.parent_local_id else {
+            return Ok(None);
+        };
+        let parent = board_root(&self.path)
+            .filter(|root| *root != self.path)
+            .or_else(|| self.path.rsplit_once('/').map(|(folder, _)| folder))
+            .ok_or("Missing destination folder")?;
+        let (raw, _, _, is_file) = local_disk::inspect_created(place.root, parent)?;
+        if is_file
+            || place
+                .api
+                .stable_id(place.space, &raw)
+                .map_err(|e| e.message)?
+                != *expected
+        {
+            return Err("The destination folder changed".into());
+        }
+        Ok(Some((parent, raw)))
+    }
+
+    pub(super) fn confirm_write(&self, place: Place<'_>) -> Result<Option<Value>, String> {
+        self.write_parent(place)?;
+        let output = self
+            .receipt(place)
+            .and_then(|r| r.output)
+            .ok_or("Missing write receipt")?;
+        if local_disk::inspect(place.root, &self.path)? != output {
+            return Err("The saved file changed before confirmation".into());
+        }
+        Ok((!local_spaces::is_canvas_child(&self.path)).then(|| {
+            entry_metadata(
+                place.api,
+                place.space,
+                &self.path,
+                output.0,
+                output.1,
+                output.2,
+                true,
+            )
+        }))
+    }
+
     pub(super) fn write_once(&self, place: Place<'_>, write: &TextWrite) -> Result<Done, String> {
+        if write.revision.is_some() && FileKind::from_name(&self.path) == FileKind::Doc {
+            return Err("Read the Markdown sections and edit one section at a time".into());
+        }
         if write.content.len() as u64 > local_disk::most_bytes(&self.path) {
             return Err("The text is too long".into());
         }
         let now = local_disk::whole(place.root, &self.path);
         if let Some(done) = self.is_in(place, &now) {
+            if self.is_new_write() {
+                self.confirm_write(place)?;
+            }
             return Ok(done);
         }
         let ending = self.path.rsplit('.').next().unwrap_or_default();
@@ -193,6 +285,49 @@ impl Job {
             _ => write.content.clone().into_bytes().into(),
         };
         self.put(place, write.revision.as_deref(), made.into())
+    }
+
+    fn patch_once(&self, place: Place<'_>, edit: &TextEdits) -> Result<Done, String> {
+        let path = &self.path;
+        let before = local_disk::inspect(place.root, path)?;
+        let file_id = place
+            .api
+            .stable_id(place.space, &before.0)
+            .map_err(|e| e.message)?;
+        if edit.section.file_id != file_id {
+            return Err("Conflict: the Markdown file was replaced. Read it again.".into());
+        }
+        let text = local_disk::read_for_bot(place.root, path)?;
+        if before != local_disk::inspect(place.root, path)? {
+            return Err("Conflict: the file changed while reading".into());
+        }
+        if let Some(done) = self.is_in(place, &Ok((text.as_bytes().to_vec(), before.2.clone()))) {
+            return Ok(done);
+        }
+        match edit
+            .section
+            .apply(place.root, path, &text, &before.2, &edit.edits, &self.id)?
+        {
+            Outcome::Conflict(info) => {
+                if let Some(details) = place.conflict {
+                    *details.lock().map_err(|_| "Conflict details unavailable")? = Some(info);
+                }
+                Err("Conflict: the section or a related section changed. Read it again.".into())
+            }
+            Outcome::AlreadyApplied => {
+                self.save_receipt(place, sha256_hex(text.as_bytes()), &[])?;
+                Ok(Done {
+                    path: path.clone(),
+                    notes: Vec::new(),
+                })
+            }
+            Outcome::Save(after, record) => self.put_patch(
+                place,
+                Some(&before.2),
+                Exported::from(after.into_bytes()).into(),
+                Some(record),
+            ),
+        }
     }
 
     fn edit_text_once(
@@ -236,6 +371,7 @@ impl Job {
             change: self.local_id.clone(),
             path: self.path.clone(),
             of,
+            output: None,
             notes: notes.to_vec(),
         };
         local_spaces::save(place.receipt, &receipt).map_err(|error| error.message)
@@ -253,20 +389,80 @@ impl Job {
 
     /// Saves the file, which still has to have this `revision`, or not to be there without one.
     fn put(&self, place: Place<'_>, revision: Option<&str>, made: Made) -> Result<Done, String> {
+        self.put_patch(place, revision, made, None)
+    }
+
+    fn put_patch(
+        &self,
+        place: Place<'_>,
+        revision: Option<&str>,
+        made: Made,
+        patch: Option<Record>,
+    ) -> Result<Done, String> {
         let Made { bytes, notes } = made;
-        self.save_receipt(place, sha256_hex(&bytes), &notes)?;
+        // A digest-only intent cannot prove which file was created after a crash.
+        if !self.is_new_write() {
+            self.save_receipt(place, sha256_hex(&bytes), &notes)?;
+        }
         let (root, path) = (place.root, self.path.as_str());
         let by = SavedBy::Bot(self.actor.clone());
-        local_versions::keeping(root, path, &bytes, by, || match revision {
-            Some(_) => place
-                .api
-                .save_with_aliases(place.space, root, path, &bytes, revision)
-                .map(drop),
-            None => local_disk::create_bytes(root, path, &bytes).map(drop),
+        let created = local_versions::keeping_patch(root, path, &bytes, by, patch, || {
+            place.authorize_write()?;
+            if FileKind::from_name(path) == FileKind::Doc
+                && place.api.has_markdown_draft(place.space, path)
+            {
+                return Err(
+                    "Conflict: the editor has unsaved changes. Wait for the user to save.".into(),
+                );
+            }
+            if let Some(edit) = &self.edit
+                && FileKind::from_name(path) == FileKind::Doc
+            {
+                let raw = local_disk::identity(root, path)?;
+                if place
+                    .api
+                    .stable_id(place.space, &raw)
+                    .map_err(|e| e.message)?
+                    != edit.section.file_id
+                {
+                    return Err("Conflict: the Markdown file was replaced".into());
+                }
+            }
+            match revision {
+                Some(_) => place
+                    .api
+                    .save_with_aliases(place.space, root, path, &bytes, revision)
+                    .map(|_| None),
+                None => {
+                    let parent = self.write_parent(place)?;
+                    let (raw, entry) = local_disk::create_bytes_identified(
+                        root,
+                        path,
+                        &bytes,
+                        parent.as_ref().map(|(folder, id)| (*folder, id.as_str())),
+                    )?;
+                    Ok(Some((
+                        raw,
+                        entry.size.ok_or("Missing saved size")?,
+                        entry.modified_at.ok_or("Missing saved revision")?,
+                    )))
+                }
+            }
         })
         .inspect_err(|_| {
             let _ = std::fs::remove_file(place.receipt);
         })?;
+        if self.is_new_write() {
+            let receipt = Receipt {
+                change: self.local_id.clone(),
+                path: self.path.clone(),
+                of: sha256_hex(&bytes),
+                output: created,
+                notes: notes.clone(),
+            };
+            local_spaces::save(place.receipt, &receipt).map_err(|e| e.message)?;
+            self.confirm_write(place)?;
+        }
         Ok(Done {
             path: self.path.clone(),
             notes,
@@ -298,6 +494,7 @@ impl Job {
         let notes = made
             .as_ref()
             .map_or_else(Vec::new, |made| made.notes.clone());
+        place.authorize_write()?;
         self.save_receipt(place, local_disk::identity(root, &self.path)?, &notes)?;
         match (self.local_id.as_str(), made) {
             ("trash", _) => local_spaces::trash_entry(root, &self.path),

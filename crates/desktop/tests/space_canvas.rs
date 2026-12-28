@@ -332,10 +332,12 @@ setInterval(() => {
 
         // The slide that is skipped is no page of the PDF. Words stay words, those that come in
         // slowly too.
-        let pdf = run.exported(&mut pdf);
+        let data = NSData::with_bytes(&run.exported(&mut pdf));
+        // SAFETY: The fresh document is initialized once from NSData's copy. It stays
+        // alive and unmodified on this thread while we read pages below its page count.
         let pages = unsafe {
-            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &NSData::with_bytes(&pdf));
-            let pdf = pdf.unwrap();
+            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &data)
+                .expect("PDFKit could not open the exported slides");
             (0..pdf.pageCount())
                 .map(|ix| pdf.pageAtIndex(ix).unwrap().string().unwrap().to_string())
                 .collect::<Vec<_>>()

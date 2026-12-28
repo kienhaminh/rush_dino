@@ -28,8 +28,8 @@ async fn without_a_screen_it_lists_every_screen() {
 #[tokio::test]
 async fn finds_a_screen_by_id_or_by_the_name_the_user_sees() {
     for (asked, id) in [
-        ("board", "board"),
-        ("Board", "board"),
+        ("groups", "groups"),
+        ("Groups", "groups"),
         ("Settings › Providers", "providers"),
         ("providers", "providers"),
         ("Settings > MCP servers", "mcp_servers"),
@@ -41,27 +41,27 @@ async fn finds_a_screen_by_id_or_by_the_name_the_user_sees() {
 
 #[tokio::test]
 async fn a_screen_brings_its_docs_and_the_tools_that_do_its_work() {
-    let board = guide(Some("board")).await.unwrap();
-    let docs = board["docs"].as_array().unwrap();
+    let groups = guide(Some("groups")).await.unwrap();
+    let docs = groups["docs"].as_array().unwrap();
     assert!(!docs.is_empty());
     for part in docs {
         assert!(part["source"].as_str().unwrap().contains(".md"), "{part}");
         assert!(!part["text"].as_str().unwrap().trim().is_empty());
     }
-    let tools: Vec<&str> = board["bot_tools"]
+    let tools: Vec<&str> = groups["bot_tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|tool| tool.as_str().unwrap())
         .collect();
-    assert!(tools.contains(&"team_tasks"), "{tools:?}");
+    assert!(tools.contains(&"group_chat"), "{tools:?}");
 }
 
 #[tokio::test]
 async fn an_unknown_screen_names_the_ones_that_exist() {
     let err = guide(Some("Spreadsheet")).await.unwrap_err().to_string();
     assert!(err.contains("No screen `Spreadsheet`"), "{err}");
-    assert!(err.contains("board") && err.contains("providers"), "{err}");
+    assert!(err.contains("groups") && err.contains("providers"), "{err}");
 }
 
 #[test]

@@ -186,9 +186,16 @@ impl LocalPolicy {
 }
 
 fn resolve_rushdino_home(home: Option<&Path>) -> Option<PathBuf> {
-    if let Some(val) = std::env::var_os("RUSH_DINO_HOME") {
-        if !val.is_empty() {
-            return Some(PathBuf::from(val));
+    for var in ["RUSHDINO_HOME", "RUSH_DINO_HOME"] {
+        if let Some(val) = std::env::var_os(var) {
+            let trimmed = val.to_string_lossy();
+            let trimmed = trimmed.trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed);
+                if candidate.is_absolute() {
+                    return Some(candidate);
+                }
+            }
         }
     }
     home.map(|h| h.join(".rushdino"))

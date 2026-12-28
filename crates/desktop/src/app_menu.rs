@@ -18,11 +18,13 @@ actions!(
         Minimize,
         Zoom,
         ToggleSidebar,
+        ToggleBrowser,
         GoHome,
         GoBrain,
-        GoBoard,
         GoChannels,
         GoSpaces,
+        GoPlugins,
+        GoBoard,
         Hide,
         HideOthers,
         ShowAll,
@@ -44,11 +46,13 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-\\", ToggleSidebar, None),
+        KeyBinding::new("cmd-shift-b", ToggleBrowser, None),
         KeyBinding::new("cmd-1", GoHome, None),
         KeyBinding::new("cmd-2", GoBrain, None),
-        KeyBinding::new("cmd-3", GoBoard, None),
-        KeyBinding::new("cmd-4", GoChannels, None),
-        KeyBinding::new("cmd-5", GoSpaces, None),
+        KeyBinding::new("cmd-3", GoChannels, None),
+        KeyBinding::new("cmd-4", GoSpaces, None),
+        KeyBinding::new("cmd-5", GoPlugins, None),
+        KeyBinding::new("cmd-6", GoBoard, None),
     ]
 }
 
@@ -82,13 +86,17 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("View").items([MenuItem::action("Toggle Sidebar", ToggleSidebar)]),
+        Menu::new("View").items([
+            MenuItem::action("Toggle Sidebar", ToggleSidebar),
+            MenuItem::action("Toggle Browser", ToggleBrowser),
+        ]),
         Menu::new("Go").items([
             MenuItem::action("Home", GoHome),
             MenuItem::action("Brain", GoBrain),
-            MenuItem::action("Board", GoBoard),
             MenuItem::action("Channels", GoChannels),
             MenuItem::action("My Space", GoSpaces),
+            MenuItem::action("Plugins", GoPlugins),
+            MenuItem::action("Board", GoBoard),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
@@ -156,11 +164,13 @@ mod tests {
         assert_eq!(bound_action("cmd-w"), Some(CloseWindow.name()));
         assert_eq!(bound_action("cmd-m"), Some(Minimize.name()));
         assert_eq!(bound_action("cmd-\\"), Some(ToggleSidebar.name()));
+        assert_eq!(bound_action("cmd-shift-b"), Some(ToggleBrowser.name()));
         assert_eq!(bound_action("cmd-1"), Some(GoHome.name()));
         assert_eq!(bound_action("cmd-2"), Some(GoBrain.name()));
-        assert_eq!(bound_action("cmd-3"), Some(GoBoard.name()));
-        assert_eq!(bound_action("cmd-4"), Some(GoChannels.name()));
-        assert_eq!(bound_action("cmd-5"), Some(GoSpaces.name()));
+        assert_eq!(bound_action("cmd-3"), Some(GoChannels.name()));
+        assert_eq!(bound_action("cmd-4"), Some(GoSpaces.name()));
+        assert_eq!(bound_action("cmd-5"), Some(GoPlugins.name()));
+        assert_eq!(bound_action("cmd-6"), Some(GoBoard.name()));
     }
 
     #[test]

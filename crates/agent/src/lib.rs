@@ -20,20 +20,15 @@ pub(crate) use sandbox::cloud_executor;
 pub(crate) use sandbox::command_output;
 pub(crate) use sandbox::shell_guard_lift;
 pub use sandbox::shell_runner;
+pub mod tasks;
 pub mod team;
 pub use team::agent_manager;
-pub use team::board as team_board;
-pub(crate) use team::board_work;
 pub use team::bot_greeting;
 pub(crate) use team::bot_identity;
 pub(crate) use team::bot_messages;
-pub(crate) use team::bot_self;
-pub(crate) use team::bot_tasks;
-pub(crate) use team::group_work;
+
 pub use team::groups;
-pub use team::hierarchy as team_hierarchy;
 pub use team::inbox as team_inbox;
-pub(crate) use team::inbox_dispatcher;
 pub(crate) use team::loops as agent_loops;
 pub use team::message_store as agent_message_store;
 pub use team::ops as team_ops;
@@ -86,8 +81,6 @@ pub(crate) use runtime::registry as runtime_registry;
 pub use runtime::sessions;
 pub use runtime::system_broker;
 pub mod skills;
-#[path = "team/evidence.rs"]
-pub mod task_evidence;
 pub use skills as skill_manager;
 mod source_reads;
 pub mod tool_activity;
@@ -119,13 +112,9 @@ pub use agent_progress::{
     AgentOutcome,
 };
 pub use background_scope::BackgroundKind;
-pub use bot_tasks::retention as task_retention;
-pub use bot_tasks::{
-    BotTask, BotTaskNote, BotTaskPriority, BotTaskStatus, BotTaskStore, CreateBotTaskInput,
-    TaskCommentSummary, TurnTaskOutcome, UpdateBotTaskInput,
-};
 pub use client_gateway::{
-    build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, SharedClientGateway,
+    build_client_tools, ClientGateway, DeviceDescriptor, RemoteClientTool, RemoteSkillContent,
+    SharedClientGateway,
 };
 pub use conversation_updates::ConversationCommitNotifier;
 pub use engine::assistant_runs::{AtomicRunAdmission, RunStart};
@@ -158,7 +147,7 @@ pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, create_agent, default_temperament, list_teammates, persist_teammate,
-    persist_teammate_async, teammate_is_data_capable, AssignWorkInput, AssignmentRecord,
-    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
+    create_agent, default_temperament, list_teammates, persist_teammate, persist_teammate_async,
+    teammate_is_data_capable, DirectMessageInput, DirectMessageReceipt, PersistTeammateInput,
+    DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

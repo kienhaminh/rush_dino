@@ -214,6 +214,52 @@ fn space_file_links_round_trip_and_refuse_escapes() {
     }
     assert_eq!(message_link("https://x.dev"), MessageLink::External);
     assert_eq!(message_link("file:///etc/passwd"), MessageLink::Ignored);
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            message_link("file:///Users/alice/Video/4858/IMG_4858-Shorts-Linh.mp4"),
+            MessageLink::LocalFile(std::path::PathBuf::from(
+                "/Users/alice/Video/4858/IMG_4858-Shorts-Linh.mp4"
+            ))
+        );
+        assert_eq!(
+            message_link("file:///Users/alice/My%20Video.mp4"),
+            MessageLink::LocalFile(std::path::PathBuf::from("/Users/alice/My Video.mp4"))
+        );
+        assert_eq!(
+            message_link("file://localhost/tmp/clip.mp4"),
+            MessageLink::LocalFile(std::path::PathBuf::from("/tmp/clip.mp4"))
+        );
+        for blocked in [
+            "file:///Users/alice/../etc/passwd",
+            "file:///System/Library/foo",
+            "file://evil.example/share/a.mp4",
+            "file:///Users/alice/a%00b",
+            "file:///",
+        ] {
+            assert_eq!(message_link(blocked), MessageLink::Ignored, "{blocked}");
+        }
+    }
+    assert!(is_safe_openable_local_file(std::path::Path::new(
+        "/tmp/clip.mp4"
+    )));
+    assert!(is_safe_openable_local_file(std::path::Path::new(
+        "/tmp/notes.MD"
+    )));
+    for unsafe_path in [
+        "/tmp/App.app",
+        "/tmp/run.sh",
+        "/tmp/script.command",
+        "/tmp/installer.dmg",
+        "/tmp/setup.pkg",
+        "/tmp/page.html",
+        "/tmp/noext",
+    ] {
+        assert!(
+            !is_safe_openable_local_file(std::path::Path::new(unsafe_path)),
+            "{unsafe_path}"
+        );
+    }
 }
 
 #[test]

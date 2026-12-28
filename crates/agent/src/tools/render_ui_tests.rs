@@ -13,7 +13,7 @@ fn desktop_context() -> ToolExecutionContext {
         conversation_id: Some("desktop".into()),
         run_id: Some("run-1".into()),
         delegation_depth: 0,
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         ..Default::default()
     }
 }

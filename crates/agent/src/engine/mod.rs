@@ -22,9 +22,8 @@ pub(crate) mod assistant_runs;
 pub(crate) mod background;
 pub mod background_model;
 pub mod background_processes;
-pub mod bootstrap;
+pub mod context;
 pub mod conversations;
-pub mod decisions;
 pub mod deps;
 pub mod fresh_bootstrap;
 pub mod live_stream;
@@ -38,8 +37,8 @@ pub(crate) mod run_pause;
 pub(crate) mod run_recovery;
 mod skills;
 pub(crate) mod steering;
-pub mod subagents;
 pub mod system_prompt;
+pub mod task_runtime;
 pub(crate) mod turn_pipeline;
 pub(crate) mod turn_runner;
 
@@ -100,34 +99,16 @@ pub struct AssistantRunOutput {
     pub response: ChatResponse,
 }
 
-/// Dependencies extracted from `AgentEngine` to construct `rushdino_dreaming::Dreamer`.
-pub struct DreamerParts {
-    pub pool: Arc<sqlx::SqlitePool>,
-    pub jev: Option<Arc<JevClient>>,
-    pub decisions: Option<Arc<decisions::DecisionsClient>>,
-    pub tracer: Arc<crate::tracing::TraceStore>,
-    pub background: crate::background_model::BackgroundModels,
-    pub agent_manager: Arc<AgentManager>,
-    pub base_prompt: Arc<String>,
-    pub home_dir: std::path::PathBuf,
-    pub pinned_instructions_max_chars: usize,
-    pub safety: Arc<crate::safety::Safety>,
-    pub tool_registry: Arc<ToolRegistry>,
-    pub skill_manager: Arc<crate::skill_manager::SkillManager>,
-}
-
 pub struct AgentEngine {
     pub(crate) provider: Arc<Provider>,
     pub(crate) pool: Arc<sqlx::SqlitePool>,
     pub(crate) conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
-    pub(crate) home_dir: std::path::PathBuf,
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) jev: Option<Arc<JevClient>>,
-    pub(crate) decisions: Option<Arc<decisions::DecisionsClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub(crate) config: AgentConfig,
@@ -141,15 +122,14 @@ pub struct AgentEngine {
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<background_processes::ProcessLauncher>,
-    pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
-    inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
+    pub(crate) bot_events: Arc<crate::runtime::events::BotEvents>,
+    event_worker: std::sync::Mutex<Option<crate::runtime::events::EventWorker>>,
     live_stream: std::sync::RwLock<Option<Arc<live_stream::LiveStreamBus>>>,
-    /// Asks the user a question for a run; a routine run asks through it at its step limit.
-    operator: Option<crate::system_broker::SharedUserInputBroker>,
     pub(crate) attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 pub(crate) struct AssistantRunJob {
+    pub(crate) bot_id: String,
     pub(crate) run_id: String,
     pub(crate) session_id: String,
     pub(crate) conversation_id: String,
@@ -217,19 +197,19 @@ impl AgentEngine {
     }
 
     pub fn start_background_work(self: &Arc<Self>) {
-        self.inbox_dispatcher.set_engine(Arc::downgrade(self));
+        self.bot_events.set_engine(Arc::downgrade(self));
         let mut task = self
-            .inbox_task
+            .event_worker
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if task.is_none() {
-            *task = Some(self.inbox_dispatcher.clone().start());
+            *task = Some(self.bot_events.clone().start());
         }
     }
 
     pub async fn stop_background_work(&self) {
         let task = self
-            .inbox_task
+            .event_worker
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take();
@@ -246,7 +226,6 @@ impl AgentEngine {
     ) -> Result<Self> {
         let provider = input.provider.clone();
         let jev = input.jev.clone();
-        let decisions = input.decisions.clone();
         let config = input.config.clone();
         let thinking_level_override = input
             .thinking_level_override
@@ -278,13 +257,11 @@ impl AgentEngine {
                 .with_commit_notifier(runtime.commit_notifier()),
         );
 
-        let operator = deps.turn_ctx.operator.clone();
-        let inbox_dispatcher = Arc::new(
-            crate::inbox_dispatcher::InboxDispatcher::new(
+        let bot_events = Arc::new(
+            crate::runtime::events::BotEvents::new(
                 deps.turn_ctx.clone(),
                 deps.message_store.clone(),
-                deps.task_memory.clone(),
-                deps.home_dir.clone(),
+                deps.home_dir,
                 deps.message_notify.clone(),
                 safety.clone(),
             )
@@ -294,20 +271,18 @@ impl AgentEngine {
         );
 
         Ok(Self {
-            inbox_dispatcher,
-            inbox_task: Default::default(),
+            bot_events,
+            event_worker: Default::default(),
             live_stream: Default::default(),
             provider,
             pool: deps.pool.clone(),
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
-            home_dir: deps.home_dir,
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
             usage_metrics,
             provider_name,
             jev,
-            decisions,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
             config,
@@ -319,7 +294,6 @@ impl AgentEngine {
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
-            operator,
             attachment_hydrator: deps.attachment_hydrator,
         })
     }
@@ -330,25 +304,6 @@ impl AgentEngine {
             self.pool.clone(),
             self.config.pinned_instructions_max_chars,
         )
-    }
-
-    /// Components needed to construct a `Dreamer` outside `rushdino-agent`.
-    pub fn dreamer_parts(&self) -> DreamerParts {
-        let base_prompt = crate::system_prompt::runtime_prompt(&self.agent_manager.get_main());
-        DreamerParts {
-            pool: self.pool.clone(),
-            jev: self.jev.clone(),
-            decisions: self.decisions.clone(),
-            tracer: self.tracer.clone(),
-            background: self.background.clone(),
-            agent_manager: self.agent_manager.clone(),
-            base_prompt: Arc::new(base_prompt),
-            home_dir: self.home_dir.clone(),
-            pinned_instructions_max_chars: self.config.pinned_instructions_max_chars,
-            safety: self.safety.clone(),
-            tool_registry: self.tool_registry.clone(),
-            skill_manager: self.skill_manager.clone(),
-        }
     }
 
     pub fn config(&self) -> &AgentConfig {
@@ -406,7 +361,7 @@ impl AgentEngine {
 impl Drop for AgentEngine {
     fn drop(&mut self) {
         if let Some(task) = self
-            .inbox_task
+            .event_worker
             .get_mut()
             .unwrap_or_else(|error| error.into_inner())
             .take()

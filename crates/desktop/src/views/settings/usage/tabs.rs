@@ -333,6 +333,7 @@ impl UsagePanel {
                 });
             },
         )
+        .toolbar()
     }
 
     pub(super) fn render_tab(
@@ -1116,7 +1117,7 @@ impl UsagePanel {
                     .justify_between()
                     .items_center()
                     .child(heading("Prompt Breakdown", rush))
-                    .child(control),
+                    .child(control.toolbar()),
             )
             .child(body)
             .into_any_element()

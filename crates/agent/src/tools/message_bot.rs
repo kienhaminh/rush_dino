@@ -15,41 +15,12 @@ use crate::{
 };
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MessageKindArg {
-    Request,
-    Handoff,
-    Question,
-    Deliverable,
-    ReviewRequest,
-    Blocker,
-}
-
-impl MessageKindArg {
-    pub(crate) fn as_str(&self) -> &'static str {
-        match self {
-            Self::Request => "request",
-            Self::Handoff => "handoff",
-            Self::Question => "question",
-            Self::Deliverable => "deliverable",
-            Self::ReviewRequest => "review_request",
-            Self::Blocker => "blocker",
-        }
-    }
-}
-
-#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MessageBotArgs {
-    /// Bot UUID from manage_bots list. The address 'main' also selects Main.
+    /// Teammate's bot_id from bot_search. The address 'main' also selects Main.
     pub to: String,
-    /// Clear task brief, handoff note, question, or deliverable
+    /// Question or information to share
     pub content: String,
-    /// Message intent: request (default), handoff, question, deliverable, review_request, or blocker
-    pub kind: Option<MessageKindArg>,
-    /// Concrete proof of work the recipient must include before reporting done
-    pub expected_proof: Option<String>,
-    /// Additional task-specific boundaries or scope limits
-    pub boundaries: Option<String>,
     /// Optional artifact paths or shared record IDs relevant to this message
     #[serde(default)]
     pub artifact_refs: Vec<String>,
@@ -91,9 +62,6 @@ impl TypedTool for MessageBotTool {
                 SendAgentMessageInput {
                     to: args.to,
                     content: args.content,
-                    kind: args.kind.map(|k| k.as_str().to_owned()),
-                    expected_proof: args.expected_proof,
-                    boundaries: args.boundaries,
                     artifact_refs: args.artifact_refs,
                 },
             )
@@ -101,7 +69,6 @@ impl TypedTool for MessageBotTool {
 
         Ok(json!({
             "message_id": result.message.id,
-            "mission_id": result.message.mission_id,
             "to": result.message.to_agent,
             "kind": result.message.kind,
             "status": result.status,

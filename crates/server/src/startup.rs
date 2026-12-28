@@ -141,6 +141,9 @@ impl ServerServices {
         ));
         let runtime_bg = runtime_state.agent_runtime();
         let booted_at = chrono::Utc::now().to_rfc3339();
+        rushdino_agent::tasks::TaskStore::new(runtime_state.pool())
+            .recover()
+            .await?;
         runtime_bg.reconcile_incomplete_runs(&booted_at).await?;
         let reconciled_inbox = rushdino_agent::AgentMessageStore::new(runtime_state.pool())
             .reconcile_interrupted_processing("server restarted before inbox message finished")

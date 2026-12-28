@@ -1,7 +1,7 @@
 //! Conversation history recall: read-only and source-attributed. It never changes the current
 //! transcript.
 use crate::runtime_context::ToolExecutionContext;
-use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, Result};
+use rushdino_common::{AppError, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
@@ -17,31 +17,6 @@ pub struct HistoryRecall {
 }
 
 impl HistoryRecall {
-    /// The user conversation a recall runs from: the caller's own, the chat a delegate works for,
-    /// the origin of an inbox conversation, or, for a member working outside any, the desktop conversation.
-    async fn recall_conversation(&self, context: &ToolExecutionContext) -> Result<String> {
-        if let Some(root) = &context.root_chat {
-            return Ok(root.conversation_id.clone());
-        }
-        let own =
-            crate::agent_message_store::origin_of_conversation(context.conversation_id.as_deref())
-                .map(str::to_owned);
-        if let Some(own) = &own {
-            let is_user: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND kind='user')",
-            )
-            .bind(own)
-            .fetch_one(self.pool.as_ref())
-            .await?;
-            if is_user {
-                return Ok(own.clone());
-            }
-        }
-        Ok(own
-            .filter(|_| context.is_main())
-            .unwrap_or_else(|| DESKTOP_CONVERSATION_ID.to_owned()))
-    }
-
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self { pool }
     }
@@ -126,18 +101,19 @@ impl HistoryRecall {
             ));
         }
 
-        // Memory is shared by every member of the workspace (ADR 0047): a teammate recalls from
-        // the user conversation it works for, as Main would there.
-        if context.operator_chat_id.is_some() && context.delegation_depth > 0 {
-            return Err(AppError::Validation(
-                "delegated turn cannot be an operator conversation".into(),
-            ));
+        if context.internal_peer_message.is_some()
+            || context.root_chat.is_some()
+            || context.delegation_depth > 0
+        {
+            return Err(AppError::NotFound("no conversation in scope".into()));
         }
-        let current = match &context.operator_chat_id {
-            Some(id) => id.clone(),
-            None => self.recall_conversation(context).await?,
-        };
-        let current_row = sqlx::query(
+        let current = context
+            .operator_chat_id
+            .as_ref()
+            .or(context.conversation_id.as_ref())
+            .cloned()
+            .ok_or_else(|| AppError::NotFound("no conversation in scope".into()))?;
+        sqlx::query(
             "SELECT source FROM conversations \
              WHERE id=? AND owner_id='local' AND kind='user'",
         )
@@ -145,7 +121,6 @@ impl HistoryRecall {
         .fetch_optional(self.pool.as_ref())
         .await?
         .ok_or_else(|| AppError::Validation("user conversation required".into()))?;
-        let current_source: String = current_row.get("source");
 
         // Validate the direct operator surface and find its paired conversations.
         // Existing delegated and background turns keep their original scope.
@@ -162,14 +137,8 @@ impl HistoryRecall {
         } else {
             None
         };
-        // Main's desktop retains workspace-wide history, including agent sessions.
-        let cross = current_source == "desktop";
-        let allow_agent_sessions = cross;
-        let related = if cross {
-            None
-        } else {
-            Some(operator_related.unwrap_or_else(|| vec![current.clone()]))
-        };
+
+        let related = Some(operator_related.unwrap_or_else(|| vec![current.clone()]));
         if let Some(related) = &related {
             if query
                 .conversation_id
@@ -181,7 +150,7 @@ impl HistoryRecall {
         }
         // JSON is bound as data rather than interpolating identifiers into SQL.
         let scope_json = related.as_ref().map(|ids| json!(ids).to_string());
-        let dialogue_origin = if context.operator_chat_id.is_some() && !cross {
+        let dialogue_origin = if context.operator_chat_id.is_some() {
             Some(current.as_str())
         } else {
             None
@@ -192,10 +161,9 @@ impl HistoryRecall {
             let exists: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM conversations c \
                  WHERE c.id=? AND c.owner_id='local' \
-                   AND (c.kind='user' OR (? AND c.kind='agent')))",
+                   AND c.kind='user')",
             )
             .bind(target)
-            .bind(allow_agent_sessions)
             .fetch_one(self.pool.as_ref())
             .await?;
             if !exists {
@@ -227,7 +195,6 @@ impl HistoryRecall {
                         &query,
                         scope_json.as_deref(),
                         dialogue_origin,
-                        allow_agent_sessions,
                     )
                     .await?
                     .ok_or_else(|| AppError::NotFound("history cursor not found".into()))?,
@@ -249,7 +216,7 @@ impl HistoryRecall {
                  JOIN messages m ON messages_fts.rowid=m.rowid \
                  JOIN conversations c ON c.id=m.conversation_id \
                  WHERE messages_fts MATCH ? AND c.owner_id='local' \
-                   AND (c.kind='user' OR (? AND c.kind='agent')) \
+                   AND c.kind='user' \
                    AND (? IS NULL OR c.id=?) \
                    AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
                    AND (? IS NULL OR c.id=? OR EXISTS \
@@ -263,7 +230,6 @@ impl HistoryRecall {
             )
             .bind(MAX_SNIPPET_TOKENS)
             .bind(expression)
-            .bind(allow_agent_sessions)
             .bind(conversation_scope)
             .bind(conversation_scope)
             .bind(&scope_json)
@@ -288,7 +254,7 @@ impl HistoryRecall {
                         c.source, c.title, c.kind \
                  FROM messages m JOIN conversations c ON c.id=m.conversation_id \
                  WHERE c.owner_id='local' \
-                   AND (c.kind='user' OR (? AND c.kind='agent')) \
+                   AND c.kind='user' \
                    AND (? IS NULL OR c.id=?) \
                    AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
                    AND (? IS NULL OR c.id=? OR EXISTS \
@@ -299,7 +265,6 @@ impl HistoryRecall {
                    AND (? IS NULL OR m.created_at<? OR (m.created_at=? AND m.id<?)) \
                  ORDER BY m.created_at DESC, m.id DESC LIMIT ?",
             )
-            .bind(allow_agent_sessions)
             .bind(conversation_scope)
             .bind(conversation_scope)
             .bind(&scope_json)
@@ -446,7 +411,6 @@ async fn lookup_search_cursor_rank(
     query: &Query,
     scope_json: Option<&str>,
     dialogue_origin: Option<&str>,
-    allow_agent_sessions: bool,
 ) -> Result<Option<f64>> {
     let rank = sqlx::query_scalar(
         "SELECT bm25(messages_fts) \
@@ -454,7 +418,7 @@ async fn lookup_search_cursor_rank(
          JOIN messages m ON messages_fts.rowid=m.rowid \
          JOIN conversations c ON c.id=m.conversation_id \
          WHERE messages_fts MATCH ? AND m.id=? AND c.owner_id='local' \
-           AND (c.kind='user' OR (? AND c.kind='agent')) \
+           AND c.kind='user' \
            AND (? IS NULL OR c.id=?) \
            AND (? IS NULL OR c.id IN (SELECT value FROM json_each(?))) \
            AND (? IS NULL OR c.id=? OR EXISTS \
@@ -463,7 +427,6 @@ async fn lookup_search_cursor_rank(
     )
     .bind(expression)
     .bind(&cursor.message_id)
-    .bind(allow_agent_sessions)
     .bind(&query.conversation_id)
     .bind(&query.conversation_id)
     .bind(scope_json)

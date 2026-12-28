@@ -4,23 +4,69 @@ use crate::models::{AgentSummary, PersistAgentRequest};
 pub struct BotFormValues {
     /// The name people see; a unique mention slug is derived from it.
     pub name: String,
+    pub team_role: String,
     pub avatar: Option<crate::models::agents::BotAvatarSpec>,
+}
+
+#[derive(Debug)]
+pub(crate) enum BotFormError {
+    Name(String),
+    JobTitle(&'static str),
+    Save(String),
+}
+
+/// Desktop is built separately. Match the shared name and job title rules on the server.
+fn validate_label(text: &str, combined_error: &'static str) -> Result<(), &'static str> {
+    if text.chars().count() > 40 || text.contains(char::is_control) {
+        return Err("Use one line of up to 40 characters.");
+    }
+    if text.contains(|ch: char| ch.is_whitespace() && ch != ' ') {
+        return Err("Use regular spaces between words.");
+    }
+    if text.contains(['–', '—', '·', '|', ':'])
+        || text
+            .split_whitespace()
+            .any(|word| word.starts_with('-') || word.ends_with('-'))
+    {
+        return Err(combined_error);
+    }
+    Ok(())
+}
+
+/// Match the server's display-name check in both New Bot and the inline name editor.
+pub(super) fn validate_bot_name(value: &str) -> Result<&str, &'static str> {
+    let name = value.trim();
+    if name.is_empty() {
+        return Err("Enter a name.");
+    }
+    validate_label(name, "Enter a personal name without a role.")?;
+    Ok(name)
 }
 
 /// Validates bot form fields before submitting `POST /api/bots`.
 pub fn validate_bot_form(
     values: &BotFormValues,
     existing_agents: &[AgentSummary],
-) -> Result<(), String> {
-    let name = values.name.trim();
-    if name.is_empty() {
-        return Err("Name the bot.".to_owned());
-    }
+) -> Result<(), BotFormError> {
+    let name = validate_bot_name(&values.name).map_err(|err| BotFormError::Name(err.into()))?;
+    let folded = name.to_lowercase();
     if existing_agents
         .iter()
-        .any(|a| a.name.trim().eq_ignore_ascii_case(name))
+        .any(|a| a.name.trim().to_lowercase() == folded)
     {
-        return Err(format!("A bot named {name} already exists."));
+        return Err(BotFormError::Name(format!(
+            "A bot named {name} already exists."
+        )));
+    }
+    let role = values.team_role.trim();
+    if !role.is_empty() {
+        validate_label(role, "Enter the job title without the name.")
+            .map_err(BotFormError::JobTitle)?;
+        if role.to_lowercase() == folded {
+            return Err(BotFormError::JobTitle(
+                "Use a job title different from the name.",
+            ));
+        }
     }
     Ok(())
 }
@@ -66,9 +112,11 @@ pub fn build_persist_request(
     existing_agents: &[AgentSummary],
 ) -> PersistAgentRequest {
     let name = values.name.trim();
+    let role = values.team_role.trim();
     PersistAgentRequest {
         name: new_bot_id(name, existing_agents).unwrap_or_else(|| name.to_owned()),
         display_name: Some(name.to_owned()),
+        team_role: (!role.is_empty()).then(|| role.to_owned()),
         avatar: values.avatar.clone(),
         system_prompt: String::new(),
         data_capable: false,
@@ -96,16 +144,12 @@ mod tests {
             workspace: String::new(),
             description: String::new(),
             system_prompt: String::new(),
-            rules: None,
             inbox_enabled: false,
             data_capable: false,
-            claim_tags: None,
             temperament: None,
             color: None,
             avatar: None,
             team_role: None,
-            reports_to: None,
-            autopull_paused: false,
             model_tier: None,
             profile_id: None,
             model: None,
@@ -129,6 +173,7 @@ mod tests {
         let existing = vec![
             sample_agent("main", "Dino"),
             sample_agent("reviewer", "Reviewer"),
+            sample_agent("dung", "Dũng"),
         ];
         let named = |name: &str| BotFormValues {
             name: name.into(),
@@ -138,10 +183,77 @@ mod tests {
         assert!(validate_bot_form(&named("   "), &existing).is_err());
         assert!(validate_bot_form(&named("dino"), &existing).is_err());
         assert!(validate_bot_form(&named(" reviewer "), &existing).is_err());
+        assert!(validate_bot_form(&named("DŨNG"), &existing).is_err());
         // Ids never show: "Main" is free while the Main bot is named Dino.
         assert!(validate_bot_form(&named("Main"), &existing).is_ok());
         assert!(validate_bot_form(&named("QA Reviewer"), &existing).is_ok());
         assert!(validate_bot_form(&named("Linh Nguyễn"), &existing).is_ok());
+        assert!(validate_bot_form(&named("Minh – Trưởng nhóm Media"), &existing).is_err());
+    }
+
+    #[test]
+    fn bot_name_keeps_personal_hyphens_but_rejects_roles_and_multiline_names() {
+        for name in ["Jean-Luc", "Linh Nguyễn", "明", &"Đ".repeat(40)] {
+            assert_eq!(validate_bot_name(name), Ok(name));
+        }
+        for name in [
+            "Minh–Media",
+            "Minh — Media",
+            "Minh · Media",
+            "Minh|Media",
+            "Minh: Media",
+            "Minh - Media",
+            "Minh- Media",
+            "Minh -Media",
+            "-Minh",
+            "Minh-",
+            "Minh\nMedia",
+            "Minh\tMedia",
+            "Minh\u{a0}Media",
+            "Minh\u{2028}Media",
+            &"Đ".repeat(41),
+        ] {
+            assert!(validate_bot_name(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn bot_job_title_is_a_separate_optional_field() {
+        let mut values = BotFormValues {
+            name: " Minh ".into(),
+            team_role: "  Trưởng nhóm Media  ".into(),
+            ..Default::default()
+        };
+        assert!(validate_bot_form(&values, &[]).is_ok());
+        let body = serde_json::to_value(build_persist_request(&values, &[])).unwrap();
+        assert_eq!(body["name"], "minh");
+        assert_eq!(body["displayName"], "Minh");
+        assert_eq!(body["teamRole"], "Trưởng nhóm Media");
+        assert!(body.get("description").is_none());
+        assert_eq!(body["systemPrompt"], "");
+        for role in ["", "   "] {
+            values.team_role = role.into();
+            assert!(validate_bot_form(&values, &[]).is_ok());
+            let body = serde_json::to_value(build_persist_request(&values, &[])).unwrap();
+            assert!(body.get("teamRole").is_none());
+        }
+        for role in [
+            "MINH",
+            "Minh – Media",
+            "Media - Lead",
+            "Media\u{a0}Lead",
+            "Media\tLead",
+            &"Đ".repeat(41),
+        ] {
+            values.team_role = role.into();
+            assert!(
+                matches!(
+                    validate_bot_form(&values, &[]),
+                    Err(BotFormError::JobTitle(_))
+                ),
+                "{role:?}"
+            );
+        }
     }
 
     #[test]
@@ -166,6 +278,7 @@ mod tests {
         let req = build_persist_request(
             &BotFormValues {
                 name: " QA Reviewer ".into(),
+                team_role: String::new(),
                 avatar: Some(crate::models::agents::BotAvatarSpec {
                     shape: "circle".into(),
                     expression: "happy".into(),
@@ -180,6 +293,7 @@ mod tests {
         assert_eq!(req.avatar.as_ref().unwrap().shape, "circle");
         assert_eq!(req.avatar.as_ref().unwrap().color, "blue");
         let body = serde_json::to_value(&req).unwrap();
+        assert!(body.get("rules").is_none());
         assert_eq!(
             body["avatar"],
             serde_json::json!({"shape": "circle", "expression": "happy", "color": "blue"})

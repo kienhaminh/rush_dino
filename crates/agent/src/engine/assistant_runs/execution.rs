@@ -6,6 +6,15 @@ use super::{HeldRun, PendingMainRecovery};
 use crate::engine::{AgentEngine, AssistantRunJob, AssistantRunOutput};
 
 impl AgentEngine {
+    pub(super) async fn finish_dm_attempt(&self, run_id: &str) {
+        if let Err(error)=sqlx::query("UPDATE telegram_dm_replies SET state='failed' WHERE run_id=? AND state='pending'
+            AND EXISTS(SELECT 1 FROM runtime_runs r WHERE r.id=telegram_dm_replies.run_id AND r.state='failed')")
+            .bind(run_id).execute(self.pool.as_ref()).await {
+            tracing::warn!(%error,"could not finalize Telegram reply");
+        }
+        self.telegram_card_reply_notify().notify_one();
+    }
+
     /// Runs `job` on its own task.
     pub(crate) fn spawn_assistant_run(self: Arc<Self>, job: AssistantRunJob) {
         tokio::spawn(async move { self.execute_assistant_run(job).await });
@@ -25,6 +34,7 @@ impl AgentEngine {
                 let execute = Stage::new("execute", "total");
                 let mut pending_recovery: Option<PendingMainRecovery> = None;
                 let result = Box::pin(self.execute_assistant_with_runtime(
+                    &job.bot_id,
                     &run_id,
                     &session_id,
                     &conversation_id,
@@ -116,7 +126,7 @@ impl AgentEngine {
                                 &err,
                                 aborted,
                                 job.recovery_attempt,
-                                self.config.auto_recovery && job.origin != super::AdmissionOrigin::TelegramCardSelection && !matches!(job.origin, super::AdmissionOrigin::Routine(_)),
+                                self.config.auto_recovery,
                                 conv_source.as_deref().unwrap_or(""),
                                 is_background,
                             ) {
@@ -159,6 +169,11 @@ impl AgentEngine {
                 let next = timing::measure("lane_release", "total", self.runtime.finish_assistant_run(&run_id)).await;
                 (next, pending_recovery)
             }).await;
+            if conversation_id.starts_with("telegram-dm:")
+                && (pending_recovery.is_none() || !matches!(&next, Ok(None)))
+            {
+                self.finish_dm_attempt(&run_id).await;
+            }
             match next {
                 Ok(None) => {
                     if let Some(recovery) = pending_recovery {

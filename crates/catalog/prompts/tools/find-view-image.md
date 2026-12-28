@@ -1,1 +1,0 @@
- Inspect local images visually with view_image.

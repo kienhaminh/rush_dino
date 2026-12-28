@@ -1,8 +1,13 @@
 # expected_tool	task_query
+bash	Execute the build script and run its tests in the shell.
+bash	Check the logs of a background process I started earlier.
+memory	Remember my preference for short answers in future chats.
+memory	Find the decision from our previous conversation.
+update_plan	Mark the first milestone complete and update the remaining steps.
 space	List the files in my named design project and open the selected canvas frame.
-space	Save this draft as a text document in the named project.
+artifact	Save this draft as a text document in the named project.
 space	List the files in my design project and open the selected frame.
-space	Save the draft as a document in my project.
+artifact	Save the draft as a document in my project.
 space	Read the PDF contract in my project folder and tell me when it ends.
 request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
 request_user_input	Pause and let me pick which of the two branches to merge before going on.
@@ -10,10 +15,8 @@ request_user_input	Ask me to choose one of three deployment regions and continue
 request_user_input	Stop and ask me to confirm yes or no before you delete the old builds.
 group_chat	Create a persistent group chat and invite our project bots.
 group_chat	Read the group messages and post a note in the group thread.
-team_tasks	Create a Kanban card for the migration and dispatch it to the engineer.
-team_tasks	Show the shared board's blocked tasks and inspect the assigned bot's details.
-team_tasks	Create a data migration card on the Kanban board and dispatch it to the engineer.
-team_tasks	Show the blocked work on the shared board and details of the assigned bot.
+tasks	Delegate a migration task directly to the engineer.
+message_bot	Ask a teammate a quick question about the latest diff.
 browser	Open the signed-in dashboard, click the settings tab and take a screenshot.
 browser	Using an interactive web session, fill the search field on the site and inspect the resulting page.
 browser	Open the signed-in dashboard, click settings, and capture the screen.
@@ -38,10 +41,10 @@ generate_image	Create an illustration of a green dinosaur reading a book and sav
 generate_image	Make a watercolor landscape image for this Space project.
 generate_image	Illustrate a green dinosaur reading a book and save it as a PNG file.
 generate_image	Paint a watercolor landscape for this Space project.
-message_bot	Ask the security teammate to review the patch and send back evidence of any issues.
-message_bot	Send the designer a direct assignment with its scope and expected deliverable.
-message_bot	Ask the security teammate to review the patch and return evidence for any issues found.
-message_bot	Assign the design bot directly with the scope and expected deliverable.
+tasks	Ask the security teammate to review the patch and send back evidence of any issues.
+tasks	Send the designer a direct assignment with its scope and expected deliverable.
+tasks	Ask the security teammate to review the patch and return evidence for any issues found.
+tasks	Assign the design bot directly with the scope and expected deliverable.
 context_source	Read the exact revision of the file attached to this chat and cite its source link.
 context_source	Retrieve the next byte range of the uploaded attachment using its revision ID.
 context_source	Read the exact revision of the file attached to this conversation and cite its source link.

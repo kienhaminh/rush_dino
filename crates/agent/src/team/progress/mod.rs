@@ -4,23 +4,7 @@ mod types;
 pub use live_status::derive_agent_statuses;
 pub use types::{AgentActivity, AgentLiveStatus, AgentMood, AgentOutcome};
 
-pub fn humanize_agent_name(raw: &str) -> String {
-    raw.split('-')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => {
-                    let mut title = first.to_uppercase().to_string();
-                    title.push_str(chars.as_str());
-                    title
-                }
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub use rushdino_common::bot_identity::humanize_agent_name;
 
 #[cfg(test)]
 use crate::{

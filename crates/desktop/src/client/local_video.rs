@@ -1,5 +1,7 @@
-//! What bots do with the videos in My Space: look at frames, listen to the sound, save it as a
-//! file of its own and set the retouch of a project's clips.
+//! Video inspection and editable cuts on the linked computer.
+pub(super) mod cut;
+mod timeline;
+
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -23,7 +25,7 @@ use crate::models::video_media::{self, excerpt};
 /// Sooner than the server gives the job to someone else.
 const LONGEST: Duration = Duration::from_secs(90);
 const STOP_CHECK: Duration = Duration::from_millis(100);
-const MAX_FRAMES: u32 = 12;
+const MAX_FRAMES: u32 = excerpt::MAX_FRAMES;
 /// The longest stretch of sound sent at once, which speech recognition takes whole.
 const MAX_SOUND_SECONDS: f64 = 180.0;
 /// What fits the server's limit in base64.
@@ -98,15 +100,20 @@ pub(super) fn look(
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Video inspection cancelled".into());
+    }
     if is_project(path) {
         return look_at_project(root, path, ask, cancel);
     }
+    let before = local_disk::inspect(root, path)?;
     let file = local_disk::resolve(root, path)?;
-    let footage = video_media::footage(&file)?;
+    let (footage, sound) = video_media::footage_with_sound(&file)?;
     let length = footage.duration_us as f64 / 1e6;
     let at = moments(ask, length)?;
     let size = (footage.width, footage.height);
     let sheet = excerpt::frames(&file, size, &at, MAX_BYTES, cancel)?;
+    check_inspection(root, [(path, before)], cancel)?;
     Ok(json!({
         "picture": STANDARD.encode(&sheet.jpeg),
         "columns": sheet.columns,
@@ -114,10 +121,30 @@ pub(super) fn look(
         "seconds": tidy(length),
         "width": footage.width,
         "height": footage.height,
-        "sound": excerpt::sound_length(&file)?.is_some(),
+        "sound": sound,
         "clips": [],
         "clipCount": 0,
     }))
+}
+
+// A human or another bot can save a cut, or replace the media behind it,
+// while FFmpeg is reading. Never attach old clip numbers to a new picture.
+fn check_inspection<'a>(
+    root: &Path,
+    inputs: impl IntoIterator<Item = (&'a str, (String, u64, String))>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    for (path, before) in inputs {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Video inspection cancelled".into());
+        }
+        if local_disk::inspect(root, path)? != before {
+            return Err(format!(
+                "{path} changed during inspection. Read the frames again."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn look_at_project(
@@ -126,7 +153,11 @@ fn look_at_project(
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
+    let mut revisions = vec![(path, local_disk::inspect(root, path)?)];
     let text = local_disk::read(root, path)?.file;
+    if text.truncated {
+        return Err("The project is too large to inspect".into());
+    }
     let project = Project::parse(&text.content.ok_or("Not a video project")?)?;
     let count = project.frames();
     if count == 0 {
@@ -147,10 +178,12 @@ fn look_at_project(
         if !sources.contains_key(source) {
             let file = local_disk::resolve(root, source)
                 .map_err(|_| format!("{source} is not in My Space"))?;
+            revisions.push((source.as_str(), local_disk::inspect(root, source)?));
             sources.insert(source.clone(), file);
         }
     }
     let sheet = excerpt::project_frames(&stills, &sources, MAX_BYTES, cancel)?;
+    check_inspection(root, revisions, cancel)?;
     // Clips in view, with where they start and whether any frame of theirs shows a face.
     let mut shown: BTreeMap<usize, (u64, bool)> = BTreeMap::new();
     for (&at, faceless) in at.iter().zip(&sheet.faceless) {
@@ -167,6 +200,9 @@ fn look_at_project(
                 "path": clip.path,
                 "from": tidy(start as f64 / FPS),
                 "to": tidy((start + clip.frames) as f64 / FPS),
+                "sourceFrom": clip.source_us as f64 / 1e6,
+                "sourceTo": clip.source_us as f64 / 1e6 + clip.frames as f64 * clip.speed / FPS,
+                "speed": clip.speed,
                 "retouch": clip.retouch,
                 "faceless": !face,
             })
@@ -186,19 +222,32 @@ fn look_at_project(
     }))
 }
 
-/// A stretch of a file's sound, small enough to send.
+fn sound_span(ask: &JobRequest, length: f64) -> Result<(f64, f64), String> {
+    let (from, to) =
+        stretch(ask, length).ok_or_else(|| format!("The sound is {length:.1} seconds long"))?;
+    Ok((from, to.min(from + MAX_SOUND_SECONDS)))
+}
+
+/// A stretch of a file's sound or the sound of the edited timeline, small enough to send.
 pub(super) fn hear(
     root: &Path,
     path: &str,
     ask: &JobRequest,
     cancel: &AtomicBool,
 ) -> Result<Value, String> {
-    let file = local_disk::resolve(root, path)?;
-    let length = excerpt::sound_length(&file)?.ok_or("This file has no sound")?;
-    let (from, to) =
-        stretch(ask, length).ok_or_else(|| format!("The sound is {length:.1} seconds long"))?;
-    let to = to.min(from + MAX_SOUND_SECONDS);
-    let audio = excerpt::speech(&file, from, to - from, cancel)?;
+    let (audio, from, to, length) = if is_project(path) {
+        timeline::hear(root, path, ask, cancel)?
+    } else {
+        let file = local_disk::resolve(root, path)?;
+        let length = excerpt::sound_length(&file)?.ok_or("This file has no sound")?;
+        let (from, to) = sound_span(ask, length)?;
+        (
+            excerpt::speech(&file, from, to - from, cancel)?,
+            from,
+            to,
+            length,
+        )
+    };
     if audio.len() > MAX_BYTES {
         return Err("This stretch of sound is too large to send; ask for a shorter one".into());
     }
@@ -248,4 +297,4 @@ pub(super) fn retouched(text: &str, ask: RetouchAsk) -> Result<String, String> {
 
 #[cfg(test)]
 #[path = "local_video_tests.rs"]
-mod tests;
+pub(super) mod tests;

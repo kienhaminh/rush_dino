@@ -84,12 +84,40 @@ fn evaluate(label: &str, cases: &str, expected_count: usize, expected_tools: usi
 
 #[test]
 fn english_discovery_regression() {
-    evaluate("development", include_str!("cases.tsv"), 105, 28);
+    evaluate("development", include_str!("cases.tsv"), 108, 32);
 }
 
 #[test]
 fn independent_validation() {
-    evaluate("validation", include_str!("validation.tsv"), 33, 28);
+    evaluate("validation", include_str!("validation.tsv"), 37, 32);
+}
+
+#[test]
+fn action_aliases_respect_visibility_and_exact_tool_names() {
+    let catalog = [tool("video")];
+    let index = Index::new(&catalog);
+    for name in [
+        "listen_audio",
+        "transcribe_words",
+        "inspect_audio",
+        "review_joins",
+    ] {
+        assert_eq!(index.search(&catalog, name).load(), [0]);
+    }
+    assert_eq!(
+        index.search(&catalog, "listen_audio_unknown").kind,
+        Match::Miss
+    );
+    let absent = [tool("space")];
+    assert_eq!(
+        Index::new(&absent).search(&absent, "listen_audio").kind,
+        Match::Miss
+    );
+    let exact = [tool("video"), tool("listen_audio")];
+    assert_eq!(
+        Index::new(&exact).search(&exact, "listen_audio").load(),
+        [1]
+    );
 }
 
 #[test]

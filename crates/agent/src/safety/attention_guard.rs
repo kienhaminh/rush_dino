@@ -69,8 +69,6 @@ pub struct BackgroundStatus {
     pub inbox_workers_limit: usize,
     pub follow_ups_active: usize,
     pub follow_ups_limit: usize,
-    pub subagents_active: usize,
-    pub subagents_limit: usize,
     pub active_runs: Vec<ActiveBackgroundRun>,
     pub deferred_count: i64,
     pub suppressed_24h_count: i64,
@@ -454,13 +452,12 @@ pub async fn background_status(
 ) -> Result<BackgroundStatus> {
     let (inbox_workers_active, inbox_workers_limit) = safety.inbox_gate.snapshot();
     let (follow_ups_active, follow_ups_limit) = safety.follow_up_gate.snapshot();
-    let (subagents_active, subagents_limit) = safety.subagent_gate.snapshot();
 
     let run_rows = sqlx::query(
         "SELECT id, title, state, COALESCE(source, '') AS source, parent_session_id, started_at, updated_at \
          FROM runtime_runs \
          WHERE state NOT IN ('completed', 'failed', 'aborted') \
-           AND (source IN ('routine', 'recovery') OR source LIKE 'agent:%' OR source LIKE 'subagent:%') \
+           AND (source IN ('routine', 'recovery') OR source LIKE 'agent:%') \
          ORDER BY updated_at DESC LIMIT 25",
     )
     .fetch_all(pool)
@@ -500,8 +497,6 @@ pub async fn background_status(
         inbox_workers_limit,
         follow_ups_active,
         follow_ups_limit,
-        subagents_active,
-        subagents_limit,
         active_runs,
         deferred_count,
         suppressed_24h_count,
@@ -583,6 +578,37 @@ mod tests {
                 .to_rfc3339(),
             "2026-03-08T07:30:00+00:00"
         );
+    }
+
+    #[tokio::test]
+    async fn heartbeat_notifications_share_delivery_and_dedup_policy() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let policy = NotificationPolicyConfig {
+            dedup_window_secs: 3600,
+            ..Default::default()
+        };
+        let now = Utc::now();
+        let mut tx = pool.begin().await.unwrap();
+        for attempt in 0..2 {
+            let decision = evaluate_proactive_in(
+                &mut tx,
+                &policy,
+                "desktop",
+                "heartbeat",
+                "bot",
+                "bot",
+                "Build failed",
+                now,
+            )
+            .await
+            .unwrap();
+            if attempt == 0 {
+                assert!(matches!(decision, DeliveryDecision::DeliverNow { .. }));
+            } else {
+                assert!(matches!(decision, DeliveryDecision::SuppressedDedup));
+            }
+        }
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]

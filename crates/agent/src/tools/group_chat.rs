@@ -11,10 +11,10 @@ use super::require_non_empty;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    board_work::{BoardWork, Dispatch, NewTask},
-    bot_tasks::UpdateBotTaskInput,
-    groups::{wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
-    team_ops::{is_main_operator_turn, is_peer_operator_turn},
+    groups::{
+        wakes::group_of_conversation, CreateGroup, Groups, PostMessage, PostOrigin, UpdateGroup,
+    },
+    team_ops::is_operator_turn,
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -26,10 +26,6 @@ enum Action {
     Create,
     Update,
     SendMessage,
-    /// Add a Kanban card linked to the group; one with an owner starts right away.
-    CreateTask,
-    /// Record the outcome of the currently dispatched group card.
-    CompleteTask,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -37,15 +33,8 @@ pub struct GroupChatArgs {
     action: Action,
     /// Required except when creating, listing or working inside the current group.
     group_id: Option<String>,
-    /// Group or task title.
+    /// Group title.
     title: Option<String>,
-    /// Task details.
-    description: Option<String>,
-    /// A member's bot ID or slug, subject to normal board permissions. Inside a group turn,
-    /// defaults to you when omitted.
-    assignee: Option<String>,
-    /// Optional place in a shared Space file this task works on (`create_task`).
-    area: Option<String>,
     /// Bot managing membership and group settings. Defaults to the creator.
     lead: Option<String>,
     /// Initial members, by bot ID or slug.
@@ -56,16 +45,8 @@ pub struct GroupChatArgs {
     remove: Option<Vec<String>>,
     /// Shared Space ID. An empty string unlinks it on update.
     space_id: Option<String>,
-    /// Required for complete_task: completed, in_progress or needs_you.
-    status: Option<String>,
-    /// Message to send, or a one-line result for complete_task.
+    /// Message to send.
     body: Option<String>,
-    /// What you tested in the result itself, what came out, and what you could not check
-    /// (`complete_task` with status completed).
-    checked: Option<String>,
-    /// HTTP(S) or Space file links supporting the result (`complete_task`). Name other files
-    /// and commits in `body`.
-    evidence: Option<Vec<String>>,
     /// Message ID when posting a reply.
     parent_id: Option<String>,
     /// Read messages older than this sequence number.
@@ -75,14 +56,14 @@ pub struct GroupChatArgs {
 
 pub struct GroupChatTool {
     groups: Groups,
-    board: BoardWork,
+    _manager: Arc<AgentManager>,
 }
 
 impl GroupChatTool {
     pub fn new(messages: Arc<AgentMessageStore>, manager: Arc<AgentManager>) -> Self {
         Self {
-            groups: Groups::new(messages.clone()),
-            board: BoardWork::new(messages.pool().clone(), messages, manager),
+            groups: Groups::new(messages),
+            _manager: manager,
         }
     }
 }
@@ -93,11 +74,10 @@ fn current_group(ctx: &ToolContext) -> Option<&str> {
         .and_then(group_of_conversation)
 }
 
-fn internal_assignment(ctx: &ToolContext) -> bool {
-    ctx.internal_peer_assignment
+fn new_peer_message(ctx: &ToolContext) -> bool {
+    ctx.internal_peer_message == Some(crate::runtime_context::PeerMessage::New)
         && ctx.turn == crate::caller::TurnAuthority::Agent
         && !ctx.actor_id.is_empty()
-        && !ctx.is_main()
         && ctx.delegation_depth == 0
         && ctx.channel_receipt_id.is_none()
         && !ctx.channel_group
@@ -124,10 +104,9 @@ impl TypedTool for GroupChatTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        is_main_operator_turn(ctx)
-            || is_peer_operator_turn(ctx)
-            || internal_assignment(ctx)
-            || ((current_group(ctx).is_some() || ctx.group_task_receipt.is_some())
+        is_operator_turn(ctx)
+            || new_peer_message(ctx)
+            || (current_group(ctx).is_some()
                 && ctx.delegation_depth == 0
                 && ctx.turn != crate::caller::TurnAuthority::Background
                 && ctx.channel_receipt_id.is_none()
@@ -138,54 +117,25 @@ impl TypedTool for GroupChatTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         let current = current_group(ctx);
-        let receipt = ctx.group_task_receipt.as_deref();
         if !self.offered(ctx)
-            || (internal_assignment(ctx)
-                && !is_main_operator_turn(ctx)
-                && !is_peer_operator_turn(ctx)
-                && receipt.is_none()
+            || (new_peer_message(ctx)
+                && !is_operator_turn(ctx)
                 && current.is_none()
                 && !matches!(
                     args.action,
                     Action::List | Action::Get | Action::Create | Action::SendMessage
                 ))
-            || (receipt.is_some()
-                && !matches!(
-                    args.action,
-                    Action::Get | Action::SendMessage | Action::CompleteTask
-                ))
             || current.is_some_and(|group| {
-                (receipt.is_none() && matches!(args.action, Action::Create))
+                matches!(args.action, Action::Create)
                     || args.group_id.as_deref().is_some_and(|id| id != group)
             })
         {
             return Err(AppError::forbidden(
                 "group_scope",
-                "A group turn works in its own group. A group card only allows get, send_message and complete_task.",
+                "A group turn works in its own group only.",
             ));
         }
-        let actor =
-            rushdino_common::bot_identity::resolve(self.groups.pool(), ctx.actor_or_main()).await?;
-        let card = if let Some(receipt) = receipt {
-            let card = crate::group_work::active_group_card(self.groups.pool(), &actor, receipt)
-                .await?
-                .filter(|(id, _)| {
-                    args.group_id
-                        .as_ref()
-                        .is_none_or(|requested| requested == id)
-                })
-                .ok_or_else(|| {
-                    AppError::forbidden("group_scope", "Use the active card's group only")
-                })?;
-            Some(card)
-        } else {
-            None
-        };
-        let in_turn = current.map(str::to_owned);
-        let current = in_turn
-            .clone()
-            .or_else(|| card.as_ref().map(|(group, _)| group.clone()));
-        let current = current.as_deref();
+        let actor = rushdino_common::bot_identity::resolve(self.groups.pool(), ctx.actor()).await?;
         let id = || {
             require_non_empty(
                 args.group_id.clone().or_else(|| current.map(str::to_owned)),
@@ -201,28 +151,16 @@ impl TypedTool for GroupChatTool {
                 json!({"items":items})
             }
             Action::Get => {
-                let detail = self
+                let view = self
                     .groups
-                    .detail(
+                    .get(
                         &actor,
                         &id()?,
                         args.before,
                         args.limit.unwrap_or(20).clamp(1, 50),
                     )
                     .await?;
-                if let Some(last_id) = detail["messages"]
-                    .as_array()
-                    .and_then(|arr| arr.last())
-                    .and_then(|m| m["id"].as_str())
-                {
-                    crate::tools::context_map::record_passive_read(
-                        self.groups.pool(),
-                        ctx,
-                        &rushdino_context::gmsg_node_id(last_id),
-                    )
-                    .await;
-                }
-                detail
+                json!(view)
             }
             Action::Create => json!(
                 self.groups
@@ -260,72 +198,56 @@ impl TypedTool for GroupChatTool {
                     silent: false,
                     request_id: ctx.tool_call_id.as_ref().map(|id| format!("tool:{id}")),
                 };
-                json!(match in_turn {
-                    Some(_) => self.groups.say(&actor, &group, message).await?,
-                    None => self.groups.post(&actor, &group, message).await?,
-                })
-            }
-            Action::CompleteTask => {
-                let (_, task_id) = card.ok_or_else(|| {
-                    AppError::forbidden("group_scope", "You hold no group card under way here")
-                })?;
-                let status = require_non_empty(args.status, "status")?;
-                let note = require_non_empty(args.body, "body")?;
-                let (task, _) = self
-                    .board
-                    .for_turn(ctx)
-                    .await?
-                    .complete(
-                        Some(task_id),
-                        Some(&status),
-                        Some(note),
-                        args.checked,
-                        args.evidence.unwrap_or_default(),
+                let request = ctx
+                    .operator_messages
+                    .read()
+                    .map_err(|_| AppError::Agent("Operator context unavailable".into()))?
+                    .first()
+                    .map(|m| m.id.clone());
+                let origin = if current.is_some() {
+                    PostOrigin::GroupRun(
+                        ctx.run_id
+                            .as_deref()
+                            .ok_or_else(|| AppError::Conflict("Missing active group run".into()))?,
                     )
-                    .await?;
-                json!({"id":task.id, "status":task.status})
-            }
-            Action::CreateTask => {
-                let board = self.board.for_turn(ctx).await?;
-                let title = require_non_empty(args.title, "title")?;
-                let task = NewTask {
-                    title: Some(title),
-                    description: args.description,
-                    assigned_agent: args
-                        .assignee
-                        .or_else(|| in_turn.as_ref().map(|_| actor.clone())),
-                    areas: args.area.map(|a| vec![a]),
-                    ..Default::default()
+                } else {
+                    PostOrigin::Request(
+                        request
+                            .as_deref()
+                            .or(ctx.root_run_id.as_deref())
+                            .or(ctx.run_id.as_deref())
+                            .ok_or_else(|| {
+                                AppError::Conflict("Missing group request origin".into())
+                            })?,
+                    )
                 };
-                let task = board.create_in_group(task, Some(&id()?)).await?;
-                match task.assigned_agent.as_deref() {
-                    // A card for the caller itself stays on this turn (inbox forbids self-messages).
-                    Some(owner) if owner == actor => {
-                        if in_turn.is_some() && task.status.as_str() != "in_progress" {
-                            let task = board
-                                .update(
-                                    Some(task.id),
-                                    UpdateBotTaskInput {
-                                        status: Some("in_progress".to_owned()),
-                                        ..Default::default()
-                                    },
-                                )
-                                .await?;
-                            json!(task)
-                        } else {
-                            json!(task)
-                        }
-                    }
-                    // A card with another owner starts at once.
-                    Some(_) => match board.dispatch(Some(task.id), None).await? {
-                        Dispatch::AlreadyDispatched { task }
-                        | Dispatch::Held { task, .. }
-                        | Dispatch::Sent { task, .. } => json!(task),
-                    },
-                    None => json!(task),
-                }
+                json!(
+                    self.groups
+                        .post_from_turn(&actor, &group, message, origin)
+                        .await?
+                )
             }
         };
         Ok(snake_case_keys(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_context::PeerMessage;
+
+    #[test]
+    fn replies_cannot_open_groups_or_discover_device_skills() {
+        let mut ctx = ToolContext {
+            actor_id: "peer".into(),
+            internal_peer_message: Some(PeerMessage::New),
+            ..Default::default()
+        };
+        assert!(new_peer_message(&ctx));
+        assert!(crate::tools::skill_search::allows_device_skills(&ctx));
+        ctx.internal_peer_message = Some(PeerMessage::FollowUp);
+        assert!(!new_peer_message(&ctx));
+        assert!(!crate::tools::skill_search::allows_device_skills(&ctx));
     }
 }

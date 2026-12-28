@@ -24,7 +24,7 @@ You can ask Dino in plain language to set up a recurring check or scheduled task
 
 Instead of copying a repeatable workflow into a static prompt that drifts over time, bind a routine directly to an installed [Skill](skills.md) (`skillName`) with optional per-routine JSON settings (`playbookSettings`, up to 8 KiB).
 
-- **Live skill loading:** On every run, RushDino loads the current `SKILL.md` for that skill and passes your settings as run data. When you or [Dreaming](dreaming.md) update the skill, every bound routine picks up the improvement automatically.
+- **Live skill loading:** On every run, RushDino loads the current `SKILL.md` for that skill and passes your settings as run data. When you update the skill, every bound routine picks up the improvement automatically.
 - **Safe failure:** If the bound skill is deleted or disabled, the run is marked `blocked` with a clear error instead of running with an empty prompt.
 - **Default schedules:** If a skill declares `metadata.default_schedule`, creating a new routine from it pre-fills that cadence.
 
@@ -48,7 +48,7 @@ RushDino separates scheduled **Routines** from persistent-bot **Heartbeat** wake
 
 RushDino keeps autonomous background work bounded and quiet via `[limits]` and `[notifications]` in `config.toml` (hot-reloaded through `PATCH /api/config` and **Settings › Background**):
 
-- **Dynamic concurrency & schedule limits (`[limits]`):** Tune `max_concurrent_inbox_workers` (1–16, default 4), `max_concurrent_follow_ups` (1–8, default 2), `max_concurrent_subagents` (1–16, default 4), `max_active_routines` (1–100, default 20), and `max_active_one_shots` (1–50, default 10). Lowering a worker limit lets in-flight work finish cleanly before shrinking.
+- **Dynamic concurrency & schedule limits (`[limits]`):** Tune `max_concurrent_inbox_workers` (1–16, default 4), `max_concurrent_follow_ups` (1–8, default 2), `max_active_routines` (1–100, default 20), and `max_active_one_shots` (1–50, default 10). Lowering a worker limit lets in-flight work finish cleanly before shrinking.
 - **Zero-distraction attention guard (`[notifications]`):** Applies strictly to proactive background deliveries (`routine`, `goal`, `follow_up`). Direct user replies, `request_user_input` cards, and `needs_you` escalations are never gated or delayed:
   - **Deduplication:** Identical proactive messages to the same destination within `dedup_window_secs` (60–86400, default 3600) are suppressed.
   - **Quiet hours:** Overnight or daytime `HH:MM` windows (`quiet_hours_start` / `quiet_hours_end`, evaluated in `timezone`, defaulting to UTC). When `batch_digest_during_quiet_hours` is enabled (default `true`), held notices are delivered together as a single digest when quiet hours end (or immediately via **Deliver now**).

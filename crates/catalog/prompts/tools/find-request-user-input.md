@@ -1,1 +1,0 @@
- To ask the operator to pick one of a few choices before going on, load request_user_input.

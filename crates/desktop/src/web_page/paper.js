@@ -91,9 +91,12 @@ while (top < end || !cuts.length) {
       }
     }
   }
-  cuts.push([top, Math.max(1, cut - top)]);
-  // The room between two blocks is not carried over to the next page.
   const next = solid.find(([from]) => from >= cut);
+  // WebKit can include the next line in the PDF's searchable text when it touches
+  // the print rect. Inset that edge only if the last point is entirely blank.
+  const inset = next?.[0] === cut && !solid.some(([from, to]) => from < cut && to > cut - 1);
+  cuts.push([top, Math.max(1, cut - top - (inset ? 1 : 0))]);
+  // The room between two blocks is not carried over to the next page.
   top = next && next[0] < end ? Math.max(cut, Math.floor(next[0]) - 8) : Math.max(cut, end);
 }
 globalThis.turnTo = (n) => {

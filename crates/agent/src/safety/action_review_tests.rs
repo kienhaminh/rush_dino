@@ -405,6 +405,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
                 arch: "aarch64".into(),
                 capabilities: vec!["fs".into()],
                 tools: vec![],
+                skills: vec![],
                 connected_at_unix: 1,
             });
         client_registry.register(ClientCountedTool(name, calls.clone()));
@@ -476,6 +477,7 @@ async fn artifact_chat_uses_only_the_named_client_file() {
             arch: "aarch64".into(),
             capabilities: vec!["fs".into()],
             tools: vec![],
+            skills: vec![],
             connected_at_unix: 1,
         });
     client_registry.register(ClientCountedTool("read", calls.clone()));

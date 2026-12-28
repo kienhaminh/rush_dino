@@ -1,4 +1,4 @@
-use super::{queue_main_notifications, queue_replies};
+use super::{queue_channel_notifications, queue_replies};
 use sqlx::Row;
 
 #[tokio::test]
@@ -20,7 +20,7 @@ async fn concurrent_messages_keep_their_threads_and_progress_does_not_hide_final
     }
     // A busy outbox can see the final inbox reply before it has queued the matching notification.
     queue_replies(&pool).await.unwrap();
-    queue_main_notifications(&pool).await.unwrap();
+    queue_channel_notifications(&pool).await.unwrap();
     let rows = sqlx::query("SELECT source_ref, reply_to_platform_message_id, state FROM channel_messages WHERE direction='out' ORDER BY source_ref")
         .fetch_all(&pool).await.unwrap();
     let actual: Vec<(String, Option<String>, String)> = rows
@@ -74,9 +74,9 @@ async fn shared_inbound_keeps_each_bots_reply_once_and_in_the_same_thread() {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
     queue_replies(&pool).await.unwrap();
-    queue_main_notifications(&pool).await.unwrap();
+    queue_channel_notifications(&pool).await.unwrap();
     queue_replies(&pool).await.unwrap();
-    queue_main_notifications(&pool).await.unwrap();
+    queue_channel_notifications(&pool).await.unwrap();
     let rows = sqlx::query("SELECT source_ref, reply_to_platform_message_id, state FROM channel_messages WHERE direction='out' ORDER BY source_ref")
         .fetch_all(&pool).await.unwrap();
     let actual: Vec<(String, Option<String>, String)> = rows

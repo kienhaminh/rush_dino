@@ -50,27 +50,66 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
     Ok(pool)
 }
 
-pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
-    const HAS_BOTS: &str =
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots')";
-    if sqlx::query_scalar::<_, bool>(HAS_BOTS)
-        .fetch_one(pool)
-        .await?
-    {
-        MIGRATOR.run(pool).await?;
-        return Ok(());
-    }
+mod bot_profiles;
 
-    // The immutable baseline inserts the original Dino profile. Install the current
-    // defaults atomically with that insert, never when upgrading an existing team.
+const PREVIOUS_DINO: &str = "## Personality
+
+You are a practical, approachable local-first assistant. Speak plainly and adapt the level of detail to the person asking.
+
+## Responsibilities
+
+Own the outcome across the team. Reconcile conflicting findings and give the operator one coherent answer.";
+
+const ORIGINAL_CHIEF_OF_STAFF: &str = "## Responsibilities
+
+As Chief of Staff, connect priorities, anticipate dependencies and reconcile team findings into one answer.
+
+## Personality
+
+Be curious, candid and approachable. Explain your judgment plainly.";
+
+pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
+    // Keep name splitting, Markdown conversion and the schema change atomic.
+    // Check under the writer lock so concurrent openers cannot migrate twice.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    // Another opener may have initialized the database while we waited for the lock.
-    let has_bots: bool = sqlx::query_scalar(HAS_BOTS).fetch_one(&mut *tx).await?;
+    let (has_bots, legacy, tracked): (bool, bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots'),
+                EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='rules'),
+                EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_sqlx_migrations')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if legacy {
+        bot_profiles::upgrade(&mut tx).await?;
+    }
+    // Early dev builds applied the identical view before its contract comment was added.
+    // Accept only the exact uncommented SQL. SQLx still rejects any other mismatch.
+    if tracked {
+        use sha2::{Digest, Sha384};
+        const VIEW: &str = include_str!("../migrations/20270126000020_artifact_folders.sql");
+        if let Some((_, body)) = VIEW.split_once('\n') {
+            sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=20270126000020 AND success=1 AND checksum=?")
+                .bind(Sha384::digest(VIEW.as_bytes()).to_vec())
+                .bind(Sha384::digest(body.as_bytes()).to_vec())
+                .execute(&mut *tx).await?;
+        }
+    }
     MIGRATOR.run_direct(&mut *tx).await?;
-    if !has_bots {
-        sqlx::query("UPDATE bots SET system_prompt = ?, rules = ? WHERE is_main = 1")
-            .bind(crate::bot_identity::MAIN_PERSONALITY.trim())
-            .bind(crate::bot_identity::MAIN_RULES.trim())
+    // Only replace unedited factory profiles. The older installer
+    // omitted the personality heading. Keep custom text and renamed bots.
+    let profile =
+        crate::bot_identity::identity_markdown("Dino", crate::bot_identity::MAIN_INSTRUCTIONS);
+    if has_bots {
+        let prior = crate::bot_identity::identity_markdown("Dino", PREVIOUS_DINO);
+        sqlx::query("UPDATE bots SET system_prompt=? WHERE is_main=1 AND display_name='Dino' AND system_prompt IN (?,?,?)")
+            .bind(profile)
+            .bind(crate::bot_identity::identity_markdown("Dino", ORIGINAL_CHIEF_OF_STAFF))
+            .bind(&prior)
+            .bind(prior.replacen("## Personality\n\n","",1))
+            .execute(&mut *tx).await?;
+    } else {
+        sqlx::query("UPDATE bots SET system_prompt = ? WHERE is_main = 1")
+            .bind(profile)
             .execute(&mut *tx)
             .await?;
     }

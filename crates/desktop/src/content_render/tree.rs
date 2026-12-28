@@ -18,7 +18,6 @@ use crate::theme::{
 };
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::chat::message_row::operator_avatar_sized;
-use crate::views::chat::roster::split_bot_name_and_role;
 
 use super::render_mono_source;
 
@@ -720,10 +719,7 @@ fn match_roster_agent<'a>(agents: &'a [AgentSummary], title: &str) -> Option<&'a
         return None;
     }
     agents.iter().find(|agent| {
-        let (short_name, _) =
-            split_bot_name_and_role(&agent.name, agent.team_role.as_deref(), agent.is_main());
-        short_name.eq_ignore_ascii_case(needle)
-            || agent.name.trim().eq_ignore_ascii_case(needle)
+        agent.name.trim().eq_ignore_ascii_case(needle)
             || (!agent.slug.is_empty() && agent.slug.eq_ignore_ascii_case(needle))
     })
 }

@@ -109,20 +109,20 @@ async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
     assert_eq!(first.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
     assert_eq!(first.updated, 0);
 
-    let skill_path = home.path().join("skills/cli-delegation/SKILL.md");
+    let skill_path = home.path().join("skills/manage-bots/SKILL.md");
     assert_eq!(
         std::fs::read_to_string(&skill_path).unwrap(),
-        std::fs::read_to_string(catalog_skills_dir().join("cli-delegation/SKILL.md")).unwrap()
+        std::fs::read_to_string(catalog_skills_dir().join("manage-bots/SKILL.md")).unwrap()
     );
 
-    let visual_path = home.path().join("skills/visual-design/SKILL.md");
-    let visual = std::fs::read_to_string(&visual_path).unwrap();
-    let document = crate::skill_format::parse_installed("visual-design", &visual).unwrap();
-    assert!(document.frontmatter.description.contains("review"));
-    assert!(crate::skills::is_bundled("visual-design"));
+    let video_path = home.path().join("skills/video/SKILL.md");
+    let video = std::fs::read_to_string(&video_path).unwrap();
+    let document = crate::skill_format::parse_installed("video", &video).unwrap();
+    assert!(document.frontmatter.description.contains("video"));
+    assert!(crate::skills::is_bundled("video"));
 
     // Modify one skill locally; subsequent sync must preserve the user edit.
-    let customized = "---\nname: cli-delegation\ndescription: local\n---\ncustom";
+    let customized = "---\nname: manage-bots\ndescription: local\n---\ncustom";
     std::fs::write(&skill_path, customized).unwrap();
     let second = sync_skills_from(home.path(), &base_url).await.unwrap();
     assert_eq!(second.installed, 0);
@@ -133,6 +133,33 @@ async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
     );
     assert_eq!(std::fs::read_to_string(&skill_path).unwrap(), customized);
 
+    server.abort();
+}
+
+#[tokio::test]
+async fn stale_catalog_does_not_shadow_plugins_or_publish_incomplete_skills() {
+    let home = tempfile::tempdir().unwrap();
+    let entry = |path: &str| serde_json::json!({"path": path, "sha256": sha256_hex(b"body")});
+    let manifest = serde_json::json!({"files": [
+        entry("modern-web-guidance/SKILL.md"),
+        entry("z-sample/SKILL.md"),
+        entry("z-sample/references/missing.md")
+    ]});
+    let app = Router::new()
+        .route(
+            "/manifest.json",
+            get(move || async move { axum::Json(manifest) }),
+        )
+        .route("/modern-web-guidance/SKILL.md", get(|| async { "body" }))
+        .route("/z-sample/SKILL.md", get(|| async { "body" }));
+    let (url, server) = serve(app).await;
+    let err = sync_skills_from(home.path(), &url).await.unwrap_err();
+    assert!(err.to_string().contains("z-sample/references/missing.md"));
+    assert!(!home
+        .path()
+        .join("skills/modern-web-guidance/SKILL.md")
+        .exists());
+    assert!(!home.path().join("skills/z-sample/SKILL.md").exists());
     server.abort();
 }
 
@@ -164,7 +191,7 @@ async fn online_sync_falls_back_when_primary_manifest_returns_404() {
         .await
         .unwrap();
     assert_eq!(report.installed, crate::skills::BUNDLED_SKILL_PATHS.len());
-    assert!(home.path().join("skills/cli-delegation/SKILL.md").exists());
+    assert!(home.path().join("skills/manage-bots/SKILL.md").exists());
 
     primary_server.abort();
     fallback_server.abort();
@@ -184,7 +211,7 @@ async fn online_sync_does_not_fall_back_on_non_404_manifest_error() {
         message.contains(&format!("{primary_url}/manifest.json")),
         "expected manifest URL in error: {message}"
     );
-    assert!(!home.path().join("skills/cli-delegation/SKILL.md").exists());
+    assert!(!home.path().join("skills/manage-bots/SKILL.md").exists());
 
     primary_server.abort();
     fallback_server.abort();

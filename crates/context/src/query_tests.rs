@@ -23,16 +23,6 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     let now = "2026-12-18T03:00:00Z";
 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    sqlx::query(
-        "INSERT INTO bot_tasks (id, title, description, status, priority, assigned_agent, created_by, created_at, updated_at)
-         VALUES ('T-11', 'Split prefix_ephemeral', 'Move dynamic board out', 'in_progress', 'high', 'reviewer', 'main', ?1, ?1),
-                ('T-14', 'Stabilize TurnContext cache', 'In crates/agent/src/engine/bootstrap.rs', 'in_progress', 'high', 'coder', 'main', ?1, ?1)",
-    )
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
-
     sync_bot_task_in(
         &mut tx,
         &TaskGraphRecord {
@@ -95,14 +85,6 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     .await
     .unwrap();
 
-    sqlx::query(
-        "INSERT INTO bot_task_notes (id, task_id, author, body, kind, created_at)
-         VALUES ('N-14', 'T-14', 'main', 'Keep cache breakpoint intact', 'comment', ?1)",
-    )
-    .bind(now)
-    .execute(&mut *tx)
-    .await
-    .unwrap();
     sync_task_note_in(
         &mut tx,
         &TaskNoteGraphRecord {
@@ -238,7 +220,7 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
     assert_eq!(insp.items.len(), 3);
     assert_eq!(insp.items[0].status, "ok");
     let detail_str = insp.items[0].detail.as_ref().unwrap().to_string();
-    assert!(detail_str.contains("Keep cache breakpoint intact"));
+    assert!(detail_str.contains("Stabilize TurnContext cache"));
     assert_eq!(insp.items[1].status, "not_found_or_out_of_scope");
     assert_eq!(insp.items[2].status, "not_found_or_out_of_scope");
 
@@ -292,41 +274,36 @@ async fn inspect_expand_find_respect_scope_and_log_telemetry() {
 }
 
 #[tokio::test]
-async fn search_context_map_matches_vietnamese_uppercase_in_long_task_description() {
+async fn search_context_map_matches_vietnamese_uppercase_in_long_message() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let now = "2026-12-20T00:00:00Z";
-    let long_desc = format!(
+    let long_body = format!(
         "{} Đồng bộ ngữ cảnh cho các bot khi wake up.",
         "x".repeat(200)
     );
     sqlx::query(
-        "INSERT INTO bot_tasks (id, title, description, status, priority, assigned_agent, created_by, created_at, updated_at)
-         VALUES ('T-vn', 'Short title', ?1, 'in_progress', 'high', 'coder', 'main', ?2, ?2)",
+        "INSERT INTO bot_messages (id, from_agent, to_agent, content, kind, state, created_at)
+         VALUES ('M-vn', 'main', 'coder', ?1, 'handoff', 'pending', ?2)",
     )
-    .bind(&long_desc)
+    .bind(&long_body)
     .bind(now)
     .execute(&pool)
     .await
     .unwrap();
-
     let mut conn = pool.acquire().await.unwrap();
-    sync_bot_task_in(
+    crate::store::sync_agent_message_in(
         &mut conn,
-        &TaskGraphRecord {
-            id: "T-vn".into(),
-            title: "Short title".into(),
-            description: long_desc,
-            status: "in_progress".into(),
-            assigned_agent: Some("coder".into()),
-            parent_id: None,
-            origin_group_id: None,
-            origin_channel_id: None,
-            last_message_id: None,
-            areas: vec![],
-            labels: vec![],
+        &crate::store::AgentMessageGraphRecord {
+            id: "M-vn".into(),
+            from_agent: "main".into(),
+            to_agent: "coder".into(),
+            content: long_body,
+            kind: "handoff".into(),
+            reply_to_message_id: None,
             mission_id: None,
+            artifact_refs: vec![],
+            root_chat_conversation_id: None,
             created_at: now.into(),
-            updated_at: now.into(),
         },
         &AnchorExtractor::default(),
     )
@@ -339,8 +316,8 @@ async fn search_context_map_matches_vietnamese_uppercase_in_long_task_descriptio
         .await
         .unwrap();
     assert!(
-        found.node_ids.contains(&"task:T-vn".to_owned()),
-        "expected task:T-vn for Vietnamese uppercase query: {:?}",
+        found.node_ids.contains(&"msg:M-vn".to_owned()),
+        "expected msg:M-vn for Vietnamese uppercase query: {:?}",
         found.node_ids
     );
 
@@ -348,12 +325,12 @@ async fn search_context_map_matches_vietnamese_uppercase_in_long_task_descriptio
         .await
         .unwrap();
     assert!(
-        single.node_ids.contains(&"task:T-vn".to_owned()),
-        "expected task:T-vn for single-word Vietnamese uppercase query: {:?}",
+        single.node_ids.contains(&"msg:M-vn".to_owned()),
+        "expected msg:M-vn for single-word Vietnamese uppercase query: {:?}",
         single.node_ids
     );
 
-    sqlx::query("UPDATE bot_tasks SET description = ?1 WHERE id = 'T-vn'")
+    sqlx::query("UPDATE bot_messages SET content = ?1 WHERE id = 'M-vn'")
         .bind(format!("{} ĐỒNG BỘ", "x".repeat(200)))
         .execute(&pool)
         .await
@@ -364,8 +341,8 @@ async fn search_context_map_matches_vietnamese_uppercase_in_long_task_descriptio
     assert!(
         lower_against_upper
             .node_ids
-            .contains(&"task:T-vn".to_owned()),
-        "expected task:T-vn for lowercase Vietnamese query against uppercase body: {:?}",
+            .contains(&"msg:M-vn".to_owned()),
+        "expected msg:M-vn for lowercase Vietnamese query against uppercase body: {:?}",
         lower_against_upper.node_ids
     );
 }

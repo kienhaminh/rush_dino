@@ -35,7 +35,6 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
 
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -246,12 +245,8 @@ mod imp {
 
     struct Live {
         view: Retained<WKWebView>,
-        delegate: Retained<DictationDelegate>,
-    }
-
-    thread_local! {
-        static LIVE: RefCell<HashMap<usize, Live>> = RefCell::new(HashMap::new());
-        static NEXT: Cell<usize> = const { Cell::new(0) };
+        // The navigation and UI delegate properties are weak.
+        _delegate: Retained<DictationDelegate>,
     }
 
     pub struct Ivars {
@@ -259,14 +254,18 @@ mod imp {
         events: mpsc::UnboundedSender<BridgeEvent>,
     }
 
+    // SAFETY: This direct NSObject subclass uses objc2-managed ivars and is main-thread only.
     define_class!(
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[ivars = Ivars]
         struct DictationDelegate;
 
+        // SAFETY: NSObject supplies all required methods unchanged.
         unsafe impl NSObjectProtocol for DictationDelegate {}
 
+        // SAFETY: The selectors and argument types match WKNavigationDelegate, including
+        // nullable navigation objects. Each policy block is called exactly once before return.
         unsafe impl WKNavigationDelegate for DictationDelegate {
             #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
             fn decide(
@@ -315,6 +314,7 @@ mod imp {
             }
         }
 
+        // SAFETY: The capture selector matches WKUIDelegate and answers the borrowed block once.
         unsafe impl WKUIDelegate for DictationDelegate {
             #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
             fn request_media_capture(
@@ -325,6 +325,7 @@ mod imp {
                 media_type: WKMediaCaptureType,
                 decision_handler: &block2::DynBlock<dyn Fn(WKPermissionDecision)>,
             ) {
+                // SAFETY: WebKit lends a live WKSecurityOrigin to this main-thread callback.
                 let host = unsafe { origin.host() }.to_string();
                 let decision =
                     if media_type == WKMediaCaptureType::Microphone && host == "localhost" {
@@ -336,6 +337,7 @@ mod imp {
             }
         }
 
+        // SAFETY: The required selector takes a controller and message borrowed for this call.
         unsafe impl WKScriptMessageHandler for DictationDelegate {
             #[unsafe(method(userContentController:didReceiveScriptMessage:))]
             fn did_receive_script_message(
@@ -343,6 +345,7 @@ mod imp {
                 _controller: &objc2_web_kit::WKUserContentController,
                 message: &WKScriptMessage,
             ) {
+                // SAFETY: WebKit keeps the message live here. Its body stays untyped until downcast.
                 let body = unsafe { message.body() };
                 if let Some(text) = body.downcast_ref::<NSString>()
                     && let Some(event) = parse_bridge_event(&text.to_string())
@@ -362,12 +365,14 @@ mod imp {
                 first: Cell::new(true),
                 events,
             });
+            // SAFETY: The fresh allocation has its ivars set and is passed once to NSObject.init.
             unsafe { msg_send![super(this), init] }
         }
     }
 
     pub struct WebRtcBridge {
-        key: usize,
+        // Owning the WebKit objects keeps close and Drop on their creating thread.
+        live: RefCell<Option<Live>>,
     }
 
     impl WebRtcBridge {
@@ -375,14 +380,11 @@ mod imp {
             let Some(mtm) = MainThreadMarker::new() else {
                 return Err("Dictation must start on the application main thread.".to_owned());
             };
-            let key = NEXT.with(|n| {
-                let key = n.get();
-                n.set(key.wrapping_add(1));
-                key
-            });
-
+            // SAFETY: The marker proves we construct this WebKit object on the main thread.
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
             let delegate = DictationDelegate::new(mtm, events);
+            // SAFETY: This configuration is fresh, so the handler name is unused. The delegate
+            // implements WKScriptMessageHandler and stays retained until it is unregistered.
             unsafe {
                 config
                     .defaultWebpagePreferences()
@@ -399,28 +401,31 @@ mod imp {
             }
 
             let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+            // SAFETY: WebKit initializes a fresh main-thread allocation with a finite frame
+            // and the fully configured, still retained configuration.
             let view = unsafe {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config)
             };
+            // SAFETY: The registered object implements both protocols and Live retains it
+            // until close clears both weak references.
             unsafe {
                 view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
                 view.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             }
 
-            LIVE.with(|live| {
-                live.borrow_mut().insert(
-                    key,
-                    Live {
-                        view: view.clone(),
-                        delegate,
-                    },
-                );
-            });
-
             let base_url = NSURL::URLWithString(&NSString::from_str("http://localhost/"));
             let html = NSString::from_str(BRIDGE_HTML);
-            unsafe { view.loadHTMLString_baseURL(&html, base_url.as_deref()) };
-            Ok(Self { key })
+            // SAFETY: The main-thread view has both delegates and WebKit copies the HTML
+            // and optional base URL for the navigation.
+            if unsafe { view.loadHTMLString_baseURL(&html, base_url.as_deref()) }.is_none() {
+                return Err("Could not start the microphone bridge.".to_owned());
+            }
+            Ok(Self {
+                live: RefCell::new(Some(Live {
+                    view,
+                    _delegate: delegate,
+                })),
+            })
         }
 
         pub fn apply_answer(&self, sdp: &str) -> Result<(), String> {
@@ -435,10 +440,11 @@ mod imp {
         }
 
         pub fn close(&self) {
-            let entry = LIVE.with(|live| live.borrow_mut().remove(&self.key));
-            if let Some(live) = entry {
+            if let Some(live) = self.live.take() {
                 let script = NSString::from_str("window.__rushdinoStop?.();");
                 let handler_name = NSString::from_str(HANDLER_NAME);
+                // SAFETY: Taking Live makes teardown run once. It owns the main-thread view
+                // and delegate through unregistration. No completion block outlives this call.
                 unsafe {
                     live.view
                         .evaluateJavaScript_completionHandler(&script, None);
@@ -450,15 +456,15 @@ mod imp {
                     live.view.setUIDelegate(None);
                     live.view.stopLoading();
                 }
-                let _ = live.delegate;
             }
         }
 
         fn eval(&self, script: &str) {
-            let view =
-                LIVE.with(|live| live.borrow().get(&self.key).map(|entry| entry.view.clone()));
+            let view = self.live.borrow().as_ref().map(|live| live.view.clone());
             if let Some(view) = view {
                 let js = NSString::from_str(script);
+                // SAFETY: The main-thread view is retained, the NSString lives through the
+                // call, and WebKit receives no callback borrowing Rust state.
                 unsafe { view.evaluateJavaScript_completionHandler(&js, None) };
             }
         }

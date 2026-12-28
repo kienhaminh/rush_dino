@@ -12,7 +12,7 @@ use gpui::{
 };
 use rushdino_desktop::{
     menu_bar::{PANEL_WIDTH, PanelView, ground, window_size},
-    models::{AgentActivity, AgentMood, AgentSummary, BotTask, BotTaskWait, ChatRole},
+    models::{AgentActivity, AgentMood, AgentSummary, ChatRole},
     state::{AppState, ServerStatus},
     theme::{ActiveRushTheme as _, AppearancePreference},
 };
@@ -173,23 +173,10 @@ fn close(cx: &mut VisualTestAppContext, window: AnyWindowHandle) {
 /// Nothing begun, nothing asked, and the last words of a day ago.
 fn resting(state: &mut AppState) {
     Arc::make_mut(&mut state.messages).truncate(3);
-    state.bot_tasks.clear();
 }
 
 fn minutes_ago(minutes: i64) -> String {
     (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339()
-}
-
-fn task(id: &str, title: &str, status: &str, bot: &str, touched: i64) -> BotTask {
-    BotTask {
-        id: id.to_owned(),
-        title: title.to_owned(),
-        status: status.to_owned(),
-        assigned_agent: Some(bot.to_owned()),
-        updated_at: minutes_ago(touched),
-        completed_at: (status == "completed").then(|| minutes_ago(touched)),
-        ..Default::default()
-    }
 }
 
 /// A bot at work since `minutes` ago.
@@ -222,60 +209,6 @@ fn working(state: &mut AppState) {
         12,
     );
     busy(state, "builder", None, 4);
-    state.bot_tasks = vec![
-        task(
-            "w1",
-            "Soạn báo cáo doanh thu quý 4",
-            "in_progress",
-            "linh-nguyen",
-            12,
-        ),
-        task(
-            "w2",
-            "Sửa lỗi đăng nhập bằng Google",
-            "in_progress",
-            "builder",
-            4,
-        ),
-        BotTask {
-            wait: Some(BotTaskWait {
-                state: "waiting".to_owned(),
-                waiting_for: "builder".to_owned(),
-                reason: "cần bản sửa đăng nhập".to_owned(),
-                ..Default::default()
-            }),
-            ..task(
-                "w3",
-                "Chạy lại toàn bộ test web",
-                "in_progress",
-                "reviewer",
-                26,
-            )
-        },
-        task(
-            "t1",
-            "Viết hướng dẫn cài trên Windows",
-            "todo",
-            "linh-nguyen",
-            200,
-        ),
-        task("t2", "Dọn các nhánh đã gộp", "todo", "builder", 210),
-        task("t3", "Kế hoạch quý 1", "todo", "architect", 220),
-        task(
-            "d1",
-            "Vá mất kết nối luồng sự kiện",
-            "completed",
-            "builder",
-            18,
-        ),
-        task(
-            "d2",
-            "Tóm tắt phản hồi của khách tuần này",
-            "completed",
-            "linh-nguyen",
-            95,
-        ),
-    ];
 }
 
 /// Every way for work to stop, beside work that goes on.
@@ -284,57 +217,11 @@ fn stuck(state: &mut AppState) {
     let paused = agent(state, "architect");
     paused.mood = AgentMood::Blocked;
     paused.active_task = Some("auto_paused_failures".to_owned());
-    state.bot_tasks.extend([
-        task(
-            "s1",
-            "Chuyển dữ liệu bot sang SQLite",
-            "in_progress",
-            "architect",
-            70,
-        ),
-        BotTask {
-            wait: Some(BotTaskWait {
-                state: "overdue".to_owned(),
-                waiting_for: "linh-nguyen".to_owned(),
-                reason: "chờ bảng giá mới".to_owned(),
-                due_at: Some(minutes_ago(135)),
-                ..Default::default()
-            }),
-            ..task(
-                "s2",
-                "Gửi báo giá cho Minh Long",
-                "in_progress",
-                "build-lead",
-                400,
-            )
-        },
-        task(
-            "s3",
-            "Rà soát hợp đồng thuê kho",
-            "in_progress",
-            "reviewer",
-            190,
-        ),
-        task(
-            "n1",
-            "Bản nháp thông cáo ra mắt 0.9.2",
-            "needs_you",
-            "linh-nguyen",
-            35,
-        ),
-    ]);
 }
 
 fn needs_you(state: &mut AppState) {
     working(state);
     setup_home_needs_you(state);
-    state.bot_tasks.push(task(
-        "n1",
-        "Bản nháp thông cáo ra mắt 0.9.2",
-        "needs_you",
-        "linh-nguyen",
-        35,
-    ));
 }
 
 /// Asked, and Dino has only just begun.
@@ -369,12 +256,6 @@ fn long(state: &mut AppState) {
     stuck(state);
     state.agents[0].name = "Dino Trợ Lý Điều Phối Công Việc Của Cả Nhóm Sản Phẩm".to_owned();
     agent(state, "linh-nguyen").name = "Chuyên viên phân tích dữ liệu khách hàng".to_owned();
-    for task in &mut state.bot_tasks {
-        task.title = format!(
-            "{} và gửi bản tổng hợp cho cả nhóm trước cuộc họp sáng thứ Hai",
-            task.title
-        );
-    }
     answered_long(state);
 }
 
@@ -394,19 +275,12 @@ fn many(state: &mut AppState) {
         if n < 5 {
             busy(state, &id, None, 30 + n);
         }
-        let (stage, touched) =
-            [("in_progress", 300), ("needs_you", 50), ("completed", 40)][n as usize % 3];
-        let title = format!("Việc số {n} của tuần này");
-        state
-            .bot_tasks
-            .push(task(&format!("m{n}"), &title, stage, &id, touched + n));
     }
 }
 
 /// A fresh install that has its model: Dino alone, and nothing said yet.
 fn first(state: &mut AppState) {
     setup_home_empty(state);
-    state.bot_tasks.clear();
     state.agents.retain(|agent| agent.id == "main");
 }
 

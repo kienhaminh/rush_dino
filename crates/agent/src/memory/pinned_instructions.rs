@@ -280,15 +280,6 @@ impl PinnedInstructions {
             .collect()
     }
 
-    /// All active personal pins, independent of the prompt delivery budget.
-    pub async fn personal_active(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
-        if bot_id.trim().is_empty() {
-            return Err(not_found());
-        }
-        sqlx::query(&format!("SELECT {COLUMNS} FROM pinned_instructions WHERE scope_owner=?1 AND {ACTIVE} ORDER BY created_at, rowid"))
-            .bind(bot_id).fetch_all(self.pool.as_ref()).await?.iter().map(map_row).collect()
-    }
-
     /// Remove only the selected active personal pin; superseded rows remain inactive.
     pub async fn forget_personal(
         &self,
@@ -433,12 +424,6 @@ pub async fn active_snapshots(pool: &SqlitePool) -> Result<Vec<PinSnapshot>> {
         pins.push(snapshot_in(&mut connection, &id).await?);
     }
     Ok(pins)
-}
-
-impl PinSnapshot {
-    pub fn is_active(&self) -> bool {
-        self.superseded_by.is_none() && self.removed_at.is_none()
-    }
 }
 
 /// How the Dreamer changes active pins.

@@ -15,7 +15,7 @@ use crate::models::spaces::{ago, file_name, parent_path};
 use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, row_start, window_drag};
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
-use crate::theme::{RushTheme, TYPE_MICRO, action_icon, page_content_padding, toolbar_group};
+use crate::theme::{RushTheme, TYPE_MICRO, action_icon, toolbar_group};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::composer::kind_icon;
 use crate::views::spaces::{TRAIL_PAD_X, open_step, trail};
@@ -75,7 +75,6 @@ impl FilePage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let padding = page_content_padding(window);
         let folder = parent_path(&self.path).to_owned();
         let title = h_flex()
             .min_w_0()
@@ -110,7 +109,7 @@ impl FilePage {
             .items_center()
             .gap_2()
             .pl(row_start(px(12.0), self.app_state.read(cx), window))
-            .pr(padding.min(px(16.0)))
+            .pr(crate::shell::HEADER_EDGE_INSET)
             .child(toolbar_group(
                 [
                     header_icon_button("file-back", KitIcon::ChevronLeft, "Back").on_click(

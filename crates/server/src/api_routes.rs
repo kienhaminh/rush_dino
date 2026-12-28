@@ -153,6 +153,12 @@ api_routes! {
     "/api/input-requests/:request_id/claim" {
         POST routes::input_requests::claim_input_request => "Claim a waiting computer request",
     }
+    "/api/tasks" {
+        GET routes::tasks::list => "List Board tasks",
+    }
+    "/api/tasks/:id/review" {
+        POST routes::tasks::review [body crate::routes::tasks::ReviewRequest] => "Accept a submitted task or request changes",
+    }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
         POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",
@@ -274,8 +280,8 @@ api_routes! {
         PATCH routes::bots::update_agent [body crate::routes::bots::UpdateAgentRequest] => "Update an existing agent",
         DELETE routes::bots::delete_agent => "Delete an agent",
     }
-    "/api/bots/:id/assign" {
-        POST routes::bots::assign_agent_work [body crate::routes::bots::AssignWorkRequest] => "Assign work to a peer bot",
+    "/api/bots/:id/messages" {
+        POST routes::bots::send_direct_message [body crate::routes::bots::DirectMessageRequest] => "Send a direct message to a peer bot",
     }
     "/api/bots/:id/resume" {
         POST routes::bots::resume_agent => "Resume a paused agent",
@@ -283,69 +289,12 @@ api_routes! {
     "/api/bots/:id/runtime" {
         GET routes::bots::get_agent_runtime => "Agent runtime state",
     }
-    "/api/tasks" {
-        GET routes::bot_tasks::list_tasks => "List Kanban board bot tasks",
-        POST routes::bot_tasks::create_task [body rushdino_agent::CreateBotTaskInput] => "Create a Kanban board bot task",
-    }
-    "/api/tasks/retention" {
-        GET routes::bot_tasks::retention => "View server task retention policy",
-        PUT routes::bot_tasks::set_retention [body rushdino_agent::task_retention::Policy] => "Change server task retention policy",
-    }
-    "/api/tasks/:id/keep" {
-        PUT routes::bot_tasks::keep [body crate::routes::bot_tasks::KeepRequest] => "Protect a task from cleanup",
-    }
-    "/api/tasks/:id/evidence" {
-        POST routes::bot_tasks::link_evidence [body crate::routes::bot_tasks::LinkEvidence] => "Attach an evidence URL to a task",
-    }
-    "/api/tasks/pull-requests" {
-        GET routes::task_github::statuses => "Statuses of the GitHub pull requests linked to tasks, as of the last refresh",
-    }
-    "/api/tasks/:id/pull-request" {
-        GET routes::task_github::inspect => "Inspect a linked GitHub pull request: status, description, checks, reviews, comments and files",
-    }
-    "/api/tasks/:id/pull-request/merge" {
-        POST routes::task_github::merge [body crate::routes::task_github::MergeRequest] => "Merge a reviewed GitHub pull request at the approved SHA",
-    }
-    "/api/tasks/:id/pull-request/review" {
-        POST routes::task_github::review [body crate::routes::task_github::ReviewRequest] => "Approve, request changes on or review a linked GitHub pull request at the reviewed SHA",
-    }
-    "/api/tasks/:id/pull-request/comment" {
-        POST routes::task_github::comment [body crate::routes::task_github::CommentRequest] => "Comment on a linked GitHub pull request",
-    }
-    "/api/tasks/:id/pull-request/ready" {
-        POST routes::task_github::ready [body crate::routes::task_github::ReadyRequest] => "Mark a linked draft GitHub pull request ready for review",
-    }
-    "/api/tasks/:id/pull-request/update-branch" {
-        POST routes::task_github::update_branch [body crate::routes::task_github::UpdateBranchRequest] => "Update a linked GitHub pull request's branch with its base, if it still ends at the seen SHA",
-    }
-    "/api/tasks/board-grants" {
-        GET routes::bot_tasks::list_board_grants => "Inspect temporary board grants",
-        POST routes::bot_tasks::create_board_grant [body crate::routes::bot_tasks::CreateBoardGrantRequest] => "Grant temporary board access",
-    }
-    "/api/tasks/board-grants/:id" {
-        DELETE routes::bot_tasks::revoke_board_grant => "Revoke temporary board access",
-    }
-    "/api/tasks/:id" {
-        GET routes::bot_tasks::get_task => "Get one Kanban board bot task",
-        PATCH routes::bot_tasks::update_task [body rushdino_agent::UpdateBotTaskInput] => "Update a Kanban board bot task",
-        DELETE routes::bot_tasks::delete_task => "Delete a Kanban board bot task",
-    }
-    "/api/tasks/:id/completed" {
-        DELETE routes::bot_tasks::delete_completed_task => "Delete a board task only if it is still done",
-    }
-    "/api/tasks/:id/notes" {
-        GET routes::bot_tasks::list_notes => "List notes left on a board task",
-        POST routes::bot_tasks::add_note [body crate::routes::bot_tasks::AddNoteRequest] => "Leave a note on a board task without interrupting its bot",
-    }
-    "/api/tasks/:id/dispatch" {
-        POST routes::bot_tasks::dispatch_task [body crate::routes::bot_tasks::DispatchTaskRequest] => "Dispatch a Kanban board task to a bot inbox",
-    }
     "/api/groups" {
         GET routes::groups::list => "List group chats",
         POST routes::groups::create [body rushdino_agent::groups::CreateGroup] => "Create a group chat",
     }
     "/api/groups/:id" {
-        GET routes::groups::get => "Read group messages and linked work",
+        GET routes::groups::get => "Read group messages",
         PATCH routes::groups::update [body rushdino_agent::groups::UpdateGroup] => "Edit group settings and membership",
     }
     "/api/groups/:id/messages" {
@@ -353,9 +302,6 @@ api_routes! {
     }
     "/api/groups/:id/stop" {
         POST routes::groups::stop => "Stop every bot working in a group",
-    }
-    "/api/groups/:id/tasks" {
-        POST routes::groups::create_task [body crate::routes::groups::TaskRequest] => "Add a group task to Kanban; one with an owner starts at once",
     }
     "/api/bots/:id/telegram" {
         GET routes::telegram::get_connection => "Read a bot's Telegram connection status",
@@ -475,6 +421,16 @@ api_routes! {
     }
     "/api/skills/:name" {
         DELETE routes::skills::delete_skill => "Remove a skill",
+    }
+    "/api/plugins" {
+        GET routes::plugins::list_plugins => "List catalog and installed plugins",
+    }
+    "/api/plugins/install" {
+        POST routes::plugins::install_plugin [body crate::routes::plugins::InstallPluginRequest] => "Install a plugin from the catalog or a local folder",
+    }
+    "/api/plugins/:id" {
+        PATCH routes::plugins::update_plugin [body crate::routes::plugins::UpdatePluginRequest] => "Enable or disable an installed plugin",
+        DELETE routes::plugins::uninstall_plugin => "Uninstall a plugin",
     }
     "/api/mcp/status" {
         GET routes::system::get_mcp_status => "MCP server status",

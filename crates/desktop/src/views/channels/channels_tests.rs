@@ -6,7 +6,6 @@ use super::model::{
     memory_sections, notes_body, people_rows, selected_channel, state_needs_confirmation,
     work_rows,
 };
-use crate::models::board::BoardDotTone;
 
 fn channel(value: serde_json::Value) -> Channel {
     serde_json::from_value(value).expect("channel parses")
@@ -201,21 +200,15 @@ fn started_work_puts_needs_you_first_with_board_labels_and_links() {
     assert_eq!(rows[0].link(), Some(WorkLink::Attention));
     assert_eq!(rows[0].icon(), WorkIcon::Question);
     assert_eq!(rows[1].icon(), WorkIcon::Blocker);
-    assert_eq!(
-        rows[2].chip(),
-        ("In progress", ChipTone::Board(BoardDotTone::Running))
-    );
-    assert_eq!(rows[2].link(), Some(WorkLink::Task("t1".into())));
+    assert_eq!(rows[2].chip(), ("Open", ChipTone::Neutral));
+    assert_eq!(rows[2].link(), None);
     assert_eq!(rows[2].icon(), WorkIcon::Task);
     let mut decision = (*rows[2]).clone();
     decision.needs_you = true;
-    assert_eq!(decision.link(), Some(WorkLink::Task("t1".into())));
+    assert_eq!(decision.link(), Some(WorkLink::Attention));
     assert_eq!(rows[2].byline(), "Ankylo");
-    assert_eq!(
-        rows[3].chip(),
-        ("To do", ChipTone::Board(BoardDotTone::Queued))
-    );
-    assert_eq!(rows[3].link(), None, "a task without an id is not a link");
+    assert_eq!(rows[3].chip(), ("Open", ChipTone::Neutral));
+    assert_eq!(rows[3].link(), None, "non-attention item is not a link");
     assert_eq!(rows[3].byline(), "Unassigned");
 }
 

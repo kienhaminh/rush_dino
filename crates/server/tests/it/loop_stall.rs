@@ -418,7 +418,7 @@ async fn identical_tool_calls_stop_without_a_forced_answer() {
 }
 
 #[tokio::test]
-async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
+async fn repeated_calls_stop_the_direct_turn() {
     let home = tempfile::tempdir().expect("temp home");
     let (base, _) = start_app(home.path(), "").await;
     let client = reqwest::Client::new();
@@ -429,18 +429,18 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
             "name": "looper",
             "description": "Gets stuck",
             "systemPrompt": "You loop on glob.",
-            "inboxEnabled": true
+            "greet": false, "inboxEnabled": true
         }),
     )
     .await;
 
     let assigned = post_json(
         &client,
-        format!("{base}/api/bots/looper/assign"),
+        format!("{base}/api/bots/looper/messages"),
         json!({"message": "Find the markdown files"}),
     )
     .await;
-    assert!(assigned["assignmentId"].is_string(), "{assigned}");
+    assert!(assigned["messageId"].is_string(), "{assigned}");
 
     let tree = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -461,10 +461,10 @@ async fn repeated_calls_fail_the_inbox_turn_without_failing_main() {
         }
     })
     .await
-    .expect("looper inbox trace closes");
+    .expect("looper direct trace closes");
 
     let root = &tree["root"];
-    assert_eq!(root["span"]["name"], "inbox: looper", "{root}");
+    assert_eq!(root["span"]["name"], "request", "{root}");
     assert_stopped_after_stall("inbox", &root["span"]);
     refused_third_bash("inbox", root);
 

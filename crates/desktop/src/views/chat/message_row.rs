@@ -389,40 +389,52 @@ impl RenderOnce for SlackMessageRow {
                     .child(gutter)
                     .child(right_col),
             )
-            .when(has_actions, |row| {
+            .when(has_actions && (active || progress > 0.01), |row| {
                 row.child(
-                    h_flex()
-                        .id((ElementId::Name(id.clone()), "message-toolbar"))
-                        .absolute()
-                        .top(px(-TOOLBAR_LIFT))
-                        .right_3()
-                        .items_center()
-                        .gap_0p5()
-                        .p_0p5()
-                        .rounded(RADIUS_MD)
-                        .bg(rush.raised)
-                        .border_1()
-                        .border_color(rush.hair)
-                        .shadow(rush.shadow_lift())
-                        .opacity(progress)
-                        .when(progress <= 0.01 && !active, |s| s.invisible())
-                        .on_hover(move |hovered, _, cx| {
-                            let hovered = *hovered;
-                            toolbar_state.update(cx, |s, cx| {
-                                if s.toolbar != hovered {
-                                    s.toolbar = hovered;
-                                    cx.notify();
-                                }
-                            });
-                        })
-                        .children(actions),
+                    crate::theme::floating_toolbar(
+                        h_flex()
+                            .id((ElementId::Name(id.clone()), "message-toolbar"))
+                            .items_center()
+                            .gap_0p5()
+                            .p(px(3.0))
+                            .on_hover(move |hovered, _, cx| {
+                                let hovered = *hovered;
+                                toolbar_state.update(cx, |s, cx| {
+                                    if s.toolbar != hovered {
+                                        s.toolbar = hovered;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .children(actions),
+                        &rush,
+                        progress,
+                    )
+                    .absolute()
+                    .top(px(-TOOLBAR_LIFT))
+                    .right_3(),
                 )
             });
         match menu {
             Some(menu) => row
-                .context_menu(move |m, window, cx| menu(m, window, cx))
+                .context_menu(move |m, window, cx| {
+                    let m = if let Some(href) = crate::views::links::hovered_web_link(cx) {
+                        crate::views::links::web_link_context_menu(m, href).separator()
+                    } else {
+                        m
+                    };
+                    menu(m, window, cx)
+                })
                 .into_any_element(),
-            None => row.into_any_element(),
+            None => row
+                .context_menu(move |m, _, cx| {
+                    if let Some(href) = crate::views::links::hovered_web_link(cx) {
+                        crate::views::links::web_link_context_menu(m, href)
+                    } else {
+                        m
+                    }
+                })
+                .into_any_element(),
         }
     }
 }

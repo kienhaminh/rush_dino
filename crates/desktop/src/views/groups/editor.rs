@@ -209,7 +209,6 @@ impl Editor {
                 let _ = this.owner.update(cx, |view, cx| {
                     if creating {
                         view.inspector = false;
-                        view.board = false;
                     }
                     view.selected = Some(group.id.clone());
                     if let Some(Ok(groups)) = &mut view.groups {

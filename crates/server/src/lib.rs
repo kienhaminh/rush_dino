@@ -86,7 +86,7 @@ mod startup;
 mod state;
 pub mod state_transfer;
 mod system_diagnostics;
-mod task_retention;
+mod task_dispatch;
 pub(crate) use channels::telegram;
 mod trace_retention;
 mod update_maintenance;
@@ -106,8 +106,7 @@ pub use state::AppState;
 /// Runs Dreaming without exposing a production trigger.
 #[cfg(feature = "test-support")]
 pub async fn run_dream_for_tests(state: &AppState) -> Result<rushdino_dreaming::DreamRun> {
-    let engine = state.engine()?;
-    rushdino_dreaming::Dreamer::from_engine(&engine)
+    rushdino_dreaming::Dreamer::new(state.pool())
         .run(state.config().dreaming.clone())
         .await
 }

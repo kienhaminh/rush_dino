@@ -369,6 +369,17 @@ server.serve_forever()
 }
 
 #[cfg(unix)]
+fn assert_child_reaped(pid: u32) {
+    // SAFETY: Signal zero only probes the fixture PID. Both arguments are integers.
+    let result = unsafe { libc::kill(pid as i32, 0) };
+    assert_eq!(result, -1, "child {pid} is still present");
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+#[cfg(unix)]
 fn fast_watchdog() -> WatchdogPolicy {
     WatchdogPolicy {
         startup_grace: Duration::from_secs(2),
@@ -432,7 +443,7 @@ async fn managed_watchdog_keeps_idle_backend_and_recovers_after_sustained_health
     let (result, ()) = tokio::join!(supervise, exercise);
     result.unwrap();
     for (pid, _) in fixture.starts() {
-        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1, "child is reaped");
+        assert_child_reaped(pid);
     }
 }
 
@@ -461,7 +472,7 @@ async fn managed_watchdog_exhausts_budget_across_unhealthy_generations_with_back
         sleep(policy.startup_grace + Duration::from_secs(2)).await;
         assert_eq!(fixture.starts().len(), 3);
         let pid = fixture.starts()[2].0;
-        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
+        assert_child_reaped(pid);
         stop.send(())
             .expect("launcher must still be supervising after exhaustion");
     };
@@ -492,7 +503,7 @@ async fn managed_watchdog_exhausts_budget_across_unhealthy_generations_with_back
         "second retry doubles the backoff"
     );
     for (pid, _) in starts {
-        assert_eq!(unsafe { libc::kill(pid as i32, 0) }, -1);
+        assert_child_reaped(pid);
     }
 }
 

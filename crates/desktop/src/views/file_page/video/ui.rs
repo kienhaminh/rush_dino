@@ -6,9 +6,9 @@ mod retouch;
 mod timeline;
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    relative,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     Disableable as _, Selectable as _, h_flex, input::Input, scroll::ScrollableElement as _, v_flex,
@@ -29,11 +29,121 @@ use crate::fonts::MONO_FONT_FAMILY;
 use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon, field_control, ghost_button,
-    secondary_button, section_heading, segmented, toolbar_button, toolbar_primary,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_MICRO, TYPE_SECONDARY, action_icon,
+    field_control, ghost_button, secondary_button, section_heading, segmented, toolbar_button,
+    toolbar_primary,
 };
-use crate::theme::{menu_button, page_content_padding, stage_glow, stage_light, toolbar_title};
+use crate::theme::{menu_label, page_content_padding, stage_glow, stage_light, toolbar_title};
 use gpui_component::Icon;
+
+const LIBRARY_WIDTH: f32 = 256.;
+const INSPECTOR_WIDTH: f32 = 245.;
+
+/// A timecode update redraws its ancestors (picture and timeline) without
+/// invalidating both side panels. Page changes, including cuts and caption
+/// selection, still invalidate the controls and their event handlers.
+pub(super) struct Panels {
+    library: Entity<Side>,
+    inspector: Entity<Side>,
+    clock: Entity<Timecode>,
+    tracks: Entity<timeline::Tracks>,
+}
+
+struct Timecode(WeakEntity<FilePage>);
+
+impl Render for Timecode {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let at = self
+            .0
+            .upgrade()
+            .map_or(0, |page| page.read(cx).video.position);
+        div()
+            .text_color(cx.rush_theme().accent_text)
+            .child(time(at))
+    }
+}
+
+struct Side {
+    page: WeakEntity<FilePage>,
+    inspector: bool,
+}
+
+impl Render for Side {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        let content = self.page.update(cx, |page, cx| {
+            let project = page.video.project.as_ref()?;
+            Some(if self.inspector {
+                page.video_inspector(project, rush, false, cx)
+            } else {
+                page.video_library(project, rush, false, cx)
+            })
+        });
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .children(content.ok().flatten())
+    }
+}
+
+impl Panels {
+    pub(super) fn new(cx: &mut Context<FilePage>) -> Self {
+        let page = cx.entity();
+        let mut side = |inspector| {
+            cx.new(|cx| {
+                cx.observe(&page, |_, _, cx| cx.notify()).detach();
+                Side {
+                    page: page.downgrade(),
+                    inspector,
+                }
+            })
+        };
+        Self {
+            library: side(false),
+            inspector: side(true),
+            clock: cx.new(|_| Timecode(page.downgrade())),
+            tracks: timeline::Tracks::new(&page, cx),
+        }
+    }
+
+    pub(super) fn frame_changed(&self, cx: &mut gpui::App) {
+        cx.notify(self.clock.entity_id());
+    }
+}
+
+// NativeView cuts a hole through GPUI. Limit it to the picture itself so
+// the ambient background remains visible around portrait and wide previews.
+#[cfg(target_os = "macos")]
+fn video_surface(view: gpui::NativeView, aspect: f32) -> AnyElement {
+    gpui::canvas(
+        move |area, window, cx| {
+            let width = area.size.width.min(area.size.height * aspect);
+            let height = width / aspect;
+            let origin = area.origin
+                + gpui::point(
+                    (area.size.width - width) * 0.5,
+                    (area.size.height - height) * 0.5,
+                );
+            let mut element = view.into_any_element();
+            element.prepaint_as_root(origin, gpui::size(width, height).into(), window, cx);
+            element
+        },
+        |_, mut element, window, cx| element.paint(window, cx),
+    )
+    .size_full()
+    .into_any_element()
+}
+
+fn side_panel(side: &Entity<Side>, width: f32) -> AnyElement {
+    side.clone()
+        .cached(
+            StyleRefinement::default()
+                .w(px(width))
+                .h_full()
+                .flex_shrink_0(),
+        )
+        .into_any_element()
+}
 
 impl FilePage {
     pub(in crate::views::file_page) fn render_video(
@@ -68,7 +178,12 @@ impl FilePage {
         let empty = p.clips.is_empty();
         let compact = width < 980.;
         let padding = page_content_padding(window);
-        let short = window.viewport_size().height < px(650.);
+        // GPUI replays cached paint without rebuilding accessibility nodes.
+        // Keep the controls in every tree sent to an assistive client.
+        let cached = v
+            .panels
+            .as_ref()
+            .filter(|_| !compact && !window.is_a11y_active());
         // A new project in a Space without footage is one question: which video to start from.
         let blank = empty && !v.library.as_ref().is_some_and(|files| !files.is_empty());
         v_flex()
@@ -80,15 +195,21 @@ impl FilePage {
                     .min_h_0()
                     .items_stretch()
                     .when(!v.theater && !blank, |row| {
-                        row.child(self.video_library(p, rush, compact, cx))
+                        row.child(match cached {
+                            Some(panels) => side_panel(&panels.library, LIBRARY_WIDTH),
+                            None => self.video_library(p, rush, compact, cx),
+                        })
                     })
                     .child(self.video_preview(p, rush, cx))
                     .when(!empty && !compact && !v.theater, |row| {
-                        row.child(self.video_inspector(p, rush, false, cx))
+                        row.child(match cached {
+                            Some(panels) => side_panel(&panels.inspector, INSPECTOR_WIDTH),
+                            None => self.video_inspector(p, rush, false, cx),
+                        })
                     }),
             )
             .when(!empty, |page| {
-                page.child(self.video_timeline(p, rush, width, padding, short, cx))
+                page.child(self.video_timeline(p, rush, width, padding, window, cx))
             })
             .into_any_element()
     }
@@ -114,6 +235,17 @@ impl FilePage {
                 .into_any_element(),
         ];
         let mut named = Vec::new();
+        if v.proxy.is_none()
+            && v.job.is_none()
+            && (v.player.holds() || v.player.direct() || v.frame_request.is_some())
+        {
+            named.push(
+                toolbar_button("video-build", &rush)
+                    .label("Build Preview")
+                    .on_click(cx.listener(|this, _, _, cx| this.render_movie(None, cx)))
+                    .into_any_element(),
+            );
+        }
         if !p.captions.is_empty() {
             named.push(
                 toolbar_button("video-srt", &rush)
@@ -228,11 +360,24 @@ impl FilePage {
         let v = &self.video;
         let empty = p.clips.is_empty();
         let preparing = v.job.as_ref().is_some_and(|j| j.preview);
+        #[cfg(target_os = "macos")]
+        let image = v
+            .surface
+            .clone()
+            .filter(|_| !cx.is_test() && v.player.presenting())
+            .map(|view| video_surface(view, v.player.shape()))
+            .or_else(|| v.player.image());
+        #[cfg(not(target_os = "macos"))]
         let image = v.player.image();
         let held = v.player.holds();
         let at = v.position;
-        let disabled = empty || v.job.is_some();
-        let playing = v.player.is_playing();
+        let playing = v.playing();
+        let disabled = empty
+            || v.exporting()
+            || (preparing
+                && !v.player.direct()
+                && p.frames() <= super::AUTO_PREVIEW_FRAMES
+                && !playing);
         let play = if playing {
             "Pause  Space"
         } else {
@@ -266,11 +411,15 @@ impl FilePage {
                             .child(image)
                             .into_any_element(),
                         None if empty => self.video_start(p, rush, cx),
-                        None if preparing => {
+                        None if preparing || playing => {
                             crate::theme::loading_line("Preparing the preview…", &rush)
                                 .into_any_element()
                         }
-                        None if v.proxy.is_some() => {
+                        None if v.has_timeline()
+                            || v.opening_sources.is_some()
+                            || v.frame_request.is_some()
+                            || v.dragging.is_some() =>
+                        {
                             crate::theme::loading_line("Loading the frame…", &rush)
                                 .into_any_element()
                         }
@@ -278,22 +427,26 @@ impl FilePage {
                             .icon(KitIcon::Play)
                             .label("Build Preview")
                             .disabled(disabled)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.render_movie(None, false, cx)),
-                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.render_movie(None, cx)))
                             .into_any_element(),
                     })
                     // The picture on screen stays while a new preview is made behind it.
-                    .when(held && preparing, |stage| {
-                        stage.child(
-                            crate::theme::capsule_surface(div(), &rush)
-                                .absolute()
-                                .bottom_4()
-                                .px_3()
-                                .py_1p5()
-                                .child(crate::theme::loading_line("Updating the preview…", &rush)),
-                        )
-                    }),
+                    .when(
+                        held && (preparing || v.frame_request.is_some() || playing),
+                        |stage| {
+                            stage.child(
+                                crate::theme::capsule_surface(div(), &rush)
+                                    .absolute()
+                                    .bottom_4()
+                                    .px_3()
+                                    .py_1p5()
+                                    .child(crate::theme::loading_line(
+                                        "Updating the preview…",
+                                        &rush,
+                                    )),
+                            )
+                        },
+                    ),
             )
             .when(!empty, |page| {
                 page.child(
@@ -302,60 +455,72 @@ impl FilePage {
                         .px_3()
                         .flex_shrink_0()
                         .gap_1()
-                        .border_t_1()
-                        .border_color(rush.hair)
+                        .items_center()
                         .child(
                             h_flex()
                                 .flex_1()
                                 .gap_1()
                                 .font_family(MONO_FONT_FAMILY)
-                                .child(div().text_color(rush.accent_text).child(time(at)))
+                                .child(match &v.panels {
+                                    Some(panels) => panels.clock.clone().into_any_element(),
+                                    None => div()
+                                        .text_color(rush.accent_text)
+                                        .child(time(at))
+                                        .into_any_element(),
+                                })
                                 .child(
                                     div()
                                         .text_color(rush.text_muted)
                                         .child(format!("/ {}", time(p.frames()))),
                                 ),
                         )
-                        .child(
-                            action_icon("video-back", KitIcon::ChevronLeft, "Previous frame  ←")
+                        .child(crate::theme::toolbar_group(
+                            [
+                                action_icon(
+                                    "video-back",
+                                    KitIcon::ChevronLeft,
+                                    "Previous frame  ←",
+                                )
                                 .disabled(empty || at == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.seek_video(at.saturating_sub(1), cx)
-                                })),
-                        )
-                        .child(
-                            secondary_button("video-play")
-                                .icon(if playing {
-                                    KitIcon::Pause
-                                } else {
-                                    KitIcon::Play
-                                })
-                                .w(px(40.))
-                                .p_0()
-                                .mx_1()
-                                .tooltip(play)
-                                .accessibility_label(play)
-                                .disabled(disabled)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    window.focus(&this.focus, cx);
-                                    this.play_video(cx);
-                                })),
-                        )
-                        .child(
-                            action_icon("video-forward", KitIcon::ChevronRight, "Next frame  →")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| this.seek_video(at.saturating_sub(1), cx),
+                                )),
+                                ghost_button("video-play")
+                                    .icon(if playing {
+                                        KitIcon::Pause
+                                    } else {
+                                        KitIcon::Play
+                                    })
+                                    .w(px(40.))
+                                    .p_0()
+                                    .tooltip(play)
+                                    .accessibility_label(play)
+                                    .disabled(disabled)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        window.focus(&this.focus, cx);
+                                        this.play_video(cx);
+                                    })),
+                                action_icon(
+                                    "video-forward",
+                                    KitIcon::ChevronRight,
+                                    "Next frame  →",
+                                )
                                 .disabled(at + 1 >= p.frames())
                                 .on_click(
                                     cx.listener(move |this, _, _, cx| this.seek_video(at + 1, cx)),
                                 ),
-                        )
+                            ],
+                            &rush,
+                        ))
                         .child(
                             h_flex()
                                 .flex_1()
                                 .justify_end()
-                                .gap_1()
+                                .items_center()
+                                .gap_2()
                                 .child(self.frame_menu(p, rush, cx))
-                                .child(
-                                    action_icon(
+                                .child(crate::theme::toolbar_group(
+                                    [action_icon(
                                         "video-theater",
                                         KitIcon::Maximize,
                                         if v.theater {
@@ -372,8 +537,9 @@ impl FilePage {
                                             this.video.theater = !this.video.theater;
                                             cx.notify();
                                         },
-                                    )),
-                                ),
+                                    ))],
+                                    &rush,
+                                )),
                         ),
                 )
             })
@@ -429,7 +595,8 @@ impl FilePage {
     fn frame_menu(&self, p: &Project, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
         let (shape, fill) = (p.aspect.clone(), p.fill_frame);
         let page = cx.entity().downgrade();
-        menu_button("video-frame", aspect_ratio(&shape), &rush)
+        toolbar_button("video-frame", &rush)
+            .child(menu_label(aspect_ratio(&shape), &rush))
             .accessibility_label(format!("Shape of the video, {}", aspect_ratio(&shape)))
             .dropdown_menu(move |menu: Menu, _, _| {
                 let edit = |op: Edit| {

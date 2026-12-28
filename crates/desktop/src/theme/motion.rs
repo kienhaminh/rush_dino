@@ -567,9 +567,15 @@ pub struct ThemeButton {
     /// What it says, for who cannot see it, unless it was given a name of its own.
     words: Option<SharedString>,
     named: bool,
+    toolbar: bool,
 }
 
 impl ThemeButton {
+    pub(super) fn on_toolbar(mut self) -> Self {
+        self.toolbar = true;
+        self
+    }
+
     pub fn default_smooth(id: impl Into<ElementId>) -> Self {
         let id = id.into();
         Self {
@@ -584,6 +590,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -605,6 +612,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -622,6 +630,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -639,6 +648,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -656,6 +666,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -674,6 +685,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -704,6 +716,7 @@ impl ThemeButton {
             tooltip: None,
             words: None,
             named: false,
+            toolbar: false,
         }
     }
 
@@ -1022,6 +1035,42 @@ fn resolve_triples(
 
 impl RenderOnce for ThemeButton {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let rush = *super::RushTheme::global(cx);
+        if !self.toolbar || !rush.native_toolbar || window.is_fullscreen() {
+            return self.render_button(window, cx).into_any_element();
+        }
+        let primary = matches!(self.kind, ThemeButtonKind::Primary);
+        let clear = gpui::transparent_black();
+        use gpui_component::ActiveTheme as _;
+        let fg = if primary {
+            cx.theme().button_primary_foreground
+        } else {
+            rush.text
+        };
+        self.kind = ThemeButtonKind::CustomSmooth {
+            rest_bg: clear,
+            hover_bg: rush.fill,
+            active_bg: rush.selection,
+            fg,
+            border: clear,
+        };
+        self.button.style().box_shadow = None;
+        self.button = self.button.bg(clear).border_color(clear).text_color(fg);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(super::toolbar::material(
+                self.id.clone(),
+                rush.is_dark,
+                primary.then_some(rush.accent),
+            ))
+            .child(self.render_button(window, cx))
+            .into_any_element()
+    }
+}
+
+impl ThemeButton {
+    fn render_button(mut self, window: &mut Window, cx: &mut App) -> Button {
         if let Some(words) = self.words.take().filter(|_| !self.named) {
             self.button = self.button.accessibility_label(words);
         }

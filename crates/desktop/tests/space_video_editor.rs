@@ -200,6 +200,10 @@ mod native {
             gpui_platform::current_platform(false),
             Arc::new(RushAssets),
         );
+        // FFmpeg, Tokio and the audio worker wake real tasks. Without this
+        // the test dispatcher resolves a backtrace under its lock on each
+        // cross-thread wake, blocking clock advancement and frame delivery.
+        cx.background_executor.allow_parking();
         let state = cx.update(|app| {
             fonts::register_fonts(app).unwrap();
             gpui_component::init(app);
@@ -239,6 +243,33 @@ mod native {
             is_red(cx, window, 640.0, 310.0)
         });
         snapshot(&mut cx, "02-preview.png");
+        // Two pointer positions in the same frame. The handle must follow both,
+        // including when the mouse strays above the timeline during a drag.
+        let scale = cx
+            .update_window(window, |_, w, _| w.scale_factor())
+            .unwrap();
+        let handle = |cx: &mut VisualTestAppContext, x: f32| {
+            cx.capture_screenshot(window)
+                .unwrap()
+                .get_pixel((x * scale) as u32, (696.0 * scale) as u32)
+                .0
+        };
+        let start = point(px(26.), px(696.));
+        cx.simulate_mouse_move(window, start, None, Modifiers::default());
+        cx.simulate_mouse_down(window, start, MouseButton::Left, Modifiers::default());
+        for (x, y) in [(650., 696.), (659., 620.)] {
+            let before = handle(&mut cx, x);
+            cx.simulate_mouse_move(
+                window,
+                point(px(x), px(y)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            pump(&mut cx, window);
+            assert_ne!(handle(&mut cx, x), before, "playhead missed {x}");
+        }
+        cx.simulate_mouse_up(window, start, MouseButton::Left, Modifiers::default());
+        pump(&mut cx, window);
         click(&mut cx, window, 1100.0, 26.0);
         // The renderer publishes the destination atomically only after successful completion.
         wait_for(&mut cx, window, "export completion", |_| output.exists());
@@ -355,6 +386,102 @@ mod native {
             .unwrap();
         cx.run_until_parked();
         retouch(&mut cx, &state, &space);
+        long_timeline(&mut cx, &state, &space);
+        // Visual tests drive the dispatcher manually. Surface any scheduling
+        // violations a regular GPUI test would have reported at teardown.
+        cx.background_executor
+            .scheduler_executor()
+            .scheduler()
+            .as_test()
+            .unwrap()
+            .end_test();
+    }
+
+    /// A project over the automatic preview limit. Check a cut before building
+    /// the movie, then swap clips on disk the way a second editor would.
+    fn long_timeline(cx: &mut VisualTestAppContext, state: &Entity<AppState>, space: &MySpace) {
+        let source = space.root.join("long.mp4");
+        command(
+            "ffmpeg",
+            &[
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=160x90:r=30:d=64,drawbox=c=blue:t=fill:enable='gte(t,32)'",
+                "-preset",
+                "ultrafast",
+                source.to_str().unwrap(),
+            ],
+        );
+        let mut project = Project::new("Long");
+        project
+            .apply(Edit::Append {
+                path: "long.mp4".into(),
+                duration_us: 64_000_000,
+            })
+            .unwrap();
+        project.apply(Edit::Split { at: 960 }).unwrap();
+        let path = space.root.join("Long.rdvideo");
+        std::fs::write(&path, serde_json::to_vec(&project).unwrap()).unwrap();
+        let window = open(cx, state, "Long.rdvideo", gpui::size(px(1280.), px(800.)));
+        wait_for(cx, window, "first frame without a movie", |cx| {
+            is_red(cx, window, 640., 310.)
+        });
+        click(cx, window, 948., 696.);
+        let scale = cx
+            .update_window(window, |_, w, _| w.scale_factor())
+            .unwrap();
+        let blue = |cx: &mut VisualTestAppContext, x: f32, y: f32| {
+            let image = cx.capture_screenshot(window).unwrap();
+            let [r, _, b, _] = image.get_pixel((x * scale) as u32, (y * scale) as u32).0;
+            r < 150 && b > 190
+        };
+        wait_for(cx, window, "the blue clip", |cx| blue(cx, 640., 310.));
+        project.clips.swap(0, 1);
+        std::fs::write(&path, serde_json::to_vec(&project).unwrap()).unwrap();
+        cx.advance_clock(Duration::from_secs(3));
+        wait_for(cx, window, "selection follows the reordered clip", |cx| {
+            blue(cx, 332., 696.) && blue(cx, 640., 310.)
+        });
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+
+        // A missing final source makes a complete preview impossible. Play
+        // must still cross a cut in the available footage, starting mid-clip.
+        project
+            .apply(Edit::Append {
+                path: "offline.mp4".into(),
+                duration_us: 32_000_000,
+            })
+            .unwrap();
+        std::fs::write(
+            space.root.join("Early.rdvideo"),
+            serde_json::to_vec(&project).unwrap(),
+        )
+        .unwrap();
+        let window = open(cx, state, "Early.rdvideo", gpui::size(px(1280.), px(800.)));
+        wait_for(cx, window, "opening blue clip", |cx| {
+            let shot = cx.capture_screenshot(window).unwrap();
+            let [r, _, b, _] = shot
+                .get_pixel((640. * scale) as u32, (310. * scale) as u32)
+                .0;
+            r < 150 && b > 190
+        });
+        click(cx, window, 396., 696.); // 29 seconds into the 96-second edit
+        click(cx, window, 645., 607.);
+        wait_for(
+            cx,
+            window,
+            "play across a cut without a complete preview",
+            |cx| is_red(cx, window, 640., 310.),
+        );
+        click(cx, window, 645., 607.);
+        cx.update_window(window, |_, w, _| w.remove_window())
+            .unwrap();
+        cx.run_until_parked();
     }
 
     /// Drags a retouch slider over a painted face: the frame follows the hand, the project

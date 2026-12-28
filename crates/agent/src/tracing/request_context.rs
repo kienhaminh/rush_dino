@@ -94,7 +94,7 @@ impl RequestContext {
             }
             for call in message.tool_calls.iter().flatten() {
                 add(index, &format!("Tool call: {}", call.name));
-                if call.name == "space" {
+                if matches!(call.name.as_str(), "space" | "artifact") {
                     let mut args = call.arguments.clone();
                     crate::tool_orchestrator::strip_space_content(&call.name, &mut args);
                     add(index, &args.to_string());

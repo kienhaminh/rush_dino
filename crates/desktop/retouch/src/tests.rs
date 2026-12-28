@@ -25,6 +25,15 @@ fn a_face_needs_every_point() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn face_detection_rejects_overflowing_bgra_sizes() {
+    // Both sizes would wrap to four bytes with unchecked arithmetic.
+    let mut pixel = [0; 4];
+    assert!(crate::find(&mut pixel, usize::MAX, usize::MAX).is_err());
+    assert!(crate::find(&mut pixel, usize::MAX / 4 + 2, 1).is_err());
+}
+
+#[test]
 fn a_frame_has_to_fit_its_size() {
     let whole = |width, height| Area {
         x: 0,

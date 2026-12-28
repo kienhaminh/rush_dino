@@ -1,11 +1,11 @@
 //! Bot roster, hydration, profile/runtime views, mutations, and direct-message previews.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
-use rushdino_agent::{team_ops::AssignWorkInput, AgentTemplate, PersistTeammateInput};
+use rushdino_agent::{team_ops::DirectMessageInput, AgentTemplate, PersistTeammateInput};
 use rushdino_common::{AppError, Result};
 
 use super::{
@@ -35,28 +35,24 @@ pub struct AgentListItem {
     pub slug: String,
     pub is_main: bool,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
     pub emoji: String,
     pub workspace: String,
     pub description: String,
     pub system_prompt: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
+    pub skills: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub inbox_enabled: bool,
     pub data_capable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim_tags: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperament: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<rushdino_agent::BotAvatarSpec>,
-    /// Manager UUID. Absent for Main.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reports_to: Option<String>,
-    /// Whether this bot's own auto-pull of its next board task is paused.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub autopull_paused: bool,
     /// The capability tier chosen for this agent: fast, balanced or deep.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_tier: Option<String>,
@@ -107,19 +103,18 @@ pub(crate) fn agent_to_list_item(
         slug: agent.slug,
         is_main: agent.is_main,
         name: display_name,
+        team_role: agent.team_role,
         emoji: agent.icon.unwrap_or_else(|| "🤖".to_owned()),
         workspace,
         description: agent.description,
         system_prompt: agent.system_prompt,
-        rules: agent.rules,
+        skills: agent.skills,
+        revision: None,
         inbox_enabled: agent.inbox_enabled,
         data_capable,
-        claim_tags: agent.claim_tags,
         temperament: agent.temperament,
         color: agent.color,
         avatar: agent.avatar,
-        reports_to: None,
-        autopull_paused: false,
         model_tier: agent.model_tier,
         profile_id: agent.profile_id,
         model: agent.model,
@@ -167,22 +162,11 @@ pub(crate) async fn hydrate_agent_items(
             .await?
         }
     };
-    let org = rushdino_agent::team_hierarchy::HierarchyStore::new(state.pool())
-        .org()
-        .await?;
-    let paused: HashSet<String> =
-        sqlx::query_scalar("SELECT id FROM bots WHERE autopull_paused <> 0")
-            .fetch_all(state.pool().as_ref())
-            .await?
-            .into_iter()
-            .collect();
     let latest_direct = latest_direct_messages_by_agent(state.pool().as_ref()).await?;
     Ok(agents
         .into_iter()
         .map(|agent| {
             let workspace = agent_workspace(&agents_dir, &agent.id);
-            let reports_to = org.manager_of(&agent.id).map(str::to_owned);
-            let autopull_paused = paused.contains(&agent.id);
             let status = statuses.remove(&agent.id).unwrap_or_default();
             let last_direct_message = if agent.is_main {
                 None
@@ -227,8 +211,6 @@ pub(crate) async fn hydrate_agent_items(
                 health: status.health,
                 resolved_model,
                 model_source,
-                reports_to,
-                autopull_paused,
                 ..agent_to_list_item(agent, workspace)
             }
         })
@@ -239,11 +221,14 @@ pub(crate) async fn hydrate_agent_item(
     state: &AppState,
     agent: AgentTemplate,
 ) -> Result<AgentListItem> {
-    Ok(hydrate_agent_items(state, vec![agent])
+    let revision = rushdino_agent::AgentManager::template_revision(&agent)?;
+    let mut item = hydrate_agent_items(state, vec![agent])
         .await?
         .into_iter()
         .next()
-        .expect("single agent hydrated into single item"))
+        .expect("single agent hydrated into single item");
+    item.revision = Some(revision);
+    Ok(item)
 }
 
 #[derive(Debug, Serialize)]
@@ -327,13 +312,14 @@ pub(crate) async fn get_agent_runtime(state: &AppState, id: &str) -> Result<Agen
     .ok_or_else(|| AppError::Validation(format!("unknown agent: {id}")))?;
 
     let id = &agent.id;
+    let content = rushdino_agent::system_prompt::bot_prompt(&agent);
     let file = AgentFileRecord {
         name: "instructions.md".to_owned(),
         path: format!("db:bots/{id}"),
-        size: format_bytes(agent.system_prompt.len() as u64),
+        size: format_bytes(content.len() as u64),
         updated_at: "Database".to_owned(),
         missing: false,
-        content: agent.system_prompt.clone(),
+        content,
     };
 
     let (tool_sections, skills) = match engine.as_ref() {
@@ -381,6 +367,10 @@ pub(crate) async fn persist_agent(
         Some(engine) => engine.persist_teammate(input).await?,
         None => {
             let offline = offline_agent_manager(&state.runtime).await?;
+            rushdino_agent::team_ops::validate_capabilities(
+                &super::offline_skill_manager(state),
+                input.skills.as_deref(),
+            )?;
             rushdino_agent::persist_teammate_async(&offline, input).await?
         }
     };
@@ -425,37 +415,37 @@ pub(crate) async fn resume_agent(state: &AppState, id: &str) -> Result<AgentList
     hydrate_agent_item(state, agent).await
 }
 
-pub(crate) async fn assign_agent_work(
+pub(crate) async fn send_direct_message(
     state: &AppState,
     id: String,
     message: String,
     request_id: Option<String>,
-) -> Result<rushdino_agent::AssignmentRecord> {
+    question_id: Option<String>,
+) -> Result<rushdino_agent::DirectMessageReceipt> {
+    use crate::question_reply::{route, Reply, Target};
     let engine = state.engine()?;
-    if id.trim().is_empty() {
-        return Err(AppError::Validation("invalid agent id".to_owned()));
-    }
-    if let Ok(resolved_id) = engine
+    let agent_id = engine
         .agent_manager()
-        .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))
+        .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))?;
+    let conversation = rushdino_agent::operator_chat::home_id(&agent_id);
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    match route(
+        state,
+        Target::Peer(&agent_id),
+        &conversation,
+        &request_id,
+        question_id.as_deref(),
+        &message,
+    )
+    .await?
     {
-        let peer_conv_id = rushdino_agent::operator_chat::home_id(&resolved_id);
-        if crate::question_reply::answer_waiting_request(state, &peer_conv_id, &message)
-            .await?
-            .is_some()
-        {
-            return engine
-                .record_handled_direct_operator_message(&resolved_id, &message)
-                .await;
+        Some(Reply::Peer(record)) => Ok(record),
+        Some(_) => Err(AppError::Conflict("Unexpected reply target".into())),
+        None => {
+            engine
+                .send_direct_message_once(DirectMessageInput { agent_id, message }, &request_id)
+                .await
         }
-    }
-    let input = AssignWorkInput {
-        agent_id: id,
-        message,
-    };
-    match request_id {
-        Some(request_id) => engine.assign_work_to_agent_once(input, &request_id).await,
-        None => engine.assign_work_to_agent(input, None).await,
     }
 }
 

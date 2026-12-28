@@ -34,9 +34,9 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             slug: "fixture".to_owned(),
             is_main: false,
             display_name: None,
+            team_role: None,
             description: "Explicit test teammate".to_owned(),
             system_prompt: "Reply briefly.".to_owned(),
-            rules: None,
             icon: None,
             skills: None,
             color: None,
@@ -46,7 +46,6 @@ async fn core_startup_and_provider_refresh_leave_background_work_pending() {
             model_tier: None,
             effort: None,
             inbox_enabled: true,
-            claim_tags: None,
             temperament: None,
         })
         .await

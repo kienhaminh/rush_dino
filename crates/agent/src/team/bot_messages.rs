@@ -18,6 +18,10 @@ use crate::{caller::TurnAuthority, tool_contract::ToolContext};
 /// The most characters one message may hold.
 pub(crate) const MAX_CHARS: usize = 20_000;
 
+pub(crate) fn final_notification_id(run: &str) -> String {
+    format!("send_user:{run}:final")
+}
+
 pub(crate) struct SentMessage {
     pub id: String,
     pub conversation_id: String,
@@ -69,7 +73,12 @@ pub(crate) async fn send(
         .as_deref()
         .filter(|id| !id.trim().is_empty())
         .ok_or_else(|| not_available("this turn has no active run"))?;
-    let id = format!("send_user:{run_id}:{}", Uuid::new_v4());
+    // A stable id lets Board admission check this claim under its own writer lock.
+    let id = if is_final {
+        final_notification_id(run_id)
+    } else {
+        format!("send_user:{run_id}:{}", Uuid::new_v4())
+    };
     let mut content = RichContent::from_markdown(text);
     let mut notification = Cow::Borrowed(text);
     if is_final {
@@ -107,7 +116,9 @@ pub(crate) async fn send(
          SELECT ?,?,?,'progress',?,? WHERE EXISTS(SELECT 1 FROM runtime_runs WHERE id=? \
          AND abort_requested=0 AND state NOT IN ('completed','failed','aborted')) \
          AND (?=0 OR EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
-         AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL))",
+         AND source IN ('desktop','session','desktop_peer') AND archived_at IS NULL))
+         AND NOT EXISTS (SELECT 1 FROM user_notifications WHERE id=?)
+         AND (?=0 OR NOT EXISTS(SELECT 1 FROM tasks WHERE admission_run_id=? OR coordinator_run_id=?))",
     )
     .bind(&id)
     .bind(conversation_id)
@@ -117,6 +128,7 @@ pub(crate) async fn send(
     .bind(run_id)
     .bind(routine_run && ctx.root_chat.is_some())
     .bind(conversation_id)
+    .bind(final_notification_id(run_id)).bind(is_final).bind(run_id).bind(run_id)
     .execute(pool)
     .await?;
     if inserted.rows_affected() == 0 {

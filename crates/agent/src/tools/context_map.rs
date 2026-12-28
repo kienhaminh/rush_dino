@@ -81,7 +81,7 @@ fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
         AudienceKind::Team
     } else if ctx.desktop_turn {
         AudienceKind::DesktopMain
-    } else if ctx.internal_peer_assignment || ctx.group_task_receipt.is_some() {
+    } else if ctx.internal_peer_message.is_some() {
         AudienceKind::Team
     } else {
         AudienceKind::Personal
@@ -92,39 +92,7 @@ fn event_key_for_context(ctx: &ToolContext) -> Option<&str> {
     ctx.context_map_event_key
         .as_deref()
         .or(ctx.channel_receipt_id.as_deref())
-        .or(ctx.group_task_receipt.as_deref())
         .or(ctx.conversation_id.as_deref())
-}
-
-/// Records passive `map_hit` / `map_miss` telemetry when an existing read tool opens a node
-/// during a turn that has a frozen Context Map snapshot. Best-effort: never fails the caller.
-pub(crate) async fn record_passive_read(pool: &SqlitePool, ctx: &ToolContext, node_id: &str) {
-    let Some(event_key) = event_key_for_context(ctx) else {
-        return;
-    };
-    let actor = ctx.actor_or_main();
-    let audience = audience_for_context(ctx);
-    let viewer = match ViewerScope::load_for_turn_with_conversation(
-        pool,
-        actor,
-        audience,
-        ctx.mission_id.as_deref(),
-        ctx.conversation_id.as_deref(),
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(error) => {
-            tracing::debug!(%error, node_id, "passive context_map telemetry skipped (scope)");
-            return;
-        }
-    };
-    if let Err(error) =
-        rushdino_context::record_map_access_telemetry(pool, event_key, actor, node_id, &viewer)
-            .await
-    {
-        tracing::debug!(%error, node_id, "passive context_map telemetry skipped");
-    }
 }
 
 #[async_trait]
@@ -149,7 +117,7 @@ impl TypedTool for ContextMapTool {
         let audience = audience_for_context(ctx);
         let viewer = ViewerScope::load_for_turn_with_conversation(
             &self.pool,
-            ctx.actor_or_main(),
+            ctx.actor(),
             audience,
             ctx.mission_id.as_deref(),
             ctx.conversation_id.as_deref(),

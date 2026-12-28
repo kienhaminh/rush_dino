@@ -1,6 +1,6 @@
 # RushDino
 
-RushDino is a personal AI team workspace where an operator collaborates with specialized bots across private conversations, groups, outside channels, a shared Board, and a local Space.
+RushDino is a personal AI team workspace where an operator collaborates with equal bots across private conversations, groups, outside channels, and a local Space.
 
 ## Language
 
@@ -17,24 +17,19 @@ _Avoid_: External user, participant, sender
 ### Bots & Teams
 
 **Bot**:
-A persistent AI team member with its own identity, personality, rules, assigned skills, and private workspace.
+A persistent AI team member with its own identity, personality, instructions, assigned skills, and private workspace.
 _Avoid_: Agent, assistant, worker
 
 **Main**:
-The primary bot role that greets the operator, coordinates the team, and manages bot definitions; `Dino` is only its default display name.
+The default landing bot that greets the operator; it is an equal peer bot except it cannot be deleted (`Dino` is only its default display name).
 _Avoid_: Primary agent, root bot
 
 **Peer**:
-Any persistent bot other than Main, specializing in a domain role and collaborating through conversations, groups, channels, and the Board.
+Any persistent bot other than Main, specializing in a domain role and collaborating through direct messages, groups, and channels.
 _Avoid_: Teammate agent, worker bot, child bot
 
-**Subagent**:
-An ephemeral child run spawned inside a turn to perform a bounded subtask without becoming a persistent team member.
-_Avoid_: Peer, background bot
-
-**Bot Rules**:
-The lasting role contract for a bot defining owned work, independent authority, handoff triggers, and escalation thresholds.
-_Avoid_: Standing instructions, system rules
+**Bot instructions**
+The bot’s lasting responsibilities and decision criteria in `instructions.md`. Current work belongs in tasks.
 
 **Bot Notes**:
 A bot's private operational notes and lessons maintained for its own future turns.
@@ -68,13 +63,14 @@ _Avoid_: Conversation, persisted thread
 
 ### Work & Automation
 
-**Board**:
-The shared Kanban workspace where bots and the operator track work across `todo`, `in_progress`, `needs_you`, and `completed`.
-_Avoid_: Task list, tracker
+**Task**
+Work with one current assignee, a stable source conversation and its own lifecycle. Child tasks return their results to the parent.
 
-**Task**:
-A tracked work item on the Board with an owner, status, expected proof, comments, and optional dependencies or waits.
-_Avoid_: Ticket, card, job, goal
+**Run**
+One attempt to execute a turn. A task may need several runs to finish.
+
+**Board**
+A read-only view of tasks and result delivery. The operator changes work in the source chat.
 
 **Routine**:
 A scheduled recurring workflow, bound playbook, or one-shot check-in executed by a bot.
@@ -99,7 +95,7 @@ Persistent recalled facts and observations retained across conversations for fut
 _Avoid_: Fact store, long-term notes
 
 **Context Map**:
-The indexed graph of related entities, notes, tasks, and policies that bots search to locate relevant context.
+The indexed graph of related entities, messages, notes, and policies that bots search to locate relevant context.
 _Avoid_: Knowledge graph, OKF graph
 
 **Context Source**:

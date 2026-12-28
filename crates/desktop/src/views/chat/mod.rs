@@ -9,11 +9,11 @@ pub(crate) mod client_request;
 mod helpers;
 mod input_requests;
 mod inspector;
+mod instructions;
 pub(crate) mod message_row;
 mod model_picker;
 mod motion;
 pub(crate) mod paused_run;
-mod personality;
 pub(crate) mod presence;
 pub(crate) mod roster;
 pub mod routines;
@@ -32,7 +32,7 @@ pub(crate) use helpers::{
     legacy_operator_board_wake_ids, renderable_message_markdown,
 };
 pub(crate) use transcript::render_day_divider;
-pub(crate) use turn_cards::{build_markdown_style, parse_operator_message};
+pub(crate) use turn_cards::parse_operator_message;
 pub use view::ChatView;
 #[cfg(any(test, feature = "visual-snapshot"))]
 pub use view::{inspector_render_count, reset_chat_render_counts, transcript_render_count};

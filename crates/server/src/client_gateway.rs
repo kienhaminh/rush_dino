@@ -17,13 +17,19 @@ use std::{
 use async_trait::async_trait;
 use axum::extract::ws::{Message, WebSocket};
 use futures::{SinkExt, StreamExt};
-use rushdino_agent::{build_client_tools, ClientGateway, DeviceDescriptor, ToolRegistry};
+use rushdino_agent::{
+    build_client_tools, ClientGateway, DeviceDescriptor, RemoteSkillContent, ToolRegistry,
+};
 use rushdino_client_rpc::{ClientHello, RpcMessage, PROTOCOL_VERSION};
 use rushdino_common::{time::unix_secs, AppError, Result};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const SKILL_READ_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_REMOTE_SKILL_BYTES: usize = 128 * 1024;
+const MAX_ADVERTISED_SKILLS: usize = 256;
+const MAX_SKILL_DESCRIPTION_CHARS: usize = 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(25);
 
@@ -38,9 +44,15 @@ struct PendingCall {
     tx: oneshot::Sender<Result<Value>>,
 }
 
+struct PendingSkillCall {
+    client_id: String,
+    tx: oneshot::Sender<Result<Option<RemoteSkillContent>>>,
+}
+
 pub struct AxumClientGateway {
     clients: RwLock<HashMap<String, ConnectedClient>>,
     pending: Mutex<HashMap<String, PendingCall>>,
+    pending_skills: Mutex<HashMap<String, PendingSkillCall>>,
     registry: RwLock<Option<Weak<ToolRegistry>>>,
     next_conn_id: AtomicU64,
 }
@@ -56,6 +68,7 @@ impl AxumClientGateway {
         Self {
             clients: RwLock::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            pending_skills: Mutex::new(HashMap::new()),
             registry: RwLock::new(None),
             next_conn_id: AtomicU64::new(1),
         }
@@ -80,6 +93,7 @@ impl AxumClientGateway {
 
     pub fn attach_registry(self: &Arc<Self>, registry: &Arc<ToolRegistry>) {
         *self.registry.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(registry));
+        registry.runtimes().set_client_gateway(self.clone());
         self.register_into(registry);
     }
 
@@ -113,16 +127,28 @@ impl AxumClientGateway {
 
     fn resolve_result(
         &self,
+        device_id: &str,
         request_id: String,
         ok: bool,
         output: Option<Value>,
         error: Option<String>,
     ) {
-        let pending = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&request_id);
+        let pending = {
+            let mut map = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if map
+                .get(&request_id)
+                .is_some_and(|call| call.client_id == device_id)
+            {
+                map.remove(&request_id)
+            } else {
+                tracing::debug!(
+                    device_id = %device_id,
+                    request_id = %request_id,
+                    "ignoring unknown or mismatched ToolResult"
+                );
+                None
+            }
+        };
         let Some(pending) = pending else {
             return;
         };
@@ -131,6 +157,58 @@ impl AxumClientGateway {
         } else {
             Err(AppError::Validation(error.unwrap_or_else(|| {
                 "Local client tool execution failed".to_owned()
+            })))
+        };
+        let _ = pending.tx.send(result);
+    }
+
+    fn resolve_skill_result(
+        &self,
+        device_id: &str,
+        request_id: String,
+        ok: bool,
+        content: Option<String>,
+        path: Option<String>,
+        error: Option<String>,
+    ) {
+        let pending = {
+            let mut map = self
+                .pending_skills
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if map
+                .get(&request_id)
+                .is_some_and(|call| call.client_id == device_id)
+            {
+                map.remove(&request_id)
+            } else {
+                tracing::debug!(
+                    device_id = %device_id,
+                    request_id = %request_id,
+                    "ignoring unknown or mismatched SkillReadResult"
+                );
+                None
+            }
+        };
+        let Some(pending) = pending else {
+            return;
+        };
+        let result = if ok {
+            if content
+                .as_ref()
+                .is_some_and(|body| body.len() > MAX_REMOTE_SKILL_BYTES)
+            {
+                Err(AppError::Validation(
+                    "Local client skill exceeds the 128 KiB size limit".to_owned(),
+                ))
+            } else {
+                Ok(content
+                    .zip(path)
+                    .map(|(content, path)| RemoteSkillContent { content, path }))
+            }
+        } else {
+            Err(AppError::Validation(error.unwrap_or_else(|| {
+                "Local client skill read failed".to_owned()
             })))
         };
         let _ = pending.tx.send(result);
@@ -156,6 +234,23 @@ impl AxumClientGateway {
                 .collect();
             for key in keys {
                 if let Some(call) = pending.remove(&key) {
+                    let _ = call.tx.send(Err(AppError::Agent(format!(
+                        "Local device `{device_id}` disconnected"
+                    ))));
+                }
+            }
+            drop(pending);
+            let mut pending_skills = self
+                .pending_skills
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let skill_keys: Vec<String> = pending_skills
+                .iter()
+                .filter(|(_, call)| call.client_id == device_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in skill_keys {
+                if let Some(call) = pending_skills.remove(&key) {
                     let _ = call.tx.send(Err(AppError::Agent(format!(
                         "Local device `{device_id}` disconnected"
                     ))));
@@ -189,6 +284,7 @@ impl AxumClientGateway {
             arch,
             capabilities,
             tools,
+            skills,
         } = hello;
 
         if protocol_version != PROTOCOL_VERSION {
@@ -214,6 +310,7 @@ impl AxumClientGateway {
             return;
         }
 
+        let skills = sanitize_advertised_skills(skills);
         let descriptor = DeviceDescriptor {
             device_id: effective_device_id.clone(),
             device_name,
@@ -221,6 +318,7 @@ impl AxumClientGateway {
             arch,
             capabilities,
             tools,
+            skills,
             connected_at_unix: unix_secs(),
         };
 
@@ -264,8 +362,38 @@ impl AxumClientGateway {
                             let Ok(msg) = serde_json::from_str::<RpcMessage>(&text) else {
                                 continue;
                             };
-                            if let RpcMessage::ToolResult { request_id, ok, output, error } = msg {
-                                self.resolve_result(request_id, ok, output, error);
+                            match msg {
+                                RpcMessage::ToolResult {
+                                    request_id,
+                                    ok,
+                                    output,
+                                    error,
+                                } => {
+                                    self.resolve_result(
+                                        &effective_device_id,
+                                        request_id,
+                                        ok,
+                                        output,
+                                        error,
+                                    );
+                                }
+                                RpcMessage::SkillReadResult {
+                                    request_id,
+                                    ok,
+                                    content,
+                                    path,
+                                    error,
+                                } => {
+                                    self.resolve_skill_result(
+                                        &effective_device_id,
+                                        request_id,
+                                        ok,
+                                        content,
+                                        path,
+                                        error,
+                                    );
+                                }
+                                _ => {}
                             }
                         }
                         Some(Ok(Message::Ping(payload))) => {
@@ -283,6 +411,33 @@ impl AxumClientGateway {
 
         self.clear_connection(&effective_device_id, conn_id);
     }
+}
+
+fn sanitize_advertised_skills(
+    skills: Vec<rushdino_client_rpc::RemoteSkillSummary>,
+) -> Vec<rushdino_client_rpc::RemoteSkillSummary> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for skill in skills {
+        if out.len() >= MAX_ADVERTISED_SKILLS {
+            break;
+        }
+        if rushdino_common::skill_format::validate_name(&skill.name).is_err() {
+            continue;
+        }
+        let desc = skill.description.trim();
+        if desc.is_empty() || desc.chars().count() > MAX_SKILL_DESCRIPTION_CHARS {
+            continue;
+        }
+        if !seen.insert(skill.name.clone()) {
+            continue;
+        }
+        out.push(rushdino_client_rpc::RemoteSkillSummary {
+            name: skill.name,
+            description: desc.to_owned(),
+        });
+    }
+    out
 }
 
 async fn send_ack(
@@ -372,6 +527,60 @@ impl ClientGateway for AxumClientGateway {
             }
         }
     }
+
+    async fn read_skill(&self, client_id: &str, name: &str) -> Result<Option<RemoteSkillContent>> {
+        let tx = {
+            let clients = self.clients.read().unwrap_or_else(|e| e.into_inner());
+            clients
+                .get(client_id)
+                .map(|c| c.tx.clone())
+                .ok_or_else(|| {
+                    AppError::Agent(format!("Local device `{client_id}` is not connected."))
+                })?
+        };
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let text = serde_json::to_string(&RpcMessage::SkillRead {
+            request_id: request_id.clone(),
+            name: name.to_owned(),
+        })
+        .map_err(|e| AppError::Agent(format!("Failed to encode SkillRead: {e}")))?;
+
+        let (resp_tx, resp_rx) = oneshot::channel();
+        self.pending_skills
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                request_id.clone(),
+                PendingSkillCall {
+                    client_id: client_id.to_owned(),
+                    tx: resp_tx,
+                },
+            );
+        if tx.send(text).await.is_err() {
+            self.pending_skills
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&request_id);
+            return Err(AppError::Agent(format!(
+                "Local device `{client_id}` disconnected"
+            )));
+        }
+        match tokio::time::timeout(SKILL_READ_TIMEOUT, resp_rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(AppError::Agent(format!(
+                "Local device `{client_id}` disconnected"
+            ))),
+            Err(_) => {
+                self.pending_skills
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&request_id);
+                Err(AppError::Agent(format!(
+                    "Reading skill `{name}` on device `{client_id}` timed out"
+                )))
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -413,7 +622,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().canonicalize().unwrap();
         let rd_home = home.join(".rushdino");
-        std::fs::create_dir_all(&rd_home).unwrap();
+        let skill_dir = rd_home.join("skills").join("device-skill");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: device-skill\ndescription: Local device procedure\n---\n\nFollow steps.\n",
+        )
+        .unwrap();
 
         let registry = Arc::new(ToolRegistry::new());
         registry.register(DummyCloudRead);
@@ -472,7 +687,17 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].runtime_id, "desktop-test");
         assert_eq!(devices[0].name, "Test Desktop");
-        assert_eq!(devices[0].tools.len(), 6);
+        assert_eq!(devices[0].tools.len(), 7);
+        assert!(devices[0].tools.iter().any(|t| t.name == "view_image"));
+        assert_eq!(devices[0].skills.len(), 1);
+        assert_eq!(devices[0].skills[0].name, "device-skill");
+        let fetched_skill = gateway
+            .read_skill("desktop-test", "device-skill")
+            .await
+            .unwrap()
+            .expect("device skill should be readable over WSS/RPC");
+        assert!(fetched_skill.content.contains("Follow steps."));
+        assert!(fetched_skill.path.ends_with("device-skill/SKILL.md"));
         // Cloud + desktop-test are both in RuntimeRegistry.
         assert_eq!(registry.runtimes().list().len(), 2);
 
@@ -528,6 +753,50 @@ mod tests {
             .unwrap();
         assert!(bash_out.contains("hello from rpc"));
 
+        // view_image over WSS/RPC attaches pixels to ctx.tool_image and strips the wire payload.
+        let sample_png = home.join("sample.png");
+        image::RgbImage::from_pixel(32, 16, image::Rgb([20, 120, 220]))
+            .save(&sample_png)
+            .unwrap();
+        let vision_ctx = ToolContext {
+            turn_provider: Some(Arc::new(rushdino_providers::Provider::Anthropic(
+                rushdino_providers::AnthropicProvider::new(
+                    "test".into(),
+                    rushdino_providers::types::AnthropicAuth::ApiKey {
+                        api_key: "mock".into(),
+                    },
+                ),
+            ))),
+            tool_image: Some(Arc::default()),
+            ..Default::default()
+        };
+        let view_inv = ToolInvocation {
+            call_id: "3".into(),
+            tool_name: "view_image".into(),
+            arguments: json!({"path": "~/sample.png"}),
+            context: vision_ctx.clone(),
+        };
+        let resolved_view = ExecutionRouter::resolve(&registry, &view_inv).unwrap().tool;
+        assert!(resolved_view.metadata().source.is_client());
+        let view_out = resolved_view
+            .execute_with_context(&vision_ctx, view_inv.arguments)
+            .await
+            .unwrap();
+        assert!(
+            !view_out.contains(rushdino_client_rpc::TOOL_IMAGE_FIELD),
+            "{view_out}"
+        );
+        let view_meta: Value = serde_json::from_str(&view_out).unwrap();
+        assert_eq!(view_meta["attached"], true);
+        assert_eq!(view_meta["width"], 32);
+        assert_eq!(view_meta["height"], 16);
+        let attached = vision_ctx.tool_image.as_ref().unwrap().get().unwrap();
+        assert_eq!(attached.width, 32);
+        assert_eq!(attached.height, 16);
+        assert_eq!(attached.mime_type, "image/png");
+        let loaded = image::load_from_memory(&attached.data).unwrap().to_rgb8();
+        assert_eq!(loaded.get_pixel(5, 5).0, [20, 120, 220]);
+
         // Disconnect client and verify RuntimeRegistry + ToolRegistry cleanup.
         client_task.abort();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -545,5 +814,70 @@ mod tests {
         .expect("client disconnect cleanup timed out");
 
         server_task.abort();
+    }
+
+    #[test]
+    fn sanitize_skills_and_reject_spoofed_or_oversized_skill_results() {
+        let mut raw = vec![
+            rushdino_client_rpc::RemoteSkillSummary {
+                name: "bad name!".into(),
+                description: "invalid".into(),
+            },
+            rushdino_client_rpc::RemoteSkillSummary {
+                name: "valid-one".into(),
+                description: "  Good description  ".into(),
+            },
+            rushdino_client_rpc::RemoteSkillSummary {
+                name: "valid-one".into(),
+                description: "Duplicate ignored".into(),
+            },
+            rushdino_client_rpc::RemoteSkillSummary {
+                name: "too-long".into(),
+                description: "x".repeat(MAX_SKILL_DESCRIPTION_CHARS + 1),
+            },
+        ];
+        for i in 0..300 {
+            raw.push(rushdino_client_rpc::RemoteSkillSummary {
+                name: format!("s-{i}"),
+                description: "ok".into(),
+            });
+        }
+        let cleaned = sanitize_advertised_skills(raw);
+        assert_eq!(cleaned.len(), MAX_ADVERTISED_SKILLS);
+        assert_eq!(cleaned[0].name, "valid-one");
+        assert_eq!(cleaned[0].description, "Good description");
+
+        // Spoofed SkillReadResult from device-b must not satisfy device-a's pending call.
+        let gw = AxumClientGateway::new();
+        let (tx, mut rx) = oneshot::channel();
+        gw.pending_skills.lock().unwrap().insert(
+            "req-1".into(),
+            PendingSkillCall {
+                client_id: "device-a".into(),
+                tx,
+            },
+        );
+        gw.resolve_skill_result(
+            "device-b",
+            "req-1".into(),
+            true,
+            Some("evil".into()),
+            Some("/evil/SKILL.md".into()),
+            None,
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(gw.pending_skills.lock().unwrap().contains_key("req-1"));
+
+        // Oversized SkillReadResult from the rightful device is rejected.
+        gw.resolve_skill_result(
+            "device-a",
+            "req-1".into(),
+            true,
+            Some("x".repeat(MAX_REMOTE_SKILL_BYTES + 1)),
+            Some("/a/SKILL.md".into()),
+            None,
+        );
+        let res = rx.try_recv().unwrap();
+        assert!(res.unwrap_err().to_string().contains("128 KiB"));
     }
 }

@@ -1,7 +1,4 @@
-//! Observations: immutable, append-only records extracted from feedback (ADR 0035) or recorded
-//! explicitly via `memory.note_observation` (`AgentNote`, capped per run; outside-tainted,
-//! channel, group, and card contexts always degrade to `ThirdParty`). Only `User` and `System`
-//! provenance may support Guidance.
+//! Immutable observation evidence. Only user and system provenance may support Guidance.
 //! Appending is idempotent on `source_id`: reprocessing a source returns the record it already produced.
 //! Records at or below `dream_checkpoints.observation_sequence` are consolidated; records past it
 //! remain unconsolidated and recallable within their scope.
@@ -11,7 +8,7 @@ use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 use chrono::Utc;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
-use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
@@ -160,7 +157,7 @@ impl ObservationStore {
     /// Appends `observation`, or returns the record its `source_id` already produced.
     pub async fn append(&self, observation: NewObservation) -> Result<Observation> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        insert(&mut tx, &observation, None).await?;
+        insert(&mut tx, &observation).await?;
         let row = sqlx::query(&format!(
             "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
         ))
@@ -170,77 +167,6 @@ impl ObservationStore {
         let obs = map_row(&row)?;
         tx.commit().await?;
         Ok(obs)
-    }
-
-    /// Atomically appends a bot-authored `AgentNote` observation with per-run rate limiting
-    /// and idempotency on `source_id`.
-    pub async fn append_agent_note(
-        &self,
-        observation: NewObservation,
-        run_prefix: &str,
-        max_per_run: i64,
-    ) -> Result<(Observation, bool)> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(existing) = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
-        ))
-        .bind(&observation.source_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        {
-            let obs = map_row(&existing)?;
-            tx.commit().await?;
-            return Ok((obs, false));
-        }
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM observations WHERE kind='agent_note' AND instr(source_id, ?1) = 1",
-        )
-        .bind(run_prefix)
-        .fetch_one(&mut *tx)
-        .await?;
-        if count >= max_per_run {
-            return Err(AppError::Validation(format!(
-                "note_observation limit reached ({max_per_run} per run)"
-            )));
-        }
-        insert(&mut tx, &observation, None).await?;
-        let row = sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM observations WHERE source_id=?1"
-        ))
-        .bind(&observation.source_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        let obs = map_row(&row)?;
-        tx.commit().await?;
-        Ok((obs, true))
-    }
-
-    /// The records `dream_id` extracted, oldest first.
-    pub async fn by_dream(&self, dream_id: &str) -> Result<Vec<Observation>> {
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM observations WHERE dream_id=?1 ORDER BY sequence"
-        ))
-        .bind(dream_id)
-        .fetch_all(self.pool.as_ref())
-        .await?
-        .iter()
-        .map(map_row)
-        .collect()
-    }
-
-    /// The records with `ids`, oldest first.
-    pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Observation>> {
-        let ids = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
-        sqlx::query(&format!(
-            "SELECT {COLUMNS} FROM observations \
-             WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY sequence"
-        ))
-        .bind(ids)
-        .fetch_all(self.pool.as_ref())
-        .await?
-        .iter()
-        .map(map_row)
-        .collect()
     }
 
     /// Records appended after `after_sequence`, oldest first.
@@ -407,29 +333,15 @@ fn observation_in_scope(
     conv_kind != Some("agent")
 }
 
-/// Appends `observation` as extracted by `dream_id`, in the dream's transaction; `false` when
-/// its source already produced a record.
-pub async fn append_in(
-    tx: &mut Transaction<'_, Sqlite>,
-    observation: &NewObservation,
-    dream_id: &str,
-) -> Result<bool> {
-    insert(tx, observation, Some(dream_id)).await
-}
-
-async fn insert(
-    conn: &mut sqlx::SqliteConnection,
-    observation: &NewObservation,
-    dream_id: Option<&str>,
-) -> Result<bool> {
+async fn insert(conn: &mut sqlx::SqliteConnection, observation: &NewObservation) -> Result<()> {
     let obs_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let evidence = serde_json::to_string(&observation.evidence)
         .map_err(|error| AppError::Agent(error.to_string()))?;
     let inserted = sqlx::query(
         "INSERT OR IGNORE INTO observations \
-         (id,source_id,provenance,kind,signal,content,evidence_json,created_at,dream_id) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+         (id,source_id,provenance,kind,signal,content,evidence_json,created_at) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
     )
     .bind(&obs_id)
     .bind(&observation.source_id)
@@ -439,11 +351,9 @@ async fn insert(
     .bind(&observation.content)
     .bind(evidence)
     .bind(&now)
-    .bind(dream_id)
     .execute(&mut *conn)
     .await?;
-    let changed = inserted.rows_affected() > 0;
-    if changed {
+    if inserted.rows_affected() > 0 {
         let extractor = rushdino_context::AnchorExtractor::default();
         rushdino_context::sync_observation_in(
             conn,
@@ -461,7 +371,7 @@ async fn insert(
         )
         .await?;
     }
-    Ok(changed)
+    Ok(())
 }
 
 /// A search hit, ordered by matching terms, then by recency.
@@ -494,21 +404,6 @@ impl Ord for Ranked {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.key().cmp(&other.key())
     }
-}
-
-/// Splits a user's text into their own words and the `>` lines quoting someone else, which
-/// keep `third_party` provenance.
-pub fn split_quotes(text: &str) -> (String, Vec<String>) {
-    let mut own = Vec::new();
-    let mut quotes = Vec::new();
-    for line in text.lines() {
-        match line.trim_start().strip_prefix('>') {
-            Some(quoted) if !quoted.trim().is_empty() => quotes.push(quoted.trim().to_owned()),
-            Some(_) => {}
-            None => own.push(line),
-        }
-    }
-    (own.join("\n").trim().to_owned(), quotes)
 }
 
 /// The lowercase words of a recall query that are long enough to match on, in query order.

@@ -38,7 +38,7 @@ jobs:
           cargo hakari generate --diff
           cargo hakari manage-deps --dry-run
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: ./scripts/clippy.sh --workspace --all-targets --locked
       - name: Test
         run: cargo test --workspace
       - name: Dead code

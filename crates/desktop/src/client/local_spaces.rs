@@ -632,6 +632,21 @@ impl ApiClient {
     pub fn local_space_path(&self, id: &str, path: &str) -> Result<PathBuf, ApiError> {
         local_disk::resolve(&self.local_space_root(id)?, path).map_err(error)
     }
+    /// Returns the Space-relative `/` path if `target` resolves inside Space `id`'s local root.
+    pub fn local_space_relative_path(&self, id: &str, target: &std::path::Path) -> Option<String> {
+        let root = self.local_space_root(id).ok()?.canonicalize().ok()?;
+        let canonical = target.canonicalize().ok()?;
+        let rel = canonical.strip_prefix(&root).ok()?;
+        let parts: Vec<String> = rel
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(seg) => seg.to_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect();
+        let joined = parts.join("/");
+        crate::models::spaces::space_relative_path(&joined).then_some(joined)
+    }
     async fn send_catalog(&self, id: &str, b: &Binding, action: &str) -> Result<(), ApiError> {
         let entries = if matches!(action, "link" | "relink" | "sync") {
             let _disk = self.gate(id).disk.clone().lock_owned().await;
@@ -984,6 +999,8 @@ impl ApiClient {
         let api = self.clone();
         let space = id.to_owned();
         let output = tokio::task::spawn_blocking(move || {
+            // A cancelled future can leave a blocking write running. Hold the gate until it exits.
+            let _guard = guard;
             let root = api.local_space_root(&space)?;
             op(&root).map_err(|message| {
                 if message.starts_with("File changed") {
@@ -997,7 +1014,6 @@ impl ApiClient {
         })
         .await
         .map_err(error)??;
-        drop(guard);
         if modified {
             gate.generation
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -1490,18 +1506,38 @@ mod tests {
     async fn desktop_text_jobs_create_exclusively_and_check_revisions() {
         async fn jobs(State(events): State<Events>, Json(req): Json<Value>) -> Json<Value> {
             let mut all = events.lock().unwrap();
+            if req["action"] == "renew" {
+                assert_eq!(req["leaseId"], "lease");
+                all.push(req);
+                return Json(json!({"ok":true}));
+            }
             let mut job = Value::Null;
             if req["action"] == "claim" {
                 let n = all.iter().filter(|r| r["action"] == "claim").count();
-                if n < 4 {
+                if n < 5 {
                     let revision = all.iter().find(|r| r["action"] == "link").unwrap()["entries"]
                         [0]["modifiedAt"]
                         .clone();
+                    let revision = if n == 4 {
+                        all.iter()
+                            .find(|r| r["action"] == "complete" && r["result"] == "new.md")
+                            .unwrap()["entry"]["modifiedAt"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned()
+                    } else {
+                        revision.as_str().unwrap().to_owned()
+                    };
                     let write = match n {
                         0 | 1 => json!({"content":format!("exclusive-{n}")}),
                         _ => json!({"content":format!("updated-{n}"),"revision":revision}),
                     };
-                    let path = if n < 2 { "new.md" } else { "existing.md" };
+                    // A plain text file accepts a matching revision. Markdown requires a section edit.
+                    let path = if n < 2 || n == 4 {
+                        "new.md"
+                    } else {
+                        "existing.txt"
+                    };
                     job = json!({"kind":"create","id":uuid::Uuid::new_v4(),"leaseId":"lease","path":path,"localId":"write:test","size":0,"modifiedAt":"","write":write});
                 }
             }
@@ -1520,7 +1556,7 @@ mod tests {
             .prefix("text-jobs")
             .tempdir()
             .unwrap();
-        fs::write(root.path().join("existing.md"), "before").unwrap();
+        fs::write(root.path().join("existing.txt"), "before").unwrap();
         let api = ApiClient::new(&url, &"32".repeat(32)).unwrap();
         api.link_local_space("s", root.path()).await.unwrap();
         api.poll_local_jobs("s", &api.binding("s").unwrap().token)
@@ -1531,7 +1567,7 @@ mod tests {
             "exclusive-0"
         );
         assert_eq!(
-            fs::read_to_string(root.path().join("existing.md")).unwrap(),
+            fs::read_to_string(root.path().join("existing.txt")).unwrap(),
             "updated-2"
         );
         let all = events.lock().unwrap();
@@ -1540,7 +1576,10 @@ mod tests {
             .filter(|r| r["action"] == "complete")
             .map(|r| r["result"].as_str().unwrap())
             .collect();
-        assert_eq!(done, ["new.md", "failed", "existing.md", "failed"]);
+        assert_eq!(
+            done,
+            ["new.md", "failed", "existing.txt", "failed", "failed"]
+        );
         assert!(!json!(*all).to_string().contains("updated-"));
         server.abort();
     }
@@ -1549,6 +1588,11 @@ mod tests {
     async fn creates_local_project_and_reports_only_its_relative_path() {
         async fn jobs(State(events): State<Events>, Json(req): Json<Value>) -> Json<Value> {
             let mut all = events.lock().unwrap();
+            if req["action"] == "renew" {
+                assert_eq!(req["leaseId"], "lease");
+                all.push(req);
+                return Json(json!({"ok":true}));
+            }
             let mut job = Value::Null;
             if req["action"] == "claim"
                 && req["supportsCreate"] == true

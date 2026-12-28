@@ -7,11 +7,13 @@ pub mod devices;
 pub mod doctor;
 pub mod doctor_remote;
 pub mod downgrade;
+pub mod groups;
 pub mod health;
 pub mod images;
 pub mod init;
 pub mod inspect;
 pub mod pair;
+pub mod plugins;
 pub mod process;
 pub mod profiles;
 pub mod release_updater;
@@ -27,7 +29,6 @@ pub mod start;
 pub mod state;
 pub mod status;
 pub mod stop;
-pub mod tasks;
 pub mod uninstall;
 pub mod upgrade;
 
@@ -98,13 +99,13 @@ mod tests {
     #[test]
     fn url_helpers_encode_path_segments_and_query_pairs() {
         assert_eq!(segment("a/b?c#d"), "a%2Fb%3Fc%23d");
-        assert_eq!(with_query("/api/tasks", &[]), "/api/tasks");
+        assert_eq!(with_query("/api/bots", &[]), "/api/bots");
         assert_eq!(
             with_query(
-                "/api/tasks",
+                "/api/bots",
                 &[("q", "a b&c".into()), ("limit", "10".into())]
             ),
-            "/api/tasks?q=a+b%26c&limit=10"
+            "/api/bots?q=a+b%26c&limit=10"
         );
     }
 }

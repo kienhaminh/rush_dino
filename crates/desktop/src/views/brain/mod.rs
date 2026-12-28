@@ -24,12 +24,12 @@ use crate::models::AgentSummary;
 use crate::models::brain::{
     BrainData, BrainTab, EscapeStep, MemoryFilter, ScopeNames, escape_step, tab_count,
 };
-use crate::shell::{WINDOW_HEADER_HEIGHT, header_icon_button, window_drag};
+use crate::shell::{HEADER_EDGE_INSET, WINDOW_HEADER_HEIGHT, header_glass_button, window_drag};
 use crate::state::{AppState, NavSection};
 use crate::theme::TypeScale as _;
 use crate::theme::{
     ActiveRushTheme as _, RushTheme, TYPE_MICRO, segmented_labeled, side_panel_share,
-    toolbar_group, toolbar_search, toolbar_title,
+    toolbar_search_with, toolbar_title,
 };
 
 /// Inspector width (mock `.br-ins`).
@@ -256,13 +256,15 @@ impl BrainView {
 
     /// The search field in the header row.
     fn search_field(&self, rush: RushTheme) -> AnyElement {
-        let field = toolbar_search(&self.search, &rush).suffix(
-            div()
-                .font_family(MONO_FONT_FAMILY)
-                .type_size(TYPE_MICRO)
-                .text_color(rush.text_subtle)
-                .child("/"),
-        );
+        let field = toolbar_search_with(&self.search, &rush, |input| {
+            input.suffix(
+                div()
+                    .font_family(MONO_FONT_FAMILY)
+                    .type_size(TYPE_MICRO)
+                    .text_color(rush.text_subtle)
+                    .child("/"),
+            )
+        });
         div().w(px(220.0)).child(field).into_any_element()
     }
 
@@ -289,6 +291,7 @@ impl BrainView {
         let pad = crate::theme::page_content_padding(window);
         let start = crate::shell::row_start(pad, state, window);
         let brain = cx.entity();
+        let search_brain = brain.clone();
         let tabs = segmented_labeled(
             "brain-tab",
             options,
@@ -302,15 +305,22 @@ impl BrainView {
         let search = if self.search_shown() {
             self.search_field(rush)
         } else {
-            let open = header_icon_button("brain-search", KitIcon::Search, search_label(self.tab))
-                .on_click(cx.listener(|this, _, window, cx| this.open_search(window, cx)));
-            toolbar_group([open], &rush).into_any_element()
+            header_glass_button(
+                &self.app_state,
+                "brain-search",
+                KitIcon::Search,
+                search_label(self.tab),
+                move |window, cx| {
+                    search_brain.update(cx, |this, cx| this.open_search(window, cx));
+                },
+            )
+            .into_any_element()
         };
         h_flex()
             .h(WINDOW_HEADER_HEIGHT)
             .flex_shrink_0()
             .pl(start)
-            .pr(pad)
+            .pr(HEADER_EDGE_INSET)
             .gap_2()
             .items_center()
             .child(

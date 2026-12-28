@@ -458,22 +458,27 @@ impl ImageDestination {
     fn save_new(&self, filename: &str, bytes: &[u8]) -> Result<()> {
         use std::os::{
             fd::{AsRawFd, FromRawFd},
-            unix::{ffi::OsStrExt, fs::MetadataExt},
+            unix::fs::{MetadataExt, OpenOptionsExt},
         };
-        let root = std::fs::File::open(&self.root)?;
+        let root = std::fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
+            .open(&self.root)?;
         let root_metadata = root.metadata()?;
         let current = std::fs::metadata(&self.root)?;
-        if !root_metadata.is_dir()
-            || root_metadata.dev() != current.dev()
-            || root_metadata.ino() != current.ino()
+        // A path can be swapped back between metadata() and check_root(). Verify the
+        // descriptor used for the write against the original fenced directory itself.
+        let opened = (root_metadata.dev(), root_metadata.ino());
+        if self.identity.is_some_and(|original| opened != original)
+            || opened != (current.dev(), current.ino())
         {
             return Err(AppError::Validation("image destination changed".into()));
         }
         self.check_root()?;
-        let name = std::ffi::CString::new(std::ffi::OsStr::new(filename).as_bytes())
+        let name = std::ffi::CString::new(filename)
             .map_err(|_| AppError::Validation("invalid image filename".into()))?;
-        // A directory descriptor and O_EXCL prevent symlink following and overwrites even if
-        // another actor changes the directory while the backend is generating.
+        // SAFETY: The verified directory and NUL-terminated filename live through openat.
+        // O_CREAT has its required mode argument, and O_EXCL refuses existing entries.
         let fd = unsafe {
             libc::openat(
                 root.as_raw_fd(),
@@ -485,17 +490,20 @@ impl ImageDestination {
         if fd < 0 {
             return Err(AppError::Io(std::io::Error::last_os_error()));
         }
+        // SAFETY: openat succeeded and returned a new descriptor owned solely by this File.
         let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
         let result = (|| -> Result<()> {
             file.write_all(bytes)?;
             self.check_root()?;
             let current = std::fs::metadata(&self.root)?;
-            if root_metadata.dev() != current.dev() || root_metadata.ino() != current.ino() {
+            if opened != (current.dev(), current.ino()) {
                 return Err(AppError::Validation("image destination changed".into()));
             }
             Ok(())
         })();
         if result.is_err() {
+            // SAFETY: The same open directory and CString are still live. unlinkat
+            // borrows the directory fd and does not close the image file.
             unsafe {
                 libc::unlinkat(root.as_raw_fd(), name.as_ptr(), 0);
             }

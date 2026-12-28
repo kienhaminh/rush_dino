@@ -25,7 +25,9 @@ use crate::theme::{
     RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, primary_button, side_panel, side_panel_share,
     side_panel_width,
 };
-use crate::views::chat::bot_form::{BotFormValues, build_persist_request, validate_bot_form};
+use crate::views::chat::bot_form::{
+    BotFormError, BotFormValues, build_persist_request, validate_bot_form,
+};
 use crate::views::chat::helpers::{
     INITIAL_VISIBLE_TURNS, OLDER_TURNS_PAGE_SIZE, active_bot_option, build_bot_options,
 };
@@ -43,18 +45,14 @@ use crate::views::composer::{Composer, ComposerEvent, ComposerMessage};
 
 pub(crate) struct BotEditorState {
     pub name_input: Entity<InputState>,
+    pub title_input: Entity<InputState>,
     pub avatar: Option<super::avatar::ResolvedBotAvatar>,
     identity: Rc<()>,
-    pub error: Option<String>,
-    /// The error is about the name (empty or taken), so the Name field shows it.
-    pub name_invalid: bool,
+    pub error: Option<BotFormError>,
     pub saving: bool,
-    /// Enter in Name saves.
-    _submit_on_enter: Subscription,
+    /// Return in either field submits the form.
+    _submit_on_enter: [Subscription; 2],
 }
-
-/// Inspector Work rows per page (web `BotPanelWork`).
-pub(crate) const WORK_PAGE_SIZE: usize = 5;
 
 #[derive(Clone)]
 pub(crate) struct PinnedStatusData {
@@ -159,8 +157,6 @@ pub struct ChatView {
     inspector_open: bool,
     /// How much of the inspector is on screen, from this render's slide.
     pub(crate) inspector_share: f32,
-    /// Work rows shown in the inspector; grows by [`WORK_PAGE_SIZE`] with "Show more".
-    work_visible: usize,
     /// Inspector "Suggested" shortcuts folded away with Hide.
     suggested_hidden: bool,
     bot_editor: Option<BotEditorState>,
@@ -199,7 +195,8 @@ impl ChatView {
                 "Message Dino…",
                 window,
                 cx,
-            );
+            )
+            .hold_until_sent();
             composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
             composer
         });
@@ -294,7 +291,6 @@ impl ChatView {
             model_picker,
             inspector_open: true,
             inspector_share: 1.0,
-            work_visible: WORK_PAGE_SIZE,
             suggested_hidden: false,
             bot_editor: None,
             bot_editor_dialog_open: false,
@@ -349,15 +345,6 @@ impl ChatView {
         &self.model_picker
     }
 
-    pub(crate) fn work_visible(&self) -> usize {
-        self.work_visible
-    }
-
-    pub(crate) fn show_more_work(&mut self, cx: &mut Context<Self>) {
-        self.work_visible += WORK_PAGE_SIZE;
-        cx.notify();
-    }
-
     pub(crate) fn suggested_hidden(&self) -> bool {
         self.suggested_hidden
     }
@@ -401,7 +388,6 @@ impl ChatView {
     }
 
     pub(crate) fn select_bot(&mut self, bot_id: String, cx: &mut Context<Self>) {
-        self.work_visible = WORK_PAGE_SIZE;
         self.app_state
             .update(cx, |state, cx| state.select_bot(Some(bot_id), cx));
         cx.notify();
@@ -435,26 +421,31 @@ impl ChatView {
     }
 
     pub(crate) fn open_new_bot_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. QA Reviewer"));
-        let submit_on_enter = cx.subscribe(&name_input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.save_bot_editor(cx);
-            } else if matches!(event, InputEvent::Change)
-                && let Some(editor) = this.bot_editor.as_mut()
-                && editor.name_invalid
-            {
-                editor.error = None;
-                editor.name_invalid = false;
-                cx.notify();
-            }
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Minh"));
+        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. Media Lead"));
+        let submit_on_enter = [&name_input, &title_input].map(|input| {
+            cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.save_bot_editor(cx);
+                } else if matches!(event, InputEvent::Change)
+                    && let Some(editor) = this.bot_editor.as_mut()
+                    && matches!(
+                        editor.error,
+                        Some(BotFormError::Name(_) | BotFormError::JobTitle(_))
+                    )
+                {
+                    editor.error = None;
+                    cx.notify();
+                }
+            })
         });
         name_input.update(cx, |i, cx| i.focus(window, cx));
         self.bot_editor = Some(BotEditorState {
             name_input,
+            title_input,
             avatar: None,
             identity: Rc::new(()),
             error: None,
-            name_invalid: false,
             saving: false,
             _submit_on_enter: submit_on_enter,
         });
@@ -505,6 +496,7 @@ impl ChatView {
         }
         let values = BotFormValues {
             name: editor.name_input.read(cx).value().to_string(),
+            team_role: editor.title_input.read(cx).value().to_string(),
             avatar: editor
                 .avatar
                 .map(|avatar| crate::models::agents::BotAvatarSpec {
@@ -517,7 +509,6 @@ impl ChatView {
         if let Err(err) = validate_bot_form(&values, &state.agents) {
             if let Some(ed) = &mut self.bot_editor {
                 ed.error = Some(err);
-                ed.name_invalid = true;
             }
             cx.notify();
             return;
@@ -531,7 +522,6 @@ impl ChatView {
         if let Some(ed) = &mut self.bot_editor {
             ed.saving = true;
             ed.error = None;
-            ed.name_invalid = false;
         }
         cx.notify();
 
@@ -547,7 +537,9 @@ impl ChatView {
                                 && Rc::ptr_eq(&editor.identity, &identity)
                             {
                                 editor.saving = false;
-                                editor.error = Some("The active server changed. Try again.".into());
+                                editor.error = Some(BotFormError::Save(
+                                    "The active server changed. Try again.".into(),
+                                ));
                                 cx.notify();
                             }
                         });
@@ -571,7 +563,7 @@ impl ChatView {
                             Err(err) if same_editor => {
                                 if let Some(ed) = &mut this.bot_editor {
                                     ed.saving = false;
-                                    ed.error = Some(err.message);
+                                    ed.error = Some(BotFormError::Save(err.message));
                                 }
                             }
                             Err(_) => {}
@@ -671,18 +663,17 @@ impl ChatView {
             );
         self.client_request_state
             .record_message(state.connection_generation, scope, &message.text);
-        if message.attachments.is_empty() {
-            self.send_text(message.into_text(), cx);
-            return;
-        }
         self.follow_tail = true;
         let request_id = message.request_id.clone();
         let composer = self.composer.clone();
         let handle = self.window_handle;
         self.app_state.update(cx, |state, cx| {
-            state.send_message_with_files(
+            state.send_composed(
                 message,
-                move |_, ok, cx| {
+                move |state, ok, cx| {
+                    if ok {
+                        state.refresh_board(cx);
+                    }
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
                             composer.update(cx, |composer, cx| {
@@ -699,8 +690,15 @@ impl ChatView {
 
     pub(crate) fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.follow_tail = true;
-        self.app_state
-            .update(cx, |state, cx| state.send_message(text, cx));
+        self.app_state.update(cx, |state, cx| {
+            state.send_message(
+                text,
+                uuid::Uuid::new_v4().to_string(),
+                None,
+                |_, _, _| {},
+                cx,
+            )
+        });
         self.scroll_to_bottom(cx);
     }
 
@@ -1013,7 +1011,6 @@ impl Render for ChatView {
             })
             .flatten();
         let padding = crate::theme::page_content_padding(window);
-        let subagent_strip = render_subagent_strip(&self.app_state, cx);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
             v_flex()
@@ -1058,7 +1055,11 @@ impl Render for ChatView {
                             });
                         })
                         .children(pinned_status)
-                        .children(subagent_strip)
+                        .children(crate::views::board::question_menu(
+                            &self.app_state,
+                            &self.composer,
+                            cx,
+                        ))
                         .child(div().w_full().block_mouse_except_scroll().child(
                             if needs_provider {
                                 render_connect_provider(self.app_state.clone(), cx)
@@ -1071,8 +1072,12 @@ impl Render for ChatView {
                         )),
                 )
         });
-        self.inspector_share =
-            side_panel_share("chat-inspector-share", self.inspector_open, window, cx);
+        let split_browser = {
+            let s = self.app_state.read(cx);
+            s.browser_open && !s.browser_expanded
+        };
+        let show_inspector = self.inspector_open && !split_browser;
+        self.inspector_share = side_panel_share("chat-inspector-share", show_inspector, window, cx);
         let inspector = side_panel(
             self.inspector_share,
             side_panel_width(crate::shell::page_width(self.app_state.read(cx), window)),
@@ -1165,7 +1170,7 @@ impl Render for ChatView {
                 .child(crate::shell::details_toggle(
                     &self.app_state,
                     "chat-details-toggle",
-                    self.inspector_open,
+                    show_inspector,
                     {
                         let chat = cx.weak_entity();
                         move |_, cx| {
@@ -1175,91 +1180,6 @@ impl Render for ChatView {
                 )),
         )
     }
-}
-
-/// Quiet inline strip shown above the composer only when the open conversation owns active
-/// child subagent runs.
-fn render_subagent_strip(
-    app_state: &Entity<AppState>,
-    cx: &mut Context<ChatView>,
-) -> Option<AnyElement> {
-    let active_conv = app_state.read(cx).active_conversation_id.clone();
-    let runs: Vec<_> = app_state
-        .read(cx)
-        .active_subagents
-        .iter()
-        .filter(|run| {
-            run.source.starts_with("subagent:")
-                && run.parent_session_id.as_deref() == Some(active_conv.as_str())
-        })
-        .cloned()
-        .collect();
-    if runs.is_empty() {
-        return None;
-    }
-    let rush = *RushTheme::global(cx);
-    let mut rows = v_flex().w_full().gap_1().pb_2();
-    for (idx, run) in runs.into_iter().enumerate() {
-        let mode_label = if run.source == "subagent:fork" {
-            "Fork"
-        } else {
-            "Fresh"
-        };
-        let raw_title = run
-            .title
-            .strip_prefix("Subagent (fork): ")
-            .or_else(|| run.title.strip_prefix("Subagent (fresh): "))
-            .unwrap_or(run.title.as_str())
-            .trim();
-        let label = if raw_title.is_empty() {
-            "Subagent".to_owned()
-        } else {
-            raw_title.to_owned()
-        };
-        let run_id = run.id.clone();
-        let state_for_stop = app_state.clone();
-        rows = rows.child(
-            h_flex()
-                .id(("chat-subagent-row", idx))
-                .w_full()
-                .gap_2()
-                .px_2p5()
-                .py_1()
-                .items_center()
-                .rounded(crate::theme::RADIUS_MD)
-                .bg(rush.surface)
-                .border_1()
-                .border_color(rush.hair)
-                .child(crate::theme::status_dot(crate::theme::DotTone::Live, &rush))
-                .child(crate::theme::tag(
-                    mode_label,
-                    crate::theme::TagTone::Neutral,
-                    &rush,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_muted)
-                        .child(label),
-                )
-                .child(
-                    crate::theme::action_icon(
-                        ("chat-subagent-stop", idx),
-                        gpui_kit_assets::IconName::Square,
-                        "Stop subagent",
-                    )
-                    .on_click(move |_, _, cx| {
-                        state_for_stop.update(cx, |s, cx| {
-                            s.abort_subagent_run(run_id.clone(), cx);
-                        });
-                    }),
-                ),
-        );
-    }
-    Some(rows.into_any_element())
 }
 
 pub(super) fn connect_provider_button(app_state: Entity<AppState>) -> impl IntoElement {

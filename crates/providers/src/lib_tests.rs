@@ -172,4 +172,19 @@ fn supports_native_audio_matches_audio_capable_models_only() {
     })
     .unwrap();
     assert!(!openai.supports_native_audio());
+    assert!(openai.supports_tool_audio("gpt-6.3-astra"));
+    assert!(!openai.supports_tool_audio("gpt-6.2-astra"));
+    assert!(!openai.supports_tool_audio("gpt-6.3-astra-preview"));
+    assert!(openrouter("openai/gpt-5").supports_tool_audio("google/gemini-2.5-flash"));
+    assert!(!vercel("google/gemini-2.5-flash").supports_tool_audio("openai/gpt-5"));
+
+    let cli = ProviderService::from_config(&ProviderConfig::CliHeadless {
+        backend: types::CliBackendKind::OpenCode,
+        binary: "opencode".into(),
+        home: std::env::temp_dir(),
+        model: "google/gemini-2.5-flash".into(),
+    })
+    .unwrap();
+    assert!(cli.supports_native_audio());
+    assert!(!cli.supports_tool_audio(cli.model()));
 }

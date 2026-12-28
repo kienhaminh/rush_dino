@@ -15,8 +15,7 @@ async fn test_pool() -> sqlx::SqlitePool {
     rushdino_common::test_db::memory_pool().await.unwrap()
 }
 
-#[tokio::test]
-async fn last_send_user_call_wins() {
+async fn send_user_fixture() -> (ToolRegistry, ToolExecutionContext) {
     let pool = test_pool().await;
     sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
         .execute(&pool)
@@ -26,9 +25,15 @@ async fn last_send_user_call_wins() {
     registry.register(crate::tools::send_user::SendUserTool::new(Arc::new(pool)));
 
     let mut ctx = desktop_context();
-    ctx.turn = crate::caller::TurnAuthority::Main;
+    ctx.turn = crate::caller::TurnAuthority::Operator;
     ctx.run_id = Some("run-1".to_owned());
-    let outcome = dispatch_tool_calls(
+    (registry, ctx)
+}
+
+#[tokio::test]
+async fn last_send_user_call_wins() {
+    let (registry, ctx) = send_user_fixture().await;
+    let outcome = test_dispatch(
         vec![
             ToolCall {
                 id: "call-1".to_owned(),
@@ -41,17 +46,10 @@ async fn last_send_user_call_wins() {
                 arguments: json!({ "text": "Second" }),
             },
         ],
-        DispatchContext {
-            registry: Arc::new(registry),
-            base_taint: TaintLevel::Clean,
-            events: None,
-            guard: &mut TurnGuard::new(0),
-            trace: None,
-            observer: None,
-            provider: None,
-            exec_ctx: &ctx,
-            history: &[],
-        },
+        Arc::new(registry),
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
     )
     .await;
     let messages = outcome.messages;
@@ -66,20 +64,13 @@ async fn last_send_user_call_wins() {
 
 #[tokio::test]
 async fn other_tools_do_not_discard_a_sent_message() {
-    let pool = test_pool().await;
-    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run-1','assistant','running','desktop','test','p','m','now','now')")
-        .execute(&pool).await.unwrap();
-    let registry = ToolRegistry::new();
-    registry.register(crate::tools::send_user::SendUserTool::new(Arc::new(pool)));
+    let (registry, ctx) = send_user_fixture().await;
     registry.register(Scripted {
         name: "patient",
         timeout: None,
     });
 
-    let mut ctx = desktop_context();
-    ctx.turn = crate::caller::TurnAuthority::Main;
-    ctx.run_id = Some("run-1".to_owned());
-    let outcome = dispatch_tool_calls(
+    let outcome = test_dispatch(
         vec![
             ToolCall {
                 id: "call-1".to_owned(),
@@ -92,17 +83,10 @@ async fn other_tools_do_not_discard_a_sent_message() {
                 arguments: json!({}),
             },
         ],
-        DispatchContext {
-            registry: Arc::new(registry),
-            base_taint: TaintLevel::Clean,
-            events: None,
-            guard: &mut TurnGuard::new(0),
-            trace: None,
-            observer: None,
-            provider: None,
-            exec_ctx: &ctx,
-            history: &[],
-        },
+        Arc::new(registry),
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
     )
     .await;
 
@@ -125,7 +109,7 @@ fn desktop_context() -> ToolExecutionContext {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     }
 }
@@ -192,21 +176,7 @@ async fn panicking_and_hung_tools_become_tool_errors() {
 
     let started = std::time::Instant::now();
     let ctx = desktop_context();
-    let outcome = dispatch_tool_calls(
-        calls,
-        DispatchContext {
-            registry: Arc::new(registry),
-            base_taint: TaintLevel::Clean,
-            events: None,
-            guard: &mut TurnGuard::new(0),
-            trace: None,
-            observer: None,
-            provider: None,
-            exec_ctx: &ctx,
-            history: &[],
-        },
-    )
-    .await;
+    let outcome = test_dispatch(calls, Arc::new(registry), &mut TurnGuard::new(0), &ctx, &[]).await;
     let (messages, timing) = (outcome.messages, outcome.timing);
 
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
@@ -293,27 +263,15 @@ async fn orchestrator_redacts_secrets_from_tool_output() {
 async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
     use crate::tool_contract::Tool;
     let pool = Arc::new(test_pool().await);
-    let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(
-        pool.clone(),
-    ));
     let agents = Arc::new(crate::agent_manager::AgentManager::with_pool(
         pool.clone(),
         std::path::PathBuf::from("/tmp"),
     ));
 
-    let memory =
-        crate::tools::memory::MemoryTool::new(pool.clone(), msg_store.clone(), agents.clone());
-    assert!(memory.concurrency_safe_for_args(&json!({"action": "search_memory"})));
-    assert!(memory.concurrency_safe_for_args(&json!({"action": "read_self"})));
-    assert!(!memory.concurrency_safe_for_args(&json!({"action": "update_self_notes"})));
-
-    let tasks =
-        crate::tools::team_tasks::TeamTasksTool::new(pool.clone(), msg_store, agents.clone());
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "list"})));
-    assert!(tasks.concurrency_safe_for_args(&json!({"action": "get"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "update"})));
-    assert!(!tasks.concurrency_safe_for_args(&json!({"action": "create"})));
+    let memory = crate::tools::memory::MemoryTool::new(pool.clone());
+    assert!(memory.concurrency_safe_for_args(&json!({"action": "search"})));
+    assert!(!memory.concurrency_safe_for_args(&json!({"action": "save"})));
+    assert!(!memory.concurrency_safe_for_args(&json!({"action": "update"})));
 
     let routines = crate::tools::routines::RoutinesTool::new(pool, agents);
     assert!(routines.concurrency_safe_for_args(&json!({"action": "list"})));
@@ -338,23 +296,16 @@ async fn space_calls_are_logged_for_the_mission_in_the_shared_activity_log() {
     ctx.actor_id = "pixel".to_owned();
     ctx.mission_id = Some("space-file-1".to_owned());
     ctx.space_binding = crate::space_binding::SpaceBinding::desktop("space-file-1");
-    dispatch_tool_calls(
+    test_dispatch(
         vec![ToolCall {
             id: "call-1".to_owned(),
             name: "space".to_owned(),
             arguments: json!({ "path": "App.canvas/Home.svg" }),
         }],
-        DispatchContext {
-            registry: Arc::new(turn_registry),
-            base_taint: TaintLevel::Clean,
-            events: None,
-            guard: &mut TurnGuard::new(0),
-            trace: None,
-            observer: None,
-            provider: None,
-            exec_ctx: &ctx,
-            history: &[],
-        },
+        Arc::new(turn_registry),
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
     )
     .await;
     let calls = engine_registry.activity().for_mission("space-file-1");
@@ -548,7 +499,117 @@ async fn concurrent_visual_results_stay_with_their_calls_and_out_of_transcripts(
         .is_none());
 }
 
-async fn held_dispatch(
+#[tokio::test]
+async fn video_audio_slots_follow_action_and_turn_model_and_never_enter_transcripts() {
+    use rushdino_common::models::UserAttachment;
+    use rushdino_providers::{types::ProviderConfig, Provider};
+
+    struct Video;
+    #[async_trait::async_trait]
+    impl crate::tool_contract::Tool for Video {
+        fn name(&self) -> &str {
+            "video"
+        }
+        fn description(&self) -> &str {
+            "test video"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            json!({})
+        }
+        fn concurrency_safe(&self) -> bool {
+            true
+        }
+        async fn execute_with_context(
+            &self,
+            ctx: &ToolExecutionContext,
+            args: serde_json::Value,
+        ) -> rushdino_common::Result<String> {
+            let Some(slot) = &ctx.tool_audio else {
+                return Ok("no audio slot".into());
+            };
+            let index = args["index"].as_u64().unwrap() as u8;
+            if index == 0 {
+                tokio::task::yield_now().await;
+            }
+            slot.set(UserAttachment::Audio {
+                filename: "clip.mp3".into(),
+                format: "mp3",
+                mime_type: "audio/mpeg",
+                data: Arc::from([index]),
+            })
+            .unwrap();
+            if index == 1 {
+                return Err(rushdino_common::AppError::Agent("failure".into()));
+            }
+            Ok(format!("image slot {}", ctx.tool_image.is_some()))
+        }
+    }
+    let registry = Arc::new(ToolRegistry::new());
+    registry.register(Video);
+    let mut ctx = desktop_context();
+    ctx.turn_provider = Some(Arc::new(
+        Provider::from_config(&ProviderConfig::OpenRouter {
+            model: "openai/gpt-5".into(),
+            api_key: "test".into(),
+            base_url: None,
+        })
+        .unwrap(),
+    ));
+    let call = |index, action| ToolCall {
+        id: format!("video-{index}"),
+        name: "video".into(),
+        arguments: json!({"index":index,"action":action}),
+    };
+    let unsupported = test_dispatch(
+        vec![call(0, "listen_audio")],
+        registry.clone(),
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
+    )
+    .await;
+    assert_eq!(unsupported.messages[0].content, "no audio slot");
+
+    ctx.turn_model = Some("google/gemini-2.5-flash".into());
+    let outcome = test_dispatch(
+        vec![
+            call(0, "listen_audio"),
+            call(1, "listen_audio"),
+            call(2, "review_joins"),
+            call(3, "look"),
+            call(4, "listen_audio"),
+            call(5, "listen_audio"),
+        ],
+        registry,
+        &mut TurnGuard::new(0),
+        &ctx,
+        &[],
+    )
+    .await;
+    let msgs = outcome.messages;
+    assert_eq!(
+        msgs.iter()
+            .map(|m| match m.attachments.first() {
+                Some(UserAttachment::Audio { data, .. }) => Some(data[0]),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [Some(0), None, Some(2), None, Some(4), None]
+    );
+    assert_eq!(msgs[0].content, "image slot false");
+    assert_eq!(msgs[2].content, "image slot true");
+    assert_eq!(msgs[5].content, "no audio slot");
+    assert!(outcome.timing[1].is_error);
+    assert!(serde_json::to_value(&msgs[0])
+        .unwrap()
+        .get("attachments")
+        .is_none());
+    assert!(!serde_json::to_string(&outcome.timing)
+        .unwrap()
+        .contains("clip.mp3"));
+}
+
+async fn test_dispatch(
     calls: Vec<ToolCall>,
     registry: Arc<ToolRegistry>,
     guard: &mut TurnGuard,
@@ -632,7 +693,7 @@ async fn a_send_to_others_is_held_once_for_items_found_nowhere_in_the_conversati
         arguments: json!({ "text": text }),
     };
     // Sourced only: goes out.
-    let outcome = held_dispatch(
+    let outcome = test_dispatch(
         vec![call("c1", "Notes: https://notes.example/q4")],
         registry.clone(),
         &mut guard,
@@ -644,7 +705,7 @@ async fn a_send_to_others_is_held_once_for_items_found_nowhere_in_the_conversati
 
     // An address only the bot itself wrote: held, and told which one.
     let text = "Notes: https://notes.example/q4, questions to bob@acme.example";
-    let outcome = held_dispatch(
+    let outcome = test_dispatch(
         vec![call("c2", text)],
         registry.clone(),
         &mut guard,
@@ -662,7 +723,7 @@ async fn a_send_to_others_is_held_once_for_items_found_nowhere_in_the_conversati
     assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
 
     // The same call again goes through.
-    let outcome = held_dispatch(
+    let outcome = test_dispatch(
         vec![call("c3", text)],
         registry.clone(),
         &mut guard,
@@ -673,7 +734,7 @@ async fn a_send_to_others_is_held_once_for_items_found_nowhere_in_the_conversati
     assert_eq!(outcome.messages[0].content, "posted");
 
     // A new unsourced item is held again, for that item only.
-    let outcome = held_dispatch(
+    let outcome = test_dispatch(
         vec![call("c4", "bob@acme.example and https://made-up.example/x")],
         registry.clone(),
         &mut guard,

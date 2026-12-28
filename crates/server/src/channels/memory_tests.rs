@@ -399,3 +399,61 @@ async fn items_and_the_headline_stay_short_and_the_memory_has_a_cap() {
         Err(AppError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn channel_task_cannot_read_or_edit_another_chats_memory() {
+    use crate::{agent_tools::channels::ChatMemory, channels::ChannelPlatformSlot};
+    use rushdino_agent::{runtime_context::RunTrigger, tool_registry::ChannelMemory};
+    use serde_json::{json, Value};
+
+    let (_dir, pool) = pool().await;
+    let actor = "00000000-0000-4000-8000-000000000011";
+    let vip = turn(actor, "vip", None);
+    let other = turn(actor, "other", None);
+    change(&pool, &vip, add(MemoryKind::About, "VIP invoice", None))
+        .await
+        .unwrap();
+    let foreign = change(
+        &pool,
+        &other,
+        add(MemoryKind::About, "Private invoice", None),
+    )
+    .await
+    .unwrap();
+    let tool = ChatMemory::new(
+        std::sync::Arc::new(pool.clone()),
+        ChannelPlatformSlot::default(),
+    );
+    for trigger in [RunTrigger::Task, RunTrigger::TaskCoordinator] {
+        let task = ToolExecutionContext {
+            trigger,
+            conversation_id: Some("task:invoice".to_owned()),
+            ..turn(actor, "vip", None)
+        };
+        let result = tool
+            .execute(
+                &task,
+                json!({"action":"search","scope":"channel:other","query":"invoice"}),
+            )
+            .await
+            .unwrap();
+        let view: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(view["channel_id"], "vip");
+        assert_eq!(view["items"].as_array().unwrap().len(), 1);
+        assert_eq!(view["items"][0]["text"], "VIP invoice");
+        for action in ["update", "forget"] {
+            let err = tool
+                .execute(
+                    &task,
+                    json!({"action":action,"id":foreign.items[0].id,"content":"changed"}),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(refusal_code(err), "channel_memory_read_only");
+        }
+    }
+    assert_eq!(
+        texts(&read_memory(&pool, &other).await.unwrap()),
+        [("about", "Private invoice")]
+    );
+}

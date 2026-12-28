@@ -32,7 +32,7 @@ pub(super) fn encode_rich_content(
         .map_err(|error| AppError::Validation(format!("invalid rich_content blocks: {error}")))
 }
 
-pub(super) fn decode_rich_content(
+pub(crate) fn decode_rich_content(
     content: &str,
     payload: Option<&str>,
     encoding: &str,

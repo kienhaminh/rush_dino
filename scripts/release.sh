@@ -416,6 +416,11 @@ run_release() {
     cargo update --manifest-path "$cargo_toml" --workspace --offline
   fi
 
+  if [[ -f "$repo_root/CHANGELOG.md" && -f "$repo_root/scripts/changelog.py" ]]; then
+    backup_version_file "$repo_root/CHANGELOG.md"
+    python3 "$repo_root/scripts/changelog.py" promote "$repo_root/CHANGELOG.md" "$tag"
+  fi
+
   if [[ "$BUMP_MODE" != "none" ]]; then
     local add_paths=(Cargo.toml Cargo.lock)
     for rel_path in crates/desktop/Cargo.toml crates/desktop/Cargo.lock crates/desktop/assets/macos/Info.plist; do
@@ -425,6 +430,9 @@ run_release() {
     done
     git -C "$repo_root" add "${add_paths[@]}"
   fi
+  if [[ -f "$repo_root/CHANGELOG.md" ]] && ! git -C "$repo_root" diff --quiet -- CHANGELOG.md; then
+    git -C "$repo_root" add CHANGELOG.md
+  fi
   # A beta of the current version can intentionally leave the manifests unchanged.
   git commit --allow-empty -m "$title"
   PUBLISH_HEAD_SHA="$(git rev-parse HEAD)"
@@ -432,9 +440,19 @@ run_release() {
   VERSION_FILE_TARGETS=()
   VERSION_FILE_BACKUPS=()
 
+  local pr_body changelog_notes
+  pr_body="Publish $tag from the merge commit after the main branch checks pass."
+  changelog_notes=""
+  if [[ -f "$repo_root/CHANGELOG.md" && -f "$repo_root/scripts/changelog.py" ]]; then
+    changelog_notes="$(python3 "$repo_root/scripts/changelog.py" render "$repo_root/CHANGELOG.md" "$tag")"
+  fi
+  if [[ -n "$changelog_notes" ]]; then
+    pr_body="${pr_body}"$'\n\n'"${changelog_notes}"
+  fi
+
   git push -u origin "$release_branch"
   gh pr create --base main --head "$release_branch" --title "$title" \
-    --body "Publish $tag from the merge commit after the main branch checks pass."
+    --body "$pr_body"
   if [[ "$PUBLISH_MODE" == true ]]; then
     wait_and_merge_release "$release_branch" "$PUBLISH_HEAD_SHA" "$tag"
     "$repo_root/scripts/local-desktop-release.sh" "$tag" "$PUBLISH_MERGE_SHA" || die "PR merged. Retry the desktop publication with ./scripts/local-desktop-release.sh $tag $PUBLISH_MERGE_SHA"

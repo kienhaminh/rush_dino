@@ -2,7 +2,6 @@
 use rushdino_common::{config::ProviderProfile, init, AppConfig, CredentialsConfig};
 use std::{path::Path, sync::Arc};
 
-pub mod dreaming;
 #[cfg(target_os = "macos")]
 pub mod fake_cli;
 pub mod mock_provider;
@@ -154,9 +153,9 @@ pub fn bot_template(
         slug: name.to_owned(),
         is_main: false,
         display_name: None,
+        team_role: None,
         description: description.to_owned(),
         system_prompt: system_prompt.to_owned(),
-        rules: None,
         icon: None,
         skills: None,
         color: None,
@@ -166,7 +165,6 @@ pub fn bot_template(
         model_tier: None,
         effort: None,
         inbox_enabled: true,
-        claim_tags: None,
         temperament: None,
     }
 }

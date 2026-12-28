@@ -10,9 +10,9 @@ use crate::{
     tracing::Purpose,
 };
 
-/// Only Main in an operator desktop turn can change reporting lines or channel roles.
-pub fn ensure_main_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
-    ensure_main_operator_turn_to(ctx, "create or update bots")
+/// Management requires direct desktop admission.
+pub fn ensure_operator_turn(ctx: &ToolExecutionContext) -> Result<()> {
+    ensure_operator_turn_to(ctx, "create or update bots")
 }
 
 // Quoted material and agent messages cannot authorize changes.
@@ -43,35 +43,27 @@ fn direct_desktop(ctx: &ToolExecutionContext) -> bool {
         && !ctx.action_request.as_deref().is_some_and(indirect_request)
 }
 
-pub fn is_main_operator_turn(ctx: &ToolExecutionContext) -> bool {
+pub fn is_operator_turn(ctx: &ToolExecutionContext) -> bool {
     direct_desktop(ctx)
-        && ctx.is_main()
-        && ctx.turn == TurnAuthority::Main
-        && ctx
-            .operator_chat_id
-            .as_deref()
-            .is_none_or(|chat| chat == rushdino_common::models::DESKTOP_CONVERSATION_ID)
+        && !ctx.actor_id.trim().is_empty()
+        && ctx.turn == TurnAuthority::Operator
+        && ctx.operator_chat_id.as_deref().is_none_or(|chat| {
+            chat == crate::operator_chat::home_id(if ctx.actor_is_main {
+                MAIN_BOT_SLUG
+            } else {
+                &ctx.actor_id
+            })
+        })
 }
 
-pub fn ensure_main_operator_turn_to(ctx: &ToolExecutionContext, action: &str) -> Result<()> {
-    if !is_main_operator_turn(ctx) {
+pub fn ensure_operator_turn_to(ctx: &ToolExecutionContext, action: &str) -> Result<()> {
+    if !is_operator_turn(ctx) {
         return Err(AppError::forbidden(
-            "main_operator_turn_required",
-            format!("only Main in a direct desktop conversation may {action}"),
+            "operator_turn_required",
+            format!("only a direct desktop request may {action}"),
         ));
     }
     Ok(())
-}
-
-pub(crate) fn is_peer_operator_turn(ctx: &ToolExecutionContext) -> bool {
-    direct_desktop(ctx)
-        && ctx.turn == TurnAuthority::Agent
-        && !ctx.actor_id.is_empty()
-        && !ctx.is_main()
-        && ctx
-            .operator_chat_id
-            .as_deref()
-            .is_some_and(|id| id == crate::operator_chat::home_id(&ctx.actor_id))
 }
 
 pub(super) fn require_other_peer(ctx: &ToolExecutionContext, target: &str) -> Result<()> {
@@ -85,13 +77,11 @@ pub(super) fn require_other_peer(ctx: &ToolExecutionContext, target: &str) -> Re
 }
 
 pub(super) fn current_request(ctx: &ToolExecutionContext) -> Result<OperatorMessage> {
-    let peer = is_peer_operator_turn(ctx);
-    let chat = if peer {
-        ctx.operator_chat_id.as_deref()
-    } else {
-        ensure_main_operator_turn_to(ctx, "administer teammates")?;
-        ctx.conversation_id.as_deref()
-    };
+    ensure_operator_turn_to(ctx, "administer teammates")?;
+    let chat = ctx
+        .operator_chat_id
+        .as_deref()
+        .or(ctx.conversation_id.as_deref());
     ctx.operator_messages
         .read()
         .ok()
@@ -99,33 +89,17 @@ pub(super) fn current_request(ctx: &ToolExecutionContext) -> Result<OperatorMess
         .filter(|m| {
             Some(m.conversation_id.as_str()) == chat
                 && !indirect_request(&m.text)
-                && (!peer || Some(m.text.as_str()) == ctx.action_request.as_deref())
+                && ctx
+                    .action_request
+                    .as_deref()
+                    .is_none_or(|text| text == m.text)
         })
         .ok_or_else(|| {
-            if peer {
-                AppError::forbidden(
-                    "direct_request_required",
-                    "A direct operator request is required",
-                )
-            } else {
-                AppError::Validation("A current direct operator request is required".into())
-            }
+            AppError::forbidden(
+                "direct_request_required",
+                "A direct operator request is required",
+            )
         })
-}
-
-fn check_peer_fields(input: &PersistTeammateInput) -> Result<()> {
-    if input.profile_id.is_some()
-        || input.model.is_some()
-        || input.model_tier.is_some()
-        || input.effort.is_some()
-        || input.inbox_enabled.is_some()
-    {
-        return Err(AppError::forbidden(
-            "main_operator_turn_required",
-            "Only Main can configure model and inbox settings",
-        ));
-    }
-    Ok(())
 }
 
 async fn review(
@@ -148,17 +122,43 @@ async fn review(
     Ok(())
 }
 
+/// Role changes use the same isolated operator evidence as bot administration.
+pub async fn authorize_channel_change(ctx: &ToolExecutionContext, change: Value) -> Result<()> {
+    review(
+        ctx,
+        "channel roles",
+        include_str!("../../../../catalog/prompts/jobs/authorization/channel-role.md"),
+        change,
+    )
+    .await
+}
+
+pub(crate) async fn authorize_artifacts(
+    ctx: &ToolExecutionContext,
+    paths: &[String],
+    assignee: &str,
+) -> Result<()> {
+    review(
+        ctx,
+        "artifact editing",
+        include_str!("../../../../catalog/prompts/jobs/authorization/artifact-edit.md"),
+        json!({"paths":paths,"assignee":assignee}),
+    )
+    .await
+}
+
 const CREATION_PROMPT: &str =
     include_str!("../../../../catalog/prompts/jobs/authorization/bot-creation.md");
 
-pub(super) async fn authorize_peer_creation(
+pub(super) async fn authorize_creation(
     ctx: &ToolExecutionContext,
     input: &PersistTeammateInput,
 ) -> Result<()> {
-    check_peer_fields(input)?;
-    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "label": input.description,
-        "rules": input.rules, "personality": input.system_prompt, "skills": input.skills, "claim_tags": input.claim_tags,
-        "temperament": input.temperament, "icon": input.icon, "avatar": input.avatar, "color": input.color}});
+    let request = json!({"new_bot": {"slug": input.name, "name": input.display_name, "team_role": input.team_role, "description": input.description,
+        "system_prompt": input.system_prompt, "skills": input.skills,
+        "temperament": input.temperament, "icon": input.icon, "avatar": input.avatar, "color": input.color,
+        "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
+        "effort": input.effort, "inbox_enabled": input.inbox_enabled}});
     review(ctx, "bot creation", CREATION_PROMPT, request).await
 }
 
@@ -177,16 +177,13 @@ pub(super) async fn authorize_existing(
     manager: &AgentManager,
     change: Change<'_>,
 ) -> Result<Vec<PeerIdentity>> {
-    let peer = is_peer_operator_turn(ctx);
-    if !peer || matches!(change, Change::Resume(_)) {
-        ensure_main_operator_turn_to(ctx, "administer teammates")?;
-    }
+    ensure_operator_turn_to(ctx, "administer teammates")?;
     let (action, ids): (_, Vec<&str>) = match change {
         Change::Update(input) => ("update", vec![&input.name]),
         Change::Delete(ids) => ("delete", ids.iter().map(String::as_str).collect()),
         Change::Resume(id) => ("resume", vec![id]),
     };
-    if peer {
+    {
         for id in &ids {
             require_other_peer(ctx, id)?;
         }
@@ -196,7 +193,11 @@ pub(super) async fn authorize_existing(
         .as_deref()
         .ok_or_else(|| AppError::Agent("Bot roster unavailable".into()))?;
     let peers = PeerIdentity::roster(pool).await?;
-    if peer && !peers.iter().any(|p| p.id == ctx.actor_id) {
+    if !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM bots WHERE id=?)")
+        .bind(&ctx.actor_id)
+        .fetch_one(pool)
+        .await?
+    {
         return Err(AppError::forbidden(
             "unknown_actor",
             "The acting bot is no longer on the team",
@@ -212,10 +213,11 @@ pub(super) async fn authorize_existing(
     }
     let mut proposal = json!({"action": action, "agent_ids": ids});
     if let Change::Update(input) = change {
-        check_peer_fields(input)?;
-        let mut changes = json!({"display_name": input.display_name, "description": input.description,
-            "rules": input.rules, "system_prompt": input.system_prompt, "skills": input.skills,
-            "claim_tags": input.claim_tags, "icon": input.icon, "avatar": input.avatar, "color": input.color});
+        let mut changes = json!({"display_name": input.display_name, "team_role": input.team_role, "description": input.description,
+            "system_prompt": input.system_prompt, "skills": input.skills,
+            "icon": input.icon, "avatar": input.avatar, "color": input.color,
+            "profile_id": input.profile_id, "model": input.model, "model_tier": input.model_tier,
+            "effort": input.effort, "inbox_enabled": input.inbox_enabled});
         let fields = changes
             .as_object_mut()
             .expect("profile changes are an object");

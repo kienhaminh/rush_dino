@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, HighlightStyle, IntoElement, ParentElement as _, SharedString, StyleRefinement,
-    Styled as _, div, rems,
+    AnyElement, AppContext as _, Context, HighlightStyle, IntoElement, ParentElement as _,
+    SharedString, StyleRefinement, Styled as _, div, px, rems,
 };
 use gpui_component::{
     text::{TextView, TextViewStyle},
@@ -9,8 +9,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::theme::{
-    RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_SECONDARY, TYPE_TITLE, TagTone,
-    TypeScale as _, callout,
+    ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
+    TYPE_SECONDARY, TYPE_TITLE, TagTone, TypeScale as _, callout,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,11 +221,139 @@ fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
 }
 
 fn with_web_images_as_links(source: String) -> String {
-    let rewritten = match web_images_as_links(&source) {
-        std::borrow::Cow::Owned(rewritten) => Some(rewritten),
-        std::borrow::Cow::Borrowed(_) => None,
+    let source = match web_images_as_links(&source) {
+        std::borrow::Cow::Owned(rewritten) => rewritten,
+        std::borrow::Cow::Borrowed(_) => source,
     };
-    rewritten.unwrap_or(source)
+    match strip_unopenable_links(&source) {
+        std::borrow::Cow::Owned(cleaned) => cleaned,
+        std::borrow::Cow::Borrowed(_) => source,
+    }
+}
+
+/// Replaces `[label](href)` with plain `label` when `href` cannot be opened by the desktop
+/// app (neither a valid `rushdino://source/` attachment nor an allowed `message_link`).
+/// Code fences, inline code spans, and `![alt](url)` images stay untouched.
+pub(crate) fn strip_unopenable_links(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.contains("](") {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut changed = false;
+    let mut fence: Option<(char, usize)> = None;
+    for line in source.split_inclusive('\n') {
+        let bare = line.trim_end_matches(['\n', '\r']);
+        if let Some((fence_char, len)) = fence {
+            if is_fence_close(bare, fence_char, len) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
+        }
+        if let Some(open) = parse_fence_open(bare) {
+            fence = Some(open);
+            out.push_str(line);
+            continue;
+        }
+        changed |= strip_unopenable_links_in_line(line, &mut out);
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(source)
+    }
+}
+
+fn is_link_openable(href: &str) -> bool {
+    let href = href
+        .trim()
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(href.trim());
+    if let Some(id) = href.strip_prefix("rushdino://source/") {
+        return id.len() == 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    }
+    !matches!(
+        crate::models::spaces::message_link(href),
+        crate::models::spaces::MessageLink::Ignored
+    )
+}
+
+fn strip_unopenable_links_in_line(line: &str, out: &mut String) -> bool {
+    let bytes = line.as_bytes();
+    let mut copied = 0;
+    let mut i = 0;
+    let mut changed = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+                i = closing_backticks(bytes, i + run, run).unwrap_or(i + run);
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => i += 2,
+            b'[' => {
+                let mut j = i + 1;
+                let mut label_end = None;
+                while j < bytes.len() {
+                    match bytes[j] {
+                        b'\\' => j += 2,
+                        b']' => {
+                            label_end = Some(j);
+                            break;
+                        }
+                        _ => j += 1,
+                    }
+                }
+                let Some(close_bracket) = label_end else {
+                    break;
+                };
+                if bytes.get(close_bracket + 1) != Some(&b'(') {
+                    i = close_bracket + 1;
+                    continue;
+                }
+                let target_start = close_bracket + 2;
+                let mut k = target_start;
+                let mut depth = 0usize;
+                let mut target_end = None;
+                while k < bytes.len() {
+                    match bytes[k] {
+                        b'\\' => k += 2,
+                        b'(' => {
+                            depth += 1;
+                            k += 1;
+                        }
+                        b')' if depth > 0 => {
+                            depth -= 1;
+                            k += 1;
+                        }
+                        b')' => {
+                            target_end = Some(k);
+                            break;
+                        }
+                        _ => k += 1,
+                    }
+                }
+                let Some(close_paren) = target_end else {
+                    break;
+                };
+                let href = &line[target_start..close_paren];
+                if !is_link_openable(href) {
+                    out.push_str(&line[copied..i]);
+                    out.push_str(&line[i + 1..close_bracket]);
+                    copied = close_paren + 1;
+                    changed = true;
+                }
+                i = close_paren + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&line[copied.min(line.len())..]);
+    changed
 }
 
 struct WebImage<'a> {
@@ -300,6 +428,103 @@ fn parse_callout_header(line: &str) -> Option<(CalloutKind, &str)> {
     CalloutKind::from_marker(marker).map(|kind| (kind, tail))
 }
 
+pub(crate) fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut raw_cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = trimmed.chars().peekable();
+    let mut saw_pipe = false;
+    let mut in_backtick = false;
+    let mut ended_with_unescaped_pipe = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '`' {
+            in_backtick = !in_backtick;
+            current.push(ch);
+            ended_with_unescaped_pipe = false;
+            continue;
+        }
+        if !in_backtick && ch == '\\' {
+            if chars.peek() == Some(&'|') {
+                current.push('|');
+                chars.next();
+                ended_with_unescaped_pipe = false;
+                continue;
+            }
+            if chars.peek() == Some(&'\\') {
+                current.push('\\');
+                chars.next();
+                ended_with_unescaped_pipe = false;
+                continue;
+            }
+        }
+        if !in_backtick && ch == '|' {
+            saw_pipe = true;
+            raw_cells.push(current);
+            current = String::new();
+            ended_with_unescaped_pipe = true;
+            continue;
+        }
+        current.push(ch);
+        ended_with_unescaped_pipe = false;
+    }
+    if !saw_pipe {
+        return None;
+    }
+    raw_cells.push(current);
+
+    if trimmed.starts_with('|') && !raw_cells.is_empty() {
+        raw_cells.remove(0);
+    }
+    if ended_with_unescaped_pipe && !raw_cells.is_empty() {
+        raw_cells.pop();
+    }
+
+    if raw_cells.is_empty() {
+        return None;
+    }
+    Some(
+        raw_cells
+            .into_iter()
+            .map(|cell| cell.trim().to_owned())
+            .collect(),
+    )
+}
+
+fn is_gfm_separator_row(line: &str, expected_cols: usize) -> bool {
+    let Some(cells) = parse_pipe_row(line) else {
+        return false;
+    };
+    if cells.len() != expected_cols {
+        return false;
+    }
+    cells.iter().all(|cell| {
+        if cell.is_empty() {
+            return false;
+        }
+        let s = cell.strip_prefix(':').unwrap_or(cell);
+        let s = s.strip_suffix(':').unwrap_or(s);
+        !s.is_empty() && s.bytes().all(|b| b == b'-')
+    })
+}
+
+/// Chat segments tables into native controls. Plain Markdown views use the
+/// same header and alignment checks before introducing paragraph boundaries.
+pub(crate) fn gfm_table_headers(header: &str, separator: &str) -> Option<Vec<String>> {
+    if !separator.contains('|') || !separator.contains('-') {
+        return None;
+    }
+    let headers = parse_pipe_row(header)?;
+    if headers.iter().all(|h| h.is_empty()) || !is_gfm_separator_row(separator, headers.len()) {
+        return None;
+    }
+    Some(headers)
+}
+
 fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
     let lines: Vec<&str> = source.lines().collect();
     let mut chunks = Vec::new();
@@ -321,6 +546,31 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
             fence = Some(opened);
             prose_lines.push(line);
             i += 1;
+            continue;
+        }
+        // A table touching prose can become a lazy list continuation. Separate
+        // both ends so a following numbered item cannot become a table row.
+        if line.contains('|')
+            && strip_up_to_three_spaces(line).is_some()
+            && let Some(separator) = lines.get(i + 1)
+            && strip_up_to_three_spaces(separator).is_some()
+            && gfm_table_headers(line, separator).is_some()
+        {
+            if prose_lines.last().is_some_and(|s| !s.trim().is_empty()) {
+                prose_lines.push("");
+            }
+            prose_lines.extend_from_slice(&lines[i..i + 2]);
+            i += 2;
+            while let Some(row) = lines.get(i)
+                && parse_fence_open(row).is_none()
+                && parse_pipe_row(row).is_some()
+            {
+                prose_lines.push(row);
+                i += 1;
+            }
+            if lines.get(i).is_some_and(|s| !s.trim().is_empty()) {
+                prose_lines.push("");
+            }
             continue;
         }
         if let Some((kind, tail)) = parse_callout_header(line) {
@@ -500,6 +750,10 @@ fn rush_prose_text_view(
                 )
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()
@@ -507,6 +761,41 @@ fn rush_prose_text_view(
 
 /// Renders a GFM Markdown fragment using RushDino's typography, selectable `TextView`,
 /// bespoke GitHub Callout cards, and link interaction rules.
+struct HoverLinkPreview {
+    url: SharedString,
+}
+
+impl HoverLinkPreview {
+    fn new(url: SharedString, cx: &mut Context<Self>) -> Self {
+        crate::views::links::set_hovered_web_link(url.as_ref(), cx);
+        let url_for_drop = url.clone();
+        cx.on_release(move |_, cx| {
+            crate::views::links::clear_hovered_web_link(url_for_drop.as_ref(), cx);
+        })
+        .detach();
+        Self { url }
+    }
+}
+
+impl gpui::Render for HoverLinkPreview {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rush = *cx.rush_theme();
+        div()
+            .max_w(px(360.0))
+            .px_2()
+            .py_1()
+            .rounded(RADIUS_SM)
+            .bg(rush.raised)
+            .border_1()
+            .border_color(rush.hair)
+            .shadow(rush.shadow_lift())
+            .truncate()
+            .type_size(TYPE_MICRO)
+            .text_color(rush.text_muted)
+            .child(self.url.clone())
+    }
+}
+
 pub fn render_markdown(
     element_id: SharedString,
     source: &str,
@@ -620,6 +909,10 @@ pub fn render_inline_markdown(
                 )
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()
@@ -647,6 +940,10 @@ pub fn render_selectable_operator_text(
                 .style(TextViewStyle::default().paragraph_gap(rems(0.45)))
                 .on_link_click(|href, _, _, cx| {
                     crate::views::links::open_message_link(href.as_ref(), cx);
+                })
+                .link_tooltip(|href, _, cx| {
+                    let href = href.clone();
+                    cx.new(|cx| HoverLinkPreview::new(href, cx)).into()
                 }),
         )
         .into_any_element()
@@ -714,6 +1011,43 @@ mod tests {
     }
 
     #[test]
+    fn gfm_table_between_numbered_items_is_a_separate_markdown_block() {
+        let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
+        let chunks = split_markdown_callouts(md);
+        let [MarkdownChunk::Prose(text)] = chunks.as_slice() else {
+            panic!("Expected one selectable block");
+        };
+        let tree = markdown::to_mdast(text, &markdown::ParseOptions::gfm()).unwrap();
+        use markdown::mdast::Node;
+        assert!(matches!(tree.children().unwrap().as_slice(), [
+            Node::List(_), Node::Table(table), Node::List(next), ..
+        ] if table.children.len() == 2 && next.start == Some(2)));
+        assert_eq!(split_markdown_callouts(text), chunks);
+    }
+
+    #[test]
+    fn gfm_table_breaks_preserve_fences_and_reject_malformed_headers() {
+        for md in [
+            "Intro\n~~~md\n| A | B |\n|---|---|\n| x | y |\n~~~",
+            "```\nIntro\n| A | B |\n|---|---|\n| x | y |\n```",
+            "Intro\n| A | B |\n|---|---|---|\n| x | y |",
+            "Intro\n| A | B |\n|---|no|\n| x | y |",
+            "Intro\n\nA | B\n:---|---:\nx | y\n\nEnd",
+        ] {
+            assert_eq!(
+                split_markdown_callouts(md),
+                [MarkdownChunk::Prose(md.to_owned())]
+            );
+        }
+        assert_eq!(
+            split_markdown_callouts("Intro\nA | B\n:---|---:\nx | y"),
+            [MarkdownChunk::Prose(
+                "Intro\n\nA | B\n:---|---:\nx | y".to_owned()
+            )]
+        );
+    }
+
+    #[test]
     fn contiguous_prose_paragraphs_stay_in_single_selectable_chunk() {
         let md = "Đoạn **một** tiếng Việt.\n\n## Tiêu đề\n\n- Mục 1\n- Mục 2\n\nĐoạn cuối với `code_xanh`.";
         let chunks = split_markdown_callouts(md);
@@ -747,6 +1081,25 @@ mod tests {
                         .to_owned()
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn strip_unopenable_links_drops_dead_targets_and_keeps_openable_ones() {
+        let hex = "a".repeat(64);
+        let openable = format!(
+            "[Web](https://example.com) \
+             [Space](rushdino://space/s1/a.md) \
+             [Source](rushdino://source/{hex}) \
+             [Local](file:///Users/alice/clip.mp4)"
+        );
+        let code = "`[Code](file:///etc/passwd)`\n```\n[Fence](file:///etc/passwd)\n```";
+        let md =
+            format!("{openable} [System](file:///etc/passwd) [Js](javascript:alert(1)) {code}");
+
+        assert_eq!(
+            strip_unopenable_links(&md),
+            format!("{openable} System Js {code}")
         );
     }
 

@@ -37,7 +37,7 @@ pub struct Caller {
     /// `workspace` is a Space folder the mission is pinned to (`crate::mission_folders`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_fenced: bool,
-    /// Which turn the command ran in; only `TurnAuthority::Main` can make the caller Main.
+    /// Request origin authenticated at admission.
     #[serde(default, skip_serializing_if = "TurnAuthority::is_agent")]
     pub turn: TurnAuthority,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,8 +58,9 @@ pub enum TurnAuthority {
     /// Any agent's turn: a teammate, a delegate, or an inbox turn.
     #[default]
     Agent,
-    /// Main's turn in one of the operator's chats: the desktop chat, a general session.
-    Main,
+    /// Direct, authenticated user conversation, independent of the responding bot.
+    #[serde(alias = "main")]
+    Operator,
     /// A general background session running a UI action (ADR 0013): it reads untrusted content
     /// with a fixed read-only tool scope, so its calls only read.
     Background,
@@ -112,13 +113,9 @@ impl Caller {
         Some((self.trace.as_deref()?, self.span.as_deref()?))
     }
 
-    /// The server-identified primary bot at delegation depth 0 in a turn started as Main's in one of the
-    /// operator's chats (`TurnAuthority::Main`). Only Main reaches the routes marked `Main` and starts turns
-    /// (ADR 0064); a teammate, a delegate, an inbox turn, a
-    /// background session, and a Background process another agent started never
-    /// are Main.
-    pub fn is_main(&self) -> bool {
-        self.actor_is_main && self.depth == 0 && self.turn == TurnAuthority::Main
+    /// Provenance alone never grants access to another session.
+    pub fn is_operator_turn(&self) -> bool {
+        !self.actor.trim().is_empty() && self.depth == 0 && self.turn == TurnAuthority::Operator
     }
 
     /// A general background session's call (ADR 0013): it may only read.
@@ -157,7 +154,7 @@ impl Caller {
                     session_id: self.root_session.clone(),
                     conversation_id,
                 }),
-            parent_context: None,
+            trigger: Default::default(),
             turn: self.turn,
             mission_id: self.mission_id.clone(),
             hop_count: self.hop_count,
@@ -177,9 +174,7 @@ pub fn author(caller: Option<&Caller>) -> String {
 /// The author name of an operator action.
 pub const OPERATOR: &str = "operator";
 
-/// The sessions a caller reads, with their transcripts and runs (ADR 0064): the operator and Main
-/// every session; any other agent none of the operator's sessions. History recall is ADR 0047's
-/// and 0049's, not this.
+/// Only the operator client has unrestricted session visibility.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionReach {
     /// Every session.
@@ -189,7 +184,7 @@ pub struct SessionReach {
 impl SessionReach {
     pub fn of(caller: Option<&Caller>) -> Self {
         Self {
-            all: caller.is_none_or(Caller::is_main),
+            all: caller.is_none(),
         }
     }
 
@@ -213,19 +208,12 @@ pub fn ensure_sees_session(caller: Option<&Caller>, what: &str) -> Result<()> {
     }
 }
 
-/// Whether `caller` may start a turn in one of the operator's conversations: the operator and
-/// Main; no other agent, whose words would arrive as a new turn in someone else's chat (ADR 0064).
+/// Bots cannot impersonate user input to start another conversation.
 pub fn may_start_turn(caller: Option<&Caller>) -> Result<()> {
-    let Some(caller) = caller else {
-        return Ok(());
-    };
-    if !caller.is_main() {
+    if caller.is_some() {
         return Err(AppError::Refused {
-            kind: RefusalKind::Forbidden,
-            code: TURN_FORBIDDEN,
-            message: "only Main starts a turn: agents cannot start one in the operator's \
-                      conversations; message Main with `message_bot` (to: \"main\")"
-                .into(),
+            kind: RefusalKind::Forbidden, code: TURN_FORBIDDEN,
+            message: "Bots cannot start turns in user conversations. Use message_bot for internal exchanges.".into(),
         });
     }
     Ok(())

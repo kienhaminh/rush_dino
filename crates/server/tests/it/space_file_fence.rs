@@ -75,7 +75,6 @@ async fn file_turns_check_their_work_without_writing_a_server_folder() {
                 "name": "scout",
                 "description": "Runs shell commands",
                 "systemPrompt": "You are Scout, a teammate.",
-                "tools": "read, bash",
                 "inboxEnabled": true,
                 "create": true,
             }),

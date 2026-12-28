@@ -7,35 +7,9 @@ use rushdino_common::{service_usage::ServiceUsageStore, AppError, Result};
 
 const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const MODEL: &str = "jev-latest";
+pub(crate) const MEMORY_THRESHOLD: f64 = 0.70;
+pub(crate) const MEMORY_BATCH: usize = 128;
 const MAX_QUESTIONS: usize = 32;
-
-pub fn feedback_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        "feedback".to_owned(),
-        json!({
-            "type": "noul",
-            "instructions": include_str!("../../catalog/prompts/jobs/judge/feedback.md"),
-            "criteria": {
-                "true": include_str!("../../catalog/prompts/jobs/judge/feedback-true.md"),
-                "false": include_str!("../../catalog/prompts/jobs/judge/feedback-false.md")
-            }
-        }),
-    )])
-}
-
-pub fn faithfulness_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        "faithful".to_owned(),
-        json!({
-            "type": "noul",
-            "instructions": include_str!("../../catalog/prompts/jobs/judge/faithful.md"),
-            "criteria": {
-                "true": include_str!("../../catalog/prompts/jobs/judge/faithful-true.md"),
-                "false": include_str!("../../catalog/prompts/jobs/judge/faithful-false.md")
-            }
-        }),
-    )])
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChannelReplyScores {
@@ -102,6 +76,7 @@ pub struct JevClient {
     http: reqwest::Client,
     api_key: String,
     endpoint: String,
+    memory_redactor: Option<std::sync::Arc<rushdino_security::SecretRedactor>>,
     usage_store: Option<std::sync::Arc<ServiceUsageStore>>,
 }
 
@@ -130,6 +105,7 @@ impl JevClient {
             http,
             api_key,
             endpoint,
+            memory_redactor: None,
             usage_store: None,
         })
     }
@@ -137,6 +113,106 @@ impl JevClient {
     pub fn with_usage_store(mut self, usage_store: std::sync::Arc<ServiceUsageStore>) -> Self {
         self.usage_store = Some(usage_store);
         self
+    }
+
+    pub fn with_memory_ranking(
+        mut self,
+        redactor: std::sync::Arc<rushdino_security::SecretRedactor>,
+    ) -> Self {
+        self.memory_redactor = Some(redactor);
+        self
+    }
+
+    pub(crate) fn memory_enabled(&self) -> bool {
+        self.memory_redactor.is_some()
+    }
+
+    /// Both passes share a deadline and the same secret-checked candidate set.
+    pub(crate) async fn rank_memory(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
+        let redactor = self
+            .memory_redactor
+            .as_ref()
+            .ok_or_else(|| AppError::Validation("Memory ranking disabled".into()))?;
+        if candidates.is_empty()
+            || candidates.len() > MEMORY_BATCH
+            || query.trim().is_empty()
+            || query.chars().count() > 2000
+            || redactor.contains_secret(query.as_bytes())
+            || candidates
+                .iter()
+                .any(|s| s.chars().count() > 800 || redactor.contains_secret(s.as_bytes()))
+        {
+            return Err(AppError::Validation(
+                "Unavailable memory ranking input".into(),
+            ));
+        }
+        tokio::time::timeout(
+            Duration::from_millis(900),
+            self.filter_memory(query, candidates),
+        )
+        .await
+        .map_err(|_| AppError::Provider("Memory ranking timed out".into()))?
+    }
+
+    async fn filter_memory(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
+        const TASK: &str = include_str!("../../catalog/prompts/jobs/judge/memory.md");
+        // Short request-local labels keep database identifiers out of the payload.
+        let mut notes = BTreeMap::new();
+        let mut questions = BTreeMap::new();
+        for (index, text) in candidates.iter().enumerate() {
+            let id = format!("m{index}");
+            notes.insert(id.clone(), text);
+            questions.insert(
+                id.clone(),
+                json!({
+                    "type": "noul",
+                    "instructions": format!("Is note {id} relevant and applicable?")
+                }),
+            );
+        }
+        let state = json!({
+            "query": query,
+            "notes": notes,
+            "task": TASK
+        });
+        let response = self.evaluate_once(state, &questions).await?;
+        let answers = parse_noul_answers(&response["answers"], &questions)?;
+        let scores: Vec<_> = (0..candidates.len())
+            .map(|index| answers[&format!("m{index}")])
+            .collect();
+        let review = memory_review_indices(&scores, candidates);
+        if review.is_empty() {
+            return Ok(scores);
+        }
+
+        // Isolate each borderline note from competing projects. The second
+        // response uses fresh labels in rank order, not the original indices.
+        let questions = review.iter().enumerate().map(|(rank, &index)| {
+            (format!("m{rank}"), json!({
+                "type": "noul",
+                "instructions": {
+                    "note": candidates[index],
+                    "question": include_str!("../../catalog/prompts/jobs/judge/memory-review.md").trim()
+                }
+            }))
+        }).collect();
+        let response = self
+            .evaluate_once(json!({"query":query,"task":TASK}), &questions)
+            .await?;
+        let checked = parse_noul_answers(&response["answers"], &questions)?;
+        // Never promote an unreviewed ninth match if higher scores are vetoed.
+        let mut reviewed = vec![0.0; scores.len()];
+        for (rank, index) in review.into_iter().enumerate() {
+            let confidence = checked[&format!("m{rank}")];
+            // A strong result needs at least weak corroboration. Recover a
+            // missed paraphrase only if the independent check clears threshold.
+            reviewed[index] = if (0.5..MEMORY_THRESHOLD).contains(&confidence) {
+                scores[index]
+            } else {
+                confidence
+            };
+        }
+        Ok(reviewed)
     }
 
     pub async fn rank(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
@@ -333,6 +409,48 @@ impl JevClient {
     }
 }
 
+fn memory_review_indices(scores: &[f64], candidates: &[String]) -> Vec<usize> {
+    // Skip clear negatives and unambiguous single hits. Bound extra work
+    // even when many eligible notes use nearly identical terminology.
+    let mut indices: Vec<_> = (0..scores.len()).filter(|&i| scores[i] >= 0.15).collect();
+    indices.sort_by(|&i, &j| scores[j].total_cmp(&scores[i]));
+    if indices.first().is_some_and(|&i| scores[i] >= 0.90)
+        && indices.get(1).is_none_or(|&i| scores[i] < MEMORY_THRESHOLD)
+    {
+        return vec![];
+    }
+    const LIMIT: usize = 8;
+    if indices.len() <= LIMIT {
+        return indices;
+    }
+    // Near-identical project templates can crowd an implicit match out of
+    // the review. Defer duplicates only among weak hits, never strong ones.
+    let mut selected = Vec::with_capacity(LIMIT);
+    let mut deferred = Vec::new();
+    let mut topics = Vec::new();
+    for index in indices {
+        let terms: std::collections::BTreeSet<_> = candidates[index]
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        if scores[index] < MEMORY_THRESHOLD
+            && topics
+                .iter()
+                .any(|seen| 4 * terms.intersection(seen).count() >= 3 * terms.len().max(seen.len()))
+        {
+            deferred.push(index);
+            continue;
+        }
+        selected.push(index);
+        topics.push(terms);
+        if selected.len() == LIMIT {
+            break;
+        }
+    }
+    selected.extend(deferred.into_iter().take(LIMIT - selected.len()));
+    selected
+}
+
 fn parse_noul_answers(
     answers_val: &Value,
     questions: &BTreeMap<String, Value>,
@@ -357,7 +475,7 @@ fn parse_noul_answers(
 }
 
 fn typesafe_estimated_cost(body: &Value) -> Option<f64> {
-    if body.get("model")?.as_str()? != "jev-1.13.0" {
+    if !matches!(body.get("model")?.as_str()?, "jev-1.13.0" | "jev-1.14.0") {
         return None;
     }
     let input_tokens = body.pointer("/usage/input_tokens")?.as_u64()?;
@@ -371,6 +489,34 @@ mod tests {
     use axum::{extract::State, routing::post, Json, Router};
 
     use super::*;
+
+    #[test]
+    fn memory_review_is_bounded_and_preserves_candidate_indices() {
+        let mut notes = vec![String::from("Project Red uses a dark cover"); 128];
+        assert!(memory_review_indices(&[0.1, 0.14], &notes).is_empty());
+        assert!(memory_review_indices(&[0.94, 0.2], &notes).is_empty());
+        assert_eq!(
+            memory_review_indices(&[0.71, 0.1, 0.95], &notes),
+            vec![2, 0]
+        );
+        notes[1] = "Project Green uses a dark cover".into();
+        notes[127] = "Voice recording".into();
+        assert_eq!(
+            memory_review_indices(&[0.2; 128], &notes),
+            [0, 127, 1, 2, 3, 4, 5, 6]
+        );
+        assert_eq!(
+            memory_review_indices(&[0.8; 128], &notes),
+            [0, 1, 2, 3, 4, 5, 6, 7]
+        );
+    }
+
+    #[test]
+    fn current_jev_estimates_cost_by_input_only() {
+        let usage =
+            json!({"model":"jev-1.14.0", "usage":{"input_tokens":1000000,"output_tokens":500}});
+        assert_eq!(typesafe_estimated_cost(&usage), Some(0.042));
+    }
 
     #[test]
     fn channel_reply_questions_include_teammate_question_only_when_teammates_exist() {

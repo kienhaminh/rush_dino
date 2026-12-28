@@ -258,7 +258,10 @@ pub async fn resolve_collision(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::records::{insert_change, insert_record, undo};
+    use crate::records::{
+        store::{insert_change, insert_record},
+        undo,
+    };
 
     async fn seed_collision() -> (SqlitePool, String, String, String) {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();

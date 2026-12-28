@@ -4,8 +4,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::models::board::{BoardDotTone, board_status_tone, task_status_label};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelState {
@@ -401,38 +399,33 @@ pub fn memory_sections(items: &[MemoryItem]) -> Vec<(MemoryKind, Vec<&MemoryItem
 
 // ---- Started from this chat
 
-/// A board task started from the chat, or something from it that needs the operator
-/// (`GET /api/channels/:id/tasks`).
+/// Something started from a chat that needs the operator (`GET /api/channels/:id/tasks`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelWork {
     pub id: String,
-    /// `task`, `question`, `blocker` or `review_request`.
+    /// `question`, `blocker` or `review_request`.
     #[serde(default)]
     pub kind: String,
     pub title: String,
     #[serde(default)]
     pub bot_name: Option<String>,
-    /// The task's board status, or `needs_you`.
-    #[serde(default, deserialize_with = "crate::models::board::read_task_status")]
+    /// Status string, e.g. `needs_you`.
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub needs_you: bool,
-    #[serde(default)]
-    pub task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChipTone {
     NeedsYou,
-    Board(BoardDotTone),
+    Neutral,
 }
 
 /// Where a row opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkLink {
-    /// The task's Board drawer.
-    Task(String),
     /// Where the Attention List sends what waits on the operator.
     Attention,
 }
@@ -446,24 +439,17 @@ pub enum WorkIcon {
 }
 
 impl ChannelWork {
-    /// The status chip: "Needs you", or the task's Board column label and dot.
+    /// The status chip: "Needs you", or a plain status label.
     pub fn chip(&self) -> (&'static str, ChipTone) {
         if self.needs_you {
             ("Needs you", ChipTone::NeedsYou)
         } else {
-            (
-                task_status_label(&self.status),
-                ChipTone::Board(board_status_tone(&self.status)),
-            )
+            ("Open", ChipTone::Neutral)
         }
     }
 
     pub fn link(&self) -> Option<WorkLink> {
-        self.task_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .map(|id| WorkLink::Task(id.to_owned()))
-            .or_else(|| self.needs_you.then_some(WorkLink::Attention))
+        self.needs_you.then_some(WorkLink::Attention)
     }
 
     pub fn icon(&self) -> WorkIcon {

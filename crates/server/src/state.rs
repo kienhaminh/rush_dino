@@ -167,19 +167,6 @@ impl AppState {
         self.oauth_callback.set_port_for_tests(port);
     }
 
-    /// Sends GitHub requests to `base` as the GitHub connector's sign-in only (never the
-    /// machine's `gh` or `RUSHDINO_GITHUB_TOKEN`).
-    #[cfg(feature = "test-support")]
-    pub fn use_github_for_tests(&self, base: &str) {
-        self.github.use_github_for_tests(base, None, false);
-    }
-
-    /// Runs one refresh of the pull requests linked to tasks.
-    #[cfg(feature = "test-support")]
-    pub async fn refresh_pull_requests_for_tests(&self) -> rushdino_common::Result<()> {
-        self.github.refresh(&self.pool()).await
-    }
-
     #[cfg(feature = "test-support")]
     pub async fn set_telegram_api_base_for_tests(&self, base: &str) {
         self.telegram.set_api_base_for_tests(base).await;

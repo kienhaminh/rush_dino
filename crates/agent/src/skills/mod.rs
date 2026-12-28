@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Read,
     path::PathBuf,
@@ -18,6 +18,8 @@ const MAX_SKILL_FILE_BYTES: u64 = 128 * 1024;
 const MAX_SEARCH_RESULTS: usize = 10;
 const MAX_SEARCH_QUERY_CHARS: usize = 1024;
 
+type LoadedSkillDocument = (SkillDocument, PathBuf, Vec<u8>, Option<String>);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
@@ -32,6 +34,9 @@ pub struct Skill {
     pub compatibility: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
+    /// Plugin ID owning this skill when installed via a plugin package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -40,6 +45,9 @@ pub struct SkillSummary {
     pub description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playbook: Option<rushdino_common::skill_format::PlaybookMeta>,
+    /// Plugin ID owning this skill when installed via a plugin package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,6 +80,7 @@ impl Skill {
             license,
             compatibility,
             playbook,
+            plugin_id: None,
         }
     }
 
@@ -96,13 +105,16 @@ impl Skill {
 
 struct DiskSkillsCache {
     dir_mtime: Option<SystemTime>,
-    skill_mtimes: BTreeMap<String, Option<SystemTime>>,
+    plugins_dir_mtime: Option<SystemTime>,
+    plugin_dir_mtimes: BTreeMap<String, Option<SystemTime>>,
+    skill_mtimes: BTreeMap<PathBuf, Option<SystemTime>>,
     skills: Vec<Skill>,
 }
 
 #[derive(Clone)]
 pub struct SkillManager {
     skills_dir: PathBuf,
+    plugins_dir: Option<PathBuf>,
     /// Installed skills the live configuration leaves out of the prompt.
     disabled: Vec<String>,
     /// Cached on-disk skills, invalidated on `save`/`delete` or mtime change.
@@ -111,8 +123,10 @@ pub struct SkillManager {
 
 impl SkillManager {
     pub fn new(skills_dir: PathBuf) -> Self {
+        let plugins_dir = skills_dir.parent().map(|parent| parent.join("plugins"));
         Self {
             skills_dir,
+            plugins_dir,
             disabled: Vec::new(),
             disk_cache: Arc::new(RwLock::new(None)),
         }
@@ -127,97 +141,136 @@ impl SkillManager {
         self.disabled.iter().any(|disabled| disabled == name)
     }
 
+    /// Enabled plugin `(plugin_id, plugin_skills_dir)` pairs, in sorted order.
+    fn enabled_plugin_skill_dirs(&self) -> Vec<(String, PathBuf)> {
+        let Some(plugins_dir) = &self.plugins_dir else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(plugins_dir) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(plugin_id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if skill_format::validate_name(&plugin_id).is_err() {
+                continue;
+            }
+            if path.join(".disabled").exists() {
+                continue;
+            }
+            let skills_subdir = path.join("skills");
+            if skills_subdir.is_dir() {
+                out.push((plugin_id, skills_subdir));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     pub fn load(&self, name: &str) -> Result<Skill> {
-        skill_format::validate_name(name)?;
-        let path = self.skills_dir.join(name).join("SKILL.md");
-        let content = fs::read_to_string(path)?;
-        skill_format::parse_installed(name, &content).map(Skill::from_document)
+        let (document, _, _, plugin_id) = self.read_document(name)?;
+        let mut skill = Skill::from_document(document);
+        skill.plugin_id = plugin_id;
+        Ok(skill)
     }
 
     /// Loads one enabled skill as a bounded, path-stable snapshot for agent tools.
     pub fn snapshot(&self, name: &str) -> Result<LoadedSkill> {
+        self.snapshot_if_installed(name)?
+            .ok_or_else(|| AppError::Validation(format!("skill {name} is not installed")))
+    }
+
+    /// Loads one enabled skill if installed on disk, returning `Ok(None)` when absent.
+    /// Still returns `Err` for invalid names, disabled skills, escapes, or malformed files.
+    pub fn snapshot_if_installed(&self, name: &str) -> Result<Option<LoadedSkill>> {
         skill_format::validate_name(name)?;
         if self.is_disabled(name) {
             return Err(AppError::Validation(format!("skill {name} is disabled")));
         }
 
-        let (document, path, bytes) = self.read_document(name)?;
-        Ok(LoadedSkill {
+        let Some((document, path, bytes, _)) = self.read_document_if_installed(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(LoadedSkill {
             name: document.frontmatter.name,
             description: document.frontmatter.description,
             instructions: document.body,
             path: path.to_string_lossy().into_owned(),
             hash: rushdino_common::digest::sha256_hex(bytes),
-        })
+        }))
     }
 
     /// Returns `true` when `name` is an enabled playbook skill marked `read_only: "true"`.
     pub fn is_read_only_playbook(&self, name: &str) -> bool {
         self.read_document(name)
             .ok()
-            .and_then(|(doc, _, _)| doc.frontmatter.playbook())
+            .and_then(|(doc, _, _, _)| doc.frontmatter.playbook())
             .is_some_and(|meta| meta.read_only)
     }
 
     /// Searches current skill files and returns only deterministic, lightweight summaries.
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SkillSummary>> {
-        let query = query.trim();
-        if query.is_empty() {
-            return Err(AppError::Validation(
-                "query must be a nonempty string".into(),
-            ));
-        }
-        if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
-            return Err(AppError::Validation(format!(
-                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
-            )));
-        }
-        let terms: Vec<String> = query
-            .to_lowercase()
-            .split(|character: char| !character.is_alphanumeric() && character != '-')
-            .filter(|term| !term.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if terms.is_empty() {
-            return Err(AppError::Validation(
-                "query must contain at least one letter or digit".into(),
-            ));
-        }
+        self.search_query(&SkillQuery::parse(query)?, limit)
+    }
 
-        let mut names = Vec::new();
-        match fs::read_dir(&self.skills_dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry?;
-                    if !entry.path().is_dir() {
-                        continue;
-                    }
-                    let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                        continue;
-                    };
-                    if skill_format::validate_name(&name).is_ok() && !self.is_disabled(&name) {
-                        names.push(name);
+    pub(crate) fn search_query(
+        &self,
+        query: &SkillQuery,
+        limit: usize,
+    ) -> Result<Vec<SkillSummary>> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut roots: Vec<PathBuf> = vec![self.skills_dir.clone()];
+        roots.extend(
+            self.enabled_plugin_skill_dirs()
+                .into_iter()
+                .map(|(_, dir)| dir),
+        );
+        for root in roots {
+            match fs::read_dir(&root) {
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry?;
+                        if !entry.path().is_dir() {
+                            continue;
+                        }
+                        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                            continue;
+                        };
+                        if skill_format::validate_name(&name).is_ok() && !self.is_disabled(&name) {
+                            seen.insert(name);
+                        }
                     }
                 }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
         }
-        names.sort();
+        let names: Vec<String> = seen.into_iter().collect();
 
-        let normalized_query = query.to_lowercase();
         let mut matches = Vec::new();
         for name in names {
-            let (document, _, _) = match self.read_document(&name) {
+            let (document, _, _, plugin_id) = match self.read_document(&name) {
                 Ok(document) => document,
                 Err(error) => {
                     tracing::debug!(skill = %name, error = %error, "skill skipped during search");
                     continue;
                 }
             };
-            let name_lower = document.frontmatter.name.to_lowercase();
-            let description_lower = document.frontmatter.description.to_lowercase();
-            let score = score_skill(&normalized_query, &terms, &name_lower, &description_lower);
+            let score = query.score(
+                &document.frontmatter.name,
+                &document.frontmatter.description,
+                document
+                    .frontmatter
+                    .metadata
+                    .get("tags")
+                    .map(String::as_str),
+            );
             if score > 0 {
                 matches.push((
                     score,
@@ -225,6 +278,7 @@ impl SkillManager {
                         name: document.frontmatter.name.clone(),
                         description: document.frontmatter.description.clone(),
                         playbook: document.frontmatter.playbook(),
+                        plugin_id,
                     },
                 ));
             }
@@ -237,25 +291,36 @@ impl SkillManager {
         Ok(matches.into_iter().map(|(_, summary)| summary).collect())
     }
 
-    fn read_document(&self, name: &str) -> Result<(SkillDocument, PathBuf, Vec<u8>)> {
-        skill_format::validate_name(name)?;
-        let root = self
-            .skills_dir
-            .canonicalize()
-            .map_err(|error| skill_io_error(name, error))?;
-        let path = self
-            .skills_dir
-            .join(name)
-            .join("SKILL.md")
-            .canonicalize()
-            .map_err(|error| skill_io_error(name, error))?;
+    fn read_document(&self, name: &str) -> Result<LoadedSkillDocument> {
+        self.read_document_if_installed(name)?
+            .ok_or_else(|| AppError::Validation(format!("skill {name} is not installed")))
+    }
+
+    fn read_document_from_root(
+        root_dir: &std::path::Path,
+        name: &str,
+    ) -> Result<Option<(SkillDocument, PathBuf, Vec<u8>)>> {
+        let root = match root_dir.canonicalize() {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
+        let path = match root_dir.join(name).join("SKILL.md").canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
         if !path.starts_with(&root) {
             return Err(rushdino_common::AppError::Validation(format!(
                 "skill {name} resolves outside the skills directory"
             )));
         }
 
-        let file = fs::File::open(&path).map_err(|error| skill_io_error(name, error))?;
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(skill_io_error(name, error)),
+        };
         let file_len = file.metadata()?.len();
         if file_len > MAX_SKILL_FILE_BYTES {
             return Err(rushdino_common::AppError::Validation(format!(
@@ -276,7 +341,20 @@ impl SkillManager {
             ))
         })?;
         let document = skill_format::parse_installed(name, content)?;
-        Ok((document, path, bytes))
+        Ok(Some((document, path, bytes)))
+    }
+
+    fn read_document_if_installed(&self, name: &str) -> Result<Option<LoadedSkillDocument>> {
+        skill_format::validate_name(name)?;
+        if let Some((doc, path, bytes)) = Self::read_document_from_root(&self.skills_dir, name)? {
+            return Ok(Some((doc, path, bytes, None)));
+        }
+        for (plugin_id, root) in self.enabled_plugin_skill_dirs() {
+            if let Some((doc, path, bytes)) = Self::read_document_from_root(&root, name)? {
+                return Ok(Some((doc, path, bytes, Some(plugin_id))));
+            }
+        }
+        Ok(None)
     }
 
     pub fn save(&self, skill: &Skill) -> Result<PathBuf> {
@@ -285,28 +363,43 @@ impl SkillManager {
         fs::create_dir_all(&dir)?;
         let path = dir.join("SKILL.md");
         fs::write(&path, content)?;
-        *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = None;
+        self.invalidate_cache();
         Ok(path)
     }
 
-    fn current_dir_mtime(&self) -> Option<SystemTime> {
-        fs::metadata(&self.skills_dir)
-            .and_then(|meta| meta.modified())
-            .ok()
+    /// Invalidates the cached skill list (called after plugin or skill mutations).
+    pub fn invalidate_cache(&self) {
+        *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn dir_mtime(path: &std::path::Path) -> Option<SystemTime> {
+        fs::metadata(path).and_then(|meta| meta.modified()).ok()
+    }
+
+    fn current_plugin_dir_mtimes(&self) -> BTreeMap<String, Option<SystemTime>> {
+        self.enabled_plugin_skill_dirs()
+            .into_iter()
+            .map(|(plugin_id, skills_dir)| {
+                let mtime = Self::dir_mtime(&skills_dir);
+                (plugin_id, mtime)
+            })
+            .collect()
     }
 
     fn cached_disk_skills(&self) -> Option<Vec<Skill>> {
-        let dir_mtime = self.current_dir_mtime();
+        let dir_mtime = Self::dir_mtime(&self.skills_dir);
+        let plugins_dir_mtime = self.plugins_dir.as_deref().and_then(Self::dir_mtime);
+        let plugin_dir_mtimes = self.current_plugin_dir_mtimes();
         let guard = self.disk_cache.read().unwrap_or_else(|e| e.into_inner());
         let cached = guard.as_ref()?;
-        if cached.dir_mtime != dir_mtime {
+        if cached.dir_mtime != dir_mtime
+            || cached.plugins_dir_mtime != plugins_dir_mtime
+            || cached.plugin_dir_mtimes != plugin_dir_mtimes
+        {
             return None;
         }
-        for (dir_name, cached_mtime) in &cached.skill_mtimes {
-            let current = fs::metadata(self.skills_dir.join(dir_name).join("SKILL.md"))
-                .and_then(|meta| meta.modified())
-                .ok();
-            if current != *cached_mtime {
+        for (skill_path, cached_mtime) in &cached.skill_mtimes {
+            if Self::dir_mtime(skill_path) != *cached_mtime {
                 return None;
             }
         }
@@ -317,40 +410,63 @@ impl SkillManager {
         let disk_skills = if let Some(cached) = self.cached_disk_skills() {
             cached
         } else {
-            let dir_mtime = self.current_dir_mtime();
+            let dir_mtime = Self::dir_mtime(&self.skills_dir);
+            let plugins_dir_mtime = self.plugins_dir.as_deref().and_then(Self::dir_mtime);
+            let plugin_dirs = self.enabled_plugin_skill_dirs();
+            let plugin_dir_mtimes: BTreeMap<String, Option<SystemTime>> = plugin_dirs
+                .iter()
+                .map(|(id, dir)| (id.clone(), Self::dir_mtime(dir)))
+                .collect();
             let mut skills = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
             let mut skill_mtimes = BTreeMap::new();
-            match fs::read_dir(&self.skills_dir) {
-                Ok(entries) => {
-                    for entry in entries {
-                        let entry = entry?;
-                        if !entry.path().is_dir() {
-                            continue;
-                        }
-                        let skill_path = entry.path().join("SKILL.md");
-                        let mtime = fs::metadata(&skill_path)
-                            .and_then(|meta| meta.modified())
-                            .ok();
-                        let Ok(content) = fs::read_to_string(&skill_path) else {
-                            continue;
-                        };
-                        let dir_name = entry.file_name().to_string_lossy().into_owned();
-                        skill_mtimes.insert(dir_name.clone(), mtime);
-                        match skill_format::parse_installed(&dir_name, &content) {
-                            Ok(document) => {
-                                skills.push(Skill::from_document(document));
+
+            let mut roots: Vec<(Option<String>, PathBuf)> = vec![(None, self.skills_dir.clone())];
+            roots.extend(
+                plugin_dirs
+                    .into_iter()
+                    .map(|(plugin_id, dir)| (Some(plugin_id), dir)),
+            );
+
+            for (plugin_id, root) in roots {
+                match fs::read_dir(&root) {
+                    Ok(entries) => {
+                        for entry in entries {
+                            let entry = entry?;
+                            if !entry.path().is_dir() {
+                                continue;
                             }
-                            Err(error) => {
-                                tracing::warn!(path = %skill_path.display(), "skill not loaded: {error}")
+                            let dir_name = entry.file_name().to_string_lossy().into_owned();
+                            if seen.contains(&dir_name) {
+                                continue;
+                            }
+                            let skill_path = entry.path().join("SKILL.md");
+                            let mtime = Self::dir_mtime(&skill_path);
+                            let Ok(content) = fs::read_to_string(&skill_path) else {
+                                continue;
+                            };
+                            skill_mtimes.insert(skill_path.clone(), mtime);
+                            match skill_format::parse_installed(&dir_name, &content) {
+                                Ok(document) => {
+                                    let mut skill = Skill::from_document(document);
+                                    skill.plugin_id = plugin_id.clone();
+                                    seen.insert(dir_name);
+                                    skills.push(skill);
+                                }
+                                Err(error) => {
+                                    tracing::warn!(path = %skill_path.display(), "skill not loaded: {error}")
+                                }
                             }
                         }
                     }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
             }
             *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = Some(DiskSkillsCache {
                 dir_mtime,
+                plugins_dir_mtime,
+                plugin_dir_mtimes,
                 skill_mtimes,
                 skills: skills.clone(),
             });
@@ -366,25 +482,60 @@ impl SkillManager {
         if dir.exists() {
             fs::remove_dir_all(dir)?;
         }
-        *self.disk_cache.write().unwrap_or_else(|e| e.into_inner()) = None;
+        self.invalidate_cache();
         Ok(())
     }
 }
 
-fn score_skill(
-    normalized_query: &str,
-    terms: &[String],
-    name_lower: &str,
-    description_lower: &str,
-) -> usize {
-    if name_lower == normalized_query {
-        usize::MAX
-    } else {
-        terms.iter().fold(0, |score, term| {
-            score
-                + usize::from(name_lower.contains(term)) * 3
-                + usize::from(description_lower.contains(term))
-        })
+pub(crate) struct SkillQuery {
+    normalized: String,
+    terms: HashSet<String>,
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+impl SkillQuery {
+    pub(crate) fn parse(query: &str) -> Result<Self> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Err(AppError::Validation(
+                "query must be a nonempty string".into(),
+            ));
+        }
+        if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(AppError::Validation(format!(
+                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
+            )));
+        }
+        let normalized = query.to_lowercase();
+        let terms: HashSet<_> = words(&normalized).map(str::to_owned).collect();
+        if terms.is_empty() {
+            return Err(AppError::Validation(
+                "query must contain at least one letter or digit".into(),
+            ));
+        }
+        Ok(Self { normalized, terms })
+    }
+
+    pub(crate) fn score(&self, name: &str, description: &str, tags: Option<&str>) -> usize {
+        let name = name.to_lowercase();
+        if name == self.normalized {
+            return usize::MAX;
+        }
+
+        // Tags supplement the description. Repeating a word in either field adds no weight.
+        let description = description.to_lowercase();
+        let tags = tags.unwrap_or_default().to_lowercase();
+        let matches = |word: &&str| self.terms.contains(*word);
+        let name_hits: HashSet<_> = words(&name).filter(matches).collect();
+        let detail_hits: HashSet<_> = words(&description)
+            .chain(words(&tags))
+            .filter(matches)
+            .collect();
+        3 * name_hits.len() + detail_hits.len()
     }
 }
 

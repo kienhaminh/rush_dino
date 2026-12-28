@@ -1,0 +1,42 @@
+name: Desktop Clippy
+
+# Desktop has its own Cargo workspace and shares these path dependencies with the server.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/desktop/**"
+      - "crates/client-rpc/**"
+      - "crates/documents/**"
+      - "crates/local-client/**"
+      - "crates/video/**"
+      - "crates/widgets/**"
+      - "Cargo.toml"
+      - "scripts/clippy.sh"
+      - ".github/workflows/desktop-clippy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-clippy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "crates/desktop -> target"
+      - name: Install CEF build tools
+        run: |
+          for tool in cmake ninja; do
+            if ! command -v "$tool" >/dev/null; then
+              brew install "$tool"
+            fi
+          done
+      - name: Clippy
+        working-directory: crates/desktop
+        run: ../../scripts/clippy.sh --locked --all-targets

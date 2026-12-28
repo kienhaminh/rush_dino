@@ -198,6 +198,7 @@ mod tests {
             arch: "aarch64".into(),
             capabilities: vec!["fs".into(), "shell".into()],
             tools: vec![bash_spec.clone()],
+            skills: Vec::new(),
             connected_at_unix: 1,
         });
         let gw: Arc<dyn ClientGateway> = Arc::new(DummyGw);

@@ -43,32 +43,35 @@ fn records_a_fenced_call_with_its_short_arguments_only() {
 }
 
 #[test]
-fn an_unfenced_turn_or_one_without_a_mission_is_not_recorded() {
+fn an_unfenced_turn_or_one_without_a_mission_is_tracked_globally_but_not_per_mission() {
     let log = ToolActivityLog::new();
     let args = json!({ "path": "a.md" });
     let mut open = fenced(Some("m1"), "main");
     open.space_binding = crate::space_binding::SpaceBinding::None;
-    assert!(log.started(&open, "c", "read", &args).is_none());
+    assert!(log.started(&open, "c", "read", &args).is_some());
     assert!(log
-        .started(&fenced(None, "main"), "c", "read", &args)
-        .is_none());
+        .started(&fenced(None, "peer-a"), "c2", "edit", &args)
+        .is_some());
     assert!(log.for_mission("m1").is_empty());
+    let peers = log.active_peers("main");
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].bot_id, "peer-a");
+    assert_eq!(peers[0].running_tool.as_deref(), Some("edit"));
+    assert_eq!(peers[0].recent_paths, vec!["a.md".to_owned()]);
 }
 
 #[test]
-fn an_empty_actor_is_main_and_failures_are_kept() {
+fn an_empty_actor_cannot_claim_activity() {
     let log = ToolActivityLog::new();
-    let ticket = log
+    assert!(log
         .started(
             &fenced(Some("m2"), " "),
             "c",
             "edit",
-            &json!({ "path": "x.svg" }),
+            &json!({"path":"x.svg"})
         )
-        .unwrap();
-    log.finished(&ticket, true);
-    let call = &log.for_mission("m2")["main"][0];
-    assert!(call.failed);
+        .is_none());
+    assert!(log.for_mission("m2").is_empty());
 }
 
 #[test]
@@ -97,7 +100,14 @@ fn long_arguments_are_cut_and_a_quiet_mission_is_forgotten() {
     let log = ToolActivityLog::new();
     let long = "a".repeat(MAX_ARG_CHARS + 50);
     let then = Utc::now() - chrono_span(FORGET_AFTER) - chrono::Duration::seconds(1);
-    log.record_start("old", "main", "c", "read", &json!({ "path": long }), then);
+    log.record_start(
+        Some("old"),
+        "main",
+        "c",
+        "read",
+        &json!({ "path": long }),
+        then,
+    );
     assert_eq!(
         log.for_mission("old")["main"][0]
             .arg("path")
@@ -106,7 +116,81 @@ fn long_arguments_are_cut_and_a_quiet_mission_is_forgotten() {
             .count(),
         MAX_ARG_CHARS
     );
-    log.record_start("new", "main", "c", "read", &json!({}), Utc::now());
+    log.record_start(Some("new"), "main", "c", "read", &json!({}), Utc::now());
     assert!(log.for_mission("old").is_empty());
     assert_eq!(log.for_mission("new").len(), 1);
+}
+
+#[test]
+fn pre_write_conflict_warns_once_per_run_on_same_file_or_subdir_and_ignores_self() {
+    let log = ToolActivityLog::new();
+    let root = Path::new("/repo");
+    let now = Utc::now();
+    log.record_start(
+        None,
+        "peer-a",
+        "c1",
+        "edit",
+        &json!({ "path": "src/auth/login.rs" }),
+        now,
+    );
+
+    // Self-edit never conflicts.
+    assert!(log
+        .check_pre_write_conflict_at(
+            "run-1",
+            "peer-a",
+            Path::new("/repo/src/auth/login.rs"),
+            root,
+            now
+        )
+        .is_none());
+
+    // Exact same file conflicts once per run, then allows retry.
+    let c1 = log
+        .check_pre_write_conflict_at(
+            "run-2",
+            "peer-b",
+            Path::new("/repo/src/auth/login.rs"),
+            root,
+            now,
+        )
+        .expect("should warn once on same file");
+    assert_eq!(c1.bot_id, "peer-a");
+    assert!(c1.same_file);
+    assert!(log
+        .check_pre_write_conflict_at(
+            "run-2",
+            "peer-b",
+            Path::new("/repo/src/auth/login.rs"),
+            root,
+            now
+        )
+        .is_none());
+
+    // Sibling file in the same non-root subdir conflicts on a fresh run.
+    let c2 = log
+        .check_pre_write_conflict_at(
+            "run-3",
+            "peer-b",
+            Path::new("/repo/src/auth/token.rs"),
+            root,
+            now,
+        )
+        .expect("should warn on sibling file in same subdir");
+    assert_eq!(c2.bot_id, "peer-a");
+    assert!(!c2.same_file);
+
+    // Sibling file at workspace root does not trigger broad conflict.
+    log.record_start(
+        None,
+        "peer-a",
+        "c2",
+        "write",
+        &json!({ "path": "README.md" }),
+        now,
+    );
+    assert!(log
+        .check_pre_write_conflict_at("run-4", "peer-b", Path::new("/repo/Cargo.toml"), root, now)
+        .is_none());
 }

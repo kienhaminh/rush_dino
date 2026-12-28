@@ -34,11 +34,13 @@ pub fn page_processes() -> HashMap<u32, f32> {
 }
 
 /// A server that must hear nothing.
+#[allow(dead_code)]
 pub struct Listener {
     pub port: u16,
     heard: Arc<AtomicUsize>,
 }
 
+#[allow(dead_code)]
 impl Listener {
     pub fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -62,6 +64,7 @@ impl Listener {
 }
 
 /// Every way out a page could try.
+#[allow(dead_code)]
 pub fn reaching_out(port: u16) -> String {
     let at = format!("127.0.0.1:{port}");
     format!(

@@ -1,22 +1,16 @@
 //! Jev-backed ambient reply gate for external group/topic channels.
 //!
 //! Decides whether a seated bot should respond to an ambient message using the
-//! channel's dialogue, standing instructions, active agreements (charter, rules,
-//! self-rules, context policies), and relevant knowledge (mission, skills, seat
-//! notes, shared guidance, portable lessons, and channel tasks). Fails open
+//! channel dialogue, instructions, scoped policies and bot profiles. Fails open
 //! (`Reply`) on Jev errors or timeouts.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 
 use rushdino_agent::{
     jev::{ChannelReplyScores, JevClient},
-    memory::{derived_records, experience},
     AgentManager, AgentTemplate,
 };
 
@@ -31,10 +25,7 @@ const AGREEMENTS_THRESHOLD: f64 = 0.50;
 const KNOWLEDGE_THRESHOLD: f64 = 0.50;
 const BETTER_TEAMMATE_THRESHOLD: f64 = 0.65;
 const RECENT_MESSAGE_LIMIT: i64 = 12;
-const MEMORY_ITEM_LIMIT: i64 = 15;
-const TASKS_PER_BOT_LIMIT: usize = 5;
 const POLICIES_LIMIT: usize = 8;
-const KNOWLEDGE_LIMIT: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GateDecision {
@@ -93,47 +84,34 @@ fn bot_template(agent_manager: &AgentManager, bot_id: &str) -> Option<AgentTempl
 }
 
 struct BotSelfExtra<'a> {
-    self_rules: Value,
-    seat_notes: Value,
     policies: &'a [Value],
-    relevant_knowledge: &'a [Value],
 }
 
 fn bot_profile_json(
     seat: &SeatAccount,
     template: Option<&AgentTemplate>,
-    tasks: &[Value],
     extra: Option<BotSelfExtra<'_>>,
 ) -> Value {
+    // Other candidates contribute directory metadata only.
+    let team_role = opt_clip(template.and_then(|t| t.team_role.as_deref()), 40);
     let mission = opt_clip(template.map(|t| t.description.as_str()), 600);
-    let claim_tags = opt_clip(template.and_then(|t| t.claim_tags.as_deref()), 300);
     let skills = opt_clip(template.and_then(|t| t.skills.as_deref()), 300);
     let mut obj = json!({
         "name": clip(&seat.bot_name, 120),
         "slug": clip(&seat.slug, 80),
         "username": seat.username.as_deref().map(|u| clip(u, 80)),
         "seat_role": seat.role,
+        "team_role": team_role,
         "mission": mission,
-        "claim_tags": claim_tags,
         "skills": skills,
-        "channel_tasks": tasks,
     });
     if let (Some(extra), Some(map)) = (extra, obj.as_object_mut()) {
+        // The acting bot's operator boundaries still apply when deciding whether to speak.
         map.insert(
-            "charter".to_owned(),
-            opt_clip(template.map(|t| t.system_prompt.as_str()), 700),
+            "instructions".to_owned(),
+            opt_clip(template.map(|t| t.system_prompt.as_str()), 1200),
         );
-        map.insert(
-            "rules".to_owned(),
-            opt_clip(template.and_then(|t| t.rules.as_deref()), 500),
-        );
-        map.insert("self_rules".to_owned(), extra.self_rules);
-        map.insert("seat_notes".to_owned(), extra.seat_notes);
         map.insert("policies".to_owned(), json!(extra.policies));
-        map.insert(
-            "relevant_knowledge".to_owned(),
-            json!(extra.relevant_knowledge),
-        );
     }
     obj
 }
@@ -167,22 +145,14 @@ async fn load_channel_memory(
             .bind(channel_id)
             .fetch_optional(pool)
             .await?;
-    let mut rows = sqlx::query(
-        "SELECT kind, text FROM channel_memory_items \
-         WHERE channel_id = ?1 ORDER BY rowid DESC LIMIT ?2",
-    )
-    .bind(channel_id)
-    .bind(MEMORY_ITEM_LIMIT)
-    .fetch_all(pool)
-    .await?;
-    rows.reverse();
+    let rows = rushdino_agent::memory::channel::selected_items(pool, channel_id).await?;
     let mut standing_instructions = Vec::new();
     let mut items = Vec::new();
     for row in rows {
-        let kind: String = row.get("kind");
-        let text: String = row.get("text");
+        let kind = row.kind;
+        let text = row.text;
         if kind == "instruction" {
-            standing_instructions.push(clip(&text, 240));
+            standing_instructions.push(text);
         } else {
             items.push(json!({
                 "kind": kind,
@@ -194,27 +164,6 @@ async fn load_channel_memory(
         headline.map(|h| clip(&h, 200)).filter(|h| !h.is_empty()),
         standing_instructions,
         items,
-    ))
-}
-
-async fn load_bot_self_context(
-    pool: &SqlitePool,
-    bot_id: &str,
-) -> rushdino_common::Result<(Value, Value)> {
-    let self_rules: Option<String> =
-        sqlx::query_scalar("SELECT text FROM bot_self_rules WHERE bot_id = ?1")
-            .bind(bot_id)
-            .fetch_optional(pool)
-            .await?;
-    let seat_notes: Option<String> = sqlx::query_scalar(
-        "SELECT text FROM bot_notes WHERE bot_id = ?1 ORDER BY version DESC LIMIT 1",
-    )
-    .bind(bot_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok((
-        opt_clip(self_rules.as_deref(), 600),
-        opt_clip(seat_notes.as_deref(), 600),
     ))
 }
 
@@ -302,84 +251,6 @@ async fn load_active_policies(
         .take(POLICIES_LIMIT)
         .map(|winner| winner.value)
         .collect())
-}
-
-async fn load_relevant_knowledge(pool: &SqlitePool, bot_id: &str, query_text: &str) -> Vec<Value> {
-    let trimmed = query_text.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    let scopes = vec!["general".to_owned()];
-    let (guidance_res, lessons_res) = tokio::join!(
-        derived_records::search_guidance(pool, trimmed, 4, &scopes, bot_id, false),
-        experience::search(pool, bot_id, trimmed, 4),
-    );
-    let mut out = Vec::new();
-    match guidance_res {
-        Ok(records) => {
-            for record in records {
-                out.push(json!({
-                    "source": "guidance",
-                    "text": clip(&record.text, 240),
-                }));
-            }
-        }
-        Err(error) => {
-            tracing::debug!(%bot_id, %error, "channel reply gate guidance search skipped");
-        }
-    }
-    match lessons_res {
-        Ok(lessons) => {
-            for lesson in lessons {
-                if out.len() >= KNOWLEDGE_LIMIT {
-                    break;
-                }
-                out.push(json!({
-                    "source": "lesson",
-                    "text": clip(&lesson, 240),
-                }));
-            }
-        }
-        Err(error) => {
-            tracing::debug!(%bot_id, %error, "channel reply gate lesson search skipped");
-        }
-    }
-    out.truncate(KNOWLEDGE_LIMIT);
-    out
-}
-
-async fn load_channel_tasks(
-    pool: &SqlitePool,
-    channel_id: &str,
-) -> rushdino_common::Result<HashMap<String, Vec<Value>>> {
-    let rows = sqlx::query(
-        "SELECT assigned_agent, title, status, priority \
-         FROM bot_tasks \
-         WHERE origin_channel_id = ?1 AND status <> 'completed' AND assigned_agent IS NOT NULL \
-         ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'needs_you' THEN 1 ELSE 2 END, \
-                  position ASC, updated_at DESC \
-         LIMIT 30",
-    )
-    .bind(channel_id)
-    .fetch_all(pool)
-    .await?;
-    let mut by_bot: HashMap<String, Vec<Value>> = HashMap::new();
-    for row in rows {
-        let agent_id: String = row.get("assigned_agent");
-        let list = by_bot.entry(agent_id).or_default();
-        if list.len() >= TASKS_PER_BOT_LIMIT {
-            continue;
-        }
-        let title: String = row.get("title");
-        let status: String = row.get("status");
-        let priority: String = row.get("priority");
-        list.push(json!({
-            "title": clip(&title, 160),
-            "status": status,
-            "priority": priority,
-        }));
-    }
-    Ok(by_bot)
 }
 
 async fn load_recent_messages(
@@ -518,47 +389,30 @@ async fn build_state(
     message_row_id: &str,
     connection_id: Option<&str>,
 ) -> rushdino_common::Result<(Value, bool)> {
-    let (try_res, relevant_knowledge) = tokio::join!(
-        async {
-            tokio::try_join!(
-                load_channel_memory(pool, &channel.id),
-                load_channel_tasks(pool, &channel.id),
-                load_recent_messages(pool, channel, message_row_id, &chosen_seat.bot_id),
-                load_reply_to_sender(
-                    pool,
-                    channel,
-                    inbound.reply_to_message_id.as_deref(),
-                    &chosen_seat.bot_id,
-                ),
-                load_bot_self_context(pool, &chosen_seat.bot_id),
-                load_active_policies(pool, &chosen_seat.bot_id, &channel.id, connection_id),
-            )
-        },
-        load_relevant_knowledge(pool, &chosen_seat.bot_id, &inbound.text),
+    let try_res = tokio::try_join!(
+        load_channel_memory(pool, &channel.id),
+        load_recent_messages(pool, channel, message_row_id, &chosen_seat.bot_id),
+        load_reply_to_sender(
+            pool,
+            channel,
+            inbound.reply_to_message_id.as_deref(),
+            &chosen_seat.bot_id,
+        ),
+        load_active_policies(pool, &chosen_seat.bot_id, &channel.id, connection_id),
     );
     let (
         (memory_headline, standing_instructions, memory_items),
-        tasks_by_bot,
         recent_messages,
         reply_to_sender,
-        (self_rules, seat_notes),
         policies,
     ) = try_res?;
 
     let bot_tpl = bot_template(agent_manager, &chosen_seat.bot_id);
-    let bot_tasks = tasks_by_bot
-        .get(&chosen_seat.bot_id)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
     let bot = bot_profile_json(
         chosen_seat,
         bot_tpl.as_ref(),
-        bot_tasks,
         Some(BotSelfExtra {
-            self_rules,
-            seat_notes,
             policies: &policies,
-            relevant_knowledge: &relevant_knowledge,
         }),
     );
 
@@ -567,11 +421,7 @@ async fn build_state(
         .filter(|seat| seat.role != "observer" && seat.bot_id != chosen_seat.bot_id)
         .map(|seat| {
             let tpl = bot_template(agent_manager, &seat.bot_id);
-            let tasks = tasks_by_bot
-                .get(&seat.bot_id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            bot_profile_json(seat, tpl.as_ref(), tasks, None)
+            bot_profile_json(seat, tpl.as_ref(), None)
         })
         .collect();
     let has_teammates = !teammates.is_empty();
@@ -759,15 +609,15 @@ mod tests {
             .unwrap();
         let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
         sqlx::query(
-            "INSERT INTO bots (id, slug, display_name, description, system_prompt, rules, claim_tags, skills, is_main, inbox_enabled) \
-             VALUES (?1, 'design', 'Mica', 'UI & visual design specialist', 'Act as UI charter owner; never quote prices.', 'Only answer design reviews', 'design,figma,ui', 'ui-critique,color-tokens', 0, 1)",
+            "INSERT INTO bots (id, slug, display_name, team_role, description, system_prompt, skills, is_main, inbox_enabled) \
+             VALUES (?1, 'design', 'Mica', 'UI Designer', 'Reviews visual design', 'Private design instructions', 'ui-critique,color-tokens', 0, 1)",
         )
         .bind(DESIGN_ID)
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "UPDATE bots SET description = 'Team coordinator', rules = 'Greet newcomers cleanly' WHERE id = ?1",
+            "UPDATE bots SET team_role = 'Coordinator', description = 'Welcomes newcomers', system_prompt = 'Private onboarding instructions' WHERE id = ?1",
         )
         .bind(&main_id)
         .execute(&pool)
@@ -775,8 +625,8 @@ mod tests {
         .unwrap();
 
         sqlx::query(
-            "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
-             VALUES (?1, 'Always check hover contrast ratios before suggesting token colors.', '2026-01-01T00:00:00Z')",
+            "INSERT INTO memory_lessons (id,scope,owner,provenance,content,updated_at) \
+             VALUES ('private-check','bot:'||?1,?1,'agent','Always check hover contrast ratios before suggesting token colors.', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
         .execute(&pool)
@@ -856,8 +706,8 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO bot_personal_lessons (bot_id, lesson, search_text, created_at) \
-             VALUES (?1, 'Check hover contrast on tinted surfaces before replying.', 'check hover contrast on tinted surfaces before replying', '2026-01-01T00:00:00Z')",
+            "INSERT INTO memory_lessons (id,scope,owner,content,provenance,updated_at) \
+             VALUES ('private-check-2','bot:'||?1,?1,'Check hover contrast on tinted surfaces before replying.', 'check hover contrast on tinted surfaces before replying', '2026-01-01T00:00:00Z')",
         )
         .bind(DESIGN_ID)
         .execute(&pool)
@@ -945,17 +795,6 @@ mod tests {
             .await
             .unwrap();
         }
-        sqlx::query(
-            "INSERT INTO bot_tasks (id, title, description, status, priority, assigned_agent, position, created_at, updated_at, origin_channel_id) \
-             VALUES ('t-ch', 'Polish button spacing', '', 'in_progress', 'high', ?1, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'ch-1'), \
-                    ('t-priv', 'Secret Desktop Task', '', 'in_progress', 'high', ?1, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL), \
-                    ('t-done', 'Completed Channel Task', '', 'completed', 'low', ?1, 2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'ch-1')",
-        )
-        .bind(DESIGN_ID)
-        .execute(&pool)
-        .await
-        .unwrap();
-
         let agent_manager =
             AgentManager::with_pool(Arc::new(pool.clone()), dir.path().join("agents"));
         agent_manager.hydrate().await.unwrap();
@@ -1098,42 +937,31 @@ mod tests {
             1
         );
         assert_eq!(state["bot"]["seat_role"], "member");
-        assert_eq!(
-            state["bot"]["charter"],
-            "Act as UI charter owner; never quote prices."
-        );
-        assert_eq!(state["bot"]["rules"], "Only answer design reviews");
-        assert_eq!(
-            state["bot"]["self_rules"],
-            "Always check hover contrast ratios before suggesting token colors."
-        );
+        assert_eq!(state["bot"]["team_role"], "UI Designer");
+        assert_eq!(state["bot"]["mission"], "Reviews visual design");
+        assert!(state["bot"].get("charter").is_none());
+        assert!(state["bot"].get("rules").is_none());
+        assert!(state["bot"].get("self_rules").is_none());
+        assert!(state["bot"].get("seat_notes").is_none());
         assert_eq!(state["bot"]["skills"], "ui-critique,color-tokens");
-        assert_eq!(
-            state["bot"]["seat_notes"],
-            "Design token palette v2 uses indigo accent for hover states."
-        );
         assert_eq!(state["bot"]["policies"].as_array().unwrap().len(), 1);
         assert_eq!(state["bot"]["policies"][0]["topic"], "group-conduct");
-        let knowledge_json = state["bot"]["relevant_knowledge"].to_string();
-        assert!(
-            knowledge_json.contains("Verify light and dark hover color contrast ratios"),
-            "{knowledge_json}"
-        );
-        assert!(
-            knowledge_json.contains("Check hover contrast on tinted surfaces before replying"),
-            "{knowledge_json}"
-        );
-        assert!(
-            !knowledge_json.contains("SECRET private personal hover color note"),
-            "{knowledge_json}"
-        );
-        assert_eq!(state["bot"]["channel_tasks"].as_array().unwrap().len(), 1);
-        assert_eq!(
-            state["bot"]["channel_tasks"][0]["title"],
-            "Polish button spacing"
-        );
+        for private in [
+            "SECRET private personal hover color note",
+            "Design token palette v2",
+            "Always check hover contrast",
+            "Check hover contrast on tinted surfaces",
+        ] {
+            assert!(!state.to_string().contains(private));
+        }
         assert_eq!(state["teammates"].as_array().unwrap().len(), 1);
         assert_eq!(state["teammates"][0]["seat_role"], "lead");
+        assert_eq!(state["teammates"][0]["team_role"], "Coordinator");
+        assert_eq!(state["teammates"][0]["mission"], "Welcomes newcomers");
+        let sent = req.to_string();
+        assert_eq!(state["bot"]["instructions"], "Private design instructions");
+        assert!(state["teammates"][0].get("instructions").is_none());
+        assert!(!sent.contains("Private onboarding instructions"));
         // Only m1 (skipped) and m2 (sent) should be in recent_messages; blocked/held/current excluded.
         let recent = state["recent_messages"].as_array().unwrap();
         assert_eq!(recent.len(), 2, "{recent:?}");

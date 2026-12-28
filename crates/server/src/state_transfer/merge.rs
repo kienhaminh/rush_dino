@@ -20,15 +20,12 @@ use super::{
 pub(super) const KEPT_AS_IS: &[&str] = &[
     "conversation_change_meta",
     "conversation_changes",
-    // Aggregated days cannot be deduplicated against live cards in another home.
-    "deleted_task_counts",
     "dream_checkpoints",
     "fresh_install_bootstrap",
     "heartbeat_settings",
     "kg_meta",
     "memory_file_import",
     "operator",
-    "task_retention_policy",
 ];
 
 /// Tables keyed by a row number of their own: the bundle's rows get new numbers, and those this
@@ -46,7 +43,12 @@ pub(super) const RENUMBERED: &[(&str, &[&str])] = &[
 
 /// Merged first, so rows the others' triggers write (a Telegram or desktop peer's history)
 /// find the bundle's own copy already in place and count as kept.
-const FIRST: &[&str] = &["conversations", "messages", "dream_proposals"];
+const FIRST: &[&str] = &[
+    "conversations",
+    "messages",
+    "dream_proposals",
+    "memory_lessons",
+];
 
 /// Columns that name a conversation.
 pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
@@ -65,6 +67,8 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("tool_invocations", "conversation_id"),
     ("trace_message_links", "conversation_id"),
     ("trace_purpose_rollups", "conversation_id"),
+    ("tasks", "execution_conversation_id"),
+    ("telegram_dm_replies", "conversation_id"),
     ("trace_spans", "conversation_id"),
     ("usage_metrics", "conversation_id"),
     ("user_notifications", "conversation_id"),
@@ -91,9 +95,9 @@ pub(super) const MATCHES: &[Match] = &[
                 WHERE m.path != '' AND m.id <> s.id AND s.id NOT IN (SELECT id FROM main.spaces) GROUP BY s.id",
         refs: &[
             ("policy_revisions", "space_id"),
-            ("document_reviews", "space_id"),
             ("context_policy_bindings", "space_id"),
             ("bot_task_log", "space_id"),
+            ("tasks", "space_id"),
             ("group_chats", "space_id"),
             ("space_bindings", "space_id"),
             ("space_files", "space_id"),
@@ -110,7 +114,6 @@ pub(super) const MATCHES: &[Match] = &[
                 AND m.external_thread_id = s.external_thread_id \
                 WHERE m.id <> s.id AND s.id NOT IN (SELECT id FROM main.channels) GROUP BY s.id",
         refs: &[
-            ("bot_tasks", "origin_channel_id"),
             ("channel_memory_items", "channel_id"),
             ("channel_messages", "channel_id"),
             ("channel_seats", "channel_id"),
@@ -318,6 +321,11 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
     )
     .execute(&mut *conn)
     .await?;
+    // A lesson and its history must come from the same server. Mixing histories
+    // could reveal private versions or block the next update on a duplicate key.
+    sqlx::query("CREATE TEMP TABLE lessons_before AS SELECT id FROM main.memory_lessons")
+        .execute(&mut *conn)
+        .await?;
     let before_rows = max_rowids(conn, &merged).await?;
     let cursors_before = cursors(conn).await?;
     let mut result = DatabaseMerge::default();
@@ -401,10 +409,35 @@ fn mapped_expr(
     refs: &HashMap<(&str, &str), &str>,
 ) -> String {
     match (table, column) {
+        // Telegram channel task origins refer to local channel and message rows.
+        // Keep their admission key in sync, leaving child and paired DM keys alone.
+        ("tasks" | "task_external_sources", "origin") | ("tasks", "source_key") => {
+            let (channel, message, root) = if column == "source_key" {
+                ("$[2]", "$[4]", format!("AND {alias}.parent_task_id IS NULL"))
+            } else {
+                ("$.conversationId", "$.sourceMessageId", String::new())
+            };
+            format!(
+                "CASE WHEN json_extract({alias}.origin,'$.channel')='channel' {root}
+                 THEN json_set({alias}.{column},
+                    '{channel}', COALESCE((SELECT new FROM temp.merge_channel
+                        WHERE old=json_extract({alias}.{column},'{channel}')),json_extract({alias}.{column},'{channel}')),
+                    '{message}', COALESCE((SELECT new FROM temp.merge_channel_message
+                        WHERE old=json_extract({alias}.{column},'{message}')),json_extract({alias}.{column},'{message}')))
+                 ELSE {alias}.{column} END"
+            )
+        }
         ("context_sources", "conversation_id") => format!(
             "CASE WHEN {alias}.\"conversation_id\" LIKE 'okf-resource:%' THEN \
              'okf-resource:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"conversation_id\", 14)), substr({alias}.\"conversation_id\", 14)) \
              ELSE COALESCE((SELECT new FROM temp.merge_conversation WHERE old = {alias}.\"conversation_id\"), {alias}.\"conversation_id\") END"
+        ),
+        ("memory_lessons", "scope") => format!(
+            "CASE WHEN {alias}.scope LIKE 'space:%' THEN
+                'space:' || COALESCE((SELECT new FROM temp.merge_space WHERE old=substr({alias}.scope,7)),substr({alias}.scope,7))
+             WHEN {alias}.scope LIKE 'conversation:%' THEN
+                'conversation:' || COALESCE((SELECT new FROM temp.merge_conversation WHERE old=substr({alias}.scope,14)),substr({alias}.scope,14))
+             ELSE {alias}.scope END"
         ),
         ("derived_records", "memory_scope") => format!(
             "CASE WHEN {alias}.\"memory_scope\" LIKE 'space:%' THEN \
@@ -542,6 +575,14 @@ async fn merge_table(
             )
         })
         .collect();
+    if table == "memory_lesson_versions" {
+        conditions.push("s.id NOT IN (SELECT id FROM temp.lessons_before)".to_owned());
+    }
+    if table == "dream_changes" {
+        // A matching version number on a fork does not authorize undoing a
+        // different local edit. Keep the journal with its original history.
+        conditions.push("NOT EXISTS (SELECT 1 FROM temp.lessons_before b WHERE b.id=json_extract(s.detail_json,'$.lessonId'))".to_owned());
+    }
     if table == "space_local_entries" {
         conditions.push("NOT EXISTS (SELECT 1 FROM temp.local_catalogs_before WHERE space_id=COALESCE((SELECT new FROM temp.merge_space WHERE old=s.space_id),s.space_id))".to_owned());
     }

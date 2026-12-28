@@ -143,3 +143,14 @@ parameters:
         After a blocked server command, request only the access the task needs. Grants persist for this
         bot.
   type: object
+discovery:
+  summary: Run shell commands, tests, builds and supervised processes.
+  aliases:
+    - shell
+    - terminal
+    - run command
+    - background_process
+  keywords: shell terminal command script execute run test build process background logs stop
+  examples:
+    - run the test suite in the terminal
+    - start a background process and check its logs

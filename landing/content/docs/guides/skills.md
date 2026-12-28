@@ -7,18 +7,13 @@ description: "Reusable, on-demand procedures that bots search and load when a ta
 
 ## How skills work
 
-- **Live discovery:** During a run, a bot searches installed skills by name and description (`skill_search`) and loads only the ones relevant to the current task (`skill_load`).
+- **Live discovery:** In workspace chats, bots can call `skill_search` and `skill_load` directly. Search uses words in names, descriptions and server skill tags. Bots read full instructions for relevant skills on demand.
 - **Pinned for the run:** Once a run starts with a skill, it keeps that exact loaded text for the entire run, even if the file is edited on disk while queued.
 - **Per-bot scope:** Loading a skill in one bot's turn does not inject it into other bots' contexts — each teammate loads only what it needs.
 
 ## Bundled skills
 
-RushDino ships with built-in skills covering common workflows, including:
-
-- **Visual & design work:** `visual-design`, `visual-research`, `art-direction`, `design-handoff`, `visual-critique`, `design-iteration`
-- **Frontend engineering:** `frontend-design`, `emil-design-eng`, `modern-web-guidance`
-- **Product & marketing:** `product-marketing`
-- **Checking results:** `verify-work`, ways to test code, apps, numbers, documents and research before calling them done
+Core skills include `verify-work` for checking results and `video` for working with recordings. For design, web development or marketing, install the corresponding [plugin](plugins.md#built-in-skills-vs-plugins). Its skills become searchable when the plugin is enabled.
 
 ## Scheduled playbook metadata
 
@@ -41,4 +36,4 @@ metadata:
 
 - **Your edits are preserved:** When RushDino updates bundled skills, any skill file you customized or added yourself is never overwritten.
 - **Skills never grant permissions:** Selecting or loading a skill only provides instructions — it never unlocks new tools or bypasses [Safety & Guardrails](../ops/safety.md).
-- **Versioned improvements:** [Dreaming](dreaming.md) can propose versioned updates to skills after passing automatic checks.
+- **Skill updates** take effect when the next run loads the skill.

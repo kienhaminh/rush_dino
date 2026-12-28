@@ -248,8 +248,8 @@ async fn steering_during_truncation_discards_the_stale_partial_answer() {
         space_binding: rushdino_agent::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
-        turn: TurnAuthority::Main,
+        trigger: Default::default(),
+        turn: TurnAuthority::Operator,
         run_pool: Some(pool.clone()),
         ..Default::default()
     };
@@ -471,8 +471,8 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
             space_binding: rushdino_agent::SpaceBinding::None,
             root_run_id: None,
             root_chat: None,
-            parent_context: None,
-            turn: TurnAuthority::Main,
+            trigger: Default::default(),
+            turn: TurnAuthority::Operator,
             ..Default::default()
         };
         let result = fixture.run(registry, &context, 2).await;

@@ -17,7 +17,7 @@ async fn a_caller_round_trips_from_the_turn_to_a_tool_context() {
             session_id: Some("s0".into()),
             conversation_id: "desktop".into(),
         }),
-        parent_context: None,
+        trigger: Default::default(),
         turn: TurnAuthority::Agent,
         mission_id: Some("mission-1".into()),
         hop_count: 1,
@@ -62,7 +62,7 @@ fn main_as(turn: TurnAuthority, depth: u8, conversation: &str) -> Caller {
 }
 
 fn main(depth: u8, conversation: &str) -> Caller {
-    main_as(TurnAuthority::Main, depth, conversation)
+    main_as(TurnAuthority::Operator, depth, conversation)
 }
 
 /// Actor `main` at depth 0 in every turn that is not Main's in an operator chat.
@@ -81,16 +81,16 @@ fn main_but_not_main() -> [(&'static str, Caller); 3] {
 }
 
 #[test]
-fn only_main_s_own_turn_in_an_operator_chat_is_main() {
-    assert!(!agent(0).is_main(), "a teammate");
+fn operator_admission_is_independent_of_default_bot() {
+    assert!(!agent(0).is_operator_turn(), "a teammate");
     for (who, caller) in main_but_not_main() {
-        assert!(!caller.is_main(), "{who}");
+        assert!(!caller.is_operator_turn(), "{who}");
     }
     let mut forged = agent(0);
-    forged.turn = TurnAuthority::Main;
-    assert!(!forged.is_main(), "a teammate marked Main");
-    assert!(!Caller::default().is_main());
-    assert!(main(0, "desktop").is_main());
+    forged.turn = TurnAuthority::Operator;
+    assert!(forged.is_operator_turn(), "a directly addressed teammate");
+    assert!(!Caller::default().is_operator_turn());
+    assert!(main(0, "desktop").is_operator_turn());
     assert!(main_as(TurnAuthority::Background, 0, "bg").reads_only());
     assert!(!main(0, "desktop").reads_only());
     assert!(!agent(0).reads_only());
@@ -100,7 +100,7 @@ fn only_main_s_own_turn_in_an_operator_chat_is_main() {
 fn a_role_survives_the_trip_through_a_tool_context() {
     for turn in [
         TurnAuthority::Agent,
-        TurnAuthority::Main,
+        TurnAuthority::Operator,
         TurnAuthority::Background,
     ] {
         let caller = main_as(turn, 0, "c");
@@ -116,7 +116,7 @@ fn a_role_survives_the_trip_through_a_tool_context() {
 }
 
 #[test]
-fn only_the_operator_and_main_read_sessions() {
+fn only_the_operator_reads_all_sessions() {
     let mut not_main: Vec<(&str, Caller)> = main_but_not_main().into();
     not_main.push(("teammate", agent(0)));
     not_main.push(("nested teammate", agent(1)));
@@ -127,12 +127,12 @@ fn only_the_operator_and_main_read_sessions() {
             Err(AppError::NotFound(_))
         ));
     }
-    assert!(sees_session(Some(&main(0, "desktop"))));
+    assert!(!sees_session(Some(&main(0, "desktop"))));
     assert!(sees_session(None), "the operator");
 }
 
 #[test]
-fn only_main_starts_turns() {
+fn only_operator_starts_turns() {
     let refused = |caller: &Caller| {
         matches!(
             may_start_turn(Some(caller)),
@@ -148,7 +148,7 @@ fn only_main_starts_turns() {
     for (who, caller) in not_main {
         assert!(refused(&caller), "{who}");
     }
-    assert!(may_start_turn(Some(&main(0, "desktop"))).is_ok());
+    assert!(may_start_turn(Some(&main(0, "desktop"))).is_err());
     assert!(may_start_turn(None).is_ok(), "the operator");
 }
 

@@ -28,21 +28,6 @@ impl RunStore {
 
         rows.into_iter().map(map_event_row).collect()
     }
-
-    pub(super) async fn insert_event(
-        &self,
-        run_id: &str,
-        event_type: &str,
-        state: Option<RunState>,
-        tool_name: Option<String>,
-        message: Option<String>,
-        policy: &RunPolicySnapshot,
-    ) -> Result<()> {
-        event_insert(run_id, event_type, state, tool_name, message, policy)
-            .execute(self.pool.as_ref())
-            .await?;
-        Ok(())
-    }
 }
 
 fn map_event_row(row: sqlx::sqlite::SqliteRow) -> Result<RunEventRecord> {

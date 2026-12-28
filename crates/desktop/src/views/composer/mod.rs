@@ -316,7 +316,7 @@ pub struct ComposerMessage {
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub request_id: String,
-    pub draft: Option<(String, ComposerDraft)>,
+    pub draft: Option<(String, Arc<ComposerDraft>)>,
 }
 
 impl ComposerMessage {
@@ -512,9 +512,40 @@ fn draft_is_unchanged(
     scope: &str,
     expected: &ComposerDraft,
 ) -> bool {
-    current == Some(scope)
-        && state.drafts.get(scope) == Some(expected)
+    current == Some(scope) && matches_submission(state, scope, expected)
+}
+
+fn matches_submission(state: &DraftState, scope: &str, expected: &ComposerDraft) -> bool {
+    state.drafts.get(scope) == Some(expected)
         && !state.pending.get(scope).is_some_and(|p| !p.is_empty())
+}
+
+/// A send may finish after its chat stopped owning the input. The caller holds
+/// the draft I/O lock so an outstanding writer cannot restore the accepted edit.
+fn retire_submitted_draft(
+    state: &Mutex<DraftState>,
+    store: &ComposerDraftStore,
+    scope: &str,
+    expected: &ComposerDraft,
+) -> bool {
+    let mut drafts = state.lock().unwrap_or_else(|e| e.into_inner());
+    if !matches_submission(&drafts, scope, expected) {
+        return false;
+    }
+    drafts.drafts.remove(scope);
+    drafts.ordered.remove(scope);
+    drafts.dirty_scopes.remove(scope);
+    drafts.save_errors.remove(scope);
+    drop(drafts);
+    // A second window may already have saved a newer edit to this scope.
+    if let Err(err) = store.clear_if_matches(scope, expected) {
+        log::warn!("Could not retire submitted composer draft: {err:#}");
+        let mut drafts = state.lock().unwrap_or_else(|e| e.into_inner());
+        drafts
+            .errors
+            .insert(scope.to_owned(), DRAFT_SAVE_ERROR.to_owned());
+    }
+    true
 }
 
 pub struct Composer {
@@ -542,6 +573,7 @@ pub struct Composer {
     restoring_draft: bool,
     draft_error: Option<String>,
     legacy_note_draft: bool,
+    question: Option<(String, String)>,
     draft_load_failed: bool,
     drag_over: bool,
     drag_icon: KitIcon,
@@ -639,6 +671,7 @@ impl Composer {
             restoring_draft: false,
             draft_error: None,
             legacy_note_draft: false,
+            question: None,
             draft_load_failed: false,
             drag_over: false,
             drag_icon: KitIcon::Upload,
@@ -749,6 +782,7 @@ impl Composer {
         }
         let (draft, ordered) = draft.unwrap_or_else(|| (Self::empty_draft(), None));
         self.legacy_note_draft = draft.group_note;
+        self.question = draft.question.clone();
         let mut content = InputContent::new(draft.text.clone());
         for token in &draft.tokens {
             match content.clone().with_token(
@@ -775,6 +809,27 @@ impl Composer {
         cx.notify();
     }
 
+    pub(crate) fn question(&self) -> Option<&(String, String)> {
+        self.question.as_ref()
+    }
+
+    pub(crate) fn set_question(
+        &mut self,
+        scope: &str,
+        question: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_scope.as_deref() != Some(scope)
+            || self.in_flight.is_some()
+            || self.draft_load_failed
+        {
+            return;
+        }
+        self.question = question;
+        self.persist_draft_sync(cx);
+        cx.notify();
+    }
+
     fn empty_draft() -> ComposerDraft {
         ComposerDraft {
             text: String::new(),
@@ -782,6 +837,7 @@ impl Composer {
             tokens: Vec::new(),
             request_id: uuid::Uuid::new_v4().to_string(),
             group_note: false,
+            question: None,
         }
     }
 
@@ -818,11 +874,13 @@ impl Composer {
                 .collect(),
             request_id: old.request_id.clone(),
             group_note: self.legacy_note_draft,
+            question: self.question.clone(),
         };
         if draft_payload_text(&draft)
             .zip(draft_payload_text(&old))
             .is_none_or(|(new, old)| new != old)
             || draft.attachments != old.attachments
+            || draft.question != old.question
             || old.request_id.is_empty()
         {
             draft.request_id = uuid::Uuid::new_v4().to_string();
@@ -953,12 +1011,17 @@ impl Composer {
             }
             if let Some((scope, expected)) = sent.draft {
                 let _io = self.draft_io_lock.lock().unwrap_or_else(|e| e.into_inner());
+                if retire_submitted_draft(
+                    &self.draft_state,
+                    &ComposerDraftStore::default(),
+                    &scope,
+                    &expected,
+                ) {
+                    cx.notify();
+                    return;
+                }
                 let mut state = self.draft_state.lock().unwrap_or_else(|e| e.into_inner());
-                if state.drafts.get(&scope) == Some(&expected) {
-                    state.drafts.remove(&scope);
-                    state.dirty_scopes.remove(&scope);
-                    state.save_errors.remove(&scope);
-                } else if let Some(mut current) = state.drafts.get(&scope).cloned()
+                if let Some(mut current) = state.drafts.get(&scope).cloned()
                     && current.request_id == request_id
                 {
                     // The accepted submission consumed this identity. Preserve edits made
@@ -1026,6 +1089,7 @@ impl Composer {
     /// Clears the box after a send the server accepted.
     pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.legacy_note_draft = false;
+        self.question = None;
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.clear();
@@ -1387,7 +1451,7 @@ impl Composer {
                 .drafts
                 .get(scope)
                 .cloned()
-                .map(|draft| (scope.clone(), draft))
+                .map(|draft| (scope.clone(), Arc::new(draft)))
         });
         let request_id = if let Some((_, draft)) = &draft {
             draft.request_id.clone()

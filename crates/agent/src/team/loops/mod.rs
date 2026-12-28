@@ -16,7 +16,7 @@ use rushdino_common::Result;
 
 pub(crate) use bot_access::{BotRoutines, NewRoutine};
 pub(crate) use dispatch::routine_input;
-pub(crate) use execution::{prepare_routine_execution, RoutineExecutionContext};
+pub(crate) use execution::prepare_routine_execution;
 pub use schedule::is_quiet_reply;
 #[cfg(test)]
 use schedule::CronSchedule;

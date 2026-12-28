@@ -78,23 +78,21 @@ impl ChoiceInput {
 }
 
 fn resolve_target(ctx: &ToolContext) -> (bool, Option<String>, Option<String>) {
-    let peer_home = crate::operator_chat::home_id(&ctx.actor_id);
-    let direct_peer = ctx.desktop_turn
-        && ctx.turn == crate::caller::TurnAuthority::Agent
-        && ctx.delegation_depth == 0
-        && ctx.root_chat.is_none()
-        && ctx.operator_chat_id.as_deref() == Some(peer_home.as_str());
+    let direct = ctx.desktop_turn
+        && ctx.turn == crate::caller::TurnAuthority::Operator
+        && ctx.root_chat.is_none();
     let (session_id, conversation_id) = match &ctx.root_chat {
         Some(root) => (root.session_id.clone(), Some(root.conversation_id.clone())),
-        None if direct_peer => (Some(peer_home.clone()), Some(peer_home)),
         None => (ctx.session_id.clone(), ctx.conversation_id.clone()),
     };
-    (direct_peer, session_id, conversation_id)
+    (direct, session_id, conversation_id)
 }
 
 /// Returns whether structured interactive input cards are supported for `ctx`.
 pub fn supports_user_input(ctx: &ToolContext) -> bool {
-    if crate::agent_loops::is_provisional_context(ctx) {
+    if ctx.trigger == crate::runtime_context::RunTrigger::Heartbeat
+        || crate::agent_loops::is_provisional_context(ctx)
+    {
         return false;
     }
     if ctx.channel_group || ctx.channel_receipt_id.is_some() {
@@ -107,7 +105,7 @@ pub fn supports_user_input(ctx: &ToolContext) -> bool {
     !(conv_id.starts_with("telegram-dm:")
         || conv_id.starts_with("channel-")
         || conv_id.starts_with("routine:")
-        || conv_id.starts_with("subagent:")
+        || conv_id.starts_with("heartbeat:")
         || conv_id.starts_with("group:")
         || conv_id.starts_with("group-")
         || crate::groups::wakes::group_of_conversation(conv_id).is_some())
@@ -126,7 +124,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
             "request_user_input is only available in desktop conversations".into(),
         ));
     }
-    let (direct_peer, session_id, conversation_id) = resolve_target(ctx);
+    let (direct, session_id, conversation_id) = resolve_target(ctx);
     let session_id = session_id.ok_or_else(|| {
         AppError::Agent("request_user_input requires a websocket session".to_owned())
     })?;
@@ -140,7 +138,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
         computer: None,
         paused: None,
         request_id: Uuid::new_v4().to_string(),
-        agent_id: (direct_peer || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
+        agent_id: (direct || ctx.root_chat.is_some()).then(|| ctx.actor_id.clone()),
         session_id,
         conversation_id,
         run_id: Some(run_id),
@@ -152,7 +150,7 @@ pub fn input_request_for(ctx: &ToolContext, spec: InputRequestSpec) -> Result<In
 /// Resolves the human-friendly display name of the calling bot from `bots`, falling back to
 /// `"Main"` or the actor identifier when unavailable.
 pub async fn bot_display_name(ctx: &ToolContext) -> String {
-    let actor = ctx.actor_or_main();
+    let actor = ctx.actor();
     if let Some(pool) = ctx.run_pool.as_ref() {
         if let Ok(Some((display_name, slug))) = sqlx::query_as::<_, (Option<String>, String)>(
             "SELECT display_name, slug FROM bots \

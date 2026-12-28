@@ -1,57 +1,72 @@
 name: manage_bots
 description: >-
-  Manage bots and inspect the team roster. Check `list` before creating. On direct desktop requests,
-  for create send slug and display_name, with duties in rules. Assign only verified skill names. For a
-  team, infer rules, claim_tags and reports_to for each role. Create managers first. Read get before
-  changing lasting duties. Route one-off work via team_tasks or message_bot. Roles share enabled
-  tools and cannot grant admin rights. Delete clearly requested peers in one call without reconfirming.
-  Clarify ambiguous targets.
+  Inspect the roster and manage bots on direct desktop requests. Before creating or editing bots,
+  load the `manage-bots` skill with skill_load unless already provided. Roles cannot grant admin
+  rights. Clarify ambiguous targets. Delete clearly requested peers in one call without reconfirming.
 parameters:
   additionalProperties: false
   properties:
     action:
       oneOf:
         - const: list
-          description: List Main and teammates, including descriptions, claim tags, auto-pause state and assigned skill names.
+          description: List Main and teammates, including descriptions, auto-pause state and assigned skill names.
           type: string
         - const: get
-          description: Read a bot's profile (editable personality, rules and role on direct desktop requests).
-          type: string
-        - const: team_status
-          description: What every bot is doing now, and requests waiting between bots.
+          description: Read the profile, system_prompt, temperament and revision.
           type: string
         - const: create
-          description: Add a new bot; it greets the operator first.
+          description: Add a bot with slug, display_name and team_role. It greets the operator.
+          type: string
+        - const: propose
+          description: Suggest a permanent specialist using slug, display_name, team_role, description and system_prompt only.
+          type: string
+        - const: proposals
+          description: List pending proposals in this direct chat.
+          type: string
+        - const: approve
+          description: Create the saved profile only after the operator sends the exact approval text.
+          type: string
+        - const: reject
+          description: Decline the proposal after the operator sends the exact rejection text.
           type: string
         - const: update
-          description: Change a bot; fields you leave out keep their value.
-          type: string
-        - const: set_reports_to
-          description: Set whom a bot reports to.
+          description: Send bot_id and only the fields to change. Omitted fields keep their values.
           type: string
         - const: resume
           description: Clear a peer's automatic pause only when directly requested.
           type: string
         - const: delete
-          description: Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from manage_bots list.
+          description: Remove peers, their private workspaces and private chats. Shared group and channel history stays.
           type: string
+    proposal_id:
+      description: Immutable proposal ID. Only for approve or reject after an exact operator decision.
+      type:
+        - string
+        - 'null'
     bot_id:
-      description: Existing bot UUID from manage_bots list
+      description: Exact UUID from list for get, update, resume or single delete.
+      minLength: 1
       type:
         - string
         - 'null'
     bot_ids:
-      description: >-
-        For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
+      description: Batch delete only. Supply distinct peer UUIDs from list instead of bot_id.
       items:
         type: string
+      minItems: 1
       type:
         - array
+        - 'null'
+    expected_revision:
+      description: Update only. Copy the top-level revision from get to reject stale edits.
+      minLength: 1
+      type:
+        - string
         - 'null'
     avatar:
       anyOf:
         - additionalProperties: false
-          description: Procedural face configuration stored per bot in `bots.avatar_json`.
+          description: The bot's portrait.
           properties:
             color:
               type: string
@@ -65,26 +80,29 @@ parameters:
             - color
           type: object
         - type: 'null'
-    claim_tags:
-      default: null
-      description: Tags of board work the bot picks up (an empty list clears)
-      items:
-        type: string
-      type:
-        - array
-        - 'null'
     color:
       description: Accent color (empty string clears)
       type:
         - string
         - 'null'
     description:
-      description: Short team-visible label. Keep private instructions out.
+      description: One-line public scope for the roster. Empty string clears.
+      maxLength: 160
       type:
         - string
         - 'null'
     display_name:
-      description: Name shown to people
+      description: Unique personal name alone, e.g. Minh. Required on create.
+      maxLength: 40
+      minLength: 1
+      pattern: &name_or_title '^$|^[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+(?:(?: +|-+)[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+)*$'
+      type:
+        - string
+        - 'null'
+    team_role:
+      description: Public job title alone, e.g. Trưởng nhóm Media. Required on create. Empty string clears on update.
+      maxLength: 40
+      pattern: *name_or_title
       type:
         - string
         - 'null'
@@ -118,6 +136,7 @@ parameters:
         - 'null'
     model:
       description: Pinned model id (empty string clears)
+      maxLength: 120
       type:
         - string
         - 'null'
@@ -137,43 +156,33 @@ parameters:
         - type: 'null'
     profile_id:
       description: Provider profile id (empty string clears)
-      type:
-        - string
-        - 'null'
-    reports_to:
-      description: Manager UUID from the roster. Use `main` for Main.
-      type:
-        - string
-        - 'null'
-    rules:
-      description: |-
-        Lasting role contract in English covering four parts: (1) owned work and primary sources,
-        (2) independent decisions within authority, (3) collaboration, handoff and peer-review triggers,
-        and (4) escalation thresholds and expected proof bar. Keep unrelated rules on update. Empty string clears.
+      maxLength: 120
       type:
         - string
         - 'null'
     skills:
       default: null
-      description: >-
-        Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
+      description: Replace all assigned skills with exact names from skill_search. An empty list clears.
       items:
         type: string
       type:
         - array
         - 'null'
     slug:
-      description: Create only. Short address such as `minh-researcher`. The server assigns the UUID.
+      description: Required on create only. Lowercase ASCII address such as minh-researcher.
+      minLength: 1
       type:
         - string
         - 'null'
     system_prompt:
-      description: Concise personality, omitting the generated name (empty string clears)
+      description: Complete editable instructions.md body, including style and duties. Omit the generated identity. Empty string clears.
       type:
         - string
         - 'null'
     temperament:
-      description: Optional permanent personality trait at creation
+      description: Create only. Permanent personality trait on one line.
+      maxLength: 80
+      minLength: 1
       type:
         - string
         - 'null'
@@ -181,18 +190,17 @@ parameters:
     - action
   type: object
 discovery:
-  summary: Inspect the team roster and manage bots, their roles, instructions and reporting relationships.
+  summary: Inspect the roster, manage bots, change titles or update what a teammate does on future tasks.
   aliases:
     - manage bots
     - create bot
     - list bots
     - team roster
-    - team status
   keywords: >-
-    roster teammates list status create delete remove team bot definition reports manager model instructions configure rename
-    main resume role responsibilities inspect
+    roster teammates list create update delete remove team bot definition description model
+    instructions configure rename main resume role title responsibilities duties inspect
   examples:
-    - list the team roster or check what every bot is doing
+    - list the team roster
     - add or delete teammates
     - resume a bot or inspect and edit its role instructions
     - read and update this bot's instructions

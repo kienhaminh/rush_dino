@@ -6,12 +6,14 @@ mod updater;
 
 use clap::{Parser, Subcommand};
 
-use rushdino_common::config::API_SECRET_ENV;
-use rushdino_common::Result;
+use rushdino_common::{config::API_SECRET_ENV, AppError, Result};
 
 #[derive(Parser, Debug)]
 #[command(name = "rushdino", version, about = "RushDino local AI agent platform")]
 struct Cli {
+    /// Target a saved remote server profile (by name, id, "active") or HTTPS URL (also RUSHDINO_SERVER)
+    #[arg(long, global = true, value_name = "TARGET")]
+    server: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -85,12 +87,12 @@ enum Command {
     /// Conversations: list, get, history, reset, export and search past conversations
     #[command(aliases = ["sessions", "conversation", "conversations"])]
     Session(commands::sessions::SessionsArgs),
-    /// Bots: list, get, create, update, assign work and delete
+    /// Bots: list, get, create, update, message and delete
     #[command(aliases = ["agents", "bot", "bots"])]
     Agent(commands::agents::AgentsArgs),
-    /// Board tasks: list, create, update, dispatch and delete Kanban cards
-    #[command(alias = "tasks")]
-    Task(commands::tasks::TaskArgs),
+    /// Groups: list, inspect, post messages and stop turns
+    #[command(alias = "groups")]
+    Group(commands::groups::GroupsArgs),
     /// Recurring routines (agent loops): list, get, create, update, delete, trigger and view runs
     #[command(aliases = ["routines", "loop", "loops"])]
     Routine(commands::routines::RoutinesArgs),
@@ -108,6 +110,9 @@ enum Command {
     /// Skills: list, install and remove
     #[command(alias = "skills")]
     Skill(commands::skills::SkillsArgs),
+    /// Plugins: list, install, enable, disable and remove
+    #[command(alias = "plugin")]
+    Plugins(commands::plugins::PluginsArgs),
     /// Inspect the desktop Space catalog
     #[command(alias = "spaces")]
     Space(commands::spaces::SpaceArgs),
@@ -222,6 +227,30 @@ fn is_foreground_start(args: &[String]) -> bool {
 
 async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
     let cli = Cli::parse();
+    api_client::set_cli_server_override(cli.server)?;
+    let has_remote_target = api_client::active_server_target().is_some();
+    let is_local_only = matches!(
+        &cli.command,
+        Command::Init(_)
+            | Command::Start { .. }
+            | Command::DesktopService
+            | Command::Stop
+            | Command::Restart
+            | Command::Status
+            | Command::State(_)
+            | Command::Updates(_)
+            | Command::Configure(_)
+            | Command::Reset(_)
+            | Command::Uninstall(_)
+            | Command::Upgrade { .. }
+            | Command::Downgrade { .. }
+    ) || matches!(&cli.command, Command::Doctor(args) if args.remote);
+    if has_remote_target && is_local_only {
+        return Err(AppError::Validation(
+            "--server / RUSHDINO_SERVER / RUSHDINO_URL cannot be used with local-only commands"
+                .into(),
+        ));
+    }
 
     match cli.command {
         Command::Init(args) => commands::init::run(args).await,
@@ -258,13 +287,14 @@ async fn run(api_secret: Option<String>, parent_lifeline: bool) -> Result<()> {
         Command::Uninstall(args) => commands::uninstall::run(args).await,
         Command::Session(args) => commands::sessions::run(args).await,
         Command::Agent(args) => commands::agents::run(args).await,
-        Command::Task(args) => commands::tasks::run(args).await,
+        Command::Group(args) => commands::groups::run(args).await,
         Command::Routine(args) => commands::routines::run(args).await,
         Command::Channel(args) => commands::channels::run(args).await,
         Command::Profile(args) => commands::profiles::run(args).await,
         Command::Image(args) => commands::images::run(args).await,
         Command::Memory(args) => commands::search::memory(args).await,
         Command::Skill(args) => commands::skills::run(args).await,
+        Command::Plugins(args) => commands::plugins::run(args).await,
         Command::Space(args) => commands::spaces::run(args).await,
         Command::Run(args) => commands::runs::run(args).await,
         Command::Process(args) => commands::process::run(args).await,

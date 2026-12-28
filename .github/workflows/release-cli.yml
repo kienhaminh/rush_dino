@@ -241,6 +241,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           path: dist
@@ -267,9 +268,20 @@ jobs:
             if [[ "$PRERELEASE" == "true" ]]; then
               extra_args=(--prerelease --latest=false)
             fi
-            gh release create "$TAG" dist/* \
-              --verify-tag \
-              --title "RushDino CLI $TAG" \
-              --generate-notes \
-              "${extra_args[@]}"
+            if [[ -f CHANGELOG.md && -f scripts/changelog.py ]]; then
+              python3 scripts/changelog.py render CHANGELOG.md "$TAG" --repo "$GH_REPO" > release-notes.md
+            fi
+            if [[ -s release-notes.md ]]; then
+              gh release create "$TAG" dist/* \
+                --verify-tag \
+                --title "RushDino CLI $TAG" \
+                --notes-file release-notes.md \
+                "${extra_args[@]}"
+            else
+              gh release create "$TAG" dist/* \
+                --verify-tag \
+                --title "RushDino CLI $TAG" \
+                --generate-notes \
+                "${extra_args[@]}"
+            fi
           fi

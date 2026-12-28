@@ -716,9 +716,36 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
         opened["state"]["pendingInputRequests"][0]["requestId"],
         request_id
     );
-    let requester = gate.clone();
     let mut replacement = question_payload();
     replacement.spec.title = "Revised question under the same identity".into();
+    // A duplicate must leave the original waiter and its conversation untouched.
+    let duplicate = tokio::time::timeout(
+        Duration::from_secs(5),
+        gate.request_input_as(
+            request_id.clone(),
+            "sse-questions",
+            "desktop",
+            None,
+            replacement.clone(),
+        ),
+    )
+    .await
+    .expect("duplicate question was not rejected promptly");
+    assert!(matches!(
+        duplicate,
+        Err(rushdino_common::AppError::Conflict(_))
+    ));
+    events.quiet().await;
+    assert_eq!(
+        delta(&h, &opened["cursor"]).await["cursor"],
+        opened["cursor"]
+    );
+    waiter.abort();
+    assert!(waiter.await.unwrap_err().is_cancelled());
+    events.changed().await;
+
+    // Reuse the ID after cleanup, keeping the cursor from the original question.
+    let requester = gate.clone();
     let replacement_waiter = tokio::spawn({
         let request_id = request_id.clone();
         async move {
@@ -727,7 +754,7 @@ async fn events_keepalive_and_question_cleanup_are_conversation_scoped() {
                 .await
         }
     });
-    let _ = waiter.await.unwrap();
+    wait_until_pending(&gate, &request_id).await;
     events.changed().await;
     let revised = delta(&h, &opened["cursor"]).await;
     assert_eq!(
@@ -988,5 +1015,196 @@ async fn space_chat_cannot_request_arbitrary_client_commands() {
             .unwrap()
             .iter()
             .any(|message| message["role"] == "tool")));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn direct_chat_retry_keeps_the_first_answer_and_rejects_ambiguous_replies() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let gate = h.state.input_gate.clone();
+    let ask = |id: &'static str| {
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.request_input_as(
+                id.to_owned(),
+                "session",
+                "desktop",
+                None,
+                question_payload(),
+            )
+            .await
+        })
+    };
+    let a = ask("q1");
+    let b = ask("q2");
+    wait_until_pending(&gate, "q1").await;
+    wait_until_pending(&gate, "q2").await;
+    let reply = json!({"message":"ok","requestId":"send-1"});
+    let (status, _) = h
+        .api
+        .call(Method::POST, "/api/runs", Some(reply.clone()))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(gate.has_pending("q1") && gate.has_pending("q2"));
+    let explicit = json!({"message":"ok","requestId":"send-1","questionId":"q1"});
+    let first = h.api.post("/api/runs", explicit.clone()).await;
+    assert_eq!(
+        a.await.unwrap().unwrap().values,
+        Some(json!({"reply":"ok"}))
+    );
+    let retry = h.api.post("/api/runs", explicit).await;
+    assert_eq!(retry["id"], first["id"]);
+    let (status, _) = h.api.call(Method::POST, "/api/runs", Some(reply)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(gate.has_pending("q2"));
+    let message = json!({"message":"ok","requestId":"send-2"});
+    h.api.post("/api/runs", message.clone()).await;
+    b.await.unwrap().unwrap();
+    let c = ask("q3");
+    wait_until_pending(&gate, "q3").await;
+    h.api.post("/api/runs", message).await;
+    assert!(gate.has_pending("q3"));
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id='desktop' AND content='ok'",
+    )
+    .fetch_one(h.state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(count, 2);
+    c.abort();
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn direct_chat_task_answer_and_transcript_commit_together() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let pool = h.state.pool();
+    let main = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    for id in ["first", "second"] {
+        let origin = json!({"channel":"desktop","conversationId":"desktop","sourceMessageId":"root","replyBotId":main,"requesterId":"local"});
+        sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,execution_conversation_id,goal,status,question_id) VALUES(?1,'root',?1,?2,'local',?3,?1,?1,'waiting',?1)")
+            .bind(id).bind(origin.to_string()).bind(&main).execute(&*pool).await.unwrap();
+    }
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs",
+            Some(json!({"message":"ok","requestId":"ambiguous"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let body = json!({"message":"ok","requestId":"task-reply","questionId":"second"});
+    sqlx::query("CREATE TRIGGER prevent_task_reply BEFORE INSERT ON messages WHEN NEW.content='ok' BEGIN SELECT RAISE(ABORT,'injected'); END").execute(&*pool).await.unwrap();
+    let (status, _) = h
+        .api
+        .call(Method::POST, "/api/runs", Some(body.clone()))
+        .await;
+    assert!(!status.is_success());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE status='waiting'")
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
+    sqlx::query("DROP TRIGGER prevent_task_reply")
+        .execute(&*pool)
+        .await
+        .unwrap();
+    let first = h.api.post("/api/runs", body.clone()).await;
+    let replay = h.api.post("/api/runs", body).await;
+    assert_eq!(first["id"], replay["id"]);
+    let ids: Vec<String> = sqlx::query_scalar("SELECT question_id FROM task_answers")
+        .fetch_all(&*pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, ["second"]);
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE role='user' AND content='ok'")
+            .fetch_one(&*pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn direct_chat_peer_replay_does_not_take_a_later_question_or_queue_a_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let bot = h.api.post("/api/bots",json!({
+        "name":"reply-bot","description":"test","systemPrompt":"test","inboxEnabled":true,"greet":false,"create":true
+    })).await;
+    let id = bot["id"].as_str().unwrap();
+    let conversation = rushdino_agent::operator_chat::home_id(id);
+    let gate = h.state.input_gate.clone();
+    let ask = |question: &'static str| {
+        let gate = gate.clone();
+        let conversation = conversation.clone();
+        tokio::spawn(async move {
+            gate.request_input_as(
+                question.into(),
+                "session",
+                &conversation,
+                None,
+                question_payload(),
+            )
+            .await
+        })
+    };
+    let first = ask("peer-first");
+    wait_until_pending(&gate, "peer-first").await;
+    let body = json!({"message":"ok","requestId":"peer-answer"});
+    let route = "/api/bots/reply-bot/messages";
+    let sent = h.api.post(route, body.clone()).await;
+    first.await.unwrap().unwrap();
+    let second = ask("peer-second");
+    wait_until_pending(&gate, "peer-second").await;
+    assert_eq!(sent, h.api.post(route, body).await);
+    assert!(gate.has_pending("peer-second"));
+    let states: Vec<String> =
+        sqlx::query_scalar("SELECT state FROM bot_messages WHERE to_agent=? AND content='ok'")
+            .bind(id)
+            .fetch_all(&*h.state.pool())
+            .await
+            .unwrap();
+    assert_eq!(states, ["processed"]);
+    second.abort();
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn direct_chat_steering_checks_eligibility_before_resolving_input() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let pool = h.state.pool();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at,steering_closed) VALUES('closed','assistant','awaiting_input','desktop','Work','openai','model','2026-11-14T00:00:00Z','2026-11-14T00:00:00Z',1)")
+        .execute(&*pool).await.unwrap();
+    let gate = h.state.input_gate.clone();
+    let requester = gate.clone();
+    let waiter = tokio::spawn(async move {
+        requester
+            .request_input_as(
+                "pending".into(),
+                "session",
+                "desktop",
+                Some("closed"),
+                question_payload(),
+            )
+            .await
+    });
+    wait_until_pending(&gate, "pending").await;
+    let (status, _) = h
+        .api
+        .call(
+            Method::POST,
+            "/api/runs/closed/steer",
+            Some(json!({"requestId":"attempt","message":"ok"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(gate.has_pending("pending"));
+    waiter.abort();
     h.stop().await;
 }

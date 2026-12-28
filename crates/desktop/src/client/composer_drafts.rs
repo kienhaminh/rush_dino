@@ -16,6 +16,9 @@ use super::source_drafts::{private_dir, private_dir_all, private_file, same_file
 pub struct ComposerDraft {
     #[serde(default)]
     pub request_id: String,
+    /// Stable question ID and visible label, scoped by the draft manifest.
+    #[serde(default)]
+    pub question: Option<(String, String)>,
     pub text: String,
     pub attachments: Vec<PathBuf>,
     #[serde(default)]
@@ -182,7 +185,11 @@ impl ComposerDraftStore {
     pub fn save(&self, key: &str, draft: &ComposerDraft) -> anyhow::Result<()> {
         let _lock = self.lock()?;
         let dir = self.root.join("manifests");
-        if draft.text.is_empty() && draft.attachments.is_empty() && draft.tokens.is_empty() {
+        if draft.text.is_empty()
+            && draft.attachments.is_empty()
+            && draft.tokens.is_empty()
+            && draft.question.is_none()
+        {
             return match fs::remove_file(self.manifest(key)) {
                 Ok(()) => Ok(sync_dir(&dir)?),
                 Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -319,6 +326,56 @@ mod tests {
     }
 
     #[test]
+    fn question_targets_survive_switching_chats_and_reopening_the_store() {
+        let base =
+            std::env::temp_dir().join(format!("composer-questions-{}", uuid::Uuid::new_v4()));
+        let store = ComposerDraftStore::new(base.join("composer-drafts"));
+        for (scope, question, text) in [
+            ("peer-a", "q1", "ok"),
+            ("peer-b", "q2", "ok"),
+            ("peer-c", "q3", ""),
+        ] {
+            store
+                .save(
+                    scope,
+                    &ComposerDraft {
+                        request_id: uuid::Uuid::new_v4().to_string(),
+                        text: text.into(),
+                        question: Some((question.into(), "Duration?".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let old = store.load("peer-a").unwrap().unwrap();
+        assert_eq!(old.question.as_ref().unwrap().0, "q1");
+        drop(store);
+        let reopened = ComposerDraftStore::new(base.join("composer-drafts"));
+        assert_eq!(reopened.load("peer-a").unwrap(), Some(old));
+        assert_eq!(
+            reopened
+                .load("peer-b")
+                .unwrap()
+                .unwrap()
+                .question
+                .unwrap()
+                .0,
+            "q2"
+        );
+        assert_eq!(
+            reopened
+                .load("peer-c")
+                .unwrap()
+                .unwrap()
+                .question
+                .unwrap()
+                .0,
+            "q3"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn durable_outbox_handoff_is_not_reopened_as_an_unsent_draft() {
         use super::super::source_drafts::{DraftStore, DraftTarget};
         let base = std::env::temp_dir().join(format!("composer-handoff-{}", uuid::Uuid::new_v4()));
@@ -342,6 +399,7 @@ mod tests {
                     peer: None,
                     run_id: None,
                     steering_request_id: None,
+                    question_id: None,
                 },
                 "hello",
                 &draft.attachments,
@@ -370,6 +428,7 @@ mod tests {
             request_id: "request".into(),
             text: "Hi @file\n".into(),
             group_note: true,
+            question: None,
             attachments: vec![a.clone(), b.clone(), folder],
             tokens: vec![ComposerToken {
                 start: 3,

@@ -49,7 +49,7 @@ impl ConversationManager {
         Ok(inserted)
     }
 
-    pub(crate) async fn insert_message(
+    pub async fn insert_message(
         &self,
         connection: &mut SqliteConnection,
         conversation_id: &str,

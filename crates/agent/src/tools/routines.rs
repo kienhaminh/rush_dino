@@ -177,13 +177,18 @@ impl TypedTool for RoutinesTool {
 
     fn offered(&self, ctx: &ToolContext) -> bool {
         ctx.delegation_depth == 0
+            && ctx.root_chat.is_none()
+            && ctx.internal_peer_message.is_none()
+            && !ctx.actor().is_empty()
+            && (ctx.turn == crate::caller::TurnAuthority::Operator
+                || crate::channel_turn::channel_of_context(ctx).is_some())
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if ctx.delegation_depth != 0 {
+        if !self.offered(ctx) {
             return Err(AppError::forbidden(
-                "subagent_forbidden",
-                "routines is unavailable in a subagent turn",
+                "delegation_forbidden",
+                "routines is unavailable in a delegated turn",
             ));
         }
         let routines = BotRoutines::for_turn_with_skills(

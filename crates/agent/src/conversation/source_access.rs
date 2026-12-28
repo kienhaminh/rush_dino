@@ -6,7 +6,8 @@ use crate::{caller::TurnAuthority, runtime_context::ToolExecutionContext};
 
 /// Resolve the conversation from runtime admission, not from tool arguments.
 pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Result<Option<String>> {
-    if ctx.turn == TurnAuthority::Background
+    if ctx.internal_peer_message.is_some()
+        || ctx.turn == TurnAuthority::Background
         || crate::channel_turn::channel_of_context(ctx).is_some()
     {
         return Ok(None);
@@ -14,7 +15,7 @@ pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Resu
     if let Some(id) = &ctx.operator_chat_id {
         return Ok(Some(id.clone()));
     }
-    if ctx.turn == TurnAuthority::Main
+    if ctx.turn == TurnAuthority::Operator
         || (ctx.is_workspace_fenced() && ctx.action_request.is_some())
     {
         return Ok(ctx.conversation_id.clone());
@@ -32,30 +33,8 @@ pub async fn trusted_chat(pool: &SqlitePool, ctx: &ToolExecutionContext) -> Resu
                 .await?,
         );
     }
-    if ctx.is_main() {
-        if let Some(chat) = ctx.conversation_id.as_deref() {
-            let is_space_file_chat: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM space_files WHERE conversation_id = ?)",
-            )
-            .bind(chat)
-            .fetch_one(pool)
-            .await?;
-            if is_space_file_chat {
-                return Ok(Some(chat.to_owned()));
-            }
-        }
-    }
-    let (Some(run), Some(root)) = (&ctx.root_run_id, &ctx.root_chat) else {
-        return Ok(None);
-    };
-    let valid: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE id=? AND conversation_id=?)",
-    )
-    .bind(run)
-    .bind(&root.conversation_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(valid.then(|| root.conversation_id.clone()))
+    // A root run routes replies. It does not grant access to the sender's attachments.
+    Ok(None)
 }
 
 /// Whether the current live channel turn may read a Context Hub source uploaded directly into
@@ -65,7 +44,10 @@ pub async fn can_read_channel_source(
     ctx: &ToolExecutionContext,
     owner_conversation_id: &str,
 ) -> Result<bool> {
-    if ctx.turn == TurnAuthority::Background || ctx.delegation_depth != 0 {
+    if ctx.internal_peer_message.is_some()
+        || ctx.turn == TurnAuthority::Background
+        || ctx.delegation_depth != 0
+    {
         return Ok(false);
     }
     let (Some(channel), Some(receipt)) = (
@@ -85,7 +67,7 @@ pub async fn can_read_channel_source(
     )
     .bind(channel)
     .bind(owner_conversation_id)
-    .bind(ctx.actor_or_main())
+    .bind(ctx.actor())
     .bind(receipt)
     .fetch_one(pool)
     .await?)
@@ -97,7 +79,7 @@ mod tests {
     use crate::runtime_context::ToolExecutionContext;
 
     #[tokio::test]
-    async fn trusted_chat_allows_main_team_wake_on_space_file_chat() {
+    async fn a_bot_identity_alone_does_not_grant_attachment_access() {
         let pool = rushdino_common::test_db::memory_pool().await.unwrap();
         sqlx::query("INSERT INTO spaces (id, name, path) VALUES ('sp1', 'App', '/tmp/app')")
             .execute(&pool)
@@ -119,7 +101,7 @@ mod tests {
         };
         assert_eq!(
             trusted_chat(&pool, &wake_ctx).await.unwrap().as_deref(),
-            Some("conv-sf1")
+            None
         );
     }
 }

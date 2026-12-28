@@ -1039,7 +1039,7 @@ pub fn render_connectors_section(
         _ => 0,
     };
     let settings = cx.entity();
-    let tabs = theme::segmented_control(
+    let tabs = theme::segmented(
         "connector-source",
         &[
             (SettingsSectionKind::Connectors, "Apps"),
@@ -1056,7 +1056,9 @@ pub fn render_connectors_section(
                 });
             }
         },
-    );
+    )
+    .toolbar()
+    .into_any_element();
     let mut header = v_flex()
         .gap_1()
         .child(page_title_row("Connectors", [tabs], rush))

@@ -1,4 +1,4 @@
-//! The main bot's display name is editable from the Bot Info sidebar.
+//! A bot's display name is editable from the Bot Info sidebar.
 use gpui::{
     AppContext as _, Context, Div, Entity, InteractiveElement as _, ParentElement as _,
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
@@ -10,7 +10,10 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use crate::theme::{error_line, field_control, ghost_button, hover_scope, icon_button};
+use super::bot_form::validate_bot_name;
+use crate::theme::{
+    error_line, field_control, field_invalid, ghost_button, hover_scope, icon_button,
+};
 
 /// The Bot Info identity fields edit in place and remain attached to their original bot.
 pub(crate) struct IdentityEdit {
@@ -21,14 +24,6 @@ pub(crate) struct IdentityEdit {
     saving: bool,
     error: Option<String>,
     _events: Subscription,
-}
-
-fn validate_bot_name(value: &str) -> Result<String, &'static str> {
-    let value = value.trim();
-    if value.is_empty() {
-        return Err("Enter a name.");
-    }
-    Ok(value.to_owned())
 }
 
 impl super::ChatView {
@@ -68,7 +63,7 @@ impl super::ChatView {
             return;
         }
         let value = match validate_bot_name(&edit.input.read(cx).value()) {
-            Ok(value) => value,
+            Ok(value) => value.to_owned(),
             Err(message) => {
                 if let Some(edit) = &mut self.identity_edit {
                     edit.error = Some(message.into());
@@ -184,11 +179,14 @@ pub(super) fn identity_field(
                     .gap_1()
                     .items_center()
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().flex_1().min_w_0().child(field_invalid(
                             field_control(Input::new(&edit.input), &rush)
                                 .aria_label("Bot name")
                                 .disabled(edit.saving),
-                        ),
+                            edit.error.is_some()
+                                && validate_bot_name(&edit.input.read(cx).value()).is_err(),
+                            &rush,
+                        )),
                     )
                     .child(
                         icon_button("identity-save")

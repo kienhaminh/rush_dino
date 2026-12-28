@@ -30,7 +30,6 @@ const MAX_FOLDER_FILES: usize = 5_000;
 /// out.
 const BOT_COLUMNS: &[&str] = &[
     "system_prompt",
-    "rules",
     "tools",
     "skills",
     "model",
@@ -38,7 +37,6 @@ const BOT_COLUMNS: &[&str] = &[
     "effort",
     "profile_id",
     "inbox_enabled",
-    "reports_to",
     "slug",
     "is_main",
 ];

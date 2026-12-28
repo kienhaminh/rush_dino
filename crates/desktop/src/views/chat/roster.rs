@@ -61,30 +61,12 @@ fn conversation_source_label(source: &str) -> String {
     }
 }
 
-/// Separates a combined `"Name · Role"` bot label into `(display_name, role_tag)`.
-/// Main always receives `"Main"` as its role tag; peers prefer an explicit `team_role`
-/// and fall back to any suffix after `" · "`.
-pub(crate) fn split_bot_name_and_role(
-    raw_name: &str,
-    team_role: Option<&str>,
-    is_main: bool,
-) -> (String, Option<String>) {
-    let trimmed = raw_name.trim();
-    let (base_name, name_role) = match trimmed.split_once(" · ") {
-        Some((name, role)) if !name.trim().is_empty() && !role.trim().is_empty() => {
-            (name.trim().to_owned(), Some(role.trim().to_owned()))
-        }
-        _ => (trimmed.to_owned(), None),
-    };
+/// Main has a fixed badge. A peer's badge comes only from its explicit job title.
+fn bot_role_tag(team_role: Option<&str>, is_main: bool) -> Option<&str> {
     if is_main {
-        return (base_name, Some("Main".to_owned()));
+        return Some("Main");
     }
-    let role = team_role
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-        .map(str::to_owned)
-        .or(name_role);
-    (base_name, role)
+    team_role.map(str::trim).filter(|role| !role.is_empty())
 }
 
 fn strip_markdown_links(line: &str) -> String {
@@ -470,15 +452,9 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                             return div().into_any_element();
                         }
                         let selected = selected_bot_id.as_deref() == Some(id.as_str());
-                        let raw_name = agent.map_or_else(
-                            || "Dino".to_owned(),
-                            |agent| crate::models::agent_display_name(&agent.id, agents).to_owned(),
-                        );
-                        let (display_name, role_tag) = split_bot_name_and_role(
-                            &raw_name,
-                            agent.and_then(|a| a.team_role.as_deref()),
-                            is_main,
-                        );
+                        let display_name = crate::models::agent_display_name(id, agents).to_owned();
+                        let role_tag =
+                            bot_role_tag(agent.and_then(|a| a.team_role.as_deref()), is_main);
                         let last_preview = if is_main {
                             last_main_message_preview(&state.messages, state.live_draft.as_ref())
                         } else {
@@ -589,7 +565,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                                             .child(name_label)
                                             .when_some(role_tag, |this, role| {
                                                 this.child(crate::theme::truncating_tag(
-                                                    role,
+                                                    role.to_owned(),
                                                     crate::theme::TagTone::Neutral,
                                                     &rush,
                                                 ))
@@ -722,16 +698,12 @@ mod tests {
             workspace: String::new(),
             description: "Should not appear in roster".to_owned(),
             system_prompt: String::new(),
-            rules: None,
             inbox_enabled: false,
             data_capable: false,
-            claim_tags: None,
             temperament: None,
             color: None,
             avatar: None,
             team_role: team_role.map(str::to_owned),
-            reports_to: None,
-            autopull_paused: false,
             model_tier: None,
             profile_id: None,
             model: None,
@@ -788,23 +760,15 @@ mod tests {
     }
 
     #[test]
-    fn split_bot_name_and_role_handles_main_explicit_and_combined_names() {
+    fn bot_badges_use_main_or_the_explicit_job_title() {
+        assert_eq!(bot_role_tag(None, true), Some("Main"));
+        assert_eq!(bot_role_tag(Some("Chief of Staff"), true), Some("Main"));
         assert_eq!(
-            split_bot_name_and_role("Zulius", None, true),
-            ("Zulius".to_owned(), Some("Main".to_owned()))
+            bot_role_tag(Some(" Trưởng nhóm Media "), false),
+            Some("Trưởng nhóm Media")
         );
-        assert_eq!(
-            split_bot_name_and_role("Architect · Engineering Lead", None, false),
-            ("Architect".to_owned(), Some("Engineering Lead".to_owned()))
-        );
-        assert_eq!(
-            split_bot_name_and_role("Kit · Ignored", Some("Frontend Engineer"), false),
-            ("Kit".to_owned(), Some("Frontend Engineer".to_owned()))
-        );
-        assert_eq!(
-            split_bot_name_and_role("SoloBot", None, false),
-            ("SoloBot".to_owned(), None)
-        );
+        assert_eq!(bot_role_tag(Some("   "), false), None);
+        assert_eq!(bot_role_tag(None, false), None);
     }
 
     #[test]
@@ -863,7 +827,7 @@ mod tests {
             rich_content: None,
             created_at: "2026-12-16T09:00:00Z".to_owned(),
         });
-        let kit = make_agent("kit-uuid", "Kit · Frontend Engineer", false, None);
+        let kit = make_agent("kit-uuid", "Kit", false, Some("Frontend Engineer"));
         let nora = make_agent("nora-uuid", "Nora", false, Some("Code & Security Review"));
         let minh = make_agent("minh-uuid", "Minh", false, Some("Product Manager"));
 

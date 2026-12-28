@@ -238,7 +238,7 @@ pub(super) fn inspector(
     title: String,
     body: Vec<AnyElement>,
     floating: bool,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    view: gpui::WeakEntity<BrainView>,
     rush: RushTheme,
     shadow: Vec<gpui::BoxShadow>,
 ) -> AnyElement {
@@ -251,7 +251,9 @@ pub(super) fn inspector(
             if floating {
                 this.bg(rush.raised).shadow(shadow)
             } else {
-                this.bg(rush.canvas).border_l_1().border_color(rush.hair)
+                this.when(!rush.native_toolbar, |panel| panel.bg(rush.canvas))
+                    .border_l_1()
+                    .border_color(rush.hair)
             }
         })
         .child(
@@ -270,12 +272,13 @@ pub(super) fn inspector(
                         .text_color(rush.text)
                         .child(title),
                 )
-                .child(theme::toolbar_group(
-                    [
-                        theme::action_icon("brain-inspector-close", KitIcon::X, "Close")
-                            .on_click(on_close),
-                    ],
-                    &rush,
+                .child(theme::glass_button(
+                    "brain-inspector-close",
+                    KitIcon::X,
+                    "Close",
+                    move |window, cx| {
+                        let _ = view.update(cx, |this, cx| this.select(None, window, cx));
+                    },
                 )),
         )
         .child(

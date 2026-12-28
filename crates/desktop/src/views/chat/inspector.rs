@@ -2,20 +2,17 @@ use gpui::{
     Anchor, AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable as _, Sizable as _, h_flex, scroll::ScrollableElement as _, spinner::Spinner,
-    v_flex,
-};
+use gpui_component::{Disableable as _, h_flex, scroll::ScrollableElement as _, v_flex};
 
 use crate::models::{
-    AgentSummary, ConversationRun, WorkMark, effort_label, effort_options, selected_effort_index,
-    task_status_label, telegram_summary, work_items,
+    AgentSummary, ConversationRun, effort_label, effort_options, selected_effort_index,
+    telegram_summary,
 };
 use crate::theme::TypeScale as _;
 use crate::theme::popover::Popover;
 use crate::theme::{
-    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_MICRO, TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
+    ActiveRushTheme as _, DISABLED_OPACITY, RADIUS_MD, RushTheme, SmoothHoverExt as _, TYPE_MICRO,
+    TYPE_SECONDARY, ThemeButton, detail_heading, ghost_button, portrait_aura, reveal,
     secondary_button,
 };
 use crate::views::chat::avatar::bot_accent;
@@ -50,47 +47,8 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
         }
     });
 
-    let work = work_items(&app_state.bot_tasks, &active_bot_id, agent.as_ref());
-    let mut queued = 0;
-    let work_total = work.len();
-    let work_visible = view.work_visible();
-    let has_more_work = work_total > work_visible;
-    let work_rows: Vec<AnyElement> = work
-        .into_iter()
-        .take(work_visible)
-        .enumerate()
-        .map(|(index, item)| {
-            let meta = if item.status == "todo" {
-                queued += 1;
-                format!("Queued (#{queued})")
-            } else {
-                task_status_label(&item.status).to_owned()
-            };
-            let task_id = Some(item.id.clone());
-            let open = secondary_button(("inspector-work", index))
-                .label("Open")
-                .accessibility_label(format!("Open task: {}", item.title))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let task_id = task_id.clone();
-                    this.app_state()
-                        .update(cx, |s, cx| s.open_board_task(task_id, cx));
-                }));
-            work_row(item.mark, item.title, meta, rush)
-                .child(open)
-                .into_any_element()
-        })
-        .collect();
     // Until the server's first answers, rows hold their shapes (`loading`).
     let loading = app_state.awaiting_first_answer(app_state.agents_loaded);
-    let work_loading =
-        work_rows.is_empty() && app_state.awaiting_first_answer(app_state.work_loaded);
-    let work_status = if !work_rows.is_empty() || work_loading {
-        None
-    } else if let Some(err) = app_state.work_error.clone() {
-        Some(err)
-    } else {
-        Some("No tasks assigned.".to_owned())
-    };
     let telegram = app_state.telegram_status.get(&active_bot_id);
     let telegram_line = telegram_summary(telegram);
     let telegram_action = match telegram.map(|s| s.state.as_str()) {
@@ -103,7 +61,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
     if let Some(agent) = agent.clone() {
         let app = view.app_state().clone();
         let summary = if agent.system_prompt.trim().is_empty() {
-            "Add Personality".to_owned()
+            "Add instructions".to_owned()
         } else {
             agent
                 .system_prompt
@@ -114,13 +72,13 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                 .to_owned()
         };
         settings.push(
-            property_row("Personality", summary, rush)
+            property_row("Instructions", summary, rush)
                 .child(
-                    secondary_button("inspector-personality")
+                    secondary_button("inspector-instructions")
                         .label("Edit")
-                        .accessibility_label("Edit personality")
+                        .accessibility_label("Edit instructions")
                         .on_click(move |_, window, cx| {
-                            super::personality::open(app.clone(), agent.clone(), window, cx);
+                            super::instructions::open(app.clone(), agent.clone(), window, cx);
                         }),
                 )
                 .into_any_element(),
@@ -224,7 +182,23 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                             ))
                         })
                         .when_some(agent.as_ref(), |column, agent| {
-                            column.child(super::bot_name::identity_field(view, agent, rush, cx))
+                            let role = agent
+                                .team_role
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty());
+                            column
+                                .child(super::bot_name::identity_field(view, agent, rush, cx))
+                                .when_some(role, |column, role| {
+                                    column.child(
+                                        crate::theme::truncating_tag(
+                                            role.to_owned(),
+                                            crate::theme::TagTone::Neutral,
+                                            &rush,
+                                        )
+                                        .max_w_full(),
+                                    )
+                                })
                         })
                         .when(agent.is_none() && !loading, |column| {
                             column.child(
@@ -234,39 +208,6 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                             )
                         }),
                 )
-                .child(inspector_section(
-                    "Task Queue",
-                    v_flex().w_full().children(
-                        work_rows
-                            .into_iter()
-                            .chain(work_loading.then(|| {
-                                skeleton_property_row("inspector-work-skeleton", 0, rush, cx)
-                            }))
-                            .chain(work_status.map(|text| {
-                                h_flex()
-                                    .h(px(INSPECTOR_ROW_HEIGHT))
-                                    .px(px(INSPECTOR_ROW_PAD_X))
-                                    .type_size(TYPE_SECONDARY)
-                                    .text_color(rush.text_muted)
-                                    .child(text)
-                                    .into_any_element()
-                            }))
-                            .chain(has_more_work.then(|| {
-                                h_flex()
-                                    .w_full()
-                                    .justify_center()
-                                    .child(
-                                        ghost_button("inspector-work-more")
-                                            .label("Show More")
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.show_more_work(cx);
-                                            })),
-                                    )
-                                    .into_any_element()
-                            })),
-                    ),
-                    rush,
-                ))
                 .child(suggested_section(
                     view.suggested_hidden(),
                     &active_bot_id,
@@ -489,65 +430,4 @@ fn skeleton_property_row(
         .px(px(INSPECTOR_ROW_PAD_X))
         .py_3()
         .into_any_element()
-}
-
-/// Task status, title and metadata beside the Open button.
-fn work_row(mark: WorkMark, title: String, meta: String, rush: RushTheme) -> Div {
-    h_flex()
-        .w_full()
-        .gap(px(10.0))
-        .py_3()
-        .px(px(INSPECTOR_ROW_PAD_X))
-        .items_center()
-        .child(
-            div()
-                .size(px(16.0))
-                .flex_shrink_0()
-                .self_start()
-                .mt(px(1.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(work_mark(mark, rush)),
-        )
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .type_size(TYPE_SECONDARY)
-                        .text_color(rush.text)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .type_size(TYPE_MICRO)
-                        .text_color(rush.text_subtle)
-                        .child(meta),
-                ),
-        )
-}
-
-/// In progress: spinner; blocked or in review: `attentionFill` dot; to do: an empty ring.
-fn work_mark(mark: WorkMark, rush: RushTheme) -> AnyElement {
-    match mark {
-        WorkMark::Running => Spinner::new()
-            .with_size(px(12.0))
-            .color(rush.text_muted)
-            .into_any_element(),
-        WorkMark::Waiting => div()
-            .size(px(8.0))
-            .rounded(RADIUS_PILL)
-            .bg(rush.attention_fill)
-            .into_any_element(),
-        WorkMark::Todo => div()
-            .size(px(10.0))
-            .rounded(RADIUS_PILL)
-            .border_1()
-            .border_color(rush.border_strong)
-            .into_any_element(),
-    }
 }

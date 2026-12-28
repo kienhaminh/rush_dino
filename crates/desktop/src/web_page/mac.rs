@@ -100,6 +100,7 @@ pub fn with_rules(
 
 /// The look a view of the platform takes from the app's theme.
 pub fn appearance(dark: bool) -> Option<Retained<NSAppearance>> {
+    // SAFETY: AppKit exports both names as immutable, process-lifetime NSString constants.
     let name = unsafe {
         if dark {
             objc2_app_kit::NSAppearanceNameDarkAqua
@@ -140,7 +141,7 @@ pub struct Ivars {
     /// How many problems each frame has told of since it got its text.
     problems: RefCell<HashMap<String, usize>>,
     /// Requests still being answered. WebKit takes no answer to one it has given up.
-    open: RefCell<HashMap<usize, Retained<Task>>>,
+    open: RefCell<HashSet<usize>>,
     told: Box<dyn Fn(PageEvent)>,
 }
 
@@ -150,8 +151,11 @@ define_class!(
     #[ivars = Ivars]
     struct RushPageBridge;
 
+    // SAFETY: The bridge inherits NSObject's implementation without overriding its methods.
     unsafe impl NSObjectProtocol for RushPageBridge {}
 
+    // SAFETY: Both selectors match WKURLSchemeHandler. WebKit serializes start and stop on
+    // the main thread, where removing a task from open cancels any pending reply.
     unsafe impl WKURLSchemeHandler for RushPageBridge {
         #[unsafe(method(webView:startURLSchemeTask:))]
         fn start(&self, _view: &WKWebView, task: &Task) {
@@ -164,18 +168,19 @@ define_class!(
         }
     }
 
+    // SAFETY: The selector takes WebKit's controller and message on the main thread.
+    // Only owned Rust strings escape the callback.
     unsafe impl WKScriptMessageHandler for RushPageBridge {
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
-            let body = unsafe { message.body() };
-            let Some(said) = body.downcast_ref::<NSString>() else {
+            let Some(said) = message_text(message) else {
                 return;
             };
-            let said = said.to_string();
             let (kind, said) = said.split_once('\n').unwrap_or((said.as_str(), ""));
             let ivars = self.ivars();
             match kind {
                 "problem" => {
+                    // SAFETY: The main-thread callback supplies a live message with a retained frame.
                     let frame = unsafe { message.frameInfo() };
                     let (host, said) = match self.frame_of(&frame) {
                         Some((host, name)) => (host, format!("{name}: {said}")),
@@ -193,7 +198,7 @@ define_class!(
                 }
                 // Only the board's page says this; a frame's script world has no such word.
                 "board" => {
-                    if unsafe { message.frameInfo().isMainFrame() } {
+                    if from_main_frame(message) {
                         (ivars.told)(PageEvent::Board(said.to_owned()));
                     }
                 }
@@ -215,6 +220,8 @@ define_class!(
         }
     }
 
+    // SAFETY: Reply matches WebKit's (id, NSString *) block. We copy it before returning
+    // and remove its one entry from ASKED on the main thread before invoking it.
     unsafe impl WKScriptMessageHandlerWithReply for RushPageBridge {
         #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
         fn asked(
@@ -224,14 +231,16 @@ define_class!(
             reply: &block2::DynBlock<Reply>,
         ) {
             // A frame the page wrote gets no answer: WebKit fails its promise.
-            let main = unsafe { message.frameInfo().isMainFrame() };
-            let body = unsafe { message.body() };
-            if let (true, Some(body)) = (main, body.downcast_ref::<NSString>()) {
-                self.ask(body.to_string(), reply.copy());
+            if from_main_frame(message)
+                && let Some(body) = message_text(message)
+            {
+                self.ask(body, reply.copy());
             }
         }
     }
 
+    // SAFETY: The selectors use WKNavigationDelegate's nullable navigation arguments
+    // and main-thread callbacks. Each policy decision is called once before returning.
     unsafe impl WKNavigationDelegate for RushPageBridge {
         #[unsafe(method(webView:didCommitNavigation:))]
         fn started(&self, _view: &WKWebView, _navigation: Option<&WKNavigation>) {
@@ -251,22 +260,29 @@ define_class!(
             decision: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>,
         ) {
             let ivars = self.ivars();
-            let url = unsafe { action.request() }
-                .URL()
+            // SAFETY: WebKit lends the action on the main thread. A new window has no
+            // target frame, so query isMainFrame only on a retained, present frame.
+            let (request, main) = unsafe {
+                (
+                    action.request(),
+                    action
+                        .targetFrame()
+                        .is_some_and(|frame| frame.isMainFrame()),
+                )
+            };
+            let address = request.URL();
+            let url = address
+                .as_ref()
                 .and_then(|url| url.absoluteString())
                 .map(|url| url.to_string())
                 .unwrap_or_default();
-            let main = unsafe { action.targetFrame() }.is_some_and(|f| unsafe { f.isMainFrame() });
             // The page stays where it is: it may load again, jump within itself, and hold frames it
             // wrote. A board's frames stay at the documents they were given.
             let allowed = if main {
                 url.strip_prefix(&ivars.address)
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?']))
             } else {
-                url.starts_with("about:")
-                    || unsafe { action.request() }
-                        .URL()
-                        .is_some_and(|url| self.document_at(&url))
+                url.starts_with("about:") || address.is_some_and(|url| self.document_at(&url))
             };
             decision.call((if allowed {
                 WKNavigationActionPolicy::Allow
@@ -298,6 +314,18 @@ define_class!(
         }
     }
 );
+
+fn message_text(message: &WKScriptMessage) -> Option<String> {
+    // SAFETY: The message is live on WebKit's main thread. Its body can have several
+    // Foundation types, so check the class before reading it as a string.
+    let body = unsafe { message.body() };
+    body.downcast_ref::<NSString>().map(ToString::to_string)
+}
+
+fn from_main_frame(message: &WKScriptMessage) -> bool {
+    // SAFETY: Both getters run on the main thread while the message and frame are live.
+    unsafe { message.frameInfo().isMainFrame() }
+}
 
 /// A page's request the app is working on.
 struct Asked {
@@ -331,10 +359,14 @@ impl RushPageBridge {
     /// The board's frame a message came from: its host and its name. The one page of a view has
     /// no need of them.
     fn frame_of(&self, frame: &WKFrameInfo) -> Option<(String, String)> {
+        // SAFETY: The script handler retains this frame throughout the main-thread lookup.
         if unsafe { frame.isMainFrame() } {
             return None;
         }
-        let (host, _) = Self::parts(&*unsafe { frame.request() }.URL()?);
+        // SAFETY: The same live frame returns a retained request, whose URL may be absent.
+        let request = unsafe { frame.request() };
+        let url = request.URL()?;
+        let (host, _) = Self::parts(&url);
         let documents = self.ivars().documents.borrow();
         let name = documents.get(&host)?.name.clone();
         Some((host, name))
@@ -380,11 +412,12 @@ impl RushPageBridge {
     /// thread.
     fn serve(&self, task: &Task) {
         let ivars = self.ivars();
+        ivars.open.borrow_mut().insert(key(task));
+        // SAFETY: WebKit lends this live task to its main-thread start callback.
         let Some(url) = unsafe { task.request() }.URL() else {
-            return;
+            return self.fail(task);
         };
         let (host, path) = Self::parts(&url);
-        ivars.open.borrow_mut().insert(key(task), task.retain());
         let document = ivars.documents.borrow().get(&host).map(|doc| {
             let own = (doc.name == path).then(|| (doc.text.clone(), doc.kind));
             (own, doc.policy)
@@ -395,19 +428,16 @@ impl RushPageBridge {
                 if ivars.host.is_none() {
                     ivars.asked_for.borrow_mut().remove(&host);
                 }
-                self.answer(key(task), Some((&text, kind)), policy);
+                self.answer(task, &url, Some((&text, kind)), policy);
                 return;
             }
             Some((None, policy)) => policy,
             None => {
-                self.answer(key(task), None, POLICY);
+                self.answer(task, &url, None, POLICY);
                 return;
             }
         };
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        let (files, asked) = (ivars.files.borrow().clone(), key(task));
+        let files = ivars.files.borrow().clone();
         let from = host;
         let host = ivars.host.clone().filter(|_| path == DATA);
         if host.is_none() {
@@ -417,11 +447,13 @@ impl RushPageBridge {
         let made = ivars.made.borrow().get(&path).cloned();
         if let Some(made) = made {
             let kind = "text/javascript; charset=utf-8";
-            self.answer(asked, Some((&made, kind)), policy);
+            self.answer(task, &url, Some((&made, kind)), policy);
             return;
         }
-        let bridge = MainThreadBound::new(self.retain(), mtm);
-        std::thread::spawn(move || {
+        // Retain even a cancelled task until this read returns. Otherwise a new task could
+        // reuse its address in open and receive the previous task's bytes.
+        let pending = MainThreadBound::new((self.retain(), task.retain(), url), self.mtm());
+        let worker = std::thread::Builder::new().spawn(move || {
             let (found, problem) = match host {
                 Some(host) => {
                     let (data, problem) = host.data();
@@ -431,23 +463,36 @@ impl RushPageBridge {
             };
             DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-                let bridge = bridge.into_inner(mtm);
+                let (bridge, task, url) = pending.into_inner(mtm);
                 if let Some(problem) = problem {
                     (bridge.ivars().told)(PageEvent::Problem(problem));
                 }
                 let found = found.as_ref().map(|(b, k)| (b.as_slice(), *k));
-                bridge.answer(asked, found, policy);
+                bridge.answer(&task, &url, found, policy);
             });
         });
+        if worker.is_err() {
+            self.fail(task);
+        }
     }
 
-    fn answer(&self, asked: usize, found: Option<(&[u8], &str)>, policy: &str) {
-        let Some(task) = self.ivars().open.borrow_mut().remove(&asked) else {
+    fn fail(&self, task: &Task) {
+        if self.ivars().open.borrow_mut().remove(&key(task)) {
+            // SAFETY: Removing a still-open task gives this main-thread callback its sole
+            // completion. The error has no userInfo dictionary and lives through the call.
+            unsafe {
+                let error = NSError::errorWithDomain_code_userInfo(ns_string!("RushPage"), 1, None);
+                task.didFailWithError(&error);
+            }
+        }
+    }
+
+    fn answer(&self, task: &Task, url: &NSURL, found: Option<(&[u8], &str)>, policy: &str) {
+        let open = &self.ivars().open;
+        let asked = key(task);
+        if !open.borrow().contains(&asked) {
             return;
-        };
-        let Some(url) = unsafe { task.request() }.URL() else {
-            return;
-        };
+        }
         let (status, (body, kind)) = match found {
             Some(found) => (200, found),
             None => (404, (&[][..], "text/plain")),
@@ -466,16 +511,24 @@ impl RushPageBridge {
         );
         let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(
             NSHTTPURLResponse::alloc(),
-            &url,
+            url,
             status,
             Some(ns_string!("HTTP/1.1")),
             Some(&headers),
         );
-        let Some(response) = response else { return };
+        let Some(response) = response else {
+            return self.fail(task);
+        };
+        // SAFETY: The caller holds the task alive on the main thread. Deliver response,
+        // copied bytes and completion in order, checking for a reentrant stop between calls.
         unsafe {
             task.didReceiveResponse(&response);
-            task.didReceiveData(&NSData::with_bytes(body));
-            task.didFinish();
+            if open.borrow().contains(&asked) {
+                task.didReceiveData(&NSData::with_bytes(body));
+            }
+            if open.borrow_mut().remove(&asked) {
+                task.didFinish();
+            }
         }
     }
 }
@@ -490,7 +543,13 @@ fn kind(name: &str) -> &'static str {
 }
 
 fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+    // SAFETY: The main-thread marker and a stable nonempty name select our isolated world.
     unsafe { WKContentWorld::worldWithName(ns_string!("rushdino"), mtm) }
+}
+
+fn page_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+    // SAFETY: mtm proves main-thread access to WebKit's retained page-world singleton.
+    unsafe { WKContentWorld::pageWorld(mtm) }
 }
 
 /// Runs an async function body in the app's own world of the page, for a string.
@@ -502,6 +561,8 @@ fn call(
 ) {
     let then = Cell::new(Some(then));
     let done = RcBlock::new(move |value: *mut AnyObject, _: *mut NSError| {
+        // SAFETY: WebKit lends a nullable Objective-C result for this callback only.
+        // Check its class and copy the string before handing it to Rust.
         let value = unsafe { value.as_ref() }
             .and_then(|value| value.downcast_ref::<NSString>())
             .map(|value| value.to_string());
@@ -509,6 +570,8 @@ fn call(
             then(value);
         }
     });
+    // SAFETY: No arguments dictionary or frame is supplied. WebKit copies this block
+    // with owned captures and invokes it on the main thread, as required by Cell.
     unsafe {
         view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
             &NSString::from_str(body),
@@ -527,6 +590,7 @@ pub struct WebPage {
     bridge: Retained<RushPageBridge>,
     /// The host its own text is served at.
     place: String,
+    attached: Cell<bool>,
     dark: Cell<Option<bool>>,
     quiet: Cell<bool>,
 }
@@ -552,9 +616,11 @@ impl WebPage {
         let scripts = [AGENT.to_owned()];
         let page = Self::with(files, document, host, &scripts, size, rules, told, mtm);
         if own {
-            let pages = unsafe { WKContentWorld::pageWorld(mtm) };
+            let pages = page_world(mtm);
             page.add(PAGE, &pages, true, mtm);
             page.add(ACTS, &world(mtm), true, mtm);
+            // SAFETY: This fresh controller has no "rush" handler in the page world.
+            // It retains our main-thread bridge implementing the reply protocol.
             unsafe {
                 page.controller()
                     .addScriptMessageHandlerWithReply_contentWorld_name(
@@ -568,11 +634,14 @@ impl WebPage {
     }
 
     fn controller(&self) -> Retained<WKUserContentController> {
+        // SAFETY: The main-thread view owns its configuration and returns a retained controller.
         unsafe { self.view.configuration().userContentController() }
     }
 
     /// Runs `script` in `world` before anything of the page, each time it loads.
     fn add(&self, script: &str, world: &WKContentWorld, only_main: bool, mtm: MainThreadMarker) {
+        // SAFETY: Initialize a fresh script on the main thread with a valid injection time.
+        // The script copies its source and the controller retains the initialized script.
         unsafe {
             self.controller().addUserScript(
                 &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
@@ -656,9 +725,14 @@ impl WebPage {
             open: RefCell::default(),
             told: Box::new(told),
         });
+        // SAFETY: All ivars are set. NSObject's init consumes the fresh allocation and
+        // returns the initialized bridge at +1 for Retained.
         let bridge: Retained<RushPageBridge> = unsafe { msg_send![super(bridge), init] };
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height));
         // Never give a page a file or server address, the user's profile or a native channel.
+        // SAFETY: On the main thread, register the custom scheme and handler name once
+        // on a fresh configuration. The view copies it at init. WebPage keeps the bridge
+        // implementing all three protocols alive for the weak navigation delegate.
         let view = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
@@ -685,6 +759,7 @@ impl WebPage {
             view,
             bridge,
             place,
+            attached: Cell::new(false),
             dark: Cell::new(None),
             quiet: Cell::new(false),
         };
@@ -769,6 +844,7 @@ impl WebPage {
     fn load(&self) {
         let address = NSString::from_str(&self.bridge.ivars().address);
         if let Some(url) = NSURL::URLWithString(&address) {
+            // SAFETY: The live main-thread view has a handler for this parsed rushpage URL.
             unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
         }
     }
@@ -808,6 +884,8 @@ impl WebPage {
     /// Stops what the page plays while nobody sees it, or lets it go on.
     pub fn quiet(&self, quiet: bool) {
         if self.quiet.replace(quiet) != quiet {
+            // SAFETY: The flag pairs suspension with resumption on this main-thread view.
+            // WebKit accepts a nil completion handler.
             unsafe {
                 self.view
                     .setAllMediaPlaybackSuspended_completionHandler(quiet, None)
@@ -817,8 +895,14 @@ impl WebPage {
 
     /// The view as an element of `window`, which the page then stays in.
     pub fn attach(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<NativeView> {
-        // SAFETY: a live NSView that has never been in another view.
-        unsafe { NativeView::new(NonNull::from(&*self.view).cast(), window, cx) }
+        anyhow::ensure!(!self.attached.replace(true), "Page is already attached");
+        // SAFETY: This private WKWebView is a retained NSView. Only this method attaches
+        // it, once even on reentry. GPUI retains it and controls its frame and hierarchy.
+        let view = unsafe { NativeView::new(NonNull::from(&*self.view).cast(), window, cx) };
+        if view.is_err() {
+            self.attached.set(false);
+        }
+        view
     }
 
     /// The view's area as a PNG.
@@ -851,11 +935,19 @@ fn snapshot(
     mtm: MainThreadMarker,
     then: impl FnOnce(Result<Vec<u8>, String>) + 'static,
 ) {
-    let config = unsafe { WKSnapshotConfiguration::new(mtm) };
-    unsafe { config.setSnapshotWidth(Some(&NSNumber::new_f64(width))) };
+    // SAFETY: mtm permits constructing the configuration. The setter copies the NSNumber
+    // before the temporary is dropped.
+    let config = unsafe {
+        let config = WKSnapshotConfiguration::new(mtm);
+        config.setSnapshotWidth(Some(&NSNumber::new_f64(width)));
+        config
+    };
     let then = Cell::new(Some(then));
     let done = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-        let result = match unsafe { image.as_ref() } {
+        // SAFETY: WebKit lends both nullable objects during this callback. Only owned
+        // PNG bytes or an error string leave it.
+        let (image, error) = unsafe { (image.as_ref(), error.as_ref()) };
+        let result = match image {
             Some(image) => imp::png(image),
             None => Err(undrawn(error)),
         };
@@ -863,6 +955,8 @@ fn snapshot(
             then(result);
         }
     });
+    // SAFETY: The main-thread view receives a live configuration and copies the block
+    // with its owned completion for later invocation on the main thread.
     unsafe { view.takeSnapshotWithConfiguration_completionHandler(Some(&config), &done) };
 }
 
@@ -885,7 +979,10 @@ impl WebPage {
     ) {
         let then = Cell::new(Some(then));
         let done = RcBlock::new(move |pdf: *mut NSData, error: *mut NSError| {
-            let result = match unsafe { pdf.as_ref() } {
+            // SAFETY: WebKit lends nullable NSData and NSError pointers for the callback
+            // duration. Copy the bytes or description before returning.
+            let (pdf, error) = unsafe { (pdf.as_ref(), error.as_ref()) };
+            let result = match pdf {
                 Some(pdf) => Ok(pdf.to_vec()),
                 None => Err(undrawn(error)),
             };
@@ -893,11 +990,14 @@ impl WebPage {
                 then(result);
             }
         });
+        // SAFETY: Create a fresh main-thread configuration and pass the sheet rect by value.
         let config = part.map(|part| unsafe {
             let config = WKPDFConfiguration::new(mtm);
             config.setRect(part);
             config
         });
+        // SAFETY: WebKit accepts nil for the whole view and copies the completion block.
+        // Its owned captures are accessed only on WebKit's main-thread callback.
         unsafe {
             self.view
                 .createPDFWithConfiguration_completionHandler(config.as_deref(), &done)
@@ -906,8 +1006,8 @@ impl WebPage {
 }
 
 /// Why WebKit drew nothing.
-fn undrawn(error: *mut NSError) -> String {
-    unsafe { error.as_ref() }.map_or_else(
+fn undrawn(error: Option<&NSError>) -> String {
+    error.map_or_else(
         || "The page could not be drawn".to_owned(),
         |e| e.localizedDescription().to_string(),
     )
@@ -920,34 +1020,60 @@ pub(super) fn bind(pages: &[Vec<u8>]) -> Result<Vec<u8>, String> {
 
 /// The same, where `each` may change a page before.
 fn bind_with(pages: &[Vec<u8>], each: impl Fn(&PDFPage)) -> Result<Vec<u8>, String> {
+    // SAFETY: PDFDocument's default initializer returns an owned empty document,
+    // accessed exclusively on this thread.
     let bound = unsafe { PDFDocument::new() };
     for page in pages {
         let page = NSData::with_bytes(page);
-        let page = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
-            .and_then(|document| unsafe { document.pageAtIndex(0) })
+        // SAFETY: The fresh allocation is initialized once from NSData's own byte copy.
+        // Invalid PDF data can return nil.
+        let source = unsafe { PDFDocument::initWithData(PDFDocument::alloc(), &page) }
             .ok_or("A page of the PDF could not be read")?;
+        let page = take_first_page(&source).ok_or("A page of the PDF could not be read")?;
         each(&page);
+        // SAFETY: The page is detached from its source. Appending at the current count
+        // is in bounds and no other code can mutate this local document.
         unsafe { bound.insertPage_atIndex(&page, bound.pageCount()) };
     }
+    // SAFETY: All insertions are complete. Copy the retained data before releasing the document.
     unsafe { bound.dataRepresentation() }
         .map(|pdf| pdf.to_vec())
         .ok_or_else(|| "The PDF could not be written".to_owned())
 }
 
+fn take_first_page(source: &PDFDocument) -> Option<Retained<PDFPage>> {
+    // SAFETY: PDFKit raises an exception for an out-of-range index. The source stays
+    // on this thread. The retained page outlives removal from its single owning
+    // document, so we can transfer it without redrawing its text and annotations.
+    unsafe {
+        if source.pageCount() == 0 {
+            return None;
+        }
+        let page = source.pageAtIndex(0)?;
+        source.removePageAtIndex(0);
+        Some(page)
+    }
+}
+
 /// Puts the text of a sheet of paper within its margins.
 fn on_paper(page: &PDFPage) {
+    // SAFETY: bind_with owns this live page and MediaBox is a valid PDF display box.
     let NSRect { origin, size } = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
     let sheet = NSRect::new(
         NSPoint::new(origin.x - MARGIN, origin.y + size.height + MARGIN - PAPER.1),
         NSSize::new(PAPER.0, PAPER.1),
     );
     for kind in [PDFDisplayBox::MediaBox, PDFDisplayBox::CropBox] {
+        // SAFETY: Both boxes are writable. Set the positive A4 bounds on the private
+        // page before inserting it into the destination.
         unsafe { page.setBounds_forBox(sheet, kind) };
     }
 }
 
 impl Drop for WebPage {
     fn drop(&mut self) {
+        // SAFETY: The main-thread page still retains the view and bridge. Clear the weak
+        // delegate before stopping the load and unregistering the controller's handlers.
         unsafe {
             self.view.setNavigationDelegate(None);
             self.view.stopLoading();
@@ -986,7 +1112,11 @@ fn close(view: Retained<WKWebView>) {
     let late = move || {
         let Some(view) = take() else { return };
         // WebKit has no public way to end a page's process.
-        if view.respondsToSelector(sel!(_killWebContentProcessAndResetState)) {
+        let selector = sel!(_killWebContentProcessAndResetState);
+        if view.respondsToSelector(selector) && view.class().verify_sel::<(), ()>(selector).is_ok()
+        {
+            // SAFETY: The retained view is on the main queue. Verify the private method's
+            // no-argument, void ABI at runtime since WebKit can change it between releases.
             let _: () = unsafe { msg_send![&view, _killWebContentProcessAndResetState] };
         }
     };
@@ -1064,7 +1194,7 @@ fn begin_look(
     page.add(
         "window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 16);\
          window.cancelAnimationFrame = clearTimeout;",
-        &*unsafe { WKContentWorld::pageWorld(mtm) },
+        &page_world(mtm),
         false,
         mtm,
     );
@@ -1238,4 +1368,26 @@ fn finish(id: uuid::Uuid, seen: Result<Seen, String>) {
             let _ = looking.reply.send(seen);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binding_requires_a_page_and_detaches_it_before_transfer() {
+        // SAFETY: Fresh PDFKit objects stay on the test thread. Index zero is the
+        // insertion point for a new document and valid for lookup after insertion.
+        let source = unsafe { PDFDocument::new() };
+        assert!(take_first_page(&source).is_none());
+        // SAFETY: The empty source can take ownership of this new page at index zero.
+        let original = unsafe {
+            let page = PDFPage::new();
+            source.insertPage_atIndex(&page, 0);
+            page
+        };
+        let page = take_first_page(&source).expect("the source contains the inserted page");
+        assert!(std::ptr::eq(&*original, &*page));
+        assert!(take_first_page(&source).is_none());
+    }
 }

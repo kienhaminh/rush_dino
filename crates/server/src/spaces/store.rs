@@ -9,8 +9,8 @@ use sqlx::{Row, SqlitePool};
 use uuid::Uuid;
 
 use rushdino_agent::conversation::ConversationManager;
-use rushdino_agent::groups::{working_areas, Groups, PostMessage};
-use rushdino_agent::team_hierarchy::OPERATOR;
+use rushdino_agent::groups::{Groups, PostMessage};
+use rushdino_agent::team_ops::OPERATOR_ID;
 use rushdino_common::{models::LOCAL_CONVERSATION_OWNER_ID, AppError, Result};
 
 use super::files;
@@ -317,7 +317,7 @@ impl SpaceStore {
         file.group_id = Some(group.clone());
         let sent = groups
             .post(
-                OPERATOR,
+                OPERATOR_ID,
                 &group,
                 PostMessage {
                     body: message.to_owned(),
@@ -459,10 +459,7 @@ impl SpaceStore {
         let calls = activity
             .map(|log| log.for_mission(&file.mission_id))
             .unwrap_or_default();
-        let areas = match &file.group_id {
-            Some(group) => working_areas(self.pool.as_ref(), group).await?,
-            None => HashMap::new(),
-        };
+        let areas = HashMap::new();
         Ok(super::cursors::file_cursors(
             Path::new(&space.path),
             &space.id,

@@ -14,6 +14,13 @@
     - guides/routines.md
     - start/getting-started.md#3-connect-a-model
   tools: [manage_bots, routines]
+- id: board
+  name: Board
+  where: Sidebar › Board (⌘6).
+  summary: Read-only task list grouped by status. Check the responsible bot, waiting reason, result and delivery status. Request changes in the original chat.
+  docs:
+    - guides/bots.md#board
+  tools: []
 - id: brain
   name: Brain
   where: Sidebar › Brain (⌘2).
@@ -23,33 +30,32 @@
     - guides/skills.md
     - guides/dreaming.md
   tools: [memory]
-- id: board
-  name: Board
-  where: Sidebar › Board (⌘3).
-  summary: The tasks the bots work on, by status, as a board or a list, with each task's details, evidence and pull request.
-  docs:
-    - guides/bots.md#task-handoffs-board-cards
-    - guides/bots.md#automatic-archiving-and-cleanup
-  tools: [team_tasks]
 - id: channels
   name: Channels
-  where: Sidebar › Channels (⌘4).
+  where: Sidebar › Channels (⌘3).
   summary: The outside Telegram chats the bots meet, each to set Active, Paused or Blocked, with your rules for the bots there.
   docs:
     - channels/telegram.md
   tools: []
 - id: my_space
   name: My Space
-  where: Sidebar › My Space (⌘5).
+  where: Sidebar › My Space (⌘4).
   summary: The files you and the bots work on in My Space; each file opens in the same app window with a team chat.
   docs:
     - guides/spaces.md
     - guides/music.md
   tools: [space, video]
+- id: plugins
+  name: Plugins
+  where: Sidebar › Plugins (⌘5).
+  summary: Install, enable, disable, and remove optional plugin packs that add skills to your bots.
+  docs:
+    - guides/plugins.md
+  tools: []
 - id: groups
   name: Groups
   where: Sidebar › Groups, under the bots. The + beside Groups starts a new group.
-  summary: Group chats where several bots and you share one thread, with a lead bot and linked Board tasks.
+  summary: Group chats where several bots and you share one thread, with a lead bot.
   docs:
     - guides/groups.md
   tools: [group_chat]
@@ -99,11 +105,10 @@
 - id: server
   name: Settings › Server
   where: Settings (⌘,) › Server.
-  summary: The server this desktop uses, with its status and updates, switching server, the computers it lets in, task retention and moving data.
+  summary: The server this desktop uses, with its status and updates, switching server, the computers it lets in, and moving data.
   docs:
     - start/getting-started.md#reconnect-to-a-server
     - install/remote.md#pair-rushdino-desktop
-    - guides/bots.md#automatic-archiving-and-cleanup
   tools: []
 - id: app
   name: Settings › App

@@ -44,8 +44,8 @@ use crate::models::spaces::FileKind;
 use crate::theme::TypeScale as _;
 use crate::theme::{
     EmbeddedField, ICON_MD, ICON_SM, RADIUS_MD, RADIUS_PILL, RushTheme, SmoothHoverExt as _,
-    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, capsule_surface, field_control,
-    floating_surface, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
+    TYPE_BODY, TYPE_HEADING, TYPE_MICRO, TYPE_SECONDARY, TagTone, field_control, floating_surface,
+    floating_toolbar, ghost_button, hover_scope, skeleton_text, tag, toolbar_button,
 };
 
 pub(super) struct DocumentState {
@@ -64,6 +64,7 @@ pub(super) struct DocumentState {
     syncing_rich: bool,
     /// The text as last read or saved, to tell the user's edits from it.
     saved: Option<String>,
+    draft: Option<std::sync::Arc<()>>,
     pub(super) buffer: FileBuffer,
     note: Option<String>,
     source_mode: bool,
@@ -112,6 +113,7 @@ impl DocumentState {
             block_menu_id: None,
             syncing_rich: false,
             saved: None,
+            draft: None,
             buffer: FileBuffer::default(),
             note: None,
             source_mode: false,
@@ -145,8 +147,9 @@ impl DocumentState {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
-                |_, _, event: &InputEvent, _, cx| {
+                |this, _, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change) {
+                        this.track_markdown_draft(cx);
                         cx.notify();
                     }
                 },
@@ -346,6 +349,7 @@ impl DocumentState {
         clear_saved: bool,
         reset_mdx_mode: bool,
     ) {
+        self.draft = None;
         self.buffer.reset_for_retarget(clear_revision);
         self.page = page::PageState::default();
         if clear_saved {
@@ -361,6 +365,16 @@ impl DocumentState {
 }
 
 impl FilePage {
+    pub(super) fn track_markdown_draft(&mut self, cx: &gpui::App) {
+        if self.kind != FileKind::Doc || !self.document.dirty(cx) {
+            self.document.draft = None;
+        } else if self.document.draft.is_none()
+            && let Some(api) = self.api(cx)
+        {
+            self.document.draft = Some(api.mark_markdown_draft(&self.space_id, &self.path));
+        }
+    }
+
     pub(super) fn close_doc_overlays(&mut self, cx: &mut Context<Self>) -> bool {
         if self.document.shortcuts_open
             || self.document.block_menu_id.is_some()
@@ -405,6 +419,7 @@ impl FilePage {
         };
         if let Some(input) = &self.document.input {
             input.update(cx, |input, cx| input.set_value(full, window, cx));
+            self.track_markdown_draft(cx);
         }
     }
 
@@ -882,6 +897,7 @@ impl FilePage {
                         text.buffer.take_pending_reload();
                         text.buffer.modified_at = content.file.modified_at;
                         text.saved = Some(body.clone());
+                        text.draft = None;
                         text.buffer.conflict = false;
                         text.buffer.error = None;
                         if this.document.cells().is_some() {
@@ -1104,6 +1120,7 @@ impl FilePage {
                             return;
                         }
                         this.document.saved = Some(saved);
+                        this.track_markdown_draft(cx);
                         this.load_versions(cx);
                         match this
                             .document
@@ -2116,11 +2133,8 @@ impl FilePage {
                                         };
                                     let link_rich = rich.clone();
                                     wrap.child(
-                                        capsule_surface(h_flex(), &rush)
+                                        floating_toolbar(h_flex()
                                             .id("doc-selection-toolbar")
-                                            .absolute()
-                                            .left(pos.x)
-                                            .top(pos.y)
                                             .h(px(selection_bar::TOOLBAR_HEIGHT))
                                             .px_1p5()
                                             .gap_0p5()
@@ -2228,7 +2242,7 @@ impl FilePage {
                                                                 rush.icon
                                                             }),
                                                     ),
-                                            ),
+                                            ), &rush, 1.).absolute().left(pos.x).top(pos.y),
                                     )
                                 }),
                         ),

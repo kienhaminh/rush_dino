@@ -5,7 +5,7 @@ use super::{
     Member, PostMessage, UpdateGroup,
 };
 use rushdino_common::{AppError, Result};
-use sqlx::{Row, SqliteConnection, SqlitePool};
+use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
 fn invalid(s: impl Into<String>) -> AppError {
@@ -50,7 +50,7 @@ async fn space(conn: &mut SqliteConnection, value: Option<&str>) -> Result<Optio
 async fn rosters(conn: &mut SqliteConnection, actor: &str, id: Option<&str>) -> Result<Vec<Group>> {
     let rows=sqlx::query(
         "SELECT g.id,g.title,g.lead,g.space_id,g.created_at,g.updated_at,b.id AS bot_id,b.slug,b.display_name
-         FROM group_chats g JOIN group_members m ON m.group_id=g.id JOIN bots b ON b.id=m.bot_id
+         FROM group_chats g LEFT JOIN group_members m ON m.group_id=g.id LEFT JOIN bots b ON b.id=m.bot_id
          WHERE (g.id=?1 OR (?1 IS NULL AND g.kind='group')) AND (?2='operator' OR EXISTS (
              SELECT 1 FROM group_members own WHERE own.group_id=g.id AND own.bot_id=?2))
          ORDER BY g.updated_at DESC,g.id,b.slug,b.id")
@@ -69,9 +69,9 @@ async fn rosters(conn: &mut SqliteConnection, actor: &str, id: Option<&str>) -> 
                 members: Vec::new(),
             });
         }
-        if let Some(g) = groups.last_mut() {
+        if let (Some(g), Some(id)) = (groups.last_mut(), row.get::<Option<String>, _>("bot_id")) {
             g.members.push(Member {
-                id: row.get("bot_id"),
+                id,
                 slug: row.get("slug"),
                 display_name: row.get("display_name"),
             });
@@ -243,27 +243,7 @@ async fn round_view(conn: &mut SqliteConnection, group: &str) -> Result<Option<G
     }))
 }
 
-/// First working area declared on any in-progress board card linked to `group`, per bot.
-pub async fn working_areas(pool: &SqlitePool, group: &str) -> Result<HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT assigned_agent, json_extract(areas_json, '$[0]') \
-         FROM bot_tasks \
-         WHERE origin_group_id = ? AND status = 'in_progress' \
-           AND assigned_agent IS NOT NULL AND json_extract(areas_json, '$[0]') IS NOT NULL \
-         ORDER BY updated_at DESC",
-    )
-    .bind(group)
-    .fetch_all(pool)
-    .await?;
-    let mut areas = HashMap::new();
-    for (bot, area) in rows {
-        areas.entry(bot).or_insert(area);
-    }
-    Ok(areas)
-}
-
-/// The chat of a file: one group per file. Bots added since it was last used join it, except
-/// those the operator removed there.
+/// Opening a file does not grant any bot access to its conversation.
 pub(super) async fn for_file(this: &Groups, file_id: &str) -> Result<String> {
     let mut tx = this.messages.pool().begin_with("BEGIN IMMEDIATE").await?;
     let row = sqlx::query(
@@ -288,7 +268,7 @@ pub(super) async fn for_file(this: &Groups, file_id: &str) -> Result<String> {
             let group = id();
             sqlx::query(
                 "INSERT INTO group_chats(id,title,lead,space_id,kind,created_at,updated_at) \
-                 SELECT ?1,?2,id,?3,'file',?4,?4 FROM bots WHERE is_main=1",
+                 VALUES (?1,?2,'',?3,'file',?4,?4)",
             )
             .bind(&group)
             .bind(&name)
@@ -311,14 +291,6 @@ pub(super) async fn for_file(this: &Groups, file_id: &str) -> Result<String> {
             group
         }
     };
-    sqlx::query(
-        "INSERT OR IGNORE INTO group_members(group_id,bot_id) \
-         SELECT ?1,b.id FROM bots b WHERE (b.is_main=1 OR b.inbox_enabled=1) \
-           AND NOT EXISTS(SELECT 1 FROM group_absences a WHERE a.group_id=?1 AND a.bot_id=b.id)",
-    )
-    .bind(&group)
-    .execute(&mut *tx)
-    .await?;
     tx.commit().await?;
     Ok(group)
 }
@@ -431,6 +403,7 @@ pub(super) async fn update(
     };
     let new_lead = match req.lead {
         Some(s) => bot(&mut tx, &s).await?,
+        None if old.lead.is_empty() && !req.add.is_empty() => bot(&mut tx, &req.add[0]).await?,
         None => old.lead,
     };
     let new_space = match req.space_id {
@@ -450,7 +423,7 @@ pub(super) async fn update(
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("INSERT OR IGNORE INTO group_members(group_id,bot_id) VALUES(?1,?2)")
+    sqlx::query("INSERT OR IGNORE INTO group_members(group_id,bot_id) SELECT ?1,?2 WHERE ?2<>''")
         .bind(id)
         .bind(&new_lead)
         .execute(&mut *tx)
@@ -471,7 +444,7 @@ pub(super) async fn update(
             .bind(&b)
             .execute(&mut *tx)
             .await?;
-        // A file's chat takes in every bot, so its removals are kept.
+        // Preserve prior removals for existing file chats.
         sqlx::query(
             "INSERT OR IGNORE INTO group_absences(group_id,bot_id) \
              SELECT id,?2 FROM group_chats WHERE id=?1 AND kind='file'",
@@ -498,9 +471,31 @@ pub(super) async fn post(
     actor: &str,
     id: &str,
     req: PostMessage,
+    origin: Option<super::PostOrigin<'_>>,
 ) -> Result<GroupMessage> {
-    let body = req.body.trim();
-    if body.is_empty() || body.chars().count() > 32_000 {
+    let original = req.body.trim();
+    let preview;
+    let body = if original.chars().nth(32_000).is_some() {
+        let Some(super::PostOrigin::Task(delivery)) = &origin else {
+            return Err(invalid("message must contain 1 to 32000 characters"));
+        };
+        // Validate the full payload below, including when only a preview fits.
+        let task_id: String =
+            sqlx::query_scalar("SELECT task_id FROM task_deliveries WHERE delivery_id=?")
+                .bind(*delivery)
+                .fetch_one(this.pool().as_ref())
+                .await?;
+        preview = format!(
+            "Preview · Open Board for the full text of task {task_id}.
+
+{}…",
+            original.chars().take(4_000).collect::<String>()
+        );
+        preview.as_str()
+    } else {
+        original
+    };
+    if body.is_empty() {
         return Err(invalid("message must contain 1 to 32000 characters"));
     }
     let silent = req.silent;
@@ -537,7 +532,25 @@ pub(super) async fn post(
     }
     let post = self::id();
     let now = now();
-    let root = (!silent).then_some(post.as_str());
+    let root = match origin {
+        Some(super::PostOrigin::Task(delivery))=>{
+            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_deliveries d JOIN task_state t
+                ON t.task_id=d.task_id AND t.revision=d.revision AND t.question_id IS d.question_id
+                WHERE d.delivery_id=? AND d.status='sending' AND (t.status IN ('waiting','done') OR (t.status='in_review' AND t.review_mode='user'))
+                AND json_extract(t.origin,'$.channel')='group' AND json_extract(t.origin,'$.conversationId')=?
+                AND json_extract(t.origin,'$.replyBotId')=? AND json_extract(t.origin,'$.sourceMessageId')=? AND d.text=?)")
+                .bind(delivery).bind(id).bind(actor).bind(&req.parent_id).bind(&req.body).fetch_one(&mut *tx).await?;
+            if !valid || !silent {return Err(AppError::Conflict("Task delivery withdrawn".into()));}
+            None
+        },
+        Some(super::PostOrigin::GroupRun(run))=>Some(sqlx::query_scalar::<_,String>("SELECT root_operator_id FROM active_group_wakes WHERE run_id=? AND group_id=? AND bot_id=?")
+            .bind(run).bind(id).bind(actor).fetch_optional(&mut *tx).await?.ok_or_else(|| AppError::Conflict(wakes::STOPPED.into()))?),
+        Some(super::PostOrigin::Request(request))=>Some(format!("request:{request}")),
+        None if silent=>None,
+        None if actor!="operator" && req.parent_id.is_some()=>sqlx::query_scalar::<_,Option<String>>("SELECT root_operator_id FROM group_messages WHERE group_id=? AND id=?")
+            .bind(id).bind(&req.parent_id).fetch_one(&mut *tx).await?.or_else(||Some(post.clone())),
+        None=>Some(post.clone()),
+    };
     sqlx::query("INSERT INTO group_messages(id,group_id,seq,author,body,parent_id,root_operator_id,request_id,silent,created_at) SELECT ?1,?2,COALESCE(MAX(seq),0)+1,?3,?4,?5,?6,?7,?8,?9 FROM group_messages WHERE group_id=?2")
         .bind(&post).bind(id).bind(actor).bind(body).bind(&req.parent_id).bind(root).bind(request_id).bind(silent).bind(&now).execute(&mut *tx).await?;
     let extractor = rushdino_context::AnchorExtractor::default();
@@ -554,17 +567,19 @@ pub(super) async fn post(
         &extractor,
     )
     .await?;
-    let mut woke = false;
-    if !silent {
-        let targets =
-            wakes::targets_for_post(&mut tx, id, &g.lead, body, actor, req.parent_id.as_deref())
-                .await?;
-        for target in targets {
-            if wakes::wake_bot(&mut tx, id, &target, &post, &post).await? {
-                woke = true;
-            }
+    let answered = if !silent && actor == "operator" {
+        if let Some(parent) = req.parent_id.as_deref() {
+            answer_question(&mut tx, id, parent, &post, body).await?
+        } else {
+            false
         }
+    } else {
+        false
+    };
+    if !silent && !answered && actor == "operator" && g.members.is_empty() && g.lead.is_empty() {
+        super::mentions::start_file_chat(&mut tx, id, body).await?;
     }
+    let woke = !silent && !answered && super::mentions::dispatch(&mut tx, &post).await?;
     sqlx::query("UPDATE group_chats SET updated_at=?2 WHERE id=?1")
         .bind(id)
         .bind(now)
@@ -578,8 +593,46 @@ pub(super) async fn post(
     .await?;
     let result = message(&mut tx, row).await?;
     tx.commit().await?;
+    if answered {
+        crate::engine::task_runtime::signal();
+    }
     if woke {
         this.messages.notify_pending();
     }
     Ok(result)
+}
+
+async fn answer_question(
+    conn: &mut SqliteConnection,
+    group: &str,
+    parent: &str,
+    post: &str,
+    body: &str,
+) -> Result<bool> {
+    let question: Option<(String,String,bool)>=sqlx::query_as("SELECT d.question_id,p.author,
+        EXISTS(SELECT 1 FROM tasks t JOIN group_members m ON m.group_id=p.group_id AND m.bot_id=p.author
+          WHERE t.task_id=d.task_id AND t.revision=d.revision AND t.question_id=d.question_id
+          AND t.status='waiting' AND json_extract(t.origin,'$.sourceMessageId')=p.parent_id)
+        FROM group_messages p JOIN task_deliveries d ON p.request_id='task:'||d.delivery_id
+        WHERE p.group_id=? AND p.id=? AND p.silent=1 AND d.question_id IS NOT NULL")
+        .bind(group).bind(parent).fetch_optional(&mut *conn).await?;
+    let Some((question_id, reply_bot_id, active)) = question else {
+        return Ok(false);
+    };
+    if !active {
+        return Err(AppError::Conflict(
+            "This task question is no longer waiting for an answer".into(),
+        ));
+    }
+    let origin = crate::tasks::TaskOrigin {
+        channel: "group".into(),
+        account_id: None,
+        thread_id: None,
+        conversation_id: group.into(),
+        source_message_id: post.into(),
+        requester_id: "local".into(),
+        reply_bot_id,
+    };
+    crate::tasks::TaskStore::answer_in(conn, &origin, &question_id, body).await?;
+    Ok(true)
 }

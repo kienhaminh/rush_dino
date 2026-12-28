@@ -2,6 +2,36 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=native/video");
+        cc::Build::new()
+            .files([
+                "native/video/Bridge.m",
+                "native/video/RDVideoView.m",
+                "native/video/RDPlayhead.m",
+                "native/video/RDReader.m",
+                "native/video/RDSource.m",
+                "native/video/RDSourceAudio.m",
+            ])
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("rushdino_video_player");
+        for framework in [
+            "AppKit",
+            "Foundation",
+            "AVFoundation",
+            "VideoToolbox",
+            "CoreMedia",
+            "CoreVideo",
+            "QuartzCore",
+            "CoreImage",
+            "CoreGraphics",
+            "ImageIO",
+        ] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+        return;
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

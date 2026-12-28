@@ -224,7 +224,16 @@ fn compaction_window(
         .count();
 
     let minimum_keep = match policy {
-        KeepPolicy::Automatic => 1,
+        // A steering message or a final-step note can follow a tool result before
+        // the model has received its audio. A text summary would lose the clip.
+        KeepPolicy::Automatic => groups
+            .iter()
+            .position(|&(start, end)| {
+                messages[start..end]
+                    .iter()
+                    .any(|m| m.role == Role::Tool && !m.attachments.is_empty())
+            })
+            .map_or(1, |index| groups.len() - index),
         KeepPolicy::Manual => latest_exchange_group_count(messages, &groups, prefix_groups),
     };
     if groups.len() <= prefix_groups + minimum_keep {

@@ -2,6 +2,7 @@ pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
+pub mod bot_search;
 pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
@@ -21,8 +22,7 @@ pub mod runtime;
 pub mod send_user;
 pub mod skill_load;
 pub mod skill_search;
-pub mod subagent;
-pub mod team_tasks;
+pub mod tasks;
 pub mod update_plan;
 pub mod web_fetch;
 pub mod web_search;
@@ -65,13 +65,13 @@ use runtime::RuntimeTool;
 use send_user::SendUserTool;
 use skill_load::SkillLoadTool;
 use skill_search::SkillSearchTool;
-use team_tasks::TeamTasksTool;
 use update_plan::UpdatePlanTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
 /// Declares and constructs all built-in tools owned by `rushdino-agent`.
 pub struct BuiltinToolContributor {
+    pub channel_memory: Option<Arc<dyn crate::tool_registry::ChannelMemory>>,
     pub home_dir: PathBuf,
     pub pool: Arc<SqlitePool>,
     pub provider: Arc<Provider>,
@@ -91,7 +91,7 @@ pub struct BuiltinToolContributor {
     pub pinned_instructions_max_chars: usize,
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
     pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
-    pub subagent_runner: Option<Arc<crate::engine::subagents::SubagentRunner>>,
+    pub activity: Arc<crate::tool_activity::ToolActivityLog>,
 }
 
 impl ToolContributor for BuiltinToolContributor {
@@ -100,7 +100,7 @@ impl ToolContributor for BuiltinToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
-        let mut tools: Vec<Arc<dyn Tool>> = vec![
+        vec![
             Arc::new(
                 WebSearchTool::new(
                     self.tinyfish_search_endpoint.clone(),
@@ -122,13 +122,15 @@ impl ToolContributor for BuiltinToolContributor {
                 FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
                     .allowing_absolute_paths()
-                    .with_pool(self.pool.clone()),
+                    .with_pool(self.pool.clone())
+                    .with_activity(self.activity.clone()),
             ),
             Arc::new(
                 FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
                     .starting_in_work()
                     .allowing_absolute_paths()
-                    .with_pool(self.pool.clone()),
+                    .with_pool(self.pool.clone())
+                    .with_activity(self.activity.clone()),
             ),
             Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
             Arc::new(GrepSearchTool::new(self.home_dir.clone()).starting_in_work()),
@@ -153,17 +155,19 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ContextMapTool::new(self.pool.clone())),
+            Arc::new(bot_search::BotSearchTool {
+                pool: self.pool.clone(),
+            }),
+            Arc::new(tasks::TasksTool {
+                pool: self.pool.clone(),
+                bots: self.agent_manager.clone(),
+            }),
             Arc::new(MessageBotTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
             Arc::new(RenderUiTool),
             Arc::new(AppGuideTool),
-            Arc::new(TeamTasksTool::new(
-                self.pool.clone(),
-                self.message_store.clone(),
-                self.agent_manager.clone(),
-            )),
             Arc::new(ManageBotsTool::new(
                 BotAdmin::new(
                     self.pool.clone(),
@@ -176,13 +180,15 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
+            Arc::new(memory::HistoryTool::new(
+                self.pool.clone(),
+                self.message_store.clone(),
+                self.agent_manager.clone(),
+            )),
             Arc::new(
-                MemoryTool::new(
-                    self.pool.clone(),
-                    self.message_store.clone(),
-                    self.agent_manager.clone(),
-                )
-                .with_pin_budget(self.pinned_instructions_max_chars),
+                MemoryTool::new(self.pool.clone())
+                    .with_channel(self.channel_memory.clone())
+                    .with_pin_budget(self.pinned_instructions_max_chars),
             ),
             Arc::new({
                 let tool = RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
@@ -194,13 +200,15 @@ impl ToolContributor for BuiltinToolContributor {
                 }
             }),
             Arc::new(GenerateImageTool::new(self.images.clone())),
-            Arc::new(SkillSearchTool::new(self.skills.clone())),
-            Arc::new(SkillLoadTool::new(self.skills.clone()).with_pool(self.pool.clone())),
-        ];
-        if let Some(runner) = &self.subagent_runner {
-            tools.push(Arc::new(subagent::SubagentTool::new(runner.clone())));
-        }
-        tools
+            Arc::new(
+                SkillSearchTool::new(self.skills.clone()).with_runtimes(self.runtimes.clone()),
+            ),
+            Arc::new(
+                SkillLoadTool::new(self.skills.clone())
+                    .with_pool(self.pool.clone())
+                    .with_runtimes(self.runtimes.clone()),
+            ),
+        ]
     }
 }
 
@@ -235,6 +243,7 @@ fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
     check_schema::<app_guide::AppGuideTool>();
     check_schema::<bash::ShellExecTool>();
+    check_schema::<bot_search::BotSearchTool>();
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
     check_schema::<generate_image::GenerateImageTool>();
@@ -245,6 +254,8 @@ fn yaml_matches_tool_arguments() {
     check_schema::<group_chat::GroupChatTool>();
     check_schema::<manage_bots::ManageBotsTool>();
     check_schema::<memory::MemoryTool>();
+    check_schema::<memory::HistoryTool>();
+    check_schema::<tasks::TasksTool>();
     check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();
     check_schema::<render_ui::RenderUiTool>();
@@ -253,8 +264,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<send_user::SendUserTool>();
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
-    check_schema::<subagent::SubagentTool>();
-    check_schema::<team_tasks::TeamTasksTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();

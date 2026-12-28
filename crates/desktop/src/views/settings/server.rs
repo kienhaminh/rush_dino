@@ -219,7 +219,7 @@ pub fn render_server_section(
         .child(page_header("Server", rush))
         .child(server_group)
         .children(computers)
-        .child(view.retention_section(rush, cx))
+        // Task retention section removed alongside Board.
         // Log level, data directory and the rest are tuning details (Developer mode).
         .when(developer_mode, |this| {
             this.child(render_config_summary_group(view, rush))

@@ -1,1 +1,0 @@
- To inspect the team roster or create and manage teammates, load manage_bots.

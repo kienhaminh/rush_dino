@@ -27,6 +27,7 @@ async fn compacted_turn(
         .complete_turn(
             id,
             TurnCompletion {
+                board_draft: None,
                 notification_run: None,
                 run_output: None,
                 opening_ids,
@@ -122,6 +123,7 @@ async fn completion_links_matching_progress_atomically_without_trace() {
                     opening_ids: &[],
                     messages: std::slice::from_ref(&final_message),
                     transcript: TranscriptPolicy::Preserve,
+                    board_draft: None,
                     notification_run: Some(&run),
                     run_output: None,
                 },
@@ -176,6 +178,7 @@ async fn completion_serializes_publication_against_stop_even_after_the_final_mod
             .complete_turn(
                 "desktop",
                 TurnCompletion {
+                    board_draft: None,
                     notification_run: Some(&run),
                     run_output: Some("final fallback"),
                     opening_ids: &[],
@@ -259,6 +262,7 @@ async fn complete_turn_shows_only_canonical_ui_widget_when_progress_matches_pros
                 opening_ids: &[],
                 messages: std::slice::from_ref(&final_message),
                 transcript: TranscriptPolicy::Preserve,
+                board_draft: None,
                 notification_run: Some(run),
                 run_output: Some("Kéo thanh trượt để tính giá."),
             },

@@ -1679,7 +1679,22 @@ route /api/routines/{}{}
 route /api/task-follow-ups
 route /api/task-follow-ups/{}
 
+[level 15]
+# Bots build editable cuts and check exported videos in My Space.
+field CutAsk.aspect
+field CutAsk.segments
+field Event.from
+field Event.kind
+field Event.to
+field Job.cut
+field Segment.from
+field Segment.path
+field Segment.speed
+field Segment.to
+
 [renamed]
+# POST /api/bots already accepts teamRole, also read as AgentSummary.team_role.
+field PersistAgentRequest.team_role
 # In a model's entry since before level 1; the model picker began to read them later.
 field AvailableModel.description
 field AvailableModel.openrouter
@@ -1705,6 +1720,18 @@ field Routine.run_at
 field Routine.schedule_kind
 field Routine.skill_name
 field Routine.timezone
+# Group DTOs read by the built-in browser feedback dispatcher (same JSON and routes as level 1).
+field GroupDetailResponse.messages
+field GroupListResponse.items
+field GroupMessageDto.author
+field GroupMessageDto.body
+field GroupMessageDto.created_at
+field GroupMessageDto.id
+field GroupMessageDto.parent_id
+field GroupMessageDto.seq
+field GroupMessageDto.silent
+field GroupSummary.id
+field GroupSummary.title
 
 [local]
 # Files the app keeps on this computer.
@@ -1716,13 +1743,13 @@ struct CachedDirectBot in src/client/app_cache.rs
 struct CachedFileDetail in src/client/app_cache.rs
 struct CachedJsonEntry in src/client/app_cache.rs
 struct CachedSettingsEntry in src/client/settings_cache.rs
-struct CachedTaskNotes in src/client/app_cache.rs
 struct ChatsCache in src/client/app_cache.rs
 struct ComposerDraft in src/client/composer_drafts.rs
 struct ComposerToken in src/client/composer_drafts.rs
 struct DevSessionState in src/dev_state.rs
 struct DraftRecord in src/client/source_drafts.rs
 struct KeptVersion in src/client/local_versions.rs
+struct Record in src/client/local_versions/sections.rs
 struct LocalConfig in src/client/backend.rs
 struct LocalCredentials in src/client/backend.rs
 struct MenuBarPrefs in src/menu_bar/prefs.rs
@@ -1775,3 +1802,95 @@ struct Paragraph in src/models/export/pptx.rs
 struct Run in src/models/export/pptx.rs
 struct Words in src/models/export/pptx.rs
 struct Laid in src/web_page/mac.rs
+# Built-in browser pins and isolated inspector messages (never sent to the server as structs).
+struct BrowserPin in src/browser/pins.rs
+struct Click in src/browser/cef_tab.rs
+struct PersistedPins in src/browser/pins.rs
+struct PickedPoint in src/browser/mod.rs
+struct PinOverlaySpec in src/browser/mod.rs
+struct PinReply in src/browser/pins.rs
+struct Pos in src/browser/cef_tab.rs
+
+[level 16]
+field InstallPluginRequest.id
+field InstallPluginRequest.path
+field PluginRecord.bot_template_count
+field PluginRecord.category
+field PluginRecord.connector_count
+field PluginRecord.description
+field PluginRecord.enabled
+field PluginRecord.id
+field PluginRecord.installed
+field PluginRecord.installed_at
+field PluginRecord.name
+field PluginRecord.official
+field PluginRecord.skills
+field PluginRecord.source
+field PluginRecord.version
+field PluginsListResponse.items
+field SkillRecord.plugin_id
+field UpdatePluginRequest.enabled
+route /api/plugins
+route /api/plugins/install
+route /api/plugins/{}
+
+[level 17]
+field Origin.channel
+field Origin.conversation_id
+field Task.assignee_bot_id
+field Task.delivery_status
+field Task.due_at
+field Task.goal
+field Task.origin
+field Task.question_id
+field Task.result
+field Task.waiting_reason
+field Task.wake_at
+
+[level 18]
+field CutAsk.captions
+field CutAsk.titles
+field Origin.account_id
+field Origin.reply_bot_id
+field Origin.source_message_id
+field Origin.thread_id
+field Segment.zoom
+field Task.created_at
+field Task.files
+field Task.parent_task_id
+field Task.task_id
+
+[level 19]
+route /api/bots/{}/messages
+
+[level 20]
+field Job.parent_local_id
+field Target.base_revision
+field Target.file_id
+field Target.region_hash
+field Target.region_id
+field Target.task_id
+field Task.acceptance
+field Task.blocked
+field Task.depends_on
+field Task.outputs
+field Task.reference_ids
+field TaskOutput.current
+field TaskOutput.path
+field TaskOutput.region
+field TaskOutput.saved
+field TaskOutput.space_id
+field TextEdits.section
+
+[level 21]
+field Review.approved_at
+field Review.feedback
+field Review.mode
+field Review.result
+field Review.reviewer_bot_id
+field Review.revision
+field Task.review_mode
+field Task.reviewer_bot_id
+field Task.reviews
+field Task.revision
+route /api/tasks/{}/review

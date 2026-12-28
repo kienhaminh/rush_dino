@@ -60,47 +60,7 @@ fn invalid() -> AppError {
     AppError::Validation("invalid local Space metadata".into())
 }
 
-pub(crate) fn is_sensitive_path(path: &str) -> bool {
-    path.split('/').any(|part| {
-        let p = part.to_ascii_lowercase();
-        part.is_empty()
-            || part != part.trim()
-            || part.starts_with('.')
-            || part.contains(':')
-            || part.chars().any(char::is_control)
-            || matches!(
-                p.as_str(),
-                "node_modules"
-                    | "vendor"
-                    | "cache"
-                    | "caches"
-                    | "secret"
-                    | "secrets"
-                    | "password"
-                    | "passwords"
-                    | "credentials"
-                    | "credentials.json"
-                    | "credentials.toml"
-                    | "secrets.json"
-                    | "id_rsa"
-                    | "id_ed25519"
-                    | "target"
-                    | "__pycache__"
-            )
-            || [
-                "credentials.",
-                "secrets.",
-                "secret.",
-                "password.",
-                "passwords.",
-            ]
-            .iter()
-            .any(|prefix| p.starts_with(prefix))
-            || [".pem", ".key", ".p12", ".pfx"]
-                .iter()
-                .any(|suffix| p.ends_with(suffix))
-    })
-}
+pub(crate) use rushdino_agent::tasks::is_sensitive_path;
 
 fn validate_entry(entry: &LocalEntry) -> Result<()> {
     let id = uuid::Uuid::parse_str(&entry.id).map_err(|_| invalid())?;

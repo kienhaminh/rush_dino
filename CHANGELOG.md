@@ -1,0 +1,71 @@
+# Changelog
+
+All notable user-facing changes to RushDino are listed here. Add entries under `## Unreleased`; `scripts/release.sh` promotes them into the release heading and publishes them to both CLI and Desktop GitHub Releases.
+
+## Unreleased
+
+## v0.2.0 (2026-12-28)
+
+* Memory: improve local matching and optionally check paraphrases and exceptions with Jev
+* Memory: recall relevant notes in chats and Board tasks within their permitted scope
+* Dreaming: clean up duplicate notes locally and preserve explicit instructions
+* Telegram: keep chat memory separate from private bot notes
+* Board: review Kanban submissions, request changes and accept results in the drawer
+* Desktop: keep Markdown tables separate from adjacent numbered list items
+* Spaces: find files by folder and save new documents with missing folders automatically
+* Board: preserve the agreed request and verify reserved documents before reporting completion
+* Spaces: receive confirmed file links in chat when your desktop reconnects
+* Bots: keep replies focused and reserve collaboration for work that benefits from it
+* Bots: apply the same direct chat permissions to Dino and teammates
+* Board: track prerequisites separately from task groups and show blocked work
+* Spaces: edit Markdown sections concurrently and flag conflicting changes
+* Board: keep agreed deliverables and draft work when teammates contribute
+* Bots: answer routine questions directly and coordinate specialist work after project approval
+* Board: name assignments automatically and summarize long reports with details available on demand
+* Bots: use Board tasks for parallel work and messages for quick questions
+* Heartbeat: deliver notices reliably when bots find something needing attention
+* API: send direct messages through `POST /api/bots/:id/messages` instead of `/assign`
+* Board: bots can find specialists and delegate parts of an assignment
+* Board: keep task titles when revising instructions
+* Board: group assignments by request and receive one combined reply in chat
+* Bots: recommend a direction and confirm important open choices
+* Tasks: let reviewers inspect specific My Space files without granting folder access
+* Video: add timed titles, captions and per-clip zoom to bot edits
+* Groups: limit mention chains and stop late replies after stopping a discussion
+* Chat: protect pending questions from duplicate or ambiguous replies
+* Bots: review proposed roles before creating a teammate
+* Bots: Dino groups instructions by recurring duties and keeps task updates in chat
+* Bots: distinguish teammates with short job titles and edit duties in Instructions
+* Bots: verify saved profiles and flag conflicting edits
+* Bots: each bot starts with its own Markdown identity before shared instructions
+* Bots: discover skills directly and look up team context when needed
+* Desktop: keep sidebar icons outlined when selected and center toolbar search fields
+* Desktop: align macOS toolbar controls and use native Liquid Glass for floating tools
+* Plugins: browse plugin packs in a grid that adapts to the window width
+* Documents: prevent repeated lines when copying text across PDF page breaks
+* Chat: verify file links automatically and open My Space or local file:// links
+* Bots: replace Kanban Board and hierarchy with peer messaging, live status, and overlap warnings
+* Plugins: add Plugins sidebar page, official skill packs, and streamlined built-in skills
+* Desktop: align top-right header controls evenly with the window corner
+* Bots: add dedicated position tags, naming validation, and a bot-management skill
+* Chat: hide internal system wake rows such as system:process from transcripts
+* Chat: table corner menu opens copy and CSV export options with clearer spacing below
+
+* Video: previews sharpen sooner after scrubbing and start and replay faster
+* Video: play compatible edits directly on Mac with faster reopening and smoother playhead movement
+* Video: inspect cuts before playback and follow selected footage through team edits
+* Video: bots check frames faster and flag changes during inspection
+* Desktop: Built-in Chromium browser with pinned web comments and bot mini-threads
+* CLI: target paired remote servers with `--server` and post to groups via `rushdino groups`
+* Local client: bots can search and load skills installed on connected devices
+* Local client: bots can inspect images, PDFs and video frames on connected devices
+* Video: bots can time words, hear edited speech before export and recheck joins
+* Video: bots can compare frames, cut clips and check exported videos
+* Chat: sent messages stay in place instead of flashing away and rising back up
+
+## v0.1.10 (2026-12-26)
+
+* Desktop: only the faces of bots at work move by themselves (#560)
+* Desktop: the header's round buttons are the system's own glass (#559)
+* Desktop: draw what bots show in chat the way Apple does (#558)
+* Desktop: one button shows and hides a chat's details (#557)

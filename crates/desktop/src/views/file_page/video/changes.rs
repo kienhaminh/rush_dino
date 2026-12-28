@@ -87,6 +87,50 @@ fn first<T: PartialEq>(
     Some((ix, verb))
 }
 
+/// The project title and source transcripts are editorial notes. Neither is
+/// composited into the movie. A title *on* the timeline is different.
+pub(super) fn same_movie(a: &Project, b: &Project) -> bool {
+    a.aspect == b.aspect
+        && a.fill_frame == b.fill_frame
+        && a.clips == b.clips
+        && a.captions == b.captions
+        && a.caption_style == b.caption_style
+        && a.titles == b.titles
+        && a.overlays == b.overlays
+}
+
+/// Follow the exact source moment selected by the user through another
+/// editor's reorder, trim, split or speed change. Do not silently select
+/// a different take if the selected moment was cut.
+pub(super) fn follow(old: &Project, new: &Project, at: u64) -> Option<u64> {
+    let (index, start) = old.clip_at(at)?;
+    let before = &old.clips[index];
+    let source = source_us(before, at - start);
+    let mut offset = 0;
+    let mut candidate = None;
+    let mut ambiguous = false;
+    for clip in &new.clips {
+        if clip.path == before.path
+            && (clip.source_us..source_us(clip, clip.frames)).contains(&source)
+        {
+            let local =
+                ((source - clip.source_us) as f64 * 30.0 / (1e6 * clip.speed)).round() as u64;
+            let position = offset + local.min(clip.frames - 1);
+            if clip.id == before.id {
+                return Some(position);
+            }
+            ambiguous |= candidate.replace(position).is_some();
+        }
+        offset += clip.frames;
+    }
+    if ambiguous { None } else { candidate }
+}
+
+pub(super) fn source_us(clip: &rushdino_video::Clip, frame: u64) -> u64 {
+    clip.source_us
+        .saturating_add((frame as f64 * clip.speed * 1e6 / 30.0).round() as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +165,39 @@ mod tests {
         assert_eq!(spots, ["clip-1", "caption-0"]);
         assert_eq!(found[0].what.as_deref(), Some("clip 2"));
         assert_eq!(found[1].verb, ChangeVerb::Typing);
+    }
+
+    #[test]
+    fn notes_keep_the_movie_but_visible_or_audible_edits_do_not() {
+        let old = project();
+        let mut next = old.clone();
+        next.title = "Another title".into();
+        next.transcripts.push(
+            serde_json::from_value(serde_json::json!({"path": "a.mp4", "segments": []})).unwrap(),
+        );
+        assert!(same_movie(&old, &next));
+        next.clips[0].volume = 0.;
+        assert!(!same_movie(&old, &next));
+        next.clips[0].volume = 1.;
+        next.captions[0].text = "Edited".into();
+        assert!(!same_movie(&old, &next));
+    }
+
+    #[test]
+    fn the_pick_follows_the_footage_even_if_the_team_reorders_or_splits_it() {
+        let old = project();
+        let mut next = old.clone();
+        next.clips.swap(0, 1);
+        assert_eq!(follow(&old, &next, 120), Some(30));
+        next.apply(Edit::Speed {
+            index: 0,
+            speed: 2.,
+        })
+        .unwrap();
+        assert_eq!(follow(&old, &next, 120), Some(15));
+        next.apply(Edit::Split { at: 10 }).unwrap();
+        assert_eq!(follow(&old, &next, 120), Some(15));
+        next.clips.remove(1);
+        assert_eq!(follow(&old, &next, 120), None);
     }
 }

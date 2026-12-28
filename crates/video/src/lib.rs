@@ -4,8 +4,11 @@
 mod captions;
 mod project;
 mod retouch;
+mod timed_text;
 mod types;
+pub use timed_text::TimedText;
 
+pub use project::output_frames;
 pub use retouch::{Retouch, RetouchTool};
 pub use types::{
     Aspect, CaptionStyle, Clip, Cue, Edge, Edit, Overlay, Project, Title, Transcript,

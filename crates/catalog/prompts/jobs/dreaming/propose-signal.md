@@ -1,1 +1,0 @@
-Check whether the observations support a working practice for {detector}. The signal is only a hypothesis. Propose nothing without supporting evidence.

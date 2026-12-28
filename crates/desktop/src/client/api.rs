@@ -10,13 +10,13 @@ use tokio::sync::mpsc;
 
 use crate::client::credential::Credential;
 use crate::models::{
-    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel, BotTask,
-    BotTaskListResponse, BotTaskNote, BotTaskNotesResponse, BotTelegramStatus, ChatSteering,
-    CliProviderStatus, ConversationHistory, ConversationListResponse, ConversationRun,
-    ConversationUpdates, CreateConversationRequest, DictationCapabilities, HealthResponse,
-    InputRequestDecision, InputRequestResponse, InputRequestStatus, PersistAgentRequest,
-    ProviderProfileSummary, RunDetailResponse, SubscriptionMetrics, SystemCapabilitiesResponse,
-    TeamActivityPage, UpdateBotTaskPatch, UpdateMode, UpdateStatusSnapshot,
+    AgentListResponse, AgentSetupPatch, AgentSummary, AttentionResponse, AvailableModel,
+    BotTelegramStatus, ChatSteering, CliProviderStatus, ConversationHistory,
+    ConversationListResponse, ConversationRun, ConversationUpdates, CreateConversationRequest,
+    DictationCapabilities, HealthResponse, InputRequestDecision, InputRequestResponse,
+    InputRequestStatus, PersistAgentRequest, ProviderProfileSummary, RunDetailResponse,
+    SubscriptionMetrics, SystemCapabilitiesResponse, TeamActivityPage, UpdateMode,
+    UpdateStatusSnapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -510,20 +510,6 @@ impl ApiClient {
             .await
     }
 
-    pub async fn create_run(
-        &self,
-        message: &str,
-        conversation_id: &str,
-        skill_names: &[String],
-    ) -> Result<ConversationRun, ApiError> {
-        let body = json!({
-            "message": message,
-            "conversationId": conversation_id,
-            "skillNames": skill_names,
-        });
-        self.post_json("/api/runs", Some(&body)).await
-    }
-
     pub async fn steer_run(
         &self,
         run_id: &str,
@@ -546,38 +532,34 @@ impl ApiClient {
         message: &str,
         conversation_id: &str,
         steering: Option<&ChatSteering>,
-    ) -> Result<ConversationRun, ApiError> {
-        if let Some(steer) = steering {
-            self.steer_run(&steer.run_id, message, &steer.request_id)
-                .await
-        } else {
-            self.create_run(message, conversation_id, &[]).await
-        }
-    }
-
-    pub async fn submit_chat_with_id(
-        &self,
-        message: &str,
-        conversation_id: &str,
-        steering: Option<&ChatSteering>,
         request_id: &str,
+        question_id: Option<&str>,
     ) -> Result<ConversationRun, ApiError> {
-        if let Some(steer) = steering {
+        if let Some(steer) = steering.filter(|_| question_id.is_none()) {
             self.steer_run(&steer.run_id, message, request_id).await
         } else {
-            self.post_json("/api/runs", Some(&json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id }))).await
+            let mut body = json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id });
+            if let Some(id) = question_id {
+                body["questionId"] = json!(id);
+            }
+            self.post_json("/api/runs", Some(&body)).await
         }
     }
 
-    pub async fn assign_agent_work_with_id(
+    pub async fn send_direct_message(
         &self,
         agent_id: &str,
         message: &str,
         request_id: &str,
+        question_id: Option<&str>,
     ) -> Result<Value, ApiError> {
+        let mut body = json!({"message": message, "requestId": request_id});
+        if let Some(id) = question_id {
+            body["questionId"] = json!(id);
+        }
         self.post_json(
-            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
-            Some(&json!({"message": message, "requestId": request_id})),
+            &format!("/api/bots/{}/messages", Self::path_segment(agent_id)),
+            Some(&body),
         )
         .await
     }
@@ -731,85 +713,6 @@ impl ApiClient {
         self.get("/api/bots").await
     }
 
-    pub async fn task_retention(&self) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
-        self.get("/api/tasks/retention").await
-    }
-
-    pub async fn update_task_retention(
-        &self,
-        policy: crate::models::TaskRetentionPolicy,
-    ) -> Result<crate::models::TaskRetentionPolicy, ApiError> {
-        self.send_json(Method::PUT, "/api/tasks/retention", Some(&json!(policy)))
-            .await
-    }
-
-    pub async fn keep_task(&self, id: &str, keep: bool) -> Result<Value, ApiError> {
-        self.send_json(
-            Method::PUT,
-            &format!("/api/tasks/{}/keep", Self::path_segment(id)),
-            Some(&json!({"keep":keep})),
-        )
-        .await
-    }
-
-    pub async fn link_evidence(&self, id: &str, url: &str) -> Result<Value, ApiError> {
-        self.post_json(
-            &format!("/api/tasks/{}/evidence", Self::path_segment(id)),
-            Some(&json!({"url":url})),
-        )
-        .await
-    }
-
-    pub async fn list_tasks(&self) -> Result<BotTaskListResponse, ApiError> {
-        self.get("/api/tasks").await
-    }
-
-    /// The status of every GitHub pull request linked to a task, as the server last saw it.
-    pub async fn task_pull_requests(&self) -> Result<crate::models::TrackedPulls, ApiError> {
-        self.get("/api/tasks/pull-requests").await
-    }
-
-    pub async fn delete_completed_task(&self, id: &str) -> Result<(), ApiError> {
-        let path = format!("/api/tasks/{}/completed", Self::path_segment(id));
-        self.send_json::<Value>(Method::DELETE, &path, None).await?;
-        Ok(())
-    }
-
-    pub async fn list_task_notes(&self, id: &str) -> Result<BotTaskNotesResponse, ApiError> {
-        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
-        self.get(&path).await
-    }
-
-    pub async fn add_task_note(
-        &self,
-        id: &str,
-        body: &str,
-        reply_to_note_id: Option<&str>,
-    ) -> Result<BotTaskNote, ApiError> {
-        let path = format!("/api/tasks/{}/notes", Self::path_segment(id));
-        let mut payload = json!({ "body": body });
-        if let Some(reply_id) = reply_to_note_id.filter(|s| !s.trim().is_empty()) {
-            payload["replyToNoteId"] = json!(reply_id);
-        }
-        self.send_json(Method::POST, &path, Some(&payload)).await
-    }
-
-    pub async fn update_task(
-        &self,
-        id: &str,
-        patch: &UpdateBotTaskPatch,
-    ) -> Result<BotTask, ApiError> {
-        let path = format!("/api/tasks/{}", Self::path_segment(id));
-        let payload = serde_json::to_value(patch)
-            .map_err(|err| ApiError::new(err.to_string(), None, None))?;
-        self.send_json(Method::PATCH, &path, Some(&payload)).await
-    }
-
-    pub async fn dispatch_task(&self, id: &str) -> Result<Value, ApiError> {
-        let path = format!("/api/tasks/{}/dispatch", Self::path_segment(id));
-        self.send_json(Method::POST, &path, Some(&json!({}))).await
-    }
-
     pub async fn get_attention(&self) -> Result<AttentionResponse, ApiError> {
         self.get("/api/attention").await
     }
@@ -899,13 +802,13 @@ impl ApiClient {
             .await
     }
 
-    /// Changes only the editable personality body, including an empty body to clear it.
-    pub async fn update_agent_personality(
+    /// Changes only the bot's instructions, including an empty body to clear them.
+    pub async fn update_agent_instructions(
         &self,
         agent_id: &str,
-        personality: &str,
+        instructions: &str,
     ) -> Result<AgentSummary, ApiError> {
-        self.update_agent_fields(agent_id, json!({ "systemPrompt": personality }))
+        self.update_agent_fields(agent_id, json!({ "systemPrompt": instructions }))
             .await
     }
 
@@ -953,19 +856,6 @@ impl ApiClient {
             let _ = write!(path, "&before={}", Self::path_segment(cursor));
         }
         self.get(&path).await
-    }
-
-    pub async fn assign_agent_work(
-        &self,
-        agent_id: &str,
-        message: &str,
-    ) -> Result<Value, ApiError> {
-        let body = json!({ "message": message });
-        self.post_json(
-            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
-            Some(&body),
-        )
-        .await
     }
 
     // --- Settings / Providers / Metrics / Usage ---
@@ -1140,7 +1030,8 @@ mod agent_update_tests {
         for field in [
             json!({"displayName": "Dino"}),
             json!({"description": ""}),
-            json!({"systemPrompt": "Kind"}),
+            json!({"systemPrompt": "Be concise.\n\n## Duties\nReview articles."}),
+            json!({"systemPrompt": ""}),
             json!({"avatar": {"shape": "circle"}}),
         ] {
             let (method, path, body) = agent_update_request("main", field.clone());

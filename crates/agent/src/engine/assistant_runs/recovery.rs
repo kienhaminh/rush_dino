@@ -45,6 +45,9 @@ impl AgentEngine {
                 )
                 .await
             {
+                if recovery.conversation_id.starts_with("telegram-dm:") {
+                    engine.finish_dm_attempt(&recovery.failed_run_id).await;
+                }
                 tracing::warn!(
                     failed_run_id = %recovery.failed_run_id,
                     conversation_id = %recovery.conversation_id,

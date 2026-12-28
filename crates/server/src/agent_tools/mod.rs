@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
 use rushdino_common::{AppError, Result};
 
+mod artifact;
 pub mod browser;
 pub mod channel_history;
 mod channel_profile;
@@ -34,12 +35,23 @@ impl ToolContributor for ServerCoreToolContributor {
         ToolSource::ServerCore
     }
 
+    fn channel_memory(&self) -> Option<Arc<dyn rushdino_agent::tool_registry::ChannelMemory>> {
+        Some(Arc::new(channels::ChatMemory::new(
+            self.pool.clone(),
+            self.channel_platforms.clone(),
+        )))
+    }
+
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(context_source::ContextSource {
                 pool: self.pool.clone(),
                 audio_transcriber: self.audio_transcriber.clone(),
             }),
+            Arc::new(artifact::ArtifactTool::new(crate::spaces::SpaceStore::new(
+                self.pool.clone(),
+                self.data_dir.clone(),
+            ))),
             Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -50,10 +62,6 @@ impl ToolContributor for ServerCoreToolContributor {
             )),
             Arc::new(vision::ViewImage(self.data_dir.clone())),
             Arc::new(vision::RenderPreview(self.data_dir.clone())),
-            Arc::new(channels::ChannelMemoryTool::new(
-                self.pool.clone(),
-                self.channel_platforms.clone(),
-            )),
             Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
@@ -90,12 +98,13 @@ fn yaml_matches_tool_arguments() {
     use rushdino_agent::tool_catalog::check_schema;
     check_schema::<browser::BrowserTool>();
     check_schema::<channel_history::ChannelHistoryTool>();
-    check_schema::<channels::ChannelMemoryTool>();
+
     check_schema::<channel_profile::ChannelProfileTool>();
     check_schema::<channels::ChannelRolesTool>();
     check_schema::<channel_send::ChannelSendTool>();
     check_schema::<context_source::ContextSource>();
     check_schema::<vision::RenderPreview>();
+    check_schema::<artifact::ArtifactTool>();
     check_schema::<spaces::SpaceTool>();
     check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();

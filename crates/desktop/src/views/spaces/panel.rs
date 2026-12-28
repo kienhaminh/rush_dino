@@ -23,8 +23,18 @@ impl SpacesView {
             .border_color(rush.hair)
             .overflow_y_scroll()
             .track_scroll(&self.panel_scroll)
-            // 13px puts the first label on the files column's first label line.
-            .child(v_flex().w_full().px_4().pt(px(13.0)).pb_4().child(section))
+            // Match the top padding and centre line of the Files toolbar.
+            .child(
+                v_flex()
+                    .w_full()
+                    .px_4()
+                    .pt(px(8.)
+                        + (crate::theme::TOOLBAR_HEIGHT
+                            - crate::theme::line_height(TYPE_SECONDARY))
+                            / 2.)
+                    .pb_4()
+                    .child(section),
+            )
             .into_any_element()
     }
 

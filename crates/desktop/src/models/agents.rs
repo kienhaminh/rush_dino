@@ -85,13 +85,9 @@ pub struct AgentSummary {
     #[serde(default)]
     pub system_prompt: String,
     #[serde(default)]
-    pub rules: Option<String>,
-    #[serde(default)]
     pub inbox_enabled: bool,
     #[serde(default)]
     pub data_capable: bool,
-    #[serde(default)]
-    pub claim_tags: Option<String>,
     #[serde(default)]
     pub temperament: Option<String>,
     #[serde(default)]
@@ -100,12 +96,6 @@ pub struct AgentSummary {
     pub avatar: Option<Value>,
     #[serde(default)]
     pub team_role: Option<String>,
-    /// Stable ID of the bot this one reports to (legacy servers may use `main`).
-    #[serde(default)]
-    pub reports_to: Option<String>,
-    /// Whether this bot's auto-pull of its next board task is paused.
-    #[serde(default)]
-    pub autopull_paused: bool,
     #[serde(default)]
     pub model_tier: Option<String>,
     #[serde(default)]
@@ -173,10 +163,10 @@ pub struct PersistAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub system_prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,8 +178,6 @@ pub struct PersistAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inbox_enabled: Option<bool>,
     pub data_capable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim_tags: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperament: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,80 +191,49 @@ pub struct PersistAgentRequest {
     pub create: bool,
 }
 
-/// The direct manager of `id` among `agents`; Main when unset or unknown.
-#[cfg(test)]
-fn manager_in<'a>(agents: &'a [AgentSummary], agent: &'a AgentSummary) -> &'a str {
-    agent
-        .reports_to
-        .as_deref()
-        .filter(|m| *m != agent.id && agents.iter().any(|a| a.id == *m))
-        .unwrap_or("main")
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionItem {
+    pub id: String,
+    pub title: String,
 }
 
-/// Every bot below `id` in the reporting lines (not `id` itself). Main has everyone below it.
-#[cfg(test)]
-pub fn bots_below(agents: &[AgentSummary], id: &str) -> std::collections::HashSet<String> {
-    let mut below = std::collections::HashSet::new();
-    if id == "main" || agents.iter().any(|a| a.id == id && a.is_main()) {
-        below.extend(agents.iter().filter(|a| !a.is_main()).map(|a| a.id.clone()));
-        return below;
-    }
-    let mut stack = vec![id.to_owned()];
-    while let Some(cur) = stack.pop() {
-        for a in agents
-            .iter()
-            .filter(|a| !a.is_main() && manager_in(agents, a) == cur)
-        {
-            if a.id != id && below.insert(a.id.clone()) {
-                stack.push(a.id.clone());
-            }
-        }
-    }
-    below
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AttentionResponse {
+    #[serde(default)]
+    pub items: Vec<AttentionItem>,
 }
 
-/// Peer bots in team order: each manager followed by the bots that report to it, siblings by
-/// name, with how many levels each sits below Main (1 for a bot directly under Main).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTelegramStatus {
+    pub state: String,
+    #[serde(default)]
+    pub bot_username: Option<String>,
+}
+
+/// Telegram row status line (web `BotCommunication`).
+pub fn telegram_summary(status: Option<&BotTelegramStatus>) -> String {
+    let username = status
+        .and_then(|s| s.bot_username.as_deref())
+        .filter(|u| !u.is_empty());
+    match (status.map(|s| s.state.as_str()), username) {
+        (Some("connected"), Some(user)) => format!("Connected as @{user}"),
+        (Some("pairing"), Some(user)) => format!("Waiting to pair (@{user})"),
+        (Some("disconnected"), Some(user)) => format!("Off (@{user})"),
+        (Some("connected"), None) => "Connected".to_owned(),
+        (Some("pairing"), None) => "Waiting to pair".to_owned(),
+        (Some("error"), _) => "Connection error".to_owned(),
+        _ => "Chat with this bot".to_owned(),
+    }
+}
+
+/// Peer bots in flat alphabetical team order (all peers sit at depth 1).
 pub fn team_order<'a>(
-    agents: &'a [AgentSummary],
+    _agents: &'a [AgentSummary],
     peers: &[&'a AgentSummary],
 ) -> Vec<(&'a AgentSummary, usize)> {
-    use std::collections::{HashMap, HashSet};
-    // The roster is redrawn during animation. Index reporting lines once per
-    // render so a deep team never scans the entire roster for each child.
-    let ids: HashSet<&str> = peers.iter().map(|a| a.id.as_str()).collect();
-    let mut reports: HashMap<&str, Vec<&AgentSummary>> = HashMap::new();
-    let available: HashSet<&str> = agents.iter().map(|a| a.id.as_str()).collect();
-    for &peer in peers {
-        let parent = peer
-            .reports_to
-            .as_deref()
-            .filter(|m| *m != peer.id && ids.contains(m) && available.contains(m))
-            .unwrap_or("main");
-        reports.entry(parent).or_default().push(peer);
-    }
-    for children in reports.values_mut() {
-        children.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
-    }
-    let mut seen = HashSet::with_capacity(peers.len());
-    let mut out = Vec::with_capacity(peers.len());
-    let mut pending = Vec::new();
-    if let Some(roots) = reports.remove("main") {
-        pending.extend(roots.into_iter().rev().map(|bot| (bot, 1)));
-    }
-    while let Some((bot, depth)) = pending.pop() {
-        if seen.insert(bot.id.as_str()) {
-            out.push((bot, depth));
-            if let Some(children) = reports.remove(bot.id.as_str()) {
-                pending.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
-            }
-        }
-    }
-    // Anything left (a reporting cycle) still shows, at the top level.
-    for peer in peers {
-        if seen.insert(peer.id.as_str()) {
-            out.push((peer, 1));
-        }
-    }
-    out
+    let mut out: Vec<&'a AgentSummary> = peers.to_vec();
+    out.sort_by_cached_key(|a| (a.name.to_ascii_lowercase(), &a.id));
+    out.into_iter().map(|bot| (bot, 1)).collect()
 }

@@ -175,12 +175,13 @@ fn render_inspector(
         parts::kv_row("Used by", bots, rush),
         parts::kv_row(
             "Kind",
-            if skill.is_built_in {
-                "Built-in"
+            if let Some(plugin) = skill.plugin_id.as_deref() {
+                format!("Plugin ({plugin})")
+            } else if skill.is_built_in {
+                "Built-in".to_owned()
             } else {
-                "Yours"
-            }
-            .to_owned(),
+                "Yours".to_owned()
+            },
             rush,
         ),
         parts::kv_row(
@@ -237,7 +238,7 @@ fn render_inspector(
         "Skill".to_owned(),
         body,
         floating,
-        cx.listener(|this, _, window, cx| this.select(None, window, cx)),
+        cx.weak_entity(),
         rush,
         shadow,
     )

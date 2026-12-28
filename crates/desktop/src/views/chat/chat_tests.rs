@@ -43,16 +43,12 @@ fn make_agent(id: &str, name: &str) -> AgentSummary {
         workspace: String::new(),
         description: format!("{name} description"),
         system_prompt: String::new(),
-        rules: None,
         inbox_enabled: false,
         data_capable: false,
-        claim_tags: None,
         temperament: None,
         color: None,
         avatar: None,
         team_role: None,
-        reports_to: None,
-        autopull_paused: false,
         model_tier: None,
         profile_id: None,
         model: None,
@@ -619,19 +615,78 @@ fn a_turn_a_bot_started_names_its_senders_not_the_operator() {
     );
     let batch = "[Started by agent team, not the user]\n\nIncoming team updates (3 deliverables).\n\n\
                  ### Message from `reviewer`\nFrom: reviewer\n\nok\n\n\
+                 ### Message from `system:process`\nFrom: system:process\n\nexited\n\n\
                  ### Message from `builder`\nFrom: builder\n\nok\n\n\
                  ### Message from `reviewer`\nFrom: reviewer\n\nmore";
     assert_eq!(
         turn_senders(batch),
         Some(vec!["reviewer".to_owned(), "builder".to_owned()])
     );
-    for actor in ["recovery", "loop", "channel:c1", "trigger:t1"] {
+    let system_only_batch = "[Started by agent team, not the user]\n\n\
+                             ### Message from `system:process`\nFrom: system:process\n\nexited";
+    assert_eq!(turn_senders(system_only_batch), Some(Vec::new()));
+    for actor in [
+        "recovery",
+        "loop",
+        "channel:c1",
+        "trigger:t1",
+        "system:process",
+        "system:board",
+        "system:greeting",
+        "system:group",
+        "system:room",
+    ] {
         assert_eq!(
             turn_senders(&format!("[Started by agent {actor}, not the user]\n\nbody")),
             Some(Vec::new()),
             "{actor} is the app, not a bot"
         );
     }
+}
+
+#[test]
+fn system_process_wake_renders_no_team_note_or_operator_bubble() {
+    use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
+
+    let options = build_bot_options(&[]);
+    let main_bot = &active_bot_option(&options, None);
+    let history = vec![
+        make_msg("u1", ChatRole::User, "dựng video"),
+        make_msg("a1", ChatRole::Assistant, "Mình đã giao cho Minh."),
+        make_msg(
+            "u2",
+            ChatRole::User,
+            "[Started by agent system:process, not the user]\n\nBackground process exited.",
+        ),
+    ];
+    let plan = build_transcript_plan(
+        main_bot,
+        &history,
+        &[],
+        &[],
+        &[],
+        None,
+        &[],
+        60,
+        false,
+        false,
+    );
+
+    let operator_bubbles: Vec<&str> = plan
+        .rows
+        .iter()
+        .filter_map(|row| match row {
+            TranscriptRow::MainUserTurn { id, .. } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(operator_bubbles, ["u1"]);
+    assert!(
+        !plan
+            .rows
+            .iter()
+            .any(|row| matches!(row, TranscriptRow::TeamNote { .. }))
+    );
 }
 
 #[test]
@@ -771,7 +826,6 @@ fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
     main.slug = "main".into();
     let mut peer = make_agent("22222222-2222-2222-2222-222222222222", "Builder");
     peer.slug = "builder".into();
-    peer.reports_to = Some(main.id.clone());
     let agents = vec![main.clone(), peer.clone()];
     let options = build_bot_options(&agents);
     assert_eq!(options.len(), 2);
@@ -787,7 +841,6 @@ fn uuid_main_uses_home_and_peers_keep_uuid_identity() {
         crate::models::agent_display_name("33333333-3333-4333-8333-333333333333", &agents),
         "Deleted bot"
     );
-    assert_eq!(crate::models::bots_below(&agents, &main.id).len(), 1);
     assert_eq!(crate::models::team_order(&agents, &[&peer])[0].1, 1);
     assert_eq!(
         super::bot_form::new_bot_id("Builder", &agents).as_deref(),

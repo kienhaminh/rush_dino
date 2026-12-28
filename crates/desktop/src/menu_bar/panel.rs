@@ -16,12 +16,12 @@ use super::brief::{Brief, DINO, Line, Opens, bot_name, brief};
 use super::model;
 use super::shape::{Outline, PANEL_WIDTH, Trail, ground, sheet_origin};
 use crate::app_menu::{
-    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoSpaces, NewConversation,
-    OpenSettings, Quit,
+    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces,
+    NewConversation, OpenSettings, Quit,
 };
 use crate::client::dictation::DictationPhase;
 use crate::models::AgentSummary;
-use crate::state::{AppState, NavSection, ServerStatus, SettingsSectionKind};
+use crate::state::{AppState, ServerStatus, SettingsSectionKind};
 use crate::theme::{
     self, ActiveRushTheme as _, DotTone, RushTheme, TYPE_BODY, TYPE_MICRO, TYPE_SECONDARY,
     TypeScale as _,
@@ -332,7 +332,6 @@ impl PanelView {
             || ("RushDino".to_owned(), String::new()),
             |brief| brief.headline(&dino),
         );
-        let app_state = self.app_state.clone();
         h_flex()
             .w_full()
             .flex_shrink_0()
@@ -355,27 +354,15 @@ impl PanelView {
                     }),
             )
             .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .gap_1p5()
-                    .child(
-                        theme::round_icon("menu-bar-board", KitIcon::Columns3, "Board", rush)
-                            .on_click(move |_, _, cx| {
-                                app_state.update(cx, |state, cx| {
-                                    state.navigate(NavSection::Board, cx);
-                                });
-                                super::show_app(cx);
-                            }),
+                h_flex().flex_shrink_0().gap_1p5().child(
+                    theme::round_icon(
+                        "menu-bar-open-app",
+                        KitIcon::AppWindow,
+                        "Open RushDino",
+                        rush,
                     )
-                    .child(
-                        theme::round_icon(
-                            "menu-bar-open-app",
-                            KitIcon::AppWindow,
-                            "Open RushDino",
-                            rush,
-                        )
-                        .on_click(|_, _, cx| super::show_app(cx)),
-                    ),
+                    .on_click(|_, _, cx| super::show_app(cx)),
+                ),
             )
             .into_any_element()
     }
@@ -387,11 +374,9 @@ impl PanelView {
         let mut parts: Vec<AnyElement> = Vec::new();
         let lines = |lines: &[Line], shown: usize, tone: Option<DotTone>| -> Vec<AnyElement> {
             let shown = shown_of(lines.len(), shown);
-            let more = lines.len() - shown;
             lines[..shown]
                 .iter()
                 .map(|line| self.line(line, tone, &rush, cx))
-                .chain((more > 0).then(|| self.more(more, &rush)))
                 .collect()
         };
         if !brief.stuck.is_empty() {
@@ -437,7 +422,6 @@ impl PanelView {
         let short = line.says.is_empty();
         let size = if short { SMALL_FACE } else { FACE };
         let (key, opens) = match &line.opens {
-            Opens::Task(id) => (id, self.opens_task(id.clone())),
             Opens::Chat(bot) => (bot, self.opens_chat(bot.clone())),
         };
         let agent = line
@@ -547,40 +531,10 @@ impl PanelView {
             .into_any_element()
     }
 
-    /// The rest of a long list is on the Board.
-    fn more(&self, more: usize, rush: &RushTheme) -> AnyElement {
-        let app_state = self.app_state.clone();
-        h_flex()
-            .pl(INSET - ROW_SIDE + px(FACE + FACE_GAP))
-            .h(SHORT_LINE_HEIGHT)
-            .items_center()
-            .child(
-                theme::note(format!("{more} more on the Board"), rush)
-                    .id("menu-bar-more")
-                    .cursor_pointer()
-                    .hover(|note| note.text_color(rush.text))
-                    .on_click(move |_, _, cx| {
-                        app_state.update(cx, |state, cx| state.navigate(NavSection::Board, cx));
-                        super::show_app(cx);
-                    }),
-            )
-            .into_any_element()
-    }
-
     fn opens_chat(&self, bot: String) -> Click {
         let app_state = self.app_state.clone();
         Box::new(move |_, _, cx| {
             app_state.update(cx, |state, cx| state.open_bot_chat(bot.clone(), cx));
-            super::show_app(cx);
-        })
-    }
-
-    fn opens_task(&self, task: String) -> Click {
-        let app_state = self.app_state.clone();
-        Box::new(move |_, _, cx| {
-            app_state.update(cx, |state, cx| {
-                state.open_board_task(Some(task.clone()), cx);
-            });
             super::show_app(cx);
         })
     }
@@ -958,9 +912,10 @@ impl Render for PanelView {
             .on_action(|action: &CheckForUpdates, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoHome, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoBrain, _, cx| super::in_app(action, cx))
-            .on_action(|action: &GoBoard, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoChannels, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoSpaces, _, cx| super::in_app(action, cx))
+            .on_action(|action: &GoPlugins, _, cx| super::in_app(action, cx))
+            .on_action(|action: &GoBoard, _, cx| super::in_app(action, cx))
             // The window reaches further than the sheet: a press there is one beside the panel.
             .on_any_mouse_down(move |press, _, cx| {
                 if !outline.sheet.contains(&press.position) {

@@ -27,11 +27,11 @@ pub enum AgentsAction {
     },
     /// Persist a new or edited teammate on this machine
     Create(Box<CreateAgentArgs>),
-    /// Update an existing bot's name, prompt, skills, model, or settings
+    /// Update an existing bot's name, role, instructions, skills, model, or settings
     #[command(aliases = ["edit", "rename"])]
     Update(Box<UpdateAgentArgs>),
-    /// Assign work to a named teammate
-    Assign {
+    /// Send a direct message to a teammate
+    Message {
         id: String,
         #[arg(long)]
         message: String,
@@ -48,17 +48,21 @@ pub enum AgentsAction {
 
 #[derive(clap::Args, Debug)]
 pub struct CreateAgentArgs {
+    /// Bot name or mention slug. Set the role separately with --team-role
     #[arg(long, alias = "slug")]
     pub name: String,
+    /// Personal name shown in chat (1-40 characters)
     #[arg(long)]
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (1-40 chars)
+    #[arg(long = "team-role", alias = "position")]
+    pub team_role: Option<String>,
+    /// One-line summary for teammates (up to 160 characters)
     #[arg(long)]
     pub description: Option<String>,
+    /// Markdown instructions for the bot, including work style and ongoing duties
     #[arg(long, alias = "system-prompt")]
     pub prompt: Option<String>,
-    /// Self-declared operating rules and peer permissions
-    #[arg(long)]
-    pub rules: Option<String>,
     #[arg(long)]
     pub icon: Option<String>,
     /// Installed skills to attach, comma-separated
@@ -89,22 +93,24 @@ pub struct CreateAgentArgs {
 #[derive(clap::Args, Debug)]
 pub struct UpdateAgentArgs {
     pub id: String,
+    /// Personal name shown in chat (1-40 characters). Set the role separately with --team-role
     #[arg(long)]
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (1-40 chars)
+    #[arg(long = "team-role", alias = "position")]
+    pub team_role: Option<String>,
+    /// One-line summary for teammates (up to 160 characters)
     #[arg(long)]
     pub description: Option<String>,
+    /// Replace the bot's Markdown instructions, including work style and ongoing duties
     #[arg(long = "system-prompt", alias = "prompt")]
     pub system_prompt: Option<String>,
-    #[arg(long)]
-    pub rules: Option<String>,
     #[arg(long)]
     pub skills: Option<String>,
     #[arg(long)]
     pub icon: Option<String>,
     #[arg(long)]
     pub color: Option<String>,
-    #[arg(long)]
-    pub claim_tags: Option<String>,
     /// fast, balanced or deep
     #[arg(long)]
     pub model_tier: Option<String>,
@@ -140,11 +146,22 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 for item in &items {
                     let id = item["id"].as_str().unwrap_or("-");
                     let display_name = item["name"].as_str().unwrap_or("-");
+                    let team_role = item["teamRole"].as_str().unwrap_or("");
                     let emoji = item["emoji"].as_str().unwrap_or("🤖");
-                    let role = item["description"].as_str().unwrap_or("");
-                    println!("  {} {} ({})", emoji, display_name.bold(), id.dimmed());
-                    if !role.is_empty() {
-                        println!("      {}", role.dimmed());
+                    let description = item["description"].as_str().unwrap_or("");
+                    if team_role.is_empty() {
+                        println!("  {} {} ({})", emoji, display_name.bold(), id.dimmed());
+                    } else {
+                        println!(
+                            "  {} {} [{}] ({})",
+                            emoji,
+                            display_name.bold(),
+                            team_role.dimmed(),
+                            id.dimmed()
+                        );
+                    }
+                    if !description.is_empty() {
+                        println!("      {}", description.dimmed());
                     }
                 }
                 println!("\n{} {} agents", "✔".green(), items.len());
@@ -154,9 +171,9 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let CreateAgentArgs {
                 name,
                 display_name,
+                team_role,
                 description,
                 prompt,
-                rules,
                 icon,
                 skills,
                 temperament,
@@ -170,12 +187,14 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let mut body = json!({
                 "name": name,
                 "displayName": display_name,
-                "rules": rules,
                 "skills": skills,
                 "temperament": temperament,
                 "modelTier": model_tier,
                 "create": new,
             });
+            if let Some(team_role) = team_role {
+                body["teamRole"] = json!(team_role);
+            }
             if let Some(description) = description {
                 body["description"] = json!(description);
             }
@@ -211,13 +230,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let UpdateAgentArgs {
                 id,
                 display_name,
+                team_role,
                 description,
                 system_prompt,
-                rules,
                 skills,
                 icon,
                 color,
-                claim_tags,
                 model_tier,
                 profile_id,
                 model,
@@ -228,13 +246,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             let mut body = Map::new();
             for (key, value) in [
                 ("displayName", display_name),
+                ("teamRole", team_role),
                 ("description", description),
                 ("systemPrompt", system_prompt),
-                ("rules", rules),
                 ("skills", skills),
                 ("icon", icon),
                 ("color", color),
-                ("claimTags", claim_tags),
                 ("modelTier", model_tier),
                 ("profileId", profile_id),
                 ("model", model),
@@ -265,10 +282,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 saved_id.dimmed()
             );
         }
-        AgentsAction::Assign { id, message, json } => {
+        AgentsAction::Message { id, message, json } => {
             let data = client
                 .post(
-                    &format!("/api/bots/{}/assign", segment(&id)),
+                    &format!("/api/bots/{}/messages", segment(&id)),
                     json!({ "message": message }),
                 )
                 .await?;
@@ -276,12 +293,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 return print_json(&data);
             }
             let agent = data["agentId"].as_str().unwrap_or(&id);
-            let assignment = data["assignmentId"].as_str().unwrap_or("-");
+            let message_id = data["messageId"].as_str().unwrap_or("-");
             println!(
-                "{} assigned to {} ({})",
+                "{} message sent to {} ({})",
                 "✔".green(),
                 agent.bold(),
-                assignment.dimmed()
+                message_id.dimmed()
             );
         }
         AgentsAction::Get { id, json } => {
@@ -302,7 +319,11 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
             );
             println!("  {}: {}", "Display Name".dimmed(), display_name);
             println!("  {}: {}", "ID".dimmed(), agent_id);
-            for (label, key) in [("Description", "description"), ("Rules", "rules")] {
+            for (label, key) in [
+                ("Team role", "teamRole"),
+                ("Description", "description"),
+                ("Instructions", "systemPrompt"),
+            ] {
                 if let Some(val) = bot[key].as_str().map(str::trim).filter(|s| !s.is_empty()) {
                     println!("  {}: {}", label.dimmed(), val);
                 }

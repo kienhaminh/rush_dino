@@ -1,6 +1,7 @@
 pub mod app_menu;
 pub mod assets;
 pub mod brand_logos;
+pub mod browser;
 pub mod client;
 pub mod content_render;
 pub mod desktop_install;
@@ -18,6 +19,8 @@ pub mod operator_avatar;
 pub mod shell;
 pub mod state;
 pub mod theme;
+#[cfg(target_os = "macos")]
+mod toolbar_glass;
 pub mod updates;
 pub mod vibrancy;
 pub mod views;

@@ -116,7 +116,6 @@ const INSPECT_ALIASES: &[(&str, &str, &str)] = &[
     ),
     ("agents", "/api/bots", "Configured peer bots"),
     ("bots", "/api/bots", "Configured peer bots"),
-    ("tasks", "/api/tasks", "Kanban board bot tasks"),
     ("channels", "/api/channels", "Outside channels"),
     ("groups", "/api/groups", "Group conversations"),
     ("runs", "/api/runs", "Runs list"),

@@ -10,20 +10,51 @@ RushDino starts with **Dino** (Main), your primary assistant. Whenever a workflo
 ```mermaid
 flowchart LR
   Operator["You (Operator)"] --> Dino["Dino (Main)"]
-  Dino -->|Delegate task| Peer["Peer Teammate"]
-  Peer -->|Result / Review| Dino
+  Dino <-->|Direct message| Peer["Peer Teammate"]
+  Peer <-->|Group chat| Other["Another Peer"]
   Operator -. Direct chat .-> Peer
 ```
 
-- **Main conversation:** Talk to Dino in one continuous thread. Dino answers directly or delegates subtasks to teammates and brings the answer back in its own voice.
+- **Main conversation:** Talk to Dino in one continuous thread. Dino is an equal peer bot except it cannot be deleted, and serves as the default landing chat.
 - **Direct chats:** Open a private conversation with any peer teammate when you want to work with them one-on-one.
-- **Group chats:** Bring multiple bots into a shared thread — see [Groups](groups.md).
+- **Group chats:** Bots can create or use a shared thread when several teammates need to coordinate — see [Groups](groups.md).
 
-Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table. When a bot needs a decision from you on Desktop, it asks one question with a few choices instead of a plain-text list. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
+Dino and teammates reply concisely in their own voices, group related thoughts into short paragraphs, and lead with the revised text when you ask for a rewrite. Structured tables, data, code, and images are placed in clean standalone blocks so they render on their own inside the message thread. The copy button at a table's top right copies its contents, ready to paste into a spreadsheet. A table too wide for the chat scrolls sideways, and the button beside it opens the whole table. For a decision with clear alternatives on Desktop, a bot can offer choices. Pick a choice, or answer in your own words in the chat box. Anything you would type, such as a name or a link, the bot asks in its message and you reply in the chat.
+
+Direct desktop requests use the same permission checks for every bot. A title never grants access to another bot’s schedules or unrestricted chat history. Use Settings to recover a paused bot.
+
+## Board
+
+Ask any bot in its direct chat or a group to work in the background. For example, “Draft two independent versions of the product announcement and bring each back here.” A bot can work on two tasks at a time while you keep chatting. Quick questions can stay in chat.
+
+When a decision affects the outcome, your bot can inspect the source, recommend an approach and ask you to confirm it. Say “you decide” to delegate that choice. Routine checks continue without repeated questions.
+
+Bots can find available specialists by role and ask them to check a proposal or take on part of the work. In a group, they can only assign work to members. A bot working on an assignment can check its own progress and its direct assignments. The bot handling your request weighs conflicting recommendations and explains significant trade-offs.
+
+Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Each card shows one assignment and the bot handling it. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
+
+Select a card to open **Task Details** in a drawer over the right side of the board. The columns keep their width and position. Review the result, waiting reason and related assignments without leaving the board. Select another visible card to switch tasks, or close the panel to see the full board. Use the original chat to change the brief, reassign work or cancel it. Revising instructions keeps the task title unless you rename it. If multiple questions are pending, use the question controls or specify which task you mean. A group’s Stop button only stops the discussion.
+
+### Review a submission
+
+When a bot submits a final result, you receive the draft in the original chat. Open the card in **In review** on the desktop Board.
+
+- Compare the result and any saved files with **Completion Criteria**. If the task has no separate criteria, use its brief. Check each item, then choose **Accept** to move that version to **Done**.
+- To return the work, choose **Request Changes**, describe what needs fixing and select **Send Feedback**. The same card returns to the queue. Open **Review History** to compare earlier submissions and feedback. Each new version needs a fresh decision.
+
+When one bot assigns work to another, the assigning bot reviews the submission before dependent work can proceed. If that review needs file inspection or human judgment, or the bot cannot reach a decision after two rounds of changes, review the assignment yourself on the Board. Internal steps a bot assigns to itself can complete automatically. Existing tasks keep their previous completion behavior.
+
+### Working together
+
+Grouping tasks keeps related work together. A prerequisite determines when work can start. Independent tasks can run together, even for the same bot. A blocked task releases its slot. Check the reason on the Board and answer in the original conversation.
+
+Each task gets its own working conversation. Include necessary facts in the brief. A task does not inherit the full chat history or desktop permissions. A bot can divide work into child tasks and combine their results. When your bot assigns parts of the same request to teammates, it collects their findings and replies in the original chat. If someone needs your input, it can gather the blockers into a single question.
+
+In a direct desktop chat, a bot can give a reviewer read-only access to specific My Space files you named or it already checked in that chat. Reviewers can inspect a saved MP4. They cannot browse the rest of the folder, edit the original or pass along additional files. A changed file needs a fresh assignment. If delivery is blocked or uncertain, check the destination before requesting another copy.
 
 ## Bot details
 
-Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name or label to reveal its edit icon. The **Personality** row previews the first line of the bot's personality. Click the row to read or edit the full text.
+Select a bot in the left sidebar, then click its name above the chat, or the button at the top right of the window, to open the right sidebar. The same button hides it. Hover over the name to reveal its edit icon. Ask Dino to change the job title. Under **Instructions**, click **Edit** to review or change the bot's Markdown instructions.
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. While the bot works, the portrait shows what it's doing.
 
@@ -31,16 +62,52 @@ A thought bubble means the bot is thinking. A magnifying glass means it's search
 
 In the bot list, the small portraits of bots at work move, so you can see at a glance who is busy. Every other portrait keeps still until you hover over it. With **Reduce Motion** enabled, all portraits show a still pose for each activity. A badge in the bot list means a bot needs your attention.
 
-The sidebar ends with **Configuration** (Personality, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
+The sidebar ends with **Configuration** (Instructions, Telegram, and Model when a model provider is connected). With **Developer mode** enabled, open a message's trace directly from the chat.
 
 ## Creating a teammate
 
-Click **+** beside **Bots** in the sidebar (**New bot**), or ask Dino to create the teammate for you. In Desktop, **New bot** sets the bot's name and portrait; you then refine its role, personality, sources, rules, model tier, and assigned skills in chat or bot settings:
+Ask Dino for a lasting role in your own words. For example, “I'd like someone on the team to review drafts before I publish.” You can also click **+** beside **Bots** in Desktop, choose a name and portrait, and fill in **Job title (optional)** if you want a label beside the name.
 
-1. **Name & identity** — a clear role such as *Reviewer*, *Researcher*, or *Release Helper*, plus a portrait and color.
-2. **Personality & Bot Rules** — a concise personality alongside plain-language rules describing what the bot owns, what it may decide, and when it should escalate. Teammates also maintain private Bot Notes learned across turns.
-3. **Model tier & profile** — configure a fast model for quick checks or a deeper reasoning model for complex work (see [Models & Providers](../models/providers.md)).
-4. **Assigned skills** — attach installed skills the bot loads on demand when relevant.
+Tell Dino what decision you need help with and what could go wrong. For example, “I want to know which customer messages need my attention first. A checkout outage can be urgent even if the customer sounds calm.” Dino can turn that distinction into a specific instruction for your teammate.
+
+- Give your teammate a unique personal name such as *Mai*. Dino sets the name and job title separately. Each can have up to 40 characters on one line. A hyphen within a name like *Jean-Luc* is fine.
+- By default, Dino uses one or two English words for the title. For example, *Developer* may be enough for one bot. With two, *Web Developer* and *iOS Developer* help you choose. You can specify the exact title or ask for titles in another language.
+- Use **Instructions** for the bot’s role, working style, sources, decisions and when to ask you. Teammates can use the public title and one-line description to find the right person.
+- Assign installed skills only when needed. You can also choose a [model tier or profile](../models/providers.md).
+
+## Editing a teammate
+
+Name the teammate and describe what should change.
+
+- “Change Mai’s title to Senior Editor” changes the label beside her name. Her instructions and permissions stay the same.
+- “From now on, have Mai check claims against the sources and leave style edits to me” changes her instructions. Dino can also update her description so teammates know when to involve her.
+- For a single assignment, send the draft to Mai directly.
+
+For a preference, say when it applies. “Usually suggest alternative headlines during a full review” leaves room for a spelling-only request. Try both requests in separate chats to check how Mai responds.
+
+Dino reads the current profile, edits the requested fields and checks the saved result. If someone edited the same profile in the meantime, Dino can re-read it and merge your request. You can check the name, title and instructions in the right sidebar. A bot keeps its temperament once assigned.
+
+## Agreeing on the work
+
+Dino acts as your chief of staff. If you change one detail, Dino keeps the rest of the agreed goal. If you question a recommendation, Dino checks its basis and explains or revises it. When your goal is unclear, the bot asks one or two focused questions at a time and listens before suggesting a direction. It considers who will use the result and what should change for them. It handles routine choices within its expertise and brings you decisions that affect the outcome. If you need ideas, ask it to explore options. After you clarify the request, review the proposed goal, approach and deliverable. Asking Dino to handle a whole project gives it responsibility for the outcome. You can still review the approach before it drafts or assigns work. If you change the scope, Dino should update the plan for review. Providing details alone does not authorize a draft. Give the go-ahead when the plan fits. For advice or a quick calculation, Dino can answer as soon as it has enough information.
+
+After approval, Dino looks for teammates when parts can run in parallel or benefit from an independent check. It combines their work into one answer. Ask Dino to work alone if you prefer.
+
+Asking Dino not to contact anyone still allows public research using non-sensitive queries. Say “use only the material in this chat” to limit research.
+
+When adding a specialist, describe the decisions you want them to own and what a good result looks like. You can review the role before saving. Changing a title alone leaves the duties in place.
+
+## What a bot sees
+
+Each bot starts with its own Markdown profile (`instructions.md`). Dino groups instructions by the decisions the bot makes across tasks. A support bot might have `## Spotting checkout outages` and `## When to alert the on-call team`. Details of today’s outage, who’s investigating and what’s still open stay in the task conversation.
+
+You can choose your own headings or write plain text, which appears under `## Instructions`. If you want a particular report format every time, tell Dino to keep that preference in the instructions.
+
+RushDino supplies the current name under `# Identity`. Leave out the generated name and shared system headings. A rename updates the introduction automatically. Existing **Bot Rules** move into this document on upgrade.
+
+The bot's instructions come first, followed by shared operating instructions and guidance for the current chat. The title and description stay out of the bot's system prompt. Pinned instructions, active policies and explicitly selected skills still apply.
+
+A bot starts with the current conversation and a small set of tools for that environment. It can discover additional permitted tools and [skills](skills.md) as needed. Team rosters, Context Map results and excerpts from other private chats are no longer added to every new chat. Mention the task or conversation you want the bot to look up.
 
 ## Connecting tools
 
@@ -48,30 +115,21 @@ Open **Settings → Connectors**. Choose **Apps** to add a listed service such a
 
 Connected tools are available to every bot. Use the menu beside a connection to manage it or remove it.
 
-## Task handoffs & Board cards
+## Peer coordination & live awareness
 
-Teammates collaborate across **Inbox**, **Kanban board cards**, and [Groups](groups.md) with awareness of the live team roster. Inbox messages carry explicit intent — such as requests, handoffs, questions, review requests, deliverables, or blockers — so bots verify evidence, flag *Must-fix* vs *Optional* issues in reviews, and report back without duplicate acknowledgements.
+All bots (including **Dino**) can receive work directly. They coordinate through the Board and chat.
 
-You can ask Dino to hand work off between bots:
+- **Direct teammate messages (`message_bot`):** Ask a teammate a quick question or share information. Use `tasks` to assign a separate deliverable.
+- **Optional group chats:** Bots decide on their own when multiple teammates need a shared room — see [Groups](groups.md).
+- **Team lookup:** Bots can look up teammates and linked work when they need help or context.
+- **Mid-turn teammate updates:** A group turn can use updates from the same discussion. Private messages stay outside the group. These updates are strictly separate from your own operator instructions.
+- **Soft file/directory overlap guard:** Before editing or writing a file another active bot recently modified in the same file or folder, the first attempt pauses with a heads-up naming that teammate so the bots can check in with each other first; retrying proceeds normally.
+
+You can ask any bot to coordinate with teammates:
 
 > Read the notes from this week's interviews. Draft a short brief, link each finding to its source, and ask the reviewer to flag anything the notes don't support. Save the draft for me to read.
 
 In a bot's chat, the messages bots send each other between two replies show as one line in the header of the reply they led to, such as **Architect and Builder · 3 messages**. Select the line to see each message with its time and first line, and select a message to open the other bot's chat. Messages that no reply has followed yet show as one line of their own.
-
-For multi-step or tracked assignments, bots can create and update **Kanban board cards**, wait on dependencies or document reviews, and report back once the card completes. When Main splits a card over several bots, each result comes back to Main, and you hear from it once the last one is in or when a decision is yours. Open **Board** in the sidebar to check progress while bots work.
-
-### Track work on the Board
-
-The Board and List show four task statuses.
-
-- **To do** includes tasks ready to start.
-- **In progress** includes work waiting on another bot, a dependency or a document review.
-- **Needs you** shows requests for a decision. Reply on the card to let the bot continue.
-- **Completed** shows recently finished work. Select **Reopen** to return a card to To do.
-
-Use **Today**, **Last 7 days**, **Last 30 days** or **All time** to choose a creation period in UTC. Totals include archived cards and counts of deleted completions. The main columns contain live, unarchived cards. Use **Archived** to find older results. Search by title, task ID, label or description. In List, select a column to sort or group by status, assignee or priority.
-
-Bots can register a trigger for a dependency to finish, a document review to be decided or a participant to reply. The server wakes the assigned bot when that event occurs. Other comments leave the trigger intact. A bot that a comment names with `@` can read that card and answer on it, also when the card belongs to another bot. Internal questions between bots stay out of operator alerts. A deadline never grants approval.
 
 ### How bots check their work
 
@@ -81,55 +139,28 @@ A bot tests a result before it says the work is done, in the way that fits the w
 - **An app or a web page:** it runs it and looks at pictures of it, at the size of a computer and of a phone. RushDino also tells the bot about script errors and about a page that runs past the edge of the screen. The bot opens it in a browser of its own, without your sign-ins. It needs a model that can see pictures, and bots on the Antigravity CLI can't see them yet.
 - **A document, research or a change in another service:** it opens the saved file, the source or the service again.
 
-To close a card, a bot says what it tested and what came out. A bot that leaves this out gets the card back once. If it still can't say, the card closes without it, so that work never gets stuck, and whoever reviews the result is told. The answer is in the card's comments, after **Checked:**.
-
 A bot picks its own checks, so ask for one when it matters: "Test it with an empty list too."
 
-### Review and merge a pull request
+### GitHub connector sign-in
 
-Select a card to compare **Deliverables** with the **Summary** and **Evidence**. When a bot asks for your input, check the request below the title. Choose **Reply** on a highlighted comment to answer it in context.
-
-Bots can submit links when completing a task. Choose **Add evidence** for the first link or **Add link** for another web page, commit, document or pull request. A link to a file in a Space opens that file. Use links without embedded credentials or access tokens. Anyone with access to the card may see its links.
-
-The server works on GitHub.com pull requests as the GitHub account signed in on the server's computer, the one the GitHub CLI (`gh`) uses. Nothing is registered in RushDino. If that computer is not signed in, choose **Sign in to GitHub** under the task's pull requests, or **Sign in** on GitHub in **Settings → Connectors**, then enter the one-time code on GitHub and approve. You can also run `gh auth login` there. The environment variable `RUSHDINO_GITHUB_TOKEN`, when set on the server, takes precedence. The GitHub connector gives bots GitHub's tools as the same account. Limit that account to the intended repositories and keep branch protection in place.
-
-While a task is not archived, the server reads its linked pull requests from GitHub every minute. The card and the evidence row show the most pressing state, such as **Checks failing**, **Changes requested**, **Needs review** or **Ready to merge**. The task history records when checks fail or pass again, a review arrives, conflicts appear, or the pull request is merged or closed on GitHub.
-
-1. Attach the canonical URL, for example `https://github.com/owner/repo/pull/42`.
-2. Select the pull request on the card, or **Review** beside the evidence link. The dialog leads with what it does, its state, its size and **Merge…**. Open **Checks**, **Changes** or **Conversation** for the details, or choose **Open on GitHub** to read the full diff.
-3. Choose **Review…**, write a note and choose **Comment**, **Request changes** or **Approve**. GitHub does not let an account approve or request changes on a pull request it opened. When bots push with the same account, comment or merge instead.
-4. Choose **Ready for review** for a draft, or **Update branch** when the pull request is behind its base.
-5. Choose **Merge…**, pick a merge method enabled by the repository and confirm **Merge on GitHub**. Merging appears once GitHub reports the pull request open and clean, with required reviews and checks done. If the commit or destination changes, refresh and review again.
-
-Each action is recorded in the task history.
-
-Merging and completing a task are separate actions. A bot manager can verify the result and request changes. Reopening or editing the assignment or deliverables clears the confirmation.
-
-### Automatic archiving and cleanup
-
-Configure **Task retention** in **Settings → Server**. The server checks at startup and hourly. The default ages are measured from completion.
-
-| Age | What happens |
-| --- | --- |
-| 7 days | The card moves into Archived with its evidence. |
-| 90 days | Eligible cards lose older activity. The latest comment thread, summary and evidence remain. |
-| 180 days | Eligible cards and their remaining notes are deleted. Daily completion counts remain. |
-
-Choose **Keep** to protect history from automatic cleanup. Kept cards still move into Archived. Cards already completed at upgrade start with Keep enabled. Pending verification, unresolved linked pull requests, disputes, recent activity and dependencies can delay cleanup. The cleanup only removes task records and history. Files in Spaces and work hosted on GitHub remain available.
+Bots can use GitHub tools through the GitHub connector in **Settings → Connectors** using the GitHub account signed in on the server's computer (or `RUSHDINO_GITHUB_TOKEN` when set). Choose **Sign in** on GitHub there, enter the one-time code on GitHub, and approve (or run `gh auth login`). Limit that account to the intended repositories and keep branch protection in place.
 
 ## Deleting a teammate
 
-Deleting a peer teammate permanently removes its profile, private workspace, and one-on-one chat history (its Desktop direct chat and any paired Telegram DMs). Shared group chats, channels, and inter-bot task history are preserved. Main (**Dino**) cannot be deleted.
+Deleting a peer teammate permanently removes its profile, private workspace, and one-on-one chat history (its Desktop direct chat and any paired Telegram DMs). Shared group chats, channels, and inter-bot message history are preserved. Main (**Dino**) cannot be deleted.
 
 ## Heartbeat & silent recovery
 
 Main and eligible peer bots wake periodically through **Heartbeat** when SQLite shows pending work or backlog changes (zero model tokens when idle or unchanged during cooldown). Bots inspect their current work and backlog using their normal tools and stay silent unless something needs your attention. Orphaned crashed runs are cleared automatically by the crash watchdog. Configure Heartbeat scheduling and watchdog intervals in **Settings › Background**. See [Routines & Schedules](routines.md#heartbeat--crash-watchdog) for details.
 
-## Async subagents (`fresh` and `fork`)
+## Parallel work on the Board
 
-For focused parallel subtasks within a single conversation, bots can spawn child subagents via the `subagent` tool:
+A bot can work on several tasks at once and keep chatting with you. It can also find specialists by role or skill. Each lookup returns up to five eligible teammates. A group search stays within that group.
 
-- **`fresh` (default):** Starts from a lean isolated background prompt for independent checks or research.
-- **`fork`:** Clones the parent conversation's completed prompt prefix (preserving cache breakpoints) and appends only the subtask without modifying the parent history.
-- **`read_only` mode:** Restricts the child strictly to read-only tools (no file writes, edits, shell commands, or state mutations).
-- **Guardrails:** Subagents run at depth 1 (cannot nest), inherit outside-source taint and Space folder fences, cannot interrupt you with input cards or `send_user`, and are capped by `limits.max_concurrent_subagents` (default `4`, tunable in **Settings › Background**). While active, they appear in a quiet inline strip above the chat composer with a one-click **Stop** button.
+If an open choice would change the plan, the bot can recommend an option and ask you before assigning work that depends on your answer.
+
+A bot usually handles a single deliverable itself. It can ask for an independent specialist check when the answer could change a decision. When a request needs several substantial independent contributions, the bot you asked coordinates them and returns one combined answer in the original chat. In a direct Desktop chat, the coordinating bot keeps recent messages leading up to approval, its working draft and web references from the handoff. Teammates receive their own assignments without this private history. Open a Board card to review the task and return to the original chat to answer questions or stop work. A quick exchange between bots stays in messages.
+
+In direct desktop chat, ask for a reply in chat or a new Markdown document. If you leave the format open, the bot can decide when it combines the results. The bot that delivers the document can create one new file without giving the other bots access to your folders. Missing folders are created as needed. The Board verifies the saved version before sending its link. If the bot omitted a promised file, it gets one more attempt without repeating finished assignments. If a write is still pending, the Board pauses for review. Check the linked computer and the destination before resuming.
+
+Each new assignment gets a title. If a bot omits it, the Board uses the first meaningful line of the request. The coordinating bot starts with short previews of long reports and can read more from its completed assignments. Open a task to see its full result.

@@ -29,7 +29,7 @@ pub const PAGES: [&str; 7] = [
 ];
 
 pub struct Gallery {
-    page: usize,
+    pub(super) page: usize,
     fields: [Entity<InputState>; 4],
     notes: Entity<TextareaState>,
     amounts: [Entity<SliderState>; 2],
@@ -446,7 +446,6 @@ impl Gallery {
                 .map(|row| row.map(String::from).to_vec())
                 .to_vec();
                 let columns = t::table_columns(&headers, &rows);
-                let text = t::table_text(&headers, &rows);
                 let cells = move || {
                     let draw = |row: &Vec<String>| {
                         row.iter()
@@ -458,7 +457,10 @@ impl Gallery {
                 let (header, body) = cells();
                 t::data_table("wide-table", &columns, header, body, r)
                     .viewable(cells)
-                    .copyable(move || text.clone())
+                    .menu(|menu, _, _| {
+                        menu.item(t::menu::MenuItem::new("Copy as CSV"))
+                            .item(t::menu::MenuItem::new("Copy as TSV"))
+                    })
             }))
             .child(
                 row("Pick several", r).child(
@@ -785,13 +787,25 @@ impl Gallery {
         let header = h_flex()
             .gap_2()
             .items_center()
+            .on_children_prepainted(|bounds, _, _| {
+                let [title, controls @ ..] = bounds.as_slice() else {
+                    return;
+                };
+                for control in controls {
+                    debug_assert_eq!(control.size.height, t::TOOLBAR_HEIGHT);
+                    debug_assert!((control.center().y - title.center().y).abs() <= px(0.5));
+                }
+            })
             .child(t::toolbar_title(div()).child("My Space"))
             .child(t::segmented("size-header-seg", &choices, self.period, r, pick).toolbar())
-            .child(
-                div()
-                    .w(px(120.))
-                    .child(t::toolbar_search(&self.fields[1], r)),
-            )
+            .child(div().w(px(120.)).child(
+                t::toolbar_search(&self.fields[1], r).on_children_prepainted(|bounds, _, _| {
+                    if let [glass, input] = bounds.as_slice() {
+                        debug_assert_eq!(glass.center().y, input.center().y);
+                        debug_assert_eq!(input.size.height, t::TOOLBAR_HEIGHT);
+                    }
+                }),
+            ))
             .child(t::toolbar_group(
                 [
                     t::action_icon("size-header-undo", IconName::Undo2, "Undo"),
@@ -932,9 +946,7 @@ impl Render for Gallery {
             5 => self.details(&r, cx),
             _ => self.sizes(&r, cx),
         };
-        v_flex()
-            .size_full()
-            .bg(r.canvas)
+        t::toolbar_page(v_flex().size_full(), &r)
             .text_color(r.text)
             .type_size(t::TYPE_SECONDARY)
             .child(

@@ -120,9 +120,9 @@ pub(crate) const SERVICE_KEYS: [(&str, &str, &str, &str); 3] = [
     ),
     (
         "typesafe_api_key",
-        "Memory review",
+        "Channel replies",
         "TypeSafe",
-        "Dreaming uses it to review what bots remember.",
+        "Helps bots decide when to reply in group chats.",
     ),
 ];
 
@@ -431,7 +431,7 @@ pub fn render_providers_section(
         .gap_1()
         .child(page_title_row(
             "Providers",
-            [refresh_btn.into_any_element()],
+            [crate::theme::toolbar_group([refresh_btn], rush).into_any_element()],
             rush,
         ))
         .child(

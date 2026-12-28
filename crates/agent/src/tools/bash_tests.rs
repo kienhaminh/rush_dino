@@ -74,7 +74,7 @@ async fn shell_exec_forwards_request_to_broker() {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     };
     let output = tool
@@ -341,7 +341,7 @@ mod lifting_the_guard {
         let shell = Arc::new(NestedShell::default());
         let tool = tool(&shell);
         let ctx = ToolExecutionContext {
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             desktop_turn: true,
             action_request: Some("Dùng Codex CLI để review the changes".into()),
             ..chat_turn()
@@ -941,7 +941,7 @@ mod sandbox_widen {
 
 #[tokio::test]
 async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
-    use crate::engine::bootstrap::{Audience, TurnContext, TurnEnvelope};
+    use crate::engine::context::{Audience, TurnContext, TurnEnvelope};
     use crate::pinned_instructions::PinnedInstructions;
     use crate::tool_registry::SessionToolContext;
 
@@ -962,6 +962,7 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
             id: actor.into(),
             slug: actor.into(),
             display_name: Some(actor.into()),
+            team_role: None,
             ..crate::agent_manager::default_main_template()
         };
         let mut previous = None;
@@ -972,18 +973,14 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                 .unwrap_or_default();
             let system = TurnContext {
                 bot: &bot,
-                tools: &tools,
                 source: Some(source),
                 selected: &[],
                 scope: TurnEnvelope {
-                    event: &event,
                     policy_key: &event,
                     chat: actor,
                     mission,
                     space: &space,
                     receipt: None,
-                    trigger_text: None,
-                    trigger_node_id: None,
                     audience: if actor == "main" {
                         Audience::DesktopMain
                     } else {
@@ -1015,20 +1012,20 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                 system.content.matches("~/.rushdino/space/").count(),
                 usize::from(mission.is_none())
             );
-            assert!(
+            assert!(system.content.starts_with("# Identity\n\n"));
+            assert_eq!(
                 system
                     .content
-                    .contains(rushdino_common::chat_prompt!(core.reply)),
-                "core.reply must remain present for {actor}/{source}/{mission:?}"
+                    .matches(crate::system_prompt::SYSTEM_PROMPT.trim())
+                    .count(),
+                1
             );
-            let guide = include_str!("../../../catalog/prompts/tools/git.md");
+            let guide = include_str!("../../../catalog/prompts/tools/git.md").trim();
+            assert!(!system.content.contains(guide));
             assert_eq!(
-                system.content.matches(guide).count(),
+                defs[0].description.matches(guide).count(),
                 usize::from(mission.is_none())
             );
-            assert!(defs
-                .iter()
-                .all(|d| d.name == "bash" && !d.description.contains(guide)));
             let prefix = (system.content, serde_json::to_value(defs).unwrap());
             if let Some(prior) = previous {
                 assert_eq!(prefix, prior);

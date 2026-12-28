@@ -311,6 +311,8 @@ pub struct RushTheme {
     pub is_dark: bool,
     /// What lies under the window's frame, which decides what the frame may paint.
     pub backdrop: Backdrop,
+    /// A real page under the Metal view, never a simulated backdrop.
+    pub native_toolbar: bool,
 
     pub chrome: Hsla,
     pub canvas: Hsla,
@@ -419,6 +421,7 @@ impl RushTheme {
             preference: AppearancePreference::Dark,
             is_dark: true,
             backdrop: Backdrop::Opaque,
+            native_toolbar: false,
 
             chrome: hex(0x0D0D10),
             canvas: hex(0x131316),
@@ -496,6 +499,7 @@ impl RushTheme {
             preference: AppearancePreference::Light,
             is_dark: false,
             backdrop: Backdrop::Opaque,
+            native_toolbar: false,
 
             chrome: hex(0xF5F5F8),
             canvas: hex(0xFFFFFF),
@@ -982,6 +986,10 @@ pub fn apply_appearance(
         rush = rush.with_accent(accent);
     }
     rush.backdrop = crate::vibrancy::current(cx);
+    #[cfg(target_os = "macos")]
+    {
+        rush.native_toolbar = cx.has_global::<crate::toolbar_glass::Planes>();
+    }
     cx.set_global(rush);
     crate::vibrancy::follow(is_dark, cx);
 
@@ -1979,14 +1987,19 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
         let toolbar = self.toolbar;
         // On a capsule the segments are as tall as the buttons beside them, on one of the same.
         let (inset, segment) = if toolbar {
-            (TOOLBAR_INSET - px(1.0), CONTROL_HEIGHT)
+            (toolbar_padding(&rush), CONTROL_HEIGHT)
         } else {
             (SEGMENT_INSET, CONTROL_HEIGHT - SEGMENT_INSET * 2.0)
         };
         let chosen = move |face: Div| {
             let face = face.h(segment).rounded(RADIUS_PILL).border_1();
             if toolbar {
-                face.bg(rush.selection).border_color(rush.selection)
+                face.bg(if rush.native_toolbar {
+                    rush.on_glass().selection
+                } else {
+                    rush.selection
+                })
+                .border_color(gpui::transparent_black())
             } else {
                 face.bg(rush.segment_selected)
                     .border_color(rush.hair)
@@ -2022,11 +2035,13 @@ impl<T: Copy + PartialEq + 'static> gpui::RenderOnce for SegmentedControl<T> {
                 .w(px(width))
         });
         let has_thumb = thumb.is_some();
+        let count = values.len();
 
         let mut track = h_flex()
             .relative()
             .on_children_prepainted(move |bounds, window, cx| {
-                let segments = bounds.get(usize::from(has_thumb)..).unwrap_or(&[]);
+                // The glass probe and moving thumb precede the actual options.
+                let segments = &bounds[bounds.len().saturating_sub(count)..];
                 let spans = segment_spans(segments, inset);
                 let moved = state.update(cx, |track, _| {
                     let moved = track.spans != spans;

@@ -342,13 +342,25 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
         )
         .await
         .unwrap();
-    // A bot opens the chat: other available members wake, never the author.
+    // A plain bot post wakes nobody.
     let post = groups
         .post(
             &bots[0],
             &group.id,
             PostMessage {
                 body: "What is missing?".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(post.deliveries.is_empty());
+    let post = groups
+        .post(
+            &bots[0],
+            &group.id,
+            PostMessage {
+                body: "@analyst @writer review".into(),
                 ..Default::default()
             },
         )
@@ -361,16 +373,17 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
         .fetch_one(pool.as_ref())
         .await
         .unwrap();
-    wakes::after_turn(&store, &analyst, "A baseline.")
+    wakes::claim(&store, &analyst, "run").await;
+    wakes::after_turn(&store, &analyst, "run", "A baseline.")
         .await
         .unwrap();
-    wakes::after_turn(&store, &analyst, "late duplicate")
+    wakes::after_turn(&store, &analyst, "run", "late duplicate")
         .await
         .unwrap();
     let view = groups.get("operator", &group.id, None, 20).await.unwrap();
-    assert_eq!(view.messages.len(), 2);
+    assert_eq!(view.messages.len(), 3);
     // An unmentioned answer does not bounce back to the asker.
-    assert!(view.messages[1].deliveries.is_empty());
+    assert!(view.messages[2].deliveries.is_empty());
     // An unmentioned operator message wakes the lead.
     let lead_post = groups
         .post(
@@ -391,7 +404,7 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
             &group.id,
             PostMessage {
                 body: "Which period?".into(),
-                parent_id: Some(view.messages[1].id.clone()),
+                parent_id: Some(view.messages[2].id.clone()),
                 ..Default::default()
             },
         )
@@ -405,7 +418,7 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
             &group.id,
             PostMessage {
                 body: "@writer can you add this?".into(),
-                parent_id: Some(view.messages[1].id.clone()),
+                parent_id: Some(view.messages[2].id.clone()),
                 ..Default::default()
             },
         )
@@ -416,7 +429,7 @@ async fn a_reply_reaches_the_bot_it_answers_unless_it_names_another() {
 }
 
 #[tokio::test]
-async fn a_files_chat_holds_every_bot_except_those_removed_there() {
+async fn a_file_chat_only_admits_selected_bots() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let groups = Groups::new(Arc::new(AgentMessageStore::new(pool.clone())));
     let add = |slug: &'static str| {
@@ -490,28 +503,18 @@ async fn a_files_chat_holds_every_bot_except_those_removed_there() {
         |group: &Group| -> Vec<String> { group.members.iter().map(|m| m.slug.clone()).collect() };
     let group = groups.get("operator", &id, None, 1).await.unwrap().group;
     assert_eq!(group.title, "One.song");
-    assert_eq!(slugs(&group).len(), 3, "{:?}", slugs(&group));
+    assert!(group.members.is_empty());
+    assert!(group.lead.is_empty());
     assert!(
         groups.list("operator").await.unwrap().is_empty(),
         "a file's chat is not listed with the groups"
     );
-    groups
-        .update(
-            "operator",
-            &id,
-            UpdateGroup {
-                remove: vec!["drums".into()],
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
     add("mixer").await;
     assert_eq!(groups.for_file("f").await.unwrap(), id);
     let view = groups.get("operator", &id, None, 50).await.unwrap();
     assert_eq!(view.messages.len(), 4, "carried over once");
     let group = groups.get("operator", &id, None, 1).await.unwrap().group;
-    assert!(slugs(&group).contains(&"mixer".to_owned()));
+    assert!(!slugs(&group).contains(&"mixer".to_owned()));
     assert!(!slugs(&group).contains(&"drums".to_owned()));
 
     // Its turns know the file and work on its mission.
@@ -533,6 +536,9 @@ async fn a_files_chat_holds_every_bot_except_those_removed_there() {
     .fetch_one(pool.as_ref())
     .await
     .unwrap();
+    let group = groups.get("operator", &id, None, 1).await.unwrap().group;
+    assert_eq!(slugs(&group), ["lyrics"]);
+    assert_eq!(group.lead, group.members[0].id);
     assert_eq!(mission.as_deref(), Some("space-file-f"));
     let input = wakes::turn_input(&pool, &wake)
         .await
@@ -540,4 +546,299 @@ async fn a_files_chat_holds_every_bot_except_those_removed_there() {
         .unwrap()
         .prompt;
     assert!(input.contains("Songs/One.song"), "{input}");
+}
+
+#[tokio::test]
+async fn mention_grants_are_shared_across_groups_restarts_and_racing_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("discussion.db");
+    let pool = Arc::new(rushdino_common::test_db::file_pool(&db).await.unwrap());
+    let groups = Groups::new(Arc::new(AgentMessageStore::new(pool.clone())));
+    let mut bots = vec![];
+    for slug in ["host", "alice", "zed", "bob"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO bots(id,slug) VALUES(?,?)")
+            .bind(&id)
+            .bind(slug)
+            .execute(&*pool)
+            .await
+            .unwrap();
+        bots.push(id);
+    }
+    let mut ids = vec![];
+    for title in ["One", "Two"] {
+        ids.push(
+            groups
+                .create(
+                    "operator",
+                    CreateGroup {
+                        title: title.into(),
+                        lead: bots[0].clone(),
+                        members: bots.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let send = |n| PostMessage {
+        body: format!(
+            "> @alice\n\n`@alice` @host @outsider @zed @zed review {n}\n\n~~~\n@bob\n~~~"
+        ),
+        ..Default::default()
+    };
+    for n in 0..10 {
+        let post = groups
+            .post_from_turn(&bots[0], &ids[n % 2], send(n), PostOrigin::Request("root"))
+            .await
+            .unwrap();
+        assert_eq!(post.deliveries.len(), 1);
+        assert_eq!(post.deliveries[0].bot_id, bots[2]);
+    }
+    groups.stop(&ids[0]).await.unwrap();
+    assert!(groups
+        .post_from_turn(&bots[0], &ids[0], send(11), PostOrigin::Request("root"))
+        .await
+        .is_err());
+    pool.close().await;
+    let pool = Arc::new(rushdino_common::test_db::file_pool(&db).await.unwrap());
+    let groups = Groups::new(Arc::new(AgentMessageStore::new(pool.clone())));
+    let branch = |n| {
+        groups.post_from_turn(
+            &bots[0],
+            &ids[1],
+            PostMessage {
+                body: format!("@zed @bob @alice branch {n}"),
+                ..Default::default()
+            },
+            PostOrigin::Request("root"),
+        )
+    };
+    let (a, b) = tokio::join!(branch(1), branch(2));
+    assert_eq!(a.unwrap().deliveries.len() + b.unwrap().deliveries.len(), 2);
+    let totals:(i64,i64)=sqlx::query_as("SELECT COUNT(*),(SELECT COUNT(*) FROM group_messages WHERE silent=1) FROM group_mention_grants").fetch_one(&*pool).await.unwrap();
+    assert_eq!(totals, (12, 1));
+}
+
+#[tokio::test]
+async fn coordinator_and_completion_follow_the_exact_active_claim() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let store = Arc::new(AgentMessageStore::new(pool.clone()));
+    let groups = Groups::new(store.clone());
+    let mut bots = vec![];
+    for slug in ["zed", "alice", "lead"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO bots(id,slug) VALUES(?,?)")
+            .bind(&id)
+            .bind(slug)
+            .execute(&*pool)
+            .await
+            .unwrap();
+        bots.push(id);
+    }
+    let group = groups
+        .create(
+            "operator",
+            CreateGroup {
+                title: "Media".into(),
+                lead: bots[2].clone(),
+                members: bots.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    for (body, idx) in [
+        ("@zed @alice", 0),
+        ("@zed @lead", 2),
+        ("lead: @alice @lead", 1),
+    ] {
+        let post = groups
+            .post(
+                "operator",
+                &group.id,
+                PostMessage {
+                    body: body.into(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let wake: String = sqlx::query_scalar(
+            "SELECT message_id FROM group_wakes WHERE group_message_id=? AND bot_id=?",
+        )
+        .bind(&post.id)
+        .bind(&bots[idx])
+        .fetch_one(&*pool)
+        .await
+        .unwrap();
+        wakes::claim(&store, &wake, "first").await;
+        assert_eq!(
+            task_source(&pool, "first").await.unwrap(),
+            Some((group.id.clone(), post.id.clone(), true))
+        );
+        store.requeue(&wake).await.unwrap();
+        wakes::after_turn(&store, &wake, "first", "late response")
+            .await
+            .unwrap();
+        wakes::claim(&store, &wake, "retry").await;
+        wakes::after_turn(&store, &wake, "first", "stale response")
+            .await
+            .unwrap();
+        assert!(groups
+            .post_from_turn(
+                &bots[idx],
+                &group.id,
+                PostMessage {
+                    body: "late post".into(),
+                    ..Default::default()
+                },
+                PostOrigin::GroupRun("first")
+            )
+            .await
+            .is_err());
+        assert_eq!(groups.stop(&group.id).await.unwrap(), vec!["retry"]);
+        wakes::after_turn(&store, &wake, "retry", "late @zed")
+            .await
+            .unwrap();
+        let view = groups.get("operator", &group.id, None, 20).await.unwrap();
+        assert_eq!(view.messages.last().unwrap().id, post.id);
+        let origin = serde_json::json!({"channel":"group","conversationId":group.id,"replyBotId":bots[idx],"sourceMessageId":post.id,"requesterId":"local"});
+        sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,execution_conversation_id,goal,status,result)
+            VALUES (?1,?1,?1,?2,?3,?3,?1,'goal','done','done @zed')").bind(&wake).bind(origin.to_string()).bind(&bots[idx]).execute(&*pool).await.unwrap();
+        sqlx::query("INSERT INTO task_deliveries VALUES (?1,?1,1,NULL,'done @zed','sending')")
+            .bind(&wake)
+            .execute(&*pool)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            deliver_task(&pool, &group.id, &bots[idx], &post.id, &wake, "done @zed")
+                .await
+                .unwrap();
+        }
+        let view = groups.get("operator", &group.id, None, 20).await.unwrap();
+        assert_eq!(
+            view.messages
+                .iter()
+                .filter(|m| m.parent_id.as_deref() == Some(&post.id))
+                .count(),
+            1
+        );
+        assert!(view.messages.last().unwrap().deliveries.is_empty());
+        sqlx::query(
+            "UPDATE tasks SET status='waiting',result=NULL,question_id=?1 WHERE task_id=?1",
+        )
+        .bind(&wake)
+        .execute(&*pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE task_deliveries SET question_id=?1,status='sent' WHERE delivery_id=?1")
+            .bind(&wake)
+            .execute(&*pool)
+            .await
+            .unwrap();
+        let answer = PostMessage {
+            parent_id: Some(view.messages.last().unwrap().id.clone()),
+            body: "Use the first draft".into(),
+            request_id: Some(wake.clone()),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            assert!(groups
+                .post("operator", &group.id, answer.clone())
+                .await
+                .unwrap()
+                .deliveries
+                .is_empty());
+        }
+        let saved: String =
+            sqlx::query_scalar("SELECT answer FROM tasks WHERE task_id=? AND status='todo'")
+                .bind(&wake)
+                .fetch_one(&*pool)
+                .await
+                .unwrap();
+        assert_eq!(saved, answer.body);
+        let count = groups
+            .get("operator", &group.id, None, 50)
+            .await
+            .unwrap()
+            .messages
+            .len();
+        let late = PostMessage {
+            request_id: Some(format!("late-{wake}")),
+            body: "@zed late reply".into(),
+            ..answer
+        };
+        assert!(matches!(
+            groups.post("operator", &group.id, late).await,
+            Err(rushdino_common::AppError::Conflict(_))
+        ));
+        assert_eq!(
+            groups
+                .get("operator", &group.id, None, 50)
+                .await
+                .unwrap()
+                .messages
+                .len(),
+            count
+        );
+        let result = "ế".repeat(32_001);
+        let delivery = format!("result-{wake}");
+        sqlx::query("UPDATE tasks SET status='done',revision=2,result=? WHERE task_id=?")
+            .bind(&result)
+            .bind(&wake)
+            .execute(&*pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO task_deliveries(delivery_id,task_id,revision,text,status) VALUES(?,?,2,?,'sending')").bind(&delivery).bind(&wake).bind(&result).execute(&*pool).await.unwrap();
+        deliver_task(&pool, &group.id, &bots[idx], &post.id, &delivery, &result)
+            .await
+            .unwrap();
+        let view = groups.get("operator", &group.id, None, 50).await.unwrap();
+        let preview = view.messages.last().unwrap();
+        assert!(preview.silent && preview.deliveries.is_empty());
+        assert!(preview.body.contains("Board") && preview.body.contains(&wake));
+        assert!(preview.body.ends_with("ế…") && preview.body.chars().count() < 32_000);
+    }
+}
+
+#[tokio::test]
+async fn unavailable_lead_never_falls_back_to_an_unrelated_member() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO bots(id,slug,inbox_enabled) VALUES(?,'paused',0)")
+        .bind(&id)
+        .execute(&*pool)
+        .await
+        .unwrap();
+    let groups = Groups::new(Arc::new(AgentMessageStore::new(pool)));
+    let group = groups
+        .create(
+            "operator",
+            CreateGroup {
+                title: "Design".into(),
+                lead: id.clone(),
+                members: vec![id, "main".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let post = groups
+        .post(
+            "operator",
+            &group.id,
+            PostMessage {
+                body: "Anyone?".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(post.deliveries.is_empty());
+    let view = groups.get("operator", &group.id, None, 10).await.unwrap();
+    assert!(view.messages.last().unwrap().silent);
+    assert!(view.messages.last().unwrap().body.contains("available"));
 }

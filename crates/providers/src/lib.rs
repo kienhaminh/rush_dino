@@ -83,13 +83,24 @@ impl ProviderService {
 
     /// Whether this provider and model accept native audio on `Role::User` messages.
     pub fn supports_native_audio(&self) -> bool {
+        self.supports_native_audio_for_model(self.model())
+    }
+
+    /// A per-chat model selection can differ from the provider default.
+    pub fn supports_native_audio_for_model(&self, model: &str) -> bool {
         match self {
-            Self::OpenRouter(p) | Self::Vercel(p) => model_supports_native_audio(&p.model),
+            Self::OpenAI(_) => model.trim() == "gpt-6.3-astra",
+            Self::OpenRouter(_) | Self::Vercel(_) => model_supports_native_audio(model),
             Self::CliHeadless(p) if p.backend == types::CliBackendKind::OpenCode => {
                 model_supports_native_audio(&p.model)
             }
             _ => false,
         }
+    }
+
+    /// OpenCode accepts user files, but its MCP bridge only inlines images and PDFs.
+    pub fn supports_tool_audio(&self, model: &str) -> bool {
+        !self.is_cli_headless() && self.supports_native_audio_for_model(model)
     }
 
     pub fn from_config(config: &ProviderConfig) -> Result<Self> {

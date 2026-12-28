@@ -72,6 +72,48 @@ fn search_is_sorted_bounded_and_returns_only_summaries() {
 }
 
 #[test]
+fn search_matches_whole_words_and_localized_tags_without_exposing_metadata() {
+    let home = tempdir().unwrap();
+    let root = home.path().join("skills");
+    write_skill(&root, "emil-design-eng", "Design engineering", "Body");
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(
+        root.join("video/SKILL.md"),
+        "---\nname: video\ndescription: Edit a recording\nmetadata:\n  tags: dựng video, cắt ghép\n  author: someone\n---\nBody",
+    )
+    .unwrap();
+    let skills = SkillManager::new(root);
+    for query in [
+        "Anh sắp gửi em một video anh ngồi nói, hơi dài. Em tính dựng sao cho ổn?",
+        "Anh quay xong clip chia sẻ rồi gửi em dựng nhé. Em sẽ làm thế nào?",
+    ] {
+        let results = skills.search(query, 5).unwrap();
+        assert_eq!(results.len(), 1, "{query}");
+        assert_eq!(results[0].name, "video");
+        assert!(!serde_json::to_string(&results).unwrap().contains("dựng"));
+    }
+    assert!(skills.search("em someone body", 5).unwrap().is_empty());
+}
+
+#[test]
+fn search_counts_each_word_once_and_prioritizes_exact_compound_names() {
+    let home = tempdir().unwrap();
+    let root = home.path().join("skills");
+    write_skill(&root, "git-tools", "Manage your repository", "Body");
+    write_skill(&root, "release-notes", "Describe changes", "Body");
+    write_skill(&root, "auto-release-notes", "Draft release notes", "Body");
+    let skills = SkillManager::new(root);
+
+    let results = skills.search("git Git GIT release notes", 3).unwrap();
+    assert_eq!(results[0].name, "auto-release-notes");
+    assert_eq!(results[1].name, "release-notes");
+    assert_eq!(results[2].name, "git-tools");
+    let exact = skills.search(" RELEASE-NOTES ", 1).unwrap();
+    assert_eq!(exact[0].name, "release-notes");
+    assert!(skills.search("---", 1).is_err());
+}
+
+#[test]
 fn disabled_skills_are_hidden_from_search_and_rejected_by_snapshot() {
     let home = tempdir().unwrap();
     let skills_dir = home.path().join("skills");
@@ -153,4 +195,49 @@ fn snapshot_rejects_skill_files_that_resolve_outside_the_skills_directory() {
         .unwrap_err()
         .to_string()
         .contains("outside the skills directory"));
+}
+
+#[test]
+fn discovers_enabled_plugin_skills_skips_disabled_and_prefers_local() {
+    let home = tempdir().unwrap();
+    let skills_dir = home.path().join("skills");
+    let plugins_dir = home.path().join("plugins");
+    fs::create_dir_all(&skills_dir).unwrap();
+    write_skill(
+        &plugins_dir.join("software-factory/skills"),
+        "git-worktrees",
+        "Plugin worktrees",
+        "Use worktrees.",
+    );
+    write_skill(
+        &plugins_dir.join("software-factory/skills"),
+        "shared-skill",
+        "From plugin",
+        "Plugin body.",
+    );
+    write_skill(&skills_dir, "shared-skill", "From local", "Local body.");
+    write_skill(
+        &plugins_dir.join("disabled-pack/skills"),
+        "hidden-skill",
+        "Hidden",
+        "Hidden body.",
+    );
+    fs::write(plugins_dir.join("disabled-pack/.disabled"), b"").unwrap();
+
+    let manager = SkillManager::new(skills_dir);
+    let listed = manager.list().unwrap();
+    let worktrees = listed.iter().find(|s| s.name == "git-worktrees").unwrap();
+    assert_eq!(worktrees.plugin_id.as_deref(), Some("software-factory"));
+
+    let shared = listed.iter().find(|s| s.name == "shared-skill").unwrap();
+    assert_eq!(shared.plugin_id, None);
+    assert_eq!(shared.description, "From local");
+    assert!(!listed.iter().any(|s| s.name == "hidden-skill"));
+
+    assert_eq!(manager.search("worktrees", 5).unwrap().len(), 1);
+    assert!(manager.search("hidden", 5).unwrap().is_empty());
+    assert_eq!(
+        manager.load("git-worktrees").unwrap().plugin_id.as_deref(),
+        Some("software-factory")
+    );
 }

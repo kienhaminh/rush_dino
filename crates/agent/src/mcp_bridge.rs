@@ -79,24 +79,35 @@ impl BridgeSteering {
             .map(String::as_str)
             .chain(delivered.iter().map(|message| message.id.as_str()))
             .collect();
-        let pending = match crate::steering::take(context, &seen, false).await {
+        let mut pending = match crate::steering::take(context, &seen, false).await {
             Ok(pending) => pending,
             Err(err) => {
                 tracing::debug!(%err, "no steering for this tool result");
-                return Vec::new();
+                Vec::new()
             }
         };
+        match crate::steering::take_teammate_deltas(context).await {
+            Ok(deltas) => pending.extend(deltas),
+            Err(err) => {
+                tracing::debug!(%err, "no teammate deltas for this tool result");
+            }
+        }
         delivered.extend(pending.iter().cloned());
         pending
     }
 }
 
-/// `payload` followed by each message the user sent while the CLI worked.
+/// `payload` followed by each message the user sent while the CLI worked, and any teammate
+/// live updates appended verbatim as non-operator data.
 fn with_steering(mut payload: String, messages: &[Message]) -> String {
     for message in messages {
         let text = message.content.trim();
         payload.push_str("\n\n");
-        payload.push_str(&STEERING_NOTE.trim_end().replace("{message}", text));
+        if message.id.starts_with("teammate-delta:") {
+            payload.push_str(text);
+        } else {
+            payload.push_str(&STEERING_NOTE.trim_end().replace("{message}", text));
+        }
     }
     payload
 }
@@ -150,7 +161,9 @@ impl McpToolBridge {
             .or_else(|| observer.as_ref().map(|o| o.store.secret_redactor()));
         let stats = Arc::new(Mutex::new(BridgeStats::default()));
         let tool_names = allowed_tools.iter().map(|t| t.name.clone()).collect();
-        let steering = crate::steering::steerable(&exec_ctx).map(|_| BridgeSteering {
+        let steering = (crate::steering::steerable(&exec_ctx).is_some()
+            || crate::steering::accepts_teammate_deltas(&exec_ctx).is_some())
+        .then(|| BridgeSteering {
             known: Arc::new(transcript),
             delivered: Default::default(),
         });
@@ -432,6 +445,22 @@ async fn handle_mcp_rpc(
             } else {
                 outcome.output
             };
+            if !outcome.is_error && executed_name == "tasks" && executed_args["action"] == "create"
+            {
+                if let (Some(pool), Some(run)) = (&state.exec_ctx.run_pool, &state.exec_ctx.run_id)
+                {
+                    if crate::tasks::TaskStore::new(pool.clone())
+                        .has_task_reply(run)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        crate::react_loop::suppress_board_draft(&state.sent_reply);
+                        if let Some(tx) = &state.event_tx {
+                            let _ = tx.send(StreamingEvent::DraftReset).await;
+                        }
+                    }
+                }
+            }
             let attached_image = (!outcome.is_error)
                 .then(|| {
                     outcome

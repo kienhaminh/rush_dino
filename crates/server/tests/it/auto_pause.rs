@@ -7,7 +7,8 @@ use std::{
     time::Duration,
 };
 
-use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+use axum::{extract::State, http::StatusCode, routing::post, Json};
+use rushdino_agent::{agent_message_store::SendMessageOptions, AgentMessageStore};
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig,
@@ -36,12 +37,9 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     let home = tempfile::tempdir().expect("temp home");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
     let calls = Arc::new(AtomicUsize::new(0));
-    let provider = serve(
-        Router::new()
-            .route("/v1/responses", post(always_failing))
-            .with_state(calls.clone()),
-    )
-    .await;
+    let provider =
+        serve(support::responses_mock::routes(post(always_failing)).with_state(calls.clone()))
+            .await;
     let mut config = AppConfig::load_from_path(&home.path().join("config.toml")).unwrap();
     assert_eq!(config.limits.consecutive_failures_before_pause, 6);
     config.limits.consecutive_failures_before_pause = 3;
@@ -54,7 +52,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     }];
     config.chat_model_choice = Some(rushdino_common::config::ChatModelChoice {
         profile_id: "mock".into(),
-        model: "gpt-6.1-terra".into(),
+        model: "gpt-6.2-astra".into(),
     });
     config.data_dir = home.path().to_owned();
     config.db_path = home.path().join("data.db");
@@ -70,7 +68,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
             ..Default::default()
         },
     );
-    let app = support::build_test_app(home.path(), config, credentials).await;
+    let (app, state) = support::build_test_app_with_state(home.path(), config, credentials).await;
     let api = Signed::new(serve(app).await, secret);
     api.post(
         "/api/bots",
@@ -79,7 +77,8 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
             "description": "Processes assignments",
             "systemPrompt": "You process assignments.",
             "inboxEnabled": true,
-            "create": true
+            "create": true,
+            "greet": false
         }),
     )
     .await;
@@ -92,12 +91,27 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
             .cloned()
             .expect("worker listed")
     };
+    // Auto-pause applies to teammate inbox work. Desktop messages start direct runs.
+    // Failed replies also wake the heartbeat. Isolate retries from those separate runs.
+    sqlx::query("UPDATE heartbeat_settings SET enabled=0 WHERE id=1")
+        .execute(state.pool().as_ref())
+        .await
+        .unwrap();
+    let inbox = AgentMessageStore::new(state.pool());
+    let sender = api.get("/api/bots/main").await;
+    let worker = health().await;
+    // Replies cannot trigger a second bot's failure notification and extra HTTP retries.
+    let send = |content: String| {
+        inbox.send_structured(SendMessageOptions {
+            from: sender["id"].as_str().unwrap().to_owned(),
+            to: worker["id"].as_str().unwrap().to_owned(),
+            content,
+            kind: Some("reply".into()),
+            ..Default::default()
+        })
+    };
     for attempt in 1..=3 {
-        api.post(
-            "/api/bots/inbox-worker/assign",
-            json!({"message":format!("assignment {attempt}")}),
-        )
-        .await;
+        send(format!("reply {attempt}")).await.unwrap();
         wait_until("agent failure to be counted", || async {
             (health().await["consecutiveFailures"] == attempt).then_some(())
         })
@@ -107,11 +121,7 @@ async fn failing_agents_are_auto_paused_and_resume_resets_them() {
     assert_eq!(paused["pausedReason"], "auto_paused_failures", "{paused}");
     assert_eq!(paused["failingRunIds"].as_array().map(Vec::len), Some(3));
     let when_paused = calls.load(Ordering::SeqCst);
-    api.post(
-        "/api/bots/inbox-worker/assign",
-        json!({"message":"assignment while paused"}),
-    )
-    .await;
+    send("reply while paused".to_owned()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(
         calls.load(Ordering::SeqCst),

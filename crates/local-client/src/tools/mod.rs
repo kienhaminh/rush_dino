@@ -5,6 +5,7 @@ pub mod edit;
 pub mod glob;
 pub mod grep;
 pub mod read;
+pub mod view_image;
 pub mod write;
 
 use std::{
@@ -29,6 +30,7 @@ pub fn register_default_tools(registry: &LocalToolRegistry) {
     registry.register(glob::GlobTool);
     registry.register(grep::GrepTool);
     registry.register(bash::BashTool);
+    registry.register(view_image::ViewImageTool);
 }
 
 pub(crate) fn snapshot_file(path: &Path, max_read_bytes: u64) -> Result<(String, String), String> {

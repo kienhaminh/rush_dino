@@ -19,7 +19,7 @@ const DEFAULT_INPUT_REQUEST_TIMEOUT: Duration = Duration::from_secs(1800);
 
 struct PendingInputRequest {
     request: InputRequest,
-    responder: oneshot::Sender<InputRequestResult>,
+    responder: oneshot::Sender<(InputRequestResult, Option<oneshot::Sender<()>>)>,
     generation: Uuid,
     claim: Option<(Uuid, Option<String>)>,
 }
@@ -144,6 +144,11 @@ impl InputRequestGate {
         let generation = Uuid::new_v4();
         {
             let mut pending = self.lock_pending();
+            if pending.entries.contains_key(&request_id) {
+                return Err(AppError::Conflict(
+                    "An input request with this ID is already pending".into(),
+                ));
+            }
             pending.entries.insert(
                 request_id.clone(),
                 PendingInputRequest {
@@ -173,9 +178,13 @@ impl InputRequestGate {
                     self.timeout.as_secs()
                 ))
             })?;
-        response.map_err(|_| {
+        let (result, ack) = response.map_err(|_| {
             AppError::Agent("input request failed: response channel dropped".to_owned())
-        })
+        })?;
+        if let Some(ack) = ack {
+            let _ = ack.send(());
+        }
+        Ok(result)
     }
 
     pub fn has_pending(&self, request_id: &str) -> bool {
@@ -272,23 +281,58 @@ impl InputRequestGate {
         };
         for entry in removed {
             let conv_id = entry.request.conversation_id;
-            let _ = entry.responder.send(InputRequestResult::cancelled());
+            let _ = entry
+                .responder
+                .send((InputRequestResult::cancelled(), None));
             self.notify(&conv_id);
         }
     }
 
     pub fn resolve(&self, request_id: &str, result: InputRequestResult) -> Result<InputRequest> {
+        self.resolve_inner(request_id, result, None)
+    }
+
+    pub(crate) fn chat_candidates(&self, conversation_id: &str) -> Vec<(InputRequest, Uuid)> {
+        self.lock_pending()
+            .entries
+            .values()
+            .filter(|entry| entry.request.conversation_id == conversation_id)
+            .map(|entry| (entry.request.clone(), entry.generation))
+            .collect()
+    }
+
+    /// The waiter acknowledges receipt, so timing out after send cannot masquerade as success.
+    pub(crate) async fn submit_chat_answer(
+        &self,
+        id: &str,
+        generation: Uuid,
+        result: InputRequestResult,
+    ) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.resolve_inner(id, result, Some((generation, tx)))?;
+        rx.await.map_err(|_| {
+            AppError::Conflict("The question expired before receiving your answer".into())
+        })
+    }
+
+    fn resolve_inner(
+        &self,
+        request_id: &str,
+        result: InputRequestResult,
+        delivery: Option<(Uuid, oneshot::Sender<()>)>,
+    ) -> Result<InputRequest> {
         let (request, responder) = {
             let mut pending = self.lock_pending();
-            let spec = &pending
-                .entries
-                .get(request_id)
-                .ok_or_else(|| {
-                    AppError::NotFound(format!("input request '{request_id}' not found"))
-                })?
-                .request
-                .payload
-                .spec;
+            let current = pending.entries.get(request_id).ok_or_else(|| {
+                AppError::NotFound(format!("input request '{request_id}' not found"))
+            })?;
+            if delivery
+                .as_ref()
+                .is_some_and(|(generation, _)| *generation != current.generation)
+            {
+                return Err(AppError::Conflict("The question has changed".into()));
+            }
+            let spec = &current.request.payload.spec;
             if result.status == InputRequestStatus::Submitted {
                 let values = result.values.as_ref().ok_or_else(|| {
                     AppError::Validation("submitted input request requires values".to_owned())
@@ -301,8 +345,9 @@ impl InputRequestGate {
             pending.revision += 1;
             (entry.request, entry.responder)
         };
-        let _ = responder.send(result);
+        let sent = responder.send((result, delivery.map(|(_, ack)| ack)));
         self.notify(&request.conversation_id);
+        sent.map_err(|_| AppError::Conflict("The question has expired".into()))?;
         Ok(request)
     }
 }

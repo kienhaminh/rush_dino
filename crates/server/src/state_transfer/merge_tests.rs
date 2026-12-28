@@ -7,7 +7,7 @@ use crate::state_transfer::export::open_copy;
 
 async fn database(path: &Path, rows: &[&str]) {
     let pool = rushdino_common::db::open_and_migrate(path).await.unwrap();
-    // DDL and the identity update must use the same connection; SQLite's
+    // DDL, the identity update and fixture inserts must use the same connection; SQLite's
     // prepared schema statements are connection-local.
     {
         let mut conn = pool.acquire().await.unwrap();
@@ -26,12 +26,12 @@ async fn database(path: &Path, rows: &[&str]) {
             .await
             .unwrap();
         sqlx::query(&trigger).execute(&mut *conn).await.unwrap();
-    }
-    for sql in rows {
-        sqlx::query(sql)
-            .execute(&pool)
-            .await
-            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        for sql in rows {
+            sqlx::query(sql)
+                .execute(&mut *conn)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
     }
     pool.close().await;
 }
@@ -859,4 +859,100 @@ async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
         .unwrap();
     let error = merge_database(&mut conn).await.unwrap_err().to_string();
     assert!(error.contains("policy_revisions"), "{error}");
+}
+
+#[tokio::test]
+async fn channel_task_origin_and_admission_key_move_together() {
+    let (_dir, pool) = schema().await;
+    let mut conn = pool.acquire().await.unwrap();
+    for (table, old, new) in [("channel", "a", "b"), ("channel_message", "m1", "m2")] {
+        sqlx::query(&format!(
+            "CREATE TEMP TABLE merge_{table} AS SELECT ? AS old, ? AS new"
+        ))
+        .bind(old)
+        .bind(new)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    let expr = |col| mapped_expr("tasks", col, "s", &HashMap::new());
+    let sql = format!(
+        "SELECT {}, {} FROM (SELECT ? AS origin, ? AS source_key, ? AS parent_task_id) s",
+        expr("origin"),
+        expr("source_key")
+    );
+    for parent in [None, Some("parent")] {
+        let (origin, key): (String, String) = sqlx::query_as(&sql)
+            .bind(r#"{"channel":"channel","conversationId":"a","sourceMessageId":"m1","threadId":"7"}"#)
+            .bind(if parent.is_some() {"child:parent:1"} else {r#"["root","channel","a","7","m1"]"#})
+            .bind(parent).fetch_one(&mut *conn).await.unwrap();
+        assert_eq!(
+            origin,
+            r#"{"channel":"channel","conversationId":"b","sourceMessageId":"m2","threadId":"7"}"#
+        );
+        assert_eq!(
+            key,
+            if parent.is_some() {
+                "child:parent:1"
+            } else {
+                r#"["root","channel","b","7","m2"]"#
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn merging_lessons_keeps_private_revisions_with_their_own_head() {
+    let target = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
+        VALUES ('existing','bot:writer','writer','local','bot','now')";
+    let source = "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
+        VALUES ('existing','bot:other','other','private source','bot','now'),
+               ('new','bot:other','other','initial','bot','now')";
+    let revision = "UPDATE memory_lessons SET version=version+1,content='remote'";
+    let run="INSERT INTO dream_runs(id,trigger,status,started_at) VALUES('d','manual','completed','now')";
+    let journal = "INSERT INTO dream_changes(id,dream_id,operation,status,created_at,detail_json)
+        SELECT 'cleanup-'||id,'d','retire','applied','now',
+               json_object('maintenance','lesson','lessonId',id,'version',version)
+        FROM memory_lessons";
+    let (_dir, pool, _) = merge(&[target], &[source, revision, run, journal]).await;
+    assert_eq!(
+        text(&pool, "SELECT group_concat(id) FROM dream_changes").await,
+        "cleanup-new"
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT content FROM memory_lessons WHERE id='existing'"
+        )
+        .await,
+        "local"
+    );
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM memory_lesson_versions WHERE id='existing'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        text(
+            &pool,
+            "SELECT content FROM memory_lesson_versions WHERE id='new'"
+        )
+        .await,
+        "initial"
+    );
+    sqlx::query("UPDATE memory_lessons SET content='renewed', version=2 WHERE id='existing'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        number(
+            &pool,
+            "SELECT COUNT(*) FROM memory_lessons_fts WHERE memory_lessons_fts MATCH 'renewed'"
+        )
+        .await,
+        1
+    );
 }

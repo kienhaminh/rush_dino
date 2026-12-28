@@ -125,7 +125,7 @@ fn a_paused_run_takes_only_its_own_labels_and_computer_requests_none() {
 }
 
 #[tokio::test]
-async fn the_oldest_question_in_the_chat_takes_the_message() {
+async fn a_single_question_in_the_chat_takes_the_message() {
     let gate = InputRequestGate::for_tests_with_timeout(Duration::from_secs(2));
     let asking = gate.clone();
     let waiter = tokio::spawn(async move {
@@ -151,15 +151,69 @@ async fn the_oldest_question_in_the_chat_takes_the_message() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 
-    assert!(try_answer_question(&gate, "elsewhere", "web")
+    assert!(select_answer(&gate, "elsewhere", None, None, "web")
         .unwrap()
         .is_none());
-    let answered = try_answer_question(&gate, "desktop", "Both, web first")
+    let answered = select_answer(&gate, "desktop", None, None, "Both, web first")
         .unwrap()
         .expect("the question takes the message");
-    assert_eq!(answered.request_id, "req-chat");
+    assert_eq!(answered.request.request_id, "req-chat");
+    gate.submit_chat_answer(
+        "req-chat",
+        answered.generation,
+        InputRequestResult::submitted(answered.values),
+    )
+    .await
+    .unwrap();
 
     let result = waiter.await.unwrap().unwrap();
     assert_eq!(result.status, InputRequestStatus::Submitted);
     assert_eq!(result.values, Some(json!({"answer": "Both, web first"})));
+}
+
+#[tokio::test]
+async fn stale_generation_and_wrong_steering_run_cannot_take_a_question() {
+    let gate = InputRequestGate::for_tests();
+    let ask = || {
+        let gate = gate.clone();
+        tokio::spawn(async move {
+            gate.request_input_as(
+                "q".into(),
+                "s",
+                "desktop",
+                Some("run-a"),
+                InputRequestPayload {
+                    spec: spec(field(InputFieldType::Text, &[])),
+                },
+            )
+            .await
+        })
+    };
+    let first = ask();
+    while !gate.has_pending("q") {
+        tokio::task::yield_now().await;
+    }
+    assert!(select_answer(&gate, "desktop", Some("run-b"), None, "ok")
+        .unwrap()
+        .is_none());
+    assert!(select_answer(&gate, "desktop", Some("run-b"), Some("q"), "ok").is_err());
+    let answer = select_answer(&gate, "desktop", Some("run-a"), None, "ok")
+        .unwrap()
+        .unwrap();
+    first.abort();
+    let _ = first.await;
+    let second = ask();
+    while !gate.has_pending("q") {
+        tokio::task::yield_now().await;
+    }
+    assert!(gate
+        .submit_chat_answer(
+            "q",
+            answer.generation,
+            InputRequestResult::submitted(answer.values)
+        )
+        .await
+        .is_err());
+    assert!(gate.has_pending("q"));
+    second.abort();
 }

@@ -1,1 +1,0 @@
- To find installed skills, load skill_search.

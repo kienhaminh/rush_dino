@@ -37,6 +37,15 @@ impl AgentRuntime {
             .map(|_| ())
     }
 
+    pub(crate) async fn insert_traced_assistant_run_in(
+        conn: &mut sqlx::SqliteConnection,
+        run_id: &str,
+        p: AssistantRunParams<'_>,
+        trace_id: String,
+    ) -> Result<()> {
+        RunStore::insert_run_in(conn, &assistant_record(run_id, p, trace_id)).await
+    }
+
     /// Writes a queued assistant run on the caller's connection; it enters
     /// the conversation lane only through `start_admitted_run`.
     pub async fn insert_assistant_run_in(
@@ -44,11 +53,7 @@ impl AgentRuntime {
         run_id: &str,
         p: AssistantRunParams<'_>,
     ) -> Result<()> {
-        RunStore::insert_run_in(
-            conn,
-            &assistant_record(run_id, p, Uuid::new_v4().to_string()),
-        )
-        .await
+        Self::insert_traced_assistant_run_in(conn, run_id, p, Uuid::new_v4().to_string()).await
     }
 
     /// Admits an already-committed queued run into `guard` (the caller must hold the lane lock

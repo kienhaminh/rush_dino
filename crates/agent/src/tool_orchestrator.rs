@@ -30,11 +30,15 @@ pub(crate) struct ExecutionOutcome {
 // Keep the live model exchange intact. Observers and conversation history
 // receive metadata only, including when the tool returns a prior read on retry.
 pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
-    if name == "space" {
-        if let Some(fields) = args.as_object_mut() {
-            fields.remove("content");
-            fields.remove("edits");
-        }
+    if matches!(name, "space" | "artifact") {
+        strip_document_fields(args);
+    }
+}
+
+fn strip_document_fields(args: &mut serde_json::Value) {
+    if let Some(fields) = args.as_object_mut() {
+        fields.remove("content");
+        fields.remove("edits");
     }
 }
 fn observable_args(call: &ToolInvocation) -> serde_json::Value {
@@ -135,8 +139,10 @@ pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Messa
             strip_space_content(&call.name, &mut call.arguments);
         }
         for block in m.anthropic_content.iter_mut().flatten() {
-            if block["type"] == "tool_use" && block["name"] == "space" {
-                strip_space_content("space", &mut block["input"]);
+            if block["type"] == "tool_use"
+                && matches!(block["name"].as_str(), Some("space" | "artifact"))
+            {
+                strip_document_fields(&mut block["input"]);
             }
         }
     }
@@ -262,7 +268,7 @@ async fn run_guarded(
         .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
         || match invocation.tool_name.as_str() {
             "message_bot" | "channel_profile" | "send_user" | "render_ui"
-            | "request_user_input" | "subagent" => true,
+            | "request_user_input" => true,
             "channel_send" => [
                 "channel_id",
                 "text",
@@ -282,7 +288,6 @@ async fn run_guarded(
                     .is_some_and(|value| !value.is_null())
             }),
             "group_chat" => !matches!(action, Some("get" | "list")),
-            "team_tasks" => matches!(action, Some("dispatch" | "request_work")),
             "bash" => {
                 invocation.arguments["process"]["action"] == "start"
                     || !invocation.arguments["async_after_ms"].is_null()
@@ -300,33 +305,26 @@ async fn run_guarded(
             None,
         );
     }
-    let in_subagent = invocation
-        .context
-        .conversation_id
-        .as_deref()
-        .is_some_and(|id| id.starts_with(crate::engine::subagents::SUBAGENT_CONVERSATION_PREFIX));
-    if in_subagent {
-        let tool = invocation.tool_name.as_str();
-        let allowed_in_ro = registered_tool.as_ref().map_or_else(
-            || crate::engine::subagents::READ_ONLY_TOOLS.contains(&tool),
-            |t| t.allows_in_read_only_subagent(&invocation.arguments),
+    if invocation.context.read_only
+        && !registered_tool
+            .as_ref()
+            .is_some_and(|tool| tool.allows_read_only(&invocation.arguments))
+    {
+        let message = format!(
+            "Tool `{}` is unavailable in a read-only turn.",
+            invocation.tool_name
         );
-        let denied = crate::engine::subagents::DENIED_SUBAGENT_TOOLS.contains(&tool)
-            || (invocation.context.subagent_read_only && !allowed_in_ro);
-        if denied {
-            let message = format!("Tool `{tool}` is unavailable in this subagent context.");
-            emit_tool_end(event_tx, invocation, &message, true).await;
-            return (
-                message,
-                true,
-                0,
-                Some(ToolFailure::new("subagent_tool_denied", true)),
-                None,
-            );
-        }
+        emit_tool_end(event_tx, invocation, &message, true).await;
+        return (
+            message,
+            true,
+            0,
+            Some(ToolFailure::new("read_only_tool_denied", true)),
+            None,
+        );
     }
     let visible;
-    let args_str = if invocation.tool_name == "space" {
+    let args_str = if matches!(invocation.tool_name.as_str(), "space" | "artifact") {
         visible = observable_args(invocation).to_string();
         visible.as_str()
     } else {
@@ -503,7 +501,10 @@ async fn run_guarded(
     if let Some(redactor) = redactor {
         output = redactor.redact(&output);
     }
-    if !is_error && tool.returns_outside_content(&invocation.arguments) {
+    // The same memory tool serves private turns and outside conversations.
+    let outside_memory = invocation.tool_name == "memory"
+        && crate::channel_turn::channel_of_context(&invocation.context).is_some();
+    if !is_error && (outside_memory || tool.returns_outside_content(&invocation.arguments)) {
         invocation
             .context
             .source_reads
@@ -547,49 +548,29 @@ async fn emit_tool_end(
 }
 
 #[cfg(test)]
-mod subagent_guard_tests {
+mod dispatch_guard_tests {
     use super::*;
     use crate::runtime_context::ToolExecutionContext;
 
     #[tokio::test]
-    async fn subagent_denies_disallowed_and_non_read_only_tools_at_dispatch() {
+    async fn read_only_turn_rejects_unknown_tools() {
         let registry = Arc::new(ToolRegistry::new());
-        let denied_call = ToolInvocation {
-            call_id: "c1".to_owned(),
-            tool_name: "send_user".to_owned(),
-            arguments: serde_json::json!({}),
-            context: ToolExecutionContext {
-                conversation_id: Some("subagent:r1".to_owned()),
-                subagent_read_only: false,
-                ..Default::default()
-            },
-        };
-        let out = execute_invocation(
-            denied_call,
-            registry.clone(),
-            TaintLevel::Clean,
-            None,
-            None,
-            None,
-        )
-        .await;
-        assert!(out.is_error);
-        assert_eq!(out.failure_kind.as_deref(), Some("subagent_tool_denied"));
-
         let ro_call = ToolInvocation {
             call_id: "c2".to_owned(),
             tool_name: "bash".to_owned(),
             arguments: serde_json::json!({ "command": "echo hi" }),
             context: ToolExecutionContext {
-                conversation_id: Some("subagent:r2".to_owned()),
-                subagent_read_only: true,
+                read_only: true,
                 ..Default::default()
             },
         };
         let out_ro =
             execute_invocation(ro_call, registry, TaintLevel::Clean, None, None, None).await;
         assert!(out_ro.is_error);
-        assert_eq!(out_ro.failure_kind.as_deref(), Some("subagent_tool_denied"));
+        assert_eq!(
+            out_ro.failure_kind.as_deref(),
+            Some("read_only_tool_denied")
+        );
     }
 
     struct MockMultiActionTool;
@@ -605,7 +586,7 @@ mod subagent_guard_tests {
         fn parameters(&self) -> serde_json::Value {
             serde_json::json!({ "type": "object" })
         }
-        fn allows_in_read_only_subagent(&self, args: &serde_json::Value) -> bool {
+        fn allows_read_only(&self, args: &serde_json::Value) -> bool {
             args.get("action").and_then(|v| v.as_str()) == Some("read_item")
         }
         fn blocks_provisional_routine(&self, args: &serde_json::Value) -> bool {
@@ -731,7 +712,7 @@ mod subagent_guard_tests {
     }
 
     #[tokio::test]
-    async fn read_only_subagent_honors_tool_capability_declaration() {
+    async fn read_only_turn_honors_tool_capability_declaration() {
         let registry = ToolRegistry::new();
         registry.register(MockMultiActionTool);
         let registry = Arc::new(registry);
@@ -740,8 +721,7 @@ mod subagent_guard_tests {
             tool_name: "mock_multi".to_owned(),
             arguments: serde_json::json!({ "action": "write_item" }),
             context: ToolExecutionContext {
-                conversation_id: Some("subagent:r-space".to_owned()),
-                subagent_read_only: true,
+                read_only: true,
                 ..Default::default()
             },
         };
@@ -754,22 +734,27 @@ mod subagent_guard_tests {
             None,
         )
         .await;
-        assert!(out.is_error, "write_item must be denied in RO subagent");
-        assert_eq!(out.failure_kind.as_deref(), Some("subagent_tool_denied"));
+        assert!(
+            out.is_error,
+            "write_item must be denied in a read-only turn"
+        );
+        assert_eq!(out.failure_kind.as_deref(), Some("read_only_tool_denied"));
 
         let allowed_call = ToolInvocation {
             call_id: "ro-read".to_owned(),
             tool_name: "mock_multi".to_owned(),
             arguments: serde_json::json!({ "action": "read_item" }),
             context: ToolExecutionContext {
-                conversation_id: Some("subagent:r-space".to_owned()),
-                subagent_read_only: true,
+                read_only: true,
                 ..Default::default()
             },
         };
         let out =
             execute_invocation(allowed_call, registry, TaintLevel::Clean, None, None, None).await;
-        assert!(!out.is_error, "read_item must be allowed in RO subagent");
+        assert!(
+            !out.is_error,
+            "read_item must be allowed in a read-only turn"
+        );
     }
 
     #[test]

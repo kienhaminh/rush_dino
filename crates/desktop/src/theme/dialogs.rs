@@ -100,13 +100,22 @@ pub fn form_field(
 /// 4px apart, spanning the field's full width so its edges line up with the fields above and
 /// the footer below. Each cell fills its slot (`.w_full()`); a short last row keeps the columns.
 pub fn choice_grid(columns: usize, cells: impl IntoIterator<Item = AnyElement>) -> Div {
+    choice_grid_with_gap(columns, px(4.0), cells)
+}
+
+/// A choice grid with equal horizontal and vertical spacing for larger items.
+pub fn choice_grid_with_gap(
+    columns: usize,
+    gap: Pixels,
+    cells: impl IntoIterator<Item = AnyElement>,
+) -> Div {
     let mut cells = cells.into_iter().map(Some).collect::<Vec<_>>();
-    let mut grid = v_flex().w_full().gap_1();
+    let mut grid = v_flex().w_full().gap(gap);
     for row in choice_grid_rows(cells.len(), columns) {
         grid = grid.child(
             h_flex()
                 .w_full()
-                .gap_1()
+                .gap(gap)
                 .children(row.into_iter().map(|slot| {
                     let cell = div().flex_1().min_w_0();
                     match slot.and_then(|index| cells[index].take()) {

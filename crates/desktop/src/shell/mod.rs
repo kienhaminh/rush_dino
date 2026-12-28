@@ -276,38 +276,32 @@ pub fn window_drag_tracker() -> impl IntoElement {
 #[cfg(target_os = "macos")]
 mod native_window {
     use super::ScreenPoint;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::{NSPoint, NSRect};
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::{NSApplication, NSEvent, NSWindow};
+    use objc2_foundation::NSPoint;
     use std::cell::RefCell;
 
     thread_local! {
         /// The window a press grabbed, taken from the press event itself.
-        static GRABBED: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
+        static GRABBED: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
     }
 
     pub fn pointer() -> ScreenPoint {
-        let at: NSPoint = unsafe { msg_send![class!(NSEvent), mouseLocation] };
+        let at = NSEvent::mouseLocation();
         ScreenPoint { x: at.x, y: at.y }
     }
 
     /// Remembers the pressed window and returns the pointer and its origin.
     pub fn grab() -> (ScreenPoint, ScreenPoint) {
-        let window = unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            let event: *mut AnyObject = msg_send![app, currentEvent];
-            if event.is_null() {
-                None
-            } else {
-                let window: *mut AnyObject = msg_send![event, window];
-                Retained::retain(window)
-            }
-        };
+        let window = MainThreadMarker::new().and_then(|mtm| {
+            NSApplication::sharedApplication(mtm)
+                .currentEvent()?
+                .window(mtm)
+        });
         let origin = window
             .as_ref()
             .map(|window| {
-                let frame: NSRect = unsafe { msg_send![&**window, frame] };
+                let frame = window.frame();
                 ScreenPoint {
                     x: frame.origin.x,
                     y: frame.origin.y,
@@ -325,14 +319,10 @@ mod native_window {
             let Some(window) = grabbed.borrow().clone() else {
                 return;
             };
-            unsafe {
-                let mut frame: NSRect = msg_send![&*window, frame];
-                frame.origin = NSPoint::new(origin.x, origin.y);
-                let screen: *mut AnyObject = msg_send![&*window, screen];
-                let frame: NSRect =
-                    msg_send![&*window, constrainFrameRect: frame, toScreen: screen];
-                let _: () = msg_send![&*window, setFrameOrigin: frame.origin];
-            }
+            let mut frame = window.frame();
+            frame.origin = NSPoint::new(origin.x, origin.y);
+            let frame = window.constrainFrameRect_toScreen(frame, window.screen().as_deref());
+            window.setFrameOrigin(frame.origin);
         });
     }
 }
@@ -388,8 +378,8 @@ pub fn details_toggle(
     };
     gpui::div()
         .absolute()
-        .top(DETAILS_TOGGLE_INSET)
-        .right(DETAILS_TOGGLE_INSET)
+        .top(HEADER_EDGE_INSET)
+        .right(HEADER_EDGE_INSET)
         .child(
             header_glass_button(
                 app_state,
@@ -404,7 +394,7 @@ pub fn details_toggle(
 
 /// The system's button is pressed above everything the page draws, also above the scrim of
 /// "Needs You", which any press beside the sheet closes.
-fn header_glass_button(
+pub(crate) fn header_glass_button(
     app_state: &gpui::Entity<crate::state::AppState>,
     id: &'static str,
     icon: gpui_kit_assets::IconName,
@@ -418,13 +408,14 @@ fn header_glass_button(
     })
 }
 
-/// The same room above [`details_toggle`] and beside it, so it follows the window's corner.
-const DETAILS_TOGGLE_INSET: gpui::Pixels = gpui::px(8.0);
+/// The same room above a header row's trailing control and beside it, so it follows the
+/// window's corner (`HEADER_EDGE_INSET * 2.0 + TOOLBAR_HEIGHT == WINDOW_HEADER_HEIGHT`).
+pub const HEADER_EDGE_INSET: gpui::Pixels = gpui::px(8.0);
 
 /// Right padding of a header row that [`details_toggle`] ends, with `share` of the panel on
 /// screen: the panel carries the button past the row's end, the row itself gives it room.
 pub fn row_end(pad: gpui::Pixels, share: f32) -> gpui::Pixels {
-    let toggle = crate::theme::TOOLBAR_HEIGHT + DETAILS_TOGGLE_INSET * 2.0;
+    let toggle = crate::theme::TOOLBAR_HEIGHT + HEADER_EDGE_INSET * 2.0;
     pad.max(toggle * (1.0 - share.clamp(0.0, 1.0)))
 }
 
@@ -501,12 +492,12 @@ mod tests {
     // that room while the panel holds the button; the button leaves the row's centre line.
     #[test]
     fn a_header_row_makes_room_for_the_details_button_as_the_panel_leaves() {
-        let toggle = DETAILS_TOGGLE_INSET + crate::theme::TOOLBAR_HEIGHT;
+        let toggle = HEADER_EDGE_INSET + crate::theme::TOOLBAR_HEIGHT;
         assert!(row_end(px(16.0), 0.0) >= toggle + px(8.0));
         assert_eq!(row_end(px(16.0), 1.0), px(16.0), "the panel holds it");
         assert!(row_end(px(16.0), 0.5) < row_end(px(16.0), 0.0));
         assert_eq!(
-            DETAILS_TOGGLE_INSET * 2.0 + crate::theme::TOOLBAR_HEIGHT,
+            HEADER_EDGE_INSET * 2.0 + crate::theme::TOOLBAR_HEIGHT,
             WINDOW_HEADER_HEIGHT,
             "centred in the row"
         );

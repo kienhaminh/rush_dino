@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use rushdino_agent::{AssignmentRecord, PersistTeammateInput};
+use rushdino_agent::{DirectMessageReceipt, PersistTeammateInput};
 use rushdino_common::{
     bot_service_identity::{self, BotAccountServices},
     Result,
@@ -47,17 +47,21 @@ pub async fn get_agent(
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateAgentRequest {
+    pub expected_revision: Option<String>,
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
     pub display_name: Option<String>,
+    #[serde(alias = "position")]
+    #[schemars(length(max = 40), regex(pattern = rushdino_common::bot_identity::NAME_OR_TITLE_PATTERN))]
+    pub team_role: Option<String>,
     pub description: Option<String>,
+    /// Editable Markdown body without the generated introduction or tone.
     pub system_prompt: Option<String>,
-    pub rules: Option<String>,
     pub icon: Option<String>,
     pub skills: Option<String>,
     pub color: Option<String>,
     pub avatar: Option<rushdino_agent::BotAvatarSpec>,
     pub inbox_enabled: Option<bool>,
     pub data_capable: Option<bool>,
-    pub claim_tags: Option<String>,
     pub temperament: Option<String>,
     pub profile_id: Option<String>,
     pub model: Option<String>,
@@ -73,17 +77,17 @@ pub async fn update_agent(
 ) -> Result<Json<AgentListItem>> {
     let input = PersistTeammateInput {
         name: id.clone(),
+        expected_revision: payload.expected_revision,
         display_name: payload.display_name,
+        team_role: payload.team_role,
         description: payload.description,
         system_prompt: payload.system_prompt,
-        rules: payload.rules,
         icon: payload.icon,
         skills: payload.skills,
         color: payload.color,
         avatar: payload.avatar,
         inbox_enabled: payload.inbox_enabled,
         data_capable: payload.data_capable.unwrap_or(false),
-        claim_tags: payload.claim_tags,
         temperament: payload.temperament,
         profile_id: payload.profile_id,
         model: payload.model,
@@ -130,7 +134,9 @@ pub async fn delete_agent(
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct AssignWorkRequest {
+pub struct DirectMessageRequest {
+    #[serde(alias = "question_id")]
+    pub question_id: Option<String>,
     pub message: String,
     pub request_id: Option<String>,
 }
@@ -146,15 +152,21 @@ pub async fn persist_agent(
     ))
 }
 
-/// POST /api/bots/:id/assign — persist work targeted at a named teammate.
-pub async fn assign_agent_work(
+/// POST /api/bots/:id/messages — send a direct message to a teammate.
+pub async fn send_direct_message(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<AssignWorkRequest>,
-) -> Result<Json<AssignmentRecord>> {
+    Json(payload): Json<DirectMessageRequest>,
+) -> Result<Json<DirectMessageReceipt>> {
     Ok(Json(
-        workspace_services::assign_agent_work(&state, id, payload.message, payload.request_id)
-            .await?,
+        workspace_services::send_direct_message(
+            &state,
+            id,
+            payload.message,
+            payload.request_id,
+            payload.question_id,
+        )
+        .await?,
     ))
 }
 

@@ -49,29 +49,48 @@ async fn pauses_and_asks(agent: &str) {
         config.agent.max_iterations = Some(2);
     })
     .await;
-    if agent != "main" {
-        h.api
+    let chat = h
+        .api
+        .post("/api/conversations", json!({"source":"session"}))
+        .await;
+    let chat_id = chat["id"].as_str().unwrap().to_owned();
+    let args = json!({"action":"create", "name":"Notes sweep", "prompt":MARKER,
+                      "interval_secs":3600, "quiet_if_empty":false});
+    let routine: Value = if agent == "main" {
+        let created = h.tool(&chat_id, "routines", args).await;
+        serde_json::from_str(&created).unwrap_or_else(|err| panic!("{err}: {created}"))
+    } else {
+        // Session turns in ToolHarness run as Main. Scout must create its own routine.
+        let bot = h
+            .api
             .post(
                 "/api/bots",
                 json!({"name":agent, "description":"Scout", "systemPrompt":"Report findings",
                        "inboxEnabled":true, "greet":false, "create":true}),
             )
             .await;
-    }
-    let chat = h
-        .api
-        .post("/api/conversations", json!({"source":"session"}))
-        .await;
-    let chat_id = chat["id"].as_str().unwrap().to_owned();
-    let created = h
-        .tool(
-            &chat_id,
-            "routines",
-            json!({"action":"create", "agent_id":agent, "name":"Notes sweep", "prompt":MARKER,
-                   "interval_secs":3600, "quiet_if_empty":false}),
-        )
-        .await;
-    let routine: Value = serde_json::from_str(&created).unwrap();
+        let turn = rushdino_agent::ToolExecutionContext {
+            actor_id: bot["id"].as_str().expect("created bot UUID").to_owned(),
+            conversation_id: Some(chat_id.clone()),
+            turn: rushdino_agent::caller::TurnAuthority::Operator,
+            desktop_turn: true,
+            ..Default::default()
+        };
+        let created = h
+            .state
+            .engine()
+            .unwrap()
+            .tool_registry()
+            .get("routines")
+            .unwrap()
+            .execute_with_context(&turn, args)
+            .await
+            .unwrap();
+        let item: Value = serde_json::from_str(&created).unwrap();
+        assert_eq!(item["agent_id"], turn.actor_id);
+        item
+    };
+    assert_eq!(routine["origin_chat_id"], chat_id);
     let routine_id = routine["id"].as_str().unwrap().to_owned();
 
     let reads = Arc::new(AtomicUsize::new(0));

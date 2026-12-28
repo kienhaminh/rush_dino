@@ -152,7 +152,7 @@ impl FilePage {
     fn drag_retouch(&mut self, tool: RetouchTool, amount: f64, cx: &mut Context<Self>) {
         let v = &mut self.video;
         let Some(index) = v.selected() else { return };
-        v.player.pause();
+        v.pause_playback();
         let Some(clip) = v.project.as_ref().map(|project| &project.clips[index]) else {
             return;
         };
@@ -182,8 +182,8 @@ impl FilePage {
         let Some(clip) = v.project.as_ref().and_then(|p| p.clips.get(index)) else {
             return;
         };
-        v.player.pause();
         v.retouch.draft = Some((clip.id.clone(), retouch));
+        v.pause_playback();
         self.show_retouch(cx);
         self.drop_retouch(cx);
     }
@@ -220,7 +220,7 @@ impl FilePage {
             live.wanted = wanted;
         } else {
             let (Some(base), Some(source)) = (
-                v.player.settled().filter(|_| v.proxy.is_some()),
+                v.player.settled().filter(|_| v.has_timeline()),
                 v.media.file(&clip.path),
             ) else {
                 return;

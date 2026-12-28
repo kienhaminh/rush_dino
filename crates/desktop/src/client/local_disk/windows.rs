@@ -608,12 +608,48 @@ pub(in crate::client) fn publish_render(
     result
 }
 
-pub(in crate::client) fn create_bytes(
+fn checked_parent<'a>(
+    root: &Path,
+    path: &'a str,
+    expected_parent: Option<(&str, &str)>,
+) -> Result<(PathBuf, &'a str), String> {
+    let (dir_path, leaf) = parent_dir(root, path)?;
+    if let Some((folder, expected)) = expected_parent {
+        let (_, info, meta) = existing_path_and_info(root, folder)?;
+        if !info.is_dir() || id(&info, &meta) != expected {
+            return Err("The destination folder changed".into());
+        }
+    }
+    Ok((dir_path, leaf))
+}
+
+pub(in crate::client) fn folder_output(
+    root: &Path,
+    path: &str,
+    expected_parent: Option<(&str, &str)>,
+    create: bool,
+) -> Result<(String, u64, String, bool), String> {
+    let (dir, leaf) = checked_parent(root, path, expected_parent)?;
+    let target = dir.join(leaf);
+    if create {
+        fs::create_dir(&target).map_err(err)?;
+    }
+    let folder = open_handle_nofollow(&target)?;
+    let info = file_info(&folder)?;
+    if info.is_reparse() || !info.is_dir() {
+        return Err("Not a real directory".into());
+    }
+    let m = folder.metadata().map_err(err)?;
+    Ok((id(&info, &m), m.len(), revision(&m), false))
+}
+
+pub(in crate::client) fn create_bytes_identified(
     root: &Path,
     path: &str,
     bytes: impl AsRef<[u8]>,
-) -> Result<TreeEntry, String> {
-    let (dir_path, leaf) = parent_dir(root, path)?;
+    expected_parent: Option<(&str, &str)>,
+) -> Result<(String, TreeEntry), String> {
+    let (dir_path, leaf) = checked_parent(root, path, expected_parent)?;
     let target = dir_path.join(leaf);
     let mut f = OpenOptions::new()
         .write(true)
@@ -629,7 +665,7 @@ pub(in crate::client) fn create_bytes(
     let info = file_info(&f)?;
     let m = f.metadata().map_err(err)?;
     drop(f);
-    entry(path, &target, &info, &m)
+    Ok((id(&info, &m), entry(path, &target, &info, &m)?))
 }
 
 pub(in crate::client) fn write(

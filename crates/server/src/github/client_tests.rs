@@ -3,19 +3,6 @@ use serde_json::json;
 use super::*;
 
 #[test]
-fn pull_links_name_their_api_paths() {
-    let pull = PullRef::parse("https://github.com/acme-labs/my_repo.rs/pull/42").unwrap();
-    assert_eq!(pull.label(), "acme-labs/my_repo.rs#42");
-    assert_eq!(pull.rest_path(), "/repos/acme-labs/my_repo.rs/pulls/42");
-    assert_eq!(pull.issue_path(), "/repos/acme-labs/my_repo.rs/issues/42");
-    assert_eq!(PullRef::parse("https://github.com/a/b/pull/007"), None);
-    assert_eq!(
-        PullRef::parse("https://github.com/a/b/pull/99999999999999999999999"),
-        None
-    );
-}
-
-#[test]
 fn refusals_carry_only_githubs_one_line_reason() {
     let own = failure(
         StatusCode::UNPROCESSABLE_ENTITY,

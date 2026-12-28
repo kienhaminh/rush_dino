@@ -184,8 +184,14 @@ const BATCH_SENDER_MARK: &str = "### Message from `";
 const APP_ACTORS: [&str; 2] = ["recovery", "loop"];
 /// How the server names an outside chat as a sender or recipient: `channel:<id>`.
 pub const OUTSIDE_CHAT_PREFIX: &str = "channel:";
-/// Prefixes of app-generated turns, including legacy room steps in saved conversations.
-const APP_SENDER_PREFIXES: [&str; 3] = [OUTSIDE_CHAT_PREFIX, "trigger:", "system:room"];
+/// Prefixes of app-generated turns (outside chats, triggers, and internal `system:*` wakes
+/// such as `system:process`, `system:board`, `system:greeting`, `system:group`, and legacy
+/// `system:room`).
+const APP_SENDER_PREFIXES: [&str; 3] = [OUTSIDE_CHAT_PREFIX, "trigger:", "system:"];
+
+fn is_app_sender(sender: &str) -> bool {
+    APP_ACTORS.contains(&sender) || APP_SENDER_PREFIXES.iter().any(|p| sender.starts_with(p))
+}
 
 /// The bots whose message started a turn of Dino's, or `None` when `content` is the
 /// operator's own words. A batch names each sender once, in order; a turn the app itself
@@ -194,7 +200,7 @@ pub fn turn_senders(content: &str) -> Option<Vec<String>> {
     let (actor, body) = content
         .strip_prefix(AGENT_TURN_MARK)?
         .split_once(AGENT_TURN_END)?;
-    if APP_ACTORS.contains(&actor) || APP_SENDER_PREFIXES.iter().any(|p| actor.starts_with(p)) {
+    if is_app_sender(actor) {
         return Some(Vec::new());
     }
     if actor != "team" {
@@ -206,7 +212,7 @@ pub fn turn_senders(content: &str) -> Option<Vec<String>> {
             .strip_prefix(BATCH_SENDER_MARK)
             .and_then(|rest| rest.split_once('`'))
             .map(|(sender, _)| sender)
-            .filter(|sender| !sender.is_empty())
+            .filter(|sender| !sender.is_empty() && !is_app_sender(sender))
         else {
             continue;
         };

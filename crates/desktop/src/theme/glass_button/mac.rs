@@ -17,8 +17,12 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use super::Look;
 use crate::glass::native_window;
 use crate::theme::ICON_LG;
-pub(super) use crate::theme::clear_window::has_glass;
 use crate::theme::menu::picture;
+
+// An offscreen capture can simulate the backdrop, but cannot show an AppKit button.
+pub(super) fn has_glass(cx: &App) -> bool {
+    cx.has_global::<crate::toolbar_glass::Planes>()
+}
 
 define_class!(
     /// It says when it is pressed, and a press on it never drags the window.

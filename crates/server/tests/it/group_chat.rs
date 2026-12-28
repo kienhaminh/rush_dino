@@ -2,7 +2,6 @@
 use std::time::{Duration, Instant};
 
 use reqwest::Method;
-use rushdino_common::chat_prompt;
 use serde_json::{json, Value};
 
 use crate::support::tool_llm::ToolHarness;
@@ -14,7 +13,7 @@ async fn bot(h: &ToolHarness, name: &str) -> String {
             "/api/bots",
             json!({
                 "name": name, "description": "group test bot",
-                "systemPrompt": format!("You are {name}, a group test bot."),
+                "systemPrompt": "Keep group updates brief.",
                 "inboxEnabled": true, "greet": false, "create": true
             }),
         )
@@ -98,27 +97,6 @@ async fn group_history_membership_tasks_and_retries() {
     assert_eq!(previous["messages"][0]["id"], first["id"]);
     assert_eq!(previous["messages"][0]["silent"], true);
     assert_eq!(previous["hasMore"], false);
-
-    let task = h
-        .api
-        .post(&format!("{path}/tasks"), json!({"title":"Follow up"}))
-        .await;
-    let view = h.api.get(&path).await;
-    assert!(view["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["id"] == task["id"] && t["title"] == "Follow up"));
-    assert!(view.get("rooms").is_none());
-    let (status, response) = h
-        .api
-        .call(
-            Method::POST,
-            "/api/groups/nonexistent-group/tasks",
-            Some(json!({"title":"Orphan"})),
-        )
-        .await;
-    assert!(!status.is_success(), "task for missing group: {response}");
 
     let (status, body) = h
         .api
@@ -238,18 +216,19 @@ async fn open_messages_invite_members_and_mentions_target_one_without_dm_leak() 
             assert!(!instructions.contains("look them up early"));
             assert!(!instructions.contains("Use team_room"));
             assert!(!instructions.contains("When asking the operator to approve"));
-            assert!(!instructions.contains("search installed skills"));
-            for shared in [chat_prompt!(core.rules), chat_prompt!(core.chat_style)] {
-                assert_eq!(
-                    instructions.matches(shared).count(),
-                    1,
-                    "shared rules for Main and peers"
-                );
-            }
-            let hints = instructions
-                .matches(rushdino_agent::reply_surface::GROUP_CHAT_HINT)
-                .count();
-            assert_eq!(hints, 1, "each group turn gets one chat delivery hint");
+            let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+            assert_eq!(instructions.matches(shared).count(), 1);
+            let (identity, _) = instructions.split_once(shared).unwrap();
+            let mentioned = request["messages"]
+                .to_string()
+                .contains("group-only mention marker");
+            let name = if mentioned { "group-peer" } else { "Dino" };
+            assert!(identity.starts_with(&format!("# Identity\n\nYou are {name}.")));
+            assert_eq!(identity.contains("Keep group updates brief."), mentioned);
+            assert!(!instructions.contains("group test bot"));
+            assert!(!instructions.contains("## Role"));
+            assert!(!instructions.contains("# Environment"));
+            assert!(!instructions.contains(rushdino_agent::reply_surface::WIDE_CHAT_HINT.trim()));
         }
     }
     h.stop().await;
@@ -289,9 +268,17 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         desktop_turn: true,
         conversation_id: Some(format!("desktop-peer:{actor}")),
         operator_chat_id: Some(format!("desktop-peer:{actor}")),
-        turn: rushdino_agent::caller::TurnAuthority::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Operator,
         ..Default::default()
     };
+    let relayed = ToolExecutionContext {
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
+        ..ctx(&peer)
+    };
+    assert!(tool
+        .execute_with_context(&relayed, json!({"action":"get", "group_id":id}))
+        .await
+        .is_err());
     let member = tool
         .execute_with_context(&ctx(&peer), json!({"action":"get", "group_id":id}))
         .await;
@@ -317,7 +304,12 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         .execute_with_context(&assignment, create.clone())
         .await
         .is_err());
-    assignment.internal_peer_assignment = true;
+    assignment.internal_peer_message = Some(rushdino_agent::runtime_context::PeerMessage::FollowUp);
+    assert!(tool
+        .execute_with_context(&assignment, create.clone())
+        .await
+        .is_err());
+    assignment.internal_peer_message = Some(rushdino_agent::runtime_context::PeerMessage::New);
     assert!(tool
         .execute_with_context(&assignment, create.clone())
         .await
@@ -396,14 +388,6 @@ async fn main_can_create_manage_post_and_add_task_with_group_tool() {
         )
         .await;
     assert!(post.contains("tool note"), "{post}");
-    let task = h
-        .tool(
-            "desktop",
-            "group_chat",
-            json!({"action":"create_task", "group_id":id, "title":"Tool task"}),
-        )
-        .await;
-    assert!(task.contains("Tool task"), "{task}");
     let view = h.api.get(&format!("/api/groups/{id}")).await;
     assert_eq!(view["group"]["title"], "Tool renamed");
     let note = view["messages"]
@@ -412,239 +396,7 @@ async fn main_can_create_manage_post_and_add_task_with_group_tool() {
         .iter()
         .find(|m| m["body"] == "tool note")
         .unwrap();
-    assert_eq!(note["deliveries"][0]["botId"], peer);
-    assert!(view["tasks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["title"] == "Tool task"));
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn assigned_member_can_consult_a_peer_without_an_operator_post() {
-    use crate::support::text_of;
-    use std::sync::Arc;
-
-    let home = tempfile::tempdir().unwrap();
-    let h = ToolHarness::start(home.path(), |config| config.dreaming.scheduled = false).await;
-    let author = bot(&h, "card-author").await;
-    let author_marker = format!("(member ID {author})");
-    *h.llm.responder.lock().unwrap() = Some(Arc::new(move |request| {
-        request["messages"]
-            .to_string()
-            .contains(&author_marker)
-            .then(|| "[NO_REPLY]".to_owned())
-    }));
-    let peer = bot(&h, "card-reviewer").await;
-    let g = group(&h, &author, &[&author, &peer]).await;
-    let path = format!("/api/groups/{}", g["id"].as_str().unwrap());
-    let task = h
-        .api
-        .post(
-            &format!("{path}/tasks"),
-            json!({"title":"card-consultation-trigger"}),
-        )
-        .await;
-    assert_eq!(h.api.get(&path).await["messages"], json!([]));
-    *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|request| {
-        let messages = request["messages"].as_array()?;
-        let tools = request["tools"].as_array()?;
-        let user = messages.iter().rposition(|m| m["role"] == "user")?;
-        if tools.is_empty() || !text_of(&messages[user]).contains("card-consultation-trigger") {
-            return None;
-        }
-        if messages[user + 1..]
-            .iter()
-            .any(|m| m["tool_calls"][0]["function"]["name"] == "group_chat")
-        {
-            return None;
-        }
-        if tools.iter().any(|t| t["function"]["name"] == "group_chat") {
-            return Some(
-                json!({"tool":"group_chat","args":{"action":"send_message","body":"@card-reviewer Can you check the layout?"}}),
-            );
-        }
-        (user + 1 == messages.len())
-            .then(|| json!({"tool":"tool_search","args":{"query":"group_chat"}}))
-    }));
-    let outsider = bot(&h, "other-reviewer").await;
-    let (status, _) = h
-        .api
-        .call(
-            Method::POST,
-            &format!("/api/tasks/{}/dispatch", task["id"].as_str().unwrap()),
-            Some(json!({"agentId":outsider})),
-        )
-        .await;
-    assert!(!status.is_success());
-    let leaked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE to_agent=? AND content LIKE '%card-consultation-trigger%'")
-        .bind(&outsider).fetch_one(h.state.pool().as_ref()).await.unwrap();
-    assert_eq!(leaked, 0, "rejected dispatch must not queue a brief");
-    let dispatched = h
-        .api
-        .post(
-            &format!("/api/tasks/{}/dispatch", task["id"].as_str().unwrap()),
-            json!({"agentId":author}),
-        )
-        .await;
-    let receipt = dispatched["messageId"].as_str().expect("inbox delivery");
-    let dms: i64 = sqlx::query_scalar("SELECT count(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.source IN ('desktop','desktop_peer') AND m.content LIKE '%card-consultation-trigger%'")
-        .fetch_one(h.state.pool().as_ref()).await.unwrap();
-    assert_eq!(dms, 0, "group assignment must not appear as an operator DM");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let post = loop {
-        let view = h.api.get(&path).await;
-        if let Some(post) = view["messages"].as_array().unwrap().first() {
-            break post.clone();
-        }
-        if Instant::now() >= deadline {
-            let status: String = sqlx::query_scalar("SELECT state FROM bot_messages WHERE id=?")
-                .bind(receipt)
-                .fetch_one(h.state.pool().as_ref())
-                .await
-                .unwrap();
-            let diagnostics: Vec<_> = h
-                .requests
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|req| {
-                    let text = req["messages"].to_string();
-                    (
-                        text.contains("card-consultation-trigger"),
-                        text.contains("Omit group_id"),
-                        req["tools"].as_array().is_some_and(|ts| {
-                            ts.iter().any(|t| t["function"]["name"] == "group_chat")
-                        }),
-                        req["messages"]
-                            .as_array()
-                            .and_then(|ms| ms.last())
-                            .filter(|m| m["role"] == "tool")
-                            .map(text_of),
-                    )
-                })
-                .collect();
-            panic!("card delivery {status}, provider input (card, guidance, tool, result) {diagnostics:?}");
-        }
-        tokio::time::sleep(Duration::from_millis(60)).await;
-    };
-    assert_eq!(post["author"], author);
-    assert_eq!(post["body"], "@card-reviewer Can you check the layout?");
-    assert_eq!(post["deliveries"][0]["botId"], peer);
-    let reply = wait_for_reply(&h, &path, post["id"].as_str().unwrap(), &peer).await;
-    assert_eq!(reply["body"], "done");
-    assert_eq!(
-        h.api.get(&path).await["messages"].as_array().unwrap().len(),
-        2
-    );
-    let tool = h
-        .state
-        .engine()
-        .unwrap()
-        .tool_registry()
-        .get("group_chat")
-        .unwrap();
-    let ctx = rushdino_agent::runtime_context::ToolExecutionContext {
-        actor_id: peer.clone(),
-        conversation_id: Some(format!("group:{}:{peer}", g["id"].as_str().unwrap())),
-        turn: rushdino_agent::caller::TurnAuthority::Agent,
-        ..Default::default()
-    };
-    // A group turn speaks in its own group only.
-    let other = group(&h, &peer, &[&author, &peer]).await;
-    assert!(tool
-        .execute_with_context(
-            &ctx,
-            json!({"action":"send_message","group_id":other["id"],"body":"@card-author restart"})
-        )
-        .await
-        .is_err());
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn completion_is_limited_to_the_active_group_card_and_assignee() {
-    use rushdino_agent::{
-        agent_message_store::SendMessageOptions, runtime_context::ToolExecutionContext,
-        AgentMessageState, AgentMessageStore, BotTaskStore,
-    };
-
-    let home = tempfile::tempdir().unwrap();
-    let h = ToolHarness::start(home.path(), |_| {}).await;
-    let worker = bot(&h, "card-worker").await;
-    let peer = bot(&h, "card-peer").await;
-    let g = group(&h, &worker, &[&worker, &peer]).await;
-    let other = group(&h, &worker, &[&worker, &peer]).await;
-    let card = h
-        .api
-        .post(
-            &format!("/api/groups/{}/tasks", g["id"].as_str().unwrap()),
-            json!({"title":"Check the result"}),
-        )
-        .await;
-    let id = card["id"].as_str().unwrap();
-    let delivery = AgentMessageStore::new(h.state.pool())
-        .send_board_task(
-            id,
-            SendMessageOptions {
-                from: "operator".into(),
-                to: worker.clone(),
-                content: "Check the result".into(),
-                state: AgentMessageState::Processing,
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    let tool = h
-        .state
-        .engine()
-        .unwrap()
-        .tool_registry()
-        .get("group_chat")
-        .unwrap();
-    let ctx = |actor: &str| ToolExecutionContext {
-        actor_id: actor.into(),
-        group_task_receipt: Some(delivery.id.clone()),
-        turn: rushdino_agent::caller::TurnAuthority::Agent,
-        ..Default::default()
-    };
-    let args = json!({"action":"complete_task","status":"done","body":"Checked the result"});
-    let mut wrong_group = args.clone();
-    wrong_group["group_id"] = other["id"].clone();
-    assert!(tool
-        .execute_with_context(&ctx(&worker), wrong_group)
-        .await
-        .is_err());
-    assert!(tool
-        .execute_with_context(&ctx(&peer), args.clone())
-        .await
-        .is_err());
-    let tasks = BotTaskStore::new(h.state.pool());
-    assert!(tasks.notes(id).await.unwrap().is_empty());
-    // Nothing was said of what was checked: it comes back once, then the word is enough.
-    let back = tool.execute_with_context(&ctx(&worker), args.clone()).await;
-    assert!(back.unwrap_err().to_string().contains("`checked`"));
-    assert!(tasks.notes(id).await.unwrap().is_empty());
-    let mut args = args;
-    args["checked"] = json!("Added the column up again: 420, as in the source");
-    tool.execute_with_context(&ctx(&worker), args.clone())
-        .await
-        .unwrap();
-    assert!(tool
-        .execute_with_context(&ctx(&worker), args)
-        .await
-        .is_err());
-    let notes = tasks.notes(id).await.unwrap();
-    assert_eq!(notes.len(), 1);
-    assert!(notes[0]
-        .body
-        .ends_with("Checked: Added the column up again: 420, as in the source"));
-    assert_eq!(
-        tasks.get(id).await.unwrap().unwrap().status.as_str(),
-        "completed"
-    );
+    assert_eq!(note["deliveries"], json!([]));
     h.stop().await;
 }
 
@@ -674,8 +426,9 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let ctx = ToolExecutionContext {
         actor_id: owner.clone(),
         conversation_id: Some("inbox:ops".into()),
-        internal_peer_assignment: true,
+        internal_peer_message: Some(rushdino_agent::runtime_context::PeerMessage::New),
         tool_call_id: Some("opening".into()),
+        run_id: Some("stock-request".into()),
         ..Default::default()
     };
     tool.execute_with_context(
@@ -687,7 +440,8 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let groups = h.api.get("/api/groups").await;
     let id = groups["items"][0]["id"].as_str().unwrap();
     let path = format!("/api/groups/{id}");
-    let send = json!({"action":"send_message","group_id":id,"body":"What is available?"});
+    let send =
+        json!({"action":"send_message","group_id":id,"body":"@stock @comms What is available?"});
     tool.execute_with_context(&ctx, send.clone()).await.unwrap();
     tool.execute_with_context(&ctx, send).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -704,7 +458,6 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
         assert!(Instant::now() < deadline, "incomplete deliveries: {view}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    assert_eq!(view["tasks"], json!([]));
     let messages = view["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2, "{view}");
     assert_eq!(messages[0]["author"], owner);

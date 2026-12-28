@@ -143,6 +143,86 @@ elif args[:2] == ["pr", "merge"]:
             self.assertEqual(args[args.index("--head") + 1], "release/v0.1.4-beta.1")
             self.assertEqual(args[args.index("--title") + 1], "[CRITICAL] Release v0.1.4-beta.1")
 
+    def test_release_promotes_changelog_includes_notes_and_rolls_back_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "repo"
+            remote = root / "origin.git"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", GH_CALL=str(root / "gh-call"))
+
+            def git(*args, cwd=None):
+                return subprocess.check_output(["git", *args], cwd=cwd, env=env, text=True).strip()
+
+            git("init", "--quiet", "--bare", "--initial-branch=main", str(remote))
+            git("init", "--quiet", "--initial-branch=main", str(repo))
+            git("config", "user.email", "release@example.org", cwd=repo)
+            git("config", "user.name", "Release Test", cwd=repo)
+            git("config", "commit.gpgsign", "false", cwd=repo)
+            git("remote", "add", "origin", str(remote), cwd=repo)
+            (repo / "scripts").mkdir()
+            shutil.copy2(RELEASE, repo / "scripts" / "release.sh")
+            shutil.copy2(RELEASE.parent / "changelog.py", repo / "scripts" / "changelog.py")
+            (repo / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.4"\n')
+            (repo / "Cargo.lock").write_text("fixture\n")
+            original_changelog = (
+                "# Changelog\n\n"
+                "## Unreleased\n\n"
+                "* Desktop: keep sent messages visible while confirming\n\n"
+                "## v0.1.4 (2026-12-25)\n\n"
+                "* CLI: initial release\n"
+            )
+            (repo / "CHANGELOG.md").write_text(original_changelog)
+            git("add", ".", cwd=repo)
+            git("commit", "--quiet", "-m", "Initialize changelog fixture", cwd=repo)
+            git("push", "--quiet", "origin", "main", cwd=repo)
+            (bin_dir / "cargo").write_text("#!/bin/sh\nexit 0\n")
+            (bin_dir / "gh").write_text(
+                '#!/usr/bin/env python3\nimport json, os, sys\n'
+                'with open(os.environ["GH_CALL"], "w") as f: json.dump(sys.argv[1:], f)\n'
+            )
+            for name in ("gh", "cargo"):
+                (bin_dir / name).chmod(0o755)
+
+            # Verify rollback restores CHANGELOG.md when a failure occurs after promotion.
+            rollback = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'set -euo pipefail; source "{repo}/scripts/release.sh"; '
+                    f"trap 'cleanup_release_state $?' EXIT; "
+                    f'backup_version_file "{repo}/CHANGELOG.md"; '
+                    f'python3 "{repo}/scripts/changelog.py" promote "{repo}/CHANGELOG.md" "v0.1.5"; '
+                    "false",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertNotEqual(rollback.returncode, 0)
+            self.assertEqual((repo / "CHANGELOG.md").read_text(), original_changelog)
+
+            result = subprocess.run(
+                ["./scripts/release.sh", "patch"],
+                cwd=repo,
+                env=env,
+                input="n\n",
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            committed = git("show", "release/v0.1.5:CHANGELOG.md", cwd=remote)
+            self.assertIn("## v0.1.5 (", committed)
+            self.assertIn("* Desktop: keep sent messages visible while confirming", committed)
+            self.assertIn("## Unreleased\n\n## v0.1.5 (", committed)
+
+            args = json.loads((root / "gh-call").read_text())
+            body = args[args.index("--body") + 1]
+            self.assertIn("## What's Changed", body)
+            self.assertIn("* Desktop: keep sent messages visible while confirming", body)
+
 
 class ReleaseVersionSyncTests(unittest.TestCase):
     def setUp(self):

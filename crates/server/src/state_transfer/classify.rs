@@ -18,6 +18,25 @@ pub(crate) enum TableClass {
 
 /// Every table of the current schema and its class. A table a migration adds must be listed.
 pub(crate) const TABLES: &[(&str, TableClass)] = &[
+    ("tasks", TableClass::Carry),
+    ("task_briefs", TableClass::Carry),
+    // shared_evidence contains general references only, revalidated against live versions on read.
+    ("task_reviews", TableClass::Carry),
+    ("task_dependencies", TableClass::Carry),
+    ("task_handoffs", TableClass::Carry),
+    ("task_artifact_results", TableClass::Carry),
+    ("task_auto_delivery", TableClass::RuntimeOnly),
+    ("task_artifact_access", TableClass::RuntimeOnly),
+    ("task_file_access", TableClass::RuntimeOnly),
+    ("task_answers", TableClass::Carry),
+    ("task_deliveries", TableClass::Carry),
+    ("task_external_sources", TableClass::Carry),
+    ("task_telegram_parts", TableClass::Carry),
+    ("bot_proposals", TableClass::Carry),
+    ("group_mention_grants", TableClass::Carry),
+    ("group_mention_stops", TableClass::Carry),
+    ("group_mention_notices", TableClass::Carry),
+    ("direct_chat_receipts", TableClass::Carry),
     ("routine_runs", TableClass::Carry),
     ("routines", TableClass::Carry),
     ("bot_messages", TableClass::Carry),
@@ -30,14 +49,6 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("bot_self_rules", TableClass::Carry),
     ("bot_service_identities", TableClass::Carry),
     ("bot_task_log", TableClass::Carry),
-    ("bot_task_confirmations", TableClass::Carry),
-    ("bot_task_notes", TableClass::Carry),
-    ("task_retention_policy", TableClass::Carry),
-    ("deleted_task_counts", TableClass::Carry),
-    ("document_reviews", TableClass::Carry),
-    ("board_grants", TableClass::ServerIdentity),
-    ("bot_tasks", TableClass::Carry),
-    ("task_evidence", TableClass::Carry),
     ("bot_telegram_connections", TableClass::Carry),
     ("bots", TableClass::Carry),
     ("channel_delivery_choices", TableClass::Carry),
@@ -91,12 +102,15 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("peer_inbox_runs", TableClass::Carry),
     ("bot_heartbeat_state", TableClass::RuntimeOnly),
     ("heartbeat_settings", TableClass::Carry),
+    ("installed_plugins", TableClass::Carry),
     ("proactive_deliveries", TableClass::RuntimeOnly),
     ("process_wakes", TableClass::RuntimeOnly),
     ("process_launches", TableClass::RuntimeOnly),
     ("peer_assignment_receipts", TableClass::Carry),
     ("file_read_state", TableClass::RuntimeOnly),
     ("fresh_install_bootstrap", TableClass::Carry),
+    ("memory_lessons", TableClass::Carry),
+    ("memory_lesson_versions", TableClass::Carry),
     ("memory_file_import", TableClass::Carry),
     ("messages", TableClass::Carry),
     ("space_bindings", TableClass::Carry),
@@ -133,6 +147,7 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("group_members", TableClass::Carry),
     ("group_messages", TableClass::Carry),
     ("group_wakes", TableClass::Carry),
+    ("telegram_dm_replies", TableClass::Carry),
     ("telegram_card_replies", TableClass::Carry),
     ("telegram_cards", TableClass::Carry),
     ("telegram_inbound_messages", TableClass::Carry),
@@ -153,8 +168,13 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
 
 /// Full-text indexes: carried with the tables they index (their shadow tables share the prefix).
 #[cfg(test)]
-pub(crate) const FULL_TEXT_INDEXES: &[&str] =
-    &["derived_records_fts", "kg_nodes_fts", "messages_fts"];
+pub(crate) const FULL_TEXT_INDEXES: &[&str] = &[
+    "memory_lessons_fts",
+    "pinned_instructions_fts",
+    "derived_records_fts",
+    "kg_nodes_fts",
+    "messages_fts",
+];
 
 /// Columns that may hold a path inside the runtime home; an import moves them to its own home.
 /// Only values under the old home change, so a folder outside it (a linked Space) stays as it is.

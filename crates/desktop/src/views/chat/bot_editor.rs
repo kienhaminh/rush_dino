@@ -2,14 +2,18 @@ use gpui::{
     App, Context, Entity, IntoElement as _, ParentElement as _, Styled as _, Window,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, WindowExt as _, input::Input, v_flex};
+use gpui_component::{
+    Disableable as _, WindowExt as _,
+    input::{Input, InputState},
+    v_flex,
+};
 
 use crate::theme::{
     ActiveRushTheme as _, BOT_AVATAR_COLORS, DialogWidth, RADIUS_MD, RushTheme, choice_grid,
     dialog_footer, dialog_frame, dialog_title, error_line, field_control, field_invalid,
     form_field, ghost_button, note, primary_button,
 };
-use crate::views::chat::view::ChatView;
+use crate::views::chat::{bot_form::BotFormError, view::ChatView};
 
 impl ChatView {
     /// Opens or closes the New bot dialog to match the editor state. Runs every render; the
@@ -30,7 +34,7 @@ impl ChatView {
 }
 
 /// The New bot dialog: the shared dialog at the medium width, with labels above their fields.
-/// ×, Cancel, Escape and the backdrop cancel; Enter in Name or Create bot saves.
+/// Cancel, Escape and the backdrop cancel. Return in either field saves.
 fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let rush = *cx.rush_theme();
@@ -38,31 +42,38 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
             return dialog;
         };
         let saving = editor.saving;
+        let (name_error, title_error, save_error) = match &editor.error {
+            Some(BotFormError::Name(err)) => (Some(err.as_str()), None, None),
+            Some(BotFormError::JobTitle(err)) => (None, Some(*err), None),
+            Some(BotFormError::Save(err)) => (None, None, Some(err.as_str())),
+            None => (None, None, None),
+        };
+        let field = |label: &'static str, input: &Entity<InputState>, error: Option<&str>| {
+            v_flex()
+                .w_full()
+                .gap_1p5()
+                .child(form_field(
+                    label,
+                    field_invalid(
+                        field_control(Input::new(input), &rush)
+                            .aria_label(label)
+                            .disabled(saving),
+                        error.is_some(),
+                        &rush,
+                    ),
+                    &rush,
+                ))
+                .when_some(error, |form, err| form.child(error_line(err, &rush)))
+        };
         let form = v_flex()
             .w_full()
             .gap_3()
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(form_field(
-                        "Name",
-                        field_invalid(
-                            field_control(Input::new(&editor.name_input), &rush).disabled(saving),
-                            editor.name_invalid,
-                            &rush,
-                        ),
-                        &rush,
-                    ))
-                    .when_some(
-                        editor.error.as_deref().filter(|_| editor.name_invalid),
-                        |form, err| form.child(error_line(err, &rush)),
-                    )
-                    .child(note(
-                        "Set the bot’s role, sources and boundaries in chat.",
-                        &rush,
-                    )),
-            )
+            .child(field("Name", &editor.name_input, name_error))
+            .child(field(
+                "Job title (optional)",
+                &editor.title_input,
+                title_error,
+            ))
             .child(form_field(
                 "Choose a portrait",
                 v_flex()
@@ -76,10 +87,7 @@ fn open_bot_editor_dialog(view: Entity<ChatView>, window: &mut Window, cx: &mut 
                 color_picker(&view, &rush, cx),
                 &rush,
             ))
-            .when_some(
-                editor.error.as_deref().filter(|_| !editor.name_invalid),
-                |form, err| form.child(error_line(err, &rush)),
-            );
+            .when_some(save_error, |form, err| form.child(error_line(err, &rush)));
         let (cancel, save, enter, guard, closed) = (
             view.clone(),
             view.clone(),

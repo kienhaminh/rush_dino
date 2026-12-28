@@ -11,16 +11,6 @@ use sqlx::{Row, SqlitePool};
 
 use crate::tracing::{hooks::prefix_digest, traced, Purpose};
 
-tokio::task_local! { static PROPOSAL: String; }
-
-pub async fn with_proposal<F: Future>(id: &str, future: F) -> F::Output {
-    PROPOSAL.scope(id.to_owned(), future).await
-}
-
-pub fn proposal_id() -> Option<String> {
-    PROPOSAL.try_with(Clone::clone).ok()
-}
-
 tokio::task_local! { static ISSUE: String; }
 tokio::task_local! { static CALL: (String, Option<String>); }
 

@@ -266,11 +266,11 @@ pub fn default_main_template() -> AgentTemplate {
         slug: "main".to_owned(),
         is_main: true,
         display_name: Some("Dino".to_owned()),
+        team_role: None,
         description: "Primary workspace bot".to_owned(),
-        system_prompt: rushdino_common::bot_identity::MAIN_PERSONALITY
+        system_prompt: rushdino_common::bot_identity::MAIN_INSTRUCTIONS
             .trim()
             .to_owned(),
-        rules: Some(rushdino_common::bot_identity::MAIN_RULES.trim().to_owned()),
         icon: Some("🦕".to_owned()),
         skills: None,
         color: None,
@@ -280,7 +280,6 @@ pub fn default_main_template() -> AgentTemplate {
         model_tier: None,
         effort: None,
         inbox_enabled: true,
-        claim_tags: None,
         temperament: None,
     }
 }
@@ -300,10 +299,11 @@ pub struct AgentTemplate {
     pub is_main: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    /// Short position tag shown beside the bot's name (e.g. "Media Lead", "Trưởng nhóm Media").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_role: Option<String>,
     pub description: String,
     pub system_prompt: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rules: Option<String>,
     pub icon: Option<String>,
     /// Informational list of skills available to this bot (e.g. "writing").
     #[serde(default)]
@@ -329,9 +329,6 @@ pub struct AgentTemplate {
     /// Whether this bot auto-consumes inbox messages (defaults to true).
     #[serde(default = "default_inbox_enabled")]
     pub inbox_enabled: bool,
-    /// Informational list of claim tags.
-    #[serde(default)]
-    pub claim_tags: Option<String>,
     /// Permanent personality trait(s).
     #[serde(default)]
     pub temperament: Option<String>,

@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-use rushdino_common::chat_prompt;
 use rushdino_common::models::{Message, Role};
 #[cfg(test)]
 use rushdino_common::Result;
@@ -30,11 +29,6 @@ mod run_turn;
 pub(crate) enum AdmissionOrigin {
     DirectOperator,
     Untrusted,
-    TelegramCardSelection,
-    /// A gateway receipt. Keep its anchor with the queued job until its lane is ready.
-    ChannelMessage(uuid::Uuid),
-    GroupTask(uuid::Uuid),
-    Routine(bool),
 }
 
 /// Assistant runs queued in a conversation lane and not yet executing, by run ID. The
@@ -169,22 +163,6 @@ pub(crate) fn history_ids(messages: &[Message]) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn selected_skills_prompt(
-    skills: &[crate::skill_manager::LoadedSkill],
-) -> Option<String> {
-    if skills.is_empty() {
-        return None;
-    }
-    let mut prompt = String::from(concat!(chat_prompt!(context.selected_skills), "\n"));
-    for skill in skills {
-        prompt.push_str(&format!(
-            concat!("\n", chat_prompt!(context.selected_skill), "\n"),
-            skill.name, skill.description, skill.path, skill.hash, skill.instructions
-        ));
-    }
-    Some(prompt)
-}
-
 #[cfg(test)]
 pub(crate) async fn forward_runtime_events(
     runtime: Arc<AgentRuntime>,
@@ -253,10 +231,10 @@ pub(crate) async fn forward_runtime_events_with_live_stream(
 }
 
 /// Whether a conversation takes a new Run.
-pub(super) fn accepts_new_work(source: &str, conversation_id: &str, primary: &str) -> bool {
-    !(source == "desktop_peer"
+pub(super) fn accepts_new_work(source: &str, conversation_id: &str, actor: &str) -> bool {
+    !((source == "desktop_peer" && conversation_id != format!("desktop-peer:{actor}"))
         || (source == rushdino_common::models::TELEGRAM_DM_SOURCE
-            && !crate::operator_chat::is_dm(primary, conversation_id))
+            && !crate::operator_chat::is_dm(actor, conversation_id))
         || source == "background"
         || (source == "desktop"
             && conversation_id != rushdino_common::models::DESKTOP_CONVERSATION_ID))

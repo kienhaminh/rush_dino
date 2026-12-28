@@ -14,6 +14,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct AgentTurnCtx {
+    pub memory_jev: Option<Arc<crate::jev::JevClient>>,
     pub agent_manager: Arc<AgentManager>,
     pub conversation: Arc<ConversationManager>,
     pub provider: Arc<Provider>,

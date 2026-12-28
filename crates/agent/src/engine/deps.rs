@@ -10,7 +10,6 @@ use sqlx::SqlitePool;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     engine::{turn_runner::AgentTurnCtx, AgentConfig},
     jev::JevClient,
@@ -38,7 +37,6 @@ pub struct EngineBuildInput {
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub jev: Option<Arc<JevClient>>,
-    pub decisions: Option<Arc<crate::engine::decisions::DecisionsClient>>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
     /// Optional live shared redactor owned by the server runtime so credential updates apply without rebuild.
@@ -63,7 +61,6 @@ pub struct EngineDeps {
     pub tool_registry: Arc<ToolRegistry>,
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
-    pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
     pub home_dir: std::path::PathBuf,
@@ -93,7 +90,6 @@ pub fn build_engine_deps(
         runtime,
         system_broker,
         jev,
-        decisions: _,
         tracing_config,
         trace_secrets,
         shared_redactor,
@@ -126,7 +122,6 @@ pub fn build_engine_deps(
     let skills = Arc::new(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
-    let task_memory = Arc::new(AgentTaskMemory::new(pool.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
@@ -165,22 +160,13 @@ pub fn build_engine_deps(
         crate::file_state::StalePolicy::default(),
         pool.clone(),
     ));
-    let subagent_runner = Arc::new(super::subagents::SubagentRunner::new(
-        pool.clone(),
-        runtime.clone(),
-        safety.clone(),
-        conversation.clone(),
-        provider.clone(),
-        agent_manager.clone(),
-        process_launcher.processes.clone(),
-        tracer.clone(),
-        spans.clone(),
-        config.clone(),
-        attachment_hydrator.clone(),
-    ));
     let registry = Arc::new(ToolRegistry::new());
     registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
+        channel_memory: tool_contributors
+            .iter()
+            .filter(|c| c.source() == crate::tool_registry::ToolSource::ServerCore)
+            .find_map(|c| c.channel_memory()),
         home_dir: home_dir.clone(),
         pool: pool.clone(),
         provider: provider.clone(),
@@ -200,7 +186,7 @@ pub fn build_engine_deps(
         pinned_instructions_max_chars: config.pinned_instructions_max_chars,
         commit_notifier,
         runtimes: registry.runtimes().clone(),
-        subagent_runner: Some(subagent_runner.clone()),
+        activity: registry.activity().clone(),
     });
     for contributor in tool_contributors {
         registry.register_contributor(contributor.as_ref());
@@ -209,6 +195,7 @@ pub fn build_engine_deps(
     let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
         let turn_ctx = AgentTurnCtx {
+            memory_jev: jev.clone().filter(|j| j.memory_enabled()),
             agent_manager: agent_manager.clone(),
             conversation: conversation.clone(),
             provider: provider.clone(),
@@ -225,7 +212,6 @@ pub fn build_engine_deps(
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
             .with_tool_metrics(tool_metrics.clone())
     });
-    subagent_runner.bind_tools(&registry, &session_ctx);
     Ok(EngineDeps {
         pool: pool.clone(),
         conversation,
@@ -233,7 +219,6 @@ pub fn build_engine_deps(
         skill_manager: skills,
         agent_manager,
         message_store,
-        task_memory,
         session_ctx,
         home_dir,
         message_notify,

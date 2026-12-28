@@ -652,6 +652,8 @@ pub(super) async fn terminate_child(child: &mut Child, grace: Duration) -> Resul
     }
     #[cfg(unix)]
     if let Some(pid) = child.id() {
+        // SAFETY: The unreaped Child owns this Unix PID, so it cannot be reused
+        // before we wait. kill takes the PID and signal by value.
         unsafe {
             libc::kill(pid as i32, libc::SIGTERM);
         }

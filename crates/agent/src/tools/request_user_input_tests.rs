@@ -40,7 +40,7 @@ fn context() -> ToolExecutionContext {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     }
 }

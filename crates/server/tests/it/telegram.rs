@@ -47,7 +47,7 @@ async fn start_env(
         let prompt = support::tool_llm::strip_sent_header(&text).lines().next()?;
         if last["role"] == "tool" {
             Some("done".to_owned())
-        } else if prompt.contains("\"search_history\"") {
+        } else if prompt.contains("\"history\"") {
             None
         } else if prompt == "cedar DM question" {
             Some("cedar DM answer".to_owned())
@@ -442,12 +442,12 @@ async fn desktop_turn(api: &Signed, state: &rushdino_server::AppState, bot: &str
         let (status, assignment) = api
             .call(
                 Method::POST,
-                &format!("/api/bots/{bot}/assign"),
+                &format!("/api/bots/{bot}/messages"),
                 Some(json!({"message": message})),
             )
             .await;
         assert!(status.is_success(), "{assignment}");
-        let id = assignment["assignmentId"].as_str().unwrap().to_owned();
+        let id = assignment["messageId"].as_str().unwrap().to_owned();
         let finished = support::eventually(|| async {
             sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM bot_messages WHERE reply_to_message_id=?1 AND to_agent='operator')")
                 .bind(&id).fetch_one(state.pool().as_ref()).await.unwrap()
@@ -457,7 +457,14 @@ async fn desktop_turn(api: &Signed, state: &rushdino_server::AppState, bot: &str
 }
 
 fn assert_request_contains(request: &Value, included: &[&str], excluded: &[&str]) {
-    let text = request["messages"].to_string();
+    // Compare multiline Markdown with decoded message text. JSON escapes newlines.
+    let text = request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(support::text_of)
+        .collect::<Vec<_>>()
+        .join("\n");
     for marker in included {
         assert!(text.contains(marker), "missing {marker}: {text}");
     }
@@ -517,7 +524,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
             let fact = [FACT, FORWARD].into_iter().find(|s| text.contains(s))?;
             let id = text.split_once(" | request ")?.1.split_once(']')?.0;
             Some(
-                json!({"tool":"memory","args":{"action":"remember_instruction",
+                json!({"tool":"memory","args":{"action":"save","kind":"instruction",
                 "content":fact, "attribute":"project name","source_message_id":id}}),
             )
         }));
@@ -525,7 +532,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
         let saved = provider_request(&tg, FACT, true).await;
         let tools = saved["tools"].to_string();
         assert!(
-            tools.contains("remember_instruction") && tools.contains("explicitly requested facts")
+            tools.contains("source_message_id") && tools.contains("explicitly requested facts")
         );
         assert!(!saved["messages"][0]
             .to_string()
@@ -566,7 +573,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
 }
 
 #[tokio::test]
-async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate() {
+async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
     for bot in ["main", "sales"] {
         let home = tempfile::tempdir().expect("home");
         let (api, state, tg, _server, _llm, _tg_server) = start_env(home.path()).await;
@@ -583,8 +590,7 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
                 .await;
             assert!(status.is_success(), "{status} {body}");
         }
-        // These records are outside the paired bot's private scope. Main Home's
-        // explicit history search retains its separate, global permission.
+        // Neither paired surface may read another bot's private or channel chat.
         for (id, source, content) in [
             (
                 "desktop-peer:other",
@@ -610,28 +616,30 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &dm_request,
             &[
-                "cedar desktop question",
-                "cedar desktop answer",
+                "# Environment",
                 rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
             ],
-            &["cedar other bot secret", "cedar external channel secret"],
+            &[
+                rushdino_agent::reply_surface::WIDE_CHAT_HINT,
+                "cedar desktop question",
+                "cedar desktop answer",
+                "cedar other bot secret",
+                "cedar external channel secret",
+            ],
         );
 
         if bot == "sales" {
-            for (path, visible) in [
-                ("/api/team-activity?agent=sales", true),
-                (
-                    "/api/team-activity?agent=sales&excludeRootSource=telegram_dm",
-                    false,
-                ),
+            // Paired DMs go straight to the bot, never through team activity.
+            for path in [
+                "/api/team-activity?agent=sales",
+                "/api/team-activity?agent=sales&excludeRootSource=telegram_dm",
             ] {
                 let (status, activity) = api.call(Method::GET, path, None).await;
                 assert_eq!(status, StatusCode::OK, "{activity}");
                 let items = activity["items"].as_array().unwrap();
                 for text in ["cedar DM question", "cedar DM answer"] {
-                    assert_eq!(
-                        items.iter().any(|item| item["content"] == text),
-                        visible,
+                    assert!(
+                        !items.iter().any(|item| item["content"] == text),
                         "{activity}"
                     );
                 }
@@ -643,22 +651,27 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         assert_request_contains(
             &desktop_request,
             &[
-                "cedar DM question",
-                "cedar DM answer",
+                "# Environment",
                 rushdino_agent::reply_surface::WIDE_CHAT_HINT,
             ],
-            &["cedar other bot secret", "cedar external channel secret"],
+            &[
+                rushdino_agent::reply_surface::TELEGRAM_DM_HINT,
+                "cedar DM question",
+                "cedar DM answer",
+                "cedar other bot secret",
+                "cedar external channel secret",
+            ],
         );
 
-        let search = json!({"tool":"memory", "args":{"action":"search_history", "query":"cedar"}})
-            .to_string();
+        let search =
+            json!({"tool":"history", "args":{"action":"search", "query":"cedar"}}).to_string();
         tg.requests.lock().unwrap().clear();
         desktop_turn(&api, &state, bot, &search).await;
-        let desktop_result = provider_request(&tg, "search_history", true).await;
+        let desktop_result = provider_request(&tg, "cedar", true).await;
         tg.requests.lock().unwrap().clear();
         exchange(&tg, 3, 777, &search, "done").await;
-        let dm_result = provider_request(&tg, "search_history", true).await;
-        for (result, scoped) in [(dm_result, true), (desktop_result, bot != "main")] {
+        let dm_result = provider_request(&tg, "cedar", true).await;
+        for result in [dm_result, desktop_result] {
             let result = result["messages"]
                 .as_array()
                 .unwrap()
@@ -674,10 +687,8 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
                 assert!(result.contains(marker), "missing {marker}: {result}");
             }
 
-            if scoped {
-                for marker in ["cedar other bot secret", "cedar external channel secret"] {
-                    assert!(!result.contains(marker), "unexpected {marker}: {result}");
-                }
+            for marker in ["cedar other bot secret", "cedar external channel secret"] {
+                assert!(!result.contains(marker), "unexpected {marker}: {result}");
             }
         }
 
@@ -692,8 +703,9 @@ async fn paired_operator_context_crosses_surfaces_but_transcripts_stay_separate(
         let fresh = provider_request(&tg, "new operator followup", false).await;
         assert_request_contains(
             &fresh,
-            &["cedar desktop question"],
+            &[rushdino_agent::reply_surface::TELEGRAM_DM_HINT],
             &[
+                "cedar desktop question",
                 "cedar DM question",
                 "cedar DM answer",
                 rushdino_agent::reply_surface::WIDE_CHAT_HINT,
@@ -846,7 +858,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         for expected in [
             "channel_send",
             "channel_history",
-            "channel_memory",
+            "memory",
             "web_search",
             "generate_image",
         ] {
@@ -2923,7 +2935,15 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
     let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
     assert!(channels[0].get("tools").is_none(), "{channels}");
     const CLIP: &[u8] = include_bytes!("../fixtures/telegram-video.mp4");
-    let work = rushdino_common::init::work_dir(home.path());
+    let work = home
+        .path()
+        .join("agents")
+        .join(
+            rushdino_common::bot_identity::main_id(state.pool().as_ref())
+                .await
+                .unwrap(),
+        )
+        .join("workspace");
     let photo = work.join("group-photo.png");
     image::RgbImage::new(2, 2).save(&photo).unwrap();
     let image = std::fs::read(photo).unwrap();
@@ -3136,11 +3156,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
     assert!(contains(VIDEO), "multipart video bytes differ from fixture");
     assert!(!contains(b"name=\"message_thread_id\""));
     assert!(!contains(b"name=\"reply_parameters\""));
-    assert_eq!(
-        std::fs::read(rushdino_common::init::work_dir(home.path()).join("group-video.mp4"))
-            .unwrap(),
-        VIDEO
-    );
+    assert_eq!(std::fs::read(work.join("group-video.mp4")).unwrap(), VIDEO);
     let completed = support::eventually(|| async {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='107' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
@@ -3372,7 +3388,16 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
     wait_for_telegram_cursor(&state, "main", 2).await;
     tg.sent_messages.lock().unwrap().clear();
 
-    let marker = rushdino_common::init::work_dir(home.path()).join("action-review-marker");
+    let marker = home
+        .path()
+        .join("agents")
+        .join(
+            rushdino_common::bot_identity::main_id(state.pool().as_ref())
+                .await
+                .unwrap(),
+        )
+        .join("workspace")
+        .join("action-review-marker");
     let command = "touch action-review-marker".to_owned();
     *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
         let messages = body["messages"].as_array()?;
@@ -3434,10 +3459,10 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             .iter()
             .flat_map(|r| r["tools"].as_array().into_iter().flatten())
             .find(|t| t["function"]["name"] == "memory")
-            .expect("experience search");
+            .expect("conversation memory");
         assert_eq!(
             memory["function"]["parameters"]["properties"]["action"]["enum"],
-            json!(["search_experience"])
+            json!(["search", "save", "update", "forget"])
         );
         assert!(!memory.to_string().contains("remember_instruction"));
         let send = requests

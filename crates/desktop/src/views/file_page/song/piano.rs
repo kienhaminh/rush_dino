@@ -288,7 +288,8 @@ impl FilePage {
                     cx.notify();
                 });
             },
-        );
+        )
+        .toolbar();
         let by = 1.0 / f64::from(subdivision);
         let tool = |id: &'static str,
                     icon,
@@ -298,7 +299,7 @@ impl FilePage {
                 .on_click(cx.listener(move |this, _, _, cx| edit(this, by, cx)))
         };
         h_flex()
-            .h(crate::theme::CONTROL_HEIGHT)
+            .h(crate::theme::TOOLBAR_HEIGHT)
             .gap_1()
             .items_center()
             .flex_shrink_0()
@@ -313,35 +314,40 @@ impl FilePage {
                     .child(pitch.unwrap_or_else(|| section.to_owned())),
             )
             .when(selected.is_some(), |row| {
-                row.child(tool(
-                    "note-down",
-                    KitIcon::ArrowDown,
-                    "Lower by a semitone",
-                    |this, _, cx| this.transpose_note(-1, cx),
-                ))
-                .child(tool(
-                    "note-up",
-                    KitIcon::ArrowUp,
-                    "Raise by a semitone",
-                    |this, _, cx| this.transpose_note(1, cx),
-                ))
-                .child(tool(
-                    "note-shorter",
-                    KitIcon::ArrowLeft,
-                    "Shorten",
-                    |this, by, cx| this.resize_note(-by, cx),
-                ))
-                .child(tool(
-                    "note-longer",
-                    KitIcon::ArrowRight,
-                    "Lengthen",
-                    |this, by, cx| this.resize_note(by, cx),
-                ))
-                .child(tool(
-                    "note-delete",
-                    KitIcon::Trash,
-                    "Delete note  ⌫",
-                    |this, _, cx| this.delete_note(cx),
+                row.child(crate::theme::toolbar_group(
+                    [
+                        tool(
+                            "note-down",
+                            KitIcon::ArrowDown,
+                            "Lower by a semitone",
+                            |this, _, cx| this.transpose_note(-1, cx),
+                        ),
+                        tool(
+                            "note-up",
+                            KitIcon::ArrowUp,
+                            "Raise by a semitone",
+                            |this, _, cx| this.transpose_note(1, cx),
+                        ),
+                        tool(
+                            "note-shorter",
+                            KitIcon::ArrowLeft,
+                            "Shorten",
+                            |this, by, cx| this.resize_note(-by, cx),
+                        ),
+                        tool(
+                            "note-longer",
+                            KitIcon::ArrowRight,
+                            "Lengthen",
+                            |this, by, cx| this.resize_note(by, cx),
+                        ),
+                        tool(
+                            "note-delete",
+                            KitIcon::Trash,
+                            "Delete note  ⌫",
+                            |this, _, cx| this.delete_note(cx),
+                        ),
+                    ],
+                    &rush,
                 ))
             })
             .child(div().flex_1())

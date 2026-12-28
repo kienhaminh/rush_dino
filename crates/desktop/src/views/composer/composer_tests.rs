@@ -47,6 +47,7 @@ fn pending_copy_remains_snapshotted_during_an_intervening_edit() {
     let draft = ComposerDraft {
         text: "edited while copy finishes".into(),
         group_note: false,
+        question: None,
         attachments: durable_paths(&visible, &pending),
         tokens: Vec::new(),
         request_id: "request".into(),
@@ -71,6 +72,43 @@ fn completion_only_clears_unchanged_originating_draft() {
     assert!(!draft_is_unchanged(&state, Some("second"), "first", &sent));
     state.drafts.get_mut("first").unwrap().text = "later edit".into();
     assert!(!draft_is_unchanged(&state, Some("first"), "first", &sent));
+}
+
+#[test]
+fn accepted_inactive_question_stays_retired_without_erasing_later_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ComposerDraftStore::new(dir.path().join("store"));
+    let state = Mutex::new(DraftState::default());
+    let sent = ComposerDraft {
+        text: "yes".into(),
+        question: Some(("q1".into(), "Proceed?".into())),
+        ..Composer::empty_draft()
+    };
+    let next = ComposerDraft {
+        text: "new message".into(),
+        ..Composer::empty_draft()
+    };
+    for (cached, saved, retired) in [
+        (&sent, &sent, true),
+        (&sent, &next, true),
+        (&next, &next, false),
+    ] {
+        store.save("a", saved).unwrap();
+        state
+            .lock()
+            .unwrap()
+            .drafts
+            .insert("a".into(), cached.clone());
+        assert_eq!(retire_submitted_draft(&state, &store, "a", &sent), retired);
+        assert_eq!(
+            store.load("a").unwrap().as_ref(),
+            (saved == &next).then_some(&next)
+        );
+        assert_eq!(
+            state.lock().unwrap().drafts.get("a"),
+            (!retired).then_some(&next)
+        );
+    }
 }
 
 #[test]

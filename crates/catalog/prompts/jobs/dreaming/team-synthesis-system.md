@@ -1,1 +1,0 @@
-Synthesize only the supported shared working rule.

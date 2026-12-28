@@ -6,15 +6,18 @@ use std::{sync::Arc, time::Duration};
 
 use futures::{Sink, SinkExt, Stream, StreamExt};
 use rushdino_client_rpc::{ClientHello, RpcMessage, PROTOCOL_VERSION};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use crate::executor::LocalToolExecutor;
+
+const MAX_CONCURRENT_SKILL_READS: usize = 4;
 
 pub struct ConnectionManager {
     device_id: String,
     device_name: String,
     executor: Arc<LocalToolExecutor>,
+    skill_read_permits: Arc<Semaphore>,
 }
 
 impl ConnectionManager {
@@ -27,6 +30,7 @@ impl ConnectionManager {
             device_id: device_id.into(),
             device_name: device_name.into(),
             executor,
+            skill_read_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_SKILL_READS)),
         }
     }
 
@@ -47,8 +51,9 @@ impl ConnectionManager {
             device_name: self.device_name.clone(),
             platform: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            capabilities: vec!["fs".into(), "shell".into()],
+            capabilities: vec!["fs".into(), "shell".into(), "vision".into()],
             tools: self.executor.specs(),
+            skills: self.executor.skills(),
         });
         let hello_text =
             serde_json::to_string(&hello).map_err(|e| format!("Failed to serialize Hello: {e}"))?;
@@ -145,7 +150,58 @@ impl ConnectionManager {
             RpcMessage::ToolCancel { request_id, .. } => {
                 self.executor.cancel(&request_id);
             }
-            RpcMessage::Hello(_) | RpcMessage::HelloAck { .. } | RpcMessage::ToolResult { .. } => {}
+            RpcMessage::SkillRead { request_id, name } => {
+                let Ok(permit) = self.skill_read_permits.clone().try_acquire_owned() else {
+                    let reply = RpcMessage::SkillReadResult {
+                        request_id,
+                        ok: false,
+                        content: None,
+                        path: None,
+                        error: Some("Too many concurrent skill reads".to_owned()),
+                    };
+                    if let Ok(encoded) = serde_json::to_string(&reply) {
+                        let _ = resp_tx.try_send(encoded);
+                    }
+                    return None;
+                };
+                let executor = self.executor.clone();
+                let tx = resp_tx.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let result =
+                        tokio::task::spawn_blocking(move || executor.read_skill(&name)).await;
+                    let reply = match result {
+                        Ok(Ok((content, path))) => RpcMessage::SkillReadResult {
+                            request_id,
+                            ok: true,
+                            content: Some(content),
+                            path: Some(path),
+                            error: None,
+                        },
+                        Ok(Err(error)) => RpcMessage::SkillReadResult {
+                            request_id,
+                            ok: false,
+                            content: None,
+                            path: None,
+                            error: Some(error),
+                        },
+                        Err(e) => RpcMessage::SkillReadResult {
+                            request_id,
+                            ok: false,
+                            content: None,
+                            path: None,
+                            error: Some(format!("Skill worker failed: {e}")),
+                        },
+                    };
+                    if let Ok(encoded) = serde_json::to_string(&reply) {
+                        let _ = tx.send(encoded).await;
+                    }
+                });
+            }
+            RpcMessage::Hello(_)
+            | RpcMessage::HelloAck { .. }
+            | RpcMessage::ToolResult { .. }
+            | RpcMessage::SkillReadResult { .. } => {}
         }
         None
     }

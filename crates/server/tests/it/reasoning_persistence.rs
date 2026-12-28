@@ -27,14 +27,7 @@ type Captured = Arc<Mutex<Vec<Value>>>;
 fn is_main_turn(body: &Value) -> bool {
     body["tools"]
         .as_array()
-        // Anthropic sign-in sends Claude Code's tool names, so `bash` arrives as `Bash`.
-        .is_some_and(|tools| {
-            tools.iter().any(|tool| {
-                tool["name"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("bash"))
-            })
-        })
+        .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "tool_search"))
 }
 
 fn after_tool_result(body: &Value) -> bool {
@@ -72,14 +65,14 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         return Json(json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": usage})).into_response();
     }
     if !after_tool_result(&body) {
-        let args = json!({"command": "printf notes-*.md"});
+        let args = json!({"query": "glob"});
         if streaming {
             return sse(&[
                 json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),
                 json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
                 json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": PLAN_THOUGHT}}),
                 json!({"type": "content_block_stop", "index": 0}),
-                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call_id, "name": "bash", "input": {}}}),
+                json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": call_id, "name": "tool_search", "input": {}}}),
                 json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": args.to_string()}}),
                 json!({"type": "content_block_stop", "index": 1}),
                 json!({"type": "message_delta", "usage": {"output_tokens": 2}}),
@@ -89,7 +82,7 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         return Json(json!({
             "content": [
                 {"type": "thinking", "thinking": PLAN_THOUGHT, "signature": "sig"},
-                {"type": "tool_use", "id": call_id, "name": "bash", "input": args}
+                {"type": "tool_use", "id": call_id, "name": "tool_search", "input": args}
             ],
             "stop_reason": "tool_use",
             "usage": usage
@@ -235,6 +228,24 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
         }),
     );
 
+    // Both paths should discover the tool before the second model request.
+    // Anthropic OAuth capitalizes the names it shares with Claude Code.
+    {
+        let requests = captured.lock().unwrap();
+        let follow_ups: Vec<_> = requests
+            .iter()
+            .filter(|body| is_main_turn(body) && after_tool_result(body))
+            .collect();
+        assert_eq!(follow_ups.len(), 2);
+        for body in follow_ups {
+            assert!(body["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "Glob"));
+        }
+    }
+
     let expected = vec![
         json!({"content": "", "toolCall": true, "thinking": PLAN_THOUGHT}),
         json!({"content": "Done.", "toolCall": false, "thinking": WRAP_THOUGHT}),
@@ -249,6 +260,6 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
         .fetch_one(&pool)
         .await
         .expect("persisted tool call");
-        assert!(calls.contains("notes-*.md"), "tool arguments lost: {calls}");
+        assert!(calls.contains("glob"), "tool arguments lost: {calls}");
     }
 }

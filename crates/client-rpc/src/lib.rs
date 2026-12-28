@@ -6,6 +6,19 @@ use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+/// Reserved field in `ToolResult.output` carrying an encoded image from a local device tool.
+/// The server extracts this payload into the model's transient image slot and strips it from text.
+pub const TOOL_IMAGE_FIELD: &str = "__rushdino_tool_image";
+
+/// Bounded, encoded image returned by a local device visual tool (such as `view_image`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EncodedToolImage {
+    pub mime_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub data_base64: String,
+}
+
 /// Tool metadata advertised by a Local Client during handshake or catalog updates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoteToolSpec {
@@ -18,6 +31,13 @@ pub struct RemoteToolSpec {
     pub concurrency_safe: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
+}
+
+/// Lightweight metadata for a skill installed on a connected Local Client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteSkillSummary {
+    pub name: String,
+    pub description: String,
 }
 
 /// Initial device declaration sent by a Local Client immediately after opening the WebSocket.
@@ -34,6 +54,8 @@ pub struct ClientHello {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub tools: Vec<RemoteToolSpec>,
+    #[serde(default)]
+    pub skills: Vec<RemoteSkillSummary>,
 }
 
 /// Live device entry advertised to the server during the handshake.
@@ -46,6 +68,8 @@ pub struct DeviceDescriptor {
     pub arch: String,
     pub capabilities: Vec<String>,
     pub tools: Vec<RemoteToolSpec>,
+    #[serde(default)]
+    pub skills: Vec<RemoteSkillSummary>,
     pub connected_at_unix: u64,
 }
 
@@ -80,6 +104,20 @@ pub enum RpcMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    SkillRead {
+        request_id: String,
+        name: String,
+    },
+    SkillReadResult {
+        request_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -97,6 +135,10 @@ mod tests {
             concurrency_safe: true,
             timeout_secs: Some(30),
         };
+        let skill = RemoteSkillSummary {
+            name: "demo-skill".into(),
+            description: "Demo local skill".into(),
+        };
         let descriptor = DeviceDescriptor {
             device_id: "desktop-1".into(),
             device_name: "My MacBook".into(),
@@ -104,6 +146,7 @@ mod tests {
             arch: "aarch64".into(),
             capabilities: vec!["fs".into(), "shell".into()],
             tools: vec![spec.clone()],
+            skills: vec![skill.clone()],
             connected_at_unix: 1_700_000_000,
         };
         let desc_json = serde_json::to_string(&descriptor).expect("serialize descriptor");
@@ -120,6 +163,7 @@ mod tests {
                 arch: "aarch64".into(),
                 capabilities: vec!["fs".into(), "shell".into()],
                 tools: vec![spec],
+                skills: vec![skill],
             }),
             RpcMessage::HelloAck {
                 protocol_version: PROTOCOL_VERSION,
@@ -142,6 +186,17 @@ mod tests {
                 request_id: "req-1".into(),
                 reason: Some("timed out".into()),
             },
+            RpcMessage::SkillRead {
+                request_id: "sk-1".into(),
+                name: "demo-skill".into(),
+            },
+            RpcMessage::SkillReadResult {
+                request_id: "sk-1".into(),
+                ok: true,
+                content: Some("---\nname: demo-skill\ndescription: Demo\n---\nBody".into()),
+                path: Some("/Users/me/.rushdino/skills/demo-skill/SKILL.md".into()),
+                error: None,
+            },
         ];
 
         for msg in messages {
@@ -149,5 +204,16 @@ mod tests {
             let decoded: RpcMessage = serde_json::from_str(&encoded).expect("deserialize");
             assert_eq!(msg, decoded);
         }
+
+        let image = EncodedToolImage {
+            mime_type: "image/png".into(),
+            width: 320,
+            height: 180,
+            data_base64: "iVBORw0KGgo=".into(),
+        };
+        let encoded = serde_json::to_string(&image).expect("serialize image");
+        let decoded: EncodedToolImage = serde_json::from_str(&encoded).expect("deserialize image");
+        assert_eq!(image, decoded);
+        assert_eq!(TOOL_IMAGE_FIELD, "__rushdino_tool_image");
     }
 }

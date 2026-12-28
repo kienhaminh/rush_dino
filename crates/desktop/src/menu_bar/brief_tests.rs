@@ -19,16 +19,7 @@ fn bot(id: &str, name: &str, more: Value) -> AgentSummary {
     read(json!({"id": id, "name": name}), more)
 }
 
-/// A task that changed at this time today.
-fn task(id: &str, status: &str, bot: &str, at: &str, more: Value) -> BotTask {
-    let base = json!({
-        "id": id, "title": format!("Task {id}"), "status": status, "assignedAgent": bot,
-        "updatedAt": format!("2026-12-24T{at}:00Z"),
-    });
-    read(base, more)
-}
-
-fn state(agents: Vec<AgentSummary>, tasks: Vec<BotTask>) -> AppState {
+fn state(agents: Vec<AgentSummary>) -> AppState {
     let mut state = AppState::new_idle();
     state.server_status = ServerStatus::Ready(
         serde_json::from_value(json!({"status": "ok", "apiLevel": u32::MAX, "version": "9.9.9"}))
@@ -36,7 +27,6 @@ fn state(agents: Vec<AgentSummary>, tasks: Vec<BotTask>) -> AppState {
     );
     state.agents = agents;
     state.agents_loaded = true;
-    state.bot_tasks = tasks;
     state
 }
 
@@ -56,10 +46,8 @@ fn told(lines: &[Line]) -> Vec<(&str, &str, &str, &str)> {
         .collect()
 }
 
-// Failure cases: a bot at work is missed or named without its task, the wrong one of its tasks is
-// shown, the server's own words show, or lines change places when a bot moves on.
 #[test]
-fn each_bot_at_work_has_a_line_with_its_task_its_step_and_since_when() {
+fn each_bot_at_work_has_a_line_with_its_step_and_since_when() {
     let mut team = team();
     team[1] = bot(
         "a",
@@ -78,13 +66,7 @@ fn each_bot_at_work_has_a_line_with_its_task_its_step_and_since_when() {
         "Critic",
         json!({"mood": "focused", "activeTask": "c: [Team room] go"}),
     );
-    let mut state = state(
-        team,
-        vec![
-            task("old", "in_progress", "a", "09:00", json!({})),
-            task("new", "in_progress", "a", "16:50", json!({})),
-        ],
-    );
+    let mut state = state(team);
     state.runs_since = [("agent:b", "16:20"), ("agent:a", "16:48")]
         .map(|(run, at)| (run.to_owned(), format!("2026-12-24T{at}:00Z")))
         .into();
@@ -98,152 +80,60 @@ fn each_bot_at_work_has_a_line_with_its_task_its_step_and_since_when() {
                 "Searching",
                 "40m"
             ),
-            ("Task old", "Architect", "Compare the two", "12m"),
+            ("Architect", "", "Compare the two", "12m"),
             ("Critic", "", "Working", ""),
         ]
     );
-    assert_eq!(brief.working[1].opens, Opens::Task("old".to_owned()));
-    // The other task of the same bot has its turn later.
-    assert_eq!(
-        told(&brief.waiting),
-        [("Task new", "Architect", "Not on it right now", "10m")]
-    );
+    assert_eq!(brief.working[1].opens, Opens::Chat("a".to_owned()));
     assert_eq!(brief.resting, ["main"]);
 }
 
-// Failure cases: work that stopped looks like work that goes on, or a task that waits for a good
-// reason, or for its own parts, is called stuck.
 #[test]
-fn work_that_does_not_go_on_by_itself_is_stuck() {
+fn blocked_bot_and_waiting_approval_appear_under_stuck_and_reviews() {
     let mut team = team();
     team[1] = bot(
         "a",
         "Architect",
         json!({"mood": "blocked", "activeTask": "auto_paused_failures"}),
     );
-    team[3].last_completed_at = Some("2026-12-24T16:30:00Z".to_owned());
-    let wait = |state: &str| {
-        json!({"wait": {"state": state, "waitingFor": "c", "reason": "the new prices",
-                        "dueAt": "2026-12-24T14:30:00Z"}})
-    };
-    let mut state = state(
-        team,
-        vec![
-            task("paused", "in_progress", "a", "12:00", json!({})),
-            task("late", "in_progress", "b", "11:00", wait("overdue")),
-            task("fine", "in_progress", "b", "10:59", wait("waiting")),
-            task("left", "in_progress", "b", "14:00", json!({})),
-            task("whole", "in_progress", "b", "08:00", json!({})),
-            task("part", "todo", "b", "08:00", json!({"parentId": "whole"})),
-            // Its bot ended a turn half an hour ago without a word on how it went.
-            task("fresh", "in_progress", "c", "09:00", json!({})),
-            task("nobody", "in_progress", "", "16:00", json!({})),
-        ],
-    );
-    let brief = brief(&state, now());
-    let waits = "Waiting for Critic: the new prices";
-    assert_eq!(
-        told(&brief.stuck),
-        [
-            (
-                "Task paused",
-                "Architect",
-                "Paused after failing several times in a row",
-                ""
-            ),
-            ("Task nobody", "", "No bot is on it", "1h"),
-            ("Task left", "Builder", "Stopped before it was done", "3h"),
-            ("Task late", "Builder", waits, "2h late"),
-        ]
-    );
-    assert_eq!(
-        told(&brief.waiting),
-        [
-            ("Task fine", "Builder", waits, "6h"),
-            ("Task fresh", "Critic", "Not on it right now", "30m"),
-            ("Task whole", "Builder", "Waiting for 1 part of it", "9h"),
-        ]
-    );
-    assert_eq!(brief.todo, 1);
-    assert_eq!(brief.resting, ["main"]);
-
-    // Until the bots are known, nothing can be said of their tasks.
-    state.agents_loaded = false;
-    assert_eq!(super::brief(&state, now()), Brief::default());
-}
-
-// Failure cases: a bot that asks is said twice, a task left for the operator is lost, old work
-// counts as news, or an archived task comes back.
-#[test]
-fn what_waits_for_the_operator_and_what_was_just_done() {
-    let mut team = team();
-    team[1].mood = crate::models::AgentMood::WaitingApproval;
     team[2].mood = crate::models::AgentMood::WaitingApproval;
     let request = json!({
-        "requestId": "1", "agentId": "a",
+        "requestId": "1", "agentId": "c",
         "payload": {"spec": {"kind": "question", "version": 1, "title": "Which one?", "fields": []}},
     });
-    let done = |at: &str| json!({"completedAt": at});
-    let mut state = state(
-        team,
-        vec![
-            task("look", "needs_you", "c", "16:00", json!({})),
-            task(
-                "reply",
-                "needs_you",
-                "c",
-                "15:00",
-                json!({"needsOperatorReply": true}),
-            ),
-            task(
-                "d1",
-                "completed",
-                "c",
-                "16:59",
-                done("2026-12-24T12:00:00Z"),
-            ),
-            task("d2", "completed", "c", "16:00", json!({})),
-            task(
-                "d3",
-                "completed",
-                "c",
-                "16:59",
-                done("2026-12-20T12:00:00Z"),
-            ),
-            task(
-                "gone",
-                "in_progress",
-                "c",
-                "01:00",
-                json!({"archivedAt": "2026-12-24T02:00:00Z"}),
-            ),
-        ],
-    );
+    let mut state = state(team);
     state.needs_you = vec![serde_json::from_value(request).unwrap()];
     let brief = brief(&state, now());
     assert_eq!(
-        told(&brief.reviews),
-        [
-            ("Builder", "", "Waiting for your answer", ""),
-            ("Task look", "Critic", "Waiting for you to check it", "1h"),
-            ("Task reply", "Critic", "Waiting for your reply", "2h"),
-        ]
+        told(&brief.stuck),
+        [(
+            "Architect",
+            "",
+            "Paused after failing several times in a row",
+            ""
+        )]
     );
-    assert_eq!((brief.needs_you(), brief.calls()), (4, 4));
-    let done: Vec<_> = brief
-        .done
-        .iter()
-        .map(|line| (&*line.title, &*line.when))
-        .collect();
-    assert_eq!(done, [("Task d2", "1h"), ("Task d1", "5h")]);
-    assert!(brief.stuck.is_empty());
+    assert_eq!(
+        told(&brief.reviews),
+        [("Builder", "", "Waiting for your answer", "")]
+    );
+    assert_eq!((brief.needs_you(), brief.calls()), (2, 3));
+
+    state.agents_loaded = false;
+    assert_eq!(
+        super::brief(&state, now()),
+        Brief {
+            asks: 1,
+            ..Brief::default()
+        }
+    );
 }
 
 // Failure cases: what was asked does not show as work until the server says so, a turn a bot
 // started stands under the operator's words, or a failed run looks like rest.
 #[test]
 fn dino_works_on_what_was_asked() {
-    let mut state = state(team(), Vec::new());
+    let mut state = state(team());
     let ask = |id: &str, words: &str| ChatMessage {
         id: id.to_owned(),
         role: ChatRole::User,

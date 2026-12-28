@@ -1,22 +1,25 @@
 name: memory
 description: >-
-  Find lessons from your past conversations that apply to this chat. Personal memory is unavailable
-  here.
+  Search or maintain this conversation's shared memory. Search without a query to list all.
+  Speaking bots may save a short fact, update by id or forget an obsolete item.
+  Only staff or operator messages can authorize instruction changes. Never copy private material.
 parameters:
   type: object
   additionalProperties: false
-  required:
-    - action
-    - query
+  required: [action]
   properties:
     action:
       type: string
-      enum:
-        - search_experience
+      enum: [search, save, update, forget]
     query:
       type: string
-      minLength: 1
-    limit:
-      type: integer
-      minimum: 1
-      maximum: 50
+    id:
+      type: string
+    kind:
+      type: string
+      enum: [about, decided, instruction, open, lesson, headline]
+    content:
+      type: string
+      maxLength: 300
+    source_message_id:
+      type: string

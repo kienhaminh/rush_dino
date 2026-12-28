@@ -458,3 +458,16 @@ async fn persisted_read_survives_restart_and_catches_offline_mutation() {
     .to_string();
     assert!(err.contains("changed on disk"), "{err}");
 }
+
+#[tokio::test]
+async fn creating_missing_file_does_not_follow_dangling_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("link");
+    let other = dir.path().join("unrelated");
+    std::os::unix::fs::symlink(&other, &path).unwrap();
+    let states = FileStateStore::default();
+    assert!(write_file(&states, SESSION, &path, "link", "no")
+        .await
+        .is_err());
+    assert!(!other.exists());
+}

@@ -32,7 +32,7 @@ async fn paired_dm_does_not_confirm_an_uncommitted_memory() {
             return None;
         }
         Some(json!({"tool":"memory", "args":{
-            "action":"remember_instruction", "attribute":"project code", "content":FACT
+            "action":"save","kind":"instruction", "attribute":"project code", "content":FACT
         }}))
     }));
     *tg.responder.lock().unwrap() = Some(Arc::new(|body| {
@@ -221,7 +221,7 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
                     Method::POST,
                     "/api/bots",
                     Some(json!({
-                        "name":id,"greet":false,"rules":"Original rules."
+                        "name":id,"greet":false,"systemPrompt":"Original instructions."
                     })),
                 )
                 .await;

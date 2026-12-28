@@ -41,8 +41,8 @@ impl std::fmt::Debug for ToolImage {
     }
 }
 
-/// Transient multimodal attachment delivered directly on a `Role::User` message.
-/// Never stored in transcripts or traces.
+/// Transient multimodal input. User messages can carry any attachment, and
+/// tool results can carry audio for the next model call. Never persisted.
 #[derive(Clone)]
 pub enum UserAttachment {
     Image(ToolImage),

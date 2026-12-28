@@ -1,5 +1,5 @@
 //! What bots may change about a channel (docs/features/channels.md): seat and people roles from
-//! Main's operator turns, and the turn checks the chat's memory (`super::memory`) shares.
+//! direct operator turns, and the turn checks the chat's memory (`super::memory`) shares.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,7 +8,7 @@ use sqlx::{Row, SqlitePool};
 
 use rushdino_agent::{
     caller::TurnAuthority, channel_turn::channel_of_context, runtime_context::ToolExecutionContext,
-    team_ops::ensure_main_operator_turn_to,
+    team_ops::ensure_operator_turn_to,
 };
 use rushdino_common::{error::RefusalKind, AppError, Result};
 
@@ -19,11 +19,11 @@ use super::{
 
 pub const HEADLINE_MAX_CHARS: usize = 80;
 
-/// Names and titles from outside, as Main sees them in an operator turn: one line, short.
+/// Names and titles from outside, as a bot sees them in an operator turn: one line, short.
 const OUTSIDE_NAME_CHARS: usize = 64;
 const ROLES_ACTION: &str = "list or change channel roles";
 
-/// A channel as Main sees it when managing roles: no headline or memory, which strangers shape.
+/// A channel as a bot sees it when managing roles: no headline or memory, which strangers shape.
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedChannel {
     pub channel_id: String,
@@ -50,9 +50,9 @@ pub struct ManagedPerson {
     pub role: String,
 }
 
-/// Only Main in a direct desktop conversation reads or changes channel roles.
+/// Only a direct desktop turn reads or changes channel roles.
 pub(crate) fn ensure_roles_caller(ctx: &ToolExecutionContext) -> Result<()> {
-    ensure_main_operator_turn_to(ctx, ROLES_ACTION)
+    ensure_operator_turn_to(ctx, ROLES_ACTION)
 }
 
 pub(super) fn refused(code: &'static str, message: &str) -> AppError {
@@ -164,7 +164,7 @@ fn managed_channel(row: &sqlx::sqlite::SqliteRow, seats: Vec<ManagedSeat>) -> Ma
 }
 
 /// Every channel with its seats, for Main in an operator turn.
-pub(crate) async fn list_channels_for_main(
+pub(crate) async fn list_channels_for_operator(
     pool: &SqlitePool,
     ctx: &ToolExecutionContext,
 ) -> Result<Vec<ManagedChannel>> {
@@ -190,7 +190,7 @@ pub(crate) async fn list_channels_for_main(
 }
 
 /// The people who wrote in a channel, and the operator, for Main in an operator turn.
-pub(crate) async fn people_for_main(
+pub(crate) async fn people_for_operator(
     pool: &SqlitePool,
     ctx: &ToolExecutionContext,
     channel_id: &str,
@@ -213,7 +213,7 @@ pub(crate) async fn people_for_main(
 }
 
 /// Sets a seat's role for Main in an operator turn; making a bot the lead demotes the old lead.
-pub(crate) async fn set_seat_for_main(
+pub(crate) async fn set_seat_for_operator(
     pool: &SqlitePool,
     ctx: &ToolExecutionContext,
     channel_id: &str,
@@ -222,7 +222,17 @@ pub(crate) async fn set_seat_for_main(
 ) -> Result<ManagedChannel> {
     ensure_roles_caller(ctx)?;
     let bot_id = rushdino_common::bot_identity::resolve(pool, bot_id).await?;
-    change_seat_role(pool, channel_id, &bot_id, role.trim()).await?;
+    let seats: Vec<(String, String)> =
+        sqlx::query_as("SELECT bot_id,role FROM channel_seats WHERE channel_id=? ORDER BY bot_id")
+            .bind(channel_id)
+            .fetch_all(pool)
+            .await?;
+    rushdino_agent::team_ops::authorize_channel_change(
+        ctx,
+        serde_json::json!({"channel":channel_id,"bot":bot_id,"role":role,"existing":seats}),
+    )
+    .await?;
+    change_seat_role(pool, channel_id, &bot_id, role.trim(), &seats).await?;
     let row = sqlx::query("SELECT id, platform, kind, title, state FROM channels WHERE id = ?1")
         .bind(channel_id)
         .fetch_one(pool)
@@ -236,7 +246,7 @@ pub(crate) async fn set_seat_for_main(
 
 /// Sets a person's platform-wide role for Main in an operator turn. The operator's own role comes
 /// from pairing and is never set.
-pub(crate) async fn set_person_for_main(
+pub(crate) async fn set_person_for_operator(
     pool: &SqlitePool,
     ctx: &ToolExecutionContext,
     platform: &str,
@@ -250,7 +260,9 @@ pub(crate) async fn set_person_for_main(
             "the operator is recognised from pairing; their role is not set".into(),
         ));
     }
-    let person = set_participant_role(pool, platform, user_id, role.trim()).await?;
+    let (name,prior,version):(String,String,String)=sqlx::query_as("SELECT display_name,role,updated_at FROM channel_participants WHERE platform=? AND platform_user_id=?").bind(platform).bind(user_id).fetch_one(pool).await?;
+    rushdino_agent::team_ops::authorize_channel_change(ctx,serde_json::json!({"platform":platform,"user_id":user_id,"name":name,"role":role,"prior":prior})).await?;
+    let person = set_participant_role(pool, platform, user_id, role.trim(), &version).await?;
     Ok(ManagedPerson {
         platform: person.platform,
         user_id: person.platform_user_id,

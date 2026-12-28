@@ -2,13 +2,12 @@ use colored::Colorize;
 use reqwest::Method;
 use serde_json::Value;
 
-use rushdino_common::{AppConfig, AppError, Result};
+use rushdino_common::{AppError, Result};
 
 use crate::api_client::ApiClient;
 
 pub async fn run() -> Result<()> {
-    let config = AppConfig::load()?;
-    let client = ApiClient::unsigned(&config)?;
+    let client = ApiClient::unsigned_for_target()?;
 
     println!(
         "{} Fetching health from the running server...",

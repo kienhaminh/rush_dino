@@ -662,6 +662,7 @@ impl FilePage {
                         clean,
                         mdx_changed && !new_is_mdx,
                     );
+                    self.track_markdown_draft(cx);
                 }
                 FileKind::Song => self.song.reset_for_retarget(),
                 FileKind::Video => self.video.reset_for_retarget(),
@@ -743,7 +744,7 @@ impl FilePage {
         match self.kind {
             FileKind::Canvas | FileKind::Slides => self.canvas_selection(),
             FileKind::Song => self.song.selection_label().map(Picked::from),
-            FileKind::Video => self.video.selection_label().map(Picked::from),
+            FileKind::Video => self.video.selection(),
             FileKind::Table => self.table_selection(),
             _ => None,
         }
@@ -796,7 +797,7 @@ impl Render for FilePage {
         let side = (share > 0.0)
             .then(|| self.render_panel(rush, window, cx))
             .and_then(|side| crate::theme::side_panel(share, px(panel.width), side));
-        // A viewer's stage runs to the page's edges, under the header and the panel's shadow.
+        // The stage is painted above AppKit. Keep its tint off native header controls.
         let backdrop = self.render_backdrop(rush);
         v_flex()
             .id("file-page")
@@ -808,7 +809,19 @@ impl Render for FilePage {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.page_key(&event.keystroke, window, cx)
             }))
-            .children(backdrop)
+            .children(backdrop.map(|light| {
+                if rush.native_toolbar {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .top(crate::shell::WINDOW_HEADER_HEIGHT)
+                        .overflow_hidden()
+                        .child(light)
+                        .into_any_element()
+                } else {
+                    light
+                }
+            }))
             .child(header)
             .children(self.render_notice(rush, cx))
             .child(

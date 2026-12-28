@@ -12,7 +12,6 @@ use chrono::Utc;
 use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 
 use rushdino_common::{
     models::{LOCAL_CONVERSATION_OWNER_ID, TELEGRAM_DM_SOURCE},
@@ -303,17 +302,32 @@ impl TelegramManager {
                     .await?;
             }
         }
+        let update_id = update.update_id;
+        self.process_private_update(ctx, runtime, agent_id, token, update)
+            .await?;
         sqlx::query(
             "UPDATE bot_telegram_connections
              SET last_update_id = MAX(last_update_id, ?2), updated_at = ?3
              WHERE agent_id = ?1",
         )
         .bind(agent_id)
-        .bind(update.update_id)
+        .bind(update_id)
         .bind(Utc::now().to_rfc3339())
         .execute(pool.as_ref())
         .await?;
 
+        Ok(())
+    }
+
+    async fn process_private_update(
+        &self,
+        ctx: &TelegramPollCtx,
+        runtime: &RuntimeState,
+        agent_id: &str,
+        token: &str,
+        update: TelegramUpdate,
+    ) -> Result<()> {
+        let pool = runtime.pool();
         if update.my_chat_member.is_some() {
             return Ok(());
         }
@@ -368,7 +382,9 @@ impl TelegramManager {
             token
                 .split_once(':')
                 .and_then(|(id, _)| id.parse::<u64>().ok())
-                .map(|account_id| format!("telegram-dm:{agent_id}:{account_id}:{chat_id}"))
+                .map(|account_id| {
+                    dm_address(agent_id, account_id, chat_id, message.message_thread_id)
+                })
         } else if allow_media {
             self.resolve_channel_conversation_id(pool.as_ref(), agent_id, &message)
                 .await?
@@ -396,17 +412,7 @@ impl TelegramManager {
                 .await;
         }
 
-        let account_id = token
-            .split_once(':')
-            .and_then(|(id, _)| id.parse::<u64>().ok())
-            .ok_or_else(|| AppError::Validation("Invalid Telegram bot account ID.".into()))?;
-        if message.message_id > 0 {
-            sqlx::query("INSERT OR IGNORE INTO telegram_inbound_messages (bot_id, account_id, chat_id, thread_id, message_id) VALUES (?1, ?2, ?3, '', ?4)")
-                .bind(agent_id).bind(account_id.to_string()).bind(chat_id).bind(message.message_id.to_string())
-                .execute(pool.as_ref()).await?;
-        }
-
-        // Keep Telegram forwards quoted in both the Main and peer source text.
+        // Keep Telegram forwards quoted in the source text.
         // The memory tool accepts only unquoted operator prose.
         let forwarded = message.forward_origin.as_ref().map(|_| {
             text.lines()
@@ -415,8 +421,16 @@ impl TelegramManager {
                 .join("\n")
         });
         let text = forwarded.as_deref().unwrap_or(&text);
-        self.handle_paired_dm(ctx, runtime, agent_id, token, chat_id, text)
-            .await
+        self.handle_paired_dm(
+            ctx,
+            runtime,
+            agent_id,
+            token,
+            &message,
+            text,
+            update.update_id,
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -496,15 +510,19 @@ impl TelegramManager {
         Ok(false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn handle_paired_dm(
         &self,
         ctx: &TelegramPollCtx,
         runtime: &RuntimeState,
         agent_id: &str,
         token: &str,
-        chat_id: i64,
+        message: &TelegramMessage,
         text: &str,
+        update_id: i64,
     ) -> Result<()> {
+        let chat_id = message.chat.id;
+        let message_id = message.message_id;
         if crate::input_guard::validate_inbound_text(text).is_err() {
             let _ = self
                 .send_text_chunks(
@@ -527,15 +545,16 @@ impl TelegramManager {
             return Ok(());
         };
 
-        let Some(workers) = ctx.workers.upgrade() else {
-            return Ok(());
-        };
+        let workers = ctx
+            .workers
+            .upgrade()
+            .ok_or_else(|| AppError::Agent("Telegram worker stopped".into()))?;
         // The numeric part identifies the Telegram bot even after its secret rotates.
         let account_id = token
             .split_once(':')
             .and_then(|(id, _)| id.parse::<u64>().ok())
             .ok_or_else(|| AppError::Validation("Invalid Telegram bot account ID.".into()))?;
-        let conversation_id = format!("telegram-dm:{agent_id}:{account_id}:{chat_id}");
+        let conversation_id = dm_address(agent_id, account_id, chat_id, message.message_thread_id);
         rushdino_agent::conversation::ConversationManager::new(runtime.pool())
             .create_user_conversation_with_id(
                 &conversation_id,
@@ -544,68 +563,92 @@ impl TelegramManager {
                 TELEGRAM_DM_SOURCE,
             )
             .await?;
-        // Execute paired DM turns off the poller task so `poll_once` never blocks on a 120s run.
-        let runtime_weak = ctx.runtime.clone();
-        let telegram_weak = ctx.telegram.clone();
-        let bot_id = agent_id.to_owned();
-        let token = token.to_owned();
-        let text = text.to_owned();
-        workers
-            .spawn_cancellable(move |cancel: CancellationToken| async move {
-                let work = async {
-                    let Some(rt) = runtime_weak.upgrade() else {
-                        return;
-                    };
-                    let reply_text = if engine.agent_manager().is_main(&bot_id) {
-                        let turn = async {
-                            match run_main_turn(&engine, &conversation_id, &text).await {
-                                Ok(content) => content,
-                                Err(error) => format!("Failed to reach Dino: {error}"),
-                            }
-                        };
-                        super::typing::while_writing_reply(
-                            telegram_weak.clone(),
-                            token.clone(),
-                            chat_id,
-                            None,
-                            rt.live_stream_bus(),
-                            conversation_id.clone(),
-                            turn,
-                        )
-                        .await
-                    } else {
-                        match run_peer_turn(
-                            &rt, &engine, &bot_id, &conversation_id, &text,
-                            (telegram_weak.clone(), token.clone(), chat_id),
-                        ).await {
-                            Ok(content) => content,
-                            Err(error) => format!("Failed to reach {bot_id}: {error}"),
-                        }
-                    };
-                    if reply_text.trim().eq_ignore_ascii_case(rushdino_agent::channel_turn::NO_REPLY) {
-                        return;
-                    }
-                    let final_reply = if reply_text.trim().is_empty() {
-                        "Done (no text reply produced).".to_owned()
-                    } else {
-                        reply_text
-                    };
-                    let Some(telegram) = telegram_weak.upgrade() else {
-                        return;
-                    };
-                    if let Err(error) = telegram
-                        .send_text_chunks(&token, chat_id, &final_reply)
-                        .await
-                    {
-                        tracing::warn!(agent_id = %bot_id, error = %error, "failed to deliver Telegram reply");
-                    }
-                };
-                tokio::select! {
-                    _ = cancel.cancelled() => {}
-                    _ = work => {}
+        let task_allowed = message_id > 0
+            && message.message_thread_id.is_none()
+            && !message.is_topic_message
+            && message.forward_origin.is_none()
+            && message.text.is_some()
+            && message
+                .from
+                .as_ref()
+                .is_some_and(|f| !f.is_bot && f.id == chat_id);
+        let origin = rushdino_agent::tasks::TaskOrigin {
+            channel: "telegram_dm".into(),
+            account_id: Some(account_id.to_string()),
+            conversation_id: conversation_id.clone(),
+            thread_id: message.message_thread_id.map(|thread| thread.to_string()),
+            source_message_id: if message_id > 0 {
+                message_id.to_string()
+            } else {
+                format!("update-{update_id}")
+            },
+            requester_id: chat_id.to_string(),
+            reply_bot_id: agent_id.to_owned(),
+        };
+        // Old installations also have this receipt. It never expires with run history.
+        let admitted: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM telegram_inbound_messages
+            WHERE bot_id=? AND account_id=? AND chat_id=? AND thread_id=? AND message_id=?)",
+        )
+        .bind(agent_id)
+        .bind(account_id.to_string())
+        .bind(chat_id)
+        .bind(origin.thread_id.as_deref().unwrap_or_default())
+        .bind(&origin.source_message_id)
+        .fetch_one(runtime.pool().as_ref())
+        .await?;
+        if admitted {
+            return Ok(());
+        }
+        if task_allowed {
+            if let Some(parent) = message.reply_to_message.as_deref().filter(|p| {
+                p.chat.id == chat_id
+                    && p.from
+                        .as_ref()
+                        .is_some_and(|f| f.is_bot && f.id as u64 == account_id)
+            }) {
+                if crate::channels::task_delivery::answer(
+                    runtime.pool().as_ref(),
+                    origin.clone(),
+                    &chat_id.to_string(),
+                    &parent.message_id.to_string(),
+                    text,
+                )
+                .await?
+                {
+                    return Ok(());
                 }
-            })
-            .await;
+            }
+        }
+        // The cursor advances only after the run and return address commit together.
+        if matches!(
+            engine
+                .start_telegram_run(&origin, text, task_allowed)
+                .await?,
+            rushdino_agent::AtomicRunAdmission::Replayed(_)
+        ) {
+            return Ok(());
+        }
+        let telegram = ctx.telegram.clone();
+        let thread = message.message_thread_id;
+        let token = token.to_owned();
+        let bus = runtime.live_stream_bus();
+        let pool = runtime.pool();
+        workers.spawn_cancellable(move |cancel:CancellationToken| async move {
+            let work=async {
+                loop {
+                    let active=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM telegram_dm_replies d JOIN runtime_runs r ON r.id=d.run_id
+                        WHERE d.conversation_id=? AND d.message_id=? AND d.state='pending' AND r.state NOT IN ('completed','aborted'))")
+                        .bind(&origin.conversation_id).bind(&origin.source_message_id).fetch_one(pool.as_ref()).await;
+                    if !matches!(active,Ok(true)) {break;}
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            };
+            tokio::select! {
+                _ = cancel.cancelled()=>{}
+                _ = super::typing::while_writing_reply(telegram,token,chat_id,thread,bus,conversation_id,work)=>{}
+            }
+        }).await;
         Ok(())
     }
 }
@@ -699,7 +742,9 @@ impl TelegramManager {
             sender_name: sender.display_name(),
             sender_username: sender.username.clone(),
             sender_is_operator,
-            indirect: message.forward_origin.is_some() || message.text.is_none(),
+            indirect: message.forward_origin.is_some()
+                || message.text.is_none()
+                || !message.is_human(),
             text: text.to_owned(),
             mentions: mentioned_usernames(message.human_text().unwrap_or_default()),
             reply_to_username: reply_to
@@ -729,102 +774,11 @@ async fn record_poll_error(pool: &SqlitePool, agent_id: &str, message: &str) -> 
     Ok(())
 }
 
-async fn run_main_turn(
-    engine: &Arc<rushdino_agent::AgentEngine>,
-    conversation_id: &str,
-    text: &str,
-) -> Result<String> {
-    let session_id = Uuid::new_v4().to_string();
-    let (_run, result_rx) = engine
-        .submit_http_run_with_overrides(&session_id, conversation_id, text, Default::default())
-        .await?;
-    let output = result_rx
-        .await
-        .map_err(|err| AppError::Agent(format!("run result channel dropped: {err}")))?
-        .map_err(AppError::Agent)?;
-    Ok(output.response.content)
-}
-
-async fn run_peer_turn(
-    runtime: &RuntimeState,
-    engine: &rushdino_agent::AgentEngine,
-    agent_id: &str,
-    conversation_id: &str,
-    text: &str,
-    typing: (Weak<TelegramManager>, String, i64),
-) -> Result<String> {
-    let record = engine
-        .assign_telegram_dm_to_agent(
-            rushdino_agent::AssignWorkInput {
-                agent_id: agent_id.to_owned(),
-                message: text.to_owned(),
-            },
-            conversation_id,
-        )
-        .await?;
-    let queue_key: String = sqlx::query_scalar("SELECT queue_key FROM bot_messages WHERE id = ?1")
-        .bind(&record.assignment_id)
-        .fetch_optional(runtime.pool().as_ref())
-        .await?
-        .unwrap_or_default();
-    let peer_conv_id =
-        rushdino_agent::agent_message_store::inbox_conversation_id(agent_id, &queue_key);
-    let wait = wait_for_assignment(runtime, agent_id, &record.assignment_id);
-    super::typing::while_writing_reply(
-        typing.0,
-        typing.1,
-        typing.2,
-        None,
-        runtime.live_stream_bus(),
-        peer_conv_id,
-        wait,
-    )
-    .await
-}
-
-async fn wait_for_assignment(
-    runtime: &RuntimeState,
-    agent_id: &str,
-    assignment_id: &str,
-) -> Result<String> {
-    let notify = runtime.agent_runtime().inbox_notify();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-    loop {
-        let notified = notify.notified();
-        tokio::pin!(notified);
-        if let Some(content) = sqlx::query_scalar::<_, String>(
-            "SELECT content FROM bot_messages
-             WHERE reply_to_message_id = ?1
-             ORDER BY created_at DESC LIMIT 1",
-        )
-        .bind(assignment_id)
-        .fetch_optional(runtime.pool().as_ref())
-        .await?
-        {
-            return Ok(content);
-        }
-
-        if let Some((msg_state, failure_reason)) = sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT state, failure_reason FROM bot_messages WHERE id = ?1",
-        )
-        .bind(assignment_id)
-        .fetch_optional(runtime.pool().as_ref())
-        .await?
-        {
-            if msg_state == "failed" {
-                let reason = failure_reason.unwrap_or_else(|| "task failed".to_owned());
-                return Err(AppError::Agent(reason));
-            }
-        }
-
-        if tokio::time::Instant::now() >= deadline {
-            return Ok(format!(
-                "Assigned to {agent_id} (still running in RushDino)."
-            ));
-        }
-        tokio::select! {
-            _ = notified.as_mut() => {}
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-        }
+fn dm_address(bot: &str, account: u64, chat: i64, thread: Option<i64>) -> String {
+    let root = format!("telegram-dm:{bot}:{account}:{chat}");
+    if let Some(thread) = thread {
+        format!("{root}:{thread}")
+    } else {
+        root
     }
 }

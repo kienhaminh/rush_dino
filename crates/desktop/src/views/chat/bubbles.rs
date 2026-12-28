@@ -17,7 +17,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::content_render::markdown::inline_text;
+use crate::content_render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::models::spaces::{MessageLink, message_link};
@@ -228,102 +228,8 @@ fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
     rest[count..].trim().is_empty()
 }
 
-fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let mut raw_cells = Vec::new();
-    let mut current = String::new();
-    let mut chars = trimmed.chars().peekable();
-    let mut saw_pipe = false;
-    let mut in_backtick = false;
-    let mut ended_with_unescaped_pipe = false;
-
-    while let Some(ch) = chars.next() {
-        if ch == '`' {
-            in_backtick = !in_backtick;
-            current.push(ch);
-            ended_with_unescaped_pipe = false;
-            continue;
-        }
-        if !in_backtick && ch == '\\' {
-            if chars.peek() == Some(&'|') {
-                current.push('|');
-                chars.next();
-                ended_with_unescaped_pipe = false;
-                continue;
-            }
-            if chars.peek() == Some(&'\\') {
-                current.push('\\');
-                chars.next();
-                ended_with_unescaped_pipe = false;
-                continue;
-            }
-        }
-        if !in_backtick && ch == '|' {
-            saw_pipe = true;
-            raw_cells.push(current);
-            current = String::new();
-            ended_with_unescaped_pipe = true;
-            continue;
-        }
-        current.push(ch);
-        ended_with_unescaped_pipe = false;
-    }
-    if !saw_pipe {
-        return None;
-    }
-    raw_cells.push(current);
-
-    if trimmed.starts_with('|') && !raw_cells.is_empty() {
-        raw_cells.remove(0);
-    }
-    if ended_with_unescaped_pipe && !raw_cells.is_empty() {
-        raw_cells.pop();
-    }
-
-    if raw_cells.is_empty() {
-        return None;
-    }
-    Some(
-        raw_cells
-            .into_iter()
-            .map(|cell| cell.trim().to_owned())
-            .collect(),
-    )
-}
-
-fn is_gfm_separator_row(line: &str, expected_cols: usize) -> bool {
-    let Some(cells) = parse_pipe_row(line) else {
-        return false;
-    };
-    if cells.len() != expected_cols {
-        return false;
-    }
-    cells.iter().all(|cell| {
-        if cell.is_empty() {
-            return false;
-        }
-        let s = cell.strip_prefix(':').unwrap_or(cell);
-        let s = s.strip_suffix(':').unwrap_or(s);
-        !s.is_empty() && s.bytes().all(|b| b == b'-')
-    })
-}
-
 fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, usize)> {
-    if start + 1 >= lines.len() {
-        return None;
-    }
-    let headers = parse_pipe_row(lines[start])?;
-    if headers.iter().all(|h| h.is_empty()) {
-        return None;
-    }
-    if !is_gfm_separator_row(lines[start + 1], headers.len()) {
-        return None;
-    }
-
+    let headers = gfm_table_headers(lines[start], lines.get(start + 1)?)?;
     let col_count = headers.len();
     let mut rows = Vec::new();
     let mut end = start + 2;
@@ -547,20 +453,39 @@ pub(crate) fn render_presegmented_message_bubbles(
     v_flex()
         .w_full()
         .items_start()
-        .gap_1p5()
+        .gap_3()
         .children(bubbles.iter().enumerate().map(|(ix, bubble)| {
             let bubble_id = SharedString::from(format!("{element_id}-seg-{ix}"));
             let bubble_copy = SharedString::from(format!("{copy_prefix}-seg-{ix}"));
-            render_single_bubble(
+            let rendered = render_single_bubble(
                 bubble_id,
                 bubble_copy,
                 bubble.clone(),
                 rush,
                 md_style.clone(),
                 on_send.clone(),
-            )
+            );
+            if ix > 0
+                && matches!(bubble, MessageBubble::Prose(text) if prose_starts_with_heading(text))
+            {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pt_1p5()
+                    .child(rendered)
+                    .into_any_element()
+            } else {
+                rendered
+            }
         }))
         .into_any_element()
+}
+
+/// True when a prose segment starts with an ATX Markdown heading (`#`..`######` + space).
+fn prose_starts_with_heading(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
+    (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ')
 }
 
 /// `on_send` is what a ```` ```ui ```` fence's send buttons do; without one they copy.
@@ -835,12 +760,16 @@ fn image_actions(source: &str) -> PartActions {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
-            menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
-                crate::views::links::open_message_link(&link_open, cx);
-            }))
-            .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
-                copy_to_clipboard(link_copy.clone(), cx);
-            }))
+            if crate::views::links::is_web_url(&link_open) {
+                crate::views::links::web_link_context_menu(menu, link_open)
+            } else {
+                menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
+                    crate::views::links::open_message_link(&link_open, cx);
+                }))
+                .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
+                    copy_to_clipboard(link_copy.clone(), cx);
+                }))
+            }
         } else {
             menu.item(MenuItem::new("Copy Path").on_click(move |_, _, cx| {
                 copy_to_clipboard(link_copy.clone(), cx);
@@ -1027,7 +956,7 @@ fn render_data_table_bubble(
     let actions = table_actions(&headers, &rows, raw_markdown);
     let columns = table_columns(&headers, &rows);
     let table = Rc::new((headers, rows));
-    let contents = table.clone();
+    let menu = actions.build.clone();
     let cells = move |prefix: &str| -> TableCells {
         let cell = |id: String, value: &str| -> AnyElement {
             if value.contains(['*', '`', '[', '_', '~', '<']) {
@@ -1060,14 +989,7 @@ fn render_data_table_bubble(
     let (header, body) = cells(&element_id);
     let card = data_table(scroll_id, &columns, header, body, &rush)
         .viewable(move || cells("whole-table"))
-        // As the cells read, without their Markdown markers.
-        .copyable(move || {
-            let read = |cells: &Vec<String>| -> Vec<String> {
-                cells.iter().map(|cell| inline_text(cell)).collect()
-            };
-            let (headers, rows) = &*contents;
-            table_text(&read(headers), &rows.iter().map(read).collect::<Vec<_>>())
-        })
+        .menu(move |m, window, cx| menu(m, window, cx))
         .into_any_element();
 
     with_part_menu(card_id, true, card, actions)
@@ -1405,13 +1327,23 @@ fn render_link_attachment_bubble(
                 .py_1();
             if openable {
                 let href = url.clone();
-                row.cursor_pointer()
+                let menu_href = url.clone();
+                let is_web = crate::views::links::is_web_url(&url);
+                let row = row
+                    .cursor_pointer()
                     .on_click(move |_, _, cx| {
                         crate::views::links::open_message_link(&href, cx);
                     })
                     .child(link_icon(&url).size(ICON_SM).text_color(rush.text_muted))
-                    .child(text)
+                    .child(text);
+                if is_web {
+                    row.context_menu(move |menu, _, _| {
+                        crate::views::links::web_link_context_menu(menu, menu_href.clone())
+                    })
                     .into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             } else {
                 let copy_id = SharedString::from(format!("{element_id}-link-copy-{ix}"));
                 row.child(
@@ -1427,19 +1359,31 @@ fn render_link_attachment_bubble(
         .into_any_element()
 }
 
-/// A file of My Space shows what it is; any other link leaves the app.
+/// A file of My Space or on this computer shows what it is; any other link leaves the app.
 fn link_icon(url: &str) -> Icon {
     match message_link(url) {
         MessageLink::SpaceFile { path, .. } => Icon::new(crate::views::composer::path_icon(&path)),
+        MessageLink::LocalFile(path) => {
+            Icon::new(crate::views::composer::path_icon(&path.to_string_lossy()))
+        }
         _ => Icon::new(IconName::ExternalLink),
     }
 }
 
 /// A web address as a person reads it: no scheme, `www.` or trailing slash. A file of My Space
-/// goes by its path there.
+/// goes by its path there; a local file abbreviates the home directory to `~/`.
 fn link_address(url: &str) -> String {
-    if let MessageLink::SpaceFile { path, .. } = message_link(url) {
-        return path;
+    match message_link(url) {
+        MessageLink::SpaceFile { path, .. } => return path,
+        MessageLink::LocalFile(path) => {
+            if let Some(home) = dirs::home_dir()
+                && let Ok(rel) = path.strip_prefix(&home)
+            {
+                return format!("~/{}", rel.display());
+            }
+            return path.display().to_string();
+        }
+        _ => {}
     }
     let bare = url
         .strip_prefix("https://")
@@ -1777,6 +1721,17 @@ mod tests {
     }
 
     #[test]
+    fn gfm_table_between_numbered_items_is_a_native_chat_table() {
+        let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
+        let bubbles = segment_message_bubbles(md);
+        assert!(matches!(bubbles.as_slice(), [
+            MessageBubble::Prose(first),
+            MessageBubble::DataTable { rows, .. },
+            MessageBubble::Prose(last),
+        ] if first == "1. Ba góc nhìn độc lập" && rows.len() == 1 && last.starts_with("2. Cảm giác")));
+    }
+
+    #[test]
     fn parses_gfm_pipe_table_and_keeps_malformed_tables_in_prose() {
         let md = "Summary:\n\n| Name | Role | Status |\n| :--- | :---: | ---: |\n| Alice | Admin | Active |\n| Bob | User | Pending |\n\nDone.";
         let bubbles = segment_message_bubbles(md);
@@ -2039,7 +1994,9 @@ mod tests {
         assert!(is_openable_message_link("https://docs.rushdino.app"));
         assert!(is_openable_message_link("http://localhost:8080"));
         assert!(is_openable_message_link("rushdino://space/s1/readme.md"));
-        assert!(!is_openable_message_link("file:///tmp/out.png"));
+        assert!(is_openable_message_link("file:///tmp/out.png"));
+        assert!(!is_openable_message_link("file:///etc/passwd"));
+        assert!(!is_openable_message_link("file://evil.example/a.mp4"));
         assert!(!is_openable_message_link("~/Desktop/shot.png"));
         assert!(!is_openable_message_link("assets/pic.jpeg"));
     }
@@ -2109,6 +2066,16 @@ mod tests {
         assert_eq!(data_file_extension("yml"), "yaml");
         assert_eq!(data_file_extension("json"), "json");
         assert_eq!(data_file_extension("unknown"), "txt");
+    }
+
+    #[test]
+    fn detects_prose_segments_starting_with_markdown_heading() {
+        assert!(prose_starts_with_heading("# Title\nBody"));
+        assert!(prose_starts_with_heading("  ### 2. Quy trình vận hành"));
+        assert!(prose_starts_with_heading("###### Sixth"));
+        assert!(!prose_starts_with_heading("####### Too deep"));
+        assert!(!prose_starts_with_heading("#hashtag"));
+        assert!(!prose_starts_with_heading("Normal paragraph"));
     }
 
     #[test]

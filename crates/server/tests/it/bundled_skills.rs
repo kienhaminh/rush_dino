@@ -4,8 +4,8 @@
 //! `$CARGO_TARGET_TMPDIR/bundled_skills/`.
 //!
 //! Failure modes this guards:
-//! - a bundled skill is missing on disk, from `/api/skills`, or from the
-//!   prompt's skill index, or breaks the Agent Skills format;
+//! - a bundled skill is missing on disk, from `/api/skills`, or from
+//!   search, or breaks the Agent Skills format;
 //! - a skill in the pre-standard format is dropped instead of migrated, loses
 //!   its tools or metadata, or a migrated pristine bundled file stops being
 //!   updatable;
@@ -22,28 +22,61 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 14] = [
-    "art-direction",
-    "cli-delegation",
-    "design-handoff",
-    "design-iteration",
-    "emil-design-eng",
-    "frontend-design",
-    "git-worktrees",
+const BUNDLED_SKILLS: [&str; 5] = [
     "interactive-ui",
-    "modern-web-guidance",
-    "product-marketing",
+    "manage-bots",
+    "skill-creator",
     "verify-work",
-    "visual-critique",
-    "visual-design",
-    "visual-research",
+    "video",
 ];
+
+async fn install_packs(h: &ToolHarness) {
+    for id in ["design-studio", "web-platform"] {
+        let (status, body) = h
+            .api
+            .call(
+                Method::POST,
+                "/api/plugins/install",
+                Some(json!({"id": id})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{id}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn disabling_a_pack_returns_only_that_pack_and_preserves_its_peer() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    install_packs(&h).await;
+
+    let (status, updated) = h
+        .api
+        .call(
+            Method::PATCH,
+            "/api/plugins/web-platform",
+            Some(json!({"enabled": false})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["id"], "web-platform");
+    assert_eq!(updated["enabled"], false);
+    let listed = h.api.get("/api/plugins").await;
+    let items = listed["items"].as_array().unwrap();
+    assert!(items.contains(&updated));
+    assert!(items
+        .iter()
+        .any(|p| p["id"] == "design-studio" && p["enabled"] == true));
+    h.stop().await;
+}
 
 #[tokio::test]
 async fn specialist_can_find_a_pack_and_read_its_local_reference() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
+    install_packs(&h).await;
     for (query, name, resource) in [
+        ("video editing", "video", "references/editing.md"),
         (
             "frontend composition",
             "frontend-design",
@@ -64,22 +97,34 @@ async fn specialist_can_find_a_pack_and_read_its_local_reference() {
             .steps(
                 "desktop",
                 vec![
-                    vec![("tool_search", json!({"query": "skill_search, skill_load"}))],
                     vec![("skill_search", json!({"query":query, "limit":1}))],
                     vec![("skill_load", json!({"name":name}))],
                 ],
             )
             .await;
-        let found: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
+        let found: Value = serde_json::from_str(results[0]["content"].as_str().unwrap()).unwrap();
         assert_eq!(found["skills"][0]["name"], name, "{query}");
-        let skill: Value = serde_json::from_str(results[2]["content"].as_str().unwrap()).unwrap();
+        let skill: Value = serde_json::from_str(results[1]["content"].as_str().unwrap()).unwrap();
         let body = skill["instructions"].as_str().unwrap();
         assert!(body.contains(resource));
         let dir = std::path::Path::new(skill["path"].as_str().unwrap())
             .parent()
             .unwrap();
+        if name != "video" {
+            assert!(
+                dir.starts_with(home.path().join("plugins").canonicalize().unwrap()),
+                "expected the installed plugin's skill, got {}",
+                dir.display()
+            );
+        }
         let path = dir.join(resource);
-        let expected = std::fs::read_to_string(&path).unwrap();
+        let expected = std::fs::read_to_string(&path).unwrap_or_else(|err| {
+            panic!(
+                "skill {name} references {} in test home {}: {err}",
+                path.display(),
+                home.path().display()
+            )
+        });
         let read = h
             .tool("desktop", "read", json!({"path":path,"limit":4}))
             .await;
@@ -237,7 +282,7 @@ async fn bundled_skills_install_and_survive_restarts() {
         .call(
             Method::POST,
             "/api/skills",
-            Some(json!({"name": "cli-delegation", "description": "mine", "instructions": "x"})),
+            Some(json!({"name": "manage-bots", "description": "mine", "instructions": "x"})),
         )
         .await;
     evidence.record("upsert.built_in", refused.clone());
@@ -267,7 +312,7 @@ async fn bundled_skills_install_and_survive_restarts() {
             Method::POST,
             "/api/bots",
             Some(json!({"name": "note taker", "description": "Takes notes",
-                        "systemPrompt": "You take notes.", "skills": "standup, cli-delegation"})),
+                        "systemPrompt": "You take notes.", "skills": "standup, manage-bots"})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{teammate}");
@@ -289,24 +334,24 @@ async fn bundled_skills_install_and_survive_restarts() {
     );
     let taker = json!([{"id": taker_id, "name": "note taker"}]);
     assert_eq!(skill("standup")["usedBy"], taker);
-    assert_eq!(skill("cli-delegation")["usedBy"], taker);
+    assert_eq!(skill("manage-bots")["usedBy"], taker);
     evidence.record(
         "skills.used_by",
-        json!({"standup": skill("standup"), "cli-delegation": skill("cli-delegation")}),
+        json!({"standup": skill("standup"), "manage-bots": skill("manage-bots")}),
     );
 
     let main = system_prompt(&h, rushdino_common::models::DESKTOP_CONVERSATION_ID).await;
     assert!(
-        !main.contains("\n- cli-delegation: "),
+        !main.contains("\n- manage-bots: "),
         "installed skills are discovered live rather than frozen into the prompt"
     );
     evidence.record("prompt.main", json!(main));
 
     // A restart keeps edits and restores deletions.
-    let bundled = skills_dir.join("cli-delegation/SKILL.md");
+    let bundled = skills_dir.join("manage-bots/SKILL.md");
     let edited = std::fs::read_to_string(&bundled)
         .unwrap()
-        .replace("# CLI Delegation", "# CLI Delegation (house rules)");
+        .replace("# Manage bots", "# Manage bots (house rules)");
     std::fs::write(&bundled, &edited).unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     assert_eq!(std::fs::read_to_string(&bundled).unwrap(), edited);
@@ -357,4 +402,149 @@ async fn bundled_skills_install_and_survive_restarts() {
         sums.push_str(&format!("{}  {name}\n", sha(content)));
     }
     std::fs::write(dir.join("SHA256SUMS"), sums).expect("write sums");
+}
+
+#[tokio::test]
+async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actions() {
+    use crate::support::server::wait_until;
+
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let peer = h
+        .api
+        .post(
+            "/api/bots",
+            json!({
+                "name":"editor","description":"Checks video edits","greet":false,"create":true,
+                "systemPrompt":"Check the saved footage for the operator."
+            }),
+        )
+        .await;
+    let id = peer["id"].as_str().unwrap();
+    for (query, name, evidence) in [
+        ("screen recording motion", "video", "frame_times"),
+        ("trim montage", "video", "references/editing.md"),
+    ] {
+        let results = h
+            .steps(
+                "desktop",
+                vec![
+                    vec![("skill_search", json!({"query":query,"limit":1}))],
+                    vec![("skill_load", json!({"name":name}))],
+                ],
+            )
+            .await;
+        let result = |index: usize| {
+            serde_json::from_str::<Value>(results[index]["content"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(result(0)["skills"][0]["name"], name);
+        assert!(result(1)["instructions"]
+            .as_str()
+            .unwrap()
+            .contains(evidence));
+    }
+    let lookup = json!({"query":"video, space"});
+    let main = h
+        .tool_request("desktop", "tool_search", lookup.clone())
+        .await
+        .1;
+    let again = h.tool_request("desktop", "tool_search", lookup).await.1;
+    assert_eq!(turn_context(&main), turn_context(&again));
+    assert_eq!(main["tools"], again["tools"]);
+
+    *h.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(|request| {
+        let last = request["messages"].as_array()?.last()?;
+        (last["role"] == "user" && last["content"].as_str()?.contains("review-cut-"))
+            .then(|| json!({"tool":"tool_search","args":{"query":"video, space"}}))
+    }));
+    let peer_turn = async |marker: &'static str| {
+        let reply = h
+            .api
+            .post(
+                &format!("/api/bots/{id}/messages"),
+                json!({"message":marker}),
+            )
+            .await;
+        assert_eq!(reply["agentId"], id);
+        assert_eq!(reply["conversationId"], format!("desktop-peer:{id}"));
+        wait_until("peer video discovery", || async {
+            h.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|r| {
+                    r["messages"].as_array().is_some_and(|m| {
+                        m.last().is_some_and(|last| last["role"] == "tool")
+                            && m.iter()
+                                .rev()
+                                .find(|entry| entry["role"] == "user")
+                                .is_some_and(|user| {
+                                    user["content"].as_str().is_some_and(|c| c.contains(marker))
+                                })
+                    })
+                })
+                .cloned()
+        })
+        .await
+    };
+    let editor = peer_turn("review-cut-one").await;
+    let next = peer_turn("review-cut-two").await;
+    assert_eq!(turn_context(&editor), turn_context(&next));
+    assert_eq!(editor["tools"], next["tools"]);
+    let mut main_actions = None;
+    for request in [&main, &editor] {
+        let tools = request["tools"].as_array().unwrap();
+        let definition = |name: &str| {
+            let matches: Vec<_> = tools
+                .iter()
+                .filter(|t| t["function"]["name"] == name)
+                .collect();
+            assert_eq!(matches.len(), 1, "{name}");
+            &matches[0]["function"]
+        };
+        let hint = definition("tool_search")["description"].as_str().unwrap();
+        assert!(!hint.contains("video"), "{hint}");
+        let wait = definition("space")["parameters"]["properties"]["wait_ms"]["description"]
+            .as_str()
+            .unwrap();
+        assert_eq!(wait.matches("60000 for MP4 renders").count(), 1);
+        let actions = definition("video")["parameters"]["properties"]["action"]["oneOf"]
+            .as_array()
+            .unwrap();
+        if let Some(expected) = main_actions {
+            assert_eq!(actions, expected, "peer and Main video actions differ");
+        } else {
+            main_actions = Some(actions);
+        }
+        assert_eq!(
+            actions
+                .iter()
+                .filter(|action| action["description"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("before the first MP4 render")))
+                .count(),
+            1
+        );
+        for name in [
+            "look",
+            "transcribe",
+            "extract_audio",
+            "retouch",
+            "cut",
+            "verify",
+            "listen_audio",
+            "transcribe_words",
+            "inspect_audio",
+            "review_joins",
+        ] {
+            assert_eq!(
+                actions.iter().filter(|a| a["const"] == name).count(),
+                1,
+                "{name}"
+            );
+        }
+        assert!(!turn_context(request).contains("frame_times"));
+    }
+    h.stop().await;
 }

@@ -1,19 +1,21 @@
 ---
 title: "Dreaming"
-description: "How the background Dreamer reviews recent runs and consolidates derived Memory and Guidance."
+description: "Local maintenance for saved memories and how to review changes."
 ---
 
-**Dreaming** is RushDino's background learning loop. Instead of slowing down your active chats with memory bookkeeping, a single background Dreamer runs periodically while your server is idle or overnight.
+Dreaming tidies existing [Memory](memory.md) on the server. Bots can save a preference during a conversation without waiting for a scheduled run.
 
-## What Dreaming does
+## What happens during maintenance
 
-1. **Reviews recent runs:** Reads completed conversations, Space work, and internal teammate turns since the last dream.
-2. **Updates derived Memory & Guidance:** Extracts durable preferences, recurring patterns, and task diagnostics into the appropriate [Memory](memory.md) scope (General, per-Space, or per-bot). For active outside channels, Dreaming also reviews new conversation text (excluding tool outputs, images, and attachments) to keep shared channel memory and headlines current while leaving operator/staff instructions intact.
-3. **Consolidates & prunes:** Tidies older notes so prompts stay focused and fast.
-4. **Flags near collisions for review:** When a new derived record matches an existing record's subject and attribute but differs in wording or polarity, Dreaming logs a near collision you can resolve in **Brain → Memory**.
+- Duplicate notes are checked within their permitted scope. Two clients can have identical preferences without sharing a memory.
+- A long note containing a repeated copy can be shortened. Different wording alone is insufficient evidence to discard a note.
+- Conflicting records can be flagged for review. Explicit instructions remain under operator control.
+- The server also maintains links in the Context Map.
 
-## Key guarantees
+Maintenance runs locally without calling a model. It does not mine transcripts for new rules, rewrite a bot's role, or update installed skills. Historical proposals and usage may still appear for earlier versions.
 
-- **Never blocks foreground chat:** Foreground turns never write derived memory directly; Dreaming owns all derived records.
-- **One dream at a time:** Runs on a periodic schedule, skips if there is no new activity, and resumes cleanly without duplicate effects if interrupted.
-- **Bot prompts stay intact:** Dreaming updates Memory and concise Guidance with undo support in **Brain → Memory** — it does not silently rewrite your bots' core instructions or installed skills.
+## Review changes
+
+Open **Brain → Memory → History** to inspect changes. Undo is available when the record can still be safely restored. A newer edit can prevent undo so that the newer text is preserved.
+
+Only one maintenance run can run at a time. Scheduled checks use the configured time window and idle catch-up settings. A run with nothing to clean can appear as skipped.

@@ -50,6 +50,9 @@ fn init_logger() {
 
 fn main() {
     init_logger();
+    if let Err(err) = rushdino_desktop::browser::init_runtime() {
+        log::warn!("Built-in Chromium runtime unavailable: {err}");
+    }
     let app = gpui_platform::application().with_assets(RushAssets);
     // A click on the Dock icon brings a closed window back.
     app.on_reopen(menu_bar::show_app);
@@ -76,6 +79,7 @@ fn main() {
         cx.on_app_quit(move |cx| {
             rushdino_desktop::client::staging::finish_before_quit();
             let _ = quit_state.update(cx, |state, _| state.shutdown());
+            rushdino_desktop::browser::shutdown();
             async {}
         })
         .detach();

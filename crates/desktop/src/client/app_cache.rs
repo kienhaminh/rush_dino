@@ -28,9 +28,8 @@ use crate::models::brain::{
 };
 use crate::models::spaces::{FileDetail, FolderSpace, SpacePresence, SpaceTree};
 use crate::models::{
-    AgentSummary, AttentionItem, AvailableModel, BotTask, BotTaskNote, BotTelegramStatus,
-    ChatMessage, ConversationSummary, ProviderProfileSummary, PurgedStats,
-    SystemCapabilitiesResponse, TeamMessage,
+    AgentSummary, AttentionItem, AvailableModel, BotTelegramStatus, ChatMessage,
+    ConversationSummary, ProviderProfileSummary, SystemCapabilitiesResponse, TeamMessage,
 };
 use crate::state::ServerIdentity;
 
@@ -43,7 +42,6 @@ const MAX_CACHED_CONVERSATION_MESSAGES: usize = 80;
 const MAX_CACHED_DIRECT_BOTS: usize = 12;
 const MAX_CACHED_DIRECT_MESSAGES: usize = 50;
 pub(crate) const MAX_CACHED_TEAM_ACTIVITY: usize = 100;
-const MAX_CACHED_BOARD_TASK_NOTES: usize = 20;
 const MAX_CACHED_FILE_DETAILS: usize = 60;
 const MAX_CACHED_GROUP_DETAILS: usize = 20;
 const MAX_CACHED_CHANNEL_DETAILS: usize = 15;
@@ -291,15 +289,6 @@ impl<T: VersionedCache> BucketCache<T> {
 
 // --- Bucket 1: Workspace ---
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CachedTaskNotes {
-    #[serde(default)]
-    pub updated_at_ms: i64,
-    #[serde(default)]
-    pub items: Vec<BotTaskNote>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceCache {
@@ -310,10 +299,6 @@ pub struct WorkspaceCache {
     pub agents: Option<Vec<AgentSummary>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversations: Option<Vec<ConversationSummary>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot_tasks: Option<Vec<BotTask>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purged_tasks: Option<PurgedStats>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attention_items: Option<Vec<AttentionItem>>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
@@ -328,8 +313,6 @@ pub struct WorkspaceCache {
     pub provider_models: HashMap<String, Vec<AvailableModel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<SystemCapabilitiesResponse>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub board_task_notes: HashMap<String, CachedTaskNotes>,
 }
 
 impl Default for WorkspaceCache {
@@ -339,8 +322,6 @@ impl Default for WorkspaceCache {
             updated_at_ms: 0,
             agents: None,
             conversations: None,
-            bot_tasks: None,
-            purged_tasks: None,
             attention_items: None,
             telegram_status: HashMap::new(),
             team_activity: None,
@@ -348,25 +329,7 @@ impl Default for WorkspaceCache {
             provider_profiles: None,
             provider_models: HashMap::new(),
             capabilities: None,
-            board_task_notes: HashMap::new(),
         }
-    }
-}
-
-impl WorkspaceCache {
-    pub fn put_board_task_notes(&mut self, task_id: String, items: Vec<BotTaskNote>) {
-        self.board_task_notes.insert(
-            task_id,
-            CachedTaskNotes {
-                updated_at_ms: now_ms(),
-                items,
-            },
-        );
-        prune_map_by_ts(
-            &mut self.board_task_notes,
-            MAX_CACHED_BOARD_TASK_NOTES,
-            |v| v.updated_at_ms,
-        );
     }
 }
 
@@ -997,21 +960,6 @@ mod tests {
         });
         assert_eq!(chats.conversations.len(), MAX_CACHED_CONVERSATIONS);
         assert!(!chats.conversations.contains_key("c-0"));
-
-        let mut ws = WorkspaceCache::default();
-        for i in 0..(MAX_CACHED_BOARD_TASK_NOTES + 2) {
-            ws.board_task_notes.insert(
-                format!("t-{i}"),
-                CachedTaskNotes {
-                    updated_at_ms: i as i64,
-                    items: Vec::new(),
-                },
-            );
-        }
-        prune_map_by_ts(&mut ws.board_task_notes, MAX_CACHED_BOARD_TASK_NOTES, |v| {
-            v.updated_at_ms
-        });
-        assert_eq!(ws.board_task_notes.len(), MAX_CACHED_BOARD_TASK_NOTES);
 
         let mut spaces = SpacesCache::default();
         for i in 0..(MAX_CACHED_FILE_DETAILS + 2) {
