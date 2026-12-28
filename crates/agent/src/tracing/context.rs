@@ -424,9 +424,6 @@ impl TraceContext {
         object.insert("prefixDigest".into(), call.prefix_digest.clone().into());
         if let Some((stage, issue)) = crate::tracing::dream_telemetry::attributes() {
             object.insert("dreamStage".into(), stage.into());
-            if let Some(id) = crate::tracing::dream_telemetry::proposal_id() {
-                object.insert("dreamProposal".into(), id.into());
-            }
             if let Some(issue) = issue {
                 object.insert("dreamIssue".into(), issue.into());
             }
