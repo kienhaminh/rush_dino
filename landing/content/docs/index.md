@@ -40,10 +40,10 @@ Jump straight into the mechanism or platform guide you need.
     Arrange song sections, melodies, drums, and mixes with your bots.
   </Card>
   <Card title="Memory & Knowledge" icon="brain" href="/guides/memory">
-    General, per-Space, and per-bot memory scopes plus the Knowledge base.
+    See where bot, workspace, Space and conversation notes apply.
   </Card>
   <Card title="Dreaming" icon="sparkles" href="/guides/dreaming">
-    Background learning that consolidates Memory and proposes skill updates.
+    Review local memory cleanup and undo eligible changes.
   </Card>
   <Card title="Skills" icon="wand" href="/guides/skills">
     On-demand playbooks that bots search and load without bloating prompts.

@@ -10,12 +10,6 @@ Rust embeds these files at compile time. Keep whitespace, including leading and 
 | [A page's question](page-answer.md) and [the check of a page's action](authorization/page.md) | [Page requests](../../../agent/src/engine/page_requests.rs) |
 | [Bot creation](authorization/bot-creation.md) and [administration](authorization/bot-admin.md) | [Bot access](../../../agent/src/team/ops/bot_access.rs) |
 | [Shell](authorization/shell.md) and [connector](authorization/connector.md) authorization | [Shell tool](../../../agent/src/tools/bash_widen.rs) and [MCP tools](../../../server/src/mcp_manager/tools.rs) supply the [boundary reviewer](../../../agent/src/safety/boundary_review.rs) |
-| [Judge questions and criteria](judge/) | [Jev](../../../agent/src/jev.rs) and [Dream judge](../../../dreaming/src/judge.rs). Each question has matching `-true` and `-false` criteria. |
+| [Judge questions and criteria](judge/) | [Jev](../../../agent/src/jev.rs) pairs questions with matching `-true` and `-false` criteria. [Decisions](../../../agent/src/engine/decisions.rs) uses [the predicate template](judge/predicate.md). |
 
-## [Dreaming](dreaming/)
-
-| File prefix | Caller |
-| --- | --- |
-| `chat-memory`, `experience`, `extract` | [Chat memory](../../../dreaming/src/chat_memory.rs), [experience review](../../../dreaming/src/experience.rs), [observation gathering](../../../dreaming/src/gather.rs) |
-| `investigate`, `propose` | [Issue investigation](../../../dreaming/src/issues/investigate.rs), [consolidation](../../../dreaming/src/consolidate/propose.rs) |
-| `comprehend`, `rephrase`, `team-`, `regression-` | [Guidance comprehension and synthesis](../../../dreaming/src/comprehend.rs) |
+[Dreaming](../../../dreaming/src/lib.rs) maintains existing memory locally without model prompts.

@@ -24,7 +24,7 @@ You can ask Dino in plain language to set up a recurring check or scheduled task
 
 Instead of copying a repeatable workflow into a static prompt that drifts over time, bind a routine directly to an installed [Skill](skills.md) (`skillName`) with optional per-routine JSON settings (`playbookSettings`, up to 8 KiB).
 
-- **Live skill loading:** On every run, RushDino loads the current `SKILL.md` for that skill and passes your settings as run data. When you or [Dreaming](dreaming.md) update the skill, every bound routine picks up the improvement automatically.
+- **Live skill loading:** On every run, RushDino loads the current `SKILL.md` for that skill and passes your settings as run data. When you update the skill, every bound routine picks up the improvement automatically.
 - **Safe failure:** If the bound skill is deleted or disabled, the run is marked `blocked` with a clear error instead of running with an empty prompt.
 - **Default schedules:** If a skill declares `metadata.default_schedule`, creating a new routine from it pre-fills that cadence.
 

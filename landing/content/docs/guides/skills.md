@@ -36,4 +36,4 @@ metadata:
 
 - **Your edits are preserved:** When RushDino updates bundled skills, any skill file you customized or added yourself is never overwritten.
 - **Skills never grant permissions:** Selecting or loading a skill only provides instructions — it never unlocks new tools or bypasses [Safety & Guardrails](../ops/safety.md).
-- **Versioned improvements:** [Dreaming](dreaming.md) can propose versioned updates to skills after passing automatic checks.
+- **Skill updates** take effect when the next run loads the skill.

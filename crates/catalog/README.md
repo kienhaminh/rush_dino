@@ -27,7 +27,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [bot_search](tools/bot_search.yaml) | [BotSearchTool](../agent/src/tools/bot_search.rs) |
 | [browser](tools/browser.yaml) | [BrowserTool](../server/src/agent_tools/browser.rs) |
 | [channel_history](tools/channel_history.yaml) | [ChannelHistoryTool](../server/src/agent_tools/channel_history.rs) |
-| [channel_memory](tools/channel_memory.yaml) | [ChannelMemoryTool](../server/src/agent_tools/channels.rs) |
+| [history](tools/history.yaml) | [HistoryTool](../agent/src/tools/memory.rs) |
 | [channel_profile](tools/channel_profile.yaml) | [ChannelProfileTool](../server/src/agent_tools/channel_profile.rs) |
 | [channel_roles](tools/channel_roles.yaml) | [ChannelRolesTool](../server/src/agent_tools/channels.rs) |
 | [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |

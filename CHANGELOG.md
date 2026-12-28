@@ -4,6 +4,9 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Memory: recall relevant notes in chats and Board tasks within their permitted scope
+* Dreaming: clean up duplicate notes locally and preserve explicit instructions
+* Telegram: keep chat memory separate from private bot notes
 * Board: review Kanban submissions, request changes and accept results in the drawer
 * Desktop: keep Markdown tables separate from adjacent numbered list items
 * Spaces: find files by folder and save new documents with missing folders automatically

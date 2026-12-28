@@ -18,8 +18,8 @@ RushDino is built for a single operator. Everything — your conversation histor
 
 ## Intelligence & learning
 
-- **[Memory & Knowledge](../guides/memory.md):** Scoped across **General**, **per-Space**, and **per-bot** records, alongside Pinned instructions, the Context Map, and Policy pages.
-- **[Dreaming](../guides/dreaming.md):** A background Dreamer that runs while idle or overnight to consolidate Memory and propose improvements without slowing down foreground chats.
+- **[Memory & Knowledge](../guides/memory.md)** recalls notes for a bot, workspace, Space or conversation.
+- **[Dreaming](../guides/dreaming.md)** tidies saved memories locally and keeps an undo history.
 - **[Skills](../guides/skills.md):** Reusable Markdown playbooks that bots discover and load on demand for specialized tasks, without granting extra tool permissions.
 
 ## Channels & providers
