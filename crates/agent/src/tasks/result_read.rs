@@ -17,7 +17,6 @@ impl TaskStore {
         // Check membership and the live lease in the same snapshot as the page.
         let mut tx = self.pool.begin().await?;
         let parent = lifecycle::leased(&mut tx, lease).await?;
-        access::ensure_group_member(&mut *tx, &parent.origin, &parent.assignee_bot_id).await?;
         let result: String = sqlx::query_scalar(
             "SELECT result FROM tasks
              WHERE task_id=?1 AND revision=?2 AND ((parent_task_id=?3 AND parent_revision=?4)

@@ -24,16 +24,22 @@ pub struct TaskReview {
     pub reviewer_bot_id: Option<String>,
 }
 
-pub(super) async fn submit(db: &mut SqliteConnection, task: &Task, result: &str) -> Result<()> {
+pub(super) async fn submit(
+    db: &mut SqliteConnection,
+    task: &Task,
+    result: &str,
+    evidence: Option<&SharedEvidence>,
+) -> Result<()> {
     sqlx::query(
-        "INSERT INTO task_reviews(task_id,revision,result,mode,reviewer_bot_id,approved_at)
-        VALUES(?1,?2,?3,?4,?5,CASE WHEN ?4='auto' THEN unixepoch() END)",
+        "INSERT INTO task_reviews(task_id,revision,result,mode,reviewer_bot_id,approved_at,shared_evidence)
+        VALUES(?1,?2,?3,?4,?5,CASE WHEN ?4='auto' THEN unixepoch() END,?6)",
     )
     .bind(&task.task_id)
     .bind(task.revision)
     .bind(result)
     .bind(task.review_mode)
     .bind(&task.reviewer_bot_id)
+    .bind(evidence.map(Json))
     .execute(&mut *db)
     .await?;
     if task.review_mode == ReviewMode::User {
@@ -87,6 +93,24 @@ impl TaskStore {
         Ok(Some(task))
     }
 
+    /// A review claim is distinct from a worker lease and grants no memory or tools.
+    pub(crate) async fn validate_review(&self, task: &Task, actor: &str, run: &str) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let current: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM task_reviews r JOIN tasks t USING(task_id,revision)
+             WHERE r.task_id=? AND r.revision=? AND r.review_run_id=? AND r.reviewer_bot_id=?
+               AND r.mode='bot' AND r.claimed_until>unixepoch() AND r.feedback IS NULL
+               AND NOT EXISTS(SELECT 1 FROM runtime_runs WHERE id=r.review_run_id
+                 AND (abort_requested=1 OR state IN ('aborted','failed','completed')))
+               AND r.approved_at IS NULL AND t.status='waiting' AND t.assignee_bot_id<>r.reviewer_bot_id)"
+        ).bind(&task.task_id).bind(task.revision).bind(run).bind(actor).fetch_one(&mut *tx).await?;
+        if !current {
+            return Err(stale());
+        }
+        access::check_member(&mut tx, &task.origin, actor).await?;
+        access::check_member(&mut tx, &task.origin, &task.assignee_bot_id).await
+    }
+
     pub async fn release_review(&self, task_id: &str, revision: i64) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         fallback(&mut tx, task_id, revision).await?;
@@ -110,8 +134,9 @@ impl TaskStore {
         if task.reviewer_bot_id.as_deref() != reviewer_bot_id {
             return Err(access::denied());
         }
+        access::check_member(&mut tx, &task.origin, &task.assignee_bot_id).await?;
         if let Some(bot) = reviewer_bot_id {
-            access::ensure_group_member(&mut *tx, &task.origin, bot).await?;
+            access::check_member(&mut tx, &task.origin, bot).await?;
         }
         let feedback = feedback.map(str::trim);
         if let Some(text) = feedback {

@@ -283,6 +283,15 @@ async fn check_coordinator(mixed: bool) {
     let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
     let peer=h.api.post("/api/bots",json!({"name":"reviewer","description":"editor","systemPrompt":"Check headline accuracy.","inboxEnabled":true,"create":true,"greet":false})).await;
     let peer_id = peer["id"].as_str().unwrap();
+    sqlx::query(
+        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
+        ('worker-note','bot:'||?1,?1,'alpha specialist marker','test','now'),
+        ('source-note','conversation:desktop','local','alpha requester marker','test','now')",
+    )
+    .bind(peer_id)
+    .execute(&*h.state.pool())
+    .await
+    .unwrap();
     if mixed {
         *h.llm.tool_responder.lock().unwrap() = Some(Arc::new(|body| {
             let last = body["messages"].as_array()?.last()?["content"].as_str()?;
@@ -441,6 +450,14 @@ async fn check_coordinator(mixed: bool) {
             tools[0]["function"]["parameters"]["properties"]["action"]["enum"],
             json!(["read_result"])
         );
+        for review in requests.iter().filter(|r| {
+            r["messages"]
+                .to_string()
+                .contains("Review this delegated submission.")
+        }) {
+            assert!(!review["messages"].to_string().contains("specialist marker"));
+            assert!(!review["messages"].to_string().contains("requester marker"));
+        }
         let mut worker_system = None;
         for request in turns {
             assert!(!request["tools"].to_string().contains("reply_owner"));
@@ -449,6 +466,16 @@ async fn check_coordinator(mixed: bool) {
             assert_eq!(prompt.matches("# Operating Principles").count(), 1);
             if prompt.contains("Check headline accuracy.") {
                 assert_ne!(prompt.contains("alpha-goal"), prompt.contains("beta-goal"));
+                assert_eq!(
+                    prompt.contains("specialist marker"),
+                    prompt.contains("alpha-goal")
+                );
+                assert!(!prompt.contains("requester marker"));
+                assert!(!request["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["function"]["name"] == "memory"));
                 let tools = request["tools"].as_array().unwrap();
                 assert!(tools.iter().any(|t| t["function"]["name"] == "bot_search"));
                 let tasks = tools

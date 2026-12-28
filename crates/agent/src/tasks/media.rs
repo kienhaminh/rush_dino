@@ -392,7 +392,9 @@ pub(crate) async fn task_tools(pool: &SqlitePool, task: &Task) -> Result<&'stati
     if edits {
         return Ok(&["tasks", "space", "skill_load", "skill_search", "bot_search"]);
     }
-    if task.origin.channel == "group" && task.origin.requester_id == "local" {
+    if (task.origin.channel == "group" && task.origin.requester_id == "local")
+        || matches!(task.origin.channel.as_str(), "channel" | "telegram_dm")
+    {
         return Ok(&["tasks", "bot_search"]);
     }
     if task.origin.channel != "desktop" || task.origin.requester_id != "local" {

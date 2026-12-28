@@ -12,11 +12,12 @@ pub(super) async fn leased(db: &mut SqliteConnection, lease: &TaskLease) -> Resu
          AND (abort_requested=1 OR state IN ('aborted','failed','completed')))",
     )
     .bind(&task.run_id)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     if stopped {
         return Err(AppError::Conflict("Task run stopped".into()));
     }
+    access::check_member(db, &task.origin, &task.assignee_bot_id).await?;
     Ok(task)
 }
 
@@ -71,7 +72,7 @@ pub(super) async fn complete_run(db: &mut SqliteConnection, task: &Task, text: &
 }
 
 enum Outcome<'a> {
-    Complete(&'a str),
+    Complete(&'a str, Option<&'a SharedEvidence>),
     Pause(&'a str),
     Question(&'a str),
     Until(i64),
@@ -98,15 +99,32 @@ impl TaskStore {
     }
 
     pub async fn renew(&self, lease: &TaskLease) -> Result<bool> {
-        Ok(sqlx::query("UPDATE tasks SET lease_expires_at=unixepoch()+? WHERE task_id=? AND revision=?
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        match leased(&mut tx, lease).await {
+            Ok(_) => {}
+            Err(AppError::Conflict(_) | AppError::Refused { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        }
+        let renewed = sqlx::query("UPDATE tasks SET lease_expires_at=unixepoch()+? WHERE task_id=? AND revision=?
             AND run_id=? AND lease_token=? AND status='in_progress' AND lease_expires_at>unixepoch()")
             .bind(LEASE_SECONDS).bind(&lease.task.task_id).bind(lease.task.revision)
-            .bind(&lease.task.run_id).bind(&lease.lease_token).execute(self.pool.as_ref()).await?.rows_affected()==1)
+            .bind(&lease.task.run_id).bind(&lease.lease_token).execute(&mut *tx).await?.rows_affected()==1;
+        tx.commit().await?;
+        Ok(renewed)
     }
 
     pub async fn complete(&self, lease: &TaskLease, result: &str) -> Result<Task> {
+        self.complete_with_evidence(lease, result, None).await
+    }
+    pub(crate) async fn complete_with_evidence(
+        &self,
+        lease: &TaskLease,
+        result: &str,
+        evidence: Option<&SharedEvidence>,
+    ) -> Result<Task> {
         required(result)?;
-        self.finish(lease, Outcome::Complete(result)).await
+        self.finish(lease, Outcome::Complete(result, evidence))
+            .await
     }
     pub async fn pause(&self, lease: &TaskLease, reason: &str) -> Result<Task> {
         required(reason)?;
@@ -135,10 +153,10 @@ impl TaskStore {
         let mut wake = None;
         let waiting = matches!(outcome, Outcome::Inputs(_));
         let reason = match outcome {
-            Outcome::Complete(value) => {
+            Outcome::Complete(value, evidence) => {
                 artifacts::validate_completion(&mut tx, &task).await?;
                 complete_run(&mut tx, &task, value).await?;
-                review::submit(&mut tx, &task, value).await?;
+                review::submit(&mut tx, &task, value, evidence).await?;
                 result = Some(value);
                 None
             }
@@ -191,7 +209,7 @@ impl TaskStore {
         }
         match outcome {
             Outcome::Inputs(_) => dependencies::refresh(&mut tx, Some(&task.task_id), None).await?,
-            Outcome::Complete(value) if result.is_some() => {
+            Outcome::Complete(value, _) if result.is_some() => {
                 dependencies::refresh(&mut tx, None, Some(&task.task_id)).await?;
                 if task.parent_task_id.is_none() {
                     delivery::enqueue(&mut tx, &task, None, value).await?;
@@ -244,6 +262,7 @@ impl TaskStore {
                 .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(stale)?;
+        access::check_member(tx, &task.origin, &task.assignee_bot_id).await?;
         task.origin
             .source_message_id
             .clone_from(&origin.source_message_id);
@@ -281,6 +300,7 @@ impl TaskStore {
             return Err(stale());
         }
         let updated = fetch(&mut tx, task_id).await?;
+        access::check_member(&mut tx, &updated.origin, &updated.assignee_bot_id).await?;
         tx.commit().await?;
         Ok(updated)
     }

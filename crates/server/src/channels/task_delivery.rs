@@ -1,6 +1,6 @@
 //! Task deliveries use the immutable inbound address and never fall back to another chat.
 use super::platform::ChannelPlatformRegistry;
-use rushdino_agent::tasks::{DeliveryStatus, TaskDelivery, TaskOrigin, TaskStore};
+use rushdino_agent::tasks::{current_address, DeliveryStatus, TaskDelivery, TaskOrigin, TaskStore};
 use sqlx::SqlitePool;
 
 pub(crate) async fn deliver_task(
@@ -95,37 +95,6 @@ pub(crate) async fn deliver_task(
 async fn address(pool: &SqlitePool, d: &TaskDelivery) -> Option<(String, String)> {
     let mut conn = pool.acquire().await.ok()?;
     current_address(&mut conn, &d.origin).await.ok().flatten()
-}
-
-async fn current_address(
-    pool: &mut sqlx::SqliteConnection,
-    origin: &TaskOrigin,
-) -> sqlx::Result<Option<(String, String)>> {
-    let bot = &origin.reply_bot_id;
-    let target:sqlx::Result<Option<(String,String)>>=match origin.channel.as_str(){
-        "channel"=>sqlx::query_as("SELECT c.external_chat_id,m.platform_message_id
-          FROM channels c JOIN channel_messages m ON m.channel_id=c.id
-          JOIN channel_seats seat ON seat.channel_id=c.id AND seat.role IN ('lead','member')
-          JOIN channel_message_turns t ON t.inbound_id=m.id AND t.bot_id=seat.bot_id
-          JOIN task_external_sources src ON src.receipt_id=t.agent_message_id
-          JOIN bot_telegram_connections b ON b.agent_id=seat.bot_id AND b.enabled=1 AND b.state='connected'
-          WHERE c.platform='telegram' AND c.state='active' AND c.id=? AND c.external_thread_id=?
-          AND m.id=? AND m.direction='in' AND m.sender_user_id=? AND seat.bot_id=?
-          AND json_extract(src.origin,'$.chatId')=c.external_chat_id
-          AND json_extract(src.origin,'$.platformMessageId')=m.platform_message_id
-          AND json_extract(src.origin,'$.accountId')=?
-          AND NOT EXISTS(SELECT 1 FROM channel_participants p WHERE p.platform='telegram' AND p.platform_user_id=m.sender_user_id AND p.role='blocked')")
-          .bind(&origin.conversation_id).bind(origin.thread_id.as_deref().unwrap_or_default())
-          .bind(&origin.source_message_id).bind(&origin.requester_id).bind(bot).bind(&origin.account_id).fetch_optional(pool).await,
-        "telegram_dm" if origin.thread_id.is_none()=>sqlx::query_as("SELECT CAST(i.chat_id AS TEXT),i.message_id
-          FROM telegram_inbound_messages i JOIN bot_telegram_connections b ON b.agent_id=i.bot_id AND b.allowed_chat_id=i.chat_id
-          JOIN conversations c ON c.id='telegram-dm:'||i.bot_id||':'||i.account_id||':'||i.chat_id
-          WHERE c.id=? AND c.source='telegram_dm' AND c.archived_at IS NULL AND c.owner_id='local'
-          AND b.enabled=1 AND b.state='connected' AND i.bot_id=? AND i.account_id=? AND i.message_id=? AND i.thread_id='' AND CAST(i.chat_id AS TEXT)=?")
-          .bind(&origin.conversation_id).bind(bot).bind(&origin.account_id).bind(&origin.source_message_id).bind(&origin.requester_id).fetch_optional(pool).await,
-        _=>return Ok(None),
-    };
-    target
 }
 
 /// A Telegram message id is only unique within the chat. Match the trusted

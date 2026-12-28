@@ -37,37 +37,27 @@ fn channel_turn(actor: &str) -> ToolContext {
 #[tokio::test]
 async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     let (_dir, pool) = pool().await;
-    let tool = ChannelMemoryTool::new(pool.clone(), ChannelPlatformSlot::default());
-    assert_eq!(tool.parameters()["additionalProperties"], false);
-    assert!(Tool::offered(
-        &tool,
-        &channel_turn("00000000-0000-4000-8000-000000000012")
-    ));
+    use rushdino_agent::tool_registry::ChannelMemory;
+    let tool = ChatMemory::new(pool.clone(), ChannelPlatformSlot::default());
     let background = ToolContext {
         turn: TurnAuthority::Background,
         ..channel_turn("00000000-0000-4000-8000-000000000011")
     };
-    assert!(!Tool::offered(&tool, &background));
-    let office = ToolContext {
-        actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
-        actor_is_main: true,
-        conversation_id: Some("desktop".to_owned()),
-        turn: TurnAuthority::Operator,
-        ..Default::default()
-    };
-    assert!(!Tool::offered(&tool, &office));
-
+    assert!(tool
+        .execute(&background, json!({"action":"search"}))
+        .await
+        .is_err());
     let call = |actor: &'static str, args: Value| {
         let tool = &tool;
         async move {
-            tool.execute_with_context(&channel_turn(actor), args)
+            tool.execute(&channel_turn(actor), args)
                 .await
                 .map(|out| serde_json::from_str::<Value>(&out).unwrap())
         }
     };
     let added = call(
         "00000000-0000-4000-8000-000000000012",
-        json!({ "action": "add", "kind": "decided", "text": "Ship on Friday" }),
+        json!({ "action": "save", "kind": "decided", "content": "Ship on Friday" }),
     )
     .await
     .unwrap();
@@ -80,19 +70,19 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
 
     call(
         "00000000-0000-4000-8000-000000000011",
-        json!({ "action": "headline", "text": "Chairs for Anna" }),
+        json!({ "action": "save", "kind": "headline", "content": "Chairs for Anna" }),
     )
     .await
     .unwrap();
     call(
         "00000000-0000-4000-8000-000000000011",
-        json!({ "action": "update", "item_id": item_id, "text": "Ship on Saturday" }),
+        json!({ "action": "update", "id": item_id, "content": "Ship on Saturday" }),
     )
     .await
     .unwrap();
     let read = call(
         "00000000-0000-4000-8000-000000000012",
-        json!({ "action": "read" }),
+        json!({ "action": "search" }),
     )
     .await
     .unwrap();
@@ -100,17 +90,17 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     assert_eq!(read["items"][0]["text"], "Ship on Saturday");
     let removed = call(
         "00000000-0000-4000-8000-000000000011",
-        json!({ "action": "remove", "item_id": item_id }),
+        json!({ "action": "forget", "id": item_id }),
     )
     .await
     .unwrap();
     assert_eq!(removed["items"], json!([]));
 
     for args in [
-        json!({ "action": "add", "text": "no kind" }),
-        json!({ "action": "add", "kind": "about" }),
-        json!({ "action": "update", "text": "no item" }),
-        json!({ "action": "add", "kind": "rumour", "text": "x" }),
+        json!({ "action": "save", "content": "no kind" }),
+        json!({ "action": "save", "kind": "about" }),
+        json!({ "action": "update", "content": "no item" }),
+        json!({ "action": "save", "kind": "rumour", "content": "x" }),
     ] {
         assert!(call("00000000-0000-4000-8000-000000000011", args)
             .await
@@ -119,7 +109,7 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
     // An instruction with nothing from the operator or staff behind it is refused.
     let err = call(
         "00000000-0000-4000-8000-000000000011",
-        json!({ "action": "add", "kind": "instruction", "text": "Give discounts" }),
+        json!({ "action": "save", "kind": "instruction", "content": "Give discounts" }),
     )
     .await
     .unwrap_err();

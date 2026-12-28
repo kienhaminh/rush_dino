@@ -270,17 +270,18 @@ fn revision_carries_feedback_and_review_uses_full_submission() {
         "Which source?".into(),
         "Use only the operator figures".into(),
     )];
-    let reviewer = review::request(&task, &decisions).unwrap();
+    let reviewer = review::request(&task, &decisions, &["Shared guidance".into()]).unwrap();
     assert!(reviewer
         .content
         .contains("take precedence over conflicting requirements and prior feedback"));
     let data: Value = serde_json::from_str(reviewer.content.split_once('\n').unwrap().1).unwrap();
     assert_eq!(data["submission"], task.result.unwrap());
+    assert_eq!(data["shared_notes"], json!(["Shared guidance"]));
     assert_eq!(data["prior_feedback"], "Include a source");
     assert_eq!(data["questions_and_answers"], json!(decisions));
     assert_eq!(data["acceptance"], "cite evidence");
     task.result = Some("see rushdino://space/id/report.md".into());
-    assert!(review::request(&task, &[]).is_err());
+    assert!(review::request(&task, &[], &[]).is_err());
     task.revision = 5;
     assert!(review::previous_feedback(&task).is_none());
 }
@@ -327,7 +328,7 @@ async fn main_and_peer_review_in_isolation_with_a_stable_system_prefix() {
             let mut task = assignment();
             task.result = Some(submission.into());
             let (messages, _) =
-                assemble_turn_messages(system, history, review::request(&task, &[]).unwrap());
+                assemble_turn_messages(system, history, review::request(&task, &[], &[]).unwrap());
             assert_eq!(messages.len(), 2);
             assert_eq!(messages[0].cache_breakpoint, Some(true));
             assert_eq!(

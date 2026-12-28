@@ -501,7 +501,10 @@ async fn run_guarded(
     if let Some(redactor) = redactor {
         output = redactor.redact(&output);
     }
-    if !is_error && tool.returns_outside_content(&invocation.arguments) {
+    // The same memory tool serves private turns and outside conversations.
+    let outside_memory = invocation.tool_name == "memory"
+        && crate::channel_turn::channel_of_context(&invocation.context).is_some();
+    if !is_error && (outside_memory || tool.returns_outside_content(&invocation.arguments)) {
         invocation
             .context
             .source_reads

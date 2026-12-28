@@ -266,11 +266,14 @@ impl AgentEngine {
         let outcome = self.task_turn(&store, &lease.task, Some(lease), id).await;
         if let Err(error) = &outcome {
             let _ = self.runtime.mark_failed(id, "Task interrupted").await;
-            if store.renew(lease).await? {
-                store
-                    .pause(lease, "Task interrupted. Check the run before resuming.")
-                    .await?;
-                tracing::warn!(task_id=%lease.task.task_id,%error,"task paused");
+            // Cleanup checks ownership only. A failed run cannot renew authority.
+            match store
+                .pause(lease, "Task interrupted. Check the run before resuming.")
+                .await
+            {
+                Ok(_) => tracing::warn!(task_id=%lease.task.task_id,%error,"task paused"),
+                Err(AppError::Conflict(_)) => {} // Already released or superseded.
+                Err(err) => return Err(err),
             }
         }
         outcome
@@ -323,16 +326,10 @@ impl AgentEngine {
         {
             return Err(AppError::Conflict("Task bot paused".into()));
         }
-        if t.origin.channel == "group"
-            && !sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM group_members WHERE group_id=? AND bot_id=?)",
-            )
-            .bind(&t.origin.conversation_id)
-            .bind(&bot.id)
-            .fetch_one(&*self.pool)
-            .await?
-        {
-            return Err(AppError::NotFound("Group membership".into()));
+        if reviewing {
+            store.validate_review(t, actor, run).await?;
+        } else {
+            crate::tasks::access::ensure_member(&self.pool, &t.origin, actor).await?;
         }
         self.safety.check_spend_budget().await?;
         let choice = self.background.available_for_bot(&bot).await?;
@@ -364,7 +361,7 @@ impl AgentEngine {
         .await?;
         let coordinating = !reviewing && t.coordinator_run_id.is_some();
         let decisions = store.decisions(t).await?;
-        let (children, request) = if reviewing {
+        let (children, mut request) = if reviewing {
             if !crate::tasks::artifacts::context(&self.pool, t, &[])
                 .await?
                 .is_empty()
@@ -373,7 +370,8 @@ impl AgentEngine {
                     "Review requires artifact inspection".into(),
                 ));
             }
-            (Vec::new(), review::request(t, &decisions)?)
+            let evidence = store.review_evidence(t, actor, run).await?;
+            (Vec::new(), review::request(t, &decisions, &evidence)?)
         } else {
             let children = if coordinating {
                 store.team_snapshot(t).await?
@@ -388,6 +386,17 @@ impl AgentEngine {
 
             (children, request)
         };
+        let mut evidence = None;
+        if let Some(lease) = lease {
+            let (memory, shared) = store.recall(lease, actor).await?;
+            if let Some(memory) = memory {
+                history.push(memory);
+                if !coordinating {
+                    request.content.insert_str(0, "Use lessons to inform recommendations. Explain the professional reasoning without quoting private notes or identifiers. Distinguish advice from verified facts and mandatory criteria. ");
+                    evidence = Some(shared);
+                }
+            }
+        }
         let (messages, opening_ids) = assemble_turn_messages(system, history, request);
         let trace = self
             .background_spans()
@@ -459,6 +468,8 @@ impl AgentEngine {
             if !store.renew(lease).await? {
                 return Err(AppError::Conflict("Task superseded".into()));
             }
+        } else {
+            store.validate_review(t, &ctx.actor_id, run).await?;
         }
         self.runtime.mark_running(run, "Running task").await?;
         let turn = self.runtime.execute_turn(TurnExecutionInput {
@@ -503,7 +514,9 @@ impl AgentEngine {
             if coordinating {
                 store.report_team(lease, &children, &text).await?;
             } else if store.renew(lease).await? {
-                store.complete(lease, &text).await?;
+                store
+                    .complete_with_evidence(lease, &text, evidence.as_ref())
+                    .await?;
             }
         } else {
             let feedback = review::feedback(t, &result.content)?;

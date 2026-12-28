@@ -15,6 +15,12 @@ pub(super) async fn capture(
     origin: &TaskOrigin,
     request: Option<&str>,
 ) -> Result<(Option<String>, Vec<Turn>)> {
+    if origin.channel == "channel" {
+        let body = sqlx::query_scalar(
+            "SELECT text FROM channel_messages WHERE channel_id=? AND id=? AND sender_user_id=? AND direction='in' AND indirect=0",
+        ).bind(&origin.conversation_id).bind(&origin.source_message_id).bind(&origin.requester_id).fetch_optional(db).await?;
+        return Ok((body, Vec::new()));
+    }
     if origin.channel == "group" {
         // A bot's group transcript can contain private context and other authors.
         let body = sqlx::query_scalar(

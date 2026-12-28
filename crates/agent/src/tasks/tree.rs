@@ -60,8 +60,6 @@ impl TaskStore {
     ) -> Result<Task> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let parent = leased(&mut tx, lease).await?;
-        access::ensure_group_member(&mut *tx, &parent.origin, &parent.assignee_bot_id).await?;
-        access::ensure_group_member(&mut *tx, &parent.origin, bot_id).await?;
         check_budget(&mut tx, &parent, key).await?;
         let spec = spec.into();
         // A worker may pass only its own assignments or inputs it already sees.
@@ -142,6 +140,13 @@ impl TaskStore {
             || matches!(task.status, TaskStatus::Cancelled | TaskStatus::Done)
         {
             return Err(stale());
+        }
+        if !matches!(change, Change::Cancel) {
+            let actor = match change {
+                Change::Reassign(next) => next,
+                _ => &task.assignee_bot_id,
+            };
+            access::check_member(&mut tx, &task.origin, actor).await?;
         }
         let mut goal = task.goal.as_str();
         let mut mode = task.review_mode;

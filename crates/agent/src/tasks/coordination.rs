@@ -390,7 +390,7 @@ impl TaskStore {
                     "A shared output changed during review".into(),
                 ));
             }
-            review::submit(&mut tx, &root, text).await?;
+            review::submit(&mut tx, &root, text, None).await?;
             if root.review_mode == ReviewMode::Auto {
                 delivery::enqueue(&mut tx, &root, None, text).await?;
             }

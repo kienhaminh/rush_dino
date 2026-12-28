@@ -1,4 +1,4 @@
-//! `channel_memory` and `channel_roles`: what bots may change about outside channels
+//! Channel memory and `channel_roles`: what bots may change about outside channels
 //! (docs/features/channels.md). The rules live in `crate::channels`; these only adapt.
 
 use std::sync::Arc;
@@ -22,111 +22,67 @@ use crate::channels::{
     set_seat_for_operator, ChannelPlatformSlot, MemoryChange, MemoryKind,
 };
 
-pub struct ChannelMemoryTool {
+pub struct ChatMemory {
     pool: Arc<SqlitePool>,
     platforms: ChannelPlatformSlot,
 }
 
-impl ChannelMemoryTool {
+impl ChatMemory {
     pub fn new(pool: Arc<SqlitePool>, platforms: ChannelPlatformSlot) -> Self {
         Self { pool, platforms }
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ChannelMemoryAction {
-    /// The memory as it is now.
-    Read,
-    /// A new item of `kind` with `text`.
-    Add,
-    /// Rewrite item `item_id` as `text`.
-    Update,
-    /// Drop item `item_id`.
-    Remove,
-    /// Set the chat's one-line headline to `text`.
-    Headline,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChannelMemoryArgs {
-    pub action: ChannelMemoryAction,
-    /// What the new item records (`add`)
-    #[serde(default)]
-    pub kind: Option<MemoryKind>,
-    /// One short plain-text item in your own words (`add`, `update`, at most 300 characters), or
-    /// the headline (`headline`, at most 80)
-    #[serde(default)]
-    pub text: Option<String>,
-    /// The item's id, as the memory lists it (`update`, `remove`)
-    #[serde(default)]
-    pub item_id: Option<String>,
-    /// The message id in this chat the change comes from; leave it out when it is the message
-    /// that started this turn
-    #[serde(default)]
-    pub source_message_id: Option<String>,
-}
-
 #[async_trait]
-impl TypedTool for ChannelMemoryTool {
-    type Args = ChannelMemoryArgs;
-    type Output = Value;
-
-    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::CHANNEL_MEMORY;
-
-    fn action_scope(&self, _args: &serde_json::Value) -> rushdino_agent::ActionScope {
-        rushdino_agent::ActionScope::Conversation
-    }
-
-    /// Returns what bots wrote from messages people sent in outside chats.
-    fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {
-        true
-    }
-
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Messaging)
-    }
-
-    fn concurrency_safe_for_args(&self, args: &Value) -> bool {
-        args.get("action").and_then(Value::as_str) == Some("read")
-    }
-
-    fn offered(&self, ctx: &ToolContext) -> bool {
-        ctx.turn != TurnAuthority::Background && channel_of_context(ctx).is_some()
-    }
-
-    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+impl rushdino_agent::tool_registry::ChannelMemory for ChatMemory {
+    async fn execute(&self, ctx: &ToolContext, args: Value) -> Result<String> {
+        if ctx.turn == TurnAuthority::Background || channel_of_context(ctx).is_none() {
+            return Err(AppError::forbidden(
+                "channel_memory_scope",
+                "Only available in this chat",
+            ));
+        }
+        if (ctx.read_only || ctx.is_task()) && args["action"] != "search" {
+            return Err(AppError::forbidden(
+                "channel_memory_read_only",
+                "Task and read-only turns cannot change chat memory",
+            ));
+        }
         let pool = self.pool.as_ref();
-        let change = match args.action {
-            ChannelMemoryAction::Read => {
-                return Ok(snake_case_keys(json!(read_memory(pool, ctx).await?)))
+        let field = |key: &str| args[key].as_str().map(str::to_owned);
+        let source_message_id = field("source_message_id");
+        let change = match args["action"].as_str() {
+            Some("search") => {
+                let mut view = read_memory(pool, ctx).await?;
+                if let Some(query) = field("query") {
+                    let query = query.trim().to_lowercase();
+                    view.items
+                        .retain(|item| item.text.to_lowercase().contains(&query));
+                }
+                return Ok(snake_case_keys(json!(view)).to_string());
             }
-            ChannelMemoryAction::Add => MemoryChange::Add {
-                kind: args
-                    .kind
-                    .ok_or_else(|| AppError::Validation("kind is required to add".into()))?,
-                text: require_non_empty(args.text, "text")?,
-                source_message_id: args.source_message_id,
+            Some("save") if args["kind"] == "headline" => MemoryChange::Headline {
+                text: require_non_empty(field("content"), "content")?,
             },
-            ChannelMemoryAction::Update => MemoryChange::Update {
-                item_id: require_non_empty(args.item_id, "item_id")?,
-                text: require_non_empty(args.text, "text")?,
-                source_message_id: args.source_message_id,
+            Some("save") => MemoryChange::Add {
+                kind: serde_json::from_value::<MemoryKind>(args["kind"].clone())
+                    .map_err(|_| AppError::Validation("Choose a valid chat memory kind".into()))?,
+                text: require_non_empty(field("content"), "content")?,
+                source_message_id,
             },
-            ChannelMemoryAction::Remove => MemoryChange::Remove {
-                item_id: require_non_empty(args.item_id, "item_id")?,
-                source_message_id: args.source_message_id,
+            Some("update") => MemoryChange::Update {
+                item_id: require_non_empty(field("id"), "id")?,
+                text: require_non_empty(field("content"), "content")?,
+                source_message_id,
             },
-            ChannelMemoryAction::Headline => MemoryChange::Headline {
-                text: require_non_empty(args.text, "text")?,
+            Some("forget") => MemoryChange::Remove {
+                item_id: require_non_empty(field("id"), "id")?,
+                source_message_id,
             },
+            _ => return Err(AppError::Validation("Unknown chat memory action".into())),
         };
         let platforms = self.platforms.get().map(Arc::as_ref);
-        Ok(snake_case_keys(json!(
-            change_memory(pool, platforms, ctx, change).await?
-        )))
+        Ok(snake_case_keys(json!(change_memory(pool, platforms, ctx, change).await?)).to_string())
     }
 }
 

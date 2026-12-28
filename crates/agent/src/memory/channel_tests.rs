@@ -55,3 +55,23 @@ async fn an_empty_memory_still_shows_and_a_missing_chat_shows_none() {
     assert_eq!(body(&message)["items"], serde_json::json!([]));
     assert!(chat_memory(&pool, "gone").await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn recent_chat_notes_never_displace_or_shorten_standing_instructions() {
+    let (_dir, pool) = fixture().await;
+    let rule = "Long standing rule. ".repeat(14);
+    sqlx::query("UPDATE channel_memory_items SET text=? WHERE id='i1'")
+        .bind(&rule)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for n in 0..20 {
+        sqlx::query("INSERT INTO channel_memory_items (id,channel_id,kind,text,created_at,updated_at) VALUES (?, 'dm','lesson','Note',datetime('now'),datetime('now'))")
+            .bind(format!("n{n}")).execute(&pool).await.unwrap();
+    }
+    let items = selected_items(&pool, "dm").await.unwrap();
+    assert_eq!(items.len(), 9);
+    assert!(items
+        .iter()
+        .any(|item| item.kind == "instruction" && item.text == rule));
+}

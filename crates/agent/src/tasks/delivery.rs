@@ -53,7 +53,11 @@ impl TaskStore {
                 .fetch_optional(&mut *tx)
                 .await?;
         if let Some(out) = &delivery {
-            if out.question_id.is_none() && artifacts::stale_outputs(&mut tx, &out.task_id).await? {
+            let task = fetch(&mut tx, &out.task_id).await?;
+            if !access::member(&mut tx, &task.origin, &task.assignee_bot_id).await?
+                || (out.question_id.is_none()
+                    && artifacts::stale_outputs(&mut tx, &out.task_id).await?)
+            {
                 sqlx::query("UPDATE task_deliveries SET status='blocked' WHERE delivery_id=?")
                     .bind(delivery_id)
                     .execute(&mut *tx)

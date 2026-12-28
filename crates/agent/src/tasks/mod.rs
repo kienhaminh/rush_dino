@@ -8,10 +8,13 @@ use sqlx::{types::Json, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 pub(crate) mod access;
+pub use access::current_address;
 pub mod artifacts;
 mod coordination;
 mod dependencies;
+mod recall;
 pub(crate) use dependencies::TaskSpec;
+pub(crate) use recall::SharedEvidence;
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct TaskHandoff {
@@ -312,6 +315,7 @@ async fn insert(
     required(&input.objective_key)?;
     required(&input.goal)?;
     required(&input.assignee_bot_id)?;
+    access::check_member(db, &input.origin, &input.assignee_bot_id).await?;
     let title = spec.title.map(str::trim).filter(|s| !s.is_empty());
     let stored_title = title
         .map(str::to_owned)

@@ -108,7 +108,7 @@ impl TasksTool {
             requester_id: "local".into(),
             source_message_id: String::new(),
         };
-        if crate::groups::wakes::group_of_conversation(conv).is_some() {
+        if let Some(expected_group) = crate::groups::wakes::group_of_conversation(conv) {
             let (group, msg, true) =
                 crate::groups::task_source(&self.pool, c.run_id.as_deref().ok_or_else(denied)?)
                     .await?
@@ -116,9 +116,13 @@ impl TasksTool {
             else {
                 return Err(denied());
             };
+            if group != expected_group {
+                return Err(denied());
+            }
             origin.channel = "group".into();
             origin.conversation_id = group;
             origin.source_message_id = msg;
+            ensure_member(&self.pool, &origin, &origin.reply_bot_id).await?;
         } else if crate::team_ops::is_operator_turn(c) {
             let messages = c.operator_messages.read().map_err(|_| denied())?;
             let msg = messages
@@ -128,7 +132,7 @@ impl TasksTool {
                 .ok_or_else(denied)?;
             origin.source_message_id = msg.id.clone();
         } else {
-            return external_origin(&self.pool, c, origin).await;
+            return external_origin(&self.pool, c, &origin.reply_bot_id, conv).await;
         }
         Ok(origin)
     }
@@ -266,7 +270,12 @@ impl TypedTool for TasksTool {
                 .iter()
                 .rev()
                 .find(|m| {
-                    m.id == origin.source_message_id && m.conversation_id == origin.conversation_id
+                    let source = if origin.channel == "telegram_dm" {
+                        c.run_id.as_deref()
+                    } else {
+                        Some(origin.source_message_id.as_str())
+                    };
+                    Some(m.id.as_str()) == source && m.conversation_id == origin.conversation_id
                 })
                 .map(|m| m.text.clone());
             if !spec.artifacts.is_empty() {
@@ -311,9 +320,7 @@ impl TypedTool for TasksTool {
                         space_id: c.space_binding.space_id().map(str::to_owned),
                         due_at: a.timestamp,
                     };
-                    if input.assignee_bot_id != input.origin.reply_bot_id
-                        || (input.due_at.is_none()
-                            && matches!(input.origin.channel.as_str(), "desktop" | "group"))
+                    if input.assignee_bot_id != input.origin.reply_bot_id || input.due_at.is_none()
                     {
                         let created = store
                             .delegate(

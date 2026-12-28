@@ -3,10 +3,10 @@ use super::*;
 fn input(key: &str) -> NewTask {
     NewTask {
         origin: TaskOrigin {
-            channel: "channel".into(),
-            account_id: Some("123".into()),
+            channel: "desktop".into(),
+            account_id: None,
             conversation_id: "chat".into(),
-            thread_id: Some("2".into()),
+            thread_id: None,
             source_message_id: "inbound".into(),
             requester_id: "operator".into(),
             reply_bot_id: "luna".into(),
@@ -160,7 +160,7 @@ async fn one_answer_cannot_resume_two_questions() {
     let mut reply = input("a").origin;
     reply.source_message_id = "answer".into();
     let mut wrong = reply.clone();
-    wrong.thread_id = None;
+    wrong.thread_id = Some("another-topic".into());
     assert!(store.answer(&wrong, &questions[0], "ok").await.is_err());
     let resumed = store.answer(&reply, &questions[0], "ok").await.unwrap();
     assert_eq!(resumed.answer.as_deref(), Some("ok"));
@@ -893,6 +893,7 @@ async fn worker_list_is_bound_to_its_active_lease_and_current_direct_children() 
     assert!(tool.call(&ctx, list()).await.is_err());
     ctx.conversation_id = Some(revised.execution_conversation_id);
     track_run(&store, &lease, true).await.unwrap();
+    assert!(!store.renew(&lease).await.unwrap());
     assert!(tool.call(&ctx, list()).await.is_err());
     store.pause(&lease, "stopped").await.unwrap();
     assert!(tool.call(&ctx, list()).await.is_err());
@@ -931,6 +932,8 @@ async fn group_worker_and_child_assignee_must_still_be_members() {
         .result_page(&lease, &child.task_id, child.revision, 0)
         .await
         .is_ok());
+    assert!(!store.visible_tasks(&root.origin).await.unwrap().is_empty());
+    assert!(store.renew(&lease).await.unwrap());
     sqlx::query("DELETE FROM group_members WHERE group_id='chat' AND bot_id='luna'")
         .execute(store.pool.as_ref())
         .await
@@ -940,6 +943,8 @@ async fn group_worker_and_child_assignee_must_still_be_members() {
         .await
         .is_err());
     assert!(store.worker_tasks(&lease).await.is_err());
+    assert!(store.visible_tasks(&root.origin).await.is_err());
+    assert!(!store.renew(&lease).await.unwrap());
     assert!(store
         .create_child(&lease, "3", "check", "reader")
         .await
@@ -1615,10 +1620,20 @@ async fn bot_review_blocks_consumers_and_allows_only_assigner() -> Result<()> {
     assert_eq!(store.ready_reviews().await?.len(), 1);
     assert!(store.ready().await?.is_empty());
     let (a, b) = tokio::join!(store.claim_review(id, 1), store.claim_review(id, 1));
-    assert_ne!(a?.is_some(), b?.is_some());
+    let (a, b) = (a?, b?);
+    assert_ne!(a.is_some(), b.is_some());
+    let review = a.or(b).unwrap();
+    let run = review.run_id.as_deref().unwrap();
+    store.validate_review(&review, "luna", run).await?;
+    assert!(store.validate_review(&review, "peer", run).await.is_err());
+    assert!(store
+        .validate_review(&review, "luna", "different")
+        .await
+        .is_err());
     assert!(store.review(id, 1, None, None).await.is_err());
     assert!(store.review(id, 1, Some("peer"), None).await.is_err());
     let revised = store.review(id, 1, Some("luna"), Some("expand")).await?;
+    assert!(store.validate_review(&review, "luna", run).await.is_err());
     store
         .complete(&claim(&store, &revised).await, "more evidence")
         .await?;
@@ -1668,5 +1683,79 @@ async fn aborted_review_run_cannot_publish_a_decision() -> Result<()> {
     assert!(pending.reviews[0].approved_at.is_none());
     store.release_review(id, 1).await?;
     assert_eq!(store.get(id).await?.unwrap().review_mode, ReviewMode::User);
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_assignment_requires_current_seat_and_original_return_address() -> Result<()> {
+    let worker = "11111111-1111-4111-8111-111111111111";
+    let store = store().await;
+    let pool = store.pool.as_ref();
+    sqlx::raw_sql(
+        "INSERT INTO bots(id,slug) VALUES('11111111-1111-4111-8111-111111111111','worker');
+         INSERT INTO bot_telegram_connections(agent_id,allowed_chat_id,state) SELECT id,9,'connected' FROM bots WHERE is_main=1;
+         INSERT INTO channels(id,platform,external_chat_id,external_thread_id,kind,state,conversation_id) VALUES ('chan','telegram','-7','12','topic','active','channel:chan');
+         INSERT INTO channel_seats(channel_id,bot_id,role) SELECT 'chan',id,'lead' FROM bots WHERE is_main=1;
+         INSERT INTO channel_seats(channel_id,bot_id,role) VALUES('chan','11111111-1111-4111-8111-111111111111','observer');
+         INSERT INTO channel_messages(id,channel_id,direction,platform_message_id,sender_user_id,text,state) VALUES ('source','chan','in','88','9','hello','routed');
+         INSERT INTO context_channel_accounts SELECT 'source',id,'telegram:42' FROM bots WHERE is_main=1;
+         INSERT INTO channel_message_turns SELECT 'source',id,'receipt' FROM bots WHERE is_main=1;
+         INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES('a','bot:11111111-1111-4111-8111-111111111111','11111111-1111-4111-8111-111111111111','Render private','test','now');"
+    ).execute(pool).await?;
+    let mut task = input("channel");
+    task.origin = sqlx::query_scalar::<_, Json<TaskOrigin>>(
+        "SELECT origin FROM task_external_sources WHERE receipt_id='receipt'",
+    )
+    .fetch_one(pool)
+    .await?
+    .0;
+    task.assignee_bot_id = worker.into();
+    assert!(store.create_task(task.clone()).await.is_err());
+    sqlx::query("UPDATE channel_seats SET role='member' WHERE bot_id='11111111-1111-4111-8111-111111111111'")
+        .execute(pool)
+        .await?;
+    let root = store.create_task(task).await?;
+    let lease = claim(&store, &root).await;
+    let directory = crate::tools::bot_search::BotSearchTool {
+        pool: store.pool.clone(),
+    };
+    let context = crate::runtime_context::ToolExecutionContext {
+        actor_id: worker.into(),
+        conversation_id: Some(root.execution_conversation_id.clone()),
+        run_id: lease.task.run_id.clone(),
+        trigger: crate::runtime_context::RunTrigger::Task,
+        turn: crate::caller::TurnAuthority::Background,
+        ..Default::default()
+    };
+    use crate::tool_contract::Tool;
+    let found = directory
+        .execute_with_context(&context, serde_json::json!({}))
+        .await?;
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    assert_eq!(found["items"].as_array().unwrap().len(), 1);
+    assert_eq!(found["items"][0]["bot_id"], root.origin.reply_bot_id);
+    let msg = store.recall(&lease, worker).await?.0.unwrap();
+    assert!(!msg.content.contains("Render private"));
+    assert!(store
+        .reassign_task(&root.task_id, 1, "outsider")
+        .await
+        .is_err());
+    sqlx::query("UPDATE channels SET external_thread_id='13'")
+        .execute(pool)
+        .await?;
+    assert!(store.worker_tasks(&lease).await.is_err());
+    sqlx::raw_sql(
+        "UPDATE channels SET external_thread_id='12';
+                   DELETE FROM channel_seats WHERE bot_id='11111111-1111-4111-8111-111111111111';",
+    )
+    .execute(pool)
+    .await?;
+    assert!(directory
+        .execute_with_context(&context, serde_json::json!({}))
+        .await
+        .is_err());
+    assert!(store.recall(&lease, worker).await.is_err());
+    assert!(!store.renew(&lease).await?);
+    assert!(store.complete(&lease, "stale").await.is_err());
     Ok(())
 }

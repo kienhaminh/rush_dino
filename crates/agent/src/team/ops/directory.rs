@@ -18,6 +18,7 @@ pub(crate) async fn search_teammates(
     pool: &SqlitePool,
     actor: &str,
     group: Option<&str>,
+    channel: Option<&str>,
     query: &str,
     offset: usize,
 ) -> Result<Value> {
@@ -31,6 +32,9 @@ pub(crate) async fn search_teammates(
                 SELECT 1 FROM auto_pause WHERE item_kind='agent' AND item_id=b.id AND paused_reason IS NOT NULL
             )) AND (?2 IS NULL OR EXISTS (
                 SELECT 1 FROM group_members WHERE group_id=?2 AND bot_id=b.id
+            )) AND (?3 IS NULL OR EXISTS (
+                SELECT 1 FROM channel_seats s JOIN channels c ON c.id=s.channel_id
+                WHERE s.channel_id=?3 AND s.bot_id=b.id AND s.role IN ('lead','member') AND c.state='active'
             ))
          )
          SELECT * FROM eligible WHERE bot_id <> ?1
@@ -38,6 +42,7 @@ pub(crate) async fn search_teammates(
     )
     .bind(actor)
     .bind(group)
+    .bind(channel)
     .fetch_all(pool)
     .await?;
     const PAGE: usize = 5;

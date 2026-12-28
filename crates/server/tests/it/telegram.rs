@@ -47,7 +47,7 @@ async fn start_env(
         let prompt = support::tool_llm::strip_sent_header(&text).lines().next()?;
         if last["role"] == "tool" {
             Some("done".to_owned())
-        } else if prompt.contains("\"search_history\"") {
+        } else if prompt.contains("\"history\"") {
             None
         } else if prompt == "cedar DM question" {
             Some("cedar DM answer".to_owned())
@@ -524,7 +524,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
             let fact = [FACT, FORWARD].into_iter().find(|s| text.contains(s))?;
             let id = text.split_once(" | request ")?.1.split_once(']')?.0;
             Some(
-                json!({"tool":"memory","args":{"action":"remember_instruction",
+                json!({"tool":"memory","args":{"action":"save","kind":"instruction",
                 "content":fact, "attribute":"project name","source_message_id":id}}),
             )
         }));
@@ -532,7 +532,7 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
         let saved = provider_request(&tg, FACT, true).await;
         let tools = saved["tools"].to_string();
         assert!(
-            tools.contains("remember_instruction") && tools.contains("explicitly requested facts")
+            tools.contains("source_message_id") && tools.contains("explicitly requested facts")
         );
         assert!(!saved["messages"][0]
             .to_string()
@@ -663,14 +663,14 @@ async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
             ],
         );
 
-        let search = json!({"tool":"memory", "args":{"action":"search_history", "query":"cedar"}})
-            .to_string();
+        let search =
+            json!({"tool":"history", "args":{"action":"search", "query":"cedar"}}).to_string();
         tg.requests.lock().unwrap().clear();
         desktop_turn(&api, &state, bot, &search).await;
-        let desktop_result = provider_request(&tg, "search_history", true).await;
+        let desktop_result = provider_request(&tg, "cedar", true).await;
         tg.requests.lock().unwrap().clear();
         exchange(&tg, 3, 777, &search, "done").await;
-        let dm_result = provider_request(&tg, "search_history", true).await;
+        let dm_result = provider_request(&tg, "cedar", true).await;
         for result in [dm_result, desktop_result] {
             let result = result["messages"]
                 .as_array()
@@ -858,7 +858,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         for expected in [
             "channel_send",
             "channel_history",
-            "channel_memory",
+            "memory",
             "web_search",
             "generate_image",
         ] {
@@ -3459,10 +3459,10 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             .iter()
             .flat_map(|r| r["tools"].as_array().into_iter().flatten())
             .find(|t| t["function"]["name"] == "memory")
-            .expect("experience search");
+            .expect("conversation memory");
         assert_eq!(
             memory["function"]["parameters"]["properties"]["action"]["enum"],
-            json!(["search_experience"])
+            json!(["search", "save", "update", "forget"])
         );
         assert!(!memory.to_string().contains("remember_instruction"));
         let send = requests
