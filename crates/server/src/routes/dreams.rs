@@ -59,11 +59,7 @@ pub async fn records(State(state): State<AppState>) -> Result<Json<Value>> {
     let records = dreaming::records::list(pool.as_ref()).await?;
     let mut records: Vec<Value> = records.into_iter().map(|record| json!(record)).collect();
     // Operator view only. Channel transcripts and note source messages stay in their own views.
-    let lessons = sqlx::query_as::<_, rushdino_agent::memory::unified::MemoryItem>(
-        "SELECT * FROM memory_items WHERE kind='lesson' ORDER BY updated_at,id",
-    )
-    .fetch_all(pool.as_ref())
-    .await?;
+    let lessons = rushdino_agent::memory::unified::operator_lessons(pool.as_ref()).await?;
     records.extend(lessons.into_iter().map(|item| {
         json!({
             "id":item.id,"kind":"lesson","memoryScope":item.scope,"text":item.content,
