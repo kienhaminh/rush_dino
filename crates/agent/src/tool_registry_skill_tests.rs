@@ -174,12 +174,7 @@ fn colliding_tool_names_are_deduplicated_across_builtin_and_mcp_sources() {
 fn workspace_offers_work_tools_and_keeps_channels_and_live_external_tools() {
     let registry = Arc::new(ToolRegistry::new());
     let legacy = ["write", "edit", "glob", "grep"];
-    let channels = [
-        "channel_send",
-        "channel_history",
-        "channel_memory",
-        "channel_roles",
-    ];
+    let channels = ["channel_send", "channel_history", "channel_roles"];
     for name in legacy.into_iter().chain(channels).chain(["bash", "read"]) {
         registry.insert(FakeTool::base(name));
     }

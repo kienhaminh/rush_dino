@@ -20,6 +20,7 @@ pub(crate) enum TableClass {
 pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("tasks", TableClass::Carry),
     ("task_briefs", TableClass::Carry),
+    // shared_evidence contains general references only, revalidated against live versions on read.
     ("task_reviews", TableClass::Carry),
     ("task_dependencies", TableClass::Carry),
     ("task_handoffs", TableClass::Carry),
@@ -108,6 +109,8 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("peer_assignment_receipts", TableClass::Carry),
     ("file_read_state", TableClass::RuntimeOnly),
     ("fresh_install_bootstrap", TableClass::Carry),
+    ("memory_lessons", TableClass::Carry),
+    ("memory_lesson_versions", TableClass::Carry),
     ("memory_file_import", TableClass::Carry),
     ("messages", TableClass::Carry),
     ("space_bindings", TableClass::Carry),
@@ -165,8 +168,13 @@ pub(crate) const TABLES: &[(&str, TableClass)] = &[
 
 /// Full-text indexes: carried with the tables they index (their shadow tables share the prefix).
 #[cfg(test)]
-pub(crate) const FULL_TEXT_INDEXES: &[&str] =
-    &["derived_records_fts", "kg_nodes_fts", "messages_fts"];
+pub(crate) const FULL_TEXT_INDEXES: &[&str] = &[
+    "memory_lessons_fts",
+    "pinned_instructions_fts",
+    "derived_records_fts",
+    "kg_nodes_fts",
+    "messages_fts",
+];
 
 /// Columns that may hold a path inside the runtime home; an import moves them to its own home.
 /// Only values under the old home change, so a folder outside it (a linked Space) stays as it is.

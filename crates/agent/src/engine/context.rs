@@ -64,10 +64,28 @@ impl TurnContext<'_> {
         pins: PinnedInstructions,
         history: &mut Vec<Message>,
     ) -> Result<Message> {
+        let query = history
+            .last()
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
+        self.prepare_with_query(pool, pins, history, &query).await
+    }
+
+    pub(crate) async fn prepare_with_query(
+        &self,
+        pool: &SqlitePool,
+        pins: PinnedInstructions,
+        history: &mut Vec<Message>,
+        query: &str,
+    ) -> Result<Message> {
         let scope = &self.scope;
         let bot = self.bot.id.as_str();
-        let private = !matches!(scope.audience, Audience::Outside)
-            && !matches!(self.source, Some("group" | "background" | "subagent"));
+        let group_turn = self.source == Some("group") || scope.chat.starts_with("group:");
+        let personal =
+            !group_turn && matches!(scope.audience, Audience::DesktopMain | Audience::Personal);
+        let group = group_turn
+            && !matches!(scope.audience, Audience::Outside)
+            && crate::groups::wakes::group_of_conversation(scope.chat).is_some();
         let mut text = runtime_prompt(self.bot);
         // Trace fragment IDs only. Dynamic bodies can contain private pins and paths.
         let mut fragments = Vec::new();
@@ -79,18 +97,31 @@ impl TurnContext<'_> {
                 text.push_str(section);
             }
         };
-        if private {
-            if let Some(rules) = crate::bot_self::injected_self_rules(pool, bot).await? {
+        if (personal || group) && !query.trim().is_empty() {
+            use crate::memory::unified;
+            let scopes = unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await;
+            let items = unified::relevant(pool, &scopes, query, 8).await?;
+            let notes: Vec<_> = items
+                .into_iter()
+                .filter(|item| item.kind != "pin")
+                .filter(|item| item.content.chars().count() <= 600)
+                .take(3)
+                .map(|item| item.content)
+                .collect();
+            if !notes.is_empty()
+                && (!group
+                    || unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await
+                        == scopes)
+            {
                 let mut msg = Message::new(
-                    format!("self-rules:{bot}"),
+                    format!("memory:{bot}"),
                     Role::User,
-                    format!(chat_prompt!(teamwork.self_rules), rules),
+                    format!(chat_prompt!(teamwork.memory), serde_json::json!(notes)),
                 );
                 msg.is_ephemeral = Some(true);
                 history.insert(0, msg);
             }
         }
-
         let mut environment = Vec::new();
         if !matches!(scope.audience, Audience::Outside) {
             if let crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } = scope.space
@@ -119,6 +150,7 @@ impl TurnContext<'_> {
         }
         let pin_body = match scope.audience {
             Audience::Outside => None,
+            _ if group_turn => None,
             Audience::Team => pins.section().await?,
             Audience::Personal | Audience::DesktopMain => pins.section_for(bot).await?,
         };

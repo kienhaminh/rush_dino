@@ -315,10 +315,14 @@ impl BotEvents {
         // unrelated root chat for an outside-channel delivery.
         let channel_chat = crate::channel_turn::channel_of_sender(&message.from_agent)
             .map(crate::channel_turn::channel_conversation_id);
-        let handoff_chat = channel_chat
-            .as_deref()
-            .or(message.root_chat_conversation_id.as_deref())
-            .unwrap_or(&conv_id);
+        let handoff_chat = if group_input.is_some() {
+            conv_id.as_str()
+        } else {
+            channel_chat
+                .as_deref()
+                .or(message.root_chat_conversation_id.as_deref())
+                .unwrap_or(&conv_id)
+        };
         let delivery_key = format!("inbox:{}", message.id);
         let provisional = routine_ctx.as_ref().is_some_and(|ctx| ctx.quiet);
         let same_thread = routine_ctx.as_ref().is_some_and(|ctx| ctx.same_thread);
@@ -369,13 +373,14 @@ impl BotEvents {
             },
             selected: &routine_skills,
         }
-        .prepare(
+        .prepare_with_query(
             &pool,
             crate::pinned_instructions::PinnedInstructions::new(
                 pool.clone(),
                 self.turn.config.pinned_instructions_max_chars,
             ),
             &mut prior_history,
+            &user_content,
         )
         .await?;
         let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());

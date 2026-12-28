@@ -452,10 +452,14 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
         let (registry, turn) = workspace_menu().for_turn(&ToolRegistry::new());
         let turn = turn.for_audience(&ctx).await;
         let menu = turn.turn_tools(&ctx, &registry);
+        if ctx.telegram_card_dm_id.is_some() {
+            assert!(menu_names(&menu).is_empty());
+            continue;
+        }
         assert_eq!(menu_names(&menu), ["memory"]);
         assert_eq!(
             menu.definitions()[0].parameters["properties"]["action"]["enum"],
-            json!(["search_experience"])
+            json!(["search", "save", "update", "forget"])
         );
         assert!(registry.get("tool_search").is_none());
     }

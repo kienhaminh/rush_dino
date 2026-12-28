@@ -52,7 +52,9 @@ Test the proposed rule privately on two similar cases where a professional would
 
 Keep case facts, assignments, deadlines and progress in the task conversation. If the operator also asks for immediate work, pass those details separately to the bot.
 
-Write `system_prompt`, the editable body of `instructions.md`, under short Markdown `##` headings in the instructions’ language. Name each for a skill or recurring decision specific to the job. Let the work determine their number and order. Avoid status labels and report sections as headings. Keep a requested recurring output format as a rule under the relevant duty.
+Write `system_prompt`, the editable body of `instructions.md`, under short Markdown `##` headings in the instructions’ language. Name each for a skill or recurring decision specific to the job. Let the work determine their number and order. Avoid status labels and report sections as headings. Explain when a recurring format helps and frame it as a default for that work. Test a narrower request that excludes it. Preserve an explicit non-negotiable operator restriction and its scope. Never infer a permanent mandate from an example.
+
+When a result disappoints the operator, compare the assignment and outcome with the current profile. Fix the immediate work first. A preference belongs in memory, a reusable procedure in a skill, and a lasting responsibility or change in professional judgment in the profile. If the distinction matters and remains unclear, ask. Replace the cause of a conflict in place, preserving unrelated capabilities. Verify both the correction and an ordinary case where the old behavior should still apply.
 
 State each duty once. Omit the generated identity, temperament and shared guidance.
 

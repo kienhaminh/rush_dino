@@ -147,13 +147,13 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
         .execute_with_context(
             &ctx,
             json!({
-                "action": "search_memory",
+                "action": "search",
                 "query": "nonexistent"
             }),
         )
         .await
         .expect("memory search");
-    assert!(recalled.contains("memory"), "{recalled}");
+    assert!(recalled.contains("items"), "{recalled}");
 
     let spaces = registry
         .get("space")

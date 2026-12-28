@@ -1,4 +1,4 @@
-pub(crate) mod channel;
+pub mod channel;
 pub mod derived_records;
 pub mod experience;
 pub(crate) mod exposure;
@@ -11,3 +11,4 @@ pub mod recall;
 pub(crate) mod repo_context;
 pub mod scope;
 pub mod task_memory;
+pub mod unified;

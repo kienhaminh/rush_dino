@@ -2,7 +2,7 @@ pub mod agent_manager;
 pub mod bot_greeting;
 pub(crate) mod bot_identity;
 pub(crate) mod bot_messages;
-pub(crate) mod bot_self;
+
 pub mod groups;
 pub mod inbox;
 pub(crate) mod loops;

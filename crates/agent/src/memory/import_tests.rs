@@ -92,6 +92,12 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
             .as_deref(),
         Some("Prefer primary RFC drafts.")
     );
+    let notes = super::super::unified::search(&pool, &["bot:scout".into()], "draft", 5)
+        .await
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].content, "Prefer primary RFC drafts.");
+    assert_eq!(notes[0].provenance, "legacy:notes:import");
     let log: Vec<(String, String)> = sqlx::query_as(
         "SELECT task, outcome FROM bot_task_log WHERE bot_id='scout' ORDER BY created_at",
     )

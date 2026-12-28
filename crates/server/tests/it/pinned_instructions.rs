@@ -84,7 +84,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             return None;
         };
         Some(json!({"tool":"memory", "args": {
-            "action":"remember_instruction", "content":content, "scope":scope,
+            "action":"save","kind":"instruction", "content":content, "scope":scope,
             "source_message_id":receipt, "attribute":attribute
         }}))
     }));
@@ -171,12 +171,39 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     assert!(chat["round"].is_null(), "{chat}");
     let rows = h.api.get(PINS).await;
     assert!(
-        rows["pins"]
+        !rows["pins"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["text"] == SPACE && p["scopeOwner"] == main_id),
+            .any(|p| p["text"] == SPACE),
         "{rows}"
+    );
+    let group_id = sent["file"]["groupId"].as_str().unwrap();
+    let group_chat = format!("group:{group_id}:{main_id}");
+    let pool = h.state.pool();
+    let scopes =
+        rushdino_agent::memory::unified::turn_scopes(&pool, &main_id, None, &group_chat, true)
+            .await;
+    assert_eq!(scopes, [format!("conversation:group:{group_id}")]);
+    let saved = rushdino_agent::memory::unified::search(&pool, &scopes, "biểu đồ", 5)
+        .await
+        .unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0].content, SPACE);
+    assert_eq!(saved[0].owner, main_id);
+    assert!(saved[0].provenance.starts_with("operator:group:"));
+    let unrelated = vec![
+        "general".into(),
+        format!("bot:{main_id}"),
+        format!("space:{space}"),
+        "conversation:group:other".into(),
+    ];
+    let outside = rushdino_agent::memory::unified::search(&pool, &unrelated, "biểu đồ", 50)
+        .await
+        .unwrap();
+    assert!(
+        !outside.iter().any(|item| item.content == SPACE),
+        "{outside:?}"
     );
     let (status, body) = h.api.call(Method::DELETE, "/api/bots/editor", None).await;
     assert!(status.is_success(), "{body}");
@@ -185,7 +212,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
     assert!(!pins.iter().any(|p| p["text"] == EDITOR));
     assert!(pins.iter().any(|p| p["text"] == TEAM));
     assert!(pins.iter().any(|p| p["text"] == PERSONAL));
-    assert!(pins.iter().any(|p| p["text"] == SPACE));
+    assert!(!pins.iter().any(|p| p["text"] == SPACE));
     h.stop().await;
 }
 

@@ -163,8 +163,8 @@ pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bo
         return operator && !card;
     }
     match tool.name() {
-        "memory" => true, // schema restricted to search_experience
-        "bash" | "read" | "tasks" => operator && !card,
+        "memory" => !card, // the channel adapter verifies writes
+        "bash" | "read" | "tasks" | "bot_search" => operator && !card,
         _ => match tool.action_scope(&Value::Null) {
             PublicOrCurrentChat => true,
             Conversation => !card,
@@ -388,7 +388,9 @@ pub(crate) async fn check_scope(
             _ => {}
         }
         if tool.name() == "memory" {
-            return Err("Action blocked before execution: outside chats can only search shared experience. Use the paired private chat to access personal memory.");
+            return Err(
+                "Action blocked before execution: Only this chat’s memory is available here.",
+            );
         }
     }
     if card_dm {

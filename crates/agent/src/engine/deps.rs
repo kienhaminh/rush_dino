@@ -165,6 +165,10 @@ pub fn build_engine_deps(
     let registry = Arc::new(ToolRegistry::new());
     registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
+        channel_memory: tool_contributors
+            .iter()
+            .filter(|c| c.source() == crate::tool_registry::ToolSource::ServerCore)
+            .find_map(|c| c.channel_memory()),
         home_dir: home_dir.clone(),
         pool: pool.clone(),
         provider: provider.clone(),

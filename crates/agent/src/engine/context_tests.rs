@@ -198,8 +198,8 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
     seed_peer_bot(&pool, DEV_ID, "dev", "Backend developer").await;
     seed_peer_bot(&pool, QA_ID, "qa", "QA reviewer").await;
     sqlx::query(
-        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
-         VALUES (?1, 'Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
+        "INSERT INTO memory_lessons (id,scope,owner,attribute,provenance,content,updated_at) \
+         VALUES ('check','bot:'||?1,?1,'auth race','agent','Verify line numbers before replying.', '2026-01-01T00:00:00Z')",
     )
     .bind(DEV_ID)
     .execute(pool.as_ref())
@@ -242,7 +242,7 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
         ..bot
     };
     for (source, audience, private) in [
-        (None, Audience::Team, true),
+        (None, Audience::Team, false),
         (Some("desktop_peer"), Audience::Personal, true),
         (Some("group"), Audience::Team, false),
         (Some("background"), Audience::Team, false),
@@ -264,7 +264,7 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
             selected: &[],
         };
         let mut previous = None;
-        for prompt in ["Fix auth race", "What happened?"] {
+        for prompt in ["Fix auth race", "What happened?", "Inspect auth logs"] {
             let mut history = vec![Message::new("u", Role::User, prompt)];
             let sys = turn
                 .prepare(
@@ -288,9 +288,10 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
             assert!(!sys.content.contains("private-workflow"));
             assert!(!sys.content.contains("QA reviewer"));
             assert!(!sys.content.contains("Fix auth race"));
-            assert_eq!(history.len(), 1 + usize::from(private));
+            let recalled = private && prompt == "Fix auth race";
+            assert_eq!(history.len(), 1 + usize::from(recalled));
             assert_eq!(history.last().unwrap().content, prompt);
-            if private {
+            if recalled {
                 assert!(history[0]
                     .content
                     .contains("Verify line numbers before replying."));

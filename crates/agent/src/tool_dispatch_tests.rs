@@ -263,19 +263,15 @@ async fn orchestrator_redacts_secrets_from_tool_output() {
 async fn multi_action_tools_are_concurrency_safe_only_for_read_actions() {
     use crate::tool_contract::Tool;
     let pool = Arc::new(test_pool().await);
-    let msg_store = Arc::new(crate::agent_message_store::AgentMessageStore::new(
-        pool.clone(),
-    ));
     let agents = Arc::new(crate::agent_manager::AgentManager::with_pool(
         pool.clone(),
         std::path::PathBuf::from("/tmp"),
     ));
 
-    let memory =
-        crate::tools::memory::MemoryTool::new(pool.clone(), msg_store.clone(), agents.clone());
-    assert!(memory.concurrency_safe_for_args(&json!({"action": "search_memory"})));
-    assert!(memory.concurrency_safe_for_args(&json!({"action": "read_self"})));
-    assert!(!memory.concurrency_safe_for_args(&json!({"action": "update_self_notes"})));
+    let memory = crate::tools::memory::MemoryTool::new(pool.clone());
+    assert!(memory.concurrency_safe_for_args(&json!({"action": "search"})));
+    assert!(!memory.concurrency_safe_for_args(&json!({"action": "save"})));
+    assert!(!memory.concurrency_safe_for_args(&json!({"action": "update"})));
 
     let routines = crate::tools::routines::RoutinesTool::new(pool, agents);
     assert!(routines.concurrency_safe_for_args(&json!({"action": "list"})));

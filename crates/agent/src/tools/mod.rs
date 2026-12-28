@@ -71,6 +71,7 @@ use web_search::WebSearchTool;
 
 /// Declares and constructs all built-in tools owned by `rushdino-agent`.
 pub struct BuiltinToolContributor {
+    pub channel_memory: Option<Arc<dyn crate::tool_registry::ChannelMemory>>,
     pub home_dir: PathBuf,
     pub pool: Arc<SqlitePool>,
     pub provider: Arc<Provider>,
@@ -179,13 +180,15 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
+            Arc::new(memory::HistoryTool::new(
+                self.pool.clone(),
+                self.message_store.clone(),
+                self.agent_manager.clone(),
+            )),
             Arc::new(
-                MemoryTool::new(
-                    self.pool.clone(),
-                    self.message_store.clone(),
-                    self.agent_manager.clone(),
-                )
-                .with_pin_budget(self.pinned_instructions_max_chars),
+                MemoryTool::new(self.pool.clone())
+                    .with_channel(self.channel_memory.clone())
+                    .with_pin_budget(self.pinned_instructions_max_chars),
             ),
             Arc::new({
                 let tool = RoutinesTool::new(self.pool.clone(), self.agent_manager.clone())
@@ -251,6 +254,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<group_chat::GroupChatTool>();
     check_schema::<manage_bots::ManageBotsTool>();
     check_schema::<memory::MemoryTool>();
+    check_schema::<memory::HistoryTool>();
     check_schema::<tasks::TasksTool>();
     check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();

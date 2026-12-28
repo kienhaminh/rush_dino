@@ -26,7 +26,7 @@ pub use team::agent_manager;
 pub use team::bot_greeting;
 pub(crate) use team::bot_identity;
 pub(crate) use team::bot_messages;
-pub(crate) use team::bot_self;
+
 pub use team::groups;
 pub use team::inbox as team_inbox;
 pub(crate) use team::loops as agent_loops;

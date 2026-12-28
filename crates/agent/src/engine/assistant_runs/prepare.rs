@@ -137,7 +137,12 @@ impl AgentEngine {
             },
             selected: selected_skills,
         }
-        .prepare(&self.pool, self.pinned_instructions(), &mut prior_history)
+        .prepare_with_query(
+            &self.pool,
+            self.pinned_instructions(),
+            &mut prior_history,
+            user_input,
+        )
         .await?;
         use crate::bot_identity::TurnService;
         if origin == AdmissionOrigin::DirectOperator

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
 
@@ -11,42 +11,16 @@ use rushdino_common::{AppError, Result};
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    bot_self::BotSelf,
-    observations::{Evidence, NewObservation, ObservationKind, ObservationStore, Provenance},
+    caller::TurnAuthority,
+    memory::unified::{self, Lesson},
     pinned_instructions::{
         NewPin, PinScope, PinnedInstructions, TrustedPinSource, DEFAULT_BUDGET_CHARS,
     },
-    recall::{history::HistoryRecall, memory::MemoryRecall},
+    recall::history::HistoryRecall,
     team_inbox::TeamInbox,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
+    tool_registry::ChannelMemory,
 };
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MemoryAction {
-    SearchMemory,
-    SearchExperience,
-    SearchHistory,
-    ReadHistory,
-    GetHistory,
-    Inbox,
-    ReadSelf,
-    UpdateSelfNotes,
-    UpdateSelfRules,
-    RememberInstruction,
-    ListInstructions,
-    UpdateInstruction,
-    ForgetInstruction,
-    NoteObservation,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum InstructionScope {
-    #[serde(rename = "self")]
-    Self_,
-    Team,
-}
 
 /// An instruction may contain a literal label or code span. Its own words must start
 /// outside the quotation, and it must not include a quoted block or end inside a quote.
@@ -119,80 +93,63 @@ pub(super) fn contains_unquoted(text: &str, excerpt: &str) -> bool {
     })
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub struct MemoryArgs {
-    /// Recall, inbox, or self-management action to execute
-    pub action: MemoryAction,
-    /// Search terms (`search_memory`, `search_experience`, `search_history`)
-    pub query: Option<String>,
-    /// Maximum results to return
-    pub limit: Option<i64>,
-    /// Target conversation id (`read_history`, `get_history`)
-    pub conversation_id: Option<String>,
-    /// Specific message id (`get_history`)
-    pub message_id: Option<String>,
-    /// Turn offset (`read_history`)
-    pub offset: Option<i64>,
-    /// Optional source filter (`search_history`)
-    pub source: Option<String>,
-    /// Cursor `{createdAt, messageId, rank}` for pagination
-    pub before: Option<Map<String, Value>>,
-    /// For `remember_instruction`, copy the operator's instruction or explicitly requested fact verbatim.
-    /// For `note_observation`, durable Dreaming note (1..=2000 chars).
-    /// For `update_self_notes` or `update_self_rules`, supply Markdown (max 8000 or 4000 chars respectively).
-    pub content: Option<String>,
-    /// Request ID of the direct operator message. Required when several messages are eligible.
-    pub source_message_id: Option<String>,
-    /// Scope for remember_instruction: self (default) or team.
-    pub scope: Option<InstructionScope>,
-    /// Short topic for the instruction or observation (max 120 chars).
-    pub attribute: Option<String>,
-    /// ID of the personal pin to update or forget.
-    pub pin_id: Option<String>,
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAction {
+    Search,
+    Save,
+    Update,
+    Forget,
 }
 
-/// Unified in-process recall, inbox, and self-management tool.
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryArgs {
+    pub action: MemoryAction,
+    pub query: Option<String>,
+    pub limit: Option<i64>,
+    pub content: Option<String>,
+    pub kind: Option<String>,
+    pub source_message_id: Option<String>,
+    pub scope: Option<String>,
+    pub attribute: Option<String>,
+    pub id: Option<String>,
+    pub version: Option<i64>,
+}
+
 pub struct MemoryTool {
     pool: Arc<SqlitePool>,
-    message_store: Arc<AgentMessageStore>,
-    agent_manager: Arc<AgentManager>,
+    channel: Option<Arc<dyn ChannelMemory>>,
     pin_budget_chars: usize,
 }
 
 impl MemoryTool {
-    pub fn new(
-        pool: Arc<SqlitePool>,
-        message_store: Arc<AgentMessageStore>,
-        agent_manager: Arc<AgentManager>,
-    ) -> Self {
+    pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             pool,
-            message_store,
-            agent_manager,
+            channel: None,
             pin_budget_chars: DEFAULT_BUDGET_CHARS,
         }
     }
 
-    fn bot_self(&self) -> BotSelf {
-        BotSelf::new(self.pool.clone())
+    pub fn with_channel(mut self, channel: Option<Arc<dyn ChannelMemory>>) -> Self {
+        self.channel = channel;
+        self
     }
-
     pub fn with_pin_budget(mut self, budget_chars: usize) -> Self {
         self.pin_budget_chars = budget_chars;
         self
     }
 
-    fn validate_forget_source(
+    fn operator_source(
         ctx: &ToolContext,
         args: &MemoryArgs,
-    ) -> Result<chrono::DateTime<chrono::Utc>> {
+    ) -> Result<crate::runtime_context::OperatorMessage> {
         let excerpt = args
             .content
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::Validation("content is required for forget_instruction".into())
-            })?;
+            .ok_or_else(|| AppError::Validation("content is required for an instruction".into()))?;
         let messages = ctx
             .operator_messages
             .read()
@@ -206,57 +163,38 @@ impl MemoryTool {
                 ))
             }
         };
-        if !source.is_some_and(|message| contains_unquoted(&message.text, excerpt)) {
-            return Err(AppError::Validation(
-                "request must be an unquoted verbatim excerpt of a direct operator message".into(),
-            ));
-        }
-        Ok(source.expect("source checked above").said_at)
+        source
+            .filter(|message| contains_unquoted(&message.text, excerpt))
+            .cloned()
+            .ok_or_else(|| {
+                AppError::Validation(
+                    "request must be an unquoted verbatim excerpt of a direct operator message"
+                        .into(),
+                )
+            })
     }
 
-    async fn remember_instruction(
+    async fn save_instruction(
         &self,
         ctx: &ToolContext,
         args: MemoryArgs,
         update: bool,
     ) -> Result<String> {
-        let excerpt = args
-            .content
-            .filter(|s| !s.trim().is_empty())
-            .ok_or_else(|| {
-                AppError::Validation("content is required for remember_instruction".to_owned())
-            })?;
-        let source = {
-            let messages = ctx
-                .operator_messages
-                .read()
-                .map_err(|_| AppError::Validation("operator source unavailable".to_owned()))?;
-            match (args.source_message_id.as_deref(), messages.as_slice()) {
-                (Some(id), _) => messages.iter().find(|message| message.id == id),
-                (None, [only]) => Some(only),
-                (None, _) => {
-                    return Err(AppError::Validation(
-                        "Specify source_message_id from a direct operator message".to_owned(),
-                    ))
-                }
+        let source = Self::operator_source(ctx, &args)?;
+        let excerpt = args.content.unwrap_or_default();
+        let scope = match args.scope.as_deref().unwrap_or("bot") {
+            "bot" | "self" => PinScope::Personal(ctx.actor().to_owned()),
+            "team" | "workspace" => PinScope::Team,
+            _ => {
+                return Err(AppError::Validation(
+                    "Instructions require bot or workspace scope".into(),
+                ))
             }
-            .filter(|message| contains_unquoted(&message.text, &excerpt))
-            .cloned()
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "instruction must be an unquoted verbatim excerpt of a direct operator message"
-                        .to_owned(),
-                )
-            })?
-        };
-        let scope = match args.scope.unwrap_or(InstructionScope::Self_) {
-            InstructionScope::Self_ => PinScope::Personal(ctx.actor().to_owned()),
-            InstructionScope::Team => PinScope::Team,
         };
         let scope_name = if matches!(scope, PinScope::Team) {
-            "team"
+            "workspace"
         } else {
-            "self"
+            "bot"
         };
         let pins = PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars);
         let new_pin = NewPin {
@@ -278,9 +216,9 @@ impl MemoryTool {
                 ));
             }
             let target = args
-                .pin_id
+                .id
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| AppError::Validation("pin_id is required".into()))?;
+                .ok_or_else(|| AppError::Validation("id is required".into()))?;
             pins.replace_personal(new_pin, trusted, &target).await?
         } else {
             pins.create_scoped(new_pin, trusted, scope).await?
@@ -290,266 +228,304 @@ impl MemoryTool {
             *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
                 Some(crate::runtime_context::PinReceipt::Saved);
         }
-        Ok(json!({"saved": true, "id": pin.id, "scope": scope_name, "text": pin.text, "active": active}).to_string())
+        Ok(json!({"saved": active, "version":1, "id": pin.id, "scope": scope_name, "text": pin.text, "active": active}).to_string())
     }
 
-    async fn note_observation(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
-        const MAX_NOTE_CHARS: usize = 2_000;
-        const MAX_ATTR_CHARS: usize = 120;
-        const MAX_NOTES_PER_RUN: i64 = 5;
-
-        if ctx.delegation_depth > 0 || ctx.turn == crate::caller::TurnAuthority::Background {
-            return Err(AppError::forbidden(
-                "note_observation_forbidden",
-                "note_observation is unavailable inside delegated or background turns",
-            ));
+    async fn instruction(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
+        *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
+            Some(crate::runtime_context::PinReceipt::Attempted);
+        if args.version.is_some_and(|v| v != 1) {
+            return Err(AppError::Conflict("Instruction version changed".into()));
         }
-
-        let content = args
-            .content
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                AppError::Validation("content is required for note_observation".to_owned())
-            })?;
-        if content.chars().count() > MAX_NOTE_CHARS {
-            return Err(AppError::Validation(format!(
-                "note_observation content must be at most {MAX_NOTE_CHARS} characters"
-            )));
+        if matches!(args.action, MemoryAction::Forget) {
+            if !matches!(args.scope.as_deref(), None | Some("bot" | "self")) {
+                return Err(AppError::Validation(
+                    "Only personal instructions can be forgotten here".into(),
+                ));
+            }
+            let requested_at = Self::operator_source(ctx, &args)?.said_at;
+            let id = args
+                .id
+                .ok_or_else(|| AppError::Validation("id is required".into()))?;
+            PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
+                .forget_personal(ctx.actor(), &id, requested_at)
+                .await?;
+            *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
+                Some(crate::runtime_context::PinReceipt::Forgotten);
+            return Ok(json!({"forgotten": true, "id": id}).to_string());
         }
-        let signal = match args
-            .attribute
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(attr) if attr.chars().count() > MAX_ATTR_CHARS => {
-                return Err(AppError::Validation(format!(
-                    "attribute must be at most {MAX_ATTR_CHARS} characters"
-                )));
-            }
-            Some(attr) => Some(attr.to_owned()),
-            None => None,
-        };
-
-        // Untrusted / outside-channel contexts always degrade to `ThirdParty` provenance so
-        // Dreaming's ADR 0035 gate can never promote untrusted content into Guidance.
-        let untrusted = !ctx.source_reads.outside().is_empty()
-            || ctx.channel_group
-            || crate::channel_turn::channel_of_context(ctx).is_some()
-            || ctx.telegram_card_dm_id.is_some();
-        let provenance = if untrusted {
-            Provenance::ThirdParty
-        } else {
-            Provenance::Agent
-        };
-
-        let actor = ctx.actor();
-        let fallback_bucket;
-        let run_key = match ctx.run_id.as_deref() {
-            Some(id) if !id.trim().is_empty() => id,
-            _ => {
-                fallback_bucket = format!(
-                    "no-run-{}-{}",
-                    ctx.conversation_id.as_deref().unwrap_or("unknown"),
-                    chrono::Utc::now().format("%Y%m%d%H")
-                );
-                &fallback_bucket
-            }
-        };
-        let hash = rushdino_common::digest::sha256_hex(content.as_bytes());
-        let run_prefix = format!("note:{run_key}:");
-        let source_id = format!("{run_prefix}{actor}:{}", &hash[..16]);
-
-        let store = ObservationStore::new(self.pool.clone());
-        let (obs, created) = store
-            .append_agent_note(
-                NewObservation {
-                    source_id,
-                    provenance,
-                    kind: ObservationKind::AgentNote,
-                    signal,
-                    content: content.to_owned(),
-                    evidence: Evidence {
-                        conversation_id: ctx.conversation_id.clone(),
-                        run_id: ctx.run_id.clone(),
-                        agent_id: Some(actor.to_owned()),
-                        ..Default::default()
-                    },
-                },
-                &run_prefix,
-                MAX_NOTES_PER_RUN,
-            )
-            .await?;
-
-        Ok(json!({
-            "saved": true,
-            "created": created,
-            "id": obs.id,
-            "kind": obs.kind.as_str(),
-            "provenance": obs.provenance.as_str(),
-            "signal": obs.signal,
-        })
-        .to_string())
+        let update = args.action == MemoryAction::Update;
+        self.save_instruction(ctx, args, update).await
     }
+}
+
+fn scope_name(key: &str) -> &str {
+    match key.split_once(':') {
+        Some((scope, _)) => scope,
+        None => "workspace",
+    }
+}
+
+fn inaccessible() -> AppError {
+    AppError::forbidden("memory_scope", "Memory is unavailable for this scope")
+}
+
+fn workspace_context(ctx: &ToolContext) -> bool {
+    !ctx.is_task()
+        && !ctx.channel_group
+        && !matches!(
+            ctx.trigger,
+            crate::runtime_context::RunTrigger::ChannelMessage
+        )
+        && (ctx
+            .conversation_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("group:"))
+            || (!matches!(
+                ctx.trigger,
+                crate::runtime_context::RunTrigger::GroupMessage
+            ) && !ctx
+                .root_chat
+                .as_ref()
+                .is_some_and(|root| root.conversation_id.starts_with("group:"))))
+        && ctx.telegram_card_dm_id.is_none()
+        && crate::channel_turn::channel_of_context(ctx).is_none()
 }
 
 #[async_trait]
 impl TypedTool for MemoryTool {
     type Args = MemoryArgs;
     type Output = String;
-
     const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::MEMORY;
-
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
     fn action_scope(&self, args: &Value) -> crate::ActionScope {
-        match args.get("action").and_then(Value::as_str) {
-            Some("search_experience") => crate::ActionScope::PublicOrCurrentChat,
+        match args["action"].as_str() {
+            Some("search" | "save" | "update" | "forget") => crate::ActionScope::Conversation,
             _ => crate::ActionScope::Workspace,
         }
     }
 
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
-        matches!(
-            args.get("action").and_then(Value::as_str),
-            Some(
-                "search_memory"
-                    | "search_experience"
-                    | "search_history"
-                    | "read_history"
-                    | "get_history"
-                    | "inbox"
-                    | "read_self"
-                    | "list_instructions"
-            )
-        )
+        args["action"] == "search"
+    }
+    fn allows_read_only(&self, args: &Value) -> bool {
+        args["action"] == "search"
     }
 
-    async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if matches!(
-            args.action,
-            MemoryAction::RememberInstruction
-                | MemoryAction::UpdateInstruction
-                | MemoryAction::ForgetInstruction
-        ) {
-            *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
-                Some(crate::runtime_context::PinReceipt::Attempted);
+    async fn call(&self, ctx: &ToolContext, args: MemoryArgs) -> Result<String> {
+        if ctx.telegram_card_dm_id.is_some() {
+            return Err(inaccessible());
         }
-        match args.action {
-            MemoryAction::SearchExperience => {
-                let query = args
-                    .query
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| AppError::Validation("query is required".to_owned()))?;
-                let limit = args.limit.unwrap_or(10).clamp(1, 50) as usize;
-                let lessons =
-                    crate::memory::experience::search(&self.pool, &ctx.actor_id, &query, limit)
-                        .await?;
-                Ok(json!({ "lessons": lessons }).to_string())
-            }
-            MemoryAction::SearchMemory => {
-                let mut forward = Map::new();
-                if let Some(q) = args.query {
-                    forward.insert("query".to_owned(), Value::String(q));
-                }
-                if let Some(limit) = args.limit {
-                    forward.insert("maxResults".to_owned(), json!(limit));
-                }
-                MemoryRecall::new(ObservationStore::new(self.pool.clone()))
-                    .run(ctx, Value::Object(forward))
-                    .await
-            }
-            MemoryAction::SearchHistory | MemoryAction::ReadHistory | MemoryAction::GetHistory => {
-                let mapped_action = match args.action {
-                    MemoryAction::SearchHistory => "search",
-                    MemoryAction::ReadHistory => "read",
-                    _ => "get",
-                };
-                let mut forward = Map::new();
-                forward.insert("action".to_owned(), Value::String(mapped_action.to_owned()));
-                if let Some(q) = args.query {
-                    forward.insert("query".to_owned(), Value::String(q));
-                }
-                if let Some(limit) = args.limit {
-                    forward.insert("limit".to_owned(), json!(limit));
-                }
-                if let Some(cid) = args.conversation_id {
-                    forward.insert("conversationId".to_owned(), Value::String(cid));
-                }
-                if let Some(mid) = args.message_id {
-                    forward.insert("messageId".to_owned(), Value::String(mid));
-                }
-                if let Some(offset) = args.offset {
-                    forward.insert("offset".to_owned(), json!(offset));
-                }
-                if let Some(source) = args.source {
-                    forward.insert("source".to_owned(), Value::String(source));
-                }
-                if let Some(before) = args.before {
-                    forward.insert("before".to_owned(), Value::Object(before));
-                }
-                HistoryRecall::new(self.pool.clone())
-                    .run(ctx, Value::Object(forward))
-                    .await
-            }
-            MemoryAction::Inbox => {
-                TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
-                    .check(ctx)
-                    .await
-            }
-            MemoryAction::ReadSelf => {
-                let view = self.bot_self().read(ctx).await?;
-                Ok(json!({
-                    "bot_id": view.bot_id,
-                    "self_rules": view.self_rules,
-                    "self_notes": view.self_notes,
-                })
-                .to_string())
-            }
-            MemoryAction::UpdateSelfNotes => {
-                let (bot_id, version) = self.bot_self().update_notes(ctx, args.content).await?;
-                Ok(json!({
-                    "bot_id": bot_id,
-                    "version": version,
-                    "saved": true,
-                })
-                .to_string())
-            }
-            MemoryAction::UpdateSelfRules => {
-                let bot_id = self.bot_self().update_rules(ctx, args.content).await?;
-                Ok(json!({
-                    "bot_id": bot_id,
-                    "saved": true,
-                })
-                .to_string())
-            }
-            MemoryAction::RememberInstruction => self.remember_instruction(ctx, args, false).await,
-            MemoryAction::UpdateInstruction => self.remember_instruction(ctx, args, true).await,
-            MemoryAction::ListInstructions => {
-                let pins = PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
-                    .personal_active(ctx.actor())
-                    .await?;
-                Ok(json!({"instructions": pins}).to_string())
-            }
-            MemoryAction::ForgetInstruction => {
-                let requested_at = Self::validate_forget_source(ctx, &args)?;
-                let id = args
-                    .pin_id
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| AppError::Validation("pin_id is required".into()))?;
-                PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
-                    .forget_personal(ctx.actor(), &id, requested_at)
-                    .await?;
-                *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
-                    Some(crate::runtime_context::PinReceipt::Forgotten);
-                Ok(json!({"forgotten": true, "id": id}).to_string())
-            }
-            MemoryAction::NoteObservation => self.note_observation(ctx, args).await,
+        if crate::channel_turn::channel_of_context(ctx).is_some() {
+            let channel = self.channel.as_ref().ok_or_else(inaccessible)?;
+            return channel
+                .execute(
+                    ctx,
+                    serde_json::to_value(args).map_err(|e| AppError::Validation(e.to_string()))?,
+                )
+                .await;
         }
+        if !workspace_context(ctx)
+            || ctx.actor().is_empty()
+            || ctx.turn == TurnAuthority::Background
+        {
+            return Err(inaccessible());
+        }
+        let conversation = ctx.conversation_id.as_deref().unwrap_or_default();
+        let group = crate::groups::wakes::group_of_conversation(conversation).is_some();
+        let mut scopes = unified::turn_scopes(
+            &self.pool,
+            ctx.actor(),
+            ctx.mission_id.as_deref(),
+            conversation,
+            true,
+        )
+        .await;
+        let instruction = matches!(args.kind.as_deref(), Some("instruction" | "pin"));
+        if let Some(scope) = args.scope.as_deref() {
+            scopes.retain(|key| match scope {
+                // A request addressed to the current bot in a group stays in that group.
+                "self" | "bot" if group && instruction => key.starts_with("conversation:group:"),
+                "self" | "bot" => key.starts_with("bot:"),
+                "team" | "workspace" => key == "general",
+                "conversation" => key.starts_with("conversation:"),
+                "space" => key.starts_with("space:"),
+                _ => false,
+            });
+        }
+        if scopes.is_empty() {
+            return Err(inaccessible());
+        }
+        if args.action == MemoryAction::Search {
+            let mut items = unified::search(
+                &self.pool,
+                &scopes,
+                args.query.as_deref().unwrap_or_default(),
+                args.limit.unwrap_or(10).clamp(1, 50) as usize,
+            )
+            .await?;
+            if group
+                && unified::turn_scopes(&self.pool, ctx.actor(), None, conversation, true)
+                    .await
+                    .is_empty()
+            {
+                return Err(inaccessible());
+            }
+            // Return scope names that the next update or forget call accepts.
+            for item in &mut items {
+                item.scope = scope_name(&item.scope).to_owned();
+                if item.kind == "pin" || item.provenance.starts_with("operator:group:") {
+                    item.kind = "instruction".into();
+                }
+            }
+            return Ok(json!({"items":items}).to_string());
+        }
+        if ctx.read_only || ctx.delegation_depth > 0 || !ctx.source_reads.outside().is_empty() {
+            return Err(inaccessible());
+        }
+        let content = args.content.as_deref().unwrap_or_default().trim();
+        let attribute = args.attribute.as_deref().map(str::trim);
+        if content.chars().count() > 2000
+            || attribute.is_some_and(|a| a.chars().count() > 120)
+            || crate::boundary_review::holds_secret(content)
+            || attribute.is_some_and(crate::boundary_review::holds_secret)
+        {
+            return Err(AppError::Validation("Memory must be free of secrets, with at most 2000 content and 120 attribute characters.".into()));
+        }
+        if args.action == MemoryAction::Save && (args.id.is_some() || args.version.is_some()) {
+            return Err(AppError::Validation("Use update for existing items".into()));
+        }
+        let provenance = match args.kind.as_deref().unwrap_or("lesson") {
+            "instruction" | "pin" if !group => return self.instruction(ctx, args).await,
+            "instruction" | "pin" => {
+                let source = Self::operator_source(ctx, &args)?;
+                if source.conversation_id != conversation {
+                    return Err(inaccessible());
+                }
+                format!("operator:group:{}", source.id)
+            }
+            "lesson" if args.source_message_id.is_none() => {
+                format!("bot:{}", ctx.run_id.as_deref().unwrap_or(ctx.actor()))
+            }
+            _ => {
+                return Err(AppError::Validation(
+                    "Invalid memory kind or source for this scope".into(),
+                ))
+            }
+        };
+        let forget = args.action == MemoryAction::Forget;
+        if !forget && content.is_empty() {
+            return Err(AppError::Validation("content is required".into()));
+        }
+        let target = if args.action == MemoryAction::Save {
+            None
+        } else {
+            Some(
+                args.id
+                    .as_deref()
+                    .zip(args.version)
+                    .ok_or_else(|| AppError::Validation("id and version are required".into()))?,
+            )
+        };
+        let scope = if args.scope.is_none() && !group {
+            crate::memory_scope::bot_scope(ctx.actor())
+        } else {
+            scopes.remove(0)
+        };
+        let item = Lesson {
+            owner: ctx.actor(),
+            scope: &scope,
+            content,
+            attribute,
+            provenance: &provenance,
+        }
+        .write(&self.pool, target, forget)
+        .await?;
+        if instruction {
+            *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) = Some(if forget {
+                crate::runtime_context::PinReceipt::Forgotten
+            } else {
+                crate::runtime_context::PinReceipt::Saved
+            });
+        }
+        Ok(json!({"saved":!forget,"forgotten":forget,"id":item.id,"version":item.version,"scope":scope_name(&item.scope)}).to_string())
+    }
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryAction {
+    Search,
+    Read,
+    Get,
+    Inbox,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryArgs {
+    pub action: HistoryAction,
+    pub query: Option<String>,
+    pub limit: Option<i64>,
+    pub conversation_id: Option<String>,
+    pub message_id: Option<String>,
+    pub offset: Option<i64>,
+    pub source: Option<String>,
+    pub before: Option<Map<String, Value>>,
+}
+
+pub struct HistoryTool {
+    pool: Arc<SqlitePool>,
+    message_store: Arc<AgentMessageStore>,
+    agent_manager: Arc<AgentManager>,
+}
+
+impl HistoryTool {
+    pub fn new(
+        pool: Arc<SqlitePool>,
+        message_store: Arc<AgentMessageStore>,
+        agent_manager: Arc<AgentManager>,
+    ) -> Self {
+        Self {
+            pool,
+            message_store,
+            agent_manager,
+        }
+    }
+}
+
+#[async_trait]
+impl TypedTool for HistoryTool {
+    type Args = HistoryArgs;
+    type Output = String;
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::HISTORY;
+    fn metadata(&self) -> ToolMetadata {
+        ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
+    }
+    fn concurrency_safe_for_args(&self, _: &Value) -> bool {
+        true
+    }
+    async fn call(&self, ctx: &ToolContext, args: HistoryArgs) -> Result<String> {
+        if !workspace_context(ctx)
+            || ctx
+                .conversation_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("group:"))
+        {
+            return Err(inaccessible());
+        }
+        if matches!(args.action, HistoryAction::Inbox) {
+            return TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
+                .check(ctx)
+                .await;
+        }
+        HistoryRecall::new(self.pool.clone()).run(ctx,json!({
+            "action":args.action,"query":args.query,"limit":args.limit,"conversationId":args.conversation_id,
+            "messageId":args.message_id,"offset":args.offset,"source":args.source,"before":args.before
+        })).await
     }
 }
 

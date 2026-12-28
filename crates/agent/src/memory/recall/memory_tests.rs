@@ -199,8 +199,7 @@ async fn memory_search_returns_records_and_unconsolidated_observations() {
 }
 
 #[tokio::test]
-async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
-    use crate::agent_task_memory::{AgentTaskMemory, TaskEntry};
+async fn operator_search_is_unavailable_in_channels() {
     use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
 
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
@@ -211,23 +210,6 @@ async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
         "deploy workspace secret",
     )
     .await;
-    let task_memory = AgentTaskMemory::new(pool.clone());
-    task_memory
-        .save_bot_memory("main", "deploy private note", "self")
-        .await
-        .unwrap();
-    task_memory
-        .append_task(
-            "main",
-            TaskEntry {
-                mission_id: None,
-                space_id: None,
-                task: "deploy task",
-                outcome: "done",
-            },
-        )
-        .await
-        .unwrap();
     PinnedInstructions::new(pool.clone(), 2000)
         .create_scoped(
             NewPin {
@@ -243,10 +225,6 @@ async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
         )
         .await
         .unwrap();
-    sqlx::query("DROP TABLE bot_self_rules")
-        .execute(pool.as_ref())
-        .await
-        .unwrap();
     let recall = MemoryRecall::new(ObservationStore::new(pool));
     let home = ToolExecutionContext {
         actor_id: "main".into(),
@@ -254,34 +232,19 @@ async fn search_isolates_source_failures_and_hides_private_state_in_channels() {
     };
     let result: Value =
         serde_json::from_str(&recall.run(&home, json!({"query":"deploy"})).await.unwrap()).unwrap();
-    assert_eq!(result["self"]["notes"]["text"], "deploy private note");
-    assert_eq!(result["tasks"][0]["task"], "deploy task");
     assert_eq!(result["instructions"][0]["text"], "deploy private pin");
-    assert!(result["errors"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("self_rules")));
     let channel = ToolExecutionContext {
         conversation_id: Some("channel-public".into()),
         ..home
     };
-    let result: Value = serde_json::from_str(
-        &recall
-            .run(&channel, json!({"query":"deploy"}))
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(result["self"].is_null());
-    assert!(result["tasks"].as_array().unwrap().is_empty());
-    assert!(result["instructions"].as_array().unwrap().is_empty());
-    assert!(result["memory"].as_array().unwrap().is_empty());
+    assert!(recall
+        .run(&channel, json!({"query":"deploy"}))
+        .await
+        .is_err());
 }
 
 #[tokio::test]
-async fn search_memory_falls_back_to_conversation_space_and_clips_long_self_notes() {
-    use crate::agent_task_memory::AgentTaskMemory;
-
+async fn search_memory_falls_back_to_conversation_space() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query(
         "INSERT INTO spaces (id, name, path, created_at, updated_at) \
@@ -312,12 +275,6 @@ async fn search_memory_falls_back_to_conversation_space_and_clips_long_self_note
     )
     .await;
 
-    let long_note = format!("{} deploy needle {}", "a".repeat(2000), "b".repeat(2000));
-    AgentTaskMemory::new(pool.clone())
-        .save_bot_memory("main", &long_note, "self")
-        .await
-        .unwrap();
-
     let recall = MemoryRecall::new(ObservationStore::new(pool));
     let ctx = ToolExecutionContext {
         actor_id: "main".into(),
@@ -328,8 +285,4 @@ async fn search_memory_falls_back_to_conversation_space_and_clips_long_self_note
     let out: Value =
         serde_json::from_str(&recall.run(&ctx, json!({"query": "deploy"})).await.unwrap()).unwrap();
     assert_eq!(out["memory"][0]["id"], "alpha-mem", "{out}");
-    assert_eq!(out["self"]["notes"]["truncated"], true, "{out}");
-    let snippet = out["self"]["notes"]["text"].as_str().unwrap();
-    assert!(snippet.contains("deploy needle"), "{snippet}");
-    assert!(snippet.chars().count() < 1000, "{snippet}");
 }

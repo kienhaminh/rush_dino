@@ -291,7 +291,8 @@ impl ToolCallMetricsStore {
             selection_source: source,
             tool_name: call.name.clone(),
             operator_pin: call.name == "memory"
-                && call.arguments["action"].as_str() == Some("remember_instruction"),
+                && call.arguments["action"].as_str() == Some("save")
+                && call.arguments["kind"] == "instruction",
             task_excerpt: task.clone(),
             arguments_excerpt: arguments.clone(),
             repeat_count,

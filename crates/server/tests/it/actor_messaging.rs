@@ -387,8 +387,8 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     let reviewer_id = reviewer["id"].as_str().expect("reviewer bot id").to_owned();
 
     sqlx::query(
-        "INSERT INTO bot_self_rules (bot_id, text, updated_at) \
-         VALUES (?1, 'Always cite exact signatures.', '2026-01-01T00:00:00Z')",
+        "INSERT INTO memory_lessons (id,scope,owner,provenance,content,updated_at) \
+         VALUES ('private-check','bot:'||?1,?1,'agent','Always cite exact signatures.', '2026-01-01T00:00:00Z')",
     )
     .bind(&reviewer_id)
     .execute(h.state.pool().as_ref())
@@ -480,7 +480,7 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     assert!(!reviewer_all.contains("Reviews authentication changes for the team"));
     assert!(!reviewer_all.contains("Security Reviewer"));
     assert!(
-        reviewer_all.contains("Always cite exact signatures."),
+        !reviewer_all.contains("Always cite exact signatures."),
         "{reviewer_all}"
     );
     let reviewer_user = text_of(reviewer_req["messages"].as_array().unwrap().last().unwrap());

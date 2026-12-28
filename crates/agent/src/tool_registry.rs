@@ -9,11 +9,24 @@ pub use crate::tool_contract::{
 };
 use rushdino_providers::types::ToolDefinition;
 
+/// Implemented by the server, where channel membership and sender identity are verified.
+#[async_trait::async_trait]
+pub trait ChannelMemory: Send + Sync {
+    async fn execute(
+        &self,
+        ctx: &ToolContext,
+        args: serde_json::Value,
+    ) -> rushdino_common::Result<String>;
+}
+
 /// Registers a cohesive set of tools belonging to one [`ToolSource`] (built-ins, server core,
 /// or an external MCP server).
 pub trait ToolContributor: Send + Sync {
     fn source(&self) -> ToolSource;
     fn contribute(&self) -> Vec<Arc<dyn Tool>>;
+    fn channel_memory(&self) -> Option<Arc<dyn ChannelMemory>> {
+        None
+    }
 }
 
 pub struct ToolRegistry {

@@ -1,12 +1,8 @@
-//! A peer bot's seat notes and task log, both rows in SQLite (docs/features/memory.md, One store).
-//!
-//! Seat notes keep one row per save; the newest is the live text, and undo saves the one before
-//! it again. The task log keeps one row per finished inbox task. Both reach only that bot's turns.
-
+//! Versioned seat notes retained for legacy imports and operator edits.
 use std::sync::Arc;
 
 use chrono::Utc;
-use rushdino_common::text::truncate_chars;
+
 use rushdino_common::{AppError, Result};
 use serde::Serialize;
 use sqlx::{Row, SqlitePool};
@@ -23,15 +19,6 @@ pub struct SeatNoteVersion {
     /// Who saved it: `operator`, `dreamer`, `import`, `undo` or `self`.
     pub source: String,
     pub created_at: String,
-}
-
-/// One finished task in a bot's log.
-pub struct TaskEntry<'a> {
-    pub mission_id: Option<&'a str>,
-    /// The Space the mission works in, if any.
-    pub space_id: Option<&'a str>,
-    pub task: &'a str,
-    pub outcome: &'a str,
 }
 
 pub struct AgentTaskMemory {
@@ -56,24 +43,6 @@ impl AgentTaskMemory {
                 "invalid agent name for task memory: {name:?}"
             )));
         }
-        Ok(())
-    }
-
-    /// Appends one finished task to the bot's log, each text cut to 200 characters.
-    pub async fn append_task(&self, bot_id: &str, entry: TaskEntry<'_>) -> Result<()> {
-        Self::validate_name(bot_id)?;
-        sqlx::query(
-            "INSERT INTO bot_task_log (bot_id, mission_id, space_id, task, outcome, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )
-        .bind(bot_id)
-        .bind(entry.mission_id)
-        .bind(entry.space_id)
-        .bind(truncate_chars(entry.task, TASK_ENTRY_MAX_CHARS))
-        .bind(truncate_chars(entry.outcome, TASK_ENTRY_MAX_CHARS))
-        .bind(Utc::now().to_rfc3339())
-        .execute(self.pool.as_ref())
-        .await?;
         Ok(())
     }
 
