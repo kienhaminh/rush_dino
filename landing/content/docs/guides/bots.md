@@ -31,7 +31,20 @@ When a decision affects the outcome, your bot can inspect the source, recommend 
 
 Bots can find available specialists by role and ask them to check a proposal or take on part of the work. In a group, they can only assign work to members. A bot working on an assignment can check its own progress and its direct assignments. The bot handling your request weighs conflicting recommendations and explains significant trade-offs.
 
-Open **Board** to see requests grouped with their assignments, the bot handling each one and what it is waiting for. Ask for changes, reassignment or cancellation in the original chat. Revising instructions keeps the task title unless you rename it. If multiple questions are pending, use the question controls or specify which task you mean. A group’s Stop button only stops the discussion.
+Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Each card shows one assignment and the bot handling it. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
+
+Select a card to open **Task Details** in a drawer over the right side of the board. The columns keep their width and position. Review the result, waiting reason and related assignments without leaving the board. Select another visible card to switch tasks, or close the panel to see the full board. Use the original chat to change the brief, reassign work or cancel it. Revising instructions keeps the task title unless you rename it. If multiple questions are pending, use the question controls or specify which task you mean. A group’s Stop button only stops the discussion.
+
+### Review a submission
+
+When a bot submits a final result, you receive the draft in the original chat. Open the card in **In review** on the desktop Board.
+
+- Compare the result and any saved files with **Completion Criteria**. If the task has no separate criteria, use its brief. Check each item, then choose **Accept** to move that version to **Done**.
+- To return the work, choose **Request Changes**, describe what needs fixing and select **Send Feedback**. The same card returns to the queue. Open **Review History** to compare earlier submissions and feedback. Each new version needs a fresh decision.
+
+When one bot assigns work to another, the assigning bot reviews the submission before dependent work can proceed. If that review needs file inspection or human judgment, or the bot cannot reach a decision after two rounds of changes, review the assignment yourself on the Board. Internal steps a bot assigns to itself can complete automatically. Existing tasks keep their previous completion behavior.
+
+### Working together
 
 Grouping tasks keeps related work together. A prerequisite determines when work can start. Independent tasks can run together, even for the same bot. A blocked task releases its slot. Check the reason on the Board and answer in the original conversation.
 
@@ -146,7 +159,7 @@ A bot can work on several tasks at once and keep chatting with you. It can also 
 
 If an open choice would change the plan, the bot can recommend an option and ask you before assigning work that depends on your answer.
 
-A bot usually handles a single deliverable itself. It can ask for an independent specialist check when the answer could change a decision. When a request needs several substantial independent contributions, the bot you asked coordinates them and returns one combined answer in the original chat. In a direct Desktop chat, the coordinating bot keeps recent messages leading up to approval, its working draft and web references from the handoff. Teammates receive their own assignments without this private history. Use the Board to see each task, answer questions or stop work. A quick exchange between bots stays in messages.
+A bot usually handles a single deliverable itself. It can ask for an independent specialist check when the answer could change a decision. When a request needs several substantial independent contributions, the bot you asked coordinates them and returns one combined answer in the original chat. In a direct Desktop chat, the coordinating bot keeps recent messages leading up to approval, its working draft and web references from the handoff. Teammates receive their own assignments without this private history. Open a Board card to review the task and return to the original chat to answer questions or stop work. A quick exchange between bots stays in messages.
 
 In direct desktop chat, ask for a reply in chat or a new Markdown document. If you leave the format open, the bot can decide when it combines the results. The bot that delivers the document can create one new file without giving the other bots access to your folders. Missing folders are created as needed. The Board verifies the saved version before sending its link. If the bot omitted a promised file, it gets one more attempt without repeating finished assignments. If a write is still pending, the Board pauses for review. Check the linked computer and the destination before resuming.
 
