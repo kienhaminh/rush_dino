@@ -110,10 +110,10 @@ async fn main_turns_send_the_basic_tools() {
             ..Default::default()
         },
     );
-    // Import a matching record at startup.
+    // The importer stores one record per paragraph. Only the matching one belongs in recall.
     std::fs::write(
         home.path().join("MEMORY.md"),
-        "The price page lists every plan in euros. PRIVATE_TAIL_MARKER\n",
+        "The price page lists every plan in euros.\n\nPRIVATE_TAIL_MARKER\n",
     )
     .unwrap();
     let app = support::build_test_app(home.path(), config, credentials).await;
@@ -214,7 +214,11 @@ async fn main_turns_send_the_basic_tools() {
     );
     let sent = messages.iter().map(text).collect::<Vec<_>>().join("\n");
     assert!(!sent.contains("## Recall hint"));
-    assert!(!sent.contains("The price page lists every plan in euros."));
+    let note = "The price page lists every plan in euros.";
+    assert_eq!(sent.matches(note).count(), 1);
+    assert!(messages.iter().any(|message| {
+        message["role"] == "user" && text(message).contains(note) && message != last
+    }));
     assert!(!sent.contains("PRIVATE_TAIL_MARKER"));
     assert!(!sent.contains("## Context Map"));
     assert!(!system.contains("## Peer Bots"));
