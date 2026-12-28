@@ -148,7 +148,7 @@ impl Tool for McpTool {
             }
             if !recorded {
                 rushdino_agent::tracing::scope::record_bot_service(
-                    ctx.actor_or_main(),
+                    ctx.actor(),
                     &format!("connector:{}", self.server_name),
                 )
                 .await;
@@ -236,7 +236,7 @@ fn private_desktop_question(ctx: &ToolContext, spec: InputRequestSpec) -> Result
     private.channel_receipt_id = None;
     private.channel_group = false;
     let mut request = input_request_for(&private, spec)?;
-    request.agent_id = Some(ctx.actor_or_main().to_owned());
+    request.agent_id = Some(ctx.actor().to_owned());
     Ok(request)
 }
 
@@ -435,7 +435,7 @@ impl McpTool {
             return Err(cannot_ask("the operator cannot be asked from here"));
         };
         let asker = Asker {
-            bot: ctx.actor_or_main(),
+            bot: ctx.actor(),
             server,
             tool: &self.tool_name,
         };

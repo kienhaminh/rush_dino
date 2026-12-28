@@ -55,7 +55,7 @@ async fn messages_to_one_teammate_from_two_conversations_land_in_two_queues() {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     };
     for conversation in ["desktop", "chat-7"] {
@@ -198,24 +198,11 @@ async fn reconcile_interrupted_processing_fails_processing_only_and_syncs_depend
     let after_pending = store.get(&pending.id).await.unwrap().unwrap();
     assert_eq!(after_pending.state, super::AgentMessageState::Pending);
 
-    // The interrupted task is not replayed; Main is asked to finish it instead.
-    let blockers: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT from_agent, state, content FROM bot_messages \
-         WHERE to_agent = (SELECT id FROM bots WHERE is_main=1) AND kind = 'blocker'",
-    )
-    .fetch_all(pool.as_ref())
-    .await
-    .unwrap();
-    assert_eq!(blockers.len(), 1, "{blockers:?}");
-    let (from, state, content) = &blockers[0];
-    assert_eq!(from, "ankylo");
-    assert_eq!(state, "pending");
-    assert!(
-        content.contains("interrupted by a server restart"),
-        "{content}"
+    assert_eq!(
+        store.list_all(10).await.unwrap().len(),
+        2,
+        "Routine failures must not wake Main"
     );
-    assert!(content.contains("`ankylo`"), "{content}");
-    assert!(content.contains("stuck build"), "{content}");
 
     let loop_status: String =
         sqlx::query_scalar("SELECT status FROM routine_runs WHERE id = 'loop-run-1'")
@@ -290,7 +277,7 @@ async fn fail_undelivered_for_agent_clears_pending_and_processing_for_deleted_bo
 }
 
 #[tokio::test]
-async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
+async fn main_queues_route_by_origin_and_claim_each_reply_independently() {
     let pool = test_pool().await;
     let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
@@ -350,19 +337,22 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
         ]
     );
 
-    // Claiming first deliverable + draining mission deliverables coalesces both desktop replies.
     let first = store
         .claim_next_pending(&format!("{main_id}@desktop"))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(first.id, d1.id);
-    let extra = store
-        .claim_pending_mission_deliverables(&format!("{main_id}@desktop"), "mission-1")
+    assert_eq!(
+        store.get(&d2.id).await.unwrap().unwrap().state,
+        super::AgentMessageState::Pending
+    );
+    let next = store
+        .claim_next_pending(&format!("{main_id}@desktop"))
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(extra.len(), 1);
-    assert_eq!(extra[0].id, d2.id);
+    assert_eq!(next.id, d2.id);
 
     // Telegram queue remains independently claimable.
     let tg = store
@@ -391,7 +381,7 @@ async fn main_queues_route_by_origin_and_coalesce_ready_deliverables() {
 }
 
 #[tokio::test]
-async fn one_interrupted_chain_asks_main_to_recover_it_once() {
+async fn an_interrupted_chain_only_reports_mains_own_message() {
     let pool = test_pool().await;
     let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
@@ -430,18 +420,12 @@ async fn one_interrupted_chain_asks_main_to_recover_it_once() {
     assert_eq!(blockers.len(), 1, "{blockers:?}");
     let (from, content) = &blockers[0];
     assert_eq!(from, "alpha");
-    assert!(
-        content.contains("plan it") && content.contains("build it"),
-        "{content}"
-    );
+    assert!(!content.contains("build it"));
 }
 
 #[tokio::test]
-async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
+async fn an_interrupted_message_is_reported_to_its_sender() {
     let pool = test_pool().await;
-    let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
-        .await
-        .unwrap();
     sqlx::query("INSERT INTO bots (id,slug) VALUES ('00000000-0000-4000-8000-000000000031','alpha'), ('00000000-0000-4000-8000-000000000032','beta')")
         .execute(pool.as_ref())
         .await
@@ -492,9 +476,9 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
         )
     );
     assert_eq!(reply_to.as_deref(), Some(first.id.as_str()));
-    assert!(content.contains("build it"), "{content}");
+    assert!(content.contains(&first.id), "{content}");
 
-    // An auto-paused alpha would not read it, so Main finishes the work as before.
+    // A paused sender does not redirect its private messages to Main.
     sqlx::query(
         "INSERT INTO auto_pause (item_kind, item_id, consecutive_failures, paused_reason, \
          paused_at, updated_at) VALUES ('agent', '00000000-0000-4000-8000-000000000031', 3, 'auto_paused_failures', \
@@ -509,14 +493,7 @@ async fn an_interrupted_task_is_reported_to_the_bot_that_gave_it() {
         .await
         .unwrap();
     let found = blockers().await;
-    assert_eq!(found.len(), 2, "{found:?}");
-    let (from, to, reply_to, content) = &found[1];
-    assert_eq!(
-        (from.as_str(), to.as_str()),
-        ("00000000-0000-4000-8000-000000000032", main_id.as_str())
-    );
-    assert_eq!(reply_to, &None);
-    assert!(content.contains("test it"), "{content}");
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[tokio::test]
@@ -933,12 +910,10 @@ async fn telegram_card_receipt_is_admitted_once_and_completed_atomically() {
         })
         .await
         .unwrap();
-    let batch = store
-        .claim_pending_mission_deliverables(&format!("{main_id}@{root}"), "mission")
-        .await
-        .unwrap();
-    assert_eq!(batch.len(), 1);
-    assert_eq!(batch[0].id, deliverable.id);
+    assert_eq!(
+        store.get(&deliverable.id).await.unwrap().unwrap().state,
+        AgentMessageState::Pending
+    );
     let pending = store
         .claim_next_pending(&format!("{main_id}@{root}"))
         .await

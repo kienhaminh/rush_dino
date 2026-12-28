@@ -6,8 +6,8 @@ use gpui::{
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 
 use crate::app_menu::{
-    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces, Minimize,
-    NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
+    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces,
+    Minimize, NewConversation, OpenSettings, Quit, ToggleBrowser, ToggleSidebar, Zoom,
 };
 use crate::dev_state::{self, SavedWindowBounds};
 
@@ -272,6 +272,7 @@ impl RootShell {
         match section {
             NavSection::Chat => self.ensure_chat_view(window, cx).into_any_element(),
             NavSection::Groups => self.ensure_groups_view(window, cx).into_any_element(),
+            NavSection::Board => crate::views::board::render(&app_state, window, cx),
             NavSection::Brain => self
                 .brain_view
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))
@@ -541,6 +542,7 @@ impl Render for RootShell {
                 .on_action(
                     cx.listener(|this, _: &GoPlugins, _, cx| this.go(NavSection::Plugins, cx)),
                 )
+                .on_action(cx.listener(|this, _: &GoBoard, _, cx| this.go(NavSection::Board, cx)))
                 .on_action(cx.listener(|this, _: &ToggleBrowser, _, cx| {
                     this.app_state.update(cx, |s, cx| s.toggle_browser(cx));
                 }))

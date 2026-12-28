@@ -33,6 +33,8 @@ impl Folder {
         let made = job.make(&self.api, &self.space, &self.root).await?;
         let receipt = job.receipt_path(&self.api, &self.space);
         let place = Place {
+            conflict: None,
+            authorize: None,
             api: &self.api,
             space: &self.space,
             root: &self.root,
@@ -297,4 +299,272 @@ async fn a_renamed_frame_keeps_its_place() {
     let files: Vec<_> = slides.iter().map(|slide| slide.file.as_str()).collect();
     assert_eq!(files, ["Start.html", "1.html"]);
     assert_eq!(slides[0].notes, "Hi");
+}
+
+impl Folder {
+    fn markdown_reader(&self, path: &str) -> impl Fn(usize, &str, &str) -> Job + '_ {
+        let path = path.to_owned();
+        let raw = local_disk::identity(&self.root, &path).unwrap();
+        let file_id = self.api.stable_id(&self.space, &raw).unwrap();
+        let read = self.job(&path, "read", json!({}));
+        let (_, _, base, regions) = read.read(&self.root).unwrap();
+        let regions = regions.unwrap();
+        move |i, old, new| {
+            let region = &regions[i];
+            self.job(
+                &path,
+                "edit:sha",
+                json!({"edit":{
+                    "file_id":file_id,"region_id":region["region_id"],
+                    "region_hash":region["region_hash"],"base_revision":base,
+                    "task_id":"review","edits":[{"old_text":old,"new_text":new}]
+                }}),
+            )
+        }
+    }
+
+    async fn gated_patch(&self, job: Job) -> Result<Done, String> {
+        let api = self.api.clone();
+        let space = self.space.clone();
+        self.api
+            .disk_inner(&self.space, true, false, move |root| {
+                let receipt = job.receipt_path(&api, &space);
+                job.change_once(
+                    Place {
+                        api: &api,
+                        space: &space,
+                        root,
+                        receipt: &receipt,
+                        authorize: None,
+                        conflict: None,
+                    },
+                    None,
+                )
+            })
+            .await
+            .map_err(|e| e.message)
+    }
+}
+
+#[tokio::test]
+async fn markdown_sections_merge_disjoint_changes_and_reject_stale_edits() {
+    let folder = Folder::new("72").await;
+    let path = "Finance.md";
+    let source = "# Budget\n\n## Price\n12\n```\n## Sample\n```\n\n## Price\n12\n";
+    folder.write(path, source);
+    let patch = folder.markdown_reader(path);
+    let mut first = patch(1, "12", "15");
+    first.actor = "vy".into();
+    let second = patch(2, "12", "20");
+    let (a, b) = tokio::join!(
+        folder.gated_patch(first.clone()),
+        folder.gated_patch(second)
+    );
+    a.unwrap();
+    b.unwrap();
+    let merged = source.replacen("12", "15", 1).replace("12", "20");
+    assert_eq!(folder.text(path), merged);
+    folder.run(&first).await.unwrap();
+    folder.run(&patch(1, "12", "15")).await.unwrap();
+    assert_eq!(folder.versions(path).await.len(), 3);
+    let conflict = Mutex::new(None);
+    let stale = patch(1, "12", "21");
+    let receipt = stale.receipt_path(&folder.api, &folder.space);
+    let place = Place {
+        api: &folder.api,
+        root: &folder.root,
+        space: &folder.space,
+        receipt: &receipt,
+        conflict: Some(&conflict),
+        authorize: None,
+    };
+    assert!(
+        stale
+            .change_once(place, None)
+            .unwrap_err()
+            .starts_with("Conflict")
+    );
+    let detail = conflict.into_inner().unwrap().unwrap();
+    assert!(detail["base"].as_str().unwrap().contains("12"));
+    assert!(detail["latest"].as_str().unwrap().contains("15"));
+    assert!(detail["proposed"].as_str().unwrap().contains("21"));
+    assert_eq!(detail["author"]["bot"], "vy");
+    assert!(folder.run(&patch(0, "Budget", "Plan")).await.is_err());
+    assert_eq!(folder.text(path), merged);
+    let fresh = folder.markdown_reader(path);
+    let before = local_disk::inspect(&folder.root, path).unwrap().2;
+    let rename = fresh(1, "Price", "Offer");
+    folder.run_twice(&rename).await;
+    let entry = completed_entry(&folder.api, &folder.space, &folder.root, path).unwrap();
+    let change = rename
+        .edit
+        .as_ref()
+        .unwrap()
+        .section
+        .receipt(&folder.root, path, &rename.id, &entry)
+        .unwrap();
+    assert_eq!(change["previous_revision"], before);
+    assert_eq!(change["map_changed"], true);
+    let (_, _, _, regions) = rename.read(&folder.root).unwrap();
+    let regions = regions.unwrap();
+    assert_eq!(change["region_id"], regions[1]["region_id"]);
+    assert_eq!(change["region_hash"], regions[1]["region_hash"]);
+    assert_ne!(change["previous_id"], change["region_id"]);
+    assert!(folder.run(&fresh(2, "20", "22")).await.is_err());
+    assert!(folder.text(path).contains("## Offer"));
+}
+
+#[tokio::test]
+async fn markdown_sections_defer_drafts_cancellation_replacements_and_external_changes() {
+    let folder = Folder::new("73").await;
+    let path = "Plan.markdown";
+    let text = "# A\none\n# B\ntwo\n";
+    folder.write(path, text);
+    let patch = folder.markdown_reader(path);
+    let job = patch(0, "one", "ONE");
+    let marker = folder.api.mark_markdown_draft(&folder.space, path);
+    assert!(folder.run(&job).await.unwrap_err().contains("unsaved"));
+    drop(marker);
+    let cancelled = || Err("Operation cancelled".to_owned());
+    let receipt = job.receipt_path(&folder.api, &folder.space);
+    let place = Place {
+        api: &folder.api,
+        root: &folder.root,
+        space: &folder.space,
+        receipt: &receipt,
+        conflict: None,
+        authorize: Some(&cancelled),
+    };
+    assert!(
+        job.change_once(place, None)
+            .unwrap_err()
+            .contains("cancelled")
+    );
+    assert!(!receipt.exists());
+    assert!(folder.run(&patch(0, "one", "\n# X")).await.is_err());
+    assert_eq!(folder.text(path), text);
+    folder.write(path, text.replace("two", "TWO"));
+    assert!(folder.run(&job).await.unwrap_err().contains("Conflict"));
+    let refreshed = folder.markdown_reader(path);
+    assert!(folder.run(&job).await.is_err());
+    let latest = refreshed(0, "one", "ONE");
+    std::fs::rename(folder.root.join(path), folder.root.join("moved.md")).unwrap();
+    folder.write(path, text);
+    assert!(folder.run(&latest).await.unwrap_err().contains("replaced"));
+    assert_eq!(folder.text(path), text);
+}
+
+#[tokio::test]
+async fn markdown_sections_restore_adds_a_version_and_checks_the_reviewed_revision() {
+    let folder = Folder::new("74").await;
+    let path = "Review.md";
+    let original = "# A\nfirst\n";
+    folder.write(path, original);
+    let patch = folder.markdown_reader(path);
+    folder.run(&patch(0, "first", "second")).await.unwrap();
+    let history = folder
+        .api
+        .space_versions(&folder.space, path)
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    let restored = folder
+        .api
+        .space_version_text(&folder.space, path, &history[1].id)
+        .await
+        .unwrap();
+    assert_eq!(restored, original);
+    let review = folder.markdown_reader(path);
+    folder.run(&review(0, "second", "third")).await.unwrap();
+    let restore = |expected| {
+        folder
+            .api
+            .space_write_file(&folder.space, path, restored.clone(), Some(expected))
+    };
+    assert_eq!(
+        restore(history[0].saved_at.clone())
+            .await
+            .unwrap_err()
+            .status_code,
+        Some(409)
+    );
+    assert!(folder.text(path).contains("third"));
+    let latest = local_disk::inspect(&folder.root, path).unwrap().2;
+    restore(latest).await.unwrap();
+    assert_eq!(folder.text(path), original);
+    let history = folder.versions(path).await;
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[0], SavedBy::You);
+    assert!(folder.run(&patch(0, "first", "stale")).await.is_err());
+}
+
+#[tokio::test]
+async fn a_write_rejects_a_replaced_parent_and_an_identical_replacement_file() {
+    let folder = Folder::new("8a").await;
+    folder.write("reports/keep", "one");
+    let parent = local_disk::identity(&folder.root, "reports").unwrap();
+    let job = folder.job(
+        "reports/note.md",
+        "write:sha",
+        json!({
+            "parentLocalId": parent, "write":{"content":"same"}
+        }),
+    );
+    let reports = folder.root.join("reports");
+    let original = folder.root.join("original");
+    std::fs::rename(&reports, &original).unwrap();
+    std::fs::create_dir(&reports).unwrap();
+    assert!(folder.run(&job).await.is_err());
+    assert!(!folder.has(&job.path));
+    std::fs::remove_dir(&reports).unwrap();
+    std::fs::rename(&original, &reports).unwrap();
+    folder.run_twice(&job).await;
+    let file = folder.root.join(&job.path);
+    let modified = file.metadata().unwrap().modified().unwrap();
+    std::fs::rename(&file, reports.join("old.md")).unwrap();
+    folder.write(&job.path, "same");
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(folder.run(&job).await.is_err());
+    assert_eq!(folder.text(&job.path), "same");
+}
+
+#[tokio::test]
+async fn a_nested_frame_write_checks_the_canvas_identity() {
+    let folder = Folder::new("8b").await;
+    folder.write("art.canvas/pages/first.svg", "<svg/>");
+    let parent = local_disk::identity(&folder.root, "art.canvas").unwrap();
+    let job = folder.job(
+        "art.canvas/pages/next.svg",
+        "write:sha",
+        json!({
+            "parentLocalId": parent, "write":{"content":"<svg/>"}
+        }),
+    );
+    folder.run_twice(&job).await;
+    assert_eq!(folder.text(&job.path), "<svg/>");
+}
+
+#[tokio::test]
+async fn nested_folder_creation_and_reuse_require_the_claimed_parent() {
+    let folder = Folder::new("8c").await;
+    folder.write("reports/keep", "one");
+    let parent = local_disk::identity(&folder.root, "reports").unwrap();
+    let job = folder.job("reports/notes", "folder", json!({"parentLocalId": parent}));
+    let reports = folder.root.join("reports");
+    let original = folder.root.join("original");
+    std::fs::rename(&reports, &original).unwrap();
+    std::fs::create_dir(&reports).unwrap();
+    assert!(folder.run(&job).await.is_err());
+    assert!(!folder.has(&job.path));
+    std::fs::create_dir(reports.join("notes")).unwrap();
+    assert!(folder.run(&job).await.is_err());
+    std::fs::rename(&reports, folder.root.join("replacement")).unwrap();
+    std::fs::rename(&original, &reports).unwrap();
+    folder.run_twice(&job).await;
+    assert!(reports.join("notes").is_dir());
 }

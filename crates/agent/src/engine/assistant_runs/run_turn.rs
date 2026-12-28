@@ -11,10 +11,7 @@ use rushdino_providers::{types::ChatResponse, Provider};
 
 use super::{forward_runtime_events_with_live_stream, AdmissionOrigin, PreparedTurn};
 use crate::{
-    engine::{
-        turn_pipeline::{run_and_complete_turn, TurnExecutionInput},
-        AgentConfig, AgentEngine,
-    },
+    engine::{turn_pipeline::TurnExecutionInput, AgentConfig, AgentEngine},
     runtime_context::ToolExecutionContext,
 };
 
@@ -22,6 +19,7 @@ impl AgentEngine {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_assistant_with_runtime(
         &self,
+        bot_id: &str,
         run_id: &str,
         session_id: &str,
         conversation_id: &str,
@@ -36,6 +34,10 @@ impl AgentEngine {
         _recoverable: bool,
         persist_user_message: bool,
     ) -> Result<ChatResponse> {
+        let bot = self
+            .agent_manager
+            .get_by_id(bot_id)
+            .ok_or_else(|| rushdino_common::AppError::NotFound("Bot no longer available".into()))?;
         let setup = Stage::new("prepare", "setup");
         let provider = provider_override.unwrap_or_else(|| self.provider.clone());
         let identity = crate::tracing::ModelIdentity {
@@ -64,7 +66,7 @@ impl AgentEngine {
                 input_excerpt: Some(user_input),
                 attribution: crate::tracing::Attribution {
                     conversation_id: Some(conversation_id.to_owned()),
-                    agent_id: Some(self.agent_manager.get_main().id),
+                    agent_id: Some(bot.id.clone()),
                     ..Default::default()
                 },
                 ..crate::tracing::SpanStart::new(crate::tracing::SpanKind::Request, "request")
@@ -76,6 +78,7 @@ impl AgentEngine {
             let selected_skills = self.runtime.get_selected_skills(run_id).await?;
             let prepared = self
                 .prepare_assistant_turn(
+                    &bot,
                     run_id,
                     conversation_id,
                     user_input,
@@ -88,23 +91,20 @@ impl AgentEngine {
                     mission_id.as_deref(),
                 )
                 .await?;
-            Ok::<_, rushdino_common::AppError>((prepared, selected_skills))
+            Ok::<_, rushdino_common::AppError>(prepared)
         })
         .await;
         prepare.finish();
-        let (
-            PreparedTurn {
-                messages,
-                opening_ids,
-                user_msg_id,
-                session_ctx,
-                space_binding,
-                turn,
-                desktop_turn,
-                operator_chat_id,
-            },
-            selected_skills,
-        ) = match prepared {
+        let PreparedTurn {
+            messages,
+            opening_ids,
+            user_msg_id,
+            session_ctx,
+            space_binding,
+            turn,
+            desktop_turn,
+            operator_chat_id,
+        } = match prepared {
             Ok(prepared) => prepared,
             Err(err) => {
                 trace.finish_error(Some(&err.to_string()));
@@ -119,13 +119,7 @@ impl AgentEngine {
         let run_id_for_events = run_id.clone();
         let conv_id_for_events = conversation_id.clone();
         let live_stream = self.live_stream_bus();
-        let routine = matches!(origin, AdmissionOrigin::Routine(_));
         let forwarder = tokio::spawn(async move {
-            if routine {
-                let mut internal_rx = internal_rx;
-                while internal_rx.recv().await.is_some() {}
-                return;
-            }
             forward_runtime_events_with_live_stream(
                 runtime,
                 run_id_for_events,
@@ -137,34 +131,8 @@ impl AgentEngine {
         });
 
         let cancellation_token = self.runtime.cancellation_token(&run_id).await;
-        let provisional = matches!(origin, AdmissionOrigin::Routine(true));
-        let routine_loop_id = if routine {
-            sqlx::query_scalar::<_, Option<String>>("SELECT loop_id FROM bot_messages WHERE id=?")
-                .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
-                .fetch_optional(self.pool.as_ref())
-                .await?
-                .flatten()
-        } else {
-            None
-        };
-        let routine_destination = if routine && !provisional {
-            sqlx::query_scalar::<_, Option<String>>(
-                "SELECT root_chat_conversation_id FROM bot_messages WHERE id=?",
-            )
-            .bind(conversation_id.strip_prefix("routine:").unwrap_or_default())
-            .fetch_optional(self.pool.as_ref())
-            .await?
-            .flatten()
-            .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
-        } else {
-            None
-        };
-        let operator_messages = if crate::groups::wakes::group_of_conversation(&conversation_id)
-            .is_some()
-        {
-            crate::groups::wakes::operator_words(&self.pool, &conversation_id, &user_msg_id).await?
-        } else if origin == AdmissionOrigin::DirectOperator
-            && turn == crate::caller::TurnAuthority::Main
+        let operator_messages = if origin == AdmissionOrigin::DirectOperator
+            && turn == crate::caller::TurnAuthority::Operator
             && !space_binding.is_pinned_folder()
             && crate::caller::agent_turn(user_input).is_none()
         {
@@ -182,19 +150,6 @@ impl AgentEngine {
         } else {
             Vec::new()
         };
-        let routine_read_only = routine
-            && selected_skills
-                .iter()
-                .any(|s| self.skill_manager.is_read_only_playbook(&s.name));
-        let session_ctx = if routine_read_only {
-            Arc::new(
-                session_ctx
-                    .restricted_to(crate::engine::subagents::READ_ONLY_TOOLS)
-                    .inherit_tool_metrics(&session_ctx),
-            )
-        } else {
-            session_ctx
-        };
         let mut tool_context = ToolExecutionContext {
             operator_messages: Arc::new(std::sync::RwLock::new(operator_messages)),
             source_reads: crate::source_reads::SourceReads::for_run(&run_id),
@@ -202,14 +157,8 @@ impl AgentEngine {
             action_request: matches!(origin, AdmissionOrigin::DirectOperator)
                 .then(|| Arc::from(user_input)),
             generated_channel_images: None,
-            actor_id: self.agent_manager.get_main().id,
-            actor_is_main: true,
-            channel_receipt_id: match origin {
-                AdmissionOrigin::ChannelMessage(receipt) => Some(receipt.to_string()),
-                _ => None,
-            },
-            telegram_card_dm_id: (origin == AdmissionOrigin::TelegramCardSelection)
-                .then(|| conversation_id.to_owned()),
+            actor_id: bot.id.clone(),
+            actor_is_main: bot.is_main,
             session_id: Some(session_id.to_owned()),
             conversation_id: Some(conversation_id.to_owned()),
             run_id: Some(run_id.clone()),
@@ -220,30 +169,21 @@ impl AgentEngine {
                 .map(std::path::Path::to_path_buf),
             space_binding,
             root_run_id: None,
-            root_chat: if provisional {
-                Some(crate::runtime_context::RootChat {
-                    session_id: Some(conversation_id.clone()),
-                    conversation_id: conversation_id.clone(),
-                })
-            } else {
-                routine_destination.map(|id| crate::runtime_context::RootChat {
-                    session_id: Some(id.clone()),
-                    conversation_id: id,
-                })
-            },
             desktop_turn,
             operator_chat_id,
-            parent_context: None,
+            trigger: match origin {
+                AdmissionOrigin::DirectOperator => crate::runtime_context::RunTrigger::UserMessage,
+                AdmissionOrigin::Untrusted if !persist_user_message => {
+                    crate::runtime_context::RunTrigger::Recovery
+                }
+                AdmissionOrigin::Untrusted => crate::runtime_context::RunTrigger::Internal,
+            },
             mission_id: mission_id.or_else(|| Some(run_id.clone())),
             hop_count: 0,
             turn_provider: Some(provider.clone()),
             turn_model: Some(model.to_owned()),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
-            pause_operator: (routine && !provisional)
-                .then(|| self.operator.clone())
-                .flatten(),
-            loop_id: routine_loop_id,
             context_map_event_key: Some(format!("run:{run_id}")),
             ..Default::default()
         };
@@ -260,32 +200,32 @@ impl AgentEngine {
                 .unwrap_or_else(|| self.effective_thinking_level()),
             ..self.config.clone()
         };
-        let response = run_and_complete_turn(TurnExecutionInput {
-            provider,
-            tool_registry: self.tool_registry.clone(),
-            session_ctx,
-            tool_context: &tool_context,
-            messages,
-            config: &effective_config,
-            event_tx: Some(internal_tx),
-            forwarder: Some(forwarder),
-            effective_run_id: &run_id,
-            tracked_run_id: Some(&run_id),
-            publish_run_output: true,
-            conversation: &self.conversation,
-            conversation_id: &conversation_id,
-            opening_ids: &opening_ids,
-            usage_metrics: &self.usage_metrics,
-            metrics_identity: &identity,
-            tracer: Some(&self.tracer),
-            trace: &trace,
-            trace_purpose: None,
-            user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
-            attachment_hydrator: self.attachment_hydrator.as_ref(),
-        })
-        .await?;
+        let response = self
+            .runtime
+            .execute_turn(TurnExecutionInput {
+                provider,
+                tool_registry: self.tool_registry.clone(),
+                session_ctx,
+                tool_context: &tool_context,
+                messages,
+                config: &effective_config,
+                event_tx: Some(internal_tx),
+                forwarder: Some(forwarder),
+                publish_run_output: true,
+                conversation: &self.conversation,
+                conversation_id: &conversation_id,
+                opening_ids: &opening_ids,
+                usage_metrics: &self.usage_metrics,
+                metrics_identity: &identity,
+                tracer: Some(&self.tracer),
+                trace: &trace,
+                trace_purpose: None,
+                user_msg_id_to_link: persist_user_message.then_some(user_msg_id.as_str()),
+                attachment_hydrator: self.attachment_hydrator.as_ref(),
+            })
+            .await?;
         if origin == AdmissionOrigin::DirectOperator
-            && turn == crate::caller::TurnAuthority::Main
+            && turn == crate::caller::TurnAuthority::Operator
             && desktop_turn
             && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
         {

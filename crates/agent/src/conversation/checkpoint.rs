@@ -63,7 +63,7 @@ pub async fn before_tool_change(ctx: &crate::ToolContext, dir: &Path) {
         crate::space_binding::SpaceBinding::DesktopSpace { .. }
         | crate::space_binding::SpaceBinding::None => None,
     };
-    before_change(pool, run, ctx.actor_or_main(), dir, pinned).await;
+    before_change(pool, run, ctx.actor(), dir, pinned).await;
 }
 
 /// Snapshots the repository holding `dir` (or the nearest folder above it that exists) before

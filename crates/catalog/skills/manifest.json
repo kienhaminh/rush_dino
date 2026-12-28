@@ -7,7 +7,7 @@
     },
     {
       "path": "manage-bots/SKILL.md",
-      "sha256": "59b713501e8ef936fad56744390d1eb1e298ba7bdd2890d76ddde83390bac87f"
+      "sha256": "f4fe70cbe14d5e92e5e7cebf034a159deebc89bfe3cbafa0292a0ab9c7f952f0"
     },
     {
       "path": "skill-creator/SKILL.md",
@@ -19,11 +19,11 @@
     },
     {
       "path": "video/SKILL.md",
-      "sha256": "79575e27ae63266ec6e1f5d9bd7bc1d37dae4887de1007a6a9390dd28dfab494"
+      "sha256": "ba541adf9a3aea396e9f046c23647097b9ab185e15b6427d3e02ad1f7f92ca98"
     },
     {
       "path": "video/references/editing.md",
-      "sha256": "7a6452147edaa875c80110630f2e8ec33719e8b4cac7708b7ce08a31eec65d3f"
+      "sha256": "99a7044bf42ac899322d7a959ac830b99bde006f230bae409ff2b3a9e19125d9"
     }
   ]
 }

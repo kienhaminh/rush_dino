@@ -81,7 +81,7 @@ fn audience_for_context(ctx: &ToolContext) -> AudienceKind {
         AudienceKind::Team
     } else if ctx.desktop_turn {
         AudienceKind::DesktopMain
-    } else if ctx.internal_peer_assignment {
+    } else if ctx.internal_peer_message.is_some() {
         AudienceKind::Team
     } else {
         AudienceKind::Personal
@@ -117,7 +117,7 @@ impl TypedTool for ContextMapTool {
         let audience = audience_for_context(ctx);
         let viewer = ViewerScope::load_for_turn_with_conversation(
             &self.pool,
-            ctx.actor_or_main(),
+            ctx.actor(),
             audience,
             ctx.mission_id.as_deref(),
             ctx.conversation_id.as_deref(),

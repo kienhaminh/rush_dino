@@ -1,5 +1,6 @@
 //! Group turns on the ordinary inbox queue: whom a post wakes, what a woken bot reads, and what
 //! its answer does.
+#[cfg(test)]
 use std::sync::Arc;
 
 use rushdino_common::{
@@ -23,12 +24,10 @@ const NO_REPLY: &str = "[NO_REPLY]";
 /// Messages of the chat a turn reads.
 const HISTORY: i64 = 20;
 /// Maximum wakes allowed per root message to prevent bot-to-bot ping-pong loops.
-const MAX_BOT_CHAIN_WAKES: i64 = 12;
-/// Maximum other members woken by an unmentioned bot post.
-const MAX_OPEN_WAKES: usize = 4;
+pub(super) const MAX_BOT_CHAIN_WAKES: i64 = 12;
 /// A bot that can take a turn now, as a condition on `bots b`.
-const AVAILABLE: &str = "(b.is_main=1 OR (b.inbox_enabled=1 AND NOT EXISTS(\
-    SELECT 1 FROM auto_pause ap WHERE ap.item_kind='agent' AND ap.item_id=b.id AND ap.paused_at IS NOT NULL)))";
+pub(super) const AVAILABLE: &str = "(b.inbox_enabled=1 AND NOT EXISTS(\
+    SELECT 1 FROM auto_pause ap WHERE ap.item_kind='agent' AND ap.item_id=b.id AND ap.paused_at IS NOT NULL))";
 
 pub fn is_group_sender(sender: &str) -> bool {
     sender == GROUP_SENDER
@@ -57,151 +56,14 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// Whom a post names.
-#[derive(Debug, Default)]
-pub(super) struct Named {
-    pub operator: bool,
-    /// Members by `@slug`, without the author.
-    pub members: Vec<String>,
-}
-
-pub(super) async fn named(
-    conn: &mut SqliteConnection,
-    group: &str,
-    body: &str,
-    author: &str,
-) -> Result<Named> {
-    let mentions: Vec<_> = body
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '@'))
-        .filter_map(|word| word.strip_prefix('@'))
-        .filter(|name| !name.is_empty())
-        .collect();
-    if mentions.is_empty() {
-        return Ok(Named::default());
-    }
-    let members: Vec<(String, String)> = sqlx::query_as(
-        "SELECT b.id,b.slug FROM group_members m JOIN bots b ON b.id=m.bot_id WHERE m.group_id=? ORDER BY b.slug",
-    )
-    .bind(group)
-    .fetch_all(conn)
-    .await?;
-    Ok(Named {
-        operator: mentions
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case("operator")),
-        members: members
-            .into_iter()
-            .filter(|(id, slug)| {
-                id != author
-                    && mentions.iter().any(|name| {
-                        name.eq_ignore_ascii_case(slug) || name.eq_ignore_ascii_case(id)
-                    })
-            })
-            .map(|(id, _)| id)
-            .collect(),
-    })
-}
-
-/// The bots a new post is for: those it names, else the bot it replies to. `None` is open.
-pub(super) async fn addressed(
-    conn: &mut SqliteConnection,
-    group: &str,
-    body: &str,
-    author: &str,
-    parent: Option<&str>,
-) -> Result<Option<Vec<String>>> {
-    let named = named(conn, group, body, author).await?;
-    if named.operator || !named.members.is_empty() {
-        return Ok(Some(named.members));
-    }
-    let Some(parent) = parent else {
-        return Ok(None);
-    };
-    Ok(author_of(conn, group, parent, author)
-        .await?
-        .map(|bot| vec![bot]))
-}
-
-/// The member who wrote a post, unless that is `reader` itself.
-async fn author_of(
-    conn: &mut SqliteConnection,
-    group: &str,
-    post: &str,
-    reader: &str,
-) -> Result<Option<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT p.author FROM group_messages p JOIN group_members m ON m.group_id=p.group_id AND m.bot_id=p.author \
-         WHERE p.id=? AND p.group_id=? AND p.author<>?",
-    )
-    .bind(post)
-    .bind(group)
-    .bind(reader)
-    .fetch_optional(conn)
-    .await?)
-}
-
-async fn is_available(conn: &mut SqliteConnection, group: &str, bot: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(&format!(
-        "SELECT EXISTS(SELECT 1 FROM group_members m JOIN bots b ON b.id=m.bot_id \
-         WHERE m.group_id=? AND m.bot_id=? AND {AVAILABLE})"
-    ))
-    .bind(group)
-    .bind(bot)
-    .fetch_one(conn)
-    .await?)
-}
-
-/// Decides which bots should wake for a new post:
-/// 1. Explicit `@mention`s (only `@operator` wakes nobody).
-/// 2. Reply to a member bot's message wakes that bot.
-/// 3. Unmentioned operator message wakes the lead (or first available member if lead is paused).
-/// 4. Unmentioned bot post wakes up to `MAX_OPEN_WAKES` other available members.
-pub(super) async fn targets_for_post(
-    conn: &mut SqliteConnection,
-    group: &str,
-    lead: &str,
-    body: &str,
-    author: &str,
-    parent: Option<&str>,
-) -> Result<Vec<String>> {
-    if let Some(bots) = addressed(conn, group, body, author, parent).await? {
-        return Ok(bots);
-    }
-    if author == "operator" {
-        if is_available(conn, group, lead).await? {
-            return Ok(vec![lead.to_owned()]);
-        }
-        let fallback: Option<String> = sqlx::query_scalar(&format!(
-            "SELECT m.bot_id FROM group_members m JOIN bots b ON b.id=m.bot_id \
-             WHERE m.group_id=? AND {AVAILABLE} ORDER BY b.is_main DESC, b.slug LIMIT 1"
-        ))
-        .bind(group)
-        .fetch_optional(conn)
-        .await?;
-        return Ok(fallback.into_iter().collect());
-    }
-    Ok(sqlx::query_scalar(&format!(
-        "SELECT m.bot_id FROM group_members m JOIN bots b ON b.id=m.bot_id \
-         WHERE m.group_id=? AND m.bot_id<>? AND {AVAILABLE} ORDER BY b.slug LIMIT ?"
-    ))
-    .bind(group)
-    .bind(author)
-    .bind(MAX_OPEN_WAKES as i64)
-    .fetch_all(conn)
-    .await?)
-}
-
-/// Queues one group wake on the bot's inbox. Returns false if the bot is unavailable or removed.
+/// Queues a grant after checking membership in the same transaction.
 pub(super) async fn wake_bot(
     conn: &mut SqliteConnection,
     group: &str,
     bot: &str,
     post: &str,
     root: &str,
-) -> Result<bool> {
-    if !is_available(conn, group, bot).await? {
-        return Ok(false);
-    }
+) -> Result<()> {
     let id = Uuid::new_v4().to_string();
     let mission_id = super::mission(conn, group).await?;
     insert_structured(
@@ -240,7 +102,7 @@ pub(super) async fn wake_bot(
         &created,
     )
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 pub struct GroupTurnInput {
@@ -372,64 +234,45 @@ fn speaker(slug: Option<String>, author: &str) -> String {
     }
 }
 
-/// Hands a running turn what the operator wrote to its bot in the meantime, so the work goes on
-/// with it instead of starting another turn after this one.
-pub(crate) async fn absorb(pool: &Arc<SqlitePool>, conversation: &str, run: &str) -> Result<()> {
-    let queued = "SELECT w.message_id,p.body FROM group_wakes w \
-         JOIN bot_messages a ON a.id=w.message_id JOIN group_messages p ON p.id=w.group_message_id \
-         WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.cancelled=0 \
-           AND a.state='pending' AND p.author='operator' ORDER BY p.seq";
-    // Read first: most rounds of a turn find nothing, and need no writer lock.
-    let waiting: Vec<(String, String)> = sqlx::query_as(queued)
-        .bind(conversation)
-        .fetch_all(pool.as_ref())
-        .await?;
-    if waiting.is_empty() {
-        return Ok(());
+/// Commit the exact attempt before the run may enter the model.
+pub(crate) async fn bind_run(
+    conn: &mut SqliteConnection,
+    message: &crate::agent_message_store::AgentMessage,
+    run: &str,
+) -> Result<()> {
+    let changed=sqlx::query("INSERT INTO peer_inbox_runs(message_id,run_id,group_attempt)
+        SELECT a.id,?,a.group_attempt FROM bot_messages a
+        JOIN group_wakes w ON w.message_id=a.id
+        JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id
+        WHERE a.id=? AND a.group_attempt=? AND a.state='processing' AND w.cancelled=0
+        AND NOT EXISTS (SELECT 1 FROM group_mention_stops s WHERE s.group_id=w.group_id AND s.mention_chain_id=w.root_operator_id)
+        ON CONFLICT(message_id) DO UPDATE SET run_id=excluded.run_id,group_attempt=excluded.group_attempt
+        WHERE peer_inbox_runs.group_attempt IS NOT excluded.group_attempt")
+        .bind(run).bind(&message.id).bind(&message.group_attempt).execute(conn).await?;
+    if changed.rows_affected() != 1 {
+        return Err(AppError::Conflict("Group wake no longer available".into()));
     }
-    let transcript = crate::conversation::ConversationManager::new(pool.clone());
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let waiting: Vec<(String, String)> = sqlx::query_as(queued)
-        .bind(conversation)
-        .fetch_all(&mut *tx)
-        .await?;
-    for (wake, body) in waiting {
-        let message = Message::new(Uuid::new_v4().to_string(), Role::User, body);
-        transcript
-            .insert_message(&mut tx, conversation, &message, false)
-            .await?;
-        sqlx::query("INSERT INTO run_steering(run_id,request_id,message_id) VALUES(?,?,?)")
-            .bind(run)
-            .bind(&wake)
-            .bind(&message.id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE bot_messages SET state='processed',read=1 WHERE id=?")
-            .bind(&wake)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
     Ok(())
 }
 
-/// What the operator wrote in the chain a bot is taking a turn in, in their own words. The
-/// newest goes by `request`, the ID the bot reads.
 pub(crate) async fn operator_words(
     pool: &SqlitePool,
     conversation: &str,
+    run: &str,
     request: &str,
 ) -> Result<Vec<OperatorMessage>> {
-    let posts: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id,body,created_at FROM group_messages WHERE author='operator' AND root_operator_id=( \
-           SELECT w.root_operator_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
-           WHERE 'group:'||w.group_id||':'||w.bot_id=? AND w.cancelled=0 AND a.state='processing' \
-           ORDER BY w.rowid DESC LIMIT 1) \
-         ORDER BY seq DESC",
+    let (group, chain): (String, String) = sqlx::query_as(
+        "SELECT group_id,root_operator_id FROM active_group_wakes
+        WHERE run_id=? AND 'group:'||group_id||':'||bot_id=?",
     )
+    .bind(run)
     .bind(conversation)
-    .fetch_all(pool)
-    .await?;
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::Conflict("Group turn is no longer active".into()))?;
+    let posts: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id,body,created_at FROM group_messages WHERE author='operator' AND group_id=? AND root_operator_id=? ORDER BY seq DESC")
+        .bind(group).bind(chain).fetch_all(pool).await?;
     posts
         .into_iter()
         .enumerate()
@@ -446,9 +289,12 @@ pub(crate) async fn operator_words(
         .collect()
 }
 
-pub async fn skip(store: &AgentMessageStore, message: &str) -> Result<()> {
-    sqlx::query("UPDATE bot_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state IN ('pending','processing')")
-        .bind(message)
+pub(crate) async fn skip(
+    store: &AgentMessageStore,
+    message: &crate::agent_message_store::AgentMessage,
+) -> Result<()> {
+    sqlx::query("UPDATE bot_messages SET state='failed',failure_reason='group membership changed' WHERE id=? AND state='processing' AND group_attempt=?")
+        .bind(&message.id).bind(&message.group_attempt)
         .execute(store.pool().as_ref())
         .await?;
     Ok(())
@@ -456,7 +302,12 @@ pub async fn skip(store: &AgentMessageStore, message: &str) -> Result<()> {
 
 /// Posts a finished turn's answer and wakes any teammates explicitly `@mention`ed (bounded by
 /// `MAX_BOT_CHAIN_WAKES` per root message to prevent loops).
-pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str) -> Result<()> {
+pub async fn after_turn(
+    store: &AgentMessageStore,
+    message: &str,
+    run: &str,
+    response: &str,
+) -> Result<()> {
     let answer = response.trim();
     if answer.is_empty() {
         return Err(AppError::Agent(
@@ -468,12 +319,10 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row = sqlx::query(
         "SELECT w.group_id,w.group_message_id,w.bot_id,w.root_operator_id \
-         FROM group_wakes w \
-         JOIN bot_messages a ON a.id=w.message_id \
-         JOIN group_members m ON m.group_id=w.group_id AND m.bot_id=w.bot_id \
-         WHERE w.message_id=? AND w.cancelled=0 AND a.state IN ('pending','processing')",
+         FROM active_group_wakes w WHERE w.message_id=? AND w.run_id=?",
     )
     .bind(message)
+    .bind(run)
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
@@ -487,19 +336,9 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
         .bind(message)
         .execute(&mut *tx)
         .await?;
-    // Silence and repeated answers acknowledge the delivery without another post.
-    let silent = answer == NO_REPLY
-        || sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM group_messages WHERE group_id=? AND root_operator_id=? AND author=? AND body=?)",
-        )
-        .bind(&group)
-        .bind(&root)
-        .bind(&bot)
-        .bind(answer)
-        .fetch_one(&mut *tx)
-        .await?;
+    // Silence acknowledges delivery without another post.
     let mut woke = false;
-    if !silent {
+    if answer != NO_REPLY {
         let post = Uuid::new_v4().to_string();
         let timestamp = now();
         sqlx::query(
@@ -535,26 +374,7 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
             .bind(&group)
             .execute(&mut *tx)
             .await?;
-        // Only wake explicitly @mentioned teammates; unmentioned answers never bounce back.
-        let to = named(&mut tx, &group, answer, &bot).await?.members;
-        if !to.is_empty() {
-            let mut count: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM group_wakes WHERE group_id=? AND root_operator_id=? AND cancelled=0",
-            )
-            .bind(&group)
-            .bind(&root)
-            .fetch_one(&mut *tx)
-            .await?;
-            for mate in to {
-                if count >= MAX_BOT_CHAIN_WAKES {
-                    break;
-                }
-                if wake_bot(&mut tx, &group, &mate, &post, &root).await? {
-                    count += 1;
-                    woke = true;
-                }
-            }
-        }
+        woke = super::mentions::dispatch(&mut tx, &post).await?;
     }
     tx.commit().await?;
     if woke {
@@ -566,9 +386,10 @@ pub async fn after_turn(store: &AgentMessageStore, message: &str, response: &str
 /// Cancels every pending or running wake in the group. Returns the active run IDs to abort.
 pub(super) async fn stop(store: &AgentMessageStore, group: &str) -> Result<Vec<String>> {
     let mut tx = store.pool().begin_with("BEGIN IMMEDIATE").await?;
-    // Cards handed over from the board work in the same chat.
-    let deliveries = "SELECT message_id FROM group_wakes WHERE group_id=?1 AND cancelled=0 \
-                      UNION SELECT id FROM bot_messages WHERE root_chat_conversation_id LIKE 'group:'||?1||':%'";
+    sqlx::query("INSERT OR IGNORE INTO group_mention_stops
+       SELECT group_id,root_operator_id FROM group_messages WHERE group_id=? AND root_operator_id IS NOT NULL")
+       .bind(group).execute(&mut *tx).await?;
+    let deliveries = "SELECT message_id FROM group_wakes WHERE group_id=?1 AND cancelled=0";
     let runs = sqlx::query(&format!(
         "SELECT r.run_id FROM peer_inbox_runs r JOIN bot_messages a ON a.id=r.message_id \
          WHERE a.state='processing' AND a.id IN ({deliveries})"
@@ -593,6 +414,21 @@ pub(super) async fn stop(store: &AgentMessageStore, group: &str) -> Result<Vec<S
         .await?;
     tx.commit().await?;
     Ok(runs)
+}
+
+#[cfg(test)]
+pub(super) async fn claim(store: &AgentMessageStore, id: &str, run: &str) {
+    sqlx::query(
+        "UPDATE bot_messages SET state='processing',group_attempt=? WHERE id=? AND state='pending'",
+    )
+    .bind(run)
+    .bind(id)
+    .execute(store.pool().as_ref())
+    .await
+    .unwrap();
+    let message = store.get(id).await.unwrap().unwrap();
+    let mut conn = store.pool().acquire().await.unwrap();
+    bind_run(&mut conn, &message, run).await.unwrap();
 }
 
 #[cfg(test)]
@@ -675,10 +511,13 @@ mod tests {
             .ephemeral_context
             .content
             .contains("The chat so far"));
-        after_turn(&store, &wake, "@bob please review")
+        claim(&store, &wake, "first").await;
+        after_turn(&store, &wake, "first", "@bob please review")
             .await
             .unwrap();
-        after_turn(&store, &wake, "duplicate").await.unwrap();
+        after_turn(&store, &wake, "first", "duplicate")
+            .await
+            .unwrap();
         let view = groups.get("operator", &group.id, None, 20).await.unwrap();
         assert_eq!(view.messages.len(), 2);
         let next: String = sqlx::query_scalar("SELECT message_id FROM group_wakes WHERE bot_id=?")
@@ -686,6 +525,11 @@ mod tests {
             .fetch_one(pool.as_ref())
             .await
             .unwrap();
+        claim(&store, &next, "removed").await;
+        assert!(crate::groups::task_source(&pool, "removed")
+            .await
+            .unwrap()
+            .is_none());
         groups
             .update(
                 "operator",
@@ -709,7 +553,7 @@ mod tests {
             .await
             .unwrap();
         assert!(turn_input(&pool, &next).await.unwrap().is_none());
-        after_turn(&store, &next, "should not be posted")
+        after_turn(&store, &next, "removed", "should not be posted")
             .await
             .unwrap();
         assert_eq!(
@@ -769,9 +613,15 @@ mod tests {
                 .unwrap();
         for i in 1..=(MAX_BOT_CHAIN_WAKES + 2) {
             let next_slug = if i % 2 == 1 { "bob" } else { "alice" };
-            after_turn(&store, &current, &format!("@{next_slug} turn {i}"))
-                .await
-                .unwrap();
+            claim(&store, &current, &current).await;
+            after_turn(
+                &store,
+                &current,
+                &current,
+                &format!("@{next_slug} turn {i}"),
+            )
+            .await
+            .unwrap();
             let pending: Option<String> = sqlx::query_scalar(
                 "SELECT w.message_id FROM group_wakes w JOIN bot_messages a ON a.id=w.message_id \
                  WHERE w.group_id=? AND w.cancelled=0 AND a.state='pending' ORDER BY w.rowid DESC LIMIT 1",

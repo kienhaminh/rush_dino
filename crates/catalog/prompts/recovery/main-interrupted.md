@@ -1,1 +1,0 @@
-Decide how to finish the work: check what was already done, then resume, reassign or simplify it, and give the operator the final result (or say what help is needed).

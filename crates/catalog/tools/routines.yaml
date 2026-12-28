@@ -1,6 +1,6 @@
 name: routines
 description: >-
-  List, inspect, create, update, or delete recurring routines, scheduled playbooks (bound to an
+  In this bot’s current chat, list, inspect, create, update, or delete recurring routines, scheduled playbooks (bound to an
   installed skill via `skill_name` + optional `playbook_settings`), and one-shot check-ins
   (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
   `quiet_if_empty: true`). Check run history with `list_runs`. In outside channels, only bounded

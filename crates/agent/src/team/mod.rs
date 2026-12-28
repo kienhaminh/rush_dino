@@ -5,7 +5,6 @@ pub(crate) mod bot_messages;
 pub(crate) mod bot_self;
 pub mod groups;
 pub mod inbox;
-pub(crate) mod inbox_dispatcher;
 pub(crate) mod loops;
 pub mod message_store;
 pub mod ops;

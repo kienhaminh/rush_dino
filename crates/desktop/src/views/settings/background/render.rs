@@ -82,27 +82,10 @@ fn render_running_now_group(
                 settings_row(
                     "Follow-up checks",
                     None,
-                    Some("Isolated Board assignment checks executing right now.".to_owned()),
+                    Some("Follow-up checks running now.".to_owned()),
                     [tag(
                         format!("{} / {}", status.follow_ups_active, status.follow_ups_limit),
                         if status.follow_ups_active > 0 {
-                            TagTone::Accent
-                        } else {
-                            TagTone::Neutral
-                        },
-                        rush,
-                    )
-                    .into_any_element()],
-                    rush,
-                )
-                .into_any_element(),
-                settings_row(
-                    "Subagents",
-                    None,
-                    Some("Child subagent runs executing right now.".to_owned()),
-                    [tag(
-                        format!("{} / {}", status.subagents_active, status.subagents_limit),
-                        if status.subagents_active > 0 {
                             TagTone::Accent
                         } else {
                             TagTone::Neutral
@@ -171,7 +154,6 @@ fn render_limits_group(
             let e2 = cx.entity();
             let e3 = cx.entity();
             let e4 = cx.entity();
-            let e5 = cx.entity();
             vec![
                 settings_row(
                     "Inbox workers",
@@ -199,7 +181,7 @@ fn render_limits_group(
                 settings_row(
                     "Follow-up checks",
                     None,
-                    Some("Maximum concurrent Board follow-up checks.".to_owned()),
+                    Some("Maximum concurrent follow-up checks.".to_owned()),
                     [segmented(
                         "limit-follow-up-workers",
                         &FOLLOW_UP_WORKER_OPTIONS,
@@ -209,29 +191,6 @@ fn render_limits_group(
                             e2.update(cx, |this, cx| {
                                 this.patch_runtime_config(
                                     json!({ "limits": { "max_concurrent_follow_ups": limit } }),
-                                    cx,
-                                );
-                            });
-                        },
-                    )
-                    .disabled(busy)
-                    .into_any_element()],
-                    rush,
-                )
-                .into_any_element(),
-                settings_row(
-                    "Max concurrent subagents",
-                    None,
-                    Some("Maximum concurrent child subagents across all conversations.".to_owned()),
-                    [segmented(
-                        "limit-subagent-workers",
-                        &SUBAGENT_WORKER_OPTIONS,
-                        policy.max_concurrent_subagents,
-                        rush,
-                        move |limit, _, cx| {
-                            e5.update(cx, |this, cx| {
-                                this.patch_runtime_config(
-                                    json!({ "limits": { "max_concurrent_subagents": limit } }),
                                     cx,
                                 );
                             });
@@ -497,7 +456,7 @@ fn render_heartbeat_controls(
                 "Heartbeat scheduling",
                 None,
                 Some(
-                    "Allow scheduled Board assignment follow-ups and the runtime watchdog. \
+                    "Allow scheduled heartbeats and the runtime watchdog. \
                      No progress reports are sent."
                         .to_owned(),
                 ),
@@ -516,7 +475,7 @@ fn render_heartbeat_controls(
                 "Deterministic self-healing",
                 None,
                 Some(
-                    "Fail orphaned runs and nudge stalled Board tasks before escalating to Needs you. \
+                    "Mark orphaned runs as failed. \
                      Uses zero model tokens when healthy."
                         .to_owned(),
                 ),

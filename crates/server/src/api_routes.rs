@@ -153,6 +153,9 @@ api_routes! {
     "/api/input-requests/:request_id/claim" {
         POST routes::input_requests::claim_input_request => "Claim a waiting computer request",
     }
+    "/api/tasks" {
+        GET routes::tasks::list => "List Board tasks",
+    }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
         POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",
@@ -274,8 +277,8 @@ api_routes! {
         PATCH routes::bots::update_agent [body crate::routes::bots::UpdateAgentRequest] => "Update an existing agent",
         DELETE routes::bots::delete_agent => "Delete an agent",
     }
-    "/api/bots/:id/assign" {
-        POST routes::bots::assign_agent_work [body crate::routes::bots::AssignWorkRequest] => "Assign work to a peer bot",
+    "/api/bots/:id/messages" {
+        POST routes::bots::send_direct_message [body crate::routes::bots::DirectMessageRequest] => "Send a direct message to a peer bot",
     }
     "/api/bots/:id/resume" {
         POST routes::bots::resume_agent => "Resume a paused agent",

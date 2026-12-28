@@ -20,8 +20,8 @@ use support::signed::{serve, Signed};
 const SECRET: &str = "model-tiers-secret";
 const INBOX_INTRO: &str = "You received an inter-bot inbox message.";
 const DEFAULT_MODEL: &str = "gpt-6.3-astra";
-/// Operator-assigned work reaches the bot as the plain message, without the inbox intro.
-const ASSIGNED_WORK: &str = "assigned work: hello";
+/// A direct operator message reaches the bot as the plain message, without the inbox intro.
+const DIRECT_MESSAGE: &str = "direct message: hello";
 
 #[derive(Clone, Default)]
 struct Mock {
@@ -82,7 +82,8 @@ async fn completions(State(mock): State<Mock>, Json(body): Json<Value>) -> Strin
     let last_text = support::tool_llm::strip_sent_header(&last_text);
     let (label, reply_body) = if last["role"] == "tool" {
         ("operator", reply("Done.", None))
-    } else if last_text.starts_with(INBOX_INTRO) || last_text.lines().next() == Some(ASSIGNED_WORK)
+    } else if (last_text.starts_with(INBOX_INTRO) && last_text.contains("task:1"))
+        || last_text.lines().next() == Some(DIRECT_MESSAGE)
     {
         ("inbox", reply("ack", None))
     } else if last_text.starts_with("call ") {
@@ -195,48 +196,52 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
     }
 
     let before = mock.bodies("inbox").len();
-    api.post("/api/bots/mailer/assign", json!({"message": ASSIGNED_WORK}))
-        .await;
+    api.post(
+        "/api/bots/mailer/messages",
+        json!({"message": DIRECT_MESSAGE}),
+    )
+    .await;
     let inbox = mock.wait_for("inbox", before + 1).await[before].clone();
     assert_eq!(
         inbox["model"], DEFAULT_MODEL,
-        "the inbox path honours the tier as well"
+        "the direct chat honours the configured tier"
     );
-    evidence.insert("inbox:mailer".into(), inbox["model"].clone());
+    evidence.insert("direct:mailer".into(), inbox["model"].clone());
 
     let before = mock.bodies("inbox").len();
-    let assigned_pinned = api
+    let receipt = api
         .post(
-            "/api/bots/pinned-profile/assign",
-            json!({"message": ASSIGNED_WORK}),
+            "/api/bots/pinned-profile/messages",
+            json!({"message": DIRECT_MESSAGE}),
         )
         .await;
     let inbox_pinned = mock.wait_for("inbox", before + 1).await[before].clone();
     assert_eq!(
         inbox_pinned["model"], "gpt-4.1",
-        "a worker pinned with both profile_id and model keeps its model on /assign"
+        "a worker pinned with both profile_id and model keeps its model on /messages"
     );
     let pool = crate::support::server::open_db(home).await;
-    let stored_tier: Option<String> =
-        sqlx::query_scalar("SELECT assignment_tier FROM bot_messages WHERE id = ?")
-            .bind(
-                assigned_pinned["assignmentId"]
-                    .as_str()
-                    .expect("assignment id"),
-            )
-            .fetch_one(&pool)
-            .await
-            .expect("assignment_tier");
-    assert_eq!(stored_tier, None);
+    // Direct receipts now identify an assistant run, not a delegated inbox assignment.
+    let (profile, model, conversation): (String, String, String) = sqlx::query_as(
+        "SELECT fallback_profile_id, model, conversation_id FROM runtime_runs WHERE id = ?",
+    )
+    .bind(receipt["messageId"].as_str().expect("direct run id"))
+    .fetch_one(&pool)
+    .await
+    .expect("persisted direct run");
+    assert_eq!(profile, "tiers-mock");
+    assert_eq!(model, "gpt-4.1");
+    assert_eq!(conversation, receipt["conversationId"]);
     let pinned_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE slug = 'pinned-profile'")
         .fetch_one(&pool)
         .await
         .expect("pinned-profile id");
     let trace_model = crate::support::server::wait_until("pinned-profile trace span", || async {
         sqlx::query_scalar::<_, Option<String>>(
-            "SELECT model FROM trace_spans WHERE name = 'inbox: pinned-profile' AND agent_id = ? AND status = 'ok' ORDER BY started_at DESC LIMIT 1",
+            "SELECT model FROM trace_spans WHERE name = 'request' AND agent_id = ? AND conversation_id = ? AND status = 'ok' ORDER BY started_at DESC LIMIT 1",
         )
         .bind(&pinned_id)
+        .bind(&conversation)
         .fetch_optional(&pool)
         .await
         .expect("trace query")
@@ -277,7 +282,7 @@ async fn an_agents_tier_decides_the_model_of_its_turns() {
 }
 
 #[tokio::test]
-async fn queued_assignment_uses_the_originating_main_profile() {
+async fn queued_message_uses_the_originating_main_profile() {
     let home = tempfile::tempdir().expect("disposable home");
     rushdino_common::init::ensure_rushdino_dir_at(home.path()).expect("create home");
     seed_tier_agent(home.path(), "profile-worker", None, None, None, true).await;
@@ -354,16 +359,14 @@ async fn queued_assignment_uses_the_originating_main_profile() {
         run_id: Some(run_id),
         ..Default::default()
     };
-    let assigned = engine
-        .assign_work_to_agent(
-            rushdino_agent::AssignWorkInput {
-                agent_id: worker_id.clone(),
-                message: marker.into(),
-            },
-            Some(&ctx),
-        )
+    let sent = engine
+        .tool_registry()
+        .get("message_bot")
+        .unwrap()
+        .execute_with_context(&ctx, json!({"to":worker_id,"content":marker}))
         .await
-        .expect("assign work");
+        .expect("send peer message");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
     barrier.release();
     let inbox = support::eventually(
         || async {
@@ -396,7 +399,7 @@ async fn queued_assignment_uses_the_originating_main_profile() {
     assert_eq!(trace.1.as_deref(), Some("gpt-6.2-astra"));
     let profile: Option<String> =
         sqlx::query_scalar("SELECT assignment_profile_id FROM bot_messages WHERE id=?")
-            .bind(&assigned.assignment_id)
+            .bind(sent["message_id"].as_str().unwrap())
             .fetch_one(state.pool().as_ref())
             .await
             .unwrap();

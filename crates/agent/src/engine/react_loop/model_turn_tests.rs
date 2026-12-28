@@ -81,8 +81,8 @@ async fn stop_closes_provider_transport_before_headers_and_during_idle_streams()
                 space_binding: crate::space_binding::SpaceBinding::None,
                 root_run_id: None,
                 root_chat: None,
-                parent_context: None,
-                turn: TurnAuthority::Main,
+                trigger: Default::default(),
+                turn: TurnAuthority::Operator,
                 run_pool: Some(pool),
                 cancellation_token: Some(cancellation_token),
                 ..Default::default()

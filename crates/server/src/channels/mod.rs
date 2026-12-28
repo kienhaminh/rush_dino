@@ -19,6 +19,8 @@ mod records;
 mod reply_gate;
 mod review;
 mod routing;
+mod task_delivery;
+pub(crate) use task_delivery::deliver_task;
 pub(crate) mod telegram;
 
 use std::sync::{Arc, OnceLock};
@@ -29,8 +31,8 @@ use rushdino_common::Result;
 use crate::runtime_state::RuntimeState;
 
 pub(crate) use managed::{
-    ensure_roles_caller, list_channels_for_main, people_for_main, set_person_for_main,
-    set_seat_for_main,
+    ensure_roles_caller, list_channels_for_operator, people_for_operator, set_person_for_operator,
+    set_seat_for_operator,
 };
 pub(crate) use membership::remove_group_seats;
 pub(crate) use memory::{
@@ -192,6 +194,11 @@ async fn ingest_inner(
     if role == "blocked" {
         return hold("sender is blocked".to_owned()).await;
     }
+    if card_channel_id.is_none()
+        && task_delivery::channel_answer(pool, channel_platforms, channel_id, &inbound).await?
+    {
+        return Ok(IngestOutcome::Observed);
+    }
     let seats =
         records::seats_with_accounts(pool, channel_platforms, &channel.id, &channel.platform)
             .await?;
@@ -225,7 +232,7 @@ async fn ingest_inner(
         .get(&channel.platform)
         .map(|adapter| adapter.as_ref());
     let connection_id = platform
-        .and_then(|p| p.telegram_account_id(&inbound.bot_id))
+        .and_then(|p| p.telegram_account_id(&chosen.seat.bot_id))
         .map(|account| format!("telegram:{account}"));
     if inbound.kind != ChannelKind::Dm && chosen.attention == routing::Attention::Ambient {
         let engine_jev = engine.jev();

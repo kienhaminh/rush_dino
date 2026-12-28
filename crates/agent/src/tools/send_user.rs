@@ -61,9 +61,11 @@ impl TypedTool for SendUserTool {
     /// A group turn speaks in the group, with its answer or `group_chat` `send_message`. What
     /// it sent here would stay in the bot's own transcript, which nobody reads.
     fn offered(&self, ctx: &ToolContext) -> bool {
-        !ctx.conversation_id
-            .as_deref()
-            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
+        ctx.trigger != crate::runtime_context::RunTrigger::Heartbeat
+            && !ctx
+                .conversation_id
+                .as_deref()
+                .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some())
     }
 
     fn action_scope(&self, _args: &serde_json::Value) -> crate::ActionScope {
@@ -75,6 +77,23 @@ impl TypedTool for SendUserTool {
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if ctx.trigger == crate::runtime_context::RunTrigger::Heartbeat {
+            return Err(rushdino_common::AppError::Conflict(
+                "Return the heartbeat result for notification review.".into(),
+            ));
+        }
+        if args.is_final {
+            if let Some(run) = ctx.run_id.as_deref() {
+                if crate::tasks::TaskStore::new(self.pool.clone())
+                    .has_task_reply(run)
+                    .await?
+                {
+                    return Err(rushdino_common::AppError::Conflict(
+                        "The Board will deliver this result. End the turn.".into(),
+                    ));
+                }
+            }
+        }
         let ui_widget = match args.ui.as_deref() {
             Some(yaml) => Some(crate::tools::render_ui::build_ui_widget_from_yaml(
                 yaml, &args.text,

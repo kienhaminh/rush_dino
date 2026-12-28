@@ -103,7 +103,21 @@ pub(crate) async fn dispatch_tool_calls(
     let mut allowed: Vec<ToolCall> = Vec::new();
     let mut evidence: Option<String> = None;
 
+    // A final sent before a sibling create cannot be recalled after the batch commits.
+    let creates_work = calls
+        .iter()
+        .any(|c| c.name == "tasks" && c.arguments["action"] == "create");
     for mut call in calls {
+        if creates_work && call.name == "send_user" && call.arguments["final"] == true {
+            refused.push((
+                call,
+                crate::react_loop_guard::Refusal {
+                    kind: "conflicting_delivery",
+                    message: "Wait for task creation to finish before closing the request.".into(),
+                },
+            ));
+            continue;
+        }
         let tool = registry.get(&call.name);
         let max_per_turn = tool.as_ref().and_then(|tool| tool.max_calls_per_turn());
         let is_status_poll = tool

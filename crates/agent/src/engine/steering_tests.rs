@@ -199,7 +199,7 @@ async fn teammate_delta_absorbs_direct_message_bot_mid_turn_and_marks_processed(
 }
 
 #[tokio::test]
-async fn teammate_delta_absorbs_group_mention_without_operator_authority() {
+async fn teammate_delta_only_absorbs_group_mention_in_active_chain() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let alice = "00000000-0000-4000-8000-0000000000a1";
     let bob = "00000000-0000-4000-8000-0000000000b2";
@@ -236,13 +236,30 @@ async fn teammate_delta_absorbs_group_mention_without_operator_authority() {
         .await
         .unwrap();
 
-    let ctx = crate::runtime_context::ToolExecutionContext {
+    let mut ctx = crate::runtime_context::ToolExecutionContext {
         actor_id: bob.to_owned(),
         turn: crate::caller::TurnAuthority::Agent,
         conversation_id: Some(format!("group:g1:{bob}")),
         run_pool: Some(pool.clone()),
         ..Default::default()
     };
+    assert!(super::take_teammate_deltas(&ctx).await.unwrap().is_empty());
+    sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,kind,state,created_at,group_attempt) VALUES ('live','system:group',?,'group','group','processing','now','a')")
+        .bind(bob).execute(&*pool).await.unwrap();
+    sqlx::query("INSERT INTO group_wakes(message_id,group_id,group_message_id,bot_id,root_operator_id,created_at) VALUES ('live','g1','gm1',?,'op-2','now')")
+        .bind(bob).execute(&*pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO peer_inbox_runs(message_id,run_id,group_attempt) VALUES ('live','run-1','a')",
+    )
+    .execute(&*pool)
+    .await
+    .unwrap();
+    ctx.run_id = Some("run-1".into());
+    assert!(super::take_teammate_deltas(&ctx).await.unwrap().is_empty());
+    sqlx::query("UPDATE group_wakes SET root_operator_id='op-1' WHERE message_id='live'")
+        .execute(&*pool)
+        .await
+        .unwrap();
     let deltas = super::take_teammate_deltas(&ctx).await.unwrap();
     assert_eq!(deltas.len(), 1);
     assert!(deltas[0].content.contains(
@@ -259,7 +276,7 @@ async fn teammate_delta_absorbs_group_mention_without_operator_authority() {
 }
 
 #[tokio::test]
-async fn channel_background_and_subagent_turns_do_not_absorb_teammate_deltas() {
+async fn channel_background_and_delegated_turns_do_not_absorb_teammate_deltas() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     let alice = "00000000-0000-4000-8000-0000000000a1";
     let bob = "00000000-0000-4000-8000-0000000000b2";

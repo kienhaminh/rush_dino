@@ -31,6 +31,7 @@ pub mod skills;
 pub mod spaces;
 pub mod state;
 pub mod system;
+pub mod tasks;
 pub mod team_activity;
 pub mod telegram;
 pub mod traces;

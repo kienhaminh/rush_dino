@@ -2,6 +2,7 @@
 bash	Run a command in the terminal to check the installed version.
 memory	Recall an earlier discussion about our release and any saved preferences.
 update_plan	Show my current progress in the live status line.
+artifact	Save this report as a new Markdown document.
 space	Find my named project and list its saved deliverables.
 request_user_input	Ask me whether I prefer blue or orange before continuing.
 group_chat	Change the lead of our group chat and add a member.
@@ -12,7 +13,7 @@ manage_bots	Update the researcher bot's role description.
 routines	Create a recurring schedule for the bot to check the report weekly.
 channel_roles	From the operator chat, change a person’s role across the platform.
 generate_image	Draw a small watercolor fox and save the resulting PNG.
-message_bot	Ask the testing bot to run the checks and send back the results.
+tasks	Ask the testing bot to run the checks and send back the results.
 context_source	Read the exact attached file revision from this conversation and cite it.
 web_search	Find official articles about the latest version of Rust.
 web_fetch	Extract the text from the public documentation URL I provided.

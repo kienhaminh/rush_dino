@@ -14,7 +14,7 @@ fn context(id: &str) -> ToolExecutionContext {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     }
 }
@@ -52,7 +52,7 @@ async fn insert_message(
 }
 
 #[tokio::test]
-async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_are_scoped() {
+async fn recall_is_read_only_and_scoped_to_the_admitted_conversation() {
     let pool = test_pool().await;
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source) VALUES ('external-chat','External','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','user','local','external')").execute(pool.as_ref()).await.unwrap();
     sqlx::query("INSERT INTO conversations (id,title,created_at,updated_at,kind,owner_id,source,parent_id) VALUES ('agent-session','Agent Session','2026-09-25T00:00:00Z','2026-09-25T00:00:00Z','agent','local','agent','desktop')").execute(pool.as_ref()).await.unwrap();
@@ -72,44 +72,21 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         .await
         .unwrap();
     let local: Value = serde_json::from_str(&local).unwrap();
-    assert_eq!(local["items"].as_array().unwrap().len(), 3);
-    assert!(local["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v["source"] == "external" && v["messageId"] == "m2"));
-    assert!(local["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|v| v["source"] == "agent" && v["kind"] == "agent" && v["messageId"] == "m3"));
-    let read_agent = tool
+    assert_eq!(local["items"].as_array().unwrap().len(), 1);
+    assert_eq!(local["items"][0]["messageId"], "m1");
+    assert!(tool
         .run(
             &context("desktop"),
-            json!({"action":"read","conversationId":"agent-session"}),
+            json!({"action":"read","conversationId":"agent-session"})
         )
         .await
-        .unwrap();
-    let read_agent: Value = serde_json::from_str(&read_agent).unwrap();
-    assert_eq!(read_agent["items"][0]["messageId"], "m3");
-
-    // Memory is shared by every member (ADR 0047): a teammate, delegated or not, recalls the
-    // same history from the same conversation, agent sessions included.
-    let mut teammate = context("desktop");
-    teammate.actor_id = "bronto".into();
-    let mut delegated = teammate.clone();
-    delegated.delegation_depth = 1;
-    for member in [teammate, delegated] {
-        let results = tool
-            .run(
-                &member,
-                json!({"action":"search","query":"Research result"}),
-            )
-            .await
-            .unwrap();
-        let results: Value = serde_json::from_str(&results).unwrap();
-        assert_eq!(results, local);
-    }
+        .is_err());
+    let mut peer = context("desktop");
+    peer.internal_peer_message = Some(crate::runtime_context::PeerMessage::New);
+    assert!(tool
+        .run(&peer, json!({"action":"search","query":"Research result"}))
+        .await
+        .is_err());
     let external = tool
         .run(
             &context("external-chat"),
@@ -133,24 +110,6 @@ async fn recall_is_read_only_attributed_shared_by_members_and_external_sources_a
         )
         .await
         .is_err());
-    let page = tool
-        .run(
-            &context("desktop"),
-            json!({"action":"search","query":"Research result","limit":1}),
-        )
-        .await
-        .unwrap();
-    let page: Value = serde_json::from_str(&page).unwrap();
-    let next = tool
-        .run(&context("desktop"), json!({"action":"search","query":"Research result","limit":1,"before":page["nextBefore"]}))
-        .await
-        .unwrap();
-    let next: Value = serde_json::from_str(&next).unwrap();
-    assert_eq!(next["items"].as_array().unwrap().len(), 1);
-    assert_ne!(
-        next["items"][0]["messageId"], page["items"][0]["messageId"],
-        "equal timestamps must not lose or repeat messages"
-    );
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages")
         .fetch_one(pool.as_ref())
         .await
@@ -336,7 +295,7 @@ async fn search_quotes_fts_syntax_and_rejects_punctuation_only_input() {
 #[tokio::test]
 async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authority() {
     let pool = test_pool().await;
-    insert_conversation(&pool, "agent-long", "agent", "agent").await;
+    insert_conversation(&pool, "agent-long", "user", "session").await;
     insert_conversation(&pool, "external", "user", "external").await;
     let body = format!("{} unique-tail", "Tiếng Việt 🦕 ".repeat(900));
     insert_message(
@@ -353,7 +312,7 @@ async fn get_reads_entire_long_message_in_unicode_pages_without_widening_authori
     loop {
         let result = tool
             .run(
-                &context("desktop"),
+                &context("agent-long"),
                 json!({
                     "action":"get", "messageId":"long-evidence", "offset":offset
                 }),
@@ -610,7 +569,7 @@ async fn paired_dm_recall_excludes_non_dialogue_on_the_other_surface() {
         .run(&direct, json!({"action":"get","messageId":"dm-tool"}))
         .await
         .is_ok());
-    // Main Home retains its broad, unfiltered recall contract.
+    // Home can recall paired dialogue, never private tool messages.
     let mut home = context("desktop");
     home.operator_chat_id = Some("desktop".into());
     assert!(tool
@@ -620,7 +579,7 @@ async fn paired_dm_recall_excludes_non_dialogue_on_the_other_surface() {
     assert!(tool
         .run(&home, json!({"action":"get","messageId":"dm-tool"}))
         .await
-        .is_ok());
+        .is_err());
     direct.delegation_depth = 1;
     assert!(tool
         .run(&direct, json!({"action":"get","messageId":"dm-tool"}))

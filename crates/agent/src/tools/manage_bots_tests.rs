@@ -55,11 +55,42 @@ async fn setup() -> (tempfile::TempDir, Arc<AgentManager>, ManageBotsTool) {
     (dir, manager, tool)
 }
 
-fn main_operator_turn() -> ToolExecutionContext {
+async fn authorization_provider() -> std::sync::Arc<rushdino_providers::Provider> {
+    use axum::{routing::post, Json, Router};
+    use rushdino_providers::{CompletionsProvider, Provider};
+    use serde_json::{json, Value};
+    async fn review(Json(body): Json<Value>) -> String {
+        assert!(body["tools"].is_null());
+        let input: Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert!(input["operator_message"].is_string());
+        let decision = json!({"authorized":true}).to_string();
+        let chunk = json!({"choices":[{"delta":{"content":decision},"finish_reason":"stop"}]});
+        format!("data: {chunk}\n\ndata: [DONE]\n\n")
+    }
+    let app = Router::new().route("/chat/completions", post(review));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    std::sync::Arc::new(Provider::OpenRouter(CompletionsProvider::new(
+        format!("http://{addr}"),
+        "test".into(),
+        None,
+        None,
+    )))
+}
+
+async fn reviewed_turn(manager: &AgentManager, text: &str) -> ToolExecutionContext {
+    let mut ctx = proposal_context(manager, "conv-desktop", "source", text);
+    ctx.turn_provider = Some(authorization_provider().await);
+    ctx
+}
+
+fn operator_turn() -> ToolExecutionContext {
     ToolExecutionContext {
         actor_id: "main".to_owned(),
         actor_is_main: true,
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         desktop_turn: true,
         conversation_id: Some("conv-desktop".to_owned()),
         ..Default::default()
@@ -97,7 +128,11 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
         .await
         .unwrap();
 
-    let main_ctx = main_operator_turn();
+    let main_ctx = reviewed_turn(
+        &manager,
+        "Rename Paper Raptor to Linh and make her a Writer.",
+    )
+    .await;
 
     let updated_raw = tool
         .execute_with_context(
@@ -151,7 +186,11 @@ async fn main_updates_bot_display_name_preserving_all_other_fields() {
 #[tokio::test]
 async fn main_creates_agent_validates_capabilities_and_rejects_missing_or_duplicate() {
     let (_dir, manager, tool) = setup().await;
-    let main_ctx = main_operator_turn();
+    let main_ctx = reviewed_turn(
+        &manager,
+        "Create Minh as a Tech Researcher with writing skills.",
+    )
+    .await;
 
     // Create succeeds for Main.
     let created_raw = tool
@@ -257,15 +296,15 @@ async fn administration_refuses_peer_channel_and_background_callers() {
     let disallowed = [
         ToolExecutionContext {
             action_request: Some("> Create a new bot".into()),
-            ..main_operator_turn()
+            ..operator_turn()
         },
         ToolExecutionContext {
             telegram_card_dm_id: Some("dm".into()),
-            ..main_operator_turn()
+            ..operator_turn()
         },
         ToolExecutionContext {
             channel_receipt_id: Some("receipt".into()),
-            ..main_operator_turn()
+            ..operator_turn()
         },
         ToolExecutionContext {
             actor_id: "scout".to_owned(),
@@ -282,7 +321,7 @@ async fn administration_refuses_peer_channel_and_background_callers() {
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
@@ -295,7 +334,7 @@ async fn administration_refuses_peer_channel_and_background_callers() {
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             delegation_depth: 1,
             ..Default::default()
         },
@@ -341,13 +380,13 @@ async fn administration_refuses_peer_channel_and_background_callers() {
 #[tokio::test]
 async fn only_direct_operator_chats_are_offered_the_tool() {
     let (_dir, _manager, tool) = setup().await;
-    assert!(Tool::offered(&tool, &main_operator_turn()));
+    assert!(Tool::offered(&tool, &operator_turn()));
     // External channels and background turns never see `manage_bots`.
     for ctx in [
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             conversation_id: Some("channel-tg-1".to_owned()),
             ..Default::default()
         },
@@ -370,7 +409,7 @@ async fn only_direct_operator_chats_are_offered_the_tool() {
         ToolExecutionContext {
             actor_id: "main".to_owned(),
             actor_is_main: true,
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             delegation_depth: 1,
             ..Default::default()
         },
@@ -382,11 +421,15 @@ async fn only_direct_operator_chats_are_offered_the_tool() {
 #[tokio::test]
 async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
     let (_dir, manager, tool) = setup().await;
+    let mut bot = crate::agent_manager::default_main_template();
+    bot.id = "pm".into();
+    manager.save_bot(&bot).await.unwrap();
+    let pm = manager.resolve("pm").unwrap();
     let home = ToolExecutionContext {
-        actor_id: "pm".into(),
+        actor_id: pm.clone(),
         turn: TurnAuthority::Agent,
         desktop_turn: true,
-        operator_chat_id: Some("desktop-peer:pm".into()),
+        operator_chat_id: Some(format!("desktop-peer:{pm}")),
         action_request: Some("Create a writer".into()),
         ..Default::default()
     };
@@ -403,7 +446,14 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
     {
         let ctx = &home;
         assert!(Tool::offered(&tool, ctx));
-        for action in ["delete", "get", "update", "resume"] {
+        let public = tool
+            .execute_with_context(ctx, json!({"action":"get","agent_id":"main"}))
+            .await
+            .unwrap();
+        let roster: Value = serde_json::from_str(&public).unwrap();
+        assert_eq!(roster["is_main"], true);
+        assert!(roster.get("system_prompt").is_none());
+        for action in ["delete", "update", "resume"] {
             let result = tool
                 .execute_with_context(ctx, json!({"action":action, "agent_id":"main"}))
                 .await;
@@ -431,11 +481,11 @@ async fn direct_peers_cannot_reuse_admin_calls_or_act_on_relayed_requests() {
         },
         ToolExecutionContext {
             desktop_turn: false,
-            ..main_operator_turn()
+            ..operator_turn()
         },
         ToolExecutionContext {
             operator_chat_id: Some("telegram-dm:main:123:456".into()),
-            ..main_operator_turn()
+            ..operator_turn()
         },
         ToolExecutionContext {
             hop_count: 1,
@@ -491,7 +541,7 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
     let home = format!("desktop-peer:{pm}");
     let ctx = ToolExecutionContext {
         actor_id: pm.clone(),
-        turn: TurnAuthority::Agent,
+        turn: TurnAuthority::Operator,
         desktop_turn: true,
         operator_chat_id: Some(home.clone()),
         conversation_id: Some("inbox:pm".into()),
@@ -530,8 +580,8 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
         json!({"action":"delete","agent_ids":[dev,pm]}),
         json!({"action":"delete","agent_ids":[dev,"main"]}),
         json!({"action":"get","agent_id":"pm"}),
-        json!({"action":"update","agent_id":"MAIN","system_prompt":"Test"}),
-        json!({"action":"update","agent_id":"PM","system_prompt":"Test"}),
+        json!({"action":"update","agent_id":"main","system_prompt":"Test"}),
+        json!({"action":"update","agent_id":"pm","system_prompt":"Test"}),
     ] {
         let err = tool
             .execute_with_context(&ctx, args.clone())
@@ -545,8 +595,9 @@ async fn desktop_peer_can_inspect_other_peers_but_cannot_bypass_protections() {
 #[tokio::test]
 async fn create_takes_lists_and_closed_choices() {
     let (_dir, manager, tool) = setup().await;
+    let ctx = reviewed_turn(&manager, "Create Lan as a writer and adjust model effort.").await;
     tool.execute_with_context(
-        &main_operator_turn(),
+        &ctx,
         json!({
             "action": "create",
             "agent_id": "lan-writer",
@@ -569,7 +620,7 @@ async fn create_takes_lists_and_closed_choices() {
 
     // `default` clears the bot's own effort.
     tool.execute_with_context(
-        &main_operator_turn(),
+        &ctx,
         json!({"action": "update", "agent_id": "lan-writer", "effort": "default"}),
     )
     .await
@@ -578,7 +629,7 @@ async fn create_takes_lists_and_closed_choices() {
 
     let unknown_tier = tool
         .execute_with_context(
-            &main_operator_turn(),
+            &ctx,
             json!({"action": "update", "agent_id": "lan-writer", "model_tier": "huge"}),
         )
         .await;
@@ -588,7 +639,7 @@ async fn create_takes_lists_and_closed_choices() {
 #[tokio::test]
 async fn title_and_duties_can_change_independently() {
     let (_dir, manager, tool) = setup().await;
-    let ctx = main_operator_turn();
+    let ctx = reviewed_turn(&manager, "Create June and update the title and duties.").await;
     let body = "## Approach\n\nMethodical and concise.\n\n## Responsibilities\n\nImplement and test changes.";
     let created = tool
         .execute_with_context(
@@ -654,7 +705,10 @@ async fn destructive_actions_require_matched_current_input_and_an_isolated_decis
     let mut bot = crate::agent_manager::default_main_template();
     bot.id = "dev".to_string();
     manager.save_bot(&bot).await.unwrap();
-    let ctx = main_operator_turn();
+    let ctx = ToolExecutionContext {
+        actor_id: manager.get_main().id,
+        ..operator_turn()
+    };
     let delete = json!({"action":"delete","agent_id":manager.resolve("dev").unwrap()});
     for conversation in [None, Some("other"), Some("conv-desktop")] {
         if let Some(chat) = conversation {
@@ -675,13 +729,21 @@ async fn destructive_actions_require_matched_current_input_and_an_isolated_decis
         if conversation == Some("conv-desktop") {
             assert!(matches!(err, AppError::Provider(_)), "{err}");
         } else {
-            assert!(matches!(err, AppError::Validation(_)), "{err}");
+            assert!(
+                matches!(
+                    err,
+                    AppError::Refused {
+                        code: "direct_request_required",
+                        ..
+                    }
+                ),
+                "{err}"
+            );
         }
     }
     for args in [
         json!({"action":"delete","agent_ids":[]}),
         json!({"action":"delete","agent_id":"dev","agent_ids":["dev"]}),
-        json!({"action":"delete","agent_ids":["dev","main"]}),
         json!({"action":"delete","agent_ids":["dev","missing"]}),
         json!({"action":"delete","agent_id":"../dev"}),
         json!({"action":"delete","agent_id":"Dev"}),
@@ -691,6 +753,17 @@ async fn destructive_actions_require_matched_current_input_and_an_isolated_decis
         let err = tool.execute_with_context(&ctx, args).await.unwrap_err();
         assert!(matches!(err, AppError::Validation(_)), "{err}");
     }
+    let err = tool
+        .execute_with_context(&ctx, json!({"action":"delete","agent_ids":["dev","main"]}))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AppError::Refused {
+            code: "protected_bot",
+            ..
+        }
+    ));
     assert!(manager.get("dev").is_some());
 }
 
@@ -793,10 +866,7 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
 
 #[test]
 fn name_and_title_schemas_allow_hyphenated_words_and_reject_combined_labels() {
-    for spec in [
-        &crate::tool_catalog::MANAGE_BOTS,
-        &crate::tool_catalog::MANAGE_BOTS_PEER,
-    ] {
+    for spec in [&crate::tool_catalog::MANAGE_BOTS] {
         for key in ["display_name", "team_role"] {
             let schema = &spec.parameters["properties"][key];
             let pattern = regex::Regex::new(schema["pattern"].as_str().unwrap()).unwrap();
@@ -827,7 +897,7 @@ fn name_and_title_schemas_allow_hyphenated_words_and_reject_combined_labels() {
 #[tokio::test]
 async fn create_and_update_validate_display_name_and_team_role() {
     let (_dir, manager, tool) = setup().await;
-    let ctx = main_operator_turn();
+    let ctx = reviewed_turn(&manager, "Create Minh and update the media team role.").await;
 
     // Missing display_name or team_role is rejected on create.
     for missing in [
@@ -973,7 +1043,11 @@ async fn create_and_update_validate_display_name_and_team_role() {
 #[tokio::test]
 async fn checked_profile_edits_preserve_unrelated_fields_and_reject_incomplete_actions() {
     let (dir, manager, tool) = setup().await;
-    let ctx = main_operator_turn();
+    let ctx = reviewed_turn(
+        &manager,
+        "Create Mai as Reviewer and revise the instructions.",
+    )
+    .await;
     for args in [
         json!({"action":"create","slug":"Bad slug","display_name":"B","team_role":"Editor"}),
         json!({"action":"create","slug":"desktop","display_name":"B","team_role":"Editor"}),
@@ -1045,4 +1119,102 @@ async fn checked_profile_edits_preserve_unrelated_fields_and_reject_incomplete_a
     assert_eq!(after["profile"], original["profile"]);
     assert_eq!(after["temperament"], original["temperament"]);
     assert_eq!(manager.get(id).unwrap().slug, "mai-review");
+}
+
+fn proposal_context(
+    manager: &AgentManager,
+    chat: &str,
+    id: &str,
+    text: &str,
+) -> ToolExecutionContext {
+    let mut ctx = operator_turn();
+    ctx.actor_id = manager.get_main().id;
+    ctx.conversation_id = Some(chat.to_owned());
+    ctx.operator_messages
+        .write()
+        .unwrap()
+        .push(crate::runtime_context::OperatorMessage {
+            id: id.to_owned(),
+            text: text.to_owned(),
+            conversation_id: chat.to_owned(),
+            said_at: chrono::Utc::now(),
+        });
+    ctx
+}
+
+fn specialist() -> Value {
+    json!({"action":"propose","slug":"mai-editor","display_name":"Mai","team_role":"Editor","description":"Review weekly articles","system_prompt":"Check every article against its sources."})
+}
+
+#[tokio::test]
+async fn proposals_merge_without_exposing_the_other_chat_and_approval_is_single_use() {
+    let (_dir, manager, tool) = setup().await;
+    let first = proposal_context(&manager, "direct", "a", "We edit articles every week.");
+    let second = proposal_context(&manager, "other", "b", "We edit articles every week.");
+    let submit = |v: Value| serde_json::from_value::<ManageBotsArgs>(v).unwrap();
+    let result = tool.call(&first, submit(specialist())).await.unwrap();
+    let duplicate = tool.call(&second, submit(specialist())).await.unwrap();
+    assert_eq!(duplicate, json!({"duplicate":true,"proposal_id":null}));
+    let list = tool
+        .call(&first, submit(json!({"action":"proposals"})))
+        .await
+        .unwrap();
+    assert_eq!(list["items"], json!([result]));
+    assert!(manager.get("mai-editor").is_none());
+    let approve = json!({"action":"approve","proposal_id":result["proposal_id"]});
+    let phrase = result["approval"][1].as_str().unwrap();
+    let other = proposal_context(&manager, "other", "c", phrase);
+    assert!(tool.call(&other, submit(approve.clone())).await.is_err());
+    let mut relayed = proposal_context(&manager, "direct", "d", phrase);
+    relayed.hop_count = 1;
+    assert!(tool.call(&relayed, submit(approve.clone())).await.is_err());
+    let vague = proposal_context(&manager, "direct", "e", "ok");
+    assert!(tool.call(&vague, submit(approve.clone())).await.is_err());
+    let mut exact = proposal_context(&manager, "direct", "f", phrase);
+    exact.turn_provider = Some(authorization_provider().await);
+    let (left, right) = tokio::join!(
+        tool.call(&exact, submit(approve.clone())),
+        tool.call(&exact, submit(approve))
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    assert_eq!(
+        manager.get("mai-editor").unwrap().description,
+        "Review weekly articles"
+    );
+}
+
+#[tokio::test]
+async fn changed_scope_requires_fresh_approval() {
+    let (_dir, manager, tool) = setup().await;
+    let ctx = proposal_context(&manager, "direct", "a", "Articles");
+    let submit = |v: Value| serde_json::from_value::<ManageBotsArgs>(v).unwrap();
+    let original = tool.call(&ctx, submit(specialist())).await.unwrap();
+    let reject = proposal_context(
+        &manager,
+        "direct",
+        "b",
+        original["rejection"][0].as_str().unwrap(),
+    );
+    tool.call(
+        &reject,
+        submit(json!({"action":"reject","proposal_id":original["proposal_id"]})),
+    )
+    .await
+    .unwrap();
+    let mut edited = specialist();
+    edited["description"] = json!("Review weekly interviews");
+    let replacement = tool.call(&ctx, submit(edited)).await.unwrap();
+    let old = proposal_context(
+        &manager,
+        "direct",
+        "c",
+        original["approval"][0].as_str().unwrap(),
+    );
+    for id in [&original["proposal_id"], &replacement["proposal_id"]] {
+        assert!(tool
+            .call(&old, submit(json!({"action":"approve","proposal_id":id})))
+            .await
+            .is_err());
+    }
+    assert!(manager.get("mai-editor").is_none());
 }

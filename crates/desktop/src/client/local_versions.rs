@@ -1,6 +1,7 @@
 //! Earlier versions of the pages, tables, Office files and canvas frames in My Space: what one
 //! held after each save, kept on this computer so the user can look at one and put it back. They
 //! belong to the folder, not to a server, and go when the file is deleted.
+pub(super) mod sections;
 use super::{ApiClient, ApiError, local_disk, local_spaces};
 use crate::models::spaces::{PageVersion, SavedBy, has_versions, is_office};
 use chrono::{SecondsFormat, Utc};
@@ -34,6 +35,8 @@ struct KeptVersion {
     version: PageVersion,
     /// The digest that names the file with what it held; equal versions share one.
     text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    patch: Option<sections::Record>,
 }
 
 fn digest(parts: &[&[u8]]) -> String {
@@ -64,11 +67,23 @@ fn index(dir: &Path) -> PageVersions {
 }
 
 /// Adds `held` as the newest version, unless it is what the newest one already holds.
-fn keep(root: &Path, path: &str, held: &[u8], by: SavedBy, saved_at: String) -> Result<(), String> {
+fn keep(
+    root: &Path,
+    path: &str,
+    held: &[u8],
+    by: SavedBy,
+    saved_at: String,
+    patch: Option<sections::Record>,
+) -> Result<(), String> {
     let dir = page_folder(root, path);
     let mut index = index(&dir);
     let name = digest(&[held]);
-    if index.versions.last().is_some_and(|kept| kept.text == name) {
+    if index.versions.last().is_some_and(|kept| {
+        kept.text == name
+            && (kept.version.saved_at == saved_at
+                || crate::models::spaces::FileKind::from_name(path)
+                    != crate::models::spaces::FileKind::Doc)
+    }) {
         return Ok(());
     }
     let file = dir.join(&name);
@@ -84,6 +99,7 @@ fn keep(root: &Path, path: &str, held: &[u8], by: SavedBy, saved_at: String) -> 
             size: held.len() as u64,
         },
         text: name,
+        patch,
     });
     let most = match is_office(path) {
         true => MAX_OFFICE_BYTES,
@@ -167,15 +183,28 @@ pub(super) fn keeping<T>(
     by: SavedBy,
     save: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
+    keeping_patch(root, path, hold, by, None, save)
+}
+
+pub(super) fn keeping_patch<T>(
+    root: &Path,
+    path: &str,
+    hold: &[u8],
+    by: SavedBy,
+    patch: Option<sections::Record>,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     if !has_versions(path) {
         return save();
     }
     let before = found(root, path);
     let saved = save()?;
-    if let Err(e) = before
-        .unwrap_or(Ok(()))
-        .and_then(|()| keep(root, path, hold, by, now()))
-    {
+    if let Err(e) = before.unwrap_or(Ok(())).and_then(|()| {
+        let at = local_disk::inspect(root, path)
+            .map(|info| info.2)
+            .unwrap_or_else(|_| now());
+        keep(root, path, hold, by, at, patch)
+    }) {
         log::warn!("page version not kept: {e}");
     }
     Ok(saved)
@@ -190,7 +219,7 @@ fn now() -> String {
 fn found(root: &Path, path: &str) -> Option<Result<(), String>> {
     let (held, saved_at) = local_disk::whole(root, path).ok()?;
     let is_readable = is_office(path) || std::str::from_utf8(&held).is_ok();
-    is_readable.then(|| keep(root, path, &held, SavedBy::Elsewhere, saved_at))
+    is_readable.then(|| keep(root, path, &held, SavedBy::Elsewhere, saved_at, None))
 }
 
 /// Where what the file held in one of its versions is.
@@ -316,10 +345,10 @@ mod tests {
                 (SavedBy::You, "first".to_owned()),
             ]
         );
-        // Only pages have versions, and a save that fails leaves none.
+        // Markdown also keeps versions. A save that fails leaves none.
         fs::write(root.join("notes.md"), "a").unwrap();
         save(&root, "notes.md", "b", SavedBy::You);
-        assert!(page(&root, "notes.md").is_empty());
+        assert_eq!(page(&root, "notes.md").len(), 2);
         assert!(
             keeping(&root, "new.html", b"x", SavedBy::You, || Err::<(), _>(
                 "disk full".into()

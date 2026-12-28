@@ -309,3 +309,76 @@ async fn a_new_device_must_account_for_the_requested_frames_before_reporting_a_d
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn task_reads_require_the_same_live_run_and_revision_until_device_completion() {
+    let _payloads = PAYLOADS.lock().await;
+    let (_temp, pool) = linked().await;
+    sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,execution_conversation_id,goal,status,run_id,lease_token,lease_expires_at)
+        VALUES('t','key','1','{}','owner','bot','chat','review','in_progress','run','lease',unixepoch()+120)")
+        .execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO task_file_access(task_id,path,local_id,size,modified_at,grant_hash)
+        SELECT 't',path,local_id,size,modified_at,token_hash
+        FROM space_local_entries JOIN space_local_grants USING(space_id) WHERE path='talk.mp4'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ctx = rushdino_agent::ToolContext {
+        actor_id: "bot".into(),
+        conversation_id: Some("chat".into()),
+        trigger: rushdino_agent::runtime_context::RunTrigger::Task,
+        run_id: Some("run".into()),
+        turn: rushdino_agent::caller::TurnAuthority::Background,
+        ..Default::default()
+    };
+    let enqueue_frames = |op| enqueue_for_turn(&pool, "s", "talk.mp4", op, frames(vec![], 2), &ctx);
+    sqlx::query("UPDATE space_local_entries SET size=9001 WHERE path='talk.mp4'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(enqueue_frames("wrong-revision").await.is_err());
+    sqlx::query("UPDATE space_local_entries SET size=9000 WHERE path='talk.mp4'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    enqueue_frames("queued").await.unwrap();
+    sqlx::query("UPDATE tasks SET lease_expires_at=unixepoch()-1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(claim(&pool, true).await.is_null());
+    sqlx::query("UPDATE tasks SET lease_expires_at=unixepoch()+120")
+        .execute(&pool)
+        .await
+        .unwrap();
+    enqueue_frames("running").await.unwrap();
+    let job = claim(&pool, true).await;
+    assert_eq!(job["kind"], "frames");
+    let _ = execute(&pool, "s", request("renew", Some(&job)))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET lease_expires_at=unixepoch()-1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(execute(&pool, "s", request("renew", Some(&job)))
+        .await
+        .is_err());
+    assert!(complete(&pool, &job, "failed", |_| {}).await.is_err());
+    sqlx::query("UPDATE tasks SET run_id='next',execution_conversation_id='other',lease_expires_at=unixepoch()+120")
+        .execute(&pool).await.unwrap();
+    assert!(enqueue_frames("old-run").await.is_err());
+    assert!(execute(&pool, "s", request("renew", Some(&job)))
+        .await
+        .is_err());
+    assert!(complete(&pool, &job, "failed", |_| {}).await.is_err());
+    assert!(claim(&pool, true).await.is_null());
+    let invalid: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM space_local_jobs WHERE state='invalidated'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(invalid, 2);
+}

@@ -327,7 +327,7 @@ impl BrowserService {
                 "a turn from an outside channel cannot use the operator's browser",
             ));
         }
-        let session = self.session_for(ctx.actor_or_main());
+        let session = self.session_for(ctx.actor());
         session.touch();
         let mut tab = session.tab.lock().await;
         let result = self.run_in_tab(ctx, &session, &mut tab, action).await;

@@ -13,9 +13,9 @@ use crate::{
     },
 };
 
-/// Direct operator turns on Home, general sessions and paired Telegram DMs run as `TurnAuthority::Main`.
+/// Direct operator turns on Home, general sessions and paired Telegram DMs run as `TurnAuthority::Operator`.
 /// Background sessions always get `TurnAuthority::Background`, and untrusted admissions or external
-/// channels (`source == "channel"`) never receive `TurnAuthority::Main` authority (ADR 0064, 0013).
+/// channels (`source == "channel"`) never receive `TurnAuthority::Operator` authority (ADR 0064, 0013).
 pub(super) fn resolve_turn(
     origin: AdmissionOrigin,
     background: Option<BackgroundKind>,
@@ -25,17 +25,12 @@ pub(super) fn resolve_turn(
         return TurnAuthority::Background;
     }
     match (origin, conversation_source) {
-        (AdmissionOrigin::DirectOperator, Some("desktop" | "session" | TELEGRAM_DM_SOURCE)) => {
-            TurnAuthority::Main
-        }
-        (AdmissionOrigin::DirectOperator, _) => TurnAuthority::Agent,
         (
-            AdmissionOrigin::Untrusted
-            | AdmissionOrigin::Routine(_)
-            | AdmissionOrigin::TelegramCardSelection
-            | AdmissionOrigin::ChannelMessage(_),
-            _,
-        ) => TurnAuthority::Agent,
+            AdmissionOrigin::DirectOperator,
+            Some("desktop" | "desktop_peer" | "session" | TELEGRAM_DM_SOURCE),
+        ) => TurnAuthority::Operator,
+        (AdmissionOrigin::DirectOperator, _) => TurnAuthority::Agent,
+        (AdmissionOrigin::Untrusted, _) => TurnAuthority::Agent,
     }
 }
 
@@ -43,6 +38,7 @@ impl AgentEngine {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn prepare_assistant_turn(
         &self,
+        bot: &crate::AgentTemplate,
         run_id: &str,
         conversation_id: &str,
         user_input: &str,
@@ -80,19 +76,15 @@ impl AgentEngine {
         let model_key = format!("{provider_name}/{model}");
         let turn = resolve_turn(origin, background, source.as_deref());
         let speaks_for_user = caller::agent_turn(user_input).is_none();
-        let main = self.agent_manager.get_main();
-        let operator_chat_id = (turn == TurnAuthority::Main
+        let operator_chat_id = (turn == TurnAuthority::Operator
             && speaks_for_user
             && (conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
-                || crate::operator_chat::is_dm(&main.id, conversation_id)))
+                || conversation_id == crate::operator_chat::home_id(&bot.id)
+                || crate::operator_chat::is_dm(&bot.id, conversation_id)))
         .then_some(conversation_id);
-        let request_id = match origin {
-            AdmissionOrigin::ChannelMessage(receipt) => receipt.to_string(),
-            _ => run_id.to_owned(),
-        };
+        let request_id = run_id.to_owned();
         excluded_ids.push(request_id.clone());
-        let outside = source.as_deref() == Some("channel")
-            || origin == AdmissionOrigin::TelegramCardSelection;
+        let outside = source.as_deref() == Some("channel");
         let (mut prior_history, space_binding) = tokio::try_join!(
             crate::engine::turn_pipeline::prepare_prior_history(
                 &self.conversation,
@@ -110,23 +102,25 @@ impl AgentEngine {
             Some(kind) => self.background_tooling(kind),
             None => self.session_ctx.workspace(),
         });
-        let desktop_turn = turn == TurnAuthority::Main
+        let desktop_turn = turn == TurnAuthority::Operator
             && speaks_for_user
-            && matches!(source.as_deref(), Some("desktop" | "session"));
+            && matches!(
+                source.as_deref(),
+                Some("desktop" | "desktop_peer" | "session")
+            );
         let system_message = TurnContext {
-            bot: &main,
+            bot,
             scope: TurnEnvelope {
                 policy_key: run_id,
                 chat: conversation_id,
                 mission: mission_id,
                 space: &space_binding,
-                receipt: matches!(origin, AdmissionOrigin::ChannelMessage(_))
-                    .then_some(request_id.as_str()),
+                receipt: None,
                 audience: if outside {
                     Audience::Outside
                 } else if desktop_turn {
                     Audience::DesktopMain
-                } else if turn == TurnAuthority::Main {
+                } else if turn == TurnAuthority::Operator {
                     Audience::Personal
                 } else {
                     Audience::Team
@@ -147,7 +141,7 @@ impl AgentEngine {
         .await?;
         use crate::bot_identity::TurnService;
         if origin == AdmissionOrigin::DirectOperator
-            && turn == TurnAuthority::Main
+            && turn == TurnAuthority::Operator
             && speaks_for_user
             && conversation_id == rushdino_common::models::DESKTOP_CONVERSATION_ID
             && crate::fresh_bootstrap::is_pending(&self.pool).await?
@@ -163,17 +157,19 @@ impl AgentEngine {
         let service = match source.as_deref() {
             Some("channel") => crate::channel_turn::channel_of_conversation(conversation_id)
                 .map_or(TurnService::Internal, TurnService::Channel),
-            Some(TELEGRAM_DM_SOURCE) if crate::operator_chat::is_dm(&main.id, conversation_id) => {
+            Some(TELEGRAM_DM_SOURCE) if crate::operator_chat::is_dm(&bot.id, conversation_id) => {
                 TurnService::TelegramDm
             }
-            Some("desktop" | "session") if origin == AdmissionOrigin::DirectOperator => {
+            Some("desktop" | "desktop_peer" | "session")
+                if origin == AdmissionOrigin::DirectOperator =>
+            {
                 TurnService::Desktop
             }
             _ => TurnService::Internal,
         };
-        let identity = service.resolve(&self.pool, &main.id).await?;
+        let identity = service.resolve(&self.pool, &bot.id).await?;
         if let Some(trace) = crate::tracing::scope::current() {
-            crate::bot_identity::bind_turn(&trace, &main.id, &identity, &request_id).await;
+            crate::bot_identity::bind_turn(&trace, &bot.id, &identity, &request_id).await;
         }
         let mut user_msg = Message::new(request_id, Role::User, user_input);
         user_msg.created_at = chrono::DateTime::parse_from_rfc3339(&run_snapshot.created_at)

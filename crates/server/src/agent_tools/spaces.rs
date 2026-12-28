@@ -9,6 +9,7 @@ use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::spaces::{
+    browse::{Browse, Kind},
     kinds::NewFileKind,
     local_jobs::{self, CellEdit, Content, Creation, TextEdit},
     SpaceStore,
@@ -29,9 +30,10 @@ pub enum SpaceAction {
     ListSpaces,
     /// Resolve the current Space or ensure the personal Space for a delivery with no specified destination. Use its id as space_id.
     DefaultSpace,
-    /// The Space's tree: folders and files with kinds (a `*.canvas` folder is one canvas, a
-    /// `*.slides` folder one deck).
-    ListFiles,
+    /// List one folder in the last desktop catalog.
+    List,
+    /// Search the catalog recursively by path fragment or kind.
+    Search,
     /// Queue a read on the desktop of a text, PDF or Office file.
     ReadFile,
     /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
@@ -53,7 +55,7 @@ pub enum SpaceAction {
     CreateFile,
 }
 
-/// Default bounded long-poll wait for `local_job_status` when `wait_ms` is omitted.
+/// Bounded wait for device receipts, including saves made in direct chat.
 const DEFAULT_STATUS_WAIT_MS: u64 = 3_000;
 /// `view_page` waits for the picture itself: it can only be shown with the call that asked.
 const DEFAULT_VIEW_WAIT_MS: u64 = 10_000;
@@ -66,7 +68,8 @@ impl SpaceAction {
         match self {
             Self::ListSpaces
             | Self::DefaultSpace
-            | Self::ListFiles
+            | Self::List
+            | Self::Search
             | Self::ReadFile
             | Self::ViewPage
             | Self::EnqueueLocalCheck
@@ -104,6 +107,10 @@ pub struct SpaceArgs {
     pub space_id: Option<String>,
     /// Path relative to My Space, e.g. notes.md.
     pub path: Option<String>,
+    /// Case-insensitive name or path fragment (search).
+    pub query: Option<String>,
+    /// next_cursor from the previous list or search with the same arguments.
+    pub cursor: Option<String>,
     /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
     /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
     /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
@@ -116,6 +123,10 @@ pub struct SpaceArgs {
     /// Replacements for edit_file, applied in order to the file as it is then; if one fails none is
     /// written
     pub edits: Option<Vec<TextEdit>>,
+    pub file_id: Option<String>,
+    pub region_id: Option<String>,
+    pub region_hash: Option<String>,
+    pub base_revision: Option<String>,
     /// What to put into the cells of an .xlsx file, by cell (edit_file)
     pub cells: Option<Vec<CellEdit>>,
     /// New path relative to My Space, with the name and ending (move_file, copy_file)
@@ -145,10 +156,10 @@ pub struct SpaceArgs {
     /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
     /// file (exact filename), canvas, slides, svg_frame (inside a canvas or page), song, video or doc (create_file)
-    pub kind: Option<NewFileKind>,
+    pub kind: Option<Kind>,
     /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
-    /// Optional bounded wait in milliseconds for `local_job_status` (default 3000) and `view_page`
+    /// Optional wait in milliseconds for direct saves, `local_job_status` (default 3000) and `view_page`
     /// (default 10000). Cap 60000 for running renders, 10000 otherwise. Zero returns immediately.
     pub wait_ms: Option<u64>,
 }
@@ -183,7 +194,7 @@ impl TypedTool for SpaceTool {
         parse_action(args).is_some_and(|a| a.is_read_only())
     }
 
-    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
+    fn allows_read_only(&self, args: &Value) -> bool {
         parse_action(args).is_some_and(|a| a.is_read_only())
     }
 
@@ -240,6 +251,9 @@ pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: b
         return;
     }
     let is_done = job["state"] == "completed" && job["result"] != "failed";
+    if !is_done || matches!(job["result"].as_str(), Some("changed" | "unavailable")) {
+        return;
+    }
     let job_path = match job["kind"].as_str() {
         // What there is to open is what was made of it, or nothing any more.
         Some("trash") if is_done => None,
@@ -306,7 +320,58 @@ pub(super) fn spotlight_read_result(ctx: &ToolContext, job: &mut Value) {
     }
 }
 
+pub(super) fn direct_save_run(ctx: &ToolContext) -> Option<&str> {
+    if ctx.trigger == rushdino_agent::runtime_context::RunTrigger::UserMessage
+        && rushdino_agent::team_ops::is_operator_turn(ctx)
+    {
+        return ctx.run_id.as_deref();
+    }
+    None
+}
+
 impl SpaceTool {
+    // A fast device can return the receipt without another model request.
+    // A timeout still returns the durable operation ID for later checks.
+    async fn save_receipt(
+        &self,
+        ctx: &ToolContext,
+        space: &str,
+        operation: &str,
+        wait_ms: Option<u64>,
+        job: Value,
+    ) -> Result<Value> {
+        // A task write is valid only while the lease is active. Keep the
+        // coordinator alive for the device receipt before attempting repair.
+        let coordinator =
+            ctx.trigger == rushdino_agent::runtime_context::RunTrigger::TaskCoordinator;
+        let wait = if coordinator {
+            15_000
+        } else {
+            wait_ms.unwrap_or(DEFAULT_STATUS_WAIT_MS)
+        };
+        if wait == 0
+            || (!coordinator && direct_save_run(ctx).is_none())
+            || !matches!(
+                job["state"].as_str(),
+                Some("waiting_for_device" | "running")
+            )
+        {
+            return Ok(job);
+        }
+        let mut receipt = local_jobs::wait_for_job_completion(
+            self.store.pool(),
+            space,
+            operation,
+            ctx.actor(),
+            ctx.conversation_id.as_deref().unwrap_or_default(),
+            ctx.mission_id.as_deref(),
+            wait,
+        )
+        .await?;
+        spotlight_read_result(ctx, &mut receipt);
+        Ok(receipt)
+    }
+
     async fn run(&self, ctx: &ToolContext, args: SpaceArgs) -> Result<Value> {
         if matches!(args.action, SpaceAction::ListSpaces) {
             return Ok(json!({ "items": self.store.spaces_for_turn(ctx).await? }));
@@ -318,7 +383,7 @@ impl SpaceTool {
             .store
             .space_for_turn(ctx, args.space_id.clone())
             .await?;
-        let bot = ctx.actor_or_main().to_owned();
+        let bot = ctx.actor().to_owned();
         match args.action {
             SpaceAction::ListSpaces | SpaceAction::DefaultSpace => unreachable!("handled above"),
             SpaceAction::ReadFile
@@ -358,14 +423,13 @@ impl SpaceTool {
                             }
                         };
                         let path = require_non_empty(args.path, "path")?;
-                        let mut job = local_jobs::enqueue_content(
+                        let mut job = local_jobs::enqueue_for_turn(
                             self.store.pool(),
                             &id,
                             &path,
                             &operation,
                             content,
-                            &bot,
-                            chat,
+                            ctx,
                         )
                         .await?;
                         spotlight_read_result(ctx, &mut job);
@@ -423,9 +487,25 @@ impl SpaceTool {
                     _ => unreachable!(),
                 }
             }
-            SpaceAction::ListFiles => {
+            SpaceAction::List | SpaceAction::Search => {
                 self.store.check_turn_may_read(ctx, &id).await?;
-                self.store.tree(&id).await
+                let mode = if matches!(args.action, SpaceAction::Search) {
+                    Browse::Search {
+                        query: args.query.as_deref(),
+                        kind: args.kind,
+                    }
+                } else {
+                    Browse::List
+                };
+                self.store
+                    .browse(
+                        &id,
+                        args.path.as_deref(),
+                        mode,
+                        args.cursor.as_deref(),
+                        args.limit,
+                    )
+                    .await
             }
             SpaceAction::ViewPage => self.view_page(ctx, &id, args).await,
             SpaceAction::WriteFile
@@ -433,7 +513,13 @@ impl SpaceTool {
             | SpaceAction::MoveFile
             | SpaceAction::CopyFile
             | SpaceAction::DeleteFile => {
-                self.store.check_turn_may_change(ctx, &id).await?;
+                if !(ctx.is_task()
+                    && matches!(args.action, SpaceAction::EditFile | SpaceAction::WriteFile))
+                {
+                    self.store.check_turn_may_change(ctx, &id).await?;
+                } else {
+                    self.store.check_turn_may_read(ctx, &id).await?;
+                }
                 let chat = ctx.conversation_id.as_deref().unwrap_or_default();
                 if chat.trim().is_empty() {
                     return Err(AppError::Validation("Local content requires a chat".into()));
@@ -475,7 +561,7 @@ impl SpaceTool {
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = local_jobs::enqueue_create(
+                let job = local_jobs::save_file(
                     self.store.pool(),
                     &id,
                     &path,
@@ -483,8 +569,39 @@ impl SpaceTool {
                     creation,
                     &bot,
                     chat,
+                    local_jobs::EditScope {
+                        origin_run_id: if matches!(
+                            args.action,
+                            SpaceAction::WriteFile | SpaceAction::EditFile
+                        ) {
+                            direct_save_run(ctx).map(str::to_owned)
+                        } else {
+                            None
+                        },
+                        expected_grant: None,
+                        file_id: args.file_id,
+                        region_id: args.region_id,
+                        region_hash: args.region_hash,
+                        base_revision: args.base_revision,
+                        run: if ctx.is_task() {
+                            Some(
+                                ctx.run_id
+                                    .clone()
+                                    .ok_or_else(|| AppError::Conflict("Missing task run".into()))?,
+                            )
+                        } else {
+                            None
+                        },
+                    },
                 )
                 .await?;
+                let mut job =
+                    if matches!(args.action, SpaceAction::WriteFile | SpaceAction::EditFile) {
+                        self.save_receipt(ctx, &id, &operation, args.wait_ms, job)
+                            .await?
+                    } else {
+                        job
+                    };
                 attach_space_link(&id, &mut job, true);
                 Ok(job)
             }
@@ -510,7 +627,8 @@ impl SpaceTool {
                 } else {
                     Some(
                         args.kind
-                            .ok_or_else(|| AppError::Validation("kind is required".into()))?,
+                            .ok_or_else(|| AppError::Validation("kind is required".into()))?
+                            .creation()?,
                     )
                 };
                 if name.contains(['/', '\\']) || name.starts_with('.') {
@@ -541,7 +659,7 @@ impl SpaceTool {
                 let operation = args
                     .operation_id
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                let mut job = local_jobs::enqueue_create(
+                let job = local_jobs::save_file(
                     self.store.pool(),
                     &id,
                     &path,
@@ -549,8 +667,19 @@ impl SpaceTool {
                     Creation::Template(template),
                     &bot,
                     chat,
+                    local_jobs::EditScope {
+                        origin_run_id: if matches!(args.action, SpaceAction::CreateFile) {
+                            direct_save_run(ctx).map(str::to_owned)
+                        } else {
+                            None
+                        },
+                        ..Default::default()
+                    },
                 )
                 .await?;
+                let mut job = self
+                    .save_receipt(ctx, &id, &operation, args.wait_ms, job)
+                    .await?;
                 attach_space_link(
                     &id,
                     &mut job,
@@ -567,7 +696,7 @@ impl SpaceTool {
     /// waiting is taken up again with the same `operation_id`.
     async fn view_page(&self, ctx: &ToolContext, space: &str, args: SpaceArgs) -> Result<Value> {
         self.store.check_turn_may_read(ctx, space).await?;
-        let bot = ctx.actor_or_main();
+        let bot = ctx.actor();
         let chat = ctx.conversation_id.as_deref().unwrap_or_default();
         if chat.trim().is_empty() {
             return Err(AppError::Validation("Local content requires a chat".into()));
@@ -595,7 +724,7 @@ impl SpaceTool {
             page: args.page,
         };
         let pool = self.store.pool();
-        local_jobs::enqueue_content(pool, space, &path, &operation, look, bot, chat).await?;
+        local_jobs::enqueue_for_turn(pool, space, &path, &operation, look, ctx).await?;
         let mut job = local_jobs::wait_for_job_completion(
             pool,
             space,

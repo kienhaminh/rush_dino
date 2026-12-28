@@ -19,6 +19,19 @@ use rushdino_common::{AppError, Result};
 /// Explicit execution context handed to every tool invocation without relying on `task_local!`.
 pub type ToolContext = crate::runtime_context::ToolExecutionContext;
 
+pub(crate) const READ_ONLY_TOOLS: &[&str] = &[
+    "read",
+    "glob",
+    "grep",
+    "space",
+    "web_search",
+    "web_fetch",
+    "context_map",
+    "skill_search",
+    "skill_load",
+    "app_guide",
+];
+
 /// Where a tool executes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecutionTarget {
@@ -282,9 +295,9 @@ pub trait Tool: Send + Sync {
         self.concurrency_safe()
     }
 
-    /// Whether this invocation is permitted inside a read-only subagent (`read_only: true`).
-    fn allows_in_read_only_subagent(&self, _args: &Value) -> bool {
-        crate::engine::subagents::READ_ONLY_TOOLS.contains(&self.name())
+    /// Whether this invocation is permitted in read-only turns.
+    fn allows_read_only(&self, _args: &Value) -> bool {
+        READ_ONLY_TOOLS.contains(&self.name())
     }
 
     /// Whether this invocation mutates state, publishes, or starts asynchronous work that
@@ -376,9 +389,9 @@ pub trait TypedTool: Send + Sync {
         self.metadata().concurrency_safe
     }
 
-    /// See [`Tool::allows_in_read_only_subagent`].
-    fn allows_in_read_only_subagent(&self, _args: &Value) -> bool {
-        crate::engine::subagents::READ_ONLY_TOOLS.contains(&Self::SPEC.name)
+    /// See [`Tool::allows_read_only`].
+    fn allows_read_only(&self, _args: &Value) -> bool {
+        READ_ONLY_TOOLS.contains(&Self::SPEC.name)
     }
 
     /// See [`Tool::blocks_provisional_routine`].
@@ -454,8 +467,8 @@ impl<T: TypedTool> Tool for T {
         TypedTool::concurrency_safe_for_args(self, args)
     }
 
-    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
-        TypedTool::allows_in_read_only_subagent(self, args)
+    fn allows_read_only(&self, args: &Value) -> bool {
+        TypedTool::allows_read_only(self, args)
     }
 
     fn blocks_provisional_routine(&self, args: &Value) -> bool {

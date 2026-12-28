@@ -38,8 +38,8 @@ pub(crate) mod run_pause;
 pub(crate) mod run_recovery;
 mod skills;
 pub(crate) mod steering;
-pub mod subagents;
 pub mod system_prompt;
+pub mod task_runtime;
 pub(crate) mod turn_pipeline;
 pub(crate) mod turn_runner;
 
@@ -141,15 +141,14 @@ pub struct AgentEngine {
     pub(crate) background: crate::background_model::BackgroundModels,
     pub(crate) images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<background_processes::ProcessLauncher>,
-    pub(crate) inbox_dispatcher: Arc<crate::inbox_dispatcher::InboxDispatcher>,
-    inbox_task: std::sync::Mutex<Option<crate::inbox_dispatcher::InboxTask>>,
+    pub(crate) bot_events: Arc<crate::runtime::events::BotEvents>,
+    event_worker: std::sync::Mutex<Option<crate::runtime::events::EventWorker>>,
     live_stream: std::sync::RwLock<Option<Arc<live_stream::LiveStreamBus>>>,
-    /// Asks the user a question for a run; a routine run asks through it at its step limit.
-    operator: Option<crate::system_broker::SharedUserInputBroker>,
     pub(crate) attachment_hydrator: Option<Arc<dyn crate::media::hydrate::AttachmentHydrator>>,
 }
 
 pub(crate) struct AssistantRunJob {
+    pub(crate) bot_id: String,
     pub(crate) run_id: String,
     pub(crate) session_id: String,
     pub(crate) conversation_id: String,
@@ -217,19 +216,19 @@ impl AgentEngine {
     }
 
     pub fn start_background_work(self: &Arc<Self>) {
-        self.inbox_dispatcher.set_engine(Arc::downgrade(self));
+        self.bot_events.set_engine(Arc::downgrade(self));
         let mut task = self
-            .inbox_task
+            .event_worker
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if task.is_none() {
-            *task = Some(self.inbox_dispatcher.clone().start());
+            *task = Some(self.bot_events.clone().start());
         }
     }
 
     pub async fn stop_background_work(&self) {
         let task = self
-            .inbox_task
+            .event_worker
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take();
@@ -278,12 +277,10 @@ impl AgentEngine {
                 .with_commit_notifier(runtime.commit_notifier()),
         );
 
-        let operator = deps.turn_ctx.operator.clone();
-        let inbox_dispatcher = Arc::new(
-            crate::inbox_dispatcher::InboxDispatcher::new(
+        let bot_events = Arc::new(
+            crate::runtime::events::BotEvents::new(
                 deps.turn_ctx.clone(),
                 deps.message_store.clone(),
-                deps.task_memory.clone(),
                 deps.home_dir.clone(),
                 deps.message_notify.clone(),
                 safety.clone(),
@@ -294,8 +291,8 @@ impl AgentEngine {
         );
 
         Ok(Self {
-            inbox_dispatcher,
-            inbox_task: Default::default(),
+            bot_events,
+            event_worker: Default::default(),
             live_stream: Default::default(),
             provider,
             pool: deps.pool.clone(),
@@ -319,7 +316,6 @@ impl AgentEngine {
             background,
             images: deps.images,
             process_launcher: deps.process_launcher,
-            operator,
             attachment_hydrator: deps.attachment_hydrator,
         })
     }
@@ -406,7 +402,7 @@ impl AgentEngine {
 impl Drop for AgentEngine {
     fn drop(&mut self) {
         if let Some(task) = self
-            .inbox_task
+            .event_worker
             .get_mut()
             .unwrap_or_else(|error| error.into_inner())
             .take()

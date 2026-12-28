@@ -8,6 +8,7 @@ const GUIDE: &str = include_str!("../../catalog/guide/screens.yaml");
 fn nav_entry(section: NavSection) -> Option<&'static str> {
     match section {
         NavSection::Chat => Some("home"),
+        NavSection::Board => Some("board"),
         NavSection::Brain => Some("brain"),
         NavSection::Groups => Some("groups"),
         NavSection::Channels => Some("channels"),
@@ -39,6 +40,7 @@ fn every_screen_has_a_guide_entry() {
         .collect();
     let nav = [
         NavSection::Chat,
+        NavSection::Board,
         NavSection::Brain,
         NavSection::Groups,
         NavSection::Channels,

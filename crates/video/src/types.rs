@@ -70,6 +70,8 @@ pub struct Clip {
     pub frames: u64,
     #[serde(default = "one")]
     pub speed: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
     #[serde(default = "one")]
     pub volume: f64,
     #[serde(default = "default_fade")]
@@ -135,6 +137,8 @@ pub struct CaptionStyle {
     pub font: String,
     pub color: String,
     pub one_line: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mobile: bool,
 }
 impl Default for CaptionStyle {
     fn default() -> Self {
@@ -142,6 +146,7 @@ impl Default for CaptionStyle {
             font: default_font(),
             color: default_color(),
             one_line: yes(),
+            mobile: false,
         }
     }
 }

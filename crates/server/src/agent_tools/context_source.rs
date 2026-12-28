@@ -438,7 +438,7 @@ mod tests {
             .unwrap()
         };
         let mut ctx = ToolContext {
-            turn: rushdino_agent::caller::TurnAuthority::Main,
+            turn: rushdino_agent::caller::TurnAuthority::Operator,
             conversation_id: Some("other".into()),
             tool_image: Some(Arc::default()),
             ..Default::default()

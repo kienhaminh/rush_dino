@@ -69,6 +69,7 @@ impl Project {
                 || !ids.insert(&c.id)
                 || !valid_path(&c.path)
                 || c.frames == 0
+                || c.zoom.is_some_and(|z| !(1.0..=1.35).contains(&z))
                 || !c.speed.is_finite()
                 || !(0.1..=8.0).contains(&c.speed)
                 || !c.volume.is_finite()
@@ -349,6 +350,7 @@ impl Project {
                     source_span_us: None,
                     frames,
                     speed: 1.0,
+                    zoom: None,
                     volume: 1.0,
                     fade_ms: 100,
                     denoise: false,

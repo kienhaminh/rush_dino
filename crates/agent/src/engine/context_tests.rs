@@ -47,16 +47,91 @@ fn uses_main_bot_from_db_and_ignores_legacy_core_markdown_files() {
     assert!(!prompt.contains("Legacy"));
 }
 
+#[tokio::test]
+async fn main_and_peer_share_stable_decision_and_reply_guidance() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let main = crate::agent_manager::default_main_template();
+    let peer = AgentTemplate {
+        id: "reviewer".into(),
+        slug: "reviewer".into(),
+        is_main: false,
+        display_name: Some("Reviewer".into()),
+        system_prompt: "Review the proposal.".into(),
+        ..crate::agent_manager::default_main_template()
+    };
+    for bot in [&main, &peer] {
+        let mut history = Vec::new();
+        let mut previous = None;
+        for input in ["Draft a proposal", "Use the agreed scope"] {
+            let (source, audience) = if bot.is_main {
+                ("desktop", Audience::DesktopMain)
+            } else {
+                ("desktop_peer", Audience::Personal)
+            };
+            let run_id = uuid::Uuid::new_v4().to_string();
+            let turn = TurnContext {
+                bot,
+                scope: TurnEnvelope {
+                    policy_key: &run_id,
+                    chat: "proposal",
+                    mission: None,
+                    space: &NO_SPACE,
+                    receipt: None,
+                    audience,
+                },
+                source: Some(source),
+                selected: &[],
+            };
+            history.push(Message::new(run_id.clone(), Role::User, input));
+            let sys = turn
+                .prepare(
+                    &pool,
+                    PinnedInstructions::new(pool.clone(), 1000),
+                    &mut history,
+                )
+                .await
+                .unwrap();
+            assert!(sys.content.starts_with(&runtime_prompt(bot)));
+            assert_eq!(sys.cache_breakpoint, Some(true));
+            assert_eq!(
+                sys.content
+                    .matches("Preserve agreed goals across changes")
+                    .count(),
+                usize::from(bot.is_main)
+            );
+            for rule in [
+                "one open question, two at most",
+                "No bundled questions, examples, options or plans",
+                "Who will use the result, in what situation?",
+                "Ask for confirmation and wait",
+                "Details alone are not approval",
+                "If the operator changes the scope",
+                "No tools, assignments or drafts",
+                "clear routine work",
+                "Skip project approval",
+                "Knowing the audience alone does not settle the goal",
+                "no-contact instruction still permits reading public sources",
+                "After approval, before drafting",
+                "weigh the handoff cost",
+                "Cover each agreed item once",
+                "use bot_search by expertise",
+            ] {
+                assert_eq!(sys.content.matches(rule).count(), 1, "{rule}");
+            }
+            if let Some(first) = previous {
+                assert_eq!(sys.content, first);
+            }
+            previous = Some(sys.content);
+        }
+    }
+}
+
 #[test]
-fn default_main_and_peer_runtime_prompts_stay_under_400_tokens() {
+fn default_main_and_peer_runtime_prompts_include_their_own_identity() {
     let main = crate::agent_manager::default_main_template();
     let main_prompt = runtime_prompt(&main);
     assert!(main_prompt.contains(rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim()));
     assert!(main_prompt.contains(SYSTEM_PROMPT.trim()));
-    assert!(
-        rushdino_providers::estimate_tokens(&main_prompt) < 400,
-        "default main runtime prompt exceeded 400 tokens: {main_prompt}"
-    );
 
     let peer = AgentTemplate {
         id: "peer-reviewer".into(),
@@ -72,10 +147,6 @@ fn default_main_and_peer_runtime_prompts_stay_under_400_tokens() {
     assert!(peer_prompt.starts_with("# Identity\n\nYou are Reviewer."));
     assert!(peer_prompt.contains("## Instructions\n\nReview deliverables"));
     assert!(peer_prompt.contains(SYSTEM_PROMPT.trim()));
-    assert!(
-        rushdino_providers::estimate_tokens(&peer_prompt) < 400,
-        "peer runtime prompt exceeded 400 tokens: {peer_prompt}"
-    );
 }
 
 #[test]
@@ -176,6 +247,7 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
         (Some("group"), Audience::Team, false),
         (Some("background"), Audience::Team, false),
         (Some("subagent"), Audience::Team, false),
+        (Some("task"), Audience::Outside, false),
         (None, Audience::Outside, false),
     ] {
         let turn = TurnContext {

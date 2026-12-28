@@ -85,49 +85,6 @@ fn an_assigned_temperament_never_changes_and_bad_lines_are_rejected() {
 // a refused change still writes; a new agent gets a tier nobody chose, which would silently move it
 // off the chat model.
 
-#[tokio::test]
-async fn assignments_run_on_the_teammates_configured_tier() {
-    let dir = tempfile::tempdir().unwrap();
-    let manager = AgentManager::new(dir.path().to_owned());
-    let pool = std::sync::Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-    let messages = AgentMessageStore::new(pool.clone());
-    let conversations = ConversationManager::new(pool);
-    for (configured, expected) in [
-        (None, None),
-        (Some("balanced"), Some("balanced")),
-        (Some("deep"), Some("deep")),
-    ] {
-        let mut input = persist_input("scout", "Finds sources");
-        input.model_tier = configured.map(str::to_owned);
-        persist_teammate(&manager, input).unwrap();
-        let record = assign_work(
-            &manager,
-            &messages,
-            &conversations,
-            AssignWorkInput {
-                agent_id: "scout".into(),
-                message: "task".into(),
-            },
-            "test-profile",
-            "test-model",
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            messages
-                .get(&record.assignment_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .assignment_tier
-                .as_deref(),
-            expected,
-            "{configured:?}"
-        );
-    }
-}
-
 #[test]
 fn persist_teammate_preserves_description_and_clears_optional_fields() {
     let dir = temp_dir();
@@ -346,7 +303,7 @@ fn bot_effort_and_profile_id_persist_update_clear_and_reject_invalid() {
 }
 
 #[tokio::test]
-async fn agent_caller_assign_propagates_mission_and_context() {
+async fn bot_message_propagates_origin_and_hop_count() {
     let dir = temp_dir();
     let pool = std::sync::Arc::new(
         rushdino_common::test_db::file_pool(&dir.join("data.db"))
@@ -355,7 +312,6 @@ async fn agent_caller_assign_propagates_mission_and_context() {
     );
     let manager = AgentManager::with_pool(pool.clone(), dir.join("agents"));
     let messages = crate::agent_message_store::AgentMessageStore::new(pool.clone());
-    let conversations = crate::conversation::ConversationManager::new(pool.clone());
     persist_teammate(&manager, persist_input("alice", "Alice role")).unwrap();
     persist_teammate(&manager, persist_input("bob", "Bob role")).unwrap();
 
@@ -369,29 +325,25 @@ async fn agent_caller_assign_propagates_mission_and_context() {
         ..Default::default()
     };
 
-    let assigned = assign_work(
-        &manager,
-        &messages,
-        &conversations,
-        AssignWorkInput {
-            agent_id: "bob".to_owned(),
-            message: "Check tests".to_owned(),
-        },
-        "openai",
-        "gpt-5",
-        Some(&ctx),
-    )
-    .await
-    .unwrap();
-    assert_eq!(assigned.from, ctx.actor_id);
-    let inbox = messages
-        .list_page(10, None, Some(&manager.resolve("bob").unwrap()), None, None)
-        .await
-        .unwrap();
+    let inbox = crate::team_inbox::TeamInbox::new(
+        std::sync::Arc::new(messages),
+        std::sync::Arc::new(manager),
+    );
     let msg = inbox
-        .iter()
-        .find(|m| m.id == assigned.assignment_id)
-        .unwrap();
+        .send_message(
+            &ctx,
+            crate::team_inbox::SendAgentMessageInput {
+                to: "bob".into(),
+                content: "What was the last result?".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .message;
+    assert_eq!(msg.from_agent, ctx.actor_id);
+    assert_eq!(msg.kind, "message");
+    assert_eq!(msg.root_run_id.as_deref(), Some("root-run-1"));
     assert_eq!(msg.mission_id.as_deref(), Some("mission-1"));
     assert_eq!(msg.hop_count, 2);
 

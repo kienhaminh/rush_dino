@@ -242,17 +242,19 @@ async fn observations_distinguish_timeout_actionable_and_failed_work_without_lea
             .await
             .unwrap(),
         actor_is_main: true,
-        turn: rushdino_agent::caller::TurnAuthority::Main,
+        turn: rushdino_agent::caller::TurnAuthority::Operator,
         ..Default::default()
     };
-    let direct = super::wait(
-        &state,
-        Some(&caller),
-        serde_json::from_value(json!({"id":"observed","timeoutMs":1})).unwrap(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(direct.status, RunOperationStatus::Accepted);
+    // A bot acting on operator input cannot inspect another run by ID.
+    assert!(matches!(
+        super::wait(
+            &state,
+            Some(&caller),
+            serde_json::from_value(json!({"id":"observed","timeoutMs":1})).unwrap(),
+        )
+        .await,
+        Err(rushdino_common::AppError::NotFound(_))
+    ));
     let timeout = super::wait(
         &state,
         None,

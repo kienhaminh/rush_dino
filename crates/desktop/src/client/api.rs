@@ -510,20 +510,6 @@ impl ApiClient {
             .await
     }
 
-    pub async fn create_run(
-        &self,
-        message: &str,
-        conversation_id: &str,
-        skill_names: &[String],
-    ) -> Result<ConversationRun, ApiError> {
-        let body = json!({
-            "message": message,
-            "conversationId": conversation_id,
-            "skillNames": skill_names,
-        });
-        self.post_json("/api/runs", Some(&body)).await
-    }
-
     pub async fn steer_run(
         &self,
         run_id: &str,
@@ -546,38 +532,34 @@ impl ApiClient {
         message: &str,
         conversation_id: &str,
         steering: Option<&ChatSteering>,
-    ) -> Result<ConversationRun, ApiError> {
-        if let Some(steer) = steering {
-            self.steer_run(&steer.run_id, message, &steer.request_id)
-                .await
-        } else {
-            self.create_run(message, conversation_id, &[]).await
-        }
-    }
-
-    pub async fn submit_chat_with_id(
-        &self,
-        message: &str,
-        conversation_id: &str,
-        steering: Option<&ChatSteering>,
         request_id: &str,
+        question_id: Option<&str>,
     ) -> Result<ConversationRun, ApiError> {
-        if let Some(steer) = steering {
+        if let Some(steer) = steering.filter(|_| question_id.is_none()) {
             self.steer_run(&steer.run_id, message, request_id).await
         } else {
-            self.post_json("/api/runs", Some(&json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id }))).await
+            let mut body = json!({ "message": message, "conversationId": conversation_id, "skillNames": [], "requestId": request_id });
+            if let Some(id) = question_id {
+                body["questionId"] = json!(id);
+            }
+            self.post_json("/api/runs", Some(&body)).await
         }
     }
 
-    pub async fn assign_agent_work_with_id(
+    pub async fn send_direct_message(
         &self,
         agent_id: &str,
         message: &str,
         request_id: &str,
+        question_id: Option<&str>,
     ) -> Result<Value, ApiError> {
+        let mut body = json!({"message": message, "requestId": request_id});
+        if let Some(id) = question_id {
+            body["questionId"] = json!(id);
+        }
         self.post_json(
-            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
-            Some(&json!({"message": message, "requestId": request_id})),
+            &format!("/api/bots/{}/messages", Self::path_segment(agent_id)),
+            Some(&body),
         )
         .await
     }
@@ -874,19 +856,6 @@ impl ApiClient {
             let _ = write!(path, "&before={}", Self::path_segment(cursor));
         }
         self.get(&path).await
-    }
-
-    pub async fn assign_agent_work(
-        &self,
-        agent_id: &str,
-        message: &str,
-    ) -> Result<Value, ApiError> {
-        let body = json!({ "message": message });
-        self.post_json(
-            &format!("/api/bots/{}/assign", Self::path_segment(agent_id)),
-            Some(&body),
-        )
-        .await
     }
 
     // --- Settings / Providers / Metrics / Usage ---

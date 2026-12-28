@@ -401,6 +401,7 @@ fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
 async fn workspace_search_lists_only_deferred_enabled_tools_and_appends_them_in_order() {
     let registry = ToolRegistry::new();
     registry.set_disabled(vec!["skill_search".into(), "space".into()]);
+    assert!(registry.is_disabled("artifact"));
     let (registry, turn) = workspace_menu().for_turn(&registry);
     let ctx = ToolContext {
         desktop_turn: true,

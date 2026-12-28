@@ -442,12 +442,12 @@ async fn desktop_turn(api: &Signed, state: &rushdino_server::AppState, bot: &str
         let (status, assignment) = api
             .call(
                 Method::POST,
-                &format!("/api/bots/{bot}/assign"),
+                &format!("/api/bots/{bot}/messages"),
                 Some(json!({"message": message})),
             )
             .await;
         assert!(status.is_success(), "{assignment}");
-        let id = assignment["assignmentId"].as_str().unwrap().to_owned();
+        let id = assignment["messageId"].as_str().unwrap().to_owned();
         let finished = support::eventually(|| async {
             sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM bot_messages WHERE reply_to_message_id=?1 AND to_agent='operator')")
                 .bind(&id).fetch_one(state.pool().as_ref()).await.unwrap()
@@ -590,8 +590,7 @@ async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
                 .await;
             assert!(status.is_success(), "{status} {body}");
         }
-        // These records are outside the paired bot's private scope. Main Home's
-        // explicit history search retains its separate, global permission.
+        // Neither paired surface may read another bot's private or channel chat.
         for (id, source, content) in [
             (
                 "desktop-peer:other",
@@ -630,20 +629,17 @@ async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
         );
 
         if bot == "sales" {
-            for (path, visible) in [
-                ("/api/team-activity?agent=sales", true),
-                (
-                    "/api/team-activity?agent=sales&excludeRootSource=telegram_dm",
-                    false,
-                ),
+            // Paired DMs go straight to the bot, never through team activity.
+            for path in [
+                "/api/team-activity?agent=sales",
+                "/api/team-activity?agent=sales&excludeRootSource=telegram_dm",
             ] {
                 let (status, activity) = api.call(Method::GET, path, None).await;
                 assert_eq!(status, StatusCode::OK, "{activity}");
                 let items = activity["items"].as_array().unwrap();
                 for text in ["cedar DM question", "cedar DM answer"] {
-                    assert_eq!(
-                        items.iter().any(|item| item["content"] == text),
-                        visible,
+                    assert!(
+                        !items.iter().any(|item| item["content"] == text),
                         "{activity}"
                     );
                 }
@@ -675,7 +671,7 @@ async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
         tg.requests.lock().unwrap().clear();
         exchange(&tg, 3, 777, &search, "done").await;
         let dm_result = provider_request(&tg, "search_history", true).await;
-        for (result, scoped) in [(dm_result, true), (desktop_result, bot != "main")] {
+        for result in [dm_result, desktop_result] {
             let result = result["messages"]
                 .as_array()
                 .unwrap()
@@ -691,10 +687,8 @@ async fn paired_operator_history_crosses_surfaces_only_on_explicit_lookup() {
                 assert!(result.contains(marker), "missing {marker}: {result}");
             }
 
-            if scoped {
-                for marker in ["cedar other bot secret", "cedar external channel secret"] {
-                    assert!(!result.contains(marker), "unexpected {marker}: {result}");
-                }
+            for marker in ["cedar other bot secret", "cedar external channel secret"] {
+                assert!(!result.contains(marker), "unexpected {marker}: {result}");
             }
         }
 
@@ -2941,7 +2935,15 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
     let (_, channels) = api.call(Method::GET, "/api/channels", None).await;
     assert!(channels[0].get("tools").is_none(), "{channels}");
     const CLIP: &[u8] = include_bytes!("../fixtures/telegram-video.mp4");
-    let work = rushdino_common::init::work_dir(home.path());
+    let work = home
+        .path()
+        .join("agents")
+        .join(
+            rushdino_common::bot_identity::main_id(state.pool().as_ref())
+                .await
+                .unwrap(),
+        )
+        .join("workspace");
     let photo = work.join("group-photo.png");
     image::RgbImage::new(2, 2).save(&photo).unwrap();
     let image = std::fs::read(photo).unwrap();
@@ -3154,11 +3156,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
     assert!(contains(VIDEO), "multipart video bytes differ from fixture");
     assert!(!contains(b"name=\"message_thread_id\""));
     assert!(!contains(b"name=\"reply_parameters\""));
-    assert_eq!(
-        std::fs::read(rushdino_common::init::work_dir(home.path()).join("group-video.mp4"))
-            .unwrap(),
-        VIDEO
-    );
+    assert_eq!(std::fs::read(work.join("group-video.mp4")).unwrap(), VIDEO);
     let completed = support::eventually(|| async {
         sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM channel_message_turns t JOIN channel_messages m ON m.id=t.inbound_id JOIN bot_messages a ON a.id=t.agent_message_id WHERE m.platform_message_id='107' AND a.state='processed')")
             .fetch_one(state.pool().as_ref()).await.unwrap()
@@ -3390,7 +3388,16 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
     wait_for_telegram_cursor(&state, "main", 2).await;
     tg.sent_messages.lock().unwrap().clear();
 
-    let marker = rushdino_common::init::work_dir(home.path()).join("action-review-marker");
+    let marker = home
+        .path()
+        .join("agents")
+        .join(
+            rushdino_common::bot_identity::main_id(state.pool().as_ref())
+                .await
+                .unwrap(),
+        )
+        .join("workspace")
+        .join("action-review-marker");
     let command = "touch action-review-marker".to_owned();
     *tg.tool_responder.lock().unwrap() = Some(Arc::new(move |body| {
         let messages = body["messages"].as_array()?;

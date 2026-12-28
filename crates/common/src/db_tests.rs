@@ -152,7 +152,33 @@ async fn fresh_database_migrates_and_reopens() {
             .fetch_all(&pool)
             .await
             .expect("list applied migrations");
-    assert_eq!(applied_versions, vec![20270124000000, 20270125000000]);
+    assert_eq!(
+        applied_versions,
+        vec![
+            20270124000000,
+            20270125000000,
+            20270126000000,
+            20270126000001,
+            20270126000002,
+            20270126000003,
+            20270126000004,
+            20270126000005,
+            20270126000006,
+            20270126000007,
+            20270126000008,
+            20270126000009,
+            20270126000010,
+            20270126000011,
+            20270126000012,
+            20270126000014,
+            20270126000015,
+            20270126000016,
+            20270126000017,
+            20270126000018,
+            20270126000019,
+            20270126000020
+        ]
+    );
 
     let main = crate::bot_identity::main_id(&pool).await.unwrap();
     assert!(uuid::Uuid::try_parse(&main).is_ok());
@@ -162,6 +188,31 @@ async fn fresh_database_migrates_and_reopens() {
         instructions,
         crate::bot_identity::identity_markdown("Dino", crate::bot_identity::MAIN_INSTRUCTIONS)
     );
+    let previous = crate::bot_identity::identity_markdown("Dino", PREVIOUS_DINO);
+    let chief = crate::bot_identity::identity_markdown("Dino", ORIGINAL_CHIEF_OF_STAFF);
+    for body in [
+        format!("{chief}\nKeep this."),
+        chief,
+        previous.clone(),
+        previous.replacen("## Personality\n\n", "", 1),
+        format!("{previous}\nKeep this."),
+    ] {
+        sqlx::query("UPDATE bots SET system_prompt=? WHERE is_main=1")
+            .bind(&body)
+            .execute(&pool)
+            .await
+            .unwrap();
+        run_migrations(&pool).await.unwrap();
+        let updated: String = sqlx::query_scalar(profile).fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            &updated,
+            if body.ends_with("Keep this.") {
+                &body
+            } else {
+                &instructions
+            }
+        );
+    }
     sqlx::query("UPDATE bots SET system_prompt = 'Custom voice' WHERE is_main = 1")
         .execute(&pool)
         .await
@@ -640,4 +691,22 @@ async fn legacy_bot_profiles_merge_duties_and_split_only_unambiguous_titles_once
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn artifact_view_accepts_only_the_uncommented_dev_migration() {
+    let home = tempfile::tempdir().unwrap();
+    let pool = open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let update = "UPDATE _sqlx_migrations SET checksum=? WHERE version=20270126000020";
+    let dev = hex::decode("121a4c0e7ba077ca68f61e4392fd20cccba94449da11f3d84f72d35cfd1aa7440089fe745da927940e0ebe85abebba6d").unwrap();
+    sqlx::query(update).bind(dev).execute(&pool).await.unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query(update)
+        .bind(vec![0_u8; 48])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(run_migrations(&pool).await.is_err());
 }

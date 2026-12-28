@@ -20,6 +20,7 @@ pub(crate) use sandbox::cloud_executor;
 pub(crate) use sandbox::command_output;
 pub(crate) use sandbox::shell_guard_lift;
 pub use sandbox::shell_runner;
+pub mod tasks;
 pub mod team;
 pub use team::agent_manager;
 pub use team::bot_greeting;
@@ -28,7 +29,6 @@ pub(crate) use team::bot_messages;
 pub(crate) use team::bot_self;
 pub use team::groups;
 pub use team::inbox as team_inbox;
-pub(crate) use team::inbox_dispatcher;
 pub(crate) use team::loops as agent_loops;
 pub use team::message_store as agent_message_store;
 pub use team::ops as team_ops;
@@ -147,7 +147,7 @@ pub use tool_registry::{ToolContributor, ToolRegistry};
 pub use usage_metrics_store::{UsageMetricSnapshot, UsageMetricsStore};
 
 pub use team_ops::{
-    assign_work, create_agent, default_temperament, list_teammates, persist_teammate,
-    persist_teammate_async, teammate_is_data_capable, AssignWorkInput, AssignmentRecord,
-    PersistTeammateInput, DEFAULT_TEMPERAMENTS, OPERATOR_ID,
+    create_agent, default_temperament, list_teammates, persist_teammate, persist_teammate_async,
+    teammate_is_data_capable, DirectMessageInput, DirectMessageReceipt, PersistTeammateInput,
+    DEFAULT_TEMPERAMENTS, OPERATOR_ID,
 };

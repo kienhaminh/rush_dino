@@ -119,7 +119,7 @@ impl ToolActivityLog {
         tool: &str,
         args: &Value,
     ) -> Option<ActivityTicket> {
-        if tool.is_empty() {
+        if tool.is_empty() || context.actor().is_empty() {
             return None;
         }
         let is_space = match context.space_binding {
@@ -133,7 +133,7 @@ impl ToolActivityLog {
             .filter(|m| !m.is_empty() && is_space);
         self.record_start(
             mission_id,
-            context.actor_or_main(),
+            context.actor(),
             tool_call_id,
             tool,
             args,

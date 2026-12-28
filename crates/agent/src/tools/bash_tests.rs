@@ -74,7 +74,7 @@ async fn shell_exec_forwards_request_to_broker() {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     };
     let output = tool
@@ -341,7 +341,7 @@ mod lifting_the_guard {
         let shell = Arc::new(NestedShell::default());
         let tool = tool(&shell);
         let ctx = ToolExecutionContext {
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             desktop_turn: true,
             action_request: Some("Dùng Codex CLI để review the changes".into()),
             ..chat_turn()

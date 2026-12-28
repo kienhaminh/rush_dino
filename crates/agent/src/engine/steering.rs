@@ -20,6 +20,17 @@ fn conflict(message: &str) -> AppError {
 }
 
 impl crate::engine::AgentEngine {
+    /// Shared authorization and closing barrier for steering and direct question replies.
+    pub async fn operator_steering_target(
+        connection: &mut sqlx::SqliteConnection,
+        run_id: &str,
+    ) -> Result<OperatorSteeringTarget> {
+        let row = sqlx::query("SELECT r.conversation_id,r.trace_id,r.state,r.abort_requested,r.steering_closed FROM runtime_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND r.kind='assistant' AND r.parent_run_id IS NULL AND r.source IS NULL AND c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL AND (c.source='session' OR (c.source='desktop' AND c.id='desktop') OR (c.source='desktop_peer' AND EXISTS(SELECT 1 FROM bots b WHERE c.id='desktop-peer:' || b.id)))")
+            .bind(run_id).fetch_optional(&mut *connection).await?
+            .ok_or_else(|| conflict("Only an owned writable operator run accepts steering"))?;
+        Ok(OperatorSteeringTarget(row))
+    }
+
     pub async fn steer_run(
         &self,
         run_id: &str,
@@ -28,6 +39,25 @@ impl crate::engine::AgentEngine {
     ) -> Result<crate::RunSnapshot> {
         admit(&self.conversation, run_id, request_id, content).await?;
         self.runtime.get_run(run_id).await
+    }
+}
+
+pub struct OperatorSteeringTarget(sqlx::sqlite::SqliteRow);
+
+impl OperatorSteeringTarget {
+    pub fn writable_conversation(&self) -> Result<&str> {
+        let row = &self.0;
+        let state: &str = row.get("state");
+        if row.get::<bool, _>("abort_requested")
+            || row.get::<bool, _>("steering_closed")
+            || !matches!(state, "running" | "awaiting_input" | "awaiting_approval")
+        {
+            return Err(conflict(
+                "This run no longer accepts steering; send a new message instead",
+            ));
+        }
+        let conversation: &str = row.get("conversation_id");
+        Ok(conversation)
     }
 }
 
@@ -44,9 +74,7 @@ async fn admit(
         ));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let row = sqlx::query("SELECT r.conversation_id,r.trace_id,r.state,r.abort_requested,r.steering_closed FROM runtime_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=? AND r.kind='assistant' AND r.parent_run_id IS NULL AND r.source IS NULL AND c.owner_id='local' AND c.kind='user' AND c.parent_id IS NULL AND c.archived_at IS NULL AND (c.source='session' OR (c.source='desktop' AND c.id='desktop'))")
-            .bind(run_id).fetch_optional(&mut *tx).await?
-            .ok_or_else(|| conflict("Only an owned writable operator Main run accepts steering"))?;
+    let target = crate::AgentEngine::operator_steering_target(&mut tx, run_id).await?;
     let prior: Option<String> = sqlx::query_scalar("SELECT m.content FROM run_steering s JOIN messages m ON m.id=s.message_id WHERE s.run_id=? AND s.request_id=?")
             .bind(run_id).bind(request_id).fetch_optional(&mut *tx).await?;
     if let Some(prior) = prior {
@@ -56,16 +84,7 @@ async fn admit(
             ));
         }
     } else {
-        let state: &str = row.get("state");
-        if row.get::<bool, _>("abort_requested")
-            || row.get::<bool, _>("steering_closed")
-            || !matches!(state, "running" | "awaiting_input" | "awaiting_approval")
-        {
-            return Err(conflict(
-                "This run no longer accepts steering; send a new message instead",
-            ));
-        }
-        let conversation: &str = row.get("conversation_id");
+        let conversation = target.writable_conversation()?;
         let message = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, content);
         conversation_manager
             .insert_message(&mut tx, conversation, &message, false)
@@ -88,10 +107,11 @@ async fn admit(
     Ok(())
 }
 
-/// The run and store of a turn that takes same-run operator messages: Main's own top-level
-/// turn, and every bot's turn in a group. Delegated and other teammate turns never do.
+/// Top-level operator conversations and group turns accept same-run input.
 pub(crate) fn steerable(context: &ToolExecutionContext) -> Option<(&str, &Arc<SqlitePool>)> {
-    if !(context.is_main() || group_turn(context).is_some()) || context.delegation_depth != 0 {
+    if !(context.turn == crate::caller::TurnAuthority::Operator || group_turn(context).is_some())
+        || context.delegation_depth != 0
+    {
         return None;
     }
     Some((context.run_id.as_deref()?, context.run_pool.as_ref()?))
@@ -115,14 +135,11 @@ pub(crate) async fn take(
     let Some((run, pool)) = steerable(context) else {
         return Ok(Vec::new());
     };
-    if let Some(conversation) = group_turn(context) {
-        crate::groups::wakes::absorb(pool, conversation, run).await?;
-    }
     let pending = boundary(pool, run, seen, close).await?;
     if let Some(conversation) = group_turn(context) {
         // Only the operator's posts are taken in, as they wrote them.
         add_operator_messages(context, conversation, &pending)?;
-    } else if context.turn == crate::caller::TurnAuthority::Main {
+    } else if context.turn == crate::caller::TurnAuthority::Operator {
         if let Some(conversation_id) = &context.conversation_id {
             record_operator_messages(context, conversation_id, &pending)?;
         }
@@ -186,35 +203,40 @@ pub(crate) async fn take_teammate_deltas(context: &ToolExecutionContext) -> Resu
     let Some(pool) = accepts_teammate_deltas(context) else {
         return Ok(Vec::new());
     };
-    let bot = context.actor_or_main();
+    let bot = context.actor_id.trim();
+    if bot.is_empty() {
+        return Ok(Vec::new());
+    }
     let group_id = group_turn(context).and_then(crate::groups::wakes::group_of_conversation);
 
     // Fast read-only probe so most tool rounds take no writer lock.
-    let has_direct: bool = sqlx::query_scalar(
-        "SELECT EXISTS( \
+    let has_direct: bool = group_id.is_none()
+        && sqlx::query_scalar(
+            "SELECT EXISTS( \
              SELECT 1 FROM bot_messages m \
              JOIN bots src ON src.id = m.from_agent \
              WHERE m.to_agent = ?1 AND m.state = 'pending' \
                AND m.loop_id IS NULL \
                AND (m.not_before IS NULL OR m.not_before <= ?2) \
          )",
-    )
-    .bind(bot)
-    .bind(chrono::Utc::now().to_rfc3339())
-    .fetch_one(pool.as_ref())
-    .await?;
+        )
+        .bind(bot)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .fetch_one(pool.as_ref())
+        .await?;
     let has_group: bool = if let Some(group_id) = group_id {
         sqlx::query_scalar(
             "SELECT EXISTS( \
                  SELECT 1 FROM group_wakes w \
                  JOIN bot_messages a ON a.id = w.message_id \
                  JOIN group_messages p ON p.id = w.group_message_id \
+                 JOIN active_group_wakes live ON live.run_id=?3 AND live.group_id=w.group_id AND live.bot_id=w.bot_id AND live.root_operator_id=w.root_operator_id
                  WHERE w.group_id = ?1 AND w.bot_id = ?2 AND w.cancelled = 0 \
                    AND a.state = 'pending' AND p.author <> 'operator' \
              )",
         )
         .bind(group_id)
-        .bind(bot)
+        .bind(bot).bind(context.run_id.as_deref())
         .fetch_one(pool.as_ref())
         .await?
     } else {
@@ -270,12 +292,13 @@ pub(crate) async fn take_teammate_deltas(context: &ToolExecutionContext) -> Resu
                  JOIN bot_messages a ON a.id = w.message_id \
                  JOIN group_messages p ON p.id = w.group_message_id \
                  LEFT JOIN bots ab ON ab.id = p.author \
+                 JOIN active_group_wakes live ON live.run_id=?3 AND live.group_id=w.group_id AND live.bot_id=w.bot_id AND live.root_operator_id=w.root_operator_id
                  WHERE w.group_id = ?1 AND w.bot_id = ?2 AND w.cancelled = 0 \
                    AND a.state = 'pending' AND p.author <> 'operator' \
                  ORDER BY p.seq ASC LIMIT 10",
             )
             .bind(group_id)
-            .bind(bot)
+            .bind(bot).bind(context.run_id.as_deref())
             .fetch_all(&mut *tx)
             .await?;
             for row in rows {

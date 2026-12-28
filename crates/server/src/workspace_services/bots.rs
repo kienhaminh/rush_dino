@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 
-use rushdino_agent::{team_ops::AssignWorkInput, AgentTemplate, PersistTeammateInput};
+use rushdino_agent::{team_ops::DirectMessageInput, AgentTemplate, PersistTeammateInput};
 use rushdino_common::{AppError, Result};
 
 use super::{
@@ -415,37 +415,37 @@ pub(crate) async fn resume_agent(state: &AppState, id: &str) -> Result<AgentList
     hydrate_agent_item(state, agent).await
 }
 
-pub(crate) async fn assign_agent_work(
+pub(crate) async fn send_direct_message(
     state: &AppState,
     id: String,
     message: String,
     request_id: Option<String>,
-) -> Result<rushdino_agent::AssignmentRecord> {
+    question_id: Option<String>,
+) -> Result<rushdino_agent::DirectMessageReceipt> {
+    use crate::question_reply::{route, Reply, Target};
     let engine = state.engine()?;
-    if id.trim().is_empty() {
-        return Err(AppError::Validation("invalid agent id".to_owned()));
-    }
-    if let Ok(resolved_id) = engine
+    let agent_id = engine
         .agent_manager()
-        .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))
+        .resolve(&rushdino_agent::team_ops::normalize_agent_name(&id))?;
+    let conversation = rushdino_agent::operator_chat::home_id(&agent_id);
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    match route(
+        state,
+        Target::Peer(&agent_id),
+        &conversation,
+        &request_id,
+        question_id.as_deref(),
+        &message,
+    )
+    .await?
     {
-        let peer_conv_id = rushdino_agent::operator_chat::home_id(&resolved_id);
-        if crate::question_reply::answer_waiting_request(state, &peer_conv_id, &message)
-            .await?
-            .is_some()
-        {
-            return engine
-                .record_handled_direct_operator_message(&resolved_id, &message)
-                .await;
+        Some(Reply::Peer(record)) => Ok(record),
+        Some(_) => Err(AppError::Conflict("Unexpected reply target".into())),
+        None => {
+            engine
+                .send_direct_message_once(DirectMessageInput { agent_id, message }, &request_id)
+                .await
         }
-    }
-    let input = AssignWorkInput {
-        agent_id: id,
-        message,
-    };
-    match request_id {
-        Some(request_id) => engine.assign_work_to_agent_once(input, &request_id).await,
-        None => engine.assign_work_to_agent(input, None).await,
     }
 }
 

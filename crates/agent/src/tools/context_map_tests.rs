@@ -52,7 +52,7 @@ async fn context_map_tool_inspect_expand_find_and_outside_isolation() {
     let tool = ContextMapTool::new(pool.clone());
     let team_ctx = ToolExecutionContext {
         actor_id: "bob".into(),
-        internal_peer_assignment: true,
+        internal_peer_message: Some(crate::runtime_context::PeerMessage::FollowUp),
         conversation_id: Some("conv:1".into()),
         ..Default::default()
     };
@@ -159,7 +159,7 @@ async fn context_map_is_withheld_on_outside_channels_and_telegram_cards() {
         },
         ToolExecutionContext {
             conversation_id: Some("inbox-peer@desktop".into()),
-            internal_peer_assignment: true,
+            internal_peer_message: Some(crate::runtime_context::PeerMessage::FollowUp),
             ..Default::default()
         },
     ] {

@@ -50,6 +50,8 @@ impl From<ApiThinkingLevel> for ThinkingLevel {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateRunRequest {
+    #[serde(alias = "question_id")]
+    pub question_id: Option<String>,
     pub message: String,
     #[serde(default)]
     pub skill_names: Vec<String>,
@@ -85,37 +87,10 @@ pub struct WaitQuery {
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SteerRunRequest {
+    #[serde(alias = "question_id")]
+    pub question_id: Option<String>,
     pub message: String,
     pub request_id: String,
-}
-
-async fn record_operator_reply(state: &AppState, conv_id: &str, message: &str) -> Result<()> {
-    let conversations = rushdino_agent::conversation::ConversationManager::new(state.pool())
-        .with_commit_notifier(state.runtime.agent_runtime().commit_notifier());
-    conversations
-        .save_message(
-            conv_id,
-            &rushdino_common::models::Message::new(
-                uuid::Uuid::new_v4().to_string(),
-                rushdino_common::models::Role::User,
-                message.trim(),
-            ),
-        )
-        .await
-}
-
-/// Answers what waits in `conv_id` with the operator's chat message (see
-/// [`crate::question_reply::answer_waiting_request`]) and keeps the message in the chat.
-async fn answer_waiting_request(
-    state: &AppState,
-    conv_id: &str,
-    message: &str,
-) -> Result<Option<rushdino_agent::InputRequest>> {
-    let answered = crate::question_reply::answer_waiting_request(state, conv_id, message).await?;
-    if answered.is_some() {
-        record_operator_reply(state, conv_id, message).await?;
-    }
-    Ok(answered)
 }
 
 pub async fn steer_run(
@@ -124,14 +99,23 @@ pub async fn steer_run(
     Json(payload): Json<SteerRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     crate::input_guard::validate_inbound_text(&payload.message)?;
-    let run = state.runtime.agent_runtime().get_run(&run_id).await?;
-    if let Some(conv_id) = run.conversation_id.as_deref() {
-        if answer_waiting_request(&state, conv_id, &payload.message)
-            .await?
-            .is_some()
-        {
-            return Ok(Json(state.runtime.agent_runtime().get_run(&run_id).await?));
-        }
+    let run = run_operations::check_http_steering(&state, &run_id).await?;
+    let conv_id = run
+        .conversation_id
+        .as_deref()
+        .ok_or_else(|| AppError::Conflict("Run has no conversation".into()))?;
+    if crate::question_reply::route(
+        &state,
+        crate::question_reply::Target::Steer(&run_id),
+        conv_id,
+        &payload.request_id,
+        payload.question_id.as_deref(),
+        &payload.message,
+    )
+    .await?
+    .is_some()
+    {
+        return Ok(Json(state.runtime.agent_runtime().get_run(&run_id).await?));
     }
     Ok(Json(
         run_operations::steer_http_run(&state, &run_id, &payload.request_id, &payload.message)
@@ -144,70 +128,6 @@ pub async fn create_run(
     Json(payload): Json<CreateRunRequest>,
 ) -> Result<Json<RunSnapshot>> {
     let started = std::time::Instant::now();
-    let conv_id = payload
-        .conversation_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .unwrap_or(rushdino_common::models::DESKTOP_CONVERSATION_ID);
-    if !payload.message.trim().is_empty()
-        && state
-            .input_gate
-            .list_pending_for_conversation(conv_id)
-            .iter()
-            .any(|req| req.computer.is_none())
-    {
-        crate::input_guard::validate_inbound_text(&payload.message)?;
-        let engine = state.engine()?;
-        engine
-            .get_owned_conversation(
-                rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
-                conv_id,
-            )
-            .await?;
-        if let Some(resolved_req) =
-            answer_waiting_request(&state, conv_id, &payload.message).await?
-        {
-            if let Some(rid) = resolved_req.run_id.as_deref() {
-                if let Ok(snapshot) = state.runtime.agent_runtime().get_run(rid).await {
-                    return Ok(Json(snapshot));
-                }
-            }
-            let now = chrono::Utc::now().to_rfc3339();
-            return Ok(Json(RunSnapshot {
-                id: resolved_req
-                    .run_id
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-                kind: RunKind::Assistant,
-                state: RunState::Completed,
-                source: Some("desktop".to_owned()),
-                session_id: Some(resolved_req.session_id),
-                conversation_id: Some(conv_id.to_owned()),
-                title: "Answer".to_owned(),
-                input_text: Some(payload.message.trim().to_owned()),
-                output_text: None,
-                provider: String::new(),
-                model: String::new(),
-                fallback_profile_id: None,
-                queue_position: None,
-                active_tool: None,
-                abort_requested: false,
-                policy: Default::default(),
-                error: None,
-                trace_id: None,
-                created_at: now.clone(),
-                started_at: Some(now.clone()),
-                completed_at: Some(now.clone()),
-                updated_at: now,
-                parent_session_id: None,
-                parent_run_id: None,
-                parent_title: None,
-                summary: None,
-                selected_skills: Vec::new(),
-                plan: Vec::new(),
-            }));
-        }
-    }
     // Legacy HTTP normalized selections before admission; command arguments remain strict.
     let mut seen_skills = std::collections::HashSet::new();
     let skill_names = payload
@@ -215,21 +135,77 @@ pub async fn create_run(
         .into_iter()
         .filter(|name| seen_skills.insert(name.clone()))
         .collect();
-    let run = start_run(
-        &state,
-        payload.request_id,
-        StartRunInput {
-            message: payload.message,
-            conversation_id: payload.conversation_id,
-            session_id: payload.session_id,
-            profile_id: payload.profile_id,
-            model: payload.model,
-            thinking_mode: payload.thinking_mode.map(Into::into),
-            skill_names,
-        },
-        None,
-    )
-    .await?;
+    let input = StartRunInput {
+        message: payload.message,
+        conversation_id: payload.conversation_id,
+        session_id: payload.session_id,
+        profile_id: payload.profile_id,
+        model: payload.model,
+        thinking_mode: payload.thinking_mode.map(Into::into),
+        skill_names,
+    };
+    let conv_id = input
+        .conversation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(rushdino_common::models::DESKTOP_CONVERSATION_ID);
+    let request_id = payload
+        .request_id
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    rushdino_agent::conversation::ConversationManager::new(state.pool())
+        .get_owned_conversation(
+            rushdino_common::models::LOCAL_CONVERSATION_OWNER_ID,
+            conv_id,
+        )
+        .await?;
+    if let Some(crate::question_reply::Reply::Main { run_id, session_id }) =
+        crate::question_reply::route(
+            &state,
+            crate::question_reply::Target::Start(&input),
+            conv_id,
+            &request_id,
+            payload.question_id.as_deref(),
+            &input.message,
+        )
+        .await?
+    {
+        if let Ok(snapshot) = state.runtime.agent_runtime().get_run(&run_id).await {
+            return Ok(Json(snapshot));
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        return Ok(Json(RunSnapshot {
+            id: run_id,
+            kind: RunKind::Assistant,
+            state: RunState::Completed,
+            source: Some("desktop".to_owned()),
+            session_id: Some(session_id),
+            conversation_id: Some(conv_id.to_owned()),
+            title: "Answer".to_owned(),
+            input_text: Some(input.message.trim().to_owned()),
+            output_text: None,
+            provider: String::new(),
+            model: String::new(),
+            fallback_profile_id: None,
+            queue_position: None,
+            active_tool: None,
+            abort_requested: false,
+            policy: Default::default(),
+            error: None,
+            trace_id: None,
+            created_at: now.clone(),
+            started_at: Some(now.clone()),
+            completed_at: Some(now.clone()),
+            updated_at: now,
+            parent_session_id: None,
+            parent_run_id: None,
+            parent_title: None,
+            summary: None,
+            selected_skills: Vec::new(),
+            plan: Vec::new(),
+        }));
+    }
+    let run = start_run(&state, Some(request_id), input, None).await?;
     tracing::info!(target: "rushdino_latency", run_id = %run.id,
         elapsed_us = started.elapsed().as_micros() as u64, "http_run_admission_latency");
     Ok(Json(run))

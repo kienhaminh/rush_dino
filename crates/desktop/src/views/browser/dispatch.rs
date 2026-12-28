@@ -1,7 +1,7 @@
 //! Async dispatch and reply polling for Built-in Browser feedback pins.
 //!
 //! Routes feedback directly into real RushDino conversations (Group via `parentId`, Peer Bot via
-//! `assign_agent_work_with_id`, Main via `submit_chat_with_id`) and polls replies so native GPUI
+//! `send_direct_message`, Main via `submit_chat`) and polls replies so native GPUI
 //! mini-thread popovers stay live without injecting chat text into WebKit.
 
 use std::path::PathBuf;
@@ -159,7 +159,7 @@ impl BrowserPane {
                             })
                         }
                         PinTarget::Peer { bot_id, .. } => {
-                            api.assign_agent_work_with_id(&bot_id, &body, &req_id_clone)
+                            api.send_direct_message(&bot_id, &body, &req_id_clone, None)
                                 .await?;
                             Ok(PinThreadRef::Peer {
                                 bot_id,
@@ -170,7 +170,7 @@ impl BrowserPane {
                         }
                         PinTarget::Main => {
                             let run = api
-                                .submit_chat_with_id(&body, &conv_id_clone, None, &req_id_clone)
+                                .submit_chat(&body, &conv_id_clone, None, &req_id_clone, None)
                                 .await?;
                             Ok(PinThreadRef::Main {
                                 conversation_id: conv_id_clone,
@@ -319,14 +319,14 @@ impl BrowserPane {
                             Ok::<_, crate::client::ApiError>(Some(msg.id))
                         }
                         PinThreadRef::Peer { bot_id, .. } => {
-                            api.assign_agent_work_with_id(&bot_id, &body, &request_id)
+                            api.send_direct_message(&bot_id, &body, &request_id, None)
                                 .await?;
                             Ok(None)
                         }
                         PinThreadRef::Main {
                             conversation_id, ..
                         } => {
-                            api.submit_chat_with_id(&body, &conversation_id, None, &request_id)
+                            api.submit_chat(&body, &conversation_id, None, &request_id, None)
                                 .await?;
                             Ok(None)
                         }

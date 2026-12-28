@@ -1749,6 +1749,7 @@ struct ComposerToken in src/client/composer_drafts.rs
 struct DevSessionState in src/dev_state.rs
 struct DraftRecord in src/client/source_drafts.rs
 struct KeptVersion in src/client/local_versions.rs
+struct Record in src/client/local_versions/sections.rs
 struct LocalConfig in src/client/backend.rs
 struct LocalCredentials in src/client/backend.rs
 struct MenuBarPrefs in src/menu_bar/prefs.rs
@@ -1832,3 +1833,51 @@ field UpdatePluginRequest.enabled
 route /api/plugins
 route /api/plugins/install
 route /api/plugins/{}
+
+[level 17]
+field Origin.channel
+field Origin.conversation_id
+field Task.assignee_bot_id
+field Task.delivery_status
+field Task.due_at
+field Task.goal
+field Task.origin
+field Task.question_id
+field Task.result
+field Task.waiting_reason
+field Task.wake_at
+
+[level 18]
+field CutAsk.captions
+field CutAsk.titles
+field Origin.account_id
+field Origin.reply_bot_id
+field Origin.source_message_id
+field Origin.thread_id
+field Segment.zoom
+field Task.created_at
+field Task.files
+field Task.parent_task_id
+field Task.task_id
+
+[level 19]
+route /api/bots/{}/messages
+
+[level 20]
+field Job.parent_local_id
+field Target.base_revision
+field Target.file_id
+field Target.region_hash
+field Target.region_id
+field Target.task_id
+field Task.acceptance
+field Task.blocked
+field Task.depends_on
+field Task.outputs
+field Task.reference_ids
+field TaskOutput.current
+field TaskOutput.path
+field TaskOutput.region
+field TaskOutput.saved
+field TaskOutput.space_id
+field TextEdits.section

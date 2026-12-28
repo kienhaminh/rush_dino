@@ -4,7 +4,9 @@
 mod captions;
 mod project;
 mod retouch;
+mod timed_text;
 mod types;
+pub use timed_text::TimedText;
 
 pub use project::output_frames;
 pub use retouch::{Retouch, RetouchTool};

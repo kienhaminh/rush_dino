@@ -1,21 +1,19 @@
-//! Operator team operations: persist teammates, assign work, and hand off tasks.
-//!
-//! These functions are the shipped persist / assign / handoff path used by the
-//! HTTP API, CLI, and desktop HQ. In-chat lifecycle actions also check the operator’s intent.
+//! Operator team operations for bot management and direct chat.
 
-mod assign;
 mod bot_access;
 mod bot_admin;
+mod direct_message;
+mod directory;
 mod teammates;
 mod validation;
 
-pub use assign::assign_work;
-pub(crate) use assign::{assign_work_with_root, AssignmentRoute};
-pub(crate) use bot_access::is_peer_operator_turn;
+pub(crate) use bot_access::authorize_artifacts;
 pub use bot_access::{
-    ensure_main_operator_turn, ensure_main_operator_turn_to, is_main_operator_turn,
+    authorize_channel_change, ensure_operator_turn, ensure_operator_turn_to, is_operator_turn,
 };
 pub use bot_admin::{BotAdmin, BotSummary};
+
+pub(crate) use directory::search_teammates;
 pub use teammates::{
     create_agent, create_agent_for_caller, list_teammates, persist_teammate,
     persist_teammate_async, update_agent_for_caller, BotCapabilityContext,
@@ -26,14 +24,11 @@ pub use validation::{
     validate_model_tier, validate_team_role, validate_temperament, DEFAULT_TEMPERAMENTS,
 };
 
-use crate::agent_manager::BotAvatarSpec;
 #[cfg(test)]
-use crate::{
-    agent_manager::AgentManager, agent_message_store::AgentMessageStore,
-    conversation::ConversationManager,
-};
+use crate::agent_manager::AgentManager;
+use crate::agent_manager::BotAvatarSpec;
 
-/// Inbox sender identity for work assigned by the human operator.
+/// Inbox sender identity for direct operator messages.
 pub const OPERATOR_ID: &str = "operator";
 
 /// Input for creating or updating a named bot in SQLite.
@@ -78,18 +73,19 @@ pub struct PersistTeammateInput {
     pub greet: Option<bool>,
 }
 
-/// Work the operator (or another agent) wants a named teammate to take.
+/// A direct message from the operator to one teammate.
 #[derive(Debug, Clone)]
-pub struct AssignWorkInput {
+pub struct DirectMessageInput {
     pub agent_id: String,
     pub message: String,
 }
 
-/// Persisted assignment attributable to a chosen teammate.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// A durable receipt for an operator message.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AssignmentRecord {
-    pub assignment_id: String,
+pub struct DirectMessageReceipt {
+    #[serde(alias = "assignmentId")]
+    pub message_id: String,
     pub agent_id: String,
     pub agent_name: String,
     pub conversation_id: String,

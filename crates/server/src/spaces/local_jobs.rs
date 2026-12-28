@@ -121,7 +121,7 @@ const MAX_RENDER_WAIT_MS: u64 = 60_000;
 /// The most text one read brings back; a longer file is read in parts.
 const MAX_READ_BYTES: usize = 32 * 1024;
 const MAX_VALUES_BYTES: usize = 20 * 1024;
-const MAX_TEXT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_EDITS: usize = 50;
 /// A picture or a stretch of sound, as base64. The route takes 2 MiB in all.
 const MAX_PICTURE_BYTES: usize = 1536 * 1024;
@@ -304,12 +304,14 @@ fn canvas_child_root(path: &str) -> Option<String> {
     super::kinds::canvas_root(path).filter(|root| root != path)
 }
 
-const VALID_ENTRY_J: &str = "((j.kind='create' AND ( \
+const VALID_ENTRY_J: &str = "(((j.kind='create' AND ( \
         j.parent_local_id IS NULL OR j.parent_local_id='' \
         OR EXISTS ( \
             SELECT 1 FROM space_local_entries e \
             WHERE e.space_id=j.space_id AND e.local_id=j.parent_local_id \
               AND e.active=1 AND e.kind IN ('folder','canvas') \
+              AND substr(j.path,1,length(e.path)+1)=e.path||'/' \
+              AND (e.kind='canvas' OR instr(substr(j.path,length(e.path)+2),'/')=0) \
         ) \
     )) \
     OR (j.local_id='canvas-child' AND ( \
@@ -317,6 +319,7 @@ const VALID_ENTRY_J: &str = "((j.kind='create' AND ( \
             SELECT 1 FROM space_local_entries e \
             WHERE e.space_id=j.space_id AND e.local_id=j.parent_local_id \
               AND e.kind='canvas' AND e.active=1 \
+              AND substr(j.path,1,length(e.path)+1)=e.path||'/' \
         )) \
         OR (j.parent_local_id IS NULL AND EXISTS ( \
             SELECT 1 FROM space_local_entries e \
@@ -328,14 +331,16 @@ const VALID_ENTRY_J: &str = "((j.kind='create' AND ( \
         SELECT 1 FROM space_local_entries e \
         WHERE e.space_id=j.space_id AND e.local_id=j.local_id AND e.active=1 \
           AND e.path=j.path AND e.size=j.size AND e.modified_at=j.modified_at \
-    ))";
+    )) AND (j.task_run_id IS NULL OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=j.id)))";
 
-const VALID_ENTRY_UNQUALIFIED: &str = "((kind='create' AND ( \
+const VALID_ENTRY_UNQUALIFIED: &str = "(((kind='create' AND ( \
         parent_local_id IS NULL OR parent_local_id='' \
         OR EXISTS ( \
             SELECT 1 FROM space_local_entries e \
             WHERE e.space_id=space_local_jobs.space_id AND e.local_id=space_local_jobs.parent_local_id \
               AND e.active=1 AND e.kind IN ('folder','canvas') \
+              AND substr(space_local_jobs.path,1,length(e.path)+1)=e.path||'/' \
+              AND (e.kind='canvas' OR instr(substr(space_local_jobs.path,length(e.path)+2),'/')=0) \
         ) \
     )) \
     OR (local_id='canvas-child' AND ( \
@@ -343,6 +348,7 @@ const VALID_ENTRY_UNQUALIFIED: &str = "((kind='create' AND ( \
             SELECT 1 FROM space_local_entries e \
             WHERE e.space_id=space_local_jobs.space_id AND e.local_id=space_local_jobs.parent_local_id \
               AND e.kind='canvas' AND e.active=1 \
+              AND substr(space_local_jobs.path,1,length(e.path)+1)=e.path||'/' \
         )) \
         OR (parent_local_id IS NULL AND EXISTS ( \
             SELECT 1 FROM space_local_entries e \
@@ -355,7 +361,7 @@ const VALID_ENTRY_UNQUALIFIED: &str = "((kind='create' AND ( \
         WHERE e.space_id=space_local_jobs.space_id AND e.local_id=space_local_jobs.local_id \
           AND e.active=1 AND e.path=space_local_jobs.path \
           AND e.size=space_local_jobs.size AND e.modified_at=space_local_jobs.modified_at \
-    ))";
+    )) AND (space_local_jobs.task_run_id IS NULL OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=space_local_jobs.id)))";
 
 pub(crate) enum Creation<'a> {
     Template(&'a str),
@@ -376,6 +382,8 @@ pub(crate) enum Creation<'a> {
     Cut {
         segments: Vec<Segment>,
         aspect: Option<CutAspect>,
+        captions: Option<Vec<rushdino_video::TimedText>>,
+        titles: Option<Vec<rushdino_video::TimedText>>,
     },
     /// What to put into cells of a workbook, each by its name.
     Cells(Vec<CellEdit>),
@@ -647,6 +655,11 @@ pub struct Request {
     bot_access: bool,
     #[serde(default)]
     supports_create: bool,
+    #[serde(default)]
+    supports_markdown_sections: bool,
+    regions: Option<Value>,
+    conflict: Option<Value>,
+    changed_region: Option<Value>,
     /// The device can run a page and take its picture.
     #[serde(default)]
     supports_look: bool,
@@ -695,9 +708,10 @@ pub(crate) async fn enqueue(
     path: &str,
     operation: &str,
 ) -> Result<Value> {
-    enqueue_inner(pool, space, path, operation, "check", "", "", "").await
+    enqueue_inner(pool, space, path, operation, "check", "", "", "", None).await
 }
 
+#[cfg(test)]
 pub(crate) async fn enqueue_content(
     pool: &SqlitePool,
     space: &str,
@@ -707,6 +721,33 @@ pub(crate) async fn enqueue_content(
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
+    let ctx = rushdino_agent::ToolContext {
+        actor_id: actor.to_owned(),
+        conversation_id: Some(conversation.to_owned()),
+        ..Default::default()
+    };
+    enqueue_for_turn(pool, space, path, operation, content, &ctx).await
+}
+
+pub(crate) async fn enqueue_for_turn(
+    pool: &SqlitePool,
+    space: &str,
+    path: &str,
+    operation: &str,
+    content: Content,
+    ctx: &rushdino_agent::ToolContext,
+) -> Result<Value> {
+    let actor = ctx.actor();
+    let conversation = ctx.conversation_id.as_deref().unwrap_or_default();
+    let task_run = if ctx.is_task() {
+        Some(
+            ctx.run_id
+                .as_deref()
+                .ok_or_else(|| AppError::Conflict("Missing task run".into()))?,
+        )
+    } else {
+        None
+    };
     if actor.trim().is_empty() || conversation.trim().is_empty() {
         return Err(AppError::Validation(
             "content job requires actor and conversation".into(),
@@ -770,12 +811,13 @@ pub(crate) async fn enqueue_content(
         &content.request(),
         actor,
         conversation,
+        task_run,
     )
     .await
 }
 
 /// Whether `path` is one a bot can name: clean, and neither hidden nor private.
-fn is_plain_path(path: &str) -> Result<bool> {
+pub(crate) fn is_plain_path(path: &str) -> Result<bool> {
     Ok(path.len() <= 4096
         && super::files::clean_path(path)? == path
         && !super::hybrid::is_sensitive_path(path)
@@ -939,6 +981,76 @@ pub(crate) async fn enqueue_create(
     actor: &str,
     conversation: &str,
 ) -> Result<Value> {
+    save_file(
+        pool,
+        space,
+        path,
+        operation,
+        creation,
+        actor,
+        conversation,
+        EditScope::default(),
+    )
+    .await
+}
+
+pub(crate) struct ArtifactGrant {
+    pub device: String,
+    pub parent: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct EditScope {
+    /// Pin a multi-step artifact creation to the original linked device.
+    pub expected_grant: Option<ArtifactGrant>,
+    /// Source attribution only. Task authorization always uses the lease in run.
+    pub origin_run_id: Option<String>,
+    pub file_id: Option<String>,
+    pub region_id: Option<String>,
+    pub region_hash: Option<String>,
+    pub base_revision: Option<String>,
+    pub run: Option<String>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn save_file(
+    pool: &SqlitePool,
+    space: &str,
+    path: &str,
+    operation: &str,
+    creation: Creation<'_>,
+    actor: &str,
+    conversation: &str,
+    scope: EditScope,
+) -> Result<Value> {
+    let markdown = matches!(
+        path.rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "md" | "markdown" | "mdx"
+    );
+    let scoped = markdown && matches!(creation, Creation::Edits(_));
+    let create = markdown && matches!(creation, Creation::Text { revision: None, .. });
+    let parent_folder =
+        scope.expected_grant.is_some() && matches!(creation, Creation::Template("folder"));
+    if (scope.run.is_some() && !scoped && !create && !parent_folder)
+        || (markdown
+            && matches!(
+                creation,
+                Creation::Text {
+                    revision: Some(_),
+                    ..
+                }
+            ))
+    {
+        return Err(AppError::Validation(
+            "Read the Markdown file and edit one current region.".into(),
+        ));
+    }
+    let region = scope.region_id.as_deref().filter(|_| scoped);
+    let file_id = scope.file_id.as_deref().filter(|_| scoped);
     let mut body = None;
     let signature;
     let leaf_lower = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
@@ -985,7 +1097,26 @@ pub(crate) async fn enqueue_create(
                     index + 1
                 )));
             }
-            let value = json!({ "edits": edits });
+            let mut value = json!({ "edits": edits });
+            if scoped {
+                if [
+                    file_id,
+                    region,
+                    scope.region_hash.as_deref(),
+                    scope.base_revision.as_deref(),
+                ]
+                .iter()
+                .any(|v| v.is_none_or(|s| s.is_empty() || s.len() > 256))
+                {
+                    return Err(AppError::Validation("Read Markdown first. Supply file_id, region_id, region_hash and base_revision.".into()));
+                }
+                let task: Option<String> =
+                    sqlx::query_scalar("SELECT task_id FROM tasks WHERE run_id=?")
+                        .bind(&scope.run)
+                        .fetch_optional(pool)
+                        .await?;
+                value = json!({"edits":edits,"file_id":file_id,"region_id":region,"region_hash":scope.region_hash,"base_revision":scope.base_revision,"task_id":task});
+            }
             signature = format!(
                 "edit:{}",
                 rushdino_common::digest::sha256_hex(value.to_string())
@@ -993,8 +1124,13 @@ pub(crate) async fn enqueue_create(
             body = Some(value);
             &signature
         }
-        Creation::Cut { segments, aspect } => {
-            let value = video::cut(path, segments, aspect)?;
+        Creation::Cut {
+            segments,
+            aspect,
+            captions,
+            titles,
+        } => {
+            let value = video::cut(path, segments, aspect, captions, titles)?;
             signature = format!(
                 "cut:{}",
                 rushdino_common::digest::sha256_hex(value.to_string())
@@ -1124,9 +1260,35 @@ pub(crate) async fn enqueue_create(
     .ok_or_else(|| AppError::NotFound("linked device or parent folder".into()))?;
     let grant_hash: String = row.try_get("token_hash")?;
     let parent_local_id: Option<String> = row.try_get("parent_local_id")?;
+    // Retry a pending artifact in this chat without posting the same write twice.
+    let pending: Option<String> = if let Some(expected) = &scope.expected_grant {
+        if expected.device != grant_hash || expected.parent != parent_local_id {
+            return Err(AppError::Conflict(
+                "My Space or its parent folder changed. Check the destination.".into(),
+            ));
+        }
+        sqlx::query_scalar(
+            "SELECT operation_id FROM space_local_jobs
+             WHERE space_id=? AND grant_hash=? AND actor=? AND conversation=? AND task_run_id IS ?
+               AND kind='create' AND path=? AND state IN ('waiting_for_device','running')
+               AND expires_at>datetime('now') AND local_id=?",
+        )
+        .bind(space)
+        .bind(&grant_hash)
+        .bind(actor)
+        .bind(conversation)
+        .bind(&scope.run)
+        .bind(path)
+        .bind(template)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+    let operation = pending.as_deref().unwrap_or(operation);
     // An existing request may be retried after the device has already created the file.
     let existing = sqlx::query(
-        "SELECT id, state, local_id, path, grant_hash, kind, request, actor, conversation, \
+        "SELECT id, state, local_id, path, grant_hash, kind, request, actor, conversation, task_run_id, \
                 COALESCE(lease_until <= datetime('now'), 0) AS lease_expired \
          FROM space_local_jobs WHERE space_id=? AND operation_id=?",
     )
@@ -1138,7 +1300,8 @@ pub(crate) async fn enqueue_create(
         let existing_id: String = row.try_get("id")?;
         let existing_state: String = row.try_get("state")?;
         let lease_expired: i64 = row.try_get("lease_expired")?;
-        let matches = row.try_get::<String, _>("local_id")? == template
+        let matches = row.try_get::<Option<String>, _>("task_run_id")? == scope.run
+            && row.try_get::<String, _>("local_id")? == template
             && row.try_get::<String, _>("path")? == path
             && row.try_get::<String, _>("grant_hash")? == grant_hash
             && row.try_get::<String, _>("kind")? == "create"
@@ -1153,12 +1316,31 @@ pub(crate) async fn enqueue_create(
         let can_repopulate = existing_state == "waiting_for_device"
             || (existing_state == "running" && lease_expired != 0);
         if can_repopulate && is_write && write_payload(&existing_id).is_none() {
+            if scope.run.is_some()
+                && !sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT 1 FROM live_task_jobs WHERE id=?)",
+                )
+                .bind(&existing_id)
+                .fetch_one(&mut *tx)
+                .await?
+            {
+                return Err(AppError::Conflict(
+                    "Task edit grant expired or invalid".into(),
+                ));
+            }
             if let Some(value) = body {
                 remember_write(&existing_id, value)?;
             }
         }
         None
     } else {
+        if scope.expected_grant.is_some() && !parent_folder && sqlx::query_scalar::<_,bool>(
+            "SELECT EXISTS(SELECT 1 FROM space_local_jobs WHERE space_id=? AND grant_hash=?
+             AND kind='create' AND path=? COLLATE NOCASE AND state IN ('waiting_for_device','running')
+             AND expires_at>datetime('now'))",
+        ).bind(space).bind(&grant_hash).bind(path).fetch_one(&mut *tx).await? {
+            return Err(AppError::Conflict("A save is already pending at this path.".into()));
+        }
         if is_arrange {
             check_arranged(&mut tx, space, path, into.as_deref()).await?;
         } else if canvas_root.is_none() {
@@ -1191,9 +1373,14 @@ pub(crate) async fn enqueue_create(
                 }
             } else {
                 let occupied: i64 = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM space_local_entries WHERE space_id=? AND active=1 AND lower(path)=lower(?))",
+                    // A directory may already have been created by another bot.
+                    // Desktop still verifies its type and identity on disk.
+                    "SELECT EXISTS(SELECT 1 FROM space_local_entries WHERE space_id=? AND active=1 AND lower(path)=lower(?) \
+                     AND NOT (?='folder' AND kind='folder' AND path=? COLLATE BINARY))",
                 )
                 .bind(space)
+                .bind(path)
+                .bind(template)
                 .bind(path)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -1208,8 +1395,8 @@ pub(crate) async fn enqueue_create(
         let expires = if is_write { "+10 minutes" } else { "+1 day" };
         let inserted = sqlx::query(
             "INSERT INTO space_local_jobs \
-             (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id,expires_at) \
-             SELECT ?,?,?,?,?,0,'',?,'create',?,?,?,?,datetime('now', ?) \
+             (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id,task_run_id,edit_region,edit_file_id,origin_run_id,expires_at) \
+             SELECT ?,?,?,?,?,0,'',?,'create',?,?,?,?,?,?,?,?,datetime('now', ?) \
              WHERE EXISTS (SELECT 1 FROM space_local_grants WHERE space_id=? AND token_hash=?) \
              ON CONFLICT(space_id,operation_id) DO NOTHING",
         )
@@ -1223,6 +1410,8 @@ pub(crate) async fn enqueue_create(
         .bind(actor)
         .bind(conversation)
         .bind(&parent_local_id)
+        .bind(&scope.run).bind(region).bind(file_id)
+        .bind(&scope.origin_run_id)
         .bind(expires)
         .bind(space)
         .bind(&grant_hash)
@@ -1231,6 +1420,18 @@ pub(crate) async fn enqueue_create(
         if inserted.rows_affected() != 1 {
             return Err(AppError::Conflict(
                 "operation_id belongs to another request or access was revoked".into(),
+            ));
+        }
+        if scope.run.is_some()
+            && !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM live_task_jobs WHERE id=?)",
+            )
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(AppError::Conflict(
+                "Task edit grant expired or invalid".into(),
             ));
         }
         if let Some(value) = body {
@@ -1257,6 +1458,7 @@ async fn enqueue_inner(
     request: &str,
     actor: &str,
     conversation: &str,
+    task_run: Option<&str>,
 ) -> Result<Value> {
     if super::files::clean_path(path)? != path || super::hybrid::is_sensitive_path(path) {
         return Err(AppError::Validation("invalid local path".into()));
@@ -1272,7 +1474,8 @@ async fn enqueue_inner(
     // Check existing operation_id idempotency BEFORE checking current file revision so
     // retrying a completed read after a file edit returns the completed receipt cleanly.
     let existing = sqlx::query(
-        "SELECT id, local_id, path, size, modified_at, grant_hash, kind, request, actor, conversation, state \
+        "SELECT id, local_id, path, size, modified_at, grant_hash, kind, request, actor, conversation, state, task_run_id, \
+         (task_run_id IS NULL OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=space_local_jobs.id)) AS run_live \
          FROM space_local_jobs WHERE space_id=? AND operation_id=?",
     )
     .bind(space)
@@ -1295,7 +1498,9 @@ async fn enqueue_inner(
         let row_size: i64 = row.try_get("size")?;
         let row_modified: String = row.try_get("modified_at")?;
         let grant_ok = existing_grant.as_deref() == Some(row_grant.as_str());
-        if !grant_ok
+        if !row.try_get::<bool, _>("run_live")?
+            || row.try_get::<Option<String>, _>("task_run_id")?.as_deref() != task_run
+            || !grant_ok
             || row_kind != kind
             || row.try_get::<String, _>("request")? != request
             || row_actor != actor
@@ -1377,12 +1582,12 @@ async fn enqueue_inner(
         .await?
         .ok_or_else(|| {
             AppError::NotFound(format!(
-                "{path}. It is not in this Space, as list_files shows it, or no computer is linked"
+                "{path}. File not found. Check the linked computer or search My Space."
             ))
         })?;
         if row.try_get::<bool, _>("is_folder")? {
             return Err(AppError::Validation(format!(
-                "{path} is a folder; name a file in it, as list_files shows them"
+                "{path} is a folder. List its contents and choose a file"
             )));
         }
         let size: Option<i64> = row.try_get("size")?;
@@ -1404,8 +1609,8 @@ async fn enqueue_inner(
     let id = Uuid::new_v4().to_string();
     let inserted = sqlx::query(
         "INSERT INTO space_local_jobs \
-         (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id) \
-         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? \
+         (id,space_id,operation_id,local_id,path,size,modified_at,grant_hash,kind,request,actor,conversation,parent_local_id,task_run_id) \
+         SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? \
          WHERE EXISTS (SELECT 1 FROM space_local_grants WHERE space_id=? AND token_hash=?) \
          ON CONFLICT(space_id,operation_id) DO NOTHING",
     )
@@ -1422,6 +1627,7 @@ async fn enqueue_inner(
     .bind(actor)
     .bind(conversation)
     .bind(&parent_local_id)
+    .bind(task_run)
     .bind(space)
     .bind(&grant_hash)
     .execute(&mut *tx)
@@ -1429,6 +1635,18 @@ async fn enqueue_inner(
     if inserted.rows_affected() != 1 {
         return Err(AppError::Conflict(
             "operation_id belongs to another request or access was revoked".into(),
+        ));
+    }
+    // Validate the exact catalog snapshot written to the job while the
+    // writer lock is held. A stale task cannot enqueue against a replacement.
+    if task_run.is_some()
+        && !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM live_task_jobs WHERE id=?)")
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await?
+    {
+        return Err(AppError::Conflict(
+            "Task lease or assigned file changed".into(),
         ));
     }
     tx.commit().await?;
@@ -1627,7 +1845,7 @@ async fn status_inner(
         notify_change();
     }
     let row = sqlx::query(
-        "SELECT id,local_id,path,size,modified_at,state,result,kind,request FROM space_local_jobs WHERE space_id=? AND operation_id=?",
+        "SELECT id,local_id,path,size,modified_at,state,result,kind,request FROM space_local_jobs WHERE space_id=? AND operation_id=? AND (task_run_id IS NULL OR state!='completed' OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=space_local_jobs.id))",
     )
     .bind(space)
     .bind(operation)
@@ -1680,6 +1898,9 @@ async fn status_inner(
         "result": result,
         "kind": kind,
     });
+    if kind == "read" {
+        job["fileId"] = json!(row.try_get::<String, _>("local_id")?);
+    }
     if let Some(reason) = reason {
         job["reason"] = json!(reason);
     }
@@ -1699,7 +1920,7 @@ async fn brought_key(pool: &SqlitePool, space: &str, operation: &str) -> Result<
     let key: Option<Option<String>> = sqlx::query_scalar(
         "SELECT result FROM space_local_jobs \
          WHERE space_id=? AND operation_id=? AND kind IN ('look','frames','sound') \
-           AND state='completed'",
+           AND state='completed' AND (task_run_id IS NULL OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=space_local_jobs.id))",
     )
     .bind(space)
     .bind(operation)
@@ -1944,7 +2165,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                  SET state='running', lease_id=?, lease_until=datetime('now','+2 minutes'), attempts=attempts+1 \
                  WHERE id=(SELECT j.id FROM space_local_jobs j \
                      WHERE j.space_id=? AND j.grant_hash=? AND {VALID_ENTRY_J} \
-                       AND j.attempts < ? \
+                       AND (j.edit_region IS NULL OR ?) AND j.attempts < ? \
                        AND (j.kind='check' OR (j.kind='create' AND ? AND ? AND (? OR j.local_id NOT LIKE 'retouch:%') \
                                 AND (? OR j.local_id NOT LIKE 'cut:%') \
                                 AND (? OR (j.local_id NOT IN ('move','copy','trash') AND j.local_id NOT LIKE 'cells:%'))) OR (j.kind IN ('read','render') AND ?) OR (j.kind='look' AND ? AND ?) \
@@ -1954,13 +2175,14 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                        AND EXISTS (SELECT 1 FROM space_local_grants g WHERE g.space_id=j.space_id AND g.token_hash=j.grant_hash) \
                        AND (j.state='waiting_for_device' OR (j.state='running' AND j.lease_until <= datetime('now'))) \
                      ORDER BY j.created_at,j.id LIMIT 1) \
-                 RETURNING id,local_id,path,size,modified_at,kind,request,actor"
+                 RETURNING id,local_id,path,size,modified_at,kind,request,actor,parent_local_id"
             );
             let lease = Uuid::new_v4().to_string();
             let row = sqlx::query(&claim_sql)
                 .bind(&lease)
                 .bind(space)
                 .bind(&grant_hash)
+                .bind(req.supports_markdown_sections)
                 .bind(MAX_ATTEMPTS)
                 .bind(req.supports_create)
                 .bind(req.bot_access)
@@ -1982,6 +2204,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                     Ok(json!({
                         "id": row.try_get::<String, _>("id")?,
                         "localId": row.try_get::<String, _>("local_id")?,
+                        "parentLocalId": row.try_get::<Option<String>, _>("parent_local_id")?,
                         "path": row.try_get::<String, _>("path")?,
                         "size": row.try_get::<i64, _>("size")?,
                         "modifiedAt": row.try_get::<String, _>("modified_at")?,
@@ -2069,7 +2292,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .ok_or_else(|| AppError::Validation("result required".into()))?;
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
             let row = sqlx::query(
-                "SELECT kind,path,local_id,request FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=?",
+                "SELECT kind,path,local_id,request,edit_region,task_run_id FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=?",
             )
             .bind(&id)
             .bind(space)
@@ -2133,7 +2356,21 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                     "create" => raw_result == "failed" || raw_result == made,
                     _ => false,
                 };
-            if !valid {
+            if !valid
+                || (raw_result != "failed"
+                    && (row.try_get::<Option<String>, _>("edit_region")?.is_some()
+                        || (kind == "create"
+                            && row.try_get::<Option<String>, _>("task_run_id")?.is_some()))
+                    && req.entry.as_ref().is_none_or(|entry| {
+                        entry.path != path
+                            || entry.modified_at.is_none()
+                            || if local_id == "folder" {
+                                entry.kind != super::kinds::FileKind::Folder
+                            } else {
+                                entry.size.is_none() || entry.kind == super::kinds::FileKind::Folder
+                            }
+                    }))
+            {
                 return Err(AppError::Validation("invalid local job receipt".into()));
             }
             let validated_entry = if let Some(entry) = req.entry.as_ref() {
@@ -2181,7 +2418,12 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
             let brought = match kind.as_str() {
                 "read" if raw_result.starts_with("text:") => {
                     let values = req.values.filter(|text| text.len() <= MAX_VALUES_BYTES);
-                    Some(json!({ "text": raw_result, "lines": req.lines, "values": values }))
+                    let regions = req.regions.filter(|v| {
+                        v.as_array().is_some_and(|a| a.len() <= 64) && payload_size(v) <= 32768
+                    });
+                    Some(
+                        json!({ "text": raw_result, "lines": req.lines, "values": values, "regions":regions }),
+                    )
                 }
                 "look" if raw_result == "seen" => req.look.map(|mut look| {
                     look.problems.truncate(MAX_PROBLEMS);
@@ -2199,6 +2441,11 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 let notes = req.notes.iter().take(MAX_PROBLEMS);
                 let notes: Vec<String> = notes.map(|n| one_line(n, MAX_PROBLEM_CHARS)).collect();
                 remember_read(&notes_key(&id), json!({ "notes": notes }));
+            }
+            if kind == "create" && raw_result == "failed" {
+                if let Some(conflict) = req.conflict.filter(|v| payload_size(v) <= 24576) {
+                    remember_read(&notes_key(&id), json!({"conflict":conflict}));
+                }
             }
             let stored_read_key;
             let result = if let Some(brought) = brought {
@@ -2244,7 +2491,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .rows_affected();
             if changed == 0 {
                 let existing: Option<String> = sqlx::query_scalar(
-                    "SELECT result FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=? AND state='completed' AND lease_id=?",
+                    "SELECT result FROM space_local_jobs WHERE id=? AND space_id=? AND grant_hash=? AND state='completed' AND lease_id=? AND (task_run_id IS NULL OR EXISTS (SELECT 1 FROM live_task_jobs live WHERE live.id=space_local_jobs.id))",
                 )
                 .bind(&id)
                 .bind(space)
@@ -2261,6 +2508,15 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                     ));
                 }
             } else if let Some(entry) = validated_entry {
+                // Concurrent folder creation can converge on the same directory. Never
+                // replace a newer catalog identity with a stale mkdir receipt.
+                if local_id == "folder" && sqlx::query_scalar::<_,bool>(
+                    "SELECT EXISTS(SELECT 1 FROM space_local_entries WHERE space_id=? AND active=1
+                     AND ((path=? COLLATE NOCASE AND local_id!=?) OR (local_id=? AND path!=?)))",
+                ).bind(space).bind(&entry.path).bind(&entry.id).bind(&entry.id).bind(&entry.path)
+                .fetch_one(&mut *tx).await? {
+                    return Err(AppError::Conflict("Folder identity changed".into()));
+                }
                 // Upsert the completed catalog entry atomically with job completion so bots
                 // immediately observe the new revision/path without waiting for a full rescan.
                 sqlx::query(
@@ -2288,6 +2544,33 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 .bind(&entry.modified_at)
                 .execute(&mut *tx)
                 .await?;
+                if kind == "create" && result == entry.path && entry.modified_at.is_some() {
+                    let updated=sqlx::query("UPDATE space_local_jobs SET edit_file_id=?,modified_at=? WHERE id=? AND (edit_file_id IS NULL OR edit_file_id=?)")
+                    .bind(&entry.id).bind(&entry.modified_at).bind(&id).bind(&entry.id).execute(&mut *tx).await?;
+                    if updated.rows_affected() != 1 {
+                        return Err(AppError::Conflict("File identity changed".into()));
+                    }
+                    if local_id.starts_with("write:") {
+                        sqlx::query("UPDATE task_artifact_access SET local_id=? WHERE local_id='' AND path=?
+                            AND (task_id,revision) IN (SELECT t.task_id,t.revision FROM tasks t JOIN space_local_jobs j ON j.task_run_id=t.run_id WHERE j.id=?)")
+                            .bind(&entry.id).bind(&entry.path).bind(&id).execute(&mut *tx).await?;
+                    }
+                    // Advance only receipts for disjoint sections across one verified,
+                    // structure-preserving save. An external save breaks this chain.
+                    if let Some(change) = req.changed_region.filter(|v| v["map_changed"] == false) {
+                        sqlx::query("UPDATE task_artifact_results SET modified_at=?1 WHERE local_id=?2 AND path=?3
+                            AND modified_at=?4 AND region!='' AND region!=?5 AND EXISTS(
+                            SELECT 1 FROM space_local_jobs WHERE id=?6 AND edit_region=?5)")
+                        .bind(&entry.modified_at).bind(&entry.id).bind(&entry.path)
+                        .bind(change["previous_revision"].as_str()).bind(change["previous_id"].as_str())
+                        .bind(&id).execute(&mut *tx).await?;
+                    }
+                    sqlx::query("INSERT OR REPLACE INTO task_artifact_results(task_id,revision,path,region,local_id,modified_at,operation_id)
+                    SELECT a.task_id,a.revision,a.path,a.region,a.local_id,j.modified_at,j.operation_id
+                    FROM active_artifact_access a JOIN space_local_jobs j ON a.run_id=j.task_run_id AND a.path=j.path
+                    AND a.local_id=j.edit_file_id AND (a.region='' OR a.region=j.edit_region) WHERE j.id=?")
+                    .bind(&id).execute(&mut *tx).await?;
+                }
             }
             if let Err(err) = tx.commit().await {
                 if let Some(key) = stored_read_key.as_deref() {
@@ -2296,6 +2579,9 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                 return Err(err.into());
             }
             if changed > 0 {
+                if kind == "create" {
+                    rushdino_agent::engine::task_runtime::signal();
+                }
                 if kind == "create" && change_of(&local_id).is_some() {
                     forget(&id);
                 }
@@ -2308,6 +2594,10 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
 }
 
 #[cfg(test)]
+#[path = "local_jobs_artifacts_tests.rs"]
+mod artifacts_tests;
+
+#[cfg(test)]
 #[path = "local_jobs_file_tests.rs"]
 mod file_tests;
 
@@ -2318,6 +2608,9 @@ mod page_tests;
 #[cfg(test)]
 #[path = "local_jobs_video_tests.rs"]
 mod video_tests;
+
+#[cfg(test)]
+pub(crate) use tests::PAYLOADS;
 
 #[cfg(test)]
 mod tests {
@@ -2341,6 +2634,10 @@ mod tests {
             scan: None,
             bot_access: false,
             supports_create: false,
+            supports_markdown_sections: false,
+            regions: None,
+            conflict: None,
+            changed_region: None,
             supports_look: false,
             supports_video: false,
             supports_video_editing: false,
@@ -2351,7 +2648,7 @@ mod tests {
 
     /// The payload caches are one per process, and a test that fills them evicts what another
     /// test still has to read.
-    pub(super) static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(crate) static PAYLOADS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     pub(super) async fn complete(
         pool: &SqlitePool,
@@ -2495,7 +2792,7 @@ mod tests {
                 .unwrap();
         assert!(stored.starts_with("read:") && !stored.contains("hello"));
         let write = |rev: &str| {
-            enqueue_create(
+            save_file(
                 &pool,
                 "s",
                 "file.txt",
@@ -2506,10 +2803,21 @@ mod tests {
                 },
                 "bot",
                 "chat",
+                EditScope {
+                    origin_run_id: Some("direct".into()),
+                    ..Default::default()
+                },
             )
         };
         assert!(write("stale").await.is_err());
         write("rev").await.unwrap();
+        let attribution: (String, Option<String>) = sqlx::query_as(
+            "SELECT origin_run_id,task_run_id FROM space_local_jobs WHERE operation_id='save'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(attribution, ("direct".into(), None));
         let mut claim = request("claim", None);
         claim.supports_create = true;
         assert!(execute(&pool, "s", claim).await.unwrap().0["job"].is_null());

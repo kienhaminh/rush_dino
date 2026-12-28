@@ -30,8 +30,8 @@ pub enum AgentsAction {
     /// Update an existing bot's name, role, instructions, skills, model, or settings
     #[command(aliases = ["edit", "rename"])]
     Update(Box<UpdateAgentArgs>),
-    /// Assign work to a named teammate
-    Assign {
+    /// Send a direct message to a teammate
+    Message {
         id: String,
         #[arg(long)]
         message: String,
@@ -282,10 +282,10 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 saved_id.dimmed()
             );
         }
-        AgentsAction::Assign { id, message, json } => {
+        AgentsAction::Message { id, message, json } => {
             let data = client
                 .post(
-                    &format!("/api/bots/{}/assign", segment(&id)),
+                    &format!("/api/bots/{}/messages", segment(&id)),
                     json!({ "message": message }),
                 )
                 .await?;
@@ -293,12 +293,12 @@ pub async fn run(args: AgentsArgs) -> Result<()> {
                 return print_json(&data);
             }
             let agent = data["agentId"].as_str().unwrap_or(&id);
-            let assignment = data["assignmentId"].as_str().unwrap_or("-");
+            let message_id = data["messageId"].as_str().unwrap_or("-");
             println!(
-                "{} assigned to {} ({})",
+                "{} message sent to {} ({})",
                 "✔".green(),
                 agent.bold(),
-                assignment.dimmed()
+                message_id.dimmed()
             );
         }
         AgentsAction::Get { id, json } => {

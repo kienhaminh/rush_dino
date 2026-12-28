@@ -10,8 +10,8 @@ use crate::{
 };
 
 use super::{
-    bot_access::{authorize_existing, authorize_peer_creation, require_other_peer, Change},
-    ensure_main_operator_turn, is_peer_operator_turn,
+    bot_access::{authorize_creation, authorize_existing, require_other_peer, Change},
+    ensure_operator_turn,
     validation::{
         assign_temperament, default_temperament, normalize_agent_name, validate_capabilities,
         validate_description, validate_display_name, validate_effort, validate_model_tier,
@@ -35,10 +35,7 @@ pub async fn create_agent_for_caller(
     caps: BotCapabilityContext<'_>,
     mut input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
-    let peer = is_peer_operator_turn(ctx);
-    if !peer {
-        ensure_main_operator_turn(ctx)?;
-    }
+    ensure_operator_turn(ctx)?;
     input.create = true;
     let slug = normalize_agent_name(input.name.trim());
     if slug == MAIN_BOT_SLUG {
@@ -49,8 +46,8 @@ pub async fn create_agent_for_caller(
     if let Some(skills) = caps.skill_manager {
         validate_capabilities(skills, input.skills.as_deref())?;
     }
-    if peer {
-        authorize_peer_creation(ctx, &input).await?;
+    {
+        authorize_creation(ctx, &input).await?;
     }
     persist_teammate_async(manager, input).await
 }
@@ -62,48 +59,36 @@ pub async fn update_agent_for_caller(
     caps: BotCapabilityContext<'_>,
     mut input: PersistTeammateInput,
 ) -> Result<AgentTemplate> {
-    let peer = is_peer_operator_turn(ctx);
+    ensure_operator_turn(ctx)?;
     let id = normalize_agent_name(&input.name);
-    if peer {
-        require_other_peer(ctx, &id)?;
-    } else {
-        ensure_main_operator_turn(ctx)?;
-    }
-    if id.is_empty() {
-        return Err(AppError::Validation("agent_id is required".to_owned()));
-    }
-    let existing = manager
-        .get(&id)
-        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
-    if peer && (existing.is_main || existing.id == ctx.actor_id) {
-        return Err(AppError::forbidden(
-            "protected_bot",
-            "Main and the acting bot are protected",
-        ));
-    }
-    if peer && id != input.name {
+    require_other_peer(ctx, &id)?;
+    if id.is_empty() || id != input.name {
         return Err(AppError::Validation(
             "Use the exact bot ID from manage_bots list.".into(),
         ));
     }
-    input.name = existing.id.clone();
+    let existing = manager
+        .get(&id)
+        .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+    if existing.is_main || existing.id == ctx.actor_id {
+        return Err(AppError::forbidden(
+            "protected_bot",
+            "The default and acting bots are protected",
+        ));
+    }
+    input.name = existing.id;
     input.create = false;
     if let Some(skills) = caps.skill_manager {
         validate_capabilities(skills, input.skills.as_deref())?;
     }
-    if peer {
-        let roster = authorize_existing(ctx, manager, Change::Update(&input)).await?;
-        let (template, revision) = build_teammate_template(manager, input)?;
-        manager
-            .save_reviewed_update(&template, &roster, revision.as_deref())
-            .await?;
-        Ok(template)
-    } else {
-        persist_teammate_async(manager, input).await
-    }
+    let roster = authorize_existing(ctx, manager, Change::Update(&input)).await?;
+    let (template, revision) = build_teammate_template(manager, input)?;
+    manager
+        .save_reviewed_update(&template, &roster, revision.as_deref())
+        .await?;
+    Ok(template)
 }
 
-/// Create a brand-new teammate on disk, refusing duplicates with `409 Conflict`.
 pub fn create_agent(
     manager: &AgentManager,
     mut input: PersistTeammateInput,

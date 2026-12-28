@@ -38,7 +38,7 @@ pub use types::{
 };
 use types::{Entry, ProcessLog, ProcessTrace, Record, Status};
 
-/// Ensures any background processes started by a delegated run (peer inbox turn or subagent)
+/// Ensures any background processes started by a delegated run
 /// are stopped on explicit [`Self::finish`] or unexpected drop.
 pub(crate) struct DelegationProcessGuard {
     processes: Option<Arc<BackgroundProcesses>>,

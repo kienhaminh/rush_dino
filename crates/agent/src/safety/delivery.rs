@@ -1,5 +1,5 @@
 //! Single source of truth for proactive destination eligibility and delivery across
-//! `InboxDispatcher::publish_routine_result`, `HeartbeatStore::finish_with_policy`,
+//! `BotEvents::publish_routine_result`, `HeartbeatStore::finish_with_policy`,
 //! `AttentionGuard::flush_due_deferred`, and `AgentLoopStore::origin_chat_available`.
 
 use chrono::{DateTime, Utc};

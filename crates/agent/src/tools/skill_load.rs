@@ -139,7 +139,7 @@ impl TypedTool for SkillLoadTool {
             if let Some(pool) = &self.pool {
                 crate::memory::exposure::record(
                     pool,
-                    ctx.actor_or_main(),
+                    ctx.actor(),
                     "skill",
                     &skill.name,
                     &skill.hash,
@@ -152,7 +152,7 @@ impl TypedTool for SkillLoadTool {
             if let Some(pool) = &self.pool {
                 crate::memory::exposure::record(
                     pool,
-                    ctx.actor_or_main(),
+                    ctx.actor(),
                     "skill",
                     &skill.name,
                     &skill.hash,

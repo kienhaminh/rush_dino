@@ -3054,6 +3054,7 @@ dependencies = [
 name = "rushdino-video"
 version = "0.1.10"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "uuid",

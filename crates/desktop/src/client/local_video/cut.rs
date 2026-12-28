@@ -1,7 +1,7 @@
 //! Compose an editable timeline from source videos. The caller publishes the project.
 use std::{cmp::Ordering, collections::HashMap, path::Path};
 
-use rushdino_video::{Aspect, Edit, Project};
+use rushdino_video::{Aspect, Edit, Project, TimedText};
 use serde::Deserialize;
 
 use super::{local_disk, video_media};
@@ -14,6 +14,8 @@ const MAX_SEGMENTS: usize = 50;
 pub(in crate::client) struct CutAsk {
     segments: Vec<Segment>,
     aspect: Option<Aspect>,
+    captions: Option<Vec<TimedText>>,
+    titles: Option<Vec<TimedText>>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -23,6 +25,7 @@ struct Segment {
     from: Option<f64>,
     to: Option<f64>,
     speed: Option<f64>,
+    zoom: Option<f64>,
 }
 
 fn source(root: &Path, path: &str) -> Result<video_media::Footage, String> {
@@ -56,6 +59,7 @@ impl Segment {
         })?;
         // Speed derives whole output frames from the exact source span, even at 1x.
         // Keeping that span also avoids losing frames when the user changes speed later.
+        project.clips[index].zoom = self.zoom;
         project.clips[index].source_us = start;
         project.clips[index].source_span_us = Some(end - start);
         project.apply(Edit::Speed {
@@ -103,6 +107,22 @@ pub(in crate::client) fn compose(
         segment
             .append(&mut project, footage.duration_us)
             .map_err(explain)?;
+    }
+    let captions = ask.captions.as_deref().unwrap_or_default();
+    let titles = ask.titles.as_deref().unwrap_or_default();
+    project.caption_style.mobile =
+        matches!(project.aspect, Aspect::Portrait) && (!captions.is_empty() || !titles.is_empty());
+    for (track, is_title) in [(captions, false), (titles, true)] {
+        TimedText::validate_track(track, Some(project.frames()))?;
+        for cue in track {
+            let (start, end) = cue.frames();
+            let text = cue.text.trim().to_owned();
+            project.apply(if is_title {
+                Edit::AddTitle { start, end, text }
+            } else {
+                Edit::AddCaption { start, end, text }
+            })?;
+        }
     }
     serde_json::to_string(&project).map_err(|e| e.to_string())
 }
@@ -177,6 +197,20 @@ mod tests {
         cut.aspect = Some(Aspect::Square);
         assert_eq!(make(&cut).aspect, Aspect::Square);
         assert!(!root.join(output).exists());
+
+        let mut short = ask(json!({
+            "segments":[{"path":"talk.mp4","from":0,"to":3,"speed":1.5,"zoom":1.1}],
+            "aspect":"portrait",
+            "titles":[{"from":0,"to":1,"text":"Hook"}],
+            "captions":[{"from":0.5,"to":2,"text":"Lời thoại"}]
+        }));
+        let edited = make(&short);
+        assert!(edited.caption_style.mobile);
+        assert_eq!(edited.clips[0].zoom, Some(1.1));
+        assert_eq!(edited.titles[0].end, 30);
+        assert_eq!(edited.captions[0].end, 60);
+        short.segments[0].speed = Some(2.0);
+        assert!(compose(&root, output, &short).is_err());
 
         cut.segments[1].to = Some(4.001);
         let why = compose(&root, output, &cut).unwrap_err();

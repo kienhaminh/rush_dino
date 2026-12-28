@@ -33,8 +33,8 @@ use crate::views::{ChatView, GroupsView, SettingsView};
 const FOOTER_HEIGHT: f32 = 44.0;
 const FOOTER_BUTTON: f32 = 28.0;
 
-/// The pages the navigation lists, in order (⌘1…⌘5 open them in the same order).
-const NAV_ITEMS: [NavItem; 5] = [
+/// The pages the navigation lists, in order (⌘1…⌘6 open them in the same order).
+const NAV_ITEMS: [NavItem; 6] = [
     NavItem {
         section: NavSection::Chat,
         id: "nav-home",
@@ -59,6 +59,11 @@ const NAV_ITEMS: [NavItem; 5] = [
         section: NavSection::Plugins,
         id: "nav-plugins",
         icon: KitIcon::Plug,
+    },
+    NavItem {
+        section: NavSection::Board,
+        id: "nav-board",
+        icon: KitIcon::Columns3,
     },
 ];
 

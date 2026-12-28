@@ -15,8 +15,8 @@ use rushdino_common::Result;
 use crate::{runtime_state::RuntimeState, state::AppState};
 
 pub(crate) use bots::{
-    assign_agent_work, bot_filter, delete_agent, get_agent, get_agent_runtime, get_main_agent,
-    list_agents, optional_bot_filter, persist_agent, resume_agent, update_agent,
+    bot_filter, delete_agent, get_agent, get_agent_runtime, get_main_agent, list_agents,
+    optional_bot_filter, persist_agent, resume_agent, send_direct_message, update_agent,
 };
 pub use bots::{AgentListItem, AgentRuntimeResponse};
 pub(crate) use plugins::{install_plugin, list_plugins, uninstall_plugin, update_plugin};

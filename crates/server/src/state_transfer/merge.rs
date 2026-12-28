@@ -62,6 +62,8 @@ pub(super) const CONVERSATION_REFS: &[(&str, &str)] = &[
     ("tool_invocations", "conversation_id"),
     ("trace_message_links", "conversation_id"),
     ("trace_purpose_rollups", "conversation_id"),
+    ("tasks", "execution_conversation_id"),
+    ("telegram_dm_replies", "conversation_id"),
     ("trace_spans", "conversation_id"),
     ("usage_metrics", "conversation_id"),
     ("user_notifications", "conversation_id"),
@@ -90,6 +92,7 @@ pub(super) const MATCHES: &[Match] = &[
             ("policy_revisions", "space_id"),
             ("context_policy_bindings", "space_id"),
             ("bot_task_log", "space_id"),
+            ("tasks", "space_id"),
             ("group_chats", "space_id"),
             ("space_bindings", "space_id"),
             ("space_files", "space_id"),
@@ -396,6 +399,24 @@ fn mapped_expr(
     refs: &HashMap<(&str, &str), &str>,
 ) -> String {
     match (table, column) {
+        // Telegram channel task origins refer to local channel and message rows.
+        // Keep their admission key in sync, leaving child and paired DM keys alone.
+        ("tasks" | "task_external_sources", "origin") | ("tasks", "source_key") => {
+            let (channel, message, root) = if column == "source_key" {
+                ("$[2]", "$[4]", format!("AND {alias}.parent_task_id IS NULL"))
+            } else {
+                ("$.conversationId", "$.sourceMessageId", String::new())
+            };
+            format!(
+                "CASE WHEN json_extract({alias}.origin,'$.channel')='channel' {root}
+                 THEN json_set({alias}.{column},
+                    '{channel}', COALESCE((SELECT new FROM temp.merge_channel
+                        WHERE old=json_extract({alias}.{column},'{channel}')),json_extract({alias}.{column},'{channel}')),
+                    '{message}', COALESCE((SELECT new FROM temp.merge_channel_message
+                        WHERE old=json_extract({alias}.{column},'{message}')),json_extract({alias}.{column},'{message}')))
+                 ELSE {alias}.{column} END"
+            )
+        }
         ("context_sources", "conversation_id") => format!(
             "CASE WHEN {alias}.\"conversation_id\" LIKE 'okf-resource:%' THEN \
              'okf-resource:' || COALESCE((SELECT new FROM temp.merge_space WHERE old = substr({alias}.\"conversation_id\", 14)), substr({alias}.\"conversation_id\", 14)) \

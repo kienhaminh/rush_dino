@@ -1,5 +1,4 @@
-//! A bot managing routines itself. Main, outside a channel turn, manages every bot's routines;
-//! any other bot only its own. Background turns only read. Outside channel turns may only create a
+//! Bots manage their own schedules. Background turns only read. Outside channel turns may only create a
 //! bounded one-shot check-in bound to that channel and bot (`same_thread`, quiet by default).
 
 use chrono::Utc;
@@ -11,11 +10,8 @@ use super::{
     DELIVERY_MODE_SAME_THREAD, SCHEDULE_KIND_ONCE,
 };
 use crate::{
-    agent_manager::AgentManager,
-    caller::{Caller, TurnAuthority},
-    skill_manager::SkillManager,
-    team_ops::normalize_agent_name,
-    tool_contract::ToolContext,
+    agent_manager::AgentManager, caller::TurnAuthority, skill_manager::SkillManager,
+    team_ops::normalize_agent_name, tool_contract::ToolContext,
 };
 
 /// A routine or one-shot check-in a bot asks for; `agent_id` names the bot it runs for, the asking
@@ -46,7 +42,7 @@ pub(crate) struct BotRoutines<'a> {
     agent_manager: &'a AgentManager,
     skills: Option<&'a SkillManager>,
     actor_id: String,
-    is_main: bool,
+
     background: bool,
     running_loop_id: Option<String>,
     channel_id: Option<String>,
@@ -69,18 +65,8 @@ impl<'a> BotRoutines<'a> {
         skills: Option<&'a SkillManager>,
         ctx: &ToolContext,
     ) -> Self {
-        let actor_id = normalize_agent_name(ctx.actor_or_main());
-        let actor_id = if actor_id.is_empty() || ctx.is_main() {
-            agent_manager.get_main().id
-        } else {
-            actor_id
-        };
+        let actor_id = normalize_agent_name(ctx.actor());
         let channel_id = crate::channel_turn::channel_of_context(ctx);
-        let in_channel = channel_id.is_some();
-        let is_main = Caller::from_context(ctx)
-            .as_ref()
-            .is_some_and(Caller::is_main)
-            && !in_channel;
         // Only the runtime's authenticated chat context may select where a routine reports.
         let origin_chat = if let Some(cid) = channel_id.as_deref() {
             Some(crate::channel_turn::channel_conversation_id(cid))
@@ -89,14 +75,18 @@ impl<'a> BotRoutines<'a> {
                 .as_ref()
                 .map(|root| root.conversation_id.clone())
                 .or_else(|| ctx.operator_chat_id.clone())
-                .or_else(|| is_main.then(|| ctx.conversation_id.clone()).flatten())
+                .or_else(|| {
+                    (ctx.turn == TurnAuthority::Operator)
+                        .then(|| ctx.conversation_id.clone())
+                        .flatten()
+                })
         };
         Self {
             store,
             agent_manager,
             skills,
             actor_id,
-            is_main,
+
             background: ctx.turn == TurnAuthority::Background,
             running_loop_id: ctx.loop_id.clone(),
             channel_id,
@@ -104,17 +94,22 @@ impl<'a> BotRoutines<'a> {
         }
     }
 
-    /// Main lists `agent_id`'s routines, or every bot's; another bot lists its own.
+    /// A bot may only list its own routines.
     pub(crate) async fn list(&self, agent_id: Option<&str>) -> Result<Vec<AgentLoop>> {
         let requested = agent_id.map(normalize_agent_name).filter(|s| !s.is_empty());
-        let filter = if self.is_main {
-            requested
-                .map(|id| self.agent_manager.resolve(&id))
-                .transpose()?
-        } else {
-            Some(self.actor_id.clone())
-        };
-        self.store.list(filter.as_deref()).await
+        if self.actor_id.is_empty()
+            || requested.as_deref().is_some_and(|id| {
+                self.agent_manager.resolve(id).ok().as_deref() != Some(&self.actor_id)
+            })
+        {
+            return Err(forbidden(
+                "routine_not_yours",
+                "Only your own routines are accessible",
+            ));
+        }
+        let mut own = self.store.list(Some(&self.actor_id)).await?;
+        own.retain(|r| self.origin_chat.is_some() && r.origin_chat_id == self.origin_chat);
+        Ok(own)
     }
 
     pub(crate) async fn get(&self, id: Option<String>) -> Result<AgentLoop> {
@@ -133,7 +128,7 @@ impl<'a> BotRoutines<'a> {
     }
 
     pub(crate) async fn create(&self, routine: NewRoutine) -> Result<AgentLoop> {
-        if self.background || self.running_loop_id.is_some() {
+        if self.actor_id.is_empty() || self.background || self.running_loop_id.is_some() {
             return Err(forbidden(
                 "background_turn_read_only",
                 "routines cannot be created in background or routine turns",
@@ -159,7 +154,7 @@ impl<'a> BotRoutines<'a> {
             .map(|id| self.agent_manager.resolve(&id))
             .transpose()?;
         let agent_id = match requested {
-            Some(id) if (!self.is_main || in_channel) && id != self.actor_id => {
+            Some(id) if id != self.actor_id => {
                 return Err(forbidden(
                     "routine_not_yours",
                     "bots may only create routines or check-ins for themselves",
@@ -273,7 +268,7 @@ impl<'a> BotRoutines<'a> {
     }
 
     fn may_change(&self) -> Result<()> {
-        if self.background || self.running_loop_id.is_some() {
+        if self.actor_id.is_empty() || self.background || self.running_loop_id.is_some() {
             return Err(forbidden(
                 "background_turn_read_only",
                 "routines cannot be modified in background or routine turns",
@@ -294,10 +289,13 @@ impl<'a> BotRoutines<'a> {
             .get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("unknown routine: {id}")))?;
-        if !self.is_main && existing.agent_id != self.actor_id {
+        if self.origin_chat.is_none()
+            || existing.origin_chat_id != self.origin_chat
+            || existing.agent_id != self.actor_id
+        {
             return Err(forbidden(
                 "routine_not_yours",
-                "peer bots may only manage their own routines",
+                "Only routines for this bot and chat are accessible",
             ));
         }
         Ok(existing)

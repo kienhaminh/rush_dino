@@ -491,7 +491,7 @@ fn every_cli_write_route_exposes_a_valid_body_schema_contract() {
             ],
             &[],
         ),
-        ("POST", "/api/bots/:id/assign", &["message"], &["message"]),
+        ("POST", "/api/bots/:id/messages", &["message"], &["message"]),
         (
             "POST",
             "/api/runs",

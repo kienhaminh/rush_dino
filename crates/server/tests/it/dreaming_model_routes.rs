@@ -152,23 +152,25 @@ async fn peer_say(env: &DreamEnv, home: &std::path::Path, bot: &str, message: &s
         .await
         .unwrap();
     let conversation = format!("desktop-peer:{bot_id}");
-    let before: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(rowid),0) FROM messages WHERE conversation_id=?1 AND role='assistant'",
-    )
-    .bind(&conversation)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    env.api()
+    let receipt = env
+        .api()
         .post(
-            &format!("/api/bots/{bot_id}/assign"),
+            &format!("/api/bots/{bot_id}/messages"),
             json!({"message":message}),
         )
         .await;
-    wait_until("peer assignment reply", || async {
-        sqlx::query_scalar::<_, i64>("SELECT rowid FROM messages WHERE conversation_id=?1 AND role='assistant' AND rowid>?2 LIMIT 1")
-            .bind(&conversation).bind(before).fetch_optional(&pool).await.unwrap()
-    }).await;
+    let run_id = receipt["messageId"].as_str().expect("direct run ID");
+    wait_until("completed peer run", || async {
+        sqlx::query_scalar::<_, String>(
+            "SELECT id FROM runtime_runs WHERE id=?1 AND conversation_id=?2 AND state='completed'",
+        )
+        .bind(run_id)
+        .bind(&conversation)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    })
+    .await;
 }
 
 #[tokio::test]

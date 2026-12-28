@@ -1,6 +1,6 @@
 use std::{fmt::Write as _, path::Path};
 
-use tokio::fs;
+use tokio::{fs, io::AsyncWriteExt};
 
 use rushdino_common::{AppError, Result};
 
@@ -210,7 +210,14 @@ pub async fn write_file(
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await?;
         }
-        fs::write(path, content).await?;
+        // Another process may have created the destination since the read.
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .await?;
+        file.write_all(content.as_bytes()).await?;
+        file.flush().await?;
         let canonical = fs::canonicalize(path).await?;
         states
             .record_async(

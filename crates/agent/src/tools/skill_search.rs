@@ -25,8 +25,9 @@ pub struct SkillSearchArgs {
 }
 
 pub(crate) fn allows_device_skills(ctx: &ToolContext) -> bool {
-    let trusted_turn =
-        ctx.turn == TurnAuthority::Main || ctx.desktop_turn || ctx.internal_peer_assignment;
+    let trusted_turn = ctx.turn == TurnAuthority::Operator
+        || ctx.desktop_turn
+        || ctx.internal_peer_message == Some(crate::runtime_context::PeerMessage::New);
     trusted_turn
         && ctx.source_reads.outside().is_empty()
         && crate::channel_turn::channel_of_context(ctx).is_none()

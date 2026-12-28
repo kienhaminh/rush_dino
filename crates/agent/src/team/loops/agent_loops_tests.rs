@@ -189,7 +189,7 @@ fn quiet_reply_detection() {
 }
 
 #[tokio::test]
-async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
+async fn main_loop_respects_auto_pause_and_skips_when_over_budget() {
     let pool = test_pool().await;
     let dir = tempfile::tempdir().unwrap();
     let manager = AgentManager::with_pool(pool.clone(), dir.path().to_owned());
@@ -230,7 +230,22 @@ async fn main_loop_ignores_auto_pause_and_skips_when_over_budget() {
         .await
         .unwrap();
 
-    // Main's routine must still dispatch even if auto_pause has a stale record for `main`.
+    let paused = store
+        .run_now(
+            &created.id,
+            &manager,
+            &message_store,
+            &auto_pause,
+            None,
+            now,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        paused,
+        AppError::Halted(rushdino_common::HaltReason::AgentPaused, _)
+    ));
+    auto_pause.reset(ItemKind::Agent, &main).await.unwrap();
     let (_loop, msg) = store
         .run_now(
             &created.id,

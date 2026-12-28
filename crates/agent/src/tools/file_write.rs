@@ -98,12 +98,8 @@ impl FileWriteTool {
             .as_deref()
             .or(ctx.conversation_id.as_deref())
             .unwrap_or("default");
-        let conflict = activity.check_pre_write_conflict(
-            run_key,
-            ctx.actor_or_main(),
-            target,
-            workspace_root,
-        )?;
+        let conflict =
+            activity.check_pre_write_conflict(run_key, ctx.actor(), target, workspace_root)?;
         let slug = crate::bot_identity::bot_slug(self.pool.as_deref(), &conflict.bot_id).await;
         let scope = if conflict.same_file {
             "same file"

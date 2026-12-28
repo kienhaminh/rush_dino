@@ -48,17 +48,21 @@ impl Desk {
 
     /// Does the next job the way the desktop would, and gives back what it was asked.
     async fn answer(&self, result: &str, more: Value) -> Value {
-        let job = loop {
-            let claim = json!({
-                "action":"claim","token":"device-token","botAccess":true,
-                "supportsCreate":true,"supportsVideo":true,"supportsVideoEditing":true
-            });
-            let job = self.device(claim).await["job"].clone();
-            if !job.is_null() {
-                break job;
+        let job = tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let claim = json!({
+                    "action":"claim","token":"device-token","botAccess":true,
+                    "supportsCreate":true,"supportsVideo":true,"supportsVideoEditing":true
+                });
+                let job = self.device(claim).await["job"].clone();
+                if !job.is_null() {
+                    break job;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        })
+        .await
+        .expect("no video job became available to the device");
         let mut done = json!({
             "action":"complete","token":"device-token","jobId":job["id"],
             "leaseId":job["leaseId"],"result":result
@@ -79,6 +83,7 @@ impl Desk {
 
 fn chat() -> ToolContext {
     ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         tool_image: Some(Arc::default()),
         ..Default::default()
@@ -205,6 +210,7 @@ async fn a_saved_sound_has_a_link_and_a_failure_a_reason() {
     );
     let failed = failed.unwrap();
     assert_eq!(failed["reason"], "talk.m4a already exists");
+    assert!(failed.get("link").is_none());
     assert!(failed.get("result_link").is_none());
 }
 
@@ -244,9 +250,12 @@ async fn retouch_counts_clips_from_one_and_refuses_amounts_out_of_range() {
 async fn a_cut_is_a_new_project_with_ordered_source_intervals_and_a_single_write() {
     let desk = Desk::new().await;
     let ctx = chat();
-    let segments = json!([{"path":"talk.mp4","from":3.0,"speed":2.0},{"path":"talk.mp4","to":2.0}]);
-    let args = json!({"action":"cut","path":"new.rdvideo","segments":segments,"aspect":"square","operation_id":"make"});
-    assert!(!desk.tool.allows_in_read_only_subagent(&args));
+    let segments =
+        json!([{"path":"talk.mp4","from":3.0,"speed":2.0,"zoom":1.1},{"path":"talk.mp4","to":2.0}]);
+    let captions = json!([{"from":0.0,"to":1.0,"text":"Xin chào"}]);
+    let titles = json!([{"from":0.0,"to":0.8,"text":"An opening"}]);
+    let args = json!({"action":"cut","path":"new.rdvideo","segments":segments,"captions":captions,"titles":titles,"aspect":"square","operation_id":"make"});
+    assert!(!desk.tool.allows_read_only(&args));
     assert!(!desk.tool.concurrency_safe_for_args(&args));
     assert!(desk.tool.blocks_provisional_routine(&args));
     let background = ToolContext {
@@ -258,6 +267,9 @@ async fn a_cut_is_a_new_project_with_ordered_source_intervals_and_a_single_write
         json!({"path":"cut.rdvideo"}),
         json!({"path":"talk.mp4"}),
         json!({"segments":[]}),
+        json!({"segments":[{"path":"talk.mp4","zoom":1.5}]}),
+        json!({"segments":[{"path":"talk.mp4","to":1,"speed":2}]}),
+        json!({"titles":[{"from":0,"to":0.01,"text":"No frame"}]}),
         json!({"segments":[{"path":"../talk.mp4"}]}),
         json!({"segments":[{"path":"talk.mp4","from":2,"to":2}]}),
         json!({"segments":[{"path":"talk.mp4","speed":0}]}),
@@ -275,7 +287,10 @@ async fn a_cut_is_a_new_project_with_ordered_source_intervals_and_a_single_write
         desk.answer("new.rdvideo", json!({}))
     );
     let result = result.unwrap();
-    assert_eq!(job["cut"], json!({"segments":segments,"aspect":"square"}));
+    assert_eq!(
+        job["cut"],
+        json!({"segments":segments,"aspect":"square","captions":captions,"titles":titles})
+    );
     assert_eq!(result["result"], "new.rdvideo");
     assert_eq!(
         result["link"],
@@ -301,7 +316,7 @@ async fn verify_reports_the_actual_interval_and_only_continues_until_the_request
     let desk = Desk::new().await;
     let ctx = chat();
     let args = json!({"action":"verify","path":"talk.mp4"});
-    assert!(desk.tool.allows_in_read_only_subagent(&args));
+    assert!(desk.tool.allows_read_only(&args));
     assert!(desk.tool.concurrency_safe_for_args(&args));
     assert!(!desk.tool.blocks_provisional_routine(&args));
     for bad in [
@@ -342,7 +357,7 @@ async fn speech_actions_validate_windows_and_keep_cut_joins_on_output_frames() {
     ] {
         let args = json!({"action":action,"path":"talk.mp4","from":10,"to":9});
         assert!(desk.tool.concurrency_safe_for_args(&args));
-        assert!(desk.tool.allows_in_read_only_subagent(&args));
+        assert!(desk.tool.allows_read_only(&args));
         assert!(!desk.tool.blocks_provisional_routine(&args));
         assert!(desk.call(&ctx, args).await.is_err());
     }

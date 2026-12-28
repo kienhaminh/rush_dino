@@ -1,5 +1,4 @@
 use chrono::Utc;
-use sqlx::Row;
 
 use rushdino_common::Result;
 
@@ -22,55 +21,41 @@ impl RunStore {
     pub async fn reconcile_incomplete_runs(&self, booted_at: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
 
-        // Collect IDs of non-terminal runs before the batch update (for event insertion).
-        let stale_ids: Vec<String> = sqlx::query(
-            "SELECT id FROM runtime_runs WHERE state NOT IN ('completed', 'failed', 'aborted') \
-             AND created_at < ?1 LIMIT 500",
-        )
-        .bind(booted_at)
-        .fetch_all(self.pool.as_ref())
-        .await?
-        .into_iter()
-        .map(|row| row.get::<String, _>("id"))
-        .collect();
-
-        if stale_ids.is_empty() {
-            return Ok(());
-        }
-
-        // Single batch UPDATE — no per-row round-trips.
-        sqlx::query(
-            r#"
-            UPDATE runtime_runs
-            SET state        = 'failed',
-                error        = ?3,
-                reason       = ?3,
-                started_at   = COALESCE(started_at, ?1),
-                completed_at = ?1,
-                updated_at   = ?1
-            WHERE state NOT IN ('completed', 'failed', 'aborted') AND created_at < ?2
-            "#,
-        )
-        .bind(&now)
-        .bind(booted_at)
-        .bind(crate::runtime::RESTART_INTERRUPTED_REASON)
-        .execute(self.pool.as_ref())
-        .await?;
-
         let policy = RunPolicySnapshot::default();
-        for id in &stale_ids {
-            self.insert_event(
-                id,
-                "reconciled_after_restart",
-                Some(RunState::Failed),
-                None,
-                Some("Run was marked failed after server restart to clear stale state.".to_owned()),
-                &policy,
+        loop {
+            let mut tx = self.pool.begin().await?;
+            let ids: Vec<String> = sqlx::query_scalar(
+                "UPDATE runtime_runs SET state='failed', error=?3, reason=?3,
+                 started_at=COALESCE(started_at,?1),completed_at=?1,updated_at=?1
+                 WHERE id IN (SELECT id FROM runtime_runs
+                 WHERE state NOT IN ('completed','failed','aborted') AND created_at < ?2
+                 LIMIT 500) RETURNING id",
             )
+            .bind(&now)
+            .bind(booted_at)
+            .bind(crate::runtime::RESTART_INTERRUPTED_REASON)
+            .fetch_all(&mut *tx)
             .await?;
+            for id in &ids {
+                super::events::event_insert(
+                    id,
+                    "reconciled_after_restart",
+                    Some(RunState::Failed),
+                    None,
+                    Some(
+                        "Run was marked failed after server restart to clear stale state."
+                            .to_owned(),
+                    ),
+                    &policy,
+                )
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            if ids.len() < 500 {
+                return Ok(());
+            }
         }
-
-        Ok(())
     }
 
     /// Deletes run records belonging to `conversation_id` and returns their IDs so callers can drop

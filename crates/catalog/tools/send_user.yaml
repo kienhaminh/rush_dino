@@ -1,12 +1,7 @@
 name: send_user
 description: >-
-  Send a message directly to the user in the active conversation while working: use it (without
-  `final: true`) right away on multi-step, slow, or delegated tasks to acknowledge and say what
-  you're checking or doing next, and again for meaningful progress updates or blockers. Skip
-  acknowledgements for quick one-step answers. Plain text alongside tool calls stays internal and
-  is never shown to the user.
-  Set `final: true` only for your final text answer (ends your turn immediately). Give your final
-  answer either via `send_user` (`final: true`) or as closing text, never both.
+  Send a progress update or blocker in the current chat. Text alongside tool calls stays internal.
+  For a final answer use either closing text or final: true, which ends the turn. Never send both.
 parameters:
   additionalProperties: false
   properties:

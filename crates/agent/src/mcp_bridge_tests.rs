@@ -491,7 +491,7 @@ async fn steered_main_turn() -> (Arc<sqlx::SqlitePool>, ToolExecutionContext) {
     let context = ToolExecutionContext {
         actor_id: "main".into(),
         actor_is_main: true,
-        turn: crate::caller::TurnAuthority::Main,
+        turn: crate::caller::TurnAuthority::Operator,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),
         run_pool: Some(pool.clone()),

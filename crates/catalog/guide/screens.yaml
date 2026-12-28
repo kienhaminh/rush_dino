@@ -14,6 +14,13 @@
     - guides/routines.md
     - start/getting-started.md#3-connect-a-model
   tools: [manage_bots, routines]
+- id: board
+  name: Board
+  where: Sidebar › Board (⌘6).
+  summary: Read-only task list grouped by status. Check the responsible bot, waiting reason, result and delivery status. Request changes in the original chat.
+  docs:
+    - guides/bots.md#board
+  tools: []
 - id: brain
   name: Brain
   where: Sidebar › Brain (⌘2).
@@ -25,14 +32,14 @@
   tools: [memory]
 - id: channels
   name: Channels
-  where: Sidebar › Channels (⌘4).
+  where: Sidebar › Channels (⌘3).
   summary: The outside Telegram chats the bots meet, each to set Active, Paused or Blocked, with your rules for the bots there.
   docs:
     - channels/telegram.md
   tools: []
 - id: my_space
   name: My Space
-  where: Sidebar › My Space (⌘5).
+  where: Sidebar › My Space (⌘4).
   summary: The files you and the bots work on in My Space; each file opens in the same app window with a team chat.
   docs:
     - guides/spaces.md
@@ -40,7 +47,7 @@
   tools: [space, video]
 - id: plugins
   name: Plugins
-  where: Sidebar › Plugins (⌘6).
+  where: Sidebar › Plugins (⌘5).
   summary: Install, enable, disable, and remove optional plugin packs that add skills to your bots.
   docs:
     - guides/plugins.md

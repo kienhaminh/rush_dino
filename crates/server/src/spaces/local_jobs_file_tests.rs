@@ -47,6 +47,20 @@ fn cells() -> Creation<'static> {
 }
 
 #[tokio::test]
+async fn folder_retry_checks_the_exact_directory_on_device() {
+    let (_temp, pool) = linked().await;
+    for path in ["reports", "notes.md"] {
+        assert!(ask(&pool, path, path, Creation::Template("folder"))
+            .await
+            .is_err());
+    }
+    ask(&pool, "Reports", "retry", Creation::Template("folder"))
+        .await
+        .unwrap();
+    assert_eq!(claim(&pool, true).await["path"], "Reports");
+}
+
+#[tokio::test]
 async fn a_move_goes_to_a_device_that_can_and_ends_at_its_new_path() {
     let (_temp, pool) = linked().await;
     let to = "Reports/june.md";

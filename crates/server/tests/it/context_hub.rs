@@ -543,10 +543,10 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
                 .contains(&format!("rushdino://source/{source_id}")))
         .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
     }));
-    let assigned = h.api.post(&format!("/api/bots/{bot}/assign"), json!({
+    let assigned = h.api.post(&format!("/api/bots/{bot}/messages"), json!({
         "message":format!("Read this reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
     })).await;
-    assert_eq!(assigned["conversationId"], bot);
+    assert_eq!(assigned["conversationId"], format!("desktop-peer:{bot}"));
     let link = format!("rushdino://source/{id}");
     let answer = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         loop {

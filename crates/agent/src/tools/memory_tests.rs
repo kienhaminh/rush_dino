@@ -201,7 +201,7 @@ async fn memory_tool_self_manages_rules_and_notes_per_actor() {
     let main_ctx = ToolExecutionContext {
         actor_id: agent_manager.resolve("main").unwrap(),
         actor_is_main: true,
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         ..Default::default()
     };
     tool.execute_with_context(
@@ -700,8 +700,8 @@ async fn note_observation_provenance_idempotency_and_rate_limit() {
         .await
         .is_err());
 
-    // Read-only subagent allowlist excludes `memory`.
-    assert!(!crate::engine::subagents::READ_ONLY_TOOLS.contains(&"memory"));
+    // Read-only playbook allowlist excludes `memory`.
+    assert!(!crate::tool_contract::READ_ONLY_TOOLS.contains(&"memory"));
 
     // SQLite LIKE wildcard characters (`_`, `%`) in run_id must not cause cross-run rate-limit bleed.
     let run_a = ToolExecutionContext {
@@ -736,19 +736,19 @@ async fn note_observation_provenance_idempotency_and_rate_limit() {
     .unwrap();
     assert_eq!(ok_wild["created"], true);
 
-    // Subagents (delegation_depth > 0) and background turns cannot call note_observation.
-    let subagent_ctx = ToolExecutionContext {
+    // Delegated turns and background turns cannot call note_observation.
+    let delegated_ctx = ToolExecutionContext {
         actor_id: "main".to_owned(),
         run_id: Some("sub-run-1".to_owned()),
-        conversation_id: Some("subagent:sub-run-1".to_owned()),
+        conversation_id: Some("inbox-scout@conv".to_owned()),
         delegation_depth: 1,
         turn: TurnAuthority::Agent,
         ..Default::default()
     };
     assert!(tool
         .execute_with_context(
-            &subagent_ctx,
-            json!({ "action": "note_observation", "content": "from subagent" }),
+            &delegated_ctx,
+            json!({ "action": "note_observation", "content": "from delegated turn" }),
         )
         .await
         .is_err());

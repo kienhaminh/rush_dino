@@ -347,9 +347,6 @@ pub struct LimitsConfig {
     /// Maximum concurrent isolated Board follow-up checks (1..=8).
     #[serde(default = "default_max_concurrent_follow_ups")]
     pub max_concurrent_follow_ups: usize,
-    /// Maximum concurrent async subagents (`fresh` and `fork`) across all conversations (1..=16).
-    #[serde(default = "default_max_concurrent_subagents")]
-    pub max_concurrent_subagents: usize,
     /// Maximum enabled recurring routines / goals across all bots (1..=100).
     #[serde(default = "default_max_active_routines")]
     pub max_active_routines: usize,
@@ -368,10 +365,6 @@ fn default_max_concurrent_inbox_workers() -> usize {
 
 fn default_max_concurrent_follow_ups() -> usize {
     2
-}
-
-fn default_max_concurrent_subagents() -> usize {
-    4
 }
 
 fn default_max_active_routines() -> usize {
@@ -410,12 +403,6 @@ impl LimitsConfig {
                 8,
             ),
             (
-                "limits.max_concurrent_subagents",
-                self.max_concurrent_subagents,
-                1,
-                16,
-            ),
-            (
                 "limits.max_active_routines",
                 self.max_active_routines,
                 1,
@@ -448,7 +435,6 @@ impl Default for LimitsConfig {
             allow_over_budget: false,
             max_concurrent_inbox_workers: default_max_concurrent_inbox_workers(),
             max_concurrent_follow_ups: default_max_concurrent_follow_ups(),
-            max_concurrent_subagents: default_max_concurrent_subagents(),
             max_active_routines: default_max_active_routines(),
             max_active_one_shots: default_max_active_one_shots(),
         }
@@ -843,11 +829,6 @@ mod runtime_limits_tests {
         assert!(bad.validate().is_err());
 
         bad.max_active_one_shots = 10;
-        bad.max_concurrent_subagents = 0;
-        assert!(bad.validate().is_err());
-        bad.max_concurrent_subagents = 17;
-        assert!(bad.validate().is_err());
-        bad.max_concurrent_subagents = 4;
         assert!(bad.validate().is_ok());
     }
 

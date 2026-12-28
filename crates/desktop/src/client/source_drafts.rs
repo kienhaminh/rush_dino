@@ -16,6 +16,8 @@ pub enum DraftTarget {
         peer: Option<String>,
         run_id: Option<String>,
         steering_request_id: Option<String>,
+        #[serde(default)]
+        question_id: Option<String>,
     },
     Space {
         space_id: String,
@@ -408,6 +410,7 @@ mod tests {
             peer: None,
             run_id: None,
             steering_request_id: None,
+            question_id: None,
         };
         let created = store
             .create_or_load(

@@ -527,18 +527,59 @@ pub(in crate::client) fn publish_render(
     result
 }
 
-pub(in crate::client) fn create_bytes(
+fn checked_parent<'a>(
+    root: &Path,
+    path: &'a str,
+    expected_parent: Option<(&str, &str)>,
+) -> Result<(File, &'a str), String> {
+    if let Some((folder, expected)) = expected_parent {
+        let child = path
+            .strip_prefix(folder)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .ok_or("Invalid parent path")?;
+        let mut d = dir(root, &parts(folder)?)?;
+        if id(&d.metadata().map_err(err)?) != expected {
+            return Err("The destination folder changed".into());
+        }
+        let components = parts(child)?;
+        let (leaf, nested) = components.split_last().ok_or("Missing file name")?;
+        for segment in nested {
+            d = open_at(&d, segment, libc::O_RDONLY | libc::O_DIRECTORY)?;
+        }
+        Ok((d, *leaf))
+    } else {
+        parent(root, path)
+    }
+}
+
+pub(in crate::client) fn folder_output(
+    root: &Path,
+    path: &str,
+    expected_parent: Option<(&str, &str)>,
+    create: bool,
+) -> Result<(String, u64, String, bool), String> {
+    let (d, leaf) = checked_parent(root, path, expected_parent)?;
+    if create {
+        mkdir_at(&d, &name(leaf)?, 0o755).map_err(err)?;
+    }
+    let folder = open_at(&d, leaf, libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let m = folder.metadata().map_err(err)?;
+    Ok((id(&m), m.len(), revision(&m), false))
+}
+
+pub(in crate::client) fn create_bytes_identified(
     root: &Path,
     path: &str,
     bytes: impl AsRef<[u8]>,
-) -> Result<TreeEntry, String> {
-    let (d, leaf) = parent(root, path)?;
+    expected_parent: Option<(&str, &str)>,
+) -> Result<(String, TreeEntry), String> {
+    let (d, leaf) = checked_parent(root, path, expected_parent)?;
     let mut f = open_at(&d, leaf, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     if let Err(e) = f.write_all(bytes.as_ref()).and_then(|_| f.sync_all()) {
         unlink_file_at(&d, leaf);
         return Err(err(e));
     }
-    entry(path, &f)
+    Ok((id(&f.metadata().map_err(err)?), entry(path, &f)?))
 }
 
 pub(in crate::client) fn write(

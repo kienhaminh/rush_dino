@@ -104,7 +104,7 @@ impl TypedTool for Search {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Registered)
     }
 
-    async fn call(&self, _: &ToolContext, args: SearchArgs) -> Result<Value> {
+    async fn call(&self, ctx: &ToolContext, args: SearchArgs) -> Result<Value> {
         let query = args.query.trim();
         if query.is_empty() {
             return Err(AppError::Validation(
@@ -116,7 +116,13 @@ impl TypedTool for Search {
                 "Use at most 512 characters for tool search".into(),
             ));
         }
+        let task = ctx.is_task();
         if query == "*" {
+            if task {
+                return Ok(
+                    json!({"available": self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>() }),
+                );
+            }
             return Ok(json!({
                 "available": self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>(),
                 "runtimes": self.runtimes.list().into_iter().map(|r| json!({
@@ -156,6 +162,9 @@ impl TypedTool for Search {
             }
         }
         let names: Vec<_> = indices.iter().map(|&i| &self.catalog[i].name).collect();
+        if task {
+            return Ok(json!({"loaded": names}));
+        }
         let runtime_matches: Vec<_> = indices
             .iter()
             .filter_map(|&i| {

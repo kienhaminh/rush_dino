@@ -61,7 +61,7 @@ pub enum SettingsSectionKind {
     App,
     /// Runs and grants within the sandbox.
     Sandbox,
-    /// Heartbeat scheduling, deterministic self-healing watchdog, goals, and Board follow-ups.
+    /// Heartbeat scheduling and the runtime watchdog.
     Background,
 }
 
@@ -76,6 +76,7 @@ pub enum NavSection {
     Channels,
     Spaces,
     Plugins,
+    Board,
     Settings,
 }
 
@@ -88,6 +89,7 @@ impl NavSection {
             Self::Channels => "Channels",
             Self::Spaces => "My Space",
             Self::Plugins => "Plugins",
+            Self::Board => "Board",
             Self::Settings => "Settings",
         }
     }
@@ -330,8 +332,6 @@ pub struct AppState {
     needs_you_request: u64,
     /// Count of active background/routine/inbox runs polled from `/api/background/status`.
     pub active_background_runs: usize,
-    /// Active child subagent runs polled from `/api/background/status`.
-    pub active_subagents: Vec<crate::views::settings::background::ActiveBackgroundRunEntry>,
     /// When the turn each bot is on began, by the run's source (`agent:<bot>`).
     pub runs_since: std::collections::BTreeMap<String, String>,
     /// The menu bar shows what the bots do, so they and their tasks are read on every page and
@@ -342,6 +342,7 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
+    pub(crate) board: crate::views::board::Board,
     /// The bot list has had its first answer from this server; until then the roster and the
     /// chat's header and inspector show skeletons.
     pub agents_loaded: bool,
@@ -434,15 +435,15 @@ pub struct AppState {
     pending_metadata_debounce: bool,
     feed_generation: u64,
     inspector_refresh_started: bool,
-    board_refresh_started: bool,
+    periodic_refresh_started: bool,
     client_gateway: Option<tokio::task::JoinHandle<()>>,
     pub(crate) space_events_task: Option<gpui::Task<()>>,
 }
 
 /// How often the inspector's Work and Telegram data refresh while the server is ready.
 const INSPECTOR_REFRESH: std::time::Duration = std::time::Duration::from_secs(10);
-/// How often board tasks refresh while the Board is open (web `refetchInterval`).
-const BOARD_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often to refresh visible surfaces and server health.
+const PERIODIC_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long the provider model catalog stays fresh before re-fetching on navigation.
 const SETUP_CATALOG_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 /// Minimum interval between mid-turn metadata refreshes triggered by SSE snapshots.
@@ -523,7 +524,7 @@ impl AppState {
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.send_message_with_files(message, done, cx);
+        self.send_composed(message, done, cx);
     }
 
     pub(crate) fn file_draft_scope(&self, space: &str, path: &str) -> Option<String> {
@@ -531,14 +532,29 @@ impl AppState {
         Some(self.server_identity()?.file_draft_scope(space, path))
     }
 
-    /// Stage a draft before any network request. The composer may clear only after staging.
-    pub(crate) fn send_message_with_files(
+    /// Text keeps the draft ID through admission. Attachments are staged before upload.
+    pub(crate) fn send_composed(
         &mut self,
         message: ComposerMessage,
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.send_files_to(self.active_peer_bot_id(), message, done, cx);
+        if let Some((scope, _)) = &message.draft
+            && self.chat_draft_scope().as_ref() != Some(scope)
+        {
+            self.last_error = Some("Open the original chat to send this draft.".into());
+            done(self, false, cx);
+            return;
+        }
+        let question_id = message
+            .draft
+            .as_ref()
+            .and_then(|(_, draft)| draft.question.as_ref().map(|(id, _)| id.clone()));
+        if message.attachments.is_empty() {
+            self.send_message(message.text, message.request_id, question_id, done, cx);
+        } else {
+            self.send_files_to(self.active_peer_bot_id(), message, question_id, done, cx);
+        }
     }
 
     /// Sends what was written in the menu bar to Dino, whichever chat the app shows. `done` says
@@ -550,9 +566,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if message.attachments.is_empty() {
-            self.send_to_main(message.into_text(), done, cx);
+            self.send_to_main(message.text, message.request_id, None, done, cx);
         } else {
-            self.send_files_to(None, message, done, cx);
+            self.send_files_to(None, message, None, done, cx);
         }
     }
 
@@ -560,6 +576,7 @@ impl AppState {
         &mut self,
         peer: Option<String>,
         message: ComposerMessage,
+        question_id: Option<String>,
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -574,6 +591,7 @@ impl AppState {
             peer,
             run_id: steering.as_ref().map(|s| s.run_id.clone()),
             steering_request_id: steering.map(|s| s.request_id),
+            question_id,
         };
         self.stage_attachment_draft(message, target, done, cx);
     }
@@ -833,7 +851,6 @@ impl AppState {
             needs_you_open: false,
             needs_you_request: 0,
             active_background_runs: 0,
-            active_subagents: Vec::new(),
             runs_since: Default::default(),
             menu_bar: Default::default(),
             api: None,
@@ -841,6 +858,7 @@ impl AppState {
             active_conversation_id: ConversationSelection::DESKTOP_DEFAULT_ID.to_owned(),
             active_bot_id: Some("main".to_owned()),
             agents: Vec::new(),
+            board: Default::default(),
             agents_loaded: false,
             spaces: Default::default(),
             spaces_requested: false,
@@ -903,7 +921,7 @@ impl AppState {
             pending_metadata_debounce: false,
             feed_generation: 0,
             inspector_refresh_started: false,
-            board_refresh_started: false,
+            periodic_refresh_started: false,
             client_gateway: None,
             space_events_task: None,
         }
@@ -1322,6 +1340,7 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.board = Default::default();
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
@@ -1344,7 +1363,7 @@ impl AppState {
         self.start_peer_feed(cx);
         self.deliver_attachment_drafts(cx);
         self.start_inspector_refresh(cx);
-        self.start_board_refresh(cx);
+        self.start_periodic_refresh(cx);
         self.finish_pending_connect();
     }
 
@@ -1652,6 +1671,7 @@ impl AppState {
             self.runtime.spawn_blocking(move || drop(old));
         }
         self.connection_generation = self.connection_generation.wrapping_add(1);
+        self.board = Default::default();
         if let Some(old_api) = self.api.take() {
             old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
         }
@@ -1800,6 +1820,7 @@ impl AppState {
     fn refresh_for_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         match section {
             NavSection::Chat => {
+                self.refresh_board(cx);
                 self.refresh_agents(cx);
                 self.refresh_conversations(cx);
                 self.refresh_work(cx);
@@ -1822,6 +1843,7 @@ impl AppState {
             NavSection::Plugins => {
                 self.load_plugins(cx);
             }
+            NavSection::Board => self.refresh_board(cx),
             NavSection::Brain | NavSection::Channels => {}
         }
     }
@@ -2143,6 +2165,7 @@ impl AppState {
         self.refresh_hand_over(cx);
         match self.active_section {
             NavSection::Chat => {
+                self.refresh_board(cx);
                 if let Some(bot_id) = self.active_peer_bot_id() {
                     self.refresh_direct_bot_messages(bot_id, cx);
                 }
@@ -2151,6 +2174,7 @@ impl AppState {
             }
             NavSection::Spaces | NavSection::Groups => self.refresh_spaces(cx),
             NavSection::Plugins => self.load_plugins(cx),
+            NavSection::Board => self.refresh_board(cx),
             NavSection::Settings => self.refresh_setup_catalog(cx),
             NavSection::Brain => self.load_brain(cx),
             NavSection::Channels => {}
@@ -2411,7 +2435,7 @@ impl AppState {
         );
     }
 
-    /// Loads board tasks and attention items for the inspector's Work list.
+    /// Loads attention items for the inspector's Work list.
     pub fn refresh_work(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
             return;
@@ -2514,23 +2538,18 @@ impl AppState {
         .detach();
     }
 
-    /// Re-polls board tasks every [`BOARD_REFRESH`] while the Board is the open page or the panel
-    /// under the menu bar's icon is open (with the bots, which it shows too), the open
-    /// Space's tree and presence while Spaces is, presence for an open file page, and
-    /// the server's health while it still needs a model provider.
-    fn start_board_refresh(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.board_refresh_started, true) {
+    /// Refresh the menu bar, Spaces, attention counts and provider health as needed.
+    fn start_periodic_refresh(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.periodic_refresh_started, true) {
             return;
         }
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(BOARD_REFRESH).await;
+                cx.background_executor().timer(PERIODIC_REFRESH).await;
                 let alive = this.update(cx, |state, cx| {
                     let panel_open = state.menu_bar == Watch::Panel;
                     if state.server_status.is_ready() && panel_open {
                         state.refresh_agents(cx);
-                    }
-                    if state.server_status.is_ready() && panel_open {
                         state.refresh_work(cx);
                     }
                     if state.server_status.is_ready() && state.active_section == NavSection::Spaces
@@ -2542,6 +2561,9 @@ impl AppState {
                         }
                     }
                     if state.server_status.is_ready() {
+                        if matches!(state.active_section, NavSection::Board | NavSection::Chat) {
+                            state.refresh_board(cx);
+                        }
                         // An open file page shows who is in its file.
                         state.refresh_file_presence(cx);
                         // Needs you counts what waits in every chat, from any page.
@@ -2824,13 +2846,21 @@ impl AppState {
         );
     }
 
-    pub fn send_message(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        let message = text.into();
+    pub(crate) fn send_message(
+        &mut self,
+        message: String,
+        request_id: String,
+        question_id: Option<String>,
+        done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(bot_id) = self.active_peer_bot_id() {
             let Some(api) = self.api.clone() else {
+                done(self, false, cx);
                 return;
             };
             if message.trim().is_empty() {
+                done(self, false, cx);
                 return;
             }
             let target_bot = bot_id.clone();
@@ -2863,7 +2893,9 @@ impl AppState {
             self.spawn_tokio(
                 cx,
                 async move {
-                    let res = api.assign_agent_work(&bot_id, &message).await?;
+                    let res = api
+                        .send_direct_message(&bot_id, &message, &request_id, question_id.as_deref())
+                        .await?;
                     if let Some(feed) = peer_feed {
                         feed.refresh().await;
                     }
@@ -2874,16 +2906,18 @@ impl AppState {
                         state.refresh_direct_bot_messages(target_bot, cx);
                         state.refresh_team_activity(cx);
                         state.refresh_agents(cx);
+                        done(state, true, cx);
                     }
                     Err(err) => {
                         state.remove_optimistic_direct_message(&optimistic_id, cx);
                         state.last_error = Some(err.message);
+                        done(state, false, cx);
                     }
                 },
             );
             return;
         }
-        self.send_to_main(message, |_, _, _| {}, cx);
+        self.send_to_main(message, request_id, question_id, done, cx);
     }
 
     /// Sends `message` to Dino in the conversation Home holds. `done` says whether the server
@@ -2891,6 +2925,8 @@ impl AppState {
     pub(crate) fn send_to_main(
         &mut self,
         message: String,
+        request_id: String,
+        question_id: Option<String>,
         done: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -2933,7 +2969,13 @@ impl AppState {
             cx,
             async move {
                 let run = api
-                    .submit_chat(&message, &conversation_id, steering.as_ref())
+                    .submit_chat(
+                        &message,
+                        &conversation_id,
+                        steering.as_ref(),
+                        &request_id,
+                        question_id.as_deref(),
+                    )
                     .await?;
                 if let Some(feed) = feed {
                     feed.observe_admission(&run).await;

@@ -1,9 +1,7 @@
 name: message_bot
 description: >-
-  Send a structured message to a teammate (or `main`) in their inbox. This call is asynchronous: it
-  queues the message and returns immediately with a queued status. The teammate executes in its own
-  workspace and replies in a later turn; end your turn or continue independent work instead of polling.
-  Give clear scope and expected proof, then combine the replies into one answer.
+  Send a question or information to one teammate. Use tasks for work requiring a separate
+  deliverable or continued tracking. Do not send the same request through both tools.
 parameters:
   additionalProperties: false
   properties:
@@ -13,45 +11,20 @@ parameters:
       items:
         type: string
       type: array
-    boundaries:
-      description: Additional task-specific boundaries or scope limits
-      type:
-        - string
-        - 'null'
     content:
-      description: Clear task brief, handoff note, question, or deliverable
+      description: Question or information to share
       type: string
-    expected_proof:
-      description: Concrete proof of work the recipient must include before reporting done
-      type:
-        - string
-        - 'null'
-    kind:
-      anyOf:
-        - enum:
-            - request
-            - handoff
-            - question
-            - deliverable
-            - review_request
-            - blocker
-          type: string
-        - type: 'null'
-      description: >-
-        Message intent: request (default), handoff, question, deliverable, review_request, or blocker
     to:
-      description: Bot UUID from manage_bots list. The address 'main' also selects Main.
+      description: Teammate's bot_id from bot_search. The address 'main' also selects Main.
       type: string
   required:
     - to
     - content
   type: object
 discovery:
-  summary: Send a structured message to a teammate and wake them.
+  summary: Send a message to a teammate and wake them.
   aliases:
     - message teammate
-    - delegate to bot
-  keywords: agent inbox direct assignment delegate work deliverable send message reply blocked blocker
+  keywords: teammate inbox send message reply question tell blocked
   examples:
-    - assign work to a teammate
-    - ask one teammate to review work and return findings
+    - ask a teammate a quick question

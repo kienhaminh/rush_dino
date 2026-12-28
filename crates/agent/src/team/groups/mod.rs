@@ -1,5 +1,6 @@
 //! Persistent group conversations between the operator and bots.
 
+mod mentions;
 mod store;
 pub mod wakes;
 
@@ -164,17 +165,16 @@ impl Groups {
         store::update(self, actor, id, req).await
     }
     pub async fn post(&self, actor: &str, id: &str, req: PostMessage) -> Result<GroupMessage> {
-        store::post(self, actor, id, req).await
+        store::post(self, actor, id, req, None).await
     }
-    /// A message a member posts while its turn in the group goes on: it wakes only whom it
-    /// names, or the teammate it replies to.
-    pub(crate) async fn say(
+    pub(crate) async fn post_from_turn(
         &self,
         actor: &str,
         id: &str,
         req: PostMessage,
+        origin: PostOrigin<'_>,
     ) -> Result<GroupMessage> {
-        store::post(self, actor, id, req).await
+        store::post(self, actor, id, req, Some(origin)).await
     }
     /// Stops every bot in the group. Returns the runs to abort.
     pub async fn stop(&self, id: &str) -> Result<Vec<String>> {
@@ -188,3 +188,45 @@ impl Groups {
 
 #[cfg(test)]
 mod store_tests;
+
+pub(crate) enum PostOrigin<'a> {
+    GroupRun(&'a str),
+    Request(&'a str),
+    Task(&'a str),
+}
+
+/// Only an operator post in this exact group can confer task authority.
+pub async fn task_source(
+    pool: &sqlx::SqlitePool,
+    run_id: &str,
+) -> Result<Option<(String, String, bool)>> {
+    Ok(sqlx::query_as("SELECT w.group_id,p.id,EXISTS(SELECT 1 FROM group_mention_grants g
+        WHERE g.mention_chain_id=w.root_operator_id AND g.source_message_id=p.id AND g.bot_id=w.bot_id AND g.coordinator=1)
+        FROM active_group_wakes w JOIN group_messages p ON p.group_id=w.group_id AND p.id=w.root_operator_id
+        WHERE w.run_id=? AND p.author='operator' AND w.group_message_id=p.id").bind(run_id).fetch_optional(pool).await?)
+}
+
+pub async fn deliver_task(
+    pool: &sqlx::SqlitePool,
+    group: &str,
+    bot: &str,
+    source: &str,
+    delivery_id: &str,
+    text: &str,
+) -> Result<()> {
+    let groups = Groups::new(Arc::new(AgentMessageStore::new(Arc::new(pool.clone()))));
+    groups
+        .post_from_turn(
+            bot,
+            group,
+            PostMessage {
+                body: text.into(),
+                parent_id: Some(source.into()),
+                silent: true,
+                request_id: Some(format!("task:{delivery_id}")),
+            },
+            PostOrigin::Task(delivery_id),
+        )
+        .await?;
+    Ok(())
+}

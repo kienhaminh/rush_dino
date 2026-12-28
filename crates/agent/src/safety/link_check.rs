@@ -405,7 +405,23 @@ fn canonical_space_id(space_id: &str) -> &str {
     }
 }
 
-fn space_relative_path(path: &str) -> bool {
+pub(crate) fn links_personal_file(markdown: &str, path: &str) -> bool {
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(markdown).any(|event| {
+        let Event::Start(Tag::Link { dest_url, .. }) = event else {
+            return false;
+        };
+        dest_url
+            .strip_prefix("rushdino://space/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(id, encoded)| {
+                canonical_space_id(id) == PERSONAL_SPACE_ID
+                    && percent_decode(encoded).as_deref() == Some(path)
+            })
+    })
+}
+
+pub(crate) fn space_relative_path(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains(['\\', ':'])
@@ -415,7 +431,7 @@ fn space_relative_path(path: &str) -> bool {
             .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
 }
 
-fn space_file_link(space_id: &str, path: &str) -> String {
+pub(crate) fn space_file_link(space_id: &str, path: &str) -> String {
     let encoded: String = path
         .bytes()
         .map(|b| match b {

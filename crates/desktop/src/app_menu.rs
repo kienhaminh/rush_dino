@@ -24,6 +24,7 @@ actions!(
         GoChannels,
         GoSpaces,
         GoPlugins,
+        GoBoard,
         Hide,
         HideOthers,
         ShowAll,
@@ -51,6 +52,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-3", GoChannels, None),
         KeyBinding::new("cmd-4", GoSpaces, None),
         KeyBinding::new("cmd-5", GoPlugins, None),
+        KeyBinding::new("cmd-6", GoBoard, None),
     ]
 }
 
@@ -94,6 +96,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action("Channels", GoChannels),
             MenuItem::action("My Space", GoSpaces),
             MenuItem::action("Plugins", GoPlugins),
+            MenuItem::action("Board", GoBoard),
         ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
@@ -167,6 +170,7 @@ mod tests {
         assert_eq!(bound_action("cmd-3"), Some(GoChannels.name()));
         assert_eq!(bound_action("cmd-4"), Some(GoSpaces.name()));
         assert_eq!(bound_action("cmd-5"), Some(GoPlugins.name()));
+        assert_eq!(bound_action("cmd-6"), Some(GoBoard.name()));
     }
 
     #[test]

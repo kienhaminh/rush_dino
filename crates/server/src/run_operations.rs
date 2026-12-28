@@ -517,7 +517,10 @@ pub(crate) async fn steer_http_run(
     request_id: &str,
     message: &str,
 ) -> Result<RunSnapshot> {
-    let engine = state.engine()?;
+    state.engine()?.steer_run(run_id, request_id, message).await
+}
+
+pub(crate) async fn check_http_steering(state: &AppState, run_id: &str) -> Result<RunSnapshot> {
     let run = state.runtime.agent_runtime().get_run(run_id).await?;
     if let Some(conv_id) = run.conversation_id.as_deref() {
         let space_mission: Option<String> = sqlx::query_scalar(
@@ -541,7 +544,7 @@ pub(crate) async fn steer_http_run(
             }
         }
     }
-    engine.steer_run(run_id, request_id, message).await
+    Ok(run)
 }
 
 pub(crate) async fn list_runs(state: &AppState, filter: RunListFilter) -> Result<Vec<RunSnapshot>> {

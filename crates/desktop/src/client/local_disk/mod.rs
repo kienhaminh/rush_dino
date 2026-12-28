@@ -15,19 +15,27 @@ pub(super) use board::{change_slides, complete_index, open, place_frames, rename
 mod unix;
 #[cfg(unix)]
 pub(super) use unix::{
-    canvas, copy, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
-    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
-    stage_render_source, trash, write, write_force,
+    canvas, copy, create_bytes_identified, create_folder, dir_identity, file, folder_output,
+    identity, import, inspect, inspect_created, publish_render, read, read_for_bot, rename,
+    resolve, scan, stage_render_source, trash, write, write_force,
 };
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub(super) use windows::{
-    canvas, copy, create_bytes, create_folder, dir_identity, file, identity, import, inspect,
-    inspect_created, publish_render, read, read_for_bot, rename, resolve, scan,
-    stage_render_source, trash, write, write_force,
+    canvas, copy, create_bytes_identified, create_folder, dir_identity, file, folder_output,
+    identity, import, inspect, inspect_created, publish_render, read, read_for_bot, rename,
+    resolve, scan, stage_render_source, trash, write, write_force,
 };
+
+pub(super) fn create_bytes(
+    root: &Path,
+    path: &str,
+    bytes: impl AsRef<[u8]>,
+) -> Result<TreeEntry, String> {
+    create_bytes_identified(root, path, bytes, None).map(|(_, entry)| entry)
+}
 
 pub(super) const MAX_BYTES: u64 = 1024 * 1024;
 /// A table of records is longer than a text someone wrote.

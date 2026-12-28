@@ -68,6 +68,28 @@ async fn assistant_usage_metrics_record_the_execution_provider_and_model() {
 fn main_and_background_sessions_keep_their_rules() {
     assert!(accepts_new_work("desktop", DESKTOP_CONVERSATION_ID, "main"));
     assert!(!accepts_new_work("desktop", "old-desktop", "main"));
+    for actor in ["dino", "vy"] {
+        assert!(accepts_new_work(
+            "desktop_peer",
+            &format!("desktop-peer:{actor}"),
+            actor
+        ));
+        assert!(accepts_new_work(
+            "telegram_dm",
+            &format!("telegram-dm:{actor}:12:34"),
+            actor
+        ));
+        assert!(!accepts_new_work(
+            "desktop_peer",
+            "desktop-peer:other",
+            actor
+        ));
+        assert!(!accepts_new_work(
+            "telegram_dm",
+            "telegram-dm:other:12:34",
+            actor
+        ));
+    }
     assert!(!accepts_new_work("background", "bg-1", "main"));
 }
 
@@ -217,6 +239,7 @@ mod recovery {
     fn job(run_id: &str) -> (AssistantRunJob, Reply) {
         let (tx, rx) = oneshot::channel();
         let job = AssistantRunJob {
+            bot_id: "main".into(),
             run_id: run_id.to_owned(),
             session_id: "conv-1".to_owned(),
             conversation_id: "conv-1".to_owned(),
@@ -534,11 +557,21 @@ mod authority {
     }
 
     #[test]
-    fn resolve_turn_denies_turn_main_to_untrusted_and_channel_sources() {
+    fn resolve_turn_denies_operator_to_untrusted_and_channel_sources() {
+        for source in ["desktop", "desktop_peer"] {
+            assert_eq!(
+                resolve_turn(AdmissionOrigin::DirectOperator, None, Some(source)),
+                TurnAuthority::Operator
+            );
+            assert_eq!(
+                resolve_turn(AdmissionOrigin::Untrusted, None, Some(source)),
+                TurnAuthority::Agent
+            );
+        }
         let dm = Some(rushdino_common::models::TELEGRAM_DM_SOURCE);
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, dm),
-            TurnAuthority::Main
+            TurnAuthority::Operator
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::Untrusted, None, dm),
@@ -546,11 +579,11 @@ mod authority {
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("desktop")),
-            TurnAuthority::Main
+            TurnAuthority::Operator
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("session")),
-            TurnAuthority::Main
+            TurnAuthority::Operator
         );
         assert_eq!(
             resolve_turn(AdmissionOrigin::DirectOperator, None, Some("channel")),
@@ -591,7 +624,7 @@ mod authority {
     }
 
     #[tokio::test]
-    async fn untrusted_inbox_wake_and_channel_turns_never_receive_turn_main_or_channel_pins() {
+    async fn untrusted_turns_never_receive_operator_authority_or_channel_pins() {
         let home = tempfile::tempdir().unwrap();
         let engine = test_engine(home.path()).await;
         engine
@@ -637,7 +670,7 @@ mod authority {
                 "r-op-desktop",
                 "desktop",
                 AdmissionOrigin::DirectOperator,
-                TurnAuthority::Main,
+                TurnAuthority::Operator,
                 true,
             ),
             (
@@ -684,6 +717,7 @@ mod authority {
                 .unwrap();
             let prepared = engine
                 .prepare_assistant_turn(
+                    &engine.agent_manager.get_main(),
                     run_id,
                     conv_id,
                     "hello",
@@ -701,7 +735,7 @@ mod authority {
             let sys = &prepared.messages[0].content;
             assert_eq!(
                 sys.contains("PERSONAL_MAIN_INSTRUCTION"),
-                expected_turn == TurnAuthority::Main,
+                expected_turn == TurnAuthority::Operator,
                 "{run_id}"
             );
             assert_eq!(

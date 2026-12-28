@@ -445,6 +445,22 @@ async fn handle_mcp_rpc(
             } else {
                 outcome.output
             };
+            if !outcome.is_error && executed_name == "tasks" && executed_args["action"] == "create"
+            {
+                if let (Some(pool), Some(run)) = (&state.exec_ctx.run_pool, &state.exec_ctx.run_id)
+                {
+                    if crate::tasks::TaskStore::new(pool.clone())
+                        .has_task_reply(run)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        crate::react_loop::suppress_board_draft(&state.sent_reply);
+                        if let Some(tx) = &state.event_tx {
+                            let _ = tx.send(StreamingEvent::DraftReset).await;
+                        }
+                    }
+                }
+            }
             let attached_image = (!outcome.is_error)
                 .then(|| {
                     outcome

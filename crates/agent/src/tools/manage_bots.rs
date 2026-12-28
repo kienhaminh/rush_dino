@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     agent_manager::BotAvatarSpec,
-    team_ops::{is_main_operator_turn, is_peer_operator_turn, BotAdmin, PersistTeammateInput},
+    team_ops::{is_operator_turn, BotAdmin, PersistTeammateInput},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -26,6 +26,14 @@ pub enum ManageBotsAction {
     Get,
     /// Add a new bot; it greets the operator first.
     Create,
+    /// Suggest a permanent specialist for operator approval in this direct chat.
+    Propose,
+    /// List pending proposals in this direct chat.
+    Proposals,
+    /// Use only after a direct operator approval matching the returned approval text.
+    Approve,
+    /// Decline a pending proposal in its original chat.
+    Reject,
     /// Change a bot; fields you leave out keep their value.
     Update,
     /// Clear a peer's automatic pause only when directly requested.
@@ -38,6 +46,8 @@ pub enum ManageBotsAction {
 #[serde(deny_unknown_fields)]
 pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
+    /// Immutable ID from propose or proposals. Only for approve or reject.
+    pub proposal_id: Option<String>,
     /// Create only. Short address such as `minh-researcher`. The server assigns the UUID.
     #[schemars(length(min = 1))]
     pub slug: Option<String>,
@@ -109,7 +119,7 @@ impl ManageBotsArgs {
             ));
         }
         match self.action {
-            ManageBotsAction::Create => {
+            ManageBotsAction::Create | ManageBotsAction::Propose => {
                 if let Some(slug) = &self.slug {
                     if slug.is_empty()
                         || crate::team_ops::normalize_agent_name(slug) != *slug
@@ -125,7 +135,7 @@ impl ManageBotsArgs {
             ManageBotsAction::Update => {
                 // Peer review checks for an empty change after protecting Main and the actor.
                 // Other callers must reach the authorization check before this diagnostic.
-                if !edits && is_main_operator_turn(ctx) {
+                if !edits && is_operator_turn(ctx) {
                     return Err(AppError::Validation(
                         "update requires at least one profile field".into(),
                     ));
@@ -150,13 +160,6 @@ impl ManageBotsArgs {
         }
         Ok(())
     }
-}
-
-/// Peer profile management is scoped to other bots in a direct desktop chat.
-pub(crate) fn peer_actions(def: &mut rushdino_providers::types::ToolDefinition) {
-    let peer = &crate::tool_catalog::MANAGE_BOTS_PEER;
-    def.description = peer.description.into();
-    def.parameters = peer.parameters.clone();
 }
 
 /// Non-operator internal turns get read-only roster lookup only.
@@ -211,7 +214,10 @@ impl TypedTool for ManageBotsTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         args.validate_action(ctx)?;
         if args.slug.is_some()
-            && (!matches!(args.action, ManageBotsAction::Create) || args.bot_id.is_some())
+            && (!matches!(
+                args.action,
+                ManageBotsAction::Create | ManageBotsAction::Propose
+            ) || args.bot_id.is_some())
         {
             return Err(AppError::Validation(
                 "Use slug only for create, without bot_id".into(),
@@ -222,7 +228,56 @@ impl TypedTool for ManageBotsTool {
                 "bot_ids is only for batch deletion".into(),
             ));
         }
+        if args.proposal_id.is_some()
+            != matches!(
+                args.action,
+                ManageBotsAction::Approve | ManageBotsAction::Reject
+            )
+        {
+            return Err(AppError::Validation(
+                "Supply proposal_id only for approve or reject".into(),
+            ));
+        }
         match args.action {
+            ManageBotsAction::Propose => {
+                if args.bot_id.is_some()
+                    || args.temperament.is_some()
+                    || args.icon.is_some()
+                    || args.color.is_some()
+                    || args.avatar.is_some()
+                    || args.inbox_enabled.is_some()
+                    || args.model_tier.is_some()
+                    || args.model.is_some()
+                    || args.profile_id.is_some()
+                    || args.effort.is_some()
+                    || args.skills.is_some()
+                {
+                    return Err(AppError::Validation("Propose with slug, display_name, team_role, description and system_prompt only".into()));
+                }
+                self.admin
+                    .propose(
+                        ctx,
+                        PersistTeammateInput {
+                            name: require_non_empty(args.slug, "slug")?,
+                            display_name: args.display_name,
+                            team_role: args.team_role,
+                            description: args.description,
+                            system_prompt: args.system_prompt,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+            }
+            ManageBotsAction::Proposals => self.admin.proposals(ctx).await,
+            ManageBotsAction::Approve | ManageBotsAction::Reject => {
+                self.admin
+                    .decide_proposal(
+                        ctx,
+                        &require_non_empty(args.proposal_id, "proposal_id")?,
+                        matches!(args.action, ManageBotsAction::Approve),
+                    )
+                    .await
+            }
             ManageBotsAction::List => self.admin.list_roster().await,
             ManageBotsAction::Delete => {
                 let ids = match (args.bot_id, args.bot_ids) {
@@ -239,7 +294,7 @@ impl TypedTool for ManageBotsTool {
             }
             ManageBotsAction::Get => {
                 let id = require_non_empty(args.bot_id, "bot_id")?;
-                if is_main_operator_turn(ctx) || is_peer_operator_turn(ctx) {
+                if is_operator_turn(ctx) {
                     self.admin.get(ctx, &id).await
                 } else {
                     self.admin.get_roster(&id).await

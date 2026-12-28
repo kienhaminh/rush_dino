@@ -268,9 +268,17 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         desktop_turn: true,
         conversation_id: Some(format!("desktop-peer:{actor}")),
         operator_chat_id: Some(format!("desktop-peer:{actor}")),
-        turn: rushdino_agent::caller::TurnAuthority::Agent,
+        turn: rushdino_agent::caller::TurnAuthority::Operator,
         ..Default::default()
     };
+    let relayed = ToolExecutionContext {
+        turn: rushdino_agent::caller::TurnAuthority::Agent,
+        ..ctx(&peer)
+    };
+    assert!(tool
+        .execute_with_context(&relayed, json!({"action":"get", "group_id":id}))
+        .await
+        .is_err());
     let member = tool
         .execute_with_context(&ctx(&peer), json!({"action":"get", "group_id":id}))
         .await;
@@ -296,7 +304,12 @@ async fn group_tool_respects_membership_and_manage_permissions() {
         .execute_with_context(&assignment, create.clone())
         .await
         .is_err());
-    assignment.internal_peer_assignment = true;
+    assignment.internal_peer_message = Some(rushdino_agent::runtime_context::PeerMessage::FollowUp);
+    assert!(tool
+        .execute_with_context(&assignment, create.clone())
+        .await
+        .is_err());
+    assignment.internal_peer_message = Some(rushdino_agent::runtime_context::PeerMessage::New);
     assert!(tool
         .execute_with_context(&assignment, create.clone())
         .await
@@ -383,7 +396,7 @@ async fn main_can_create_manage_post_and_add_task_with_group_tool() {
         .iter()
         .find(|m| m["body"] == "tool note")
         .unwrap();
-    assert_eq!(note["deliveries"][0]["botId"], peer);
+    assert_eq!(note["deliveries"], json!([]));
     h.stop().await;
 }
 
@@ -413,8 +426,9 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let ctx = ToolExecutionContext {
         actor_id: owner.clone(),
         conversation_id: Some("inbox:ops".into()),
-        internal_peer_assignment: true,
+        internal_peer_message: Some(rushdino_agent::runtime_context::PeerMessage::New),
         tool_call_id: Some("opening".into()),
+        run_id: Some("stock-request".into()),
         ..Default::default()
     };
     tool.execute_with_context(
@@ -426,7 +440,8 @@ async fn member_opens_chat_and_peers_can_answer_or_pass_without_an_operator_post
     let groups = h.api.get("/api/groups").await;
     let id = groups["items"][0]["id"].as_str().unwrap();
     let path = format!("/api/groups/{id}");
-    let send = json!({"action":"send_message","group_id":id,"body":"What is available?"});
+    let send =
+        json!({"action":"send_message","group_id":id,"body":"@stock @comms What is available?"});
     tool.execute_with_context(&ctx, send.clone()).await.unwrap();
     tool.execute_with_context(&ctx, send).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);

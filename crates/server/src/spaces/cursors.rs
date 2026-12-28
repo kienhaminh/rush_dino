@@ -218,7 +218,7 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
                 .and_then(|k| serde_json::from_value::<NewFileKind>(k.into()).ok());
             (CursorAction::Create, path(created(call, kind).as_deref()))
         }
-        "list_files" | "list_spaces" => (CursorAction::Search, None),
+        "list" | "search" | "list_spaces" => (CursorAction::Search, None),
         _ => (CursorAction::Other, None),
     }
 }

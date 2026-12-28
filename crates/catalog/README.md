@@ -18,12 +18,13 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 
 ## Tool schemas
 
-The YAML defines the name, description and JSON Schema parameters. Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [peer](tools/variants/manage_bots_peer.yaml), [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+The YAML defines the name, description and JSON Schema parameters. Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
 
 | Tool | Implementation |
 | --- | --- |
 | [app_guide](tools/app_guide.yaml) | [AppGuideTool](../agent/src/tools/app_guide.rs) |
 | [bash](tools/bash.yaml) | [ShellExecTool](../agent/src/tools/bash.rs) |
+| [bot_search](tools/bot_search.yaml) | [BotSearchTool](../agent/src/tools/bot_search.rs) |
 | [browser](tools/browser.yaml) | [BrowserTool](../server/src/agent_tools/browser.rs) |
 | [channel_history](tools/channel_history.yaml) | [ChannelHistoryTool](../server/src/agent_tools/channel_history.rs) |
 | [channel_memory](tools/channel_memory.yaml) | [ChannelMemoryTool](../server/src/agent_tools/channels.rs) |
@@ -52,7 +53,7 @@ The YAML defines the name, description and JSON Schema parameters. Optional `dis
 | [skill_load](tools/skill_load.yaml) | [SkillLoadTool](../agent/src/tools/skill_load.rs) |
 | [skill_search](tools/skill_search.yaml) | [SkillSearchTool](../agent/src/tools/skill_search.rs) |
 | [space](tools/space.yaml) | [SpaceTool](../server/src/agent_tools/spaces.rs) |
-| [subagent](tools/subagent.yaml) | [SubagentTool](../agent/src/tools/subagent.rs) |
+| [tasks](tools/tasks.yaml) · [worker](tools/variants/tasks_worker.yaml) | [TasksTool](../agent/src/tools/tasks.rs) |
 | [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
 | [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
 | [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |

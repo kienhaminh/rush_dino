@@ -65,6 +65,7 @@ impl Timeline {
             && project.titles.is_empty()
             && project.clips.iter().all(|c| {
                 !c.denoise
+                    && c.zoom.unwrap_or(1.0) == 1.0
                     && c.retouch == Retouch::default()
                     && supported(&c.path, &["mp4", "mov", "m4v"])
             })
@@ -514,6 +515,10 @@ mod tests {
     #[test]
     fn never_silently_discards_an_edit_or_layer() {
         let mut p = timeline();
+        p.clips[0].zoom = Some(1.12);
+        assert!(!Timeline::supports(&p));
+        p.clips[0].zoom = Some(1.0);
+        assert!(Timeline::supports(&p));
         p.clips[0].denoise = true;
         assert!(!Timeline::supports(&p));
         p.clips[0].denoise = false;

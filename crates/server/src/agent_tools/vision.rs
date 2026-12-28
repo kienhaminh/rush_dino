@@ -265,7 +265,7 @@ mod tests {
 
     fn context(root: &std::path::Path) -> ToolContext {
         ToolContext {
-            turn: TurnAuthority::Main,
+            turn: TurnAuthority::Operator,
             turn_provider: Some(Arc::new(Provider::Anthropic(AnthropicProvider::new(
                 "test".into(),
                 AnthropicAuth::ApiKey {
@@ -386,7 +386,7 @@ mod tests {
         ctx.turn = TurnAuthority::Background;
         assert!(!tool.offered(&ctx));
         assert!(!RenderPreview(home.path().to_owned()).offered(&ctx));
-        ctx.turn = TurnAuthority::Main;
+        ctx.turn = TurnAuthority::Operator;
         ctx.turn_provider = None;
         assert!(!tool.offered(&ctx));
     }

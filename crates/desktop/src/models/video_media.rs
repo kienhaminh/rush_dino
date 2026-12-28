@@ -231,7 +231,9 @@ fn seconds(frames: u64) -> f64 {
     frames as f64 / FPS
 }
 fn ass_time(frames: u64) -> String {
-    let cs = (frames.saturating_mul(100) + 15) / 30;
+    // ASS uses centiseconds. A rounded-up start would miss its first frame
+    // and can drop a one-frame cue altogether on a sampled contact sheet.
+    let cs = frames.saturating_mul(100) / 30;
     format!(
         "{}:{:02}:{:02}.{:02}",
         cs / 360_000,
@@ -559,6 +561,13 @@ fn compose_with_pressure(
             }
             format!("[{i}:v]trim=start={start:.9}:end={end:.9},setpts=(PTS-STARTPTS)/{:.9},fps=30,{framing}", clip.speed)
         });
+        let picture = if let Some(zoom) = clip.zoom.filter(|z| *z > 1.0) {
+            let w = (width as f64 / zoom) as u32 & !1;
+            let h = (height as f64 / zoom) as u32 & !1;
+            format!("{picture},crop={w}:{h},scale={width}:{height}")
+        } else {
+            picture
+        };
         graph.push(format!("{picture},setsar=1,eq=brightness={brightness:.6}:saturation={saturation:.6}:contrast={contrast:.6},tpad=stop_mode=clone:stop_duration={duration:.9},trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]", frames=clip.frames, brightness=clip.exposure / 100.0, saturation=1.0 + clip.saturation / 100.0, contrast=1.0 + clip.contrast / 100.0));
         concat.push_str(&format!("[v{i}]"));
         if movie {
@@ -613,18 +622,21 @@ fn compose_with_pressure(
             Aspect::Landscape => (1920, 1080),
             Aspect::Square => (1080, 1080),
         };
+        // Leave space for the phone's top bar, action buttons and lower description.
+        let mobile = project.caption_style.mobile && matches!(project.aspect, Aspect::Portrait);
+        let side = if mobile { 120 } else { 20 };
         let width = ass_width;
         let height = ass_height;
         let mut ass = format!(
-            "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{},{},&H000000FF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{},0,2,20,20,{},1\nStyle: Title,Arial,{},&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,{},0,8,20,20,{},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+            "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {height}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Caption,{},{},{},&H000000FF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,{},0,2,{side},{side},{},1\nStyle: Title,Arial,{},&H00000000,&H000000FF,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,{},0,8,{side},{side},{},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
             font,
-            height / 22,
+            if mobile { 78 } else { height / 22 },
             ass_color,
             height / 320,
-            height / 12,
-            height / 18,
+            if mobile { 400 } else { height / 12 },
+            if mobile { 76 } else { height / 18 },
             height / 150,
-            height / 12
+            if mobile { 204 } else { height / 12 }
         );
         for cue in &project.captions {
             ass.push_str(&format!(
@@ -838,6 +850,14 @@ fn verify_movie(
 mod tests {
     use super::*;
     use rushdino_video::{Edit, Project};
+
+    #[test]
+    fn subtitle_boundaries_cover_the_first_frame_of_each_sample() {
+        assert_eq!(ass_time(1), "0:00:00.03");
+        assert_eq!(ass_time(2), "0:00:00.06");
+        assert_eq!(ass_time(3), "0:00:00.10");
+        assert_eq!(ass_time(30), "0:00:01.00");
+    }
 
     #[test]
     fn trim_to_last_video_frame_even_when_audio_continues() {

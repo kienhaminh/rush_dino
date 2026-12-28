@@ -53,6 +53,10 @@ fn assert_main_chat_prompt(system: &str) {
         [
             "# Identity",
             "# Operating Principles",
+            "# Understanding the Request",
+            "# Planning and Confirmation",
+            "# Collaboration",
+            "# Delivery",
             "# Tools and Skills",
             "# Communication",
             "# Environment"
@@ -60,6 +64,13 @@ fn assert_main_chat_prompt(system: &str) {
     );
     let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
     assert_eq!(system.matches(shared).count(), 1);
+    assert_eq!(system.matches("Ask for confirmation and wait").count(), 1);
+    assert_eq!(
+        system
+            .matches("Verify the save, then send the link")
+            .count(),
+        1
+    );
     let (identity, environment) = system.split_once(shared).unwrap();
     let instructions = rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim();
     assert_eq!(identity.matches(instructions).count(), 1);
@@ -127,10 +138,12 @@ async fn main_turns_send_the_basic_tools() {
     assert_eq!(
         names,
         [
+            "bot_search",
             "read",
             "send_user",
             "skill_load",
             "skill_search",
+            "tasks",
             "tool_search"
         ]
     );
@@ -143,10 +156,39 @@ async fn main_turns_send_the_basic_tools() {
             .unwrap();
         tool["function"]["description"].as_str().unwrap()
     };
+    // Keep the Desktop guidance and trace-format tool definitions independently bounded.
+    let definitions = request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            let f = &tool["function"];
+            format!(
+                "{}\n{}\n{}",
+                f["name"].as_str().unwrap(),
+                f["description"].as_str().unwrap(),
+                f["parameters"]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let system = system_text(&request);
+    let instructions = system.chars().count();
+    let tools = definitions.chars().count();
+    assert!(
+        instructions <= 3_111,
+        "Desktop instructions grew to {instructions} characters"
+    );
+    assert!(
+        tools <= 5_661,
+        "Desktop tool definitions grew to {tools} characters"
+    );
+    assert!(!description("tasks").contains("Create all parts"));
+    assert!(description("tasks").contains("in one turn"));
+    assert!(!description("send_user").contains("starting agreed"));
     let search = description("tool_search");
     assert!(search.contains("exact name") && !search.contains("English"));
-    let system = system_text(&request);
-    assert_eq!(system.matches("search installed skills").count(), 1);
+    assert_eq!(system.matches("Search and load relevant skills").count(), 1);
     assert_eq!(system.matches("look them up early").count(), 0);
     assert!(!system.contains("target=client"), "{system}");
     assert_main_chat_prompt(&system);
@@ -209,7 +251,7 @@ async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
     let guide = system_text(&first);
     assert_main_chat_prompt(&guide);
     assert!(!guide.contains("Teammate roster"));
-    assert_eq!(guide.matches("search installed skills").count(), 1);
+    assert_eq!(guide.matches("Search and load relevant skills").count(), 1);
     assert_eq!(guide, system_text(&next));
     assert!(!next["messages"]
         .to_string()
@@ -252,17 +294,24 @@ async fn main_can_delegate_without_group_chat() {
         config.capabilities.disabled_tools = vec!["group_chat".into()];
     })
     .await;
-    let (_, request) = h
-        .tool_request("desktop", "tool_search", json!({"query":"message_bot"}))
-        .await;
+    let (_, request) = h.tool_request("desktop", "bot_search", json!({})).await;
     let guide = system_text(&request);
-    assert!(guide.contains("Coordinate asynchronously"));
+    assert!(guide.contains("Delegate distinct outcomes through tasks"));
+    assert!(guide.contains("Use messages and mentions for discussion"));
     assert!(!guide.contains("team_room"));
     assert!(!guide.contains("reuse a suitable group"));
     assert!(guide.contains("obtain required approvals"));
-    assert!(tool_names(&request)
+    assert!(tool_names(&request).iter().any(|name| name == "tasks"));
+    let tasks = request["tools"]
+        .as_array()
+        .unwrap()
         .iter()
-        .any(|name| name == "message_bot"));
+        .find(|t| t["function"]["name"] == "tasks")
+        .unwrap();
+    assert_eq!(
+        tasks["function"]["parameters"]["properties"]["action"]["enum"],
+        json!(["create", "list", "cancel", "revise", "reassign", "resume"])
+    );
     h.stop().await;
 }
 
@@ -334,6 +383,8 @@ async fn discovery_lists_only_permitted_names_and_appends_schemas_once() {
         assert!(available.contains(&json!(name)), "{listing}");
     }
     for name in [
+        "bot_search",
+        "tasks",
         "browser",
         "channel_history",
         "tool_search",

@@ -250,7 +250,7 @@ impl MemoryTool {
             })?
         };
         let scope = match args.scope.unwrap_or(InstructionScope::Self_) {
-            InstructionScope::Self_ => PinScope::Personal(ctx.actor_or_main().to_owned()),
+            InstructionScope::Self_ => PinScope::Personal(ctx.actor().to_owned()),
             InstructionScope::Team => PinScope::Team,
         };
         let scope_name = if matches!(scope, PinScope::Team) {
@@ -267,7 +267,7 @@ impl MemoryTool {
             instructed_at: Some(source.said_at),
         };
         let trusted = TrustedPinSource {
-            bot_id: ctx.actor_or_main().to_owned(),
+            bot_id: ctx.actor().to_owned(),
             message_id: source.id,
             conversation_id: source.conversation_id,
         };
@@ -301,7 +301,7 @@ impl MemoryTool {
         if ctx.delegation_depth > 0 || ctx.turn == crate::caller::TurnAuthority::Background {
             return Err(AppError::forbidden(
                 "note_observation_forbidden",
-                "note_observation is unavailable inside subagent or background turns",
+                "note_observation is unavailable inside delegated or background turns",
             ));
         }
 
@@ -345,7 +345,7 @@ impl MemoryTool {
             Provenance::Agent
         };
 
-        let actor = ctx.actor_or_main();
+        let actor = ctx.actor();
         let fallback_bucket;
         let run_key = match ctx.run_id.as_deref() {
             Some(id) if !id.trim().is_empty() => id,
@@ -498,7 +498,7 @@ impl TypedTool for MemoryTool {
             }
             MemoryAction::Inbox => {
                 TeamInbox::new(self.message_store.clone(), self.agent_manager.clone())
-                    .run(ctx, json!({ "action": "check" }))
+                    .check(ctx)
                     .await
             }
             MemoryAction::ReadSelf => {
@@ -531,7 +531,7 @@ impl TypedTool for MemoryTool {
             MemoryAction::UpdateInstruction => self.remember_instruction(ctx, args, true).await,
             MemoryAction::ListInstructions => {
                 let pins = PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
-                    .personal_active(ctx.actor_or_main())
+                    .personal_active(ctx.actor())
                     .await?;
                 Ok(json!({"instructions": pins}).to_string())
             }
@@ -542,7 +542,7 @@ impl TypedTool for MemoryTool {
                     .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| AppError::Validation("pin_id is required".into()))?;
                 PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars)
-                    .forget_personal(ctx.actor_or_main(), &id, requested_at)
+                    .forget_personal(ctx.actor(), &id, requested_at)
                     .await?;
                 *ctx.pin_receipt.write().unwrap_or_else(|e| e.into_inner()) =
                     Some(crate::runtime_context::PinReceipt::Forgotten);

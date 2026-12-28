@@ -1,5 +1,7 @@
 //! Manage teammates in direct operator chats.
 
+mod proposals;
+
 use std::sync::Arc;
 
 use rushdino_common::{AppError, Result};
@@ -18,8 +20,7 @@ use crate::{
 
 use super::{
     bot_access::{authorize_existing, current_request, require_other_peer, Change},
-    create_agent_for_caller, ensure_main_operator_turn_to, is_peer_operator_turn,
-    update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
+    create_agent_for_caller, update_agent_for_caller, BotCapabilityContext, PersistTeammateInput,
 };
 
 /// A bot as other bots see it.
@@ -146,22 +147,18 @@ impl BotAdmin {
 
     /// Read the editable profile without including personal memory.
     pub async fn get(&self, ctx: &ToolExecutionContext, id: &str) -> Result<serde_json::Value> {
-        if is_peer_operator_turn(ctx) {
-            require_other_peer(ctx, id)?;
-            if let Some(target) = self.manager.get(id) {
-                require_other_peer(ctx, &target.id)?;
-                if target.is_main {
-                    require_other_peer(ctx, "main")?;
-                }
-            }
-            current_request(ctx)?;
-        } else {
-            ensure_main_operator_turn_to(ctx, "inspect bot settings")?;
-        }
+        current_request(ctx)?;
+        require_other_peer(ctx, id)?;
         let bot = self
             .manager
             .get(id)
             .ok_or_else(|| AppError::NotFound(format!("unknown agent: {id}")))?;
+        if bot.is_main || bot.id == ctx.actor_id {
+            return Err(AppError::forbidden(
+                "protected_bot",
+                "Choose another editable bot",
+            ));
+        }
         let mut warnings = Vec::new();
         if let Some(skills) = self.skills.as_deref() {
             if let Err(error) = super::validate_capabilities(skills, bot.skills.as_deref()) {
@@ -214,13 +211,7 @@ impl BotAdmin {
         input: PersistTeammateInput,
     ) -> Result<BotSummary> {
         let saved = update_agent_for_caller(ctx, &self.manager, self.caps(), input).await?;
-        if saved.is_main {
-            if let Some(pool) = ctx.run_pool.as_deref() {
-                if let Err(error) = crate::fresh_bootstrap::mark_completed(pool).await {
-                    tracing::warn!(%error, "could not retire fresh-install bootstrap after manage_bots update");
-                }
-            }
-        }
+
         Ok(BotSummary::of(saved))
     }
 }

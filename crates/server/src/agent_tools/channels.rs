@@ -17,9 +17,9 @@ use rushdino_common::{AppError, Result};
 
 use super::require_non_empty;
 use crate::channels::{
-    change_memory, channel_operator_ids, ensure_roles_caller, list_channels_for_main,
-    people_for_main, platform_operator_ids, read_memory, set_person_for_main, set_seat_for_main,
-    ChannelPlatformSlot, MemoryChange, MemoryKind,
+    change_memory, channel_operator_ids, ensure_roles_caller, list_channels_for_operator,
+    people_for_operator, platform_operator_ids, read_memory, set_person_for_operator,
+    set_seat_for_operator, ChannelPlatformSlot, MemoryChange, MemoryKind,
 };
 
 pub struct ChannelMemoryTool {
@@ -226,7 +226,7 @@ impl TypedTool for ChannelRolesTool {
         let pool = self.pool.as_ref();
         match args.action {
             ChannelRolesAction::List => {
-                Ok(json!({ "channels": list_channels_for_main(pool, ctx).await? }))
+                Ok(json!({ "channels": list_channels_for_operator(pool, ctx).await? }))
             }
             ChannelRolesAction::People => {
                 // Refuse before looking anything up, so a refused caller learns nothing.
@@ -235,7 +235,7 @@ impl TypedTool for ChannelRolesTool {
                 let platforms = self.platforms.get().map(Arc::as_ref);
                 let operators = channel_operator_ids(pool, platforms, &channel_id).await?;
                 Ok(json!({
-                    "people": people_for_main(pool, ctx, &channel_id, &operators).await?
+                    "people": people_for_operator(pool, ctx, &channel_id, &operators).await?
                 }))
             }
             ChannelRolesAction::SetSeat => {
@@ -243,7 +243,7 @@ impl TypedTool for ChannelRolesTool {
                 let bot_id = require_non_empty(args.bot_id, "bot_id")?;
                 let role = required_role(args.role)?;
                 Ok(json!(
-                    set_seat_for_main(pool, ctx, &channel_id, &bot_id, role).await?
+                    set_seat_for_operator(pool, ctx, &channel_id, &bot_id, role).await?
                 ))
             }
             ChannelRolesAction::SetPerson => {
@@ -255,8 +255,15 @@ impl TypedTool for ChannelRolesTool {
                 let platforms = self.platforms.get().map(Arc::as_ref);
                 let operators = platform_operator_ids(pool, platforms, &platform).await?;
                 Ok(json!(
-                    set_person_for_main(pool, ctx, &platform, &platform_user_id, role, &operators)
-                        .await?
+                    set_person_for_operator(
+                        pool,
+                        ctx,
+                        &platform,
+                        &platform_user_id,
+                        role,
+                        &operators
+                    )
+                    .await?
                 ))
             }
         }

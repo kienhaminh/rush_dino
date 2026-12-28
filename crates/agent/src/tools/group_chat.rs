@@ -11,8 +11,10 @@ use super::require_non_empty;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    groups::{wakes::group_of_conversation, CreateGroup, Groups, PostMessage, UpdateGroup},
-    team_ops::{is_main_operator_turn, is_peer_operator_turn},
+    groups::{
+        wakes::group_of_conversation, CreateGroup, Groups, PostMessage, PostOrigin, UpdateGroup,
+    },
+    team_ops::is_operator_turn,
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
@@ -72,11 +74,10 @@ fn current_group(ctx: &ToolContext) -> Option<&str> {
         .and_then(group_of_conversation)
 }
 
-fn internal_assignment(ctx: &ToolContext) -> bool {
-    ctx.internal_peer_assignment
+fn new_peer_message(ctx: &ToolContext) -> bool {
+    ctx.internal_peer_message == Some(crate::runtime_context::PeerMessage::New)
         && ctx.turn == crate::caller::TurnAuthority::Agent
         && !ctx.actor_id.is_empty()
-        && !ctx.is_main()
         && ctx.delegation_depth == 0
         && ctx.channel_receipt_id.is_none()
         && !ctx.channel_group
@@ -103,9 +104,8 @@ impl TypedTool for GroupChatTool {
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        is_main_operator_turn(ctx)
-            || is_peer_operator_turn(ctx)
-            || internal_assignment(ctx)
+        is_operator_turn(ctx)
+            || new_peer_message(ctx)
             || (current_group(ctx).is_some()
                 && ctx.delegation_depth == 0
                 && ctx.turn != crate::caller::TurnAuthority::Background
@@ -118,9 +118,8 @@ impl TypedTool for GroupChatTool {
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Value> {
         let current = current_group(ctx);
         if !self.offered(ctx)
-            || (internal_assignment(ctx)
-                && !is_main_operator_turn(ctx)
-                && !is_peer_operator_turn(ctx)
+            || (new_peer_message(ctx)
+                && !is_operator_turn(ctx)
                 && current.is_none()
                 && !matches!(
                     args.action,
@@ -136,8 +135,7 @@ impl TypedTool for GroupChatTool {
                 "A group turn works in its own group only.",
             ));
         }
-        let actor =
-            rushdino_common::bot_identity::resolve(self.groups.pool(), ctx.actor_or_main()).await?;
+        let actor = rushdino_common::bot_identity::resolve(self.groups.pool(), ctx.actor()).await?;
         let id = || {
             require_non_empty(
                 args.group_id.clone().or_else(|| current.map(str::to_owned)),
@@ -200,12 +198,56 @@ impl TypedTool for GroupChatTool {
                     silent: false,
                     request_id: ctx.tool_call_id.as_ref().map(|id| format!("tool:{id}")),
                 };
-                json!(match current {
-                    Some(_) => self.groups.say(&actor, &group, message).await?,
-                    None => self.groups.post(&actor, &group, message).await?,
-                })
+                let request = ctx
+                    .operator_messages
+                    .read()
+                    .map_err(|_| AppError::Agent("Operator context unavailable".into()))?
+                    .first()
+                    .map(|m| m.id.clone());
+                let origin = if current.is_some() {
+                    PostOrigin::GroupRun(
+                        ctx.run_id
+                            .as_deref()
+                            .ok_or_else(|| AppError::Conflict("Missing active group run".into()))?,
+                    )
+                } else {
+                    PostOrigin::Request(
+                        request
+                            .as_deref()
+                            .or(ctx.root_run_id.as_deref())
+                            .or(ctx.run_id.as_deref())
+                            .ok_or_else(|| {
+                                AppError::Conflict("Missing group request origin".into())
+                            })?,
+                    )
+                };
+                json!(
+                    self.groups
+                        .post_from_turn(&actor, &group, message, origin)
+                        .await?
+                )
             }
         };
         Ok(snake_case_keys(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_context::PeerMessage;
+
+    #[test]
+    fn replies_cannot_open_groups_or_discover_device_skills() {
+        let mut ctx = ToolContext {
+            actor_id: "peer".into(),
+            internal_peer_message: Some(PeerMessage::New),
+            ..Default::default()
+        };
+        assert!(new_peer_message(&ctx));
+        assert!(crate::tools::skill_search::allows_device_skills(&ctx));
+        ctx.internal_peer_message = Some(PeerMessage::FollowUp);
+        assert!(!new_peer_message(&ctx));
+        assert!(!crate::tools::skill_search::allows_device_skills(&ctx));
     }
 }

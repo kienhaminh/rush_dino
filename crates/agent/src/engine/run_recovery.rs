@@ -140,7 +140,7 @@ pub fn classify_main_failure(
     }
     if !matches!(
         conversation_source,
-        "desktop" | "session" | TELEGRAM_DM_SOURCE
+        "desktop" | "desktop_peer" | "session" | TELEGRAM_DM_SOURCE
     ) {
         return RecoveryDecision::Skip;
     }
@@ -216,68 +216,6 @@ pub fn build_main_recovery_prompt(
         mode_hint = mode_hint,
         error_summary = error_summary,
         bounded_request = bounded_request
-    )
-}
-
-/// Blocker body for a teammate task that failed after the server's retry. `for_main` picks the
-/// wording for Main, which answers the operator; any other bot gave the task out and recovers it
-/// through its own teammates or reports up to whoever gave it the work.
-pub fn build_teammate_blocker_message(
-    agent_name: &str,
-    task_excerpt: &str,
-    error_summary: &str,
-    for_main: bool,
-) -> String {
-    let bounded_task = truncate_chars(task_excerpt.trim(), 400);
-    if for_main {
-        return format!(
-            include_str!("../../../catalog/prompts/recovery/main-blocker.md"),
-            agent_name = agent_name,
-            error_summary = error_summary,
-            bounded_task = bounded_task
-        );
-    }
-    format!(
-        include_str!("../../../catalog/prompts/recovery/peer-blocker.md"),
-        agent_name = agent_name,
-        error_summary = error_summary,
-        bounded_task = bounded_task,
-        ASSIGNER_RECOVERY = ASSIGNER_RECOVERY
-    )
-}
-
-/// What a bot that gave out a failed or interrupted task is asked to do. Its final answer is a
-/// reply to the blocker, so it neither wakes the teammate nor reaches anyone above it.
-const ASSIGNER_RECOVERY: &str = include_str!("../../../catalog/prompts/recovery/assigner.md");
-
-/// Blocker body for teammate tasks of one mission cut off by a server restart, reload or
-/// shutdown, as `(teammate, task)` pairs. The tasks are not replayed (their tool steps may already
-/// have happened), so the recipient decides how to finish them; `for_main` as in
-/// [`build_teammate_blocker_message`].
-pub fn build_teammate_interrupted_message(tasks: &[(&str, &str)], for_main: bool) -> String {
-    let names = tasks
-        .iter()
-        .map(|(agent, _)| format!("`{agent}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let list = tasks
-        .iter()
-        .map(|(agent, task)| format!("- `{agent}`: {}", truncate_chars(task.trim(), 400)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let next = if for_main {
-        include_str!("../../../catalog/prompts/recovery/main-interrupted.md").to_owned()
-    } else {
-        format!(
-            include_str!("../../../catalog/prompts/recovery/peer-interrupted.md"),
-            ASSIGNER_RECOVERY = ASSIGNER_RECOVERY
-        )
-    };
-    format!(
-        include_str!("../../../catalog/prompts/recovery/interrupted.md"),
-        names = names,
-        list = list,
-        next = next
     )
 }
 

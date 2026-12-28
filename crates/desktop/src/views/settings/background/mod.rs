@@ -63,23 +63,9 @@ impl SettingsView {
                     .and_then(parse_status);
                 if let Ok(ref s) = next_status {
                     let count = s.active_runs.len();
-                    let subagents: Vec<_> = s
-                        .active_runs
-                        .iter()
-                        .filter(|run| run.source.starts_with("subagent:"))
-                        .cloned()
-                        .collect();
                     view.app_state.update(cx, |state, cx| {
-                        let mut changed = false;
                         if state.active_background_runs != count {
                             state.active_background_runs = count;
-                            changed = true;
-                        }
-                        if state.active_subagents != subagents {
-                            state.active_subagents = subagents;
-                            changed = true;
-                        }
-                        if changed {
                             cx.notify();
                         }
                     });
@@ -274,8 +260,6 @@ mod tests {
             "inboxWorkersLimit": 4,
             "followUpsActive": 1,
             "followUpsLimit": 2,
-            "subagentsActive": 2,
-            "subagentsLimit": 4,
             "activeRuns": [{
                 "id": "r1",
                 "title": "Morning check",
@@ -290,8 +274,6 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(st.inbox_workers_active, 2);
-        assert_eq!(st.subagents_active, 2);
-        assert_eq!(st.subagents_limit, 4);
         assert_eq!(st.active_runs.len(), 1);
         assert_eq!(
             st.active_runs[0].parent_session_id.as_deref(),
@@ -303,7 +285,6 @@ mod tests {
             "limits": {
                 "max_concurrent_inbox_workers": 8,
                 "max_concurrent_follow_ups": 4,
-                "max_concurrent_subagents": 8,
                 "max_active_routines": 50,
                 "max_active_one_shots": 25
             },
@@ -317,7 +298,6 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(pol.max_concurrent_inbox_workers, 8);
-        assert_eq!(pol.max_concurrent_subagents, 8);
         assert_eq!(
             QuietHoursPreset::from_pair(
                 pol.quiet_hours_start.as_deref(),

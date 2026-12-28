@@ -99,7 +99,7 @@ impl MemoryRecall {
             .unwrap_or(DEFAULT_MAX_RESULTS)
             .clamp(1, 50);
         let pool = self.observations.pool();
-        let actor = context.actor_or_main();
+        let actor = context.actor();
         let scopes = RecallScopes::for_turn_with_conversation(
             pool,
             actor,

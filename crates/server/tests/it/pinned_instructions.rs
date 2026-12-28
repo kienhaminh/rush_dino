@@ -31,7 +31,7 @@ const PINS: &str = "/api/pinned-instructions";
 
 async fn editor_system_prompt(h: &ToolHarness, probe: &str) -> String {
     h.api
-        .post("/api/bots/editor/assign", json!({"message":probe}))
+        .post("/api/bots/editor/messages", json!({"message":probe}))
         .await;
     wait_until("peer provider request", || async {
         let requests = h.llm.requests.lock().unwrap();
@@ -134,7 +134,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
 
     h.api
         .post(
-            "/api/bots/editor/assign",
+            "/api/bots/editor/messages",
             json!({"message":format!("{EDITOR} {TASK}")}),
         )
         .await;

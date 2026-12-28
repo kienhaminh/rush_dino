@@ -12,6 +12,36 @@ use crate::{
 };
 
 #[tokio::test]
+async fn each_bot_only_wakes_for_its_own_backlog() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let default = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let peer = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO bots(id,slug,inbox_enabled) VALUES(?, 'vy', 1)")
+        .bind(&peer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let now = Utc::now();
+    for (owner, other) in [(&default, &peer), (&peer, &default)] {
+        sqlx::query("DELETE FROM routines")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO routines (id,agent_id,name,prompt,interval_secs,enabled,last_status,created_at,updated_at)
+         VALUES ('failure',?1,'Private check','check',3600,1,'failed',?2,?2)")
+            .bind(owner).bind(now.to_rfc3339()).execute(&pool).await.unwrap();
+        assert!(super::backlog_snapshot(&pool, owner, now)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(super::backlog_snapshot(&pool, other, now)
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[tokio::test]
 async fn idle_bots_skip_wake_with_zero_enqueues() {
     let pool = rushdino_common::test_db::memory_pool().await.unwrap();
     let count = sweep_and_enqueue_wakes(&pool, Utc::now(), 8).await.unwrap();

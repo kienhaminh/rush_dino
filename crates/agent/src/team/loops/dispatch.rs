@@ -148,10 +148,9 @@ impl AgentLoopStore {
             .get(id)
             .await?
             .ok_or_else(|| AppError::NotFound(format!("unknown agent loop: {id}")))?;
-        if !agent_manager.is_main(&loop_item.agent_id)
-            && auto_pause
-                .is_paused(ItemKind::Agent, &loop_item.agent_id)
-                .await?
+        if auto_pause
+            .is_paused(ItemKind::Agent, &loop_item.agent_id)
+            .await?
         {
             sqlx::query("UPDATE routines SET last_status='skipped_paused', last_error='agent is auto-paused', updated_at=?2 WHERE id=?1")
                 .bind(&loop_item.id).bind(format_utc(now)).execute(self.pool.as_ref()).await?;
@@ -197,10 +196,9 @@ impl AgentLoopStore {
         background: Option<&BackgroundModels>,
         now: DateTime<Utc>,
     ) -> Result<CommitDispatch> {
-        if !agent_manager.is_main(&loop_item.agent_id)
-            && auto_pause
-                .is_paused(ItemKind::Agent, &loop_item.agent_id)
-                .await?
+        if auto_pause
+            .is_paused(ItemKind::Agent, &loop_item.agent_id)
+            .await?
         {
             self.record_outcome(
                 loop_item,

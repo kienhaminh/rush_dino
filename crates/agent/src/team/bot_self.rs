@@ -54,7 +54,7 @@ impl BotSelf {
 
     pub(crate) async fn read(&self, ctx: &ToolContext) -> Result<SelfView> {
         refuse_background(ctx)?;
-        let bot_id = ctx.actor_or_main().to_owned();
+        let bot_id = ctx.actor().to_owned();
         let self_notes = AgentTaskMemory::new(self.pool.clone())
             .current_seat_note(&bot_id)
             .await?
@@ -149,5 +149,5 @@ fn changeable(
             "{what} must be {max_chars} characters or fewer"
         )));
     }
-    Ok((ctx.actor_or_main().to_owned(), trimmed.to_owned()))
+    Ok((ctx.actor().to_owned(), trimmed.to_owned()))
 }

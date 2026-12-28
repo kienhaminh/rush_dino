@@ -2,8 +2,8 @@ name: group_chat
 description: >-
   Use a group when a shared conversation helps. Reuse a suitable group or create one and send the
   opening message yourself. Use get for history and members. Use send_message for the group, @slug
-  to address someone, or parent_id to reply to the author. Share only information appropriate for all
-  members. In a group reply, use your final answer to post and @mention teammates. Only a lead can
+  to wake a member and parent_id to link a reply. Share only information appropriate for all
+  members. In a group, use your final answer to reply. Only a lead can
   update the group. Group messages natively render ```ui compact YAML cards, ```mermaid diagrams,
   and structured data fences (`csv`/`json`/`yaml`/`toml`).
 parameters:

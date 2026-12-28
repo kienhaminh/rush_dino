@@ -159,6 +159,10 @@ impl AgentRuntime {
 
     pub(crate) async fn notify_run_snapshot(&self, snapshot: &RunSnapshot) {
         self.notify_run(&snapshot.id).await;
+        if snapshot.state.is_terminal() {
+            // A fast peer may already be waiting for this turn to close.
+            crate::engine::task_runtime::signal();
+        }
         if let Some(conversation_id) = snapshot.conversation_id.as_deref() {
             self.commit_notifier.notify_conversation(conversation_id);
         }

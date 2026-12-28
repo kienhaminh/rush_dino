@@ -124,10 +124,17 @@ pub(crate) async fn deliver_pending(
             };
             match &record.target {
                 DraftTarget::Chat {
-                    peer: Some(peer), ..
+                    peer: Some(peer),
+                    question_id,
+                    ..
                 } => {
                     retry(|| {
-                        api.assign_agent_work_with_id(peer, &prepared.body, &prepared.request_id)
+                        api.send_direct_message(
+                            peer,
+                            &prepared.body,
+                            &prepared.request_id,
+                            question_id.as_deref(),
+                        )
                     })
                     .await
                     .map_err(|e| e.message)?;
@@ -137,6 +144,7 @@ pub(crate) async fn deliver_pending(
                     peer: None,
                     run_id,
                     steering_request_id,
+                    question_id,
                 } => {
                     let steering = run_id.as_ref().zip(steering_request_id.as_ref()).map(
                         |(run_id, request_id)| crate::models::ChatSteering {
@@ -145,11 +153,12 @@ pub(crate) async fn deliver_pending(
                         },
                     );
                     retry(|| {
-                        api.submit_chat_with_id(
+                        api.submit_chat(
                             &prepared.body,
                             conversation,
                             steering.as_ref(),
                             &prepared.request_id,
+                            question_id.as_deref(),
                         )
                     })
                     .await
@@ -448,7 +457,7 @@ mod tests {
                         ("200 OK", metadata.into_bytes())
                     }
                     4 | 5 => {
-                        assert!(header.starts_with("POST /api/bots/bot/assign "));
+                        assert!(header.starts_with("POST /api/bots/bot/messages "));
                         if step == 4 {
                             first_admission = data[header_end..].to_vec();
                             ("409 Conflict", b"retry later".to_vec())
@@ -494,6 +503,7 @@ mod tests {
                     peer: Some("bot".into()),
                     run_id: None,
                     steering_request_id: None,
+                    question_id: None,
                 },
                 "look",
                 std::slice::from_ref(&path),

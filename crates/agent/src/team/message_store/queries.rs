@@ -50,18 +50,6 @@ impl AgentMessageStore {
         rows.into_iter().map(Self::map_row).collect()
     }
 
-    pub async fn list_page(
-        &self,
-        limit: i64,
-        before: Option<(&str, &str)>,
-        agent: Option<&str>,
-        state: Option<AgentMessageState>,
-        since: Option<&str>,
-    ) -> Result<Vec<AgentMessage>> {
-        self.list_page_filtered(limit, before, agent, state, since, None, None, None, None)
-            .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn list_page_filtered(
         &self,
@@ -144,7 +132,7 @@ impl AgentMessageStore {
 
     pub async fn claim_next_pending(&self, agent_name: &str) -> Result<Option<AgentMessage>> {
         let sql = format!(
-            "UPDATE bot_messages SET state = 'processing' \
+            "UPDATE bot_messages SET state = 'processing', group_attempt=CASE WHEN from_agent='system:group' THEN lower(hex(randomblob(16))) END \
              WHERE id = ( \
                  SELECT id FROM bot_messages \
                  WHERE queue_key = ?1 AND state = 'pending' \
@@ -162,83 +150,6 @@ impl AgentMessageStore {
         row.map(Self::map_row).transpose()
     }
 
-    /// Returns true if any non-main teammate still has pending or processing work for `mission_id`.
-    pub(crate) async fn has_active_siblings_for_mission(&self, mission_id: &str) -> Result<bool> {
-        let active: bool = sqlx::query_scalar(
-            "SELECT EXISTS( \
-                 SELECT 1 FROM bot_messages \
-                 WHERE mission_id = ?1 \
-                   AND to_agent != (SELECT id FROM bots WHERE is_main=1) \
-                   AND state IN ('pending', 'processing') \
-             )",
-        )
-        .bind(mission_id)
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        Ok(active)
-    }
-
-    /// Returns `(slug, state, kind)` for non-main teammates that still have pending or processing
-    /// work for `mission_id`.
-    pub(crate) async fn active_siblings_for_mission(
-        &self,
-        mission_id: &str,
-    ) -> Result<Vec<(String, String, String)>> {
-        let rows = sqlx::query(
-            "SELECT b.slug, m.state, m.kind \
-             FROM bot_messages m \
-             JOIN bots b ON b.id = m.to_agent \
-             WHERE m.mission_id = ?1 \
-               AND b.is_main = 0 \
-               AND m.state IN ('pending', 'processing') \
-             ORDER BY m.created_at ASC, m.id ASC \
-             LIMIT 12",
-        )
-        .bind(mission_id)
-        .fetch_all(self.pool.as_ref())
-        .await?;
-        rows.into_iter()
-            .map(|row| {
-                Ok((
-                    row.try_get("slug")?,
-                    row.try_get("state")?,
-                    row.try_get("kind")?,
-                ))
-            })
-            .collect()
-    }
-
-    /// Atomically claims all currently pending deliverables for `(queue_key, mission_id)` so
-    /// parallel teammate replies coalesce into one synthesis turn on `main`.
-    pub(crate) async fn claim_pending_mission_deliverables(
-        &self,
-        queue_key: &str,
-        mission_id: &str,
-    ) -> Result<Vec<AgentMessage>> {
-        let sql = format!(
-            "UPDATE bot_messages SET state = 'processing' \
-             WHERE queue_key = ?1 \
-               AND mission_id = ?2 \
-               AND state = 'pending' \
-               AND kind = 'deliverable' \
-               AND loop_id IS NULL \
-             RETURNING {SELECT_COLUMNS}"
-        );
-        let rows = sqlx::query(&sql)
-            .bind(queue_key)
-            .bind(mission_id)
-            .fetch_all(self.pool.as_ref())
-            .await?;
-        let mut messages: Vec<AgentMessage> =
-            rows.into_iter().map(Self::map_row).collect::<Result<_>>()?;
-        messages.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(messages)
-    }
-
     pub async fn mark_processed(&self, message_id: &str) -> Result<()> {
         sqlx::query(
             "UPDATE bot_messages SET state = 'processed', failure_reason = NULL WHERE id = ?1",
@@ -246,6 +157,12 @@ impl AgentMessageStore {
         .bind(message_id)
         .execute(self.pool.as_ref())
         .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn requeue_claim(&self, message: &AgentMessage) -> Result<()> {
+        sqlx::query("UPDATE bot_messages SET state='pending' WHERE id=? AND state='processing' AND group_attempt IS ?")
+            .bind(&message.id).bind(&message.group_attempt).execute(self.pool.as_ref()).await?;
         Ok(())
     }
 
@@ -305,8 +222,7 @@ impl AgentMessageStore {
         Ok(())
     }
 
-    /// Fails inbox messages a server restart cut off (never replayed), and asks whoever gave out
-    /// each interrupted teammate task, or Main, to finish it ([`Self::blocker_recipient`]).
+    /// Recover completed replies and report interrupted messages to their senders without replay.
     pub async fn reconcile_interrupted_processing(&self, reason: &str) -> Result<usize> {
         Ok(self.reconcile_interrupted_queues(reason, None).await?.len())
     }
@@ -316,10 +232,9 @@ impl AgentMessageStore {
         reason: &str,
         queues: Option<&std::collections::HashSet<String>>,
     ) -> Result<Vec<AgentMessage>> {
-        let main_id = rushdino_common::bot_identity::main_id(&self.pool).await?;
         // A completed runtime result is durable even if the server stopped before inbox delivery.
         let completed = sqlx::query(
-            "SELECT m.id, m.queue_key, r.output_text FROM bot_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
+            "SELECT m.id, m.queue_key, p.run_id, r.output_text FROM bot_messages m JOIN peer_inbox_runs p ON p.message_id=m.id \
              JOIN runtime_runs r ON r.id=p.run_id WHERE m.state='processing' AND r.state='completed' AND r.output_text IS NOT NULL",
         ).fetch_all(self.pool.as_ref()).await?;
         for row in completed {
@@ -331,7 +246,8 @@ impl AgentMessageStore {
             let content: String = row.try_get("output_text")?;
             if let Some(message) = self.get(&id).await? {
                 if crate::groups::wakes::is_group_sender(&message.from_agent) {
-                    crate::groups::wakes::after_turn(self, &id, &content).await?;
+                    crate::groups::wakes::after_turn(self, &id, row.try_get("run_id")?, &content)
+                        .await?;
                     continue;
                 }
                 let enabled_teammate: bool = sqlx::query_scalar(
@@ -341,9 +257,8 @@ impl AgentMessageStore {
                 .fetch_one(self.pool.as_ref())
                 .await?;
                 let pending = message.reply_to_message_id.is_none()
-                    && (message.from_agent == main_id
-                        || (enabled_teammate
-                            && message.hop_count < crate::team_inbox::MAX_MISSION_HOPS));
+                    && enabled_teammate
+                    && message.hop_count < crate::team_inbox::MAX_MISSION_HOPS;
                 self.complete_request(
                     &id,
                     super::SendMessageOptions {
@@ -364,7 +279,15 @@ impl AgentMessageStore {
                         mission_id: message.mission_id.clone(),
                         root_chat_conversation_id: message.root_chat_conversation_id.clone(),
                         root_run_id: message.root_run_id.clone(),
-                        kind: Some("deliverable".into()),
+                        kind: Some(
+                            if enabled_teammate {
+                                "reply"
+                            } else {
+                                "deliverable"
+                            }
+                            .into(),
+                        ),
+                        outside_sources: message.outside_sources.clone(),
                         hop_count: Some(message.hop_count.saturating_add(1)),
                         ..Default::default()
                     },
@@ -427,13 +350,8 @@ impl AgentMessageStore {
                 interrupted.push(message);
             }
         }
-        let mut by_mission: Vec<(Option<String>, Vec<&AgentMessage>)> = Vec::new();
+        let mut queued = false;
         for message in &interrupted {
-            if message.to_agent == main_id
-                || (message.loop_id.is_some() && message.root_chat_conversation_id.is_some())
-            {
-                continue;
-            }
             if let Some(destination) = message.root_chat_conversation_id.as_deref() {
                 // A routine may have handed work to another bot. Do not forward that
                 // work to Main if its routine's originating chat is no longer available.
@@ -446,33 +364,14 @@ impl AgentMessageStore {
                     continue;
                 }
             }
-            match message
-                .mission_id
-                .as_ref()
-                .and_then(|m| by_mission.iter_mut().find(|(id, _)| id.as_ref() == Some(m)))
-            {
-                Some((_, group)) => group.push(message),
-                None => by_mission.push((message.mission_id.clone(), vec![message])),
-            }
-        }
-        let mut queued = false;
-        for (_, mut group) in by_mission {
-            // The task closest to the chat that started the work carries the route back to it.
-            group.sort_by_key(|m| m.hop_count);
-            let anchor = group[0];
-            let Some(to) = Self::blocker_recipient_in(&mut tx, &anchor.to_agent, anchor).await?
+            let Some(to) = Self::blocker_recipient_in(&mut tx, &message.to_agent, message).await?
             else {
                 continue;
             };
-            let tasks: Vec<(&str, &str)> = group
-                .iter()
-                .map(|m| (m.to_agent.as_str(), m.content.as_str()))
-                .collect();
-            let body =
-                crate::run_recovery::build_teammate_interrupted_message(&tasks, to == main_id);
+            let body = format!("Processing of message {} was interrupted.", message.id);
             super::insert_structured(
                 &mut tx,
-                blocker_options(&to, &anchor.to_agent, anchor, body, to == main_id),
+                blocker_options(&to, &message.to_agent, message, body),
             )
             .await?;
             queued = true;
@@ -484,10 +383,7 @@ impl AgentMessageStore {
         Ok(interrupted)
     }
 
-    /// Who hears that teammate `agent_id` could not finish `message`: the bot that gave it the
-    /// work, when that bot is waiting on the answer and takes inbox messages now (it exists, its
-    /// inbox is on and it is not auto-paused); otherwise Main, for work Main gave or a chat
-    /// started. None for Main's own messages, group wakes, or past the mission hop bound.
+    /// A failure is a one-way reply to an available sender only.
     pub(crate) async fn blocker_recipient(
         &self,
         agent_id: &str,
@@ -502,34 +398,23 @@ impl AgentMessageStore {
         agent_id: &str,
         message: &AgentMessage,
     ) -> Result<Option<String>> {
-        let main_id: String = sqlx::query_scalar("SELECT id FROM bots WHERE is_main=1")
-            .fetch_one(&mut *conn)
-            .await?;
-        if agent_id == main_id
-            || crate::groups::wakes::is_group_sender(&message.from_agent)
+        if crate::groups::wakes::is_group_sender(&message.from_agent)
             || message.hop_count >= MAX_MISSION_HOPS
         {
             return Ok(None);
         }
         let sender = message.from_agent.as_str();
-        // A reply, a deliverable or a blocker is an answer: nobody gave work with it.
-        let sender_waits = message.reply_to_message_id.is_none()
-            && !matches!(message.kind.as_str(), "deliverable" | "blocker");
-        if sender_waits
-            && sender != main_id
-            && sender != agent_id
-            && takes_inbox_now(conn, sender).await?
+        if message.reply_to_message_id.is_some()
+            || message.loop_id.is_some()
+            || matches!(message.kind.as_str(), "deliverable" | "blocker" | "reply")
+            || sender == agent_id
+            || !takes_inbox_now(conn, sender).await?
         {
-            return Ok(Some(sender.to_owned()));
-        }
-        if sender != main_id && message.root_chat_conversation_id.is_none() {
             return Ok(None);
         }
-        Ok(Some(main_id))
+        Ok(Some(sender.to_owned()))
     }
 
-    /// Queues a `blocker` from teammate `agent_id` to `to` about `message`, from
-    /// [`Self::blocker_recipient`] ([`blocker_options`]).
     pub(crate) async fn queue_blocker(
         &self,
         to: &str,
@@ -537,8 +422,7 @@ impl AgentMessageStore {
         message: &AgentMessage,
         body: String,
     ) -> Result<()> {
-        let main_id = rushdino_common::bot_identity::main_id(&self.pool).await?;
-        self.send_structured(blocker_options(to, agent_id, message, body, to == main_id))
+        self.send_structured(blocker_options(to, agent_id, message, body))
             .await?;
         Ok(())
     }
@@ -629,141 +513,24 @@ async fn takes_inbox_now(conn: &mut sqlx::SqliteConnection, bot: &str) -> Result
     Ok(takes)
 }
 
-/// A `blocker` from teammate `agent_id` to `to` about `message`. To the bot that gave the work it
-/// is the answer to that message, so that bot's answer to the blocker does not wake `agent_id`
-/// again. To Main it rides the chat the work came from, so Main can recover or reassign it.
 fn blocker_options(
     to: &str,
     agent_id: &str,
     message: &AgentMessage,
     body: String,
-    to_main: bool,
 ) -> SendMessageOptions {
-    let root_chat_conversation_id = if to_main {
-        message
-            .root_chat_conversation_id
-            .clone()
-            .or_else(|| Some(rushdino_common::models::DESKTOP_CONVERSATION_ID.to_owned()))
-    } else {
-        message.root_chat_conversation_id.clone()
-    };
     SendMessageOptions {
         from: agent_id.to_owned(),
         to: to.to_owned(),
         content: body,
         state: AgentMessageState::Pending,
         kind: Some("blocker".to_owned()),
-        reply_to_message_id: (!to_main).then(|| message.id.clone()),
-        root_chat_conversation_id,
+        reply_to_message_id: Some(message.id.clone()),
+        root_chat_conversation_id: message.root_chat_conversation_id.clone(),
+        outside_sources: message.outside_sources.clone(),
         root_run_id: message.root_run_id.clone(),
         mission_id: message.mission_id.clone(),
         hop_count: Some(message.hop_count.saturating_add(1)),
         ..Default::default()
-    }
-}
-
-#[cfg(test)]
-mod mission_sibling_tests {
-    use super::*;
-    use std::sync::Arc;
-
-    #[tokio::test]
-    async fn active_siblings_for_mission_lists_non_main_pending_and_processing() {
-        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
-        let main_id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
-        let bot_a = uuid::Uuid::new_v4().to_string();
-        let bot_b = uuid::Uuid::new_v4().to_string();
-        let bot_c = uuid::Uuid::new_v4().to_string();
-        for (id, slug) in [(&bot_a, "alice"), (&bot_b, "bob"), (&bot_c, "carol")] {
-            sqlx::query(
-                "INSERT INTO bots (id, slug, display_name, is_main) VALUES (?1, ?2, ?2, 0)",
-            )
-            .bind(id)
-            .bind(slug)
-            .execute(pool.as_ref())
-            .await
-            .unwrap();
-        }
-        let store = AgentMessageStore::new(pool.clone());
-        {
-            let mut conn = pool.acquire().await.unwrap();
-            // Pending non-main sibling
-            super::super::insert_structured(
-                &mut conn,
-                SendMessageOptions {
-                    from: main_id.clone(),
-                    to: bot_a.clone(),
-                    content: "work a".into(),
-                    state: AgentMessageState::Pending,
-                    mission_id: Some("m1".into()),
-                    kind: Some("request".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            // Processing non-main sibling
-            super::super::insert_structured(
-                &mut conn,
-                SendMessageOptions {
-                    from: main_id.clone(),
-                    to: bot_b.clone(),
-                    content: "work b".into(),
-                    state: AgentMessageState::Processing,
-                    mission_id: Some("m1".into()),
-                    kind: Some("handoff".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            // Processed non-main sibling (should be excluded)
-            super::super::insert_structured(
-                &mut conn,
-                SendMessageOptions {
-                    from: main_id.clone(),
-                    to: bot_c.clone(),
-                    content: "work c".into(),
-                    state: AgentMessageState::Processed,
-                    mission_id: Some("m1".into()),
-                    kind: Some("request".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            // Pending message to main (should be excluded)
-            super::super::insert_structured(
-                &mut conn,
-                SendMessageOptions {
-                    from: bot_c,
-                    to: main_id,
-                    content: "deliverable".into(),
-                    state: AgentMessageState::Pending,
-                    mission_id: Some("m1".into()),
-                    kind: Some("deliverable".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        }
-
-        let siblings = store.active_siblings_for_mission("m1").await.unwrap();
-        assert_eq!(
-            siblings,
-            vec![
-                (
-                    "alice".to_owned(),
-                    "pending".to_owned(),
-                    "request".to_owned()
-                ),
-                (
-                    "bob".to_owned(),
-                    "processing".to_owned(),
-                    "handoff".to_owned()
-                ),
-            ]
-        );
     }
 }

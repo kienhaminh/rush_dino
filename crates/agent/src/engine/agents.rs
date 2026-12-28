@@ -53,11 +53,7 @@ impl super::AgentEngine {
         let ctx = crate::ToolExecutionContext {
             actor_id: actor.to_owned(),
             actor_is_main: primary,
-            turn: if primary {
-                crate::caller::TurnAuthority::Main
-            } else {
-                crate::caller::TurnAuthority::Agent
-            },
+            turn: crate::caller::TurnAuthority::Operator,
             desktop_turn: true,
             conversation_id: Some(home.clone()),
             operator_chat_id: Some(home),
@@ -111,55 +107,15 @@ impl super::AgentEngine {
         Ok(saved)
     }
 
-    pub async fn assign_work_to_agent(
-        &self,
-        input: crate::team_ops::AssignWorkInput,
-        context: Option<&crate::runtime_context::ToolExecutionContext>,
-    ) -> Result<crate::team_ops::AssignmentRecord> {
-        let (profile_id, model) = if let Some(context) = context {
-            let run_id = context.run_id.as_deref().ok_or_else(|| {
-                rushdino_common::AppError::Validation(
-                    "assignment requires the caller's active run profile".into(),
-                )
-            })?;
-            let row = sqlx::query_as::<_, (Option<String>, String)>(
-                "SELECT fallback_profile_id, model FROM runtime_runs WHERE id=? AND state='running'",
-            )
-            .bind(run_id)
-            .fetch_optional(self.pool.as_ref()).await?
-            .ok_or_else(|| rushdino_common::AppError::Validation(
-                "assignment requires the caller's active run profile".into(),
-            ))?;
-            let profile_id = row.0.filter(|id| !id.is_empty()).ok_or_else(|| {
-                rushdino_common::AppError::Validation(
-                    "assignment requires the caller's active run profile".into(),
-                )
-            })?;
-            (profile_id, row.1)
-        } else {
-            let selected = self.background.selected_profile().await?;
-            (selected.profile_id, selected.provider.model().to_owned())
-        };
-        crate::team_ops::assign_work(
-            &self.agent_manager,
-            &self.message_store,
-            &self.conversation,
-            input,
-            &profile_id,
-            &model,
-            context,
-        )
-        .await
-    }
-
     /// Persists an operator direct-chat message that was already handled by the server (a chat
     /// reply that answered a waiting question; its kind keeps the older name `approval_reply`) as
     /// `processed` so it appears in the peer's transcript without queuing a duplicate inbox turn.
     pub async fn record_handled_direct_operator_message(
         &self,
+        connection: &mut sqlx::SqliteConnection,
         agent_id: &str,
         message: &str,
-    ) -> Result<crate::team_ops::AssignmentRecord> {
+    ) -> Result<crate::team_ops::DirectMessageReceipt> {
         let teammate = self
             .agent_manager
             .get(&crate::team_ops::normalize_agent_name(agent_id))
@@ -167,21 +123,21 @@ impl super::AgentEngine {
                 rushdino_common::AppError::Validation(format!("unknown agent: {agent_id}"))
             })?;
         let trimmed = message.trim();
-        let delivered = self
-            .message_store
-            .send_structured(crate::agent_message_store::SendMessageOptions {
+        let delivered = crate::agent_message_store::insert_structured(
+            connection,
+            crate::agent_message_store::SendMessageOptions {
                 from: crate::team_ops::OPERATOR_ID.to_owned(),
                 to: teammate.id.clone(),
                 content: trimmed.to_owned(),
                 state: crate::agent_message_store::AgentMessageState::Processed,
                 kind: Some("approval_reply".to_owned()),
                 ..Default::default()
-            })
-            .await?;
+            },
+        )
+        .await?;
         let peer_conv = crate::operator_chat::home_id(&teammate.id);
-        self.conversation.notify_commit(&peer_conv);
-        Ok(crate::team_ops::AssignmentRecord {
-            assignment_id: delivered.id,
+        Ok(crate::team_ops::DirectMessageReceipt {
+            message_id: delivered.id,
             agent_id: teammate.id.clone(),
             agent_name: teammate.label(),
             conversation_id: peer_conv,
@@ -189,75 +145,6 @@ impl super::AgentEngine {
             to: teammate.id,
             message: trimmed.to_owned(),
         })
-    }
-
-    /// Admit one retriable operator assignment with a durable receipt.
-    pub async fn assign_work_to_agent_once(
-        &self,
-        input: crate::team_ops::AssignWorkInput,
-        request_id: &str,
-    ) -> Result<crate::team_ops::AssignmentRecord> {
-        if request_id.trim().is_empty() || request_id.len() > 256 {
-            return Err(rushdino_common::AppError::Validation(
-                "invalid requestId".into(),
-            ));
-        }
-        let agent_id = self
-            .agent_manager
-            .resolve(&crate::team_ops::normalize_agent_name(&input.agent_id))?;
-        let message = input.message.trim();
-        if let Some(record) = self
-            .message_store
-            .operator_assignment_receipt(request_id, &agent_id, message)
-            .await?
-        {
-            return Ok(record);
-        }
-        let selected = self.background.selected_profile().await?;
-        crate::team_ops::assign_work_with_root(
-            &self.agent_manager,
-            &self.message_store,
-            &self.conversation,
-            input,
-            &selected.profile_id,
-            selected.provider.model(),
-            None,
-            crate::team_ops::AssignmentRoute::Retriable(request_id),
-        )
-        .await
-    }
-
-    /// Queue a paired Telegram operator's direct message on its own peer inbox lane.
-    pub async fn assign_telegram_dm_to_agent(
-        &self,
-        input: crate::team_ops::AssignWorkInput,
-        root_conversation_id: &str,
-    ) -> Result<crate::team_ops::AssignmentRecord> {
-        let valid: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=? AND owner_id='local' \
-             AND source=? AND kind='user' AND parent_id IS NULL AND archived_at IS NULL)",
-        )
-        .bind(root_conversation_id)
-        .bind(rushdino_common::models::TELEGRAM_DM_SOURCE)
-        .fetch_one(self.pool.as_ref())
-        .await?;
-        if !valid {
-            return Err(rushdino_common::AppError::Validation(
-                "direct peer turn requires an active Telegram DM conversation".into(),
-            ));
-        }
-        let selected = self.background.selected_profile().await?;
-        crate::team_ops::assign_work_with_root(
-            &self.agent_manager,
-            &self.message_store,
-            &self.conversation,
-            input,
-            &selected.profile_id,
-            selected.provider.model(),
-            None,
-            crate::team_ops::AssignmentRoute::Direct(root_conversation_id),
-        )
-        .await
     }
 
     pub async fn delete_agent_template(&self, name: &str) -> Result<()> {
@@ -271,7 +158,7 @@ impl super::AgentEngine {
     ) -> Result<HashMap<String, AgentLiveStatus>> {
         derive_agent_statuses(
             self.pool.as_ref(),
-            self.inbox_dispatcher.safety.auto_pause.as_ref(),
+            self.bot_events.safety.auto_pause.as_ref(),
             pending_input_requests,
             agent_ids,
         )
@@ -316,7 +203,7 @@ impl super::AgentEngine {
                 id,
                 &self.agent_manager,
                 &self.message_store,
-                self.inbox_dispatcher.safety.auto_pause.as_ref(),
+                self.bot_events.safety.auto_pause.as_ref(),
                 Some(&self.background),
                 chrono::Utc::now(),
             )
@@ -324,7 +211,7 @@ impl super::AgentEngine {
     }
 
     pub async fn tick_agent_loops(&self) -> Result<usize> {
-        self.inbox_dispatcher.tick_agent_loops().await
+        self.bot_events.tick_agent_loops().await
     }
 
     /// Opens the traces of model calls made outside any turn.

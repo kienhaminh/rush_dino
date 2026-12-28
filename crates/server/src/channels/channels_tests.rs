@@ -380,6 +380,9 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
         fn id(&self) -> &'static str {
             "telegram"
         }
+        fn telegram_account_id(&self, bot_id: &str) -> Option<u64> {
+            Some(if bot_id == self.design_id { 222 } else { 111 })
+        }
         fn max_message_len(&self) -> usize {
             4096
         }
@@ -707,6 +710,33 @@ async fn ambient_group_ingest_routes_through_jev_and_bypasses_mentions() {
     .unwrap();
     assert!(matches!(mention_res, IngestOutcome::Routed { ref bot_id, .. } if bot_id == &main_id));
     assert_eq!(jev_calls.lock().unwrap().len(), calls_before);
+
+    // Telegram delivered this copy to LeadBot, but DesignBot will answer.
+    let routed = ingest_inner(
+        &state.runtime,
+        &registry,
+        mk_msg(&main_id, "204", "@DesignBot please review"),
+        None,
+        Some(&jev),
+    )
+    .await
+    .unwrap();
+    let IngestOutcome::Routed {
+        bot_id,
+        agent_message_id,
+    } = routed
+    else {
+        panic!("expected a routed mention")
+    };
+    assert_eq!(bot_id, design_id);
+    let origin: sqlx::types::Json<rushdino_agent::tasks::TaskOrigin> =
+        sqlx::query_scalar("SELECT origin FROM task_external_sources WHERE receipt_id=?")
+            .bind(agent_message_id)
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(origin.reply_bot_id, design_id);
+    assert_eq!(origin.account_id.as_deref(), Some("222"));
 
     jev_server.abort();
     llm_server.abort();

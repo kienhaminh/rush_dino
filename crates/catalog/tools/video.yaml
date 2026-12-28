@@ -277,6 +277,29 @@ parameters:
             format: double
             minimum: 0.1
             maximum: 8
+          zoom:
+            description: Center punch-in multiplier, default 1. Check face framing.
+            type: [number, 'null']
+            format: double
+            minimum: 1
+            maximum: 1.35
+    captions:
+      description: Spoken phrases on the finished cut, in output seconds after speed changes. Ordered, no overlap. Each uses 1–80 plain characters without braces or backslashes.
+      type: [array, 'null']
+      maxItems: 200
+      items: &timed_text
+        type: object
+        additionalProperties: false
+        required: [from, to, text]
+        properties:
+          from: {type: number, format: double}
+          to: {type: number, format: double}
+          text: {type: string}
+    titles:
+      description: Short top headlines on the finished cut. Same timing and text limits as captions, on a separate track.
+      type: [array, 'null']
+      maxItems: 200
+      items: *timed_text
     to:
       description: Second to stop at (look without at, sound actions, verify; default the end)
       format: double

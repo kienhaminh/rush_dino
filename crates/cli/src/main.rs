@@ -87,7 +87,7 @@ enum Command {
     /// Conversations: list, get, history, reset, export and search past conversations
     #[command(aliases = ["sessions", "conversation", "conversations"])]
     Session(commands::sessions::SessionsArgs),
-    /// Bots: list, get, create, update, assign work and delete
+    /// Bots: list, get, create, update, message and delete
     #[command(aliases = ["agents", "bot", "bots"])]
     Agent(commands::agents::AgentsArgs),
     /// Groups: list, inspect, post messages and stop turns

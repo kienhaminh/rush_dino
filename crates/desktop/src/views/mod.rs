@@ -1,3 +1,4 @@
+pub(crate) mod board;
 pub mod brain;
 pub mod browser;
 pub mod channels;

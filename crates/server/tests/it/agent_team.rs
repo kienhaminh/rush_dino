@@ -114,19 +114,6 @@ async fn send_json(
 }
 
 /// Reads an agent inbox straight from the database the app writes to.
-async fn inbox(home: &Path, agent: &str) -> Vec<(String, String, String)> {
-    let pool = db::init_pool(&home.join("data.db"))
-        .await
-        .expect("open pool");
-    sqlx::query_as(
-        "SELECT id, from_agent, to_agent FROM bot_messages WHERE to_agent = ? ORDER BY created_at",
-    )
-    .bind(agent)
-    .fetch_all(&pool)
-    .await
-    .expect("read inbox")
-}
-
 #[tokio::test]
 async fn persist_then_list_returns_new_teammate_with_role() {
     let home = std::env::temp_dir().join(format!("rushdino-team-persist-{}", uuid::Uuid::new_v4()));
@@ -618,14 +605,14 @@ async fn create_rejects_an_existing_agent_id() {
 }
 
 #[tokio::test]
-async fn assign_records_chosen_agent_identity() {
+async fn direct_message_records_chosen_agent_identity() {
     let home = std::env::temp_dir().join(format!("rushdino-team-assign-{}", uuid::Uuid::new_v4()));
-    let app = create_test_app(&home).await;
+    let (app, state) = create_test_app_with_state(&home).await;
 
     let (status, assigned) = send_json(
         &app,
         Method::POST,
-        "/api/bots/data-analyst/assign",
+        "/api/bots/data-analyst/messages",
         json!({ "message": "Count rows in ./sales.csv" }),
     )
     .await;
@@ -637,16 +624,34 @@ async fn assign_records_chosen_agent_identity() {
     assert_eq!(assigned["to"], analyst_id);
     assert_eq!(assigned["from"], "operator");
     assert_eq!(assigned["message"], "Count rows in ./sales.csv");
-    assert!(assigned["assignmentId"]
+    assert!(assigned["messageId"]
         .as_str()
         .is_some_and(|id| !id.is_empty()));
-    assert_eq!(assigned["conversationId"], analyst_id);
-
-    let items = inbox(&home, analyst_id).await;
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].0, assigned["assignmentId"].as_str().unwrap());
-    assert_eq!(items[0].1, "operator");
-    assert_eq!(items[0].2, analyst_id);
+    let conversation_id = format!("desktop-peer:{analyst_id}");
+    assert_eq!(assigned["conversationId"], conversation_id);
+    let input: String =
+        sqlx::query_scalar("SELECT input_text FROM runtime_runs WHERE id=? AND conversation_id=?")
+            .bind(assigned["messageId"].as_str().unwrap())
+            .bind(&conversation_id)
+            .fetch_one(state.pool().as_ref())
+            .await
+            .unwrap();
+    assert_eq!(input, "Count rows in ./sales.csv");
+    // Desktop reads a processed mirror, not an additional runnable inbox request.
+    let mirrors: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id,state FROM bot_messages WHERE from_agent='operator' AND to_agent=?",
+    )
+    .bind(analyst_id)
+    .fetch_all(state.pool().as_ref())
+    .await
+    .unwrap();
+    assert_eq!(
+        mirrors,
+        vec![(
+            assigned["messageId"].as_str().unwrap().to_owned(),
+            "processed".to_owned()
+        )]
+    );
 
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -1019,7 +1024,7 @@ async fn runtime_view_reports_full_deduped_tools() {
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
         );
     }
-    for scoped in ["channel_roles", "channel_history", "channel_memory"] {
+    for scoped in ["channel_history", "channel_memory"] {
         assert!(
             all_peer_tools.iter().any(|id| id == scoped),
             "{scoped} missing from inventory"
@@ -1031,7 +1036,7 @@ async fn runtime_view_reports_full_deduped_tools() {
     }
     assert!(!all_peer_tools.iter().any(|id| id == "message"));
 
-    // Shared work tools, with administration only in the Main operator chat.
+    // All bots have the same tools in direct operator chats.
     let (status, main_runtime) =
         send_json(&app, Method::GET, "/api/bots/main/runtime", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{main_runtime}");
@@ -1054,7 +1059,6 @@ async fn runtime_view_reports_full_deduped_tools() {
     );
     assert!(!all_main_tools.iter().any(|id| id == "message"));
     assert!(enabled_main_tools.iter().any(|id| id == "channel_roles"));
-    enabled_main_tools.retain(|id| id != "channel_roles");
     enabled_peer_tools.sort();
     enabled_main_tools.sort();
     assert_eq!(enabled_peer_tools, enabled_main_tools);
@@ -1091,16 +1095,27 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
             .iter()
             .find(|t| t["function"]["name"] == "manage_bots")?;
         let fields = &tool["function"]["parameters"]["properties"];
-        let mut actions: Vec<_> = fields["action"]["enum"]
+        let mut actions: Vec<_> = fields["action"]["oneOf"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|v| v.as_str().unwrap())
+            .map(|v| v["const"].as_str().unwrap())
             .collect();
         actions.sort_unstable();
         assert_eq!(
             actions,
-            ["create", "delete", "get", "list", "resume", "update"]
+            [
+                "approve",
+                "create",
+                "delete",
+                "get",
+                "list",
+                "proposals",
+                "propose",
+                "reject",
+                "resume",
+                "update"
+            ]
         );
         assert!(fields.get("reports_to").is_none() && fields.get("bot_ids").is_some());
         assert!(fields.get("rules").is_none());
@@ -1133,7 +1148,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     }));
     let engine = h.state.engine_opt().unwrap();
     h.api
-        .post("/api/bots/pm/assign", json!({"message":DISCUSS}))
+        .post("/api/bots/pm/messages", json!({"message":DISCUSS}))
         .await;
     wait_until("unauthorized creation rejected", || async {
         h.requests
@@ -1154,7 +1169,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
     .await;
     assert!(engine.get_agent_template("editor").is_none());
     h.api
-        .post("/api/bots/pm/assign", json!({"message":REQUEST}))
+        .post("/api/bots/pm/messages", json!({"message":REQUEST}))
         .await;
     let editor = wait_until("new role created", || async {
         engine.get_agent_template("editor")
@@ -1245,7 +1260,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
     }));
     let engine = h.state.engine_opt().unwrap();
     h.api
-        .post("/api/bots/pm/assign", json!({"message":UPDATE}))
+        .post("/api/bots/pm/messages", json!({"message":UPDATE}))
         .await;
     wait_until("peer profile updated", || async {
         engine
@@ -1258,7 +1273,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
         "Original instructions."
     );
     h.api
-        .post("/api/bots/pm/assign", json!({"message":DISCUSS}))
+        .post("/api/bots/pm/messages", json!({"message":DISCUSS}))
         .await;
     wait_until("discussion deletion rejected", || async {
         h.requests
@@ -1285,7 +1300,7 @@ async fn direct_peer_administration_requires_the_exact_operator_request() {
         DUTIES
     );
     h.api
-        .post("/api/bots/pm/assign", json!({"message":DELETE}))
+        .post("/api/bots/pm/messages", json!({"message":DELETE}))
         .await;
     wait_until("peer deleted", || async {
         engine.get_agent_template("dev").is_none().then_some(())

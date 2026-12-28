@@ -662,6 +662,7 @@ impl FilePage {
                         clean,
                         mdx_changed && !new_is_mdx,
                     );
+                    self.track_markdown_draft(cx);
                 }
                 FileKind::Song => self.song.reset_for_retarget(),
                 FileKind::Video => self.video.reset_for_retarget(),

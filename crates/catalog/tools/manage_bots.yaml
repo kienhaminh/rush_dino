@@ -17,6 +17,18 @@ parameters:
         - const: create
           description: Add a bot with slug, display_name and team_role. It greets the operator.
           type: string
+        - const: propose
+          description: Suggest a permanent specialist using slug, display_name, team_role, description and system_prompt only.
+          type: string
+        - const: proposals
+          description: List pending proposals in this direct chat.
+          type: string
+        - const: approve
+          description: Create the saved profile only after the operator sends the exact approval text.
+          type: string
+        - const: reject
+          description: Decline the proposal after the operator sends the exact rejection text.
+          type: string
         - const: update
           description: Send bot_id and only the fields to change. Omitted fields keep their values.
           type: string
@@ -26,6 +38,11 @@ parameters:
         - const: delete
           description: Remove peers, their private workspaces and private chats. Shared group and channel history stays.
           type: string
+    proposal_id:
+      description: Immutable proposal ID. Only for approve or reject after an exact operator decision.
+      type:
+        - string
+        - 'null'
     bot_id:
       description: Exact UUID from list for get, update, resume or single delete.
       minLength: 1

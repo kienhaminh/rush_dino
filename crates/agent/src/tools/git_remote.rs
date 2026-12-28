@@ -341,7 +341,7 @@ async fn writable_fence(
         .canonicalize()
         .unwrap_or_else(|_| workspace.to_path_buf());
     let granted = match ctx.run_pool.as_deref() {
-        Some(pool) => sandbox_grants::values(pool, ctx.actor_or_main(), GrantKind::Path).await?,
+        Some(pool) => sandbox_grants::values(pool, ctx.actor(), GrantKind::Path).await?,
         None => Vec::new(),
     };
     let granted: Vec<PathBuf> = granted.into_iter().map(PathBuf::from).collect();
@@ -452,7 +452,7 @@ async fn check_host(ctx: &ToolContext, url: &str) -> Result<()> {
         )));
     }
     let granted = match ctx.run_pool.as_deref() {
-        Some(pool) => sandbox_grants::host_grant(pool, ctx.actor_or_main(), &host)
+        Some(pool) => sandbox_grants::host_grant(pool, ctx.actor(), &host)
             .await?
             .is_some(),
         None => false,
@@ -592,7 +592,7 @@ async fn log(ctx: &ToolContext, kind: &str, repo: &Path, remote: &str, branch: &
         pool,
         NewEvent {
             actor_kind: ActorKind::Bot,
-            actor_id: ctx.actor_or_main().to_owned(),
+            actor_id: ctx.actor().to_owned(),
             kind: kind.to_owned(),
             subject: repo.display().to_string(),
             detail: serde_json::json!({ "remote": remote, "branch": branch, "what": what }),

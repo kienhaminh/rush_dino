@@ -17,7 +17,7 @@ mod model_turn;
 
 use model_turn::forget_sent_reply;
 use model_turn::ModelTurns;
-pub(crate) use model_turn::{is_final_send, note_send_user, SentReply};
+pub(crate) use model_turn::{is_final_send, note_send_user, suppress_board_draft, SentReply};
 
 pub use crate::tool_router::ToolTimingRecord;
 use crate::{
@@ -234,6 +234,7 @@ async fn drive(
     let mut memory_recheck = false;
     let mut link_recheck = false;
     let mut final_step_noted = false;
+    let mut board_owns_reply = false;
     let mut iteration = 0;
     // A routine run asks the user at its limit whether to keep going (`run_pause`); keeping
     // going gives it a fresh allowance from there.
@@ -546,13 +547,6 @@ async fn drive(
             break;
         }
 
-        if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed =
-                crate::conversation::context_window::completed_tool_history(&messages);
-            mark_rolling_cache_breakpoint(&mut completed);
-            *snap = Some(Arc::new(completed));
-        }
-
         messages.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
             thinking: response.thinking.clone(),
@@ -590,14 +584,42 @@ async fn drive(
         turn_ui_widgets.extend(outcome.ui_widgets);
         let mut final_sent = false;
         for record in &outcome.timing {
+            if record.tool_name == "tasks"
+                && !record.is_error
+                && matches!(
+                    record.arguments["action"].as_str(),
+                    Some("ask" | "pause" | "wait_until" | "wait_for")
+                )
+            {
+                final_sent = true;
+            }
             if record.tool_name == "send_user" && !record.is_error {
                 note_send_user(&turns.sent_reply, &record.arguments);
                 final_sent |= is_final_send(&record.arguments);
             }
         }
+        if !board_owns_reply
+            && outcome
+                .timing
+                .iter()
+                .any(|r| r.tool_name == "tasks" && !r.is_error && r.arguments["action"] == "create")
+        {
+            if let (Some(pool), Some(run)) = (&exec_ctx.run_pool, &exec_ctx.run_id) {
+                board_owns_reply = crate::tasks::TaskStore::new(pool.clone())
+                    .has_task_reply(run)
+                    .await?;
+                if board_owns_reply {
+                    // Keep accepting sibling assignments, but never stream a competing draft.
+                    turns.event_tx = None;
+                    if let Some(tx) = tool_events {
+                        let _ = tx.send(StreamingEvent::DraftReset).await;
+                    }
+                }
+            }
+        }
         all_timing.extend(outcome.timing);
 
-        // The bot sent its final answer: the run ends here, without another model call.
+        // A final answer or a committed wait ends the run without another model call.
         if final_sent {
             let closing = ChatResponse {
                 content: String::new(),
@@ -668,12 +690,6 @@ async fn drive_cli_headless(
     let mut round = 0;
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-        if let Ok(mut snap) = exec_ctx.turn_prefix_snapshot.write() {
-            let mut completed =
-                crate::conversation::context_window::completed_tool_history(&messages);
-            mark_rolling_cache_breakpoint(&mut completed);
-            *snap = Some(Arc::new(completed));
-        }
         let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
         let allowed_tools = request.tools.take().unwrap_or_default();
         let bridge = if allowed_tools.is_empty() {
@@ -758,10 +774,13 @@ async fn drive_cli_headless(
     }
 }
 
-/// Artifact chats and external channels get the CLI's extra isolation, even when no RushDino
-/// tools are offered. Other turns with tools start in their workspace.
+/// Keep scoped turns isolated from provider plugins even without a tool bridge.
 fn cli_sandbox(exec_ctx: &ToolExecutionContext, bridge: bool) -> CliSandbox {
-    if crate::channel_turn::channel_of_context(exec_ctx).is_some()
+    // Tasks run in isolated conversations. Their IDs do not identify the
+    // originating channel, and provider plugins must not bypass the task grant.
+    if exec_ctx.read_only
+        || exec_ctx.is_task()
+        || crate::channel_turn::channel_of_context(exec_ctx).is_some()
         || exec_ctx.telegram_card_dm_id.is_some()
         || matches!(
             exec_ctx.space_binding,

@@ -43,6 +43,8 @@ impl AgentMessageState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentMessage {
+    #[serde(skip)]
+    pub(crate) group_attempt: Option<String>,
     pub id: String,
     pub from_agent: String,
     pub to_agent: String,
@@ -199,7 +201,7 @@ pub fn inbox_conversation_id(agent_name: &str, queue_key: &str) -> String {
 }
 
 pub(super) const SELECT_COLUMNS: &str =
-    "id, from_agent, to_agent, content, read, created_at, state, \
+    "id, group_attempt, from_agent, to_agent, content, read, created_at, state, \
     reply_to_message_id, failure_reason, \
     assignment_tier, assignment_profile_id, assignment_model, \
     mission_id, root_chat_conversation_id, root_run_id, loop_id, kind, \
@@ -251,6 +253,7 @@ impl AgentMessageStore {
         let hop_count =
             u8::try_from(row.try_get::<i64, _>("hop_count").unwrap_or(0).max(0)).unwrap_or(u8::MAX);
         Ok(AgentMessage {
+            group_attempt: row.try_get("group_attempt")?,
             id: row.try_get("id")?,
             from_agent: row.try_get("from_agent")?,
             to_agent: row.try_get("to_agent")?,

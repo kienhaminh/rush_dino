@@ -6,7 +6,7 @@ use super::context_hub::lose_response;
 use crate::support::tool_llm::ToolHarness;
 
 #[tokio::test]
-async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
+async fn direct_message_survives_lost_ack_without_duplicate_delivery() {
     let home = tempfile::tempdir().unwrap();
     let h = ToolHarness::start(home.path(), |_| {}).await;
     let mut scout_id = String::new();
@@ -27,7 +27,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
             scout_id = result["id"].as_str().unwrap().to_owned();
         }
     }
-    let route = "/api/bots/receipt-scout/assign";
+    let route = "/api/bots/receipt-scout/messages";
     let request = json!({"requestId":"peer-admission-1", "message":"Read attachment rushdino://source/source-1"});
     lose_response(
         &h.api,
@@ -43,24 +43,31 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
     assert_eq!(first.0, StatusCode::OK, "{}", first.1);
     assert_eq!(second.0, StatusCode::OK, "{}", second.1);
     assert_eq!(first.1, second.1);
-    let id = first.1["assignmentId"].as_str().unwrap();
+    let id = first.1["messageId"].as_str().unwrap();
     let db = h.state.pool();
-    let wake_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM bot_messages WHERE id=? AND to_agent=?")
-            .bind(id)
-            .bind(&scout_id)
-            .fetch_one(db.as_ref())
-            .await
-            .unwrap();
-    let transcript_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='user' AND content=?",
+    let chat = format!("desktop-peer:{scout_id}");
+    assert_eq!(first.1["conversationId"], chat);
+    crate::support::server::wait_until("direct admission to settle", || async {
+        sqlx::query_scalar::<_, String>("SELECT state FROM runtime_runs WHERE id=? AND conversation_id=? AND state NOT IN ('queued','running')")
+            .bind(id).bind(&chat).fetch_optional(db.as_ref()).await.unwrap()
+    }).await;
+    let run_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM runtime_runs WHERE conversation_id=? AND input_text=?",
     )
-    .bind(&scout_id)
+    .bind(&chat)
     .bind(request["message"].as_str().unwrap())
     .fetch_one(db.as_ref())
     .await
     .unwrap();
-    assert_eq!((wake_count, transcript_count), (1, 1));
+    let transcript_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='user' AND content=?",
+    )
+    .bind(&chat)
+    .bind(request["message"].as_str().unwrap())
+    .fetch_one(db.as_ref())
+    .await
+    .unwrap();
+    assert_eq!((run_count, transcript_count), (1, 1));
     let (status, _) = h
         .api
         .call(
@@ -74,7 +81,7 @@ async fn peer_assignment_survives_lost_ack_without_duplicate_delivery() {
         .api
         .call(
             Method::POST,
-            "/api/bots/receipt-other/assign",
+            "/api/bots/receipt-other/messages",
             Some(request),
         )
         .await;

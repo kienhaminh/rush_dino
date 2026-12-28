@@ -103,35 +103,10 @@ impl AppState {
                         state.runs_since = since;
                         changed = true;
                     }
-                    let subagents: Vec<_> = parsed
-                        .active_runs
-                        .into_iter()
-                        .filter(|run| run.source.starts_with("subagent:"))
-                        .collect();
-                    if state.active_subagents != subagents {
-                        state.active_subagents = subagents;
-                        changed = true;
-                    }
                 }
                 if changed {
                     cx.notify();
                 }
-            },
-        );
-    }
-
-    /// Aborts a live child subagent run from the inline chat activity strip.
-    pub(crate) fn abort_subagent_run(&mut self, run_id: String, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
-        self.active_subagents.retain(|run| run.id != run_id);
-        cx.notify();
-        self.spawn_tokio(
-            cx,
-            async move { api.abort_run(&run_id).await },
-            |state, _, cx| {
-                state.refresh_needs_you(cx);
             },
         );
     }

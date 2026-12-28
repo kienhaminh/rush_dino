@@ -16,7 +16,7 @@ use super::brief::{Brief, DINO, Line, Opens, bot_name, brief};
 use super::model;
 use super::shape::{Outline, PANEL_WIDTH, Trail, ground, sheet_origin};
 use crate::app_menu::{
-    CheckForUpdates, CloseWindow, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces,
+    CheckForUpdates, CloseWindow, GoBoard, GoBrain, GoChannels, GoHome, GoPlugins, GoSpaces,
     NewConversation, OpenSettings, Quit,
 };
 use crate::client::dictation::DictationPhase;
@@ -915,6 +915,7 @@ impl Render for PanelView {
             .on_action(|action: &GoChannels, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoSpaces, _, cx| super::in_app(action, cx))
             .on_action(|action: &GoPlugins, _, cx| super::in_app(action, cx))
+            .on_action(|action: &GoBoard, _, cx| super::in_app(action, cx))
             // The window reaches further than the sheet: a press there is one beside the panel.
             .on_any_mouse_down(move |press, _, cx| {
                 if !outline.sheet.contains(&press.position) {

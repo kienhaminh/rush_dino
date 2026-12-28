@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn fork_subagent_falls_back_to_cloud_disconnected_pin_fails_closed_and_windows_paths_route() {
+    fn background_turn_falls_back_to_cloud_disconnected_pin_fails_closed_and_windows_paths_route() {
         struct UnofferedCloud(&'static str);
         #[async_trait::async_trait]
         impl Tool for UnofferedCloud {
@@ -638,7 +638,7 @@ mod tests {
             vec!["read", "view_image"],
         );
 
-        // Fork subagent runs as TurnAuthority::Background while inheriting parent's device pin.
+        // Background work retains the selected device pin.
         let bg_pinned = ToolContext {
             turn: crate::caller::TurnAuthority::Background,
             ..Default::default()

@@ -160,6 +160,12 @@ pub struct VideoArgs {
     pub segments: Option<Vec<Segment>>,
     /// Output aspect (cut).
     pub aspect: Option<CutAspect>,
+    /// Spoken phrases in final output seconds (cut).
+    #[schemars(length(max = 200))]
+    pub captions: Option<Vec<rushdino_video::TimedText>>,
+    /// Top text in final output seconds (cut).
+    #[schemars(length(max = 200))]
+    pub titles: Option<Vec<rushdino_video::TimedText>>,
     /// From an unfinished answer, to go on with that request
     pub operation_id: Option<String>,
 }
@@ -216,7 +222,7 @@ impl TypedTool for VideoTool {
         only_reads(args)
     }
 
-    fn allows_in_read_only_subagent(&self, args: &Value) -> bool {
+    fn allows_read_only(&self, args: &Value) -> bool {
         only_reads(args)
     }
 
@@ -266,7 +272,7 @@ impl VideoTool {
                 self.store.check_turn_may_change(ctx, &space).await?;
             }
         }
-        let bot = ctx.actor_or_main();
+        let bot = ctx.actor();
         let chat = ctx.conversation_id.as_deref().unwrap_or_default();
         if chat.trim().is_empty() {
             return Err(AppError::Validation("Local content requires a chat".into()));
@@ -291,9 +297,14 @@ impl VideoTool {
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let pool = self.store.pool();
-        if args.action != VideoAction::Cut && (args.segments.is_some() || args.aspect.is_some()) {
+        if args.action != VideoAction::Cut
+            && (args.segments.is_some()
+                || args.aspect.is_some()
+                || args.captions.is_some()
+                || args.titles.is_some())
+        {
             return Err(AppError::Validation(
-                "segments and aspect only apply to cut".into(),
+                "segments, aspect, captions and titles only apply to cut".into(),
             ));
         }
         let content = match args.action {
@@ -333,6 +344,8 @@ impl VideoTool {
                             .segments
                             .ok_or_else(|| AppError::Validation("cut requires segments".into()))?,
                         aspect: args.aspect,
+                        captions: args.captions,
+                        titles: args.titles,
                     }
                 } else {
                     retouch(args.clip, args.levels)?
@@ -352,7 +365,7 @@ impl VideoTool {
                 return Ok(job);
             }
         };
-        local_jobs::enqueue_content(pool, &space, &path, &operation, content, bot, chat).await?;
+        local_jobs::enqueue_for_turn(pool, &space, &path, &operation, content, ctx).await?;
         self.finish(ctx, &space, &operation, args.to).await
     }
 
@@ -383,7 +396,7 @@ impl VideoTool {
                 pool,
                 space,
                 operation,
-                ctx.actor_or_main(),
+                ctx.actor(),
                 ctx.conversation_id.as_deref().unwrap_or_default(),
                 ctx.mission_id.as_deref(),
                 ANSWER.as_millis() as u64,

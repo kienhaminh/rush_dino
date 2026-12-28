@@ -41,6 +41,7 @@ pub(super) struct PageState {
 }
 
 pub(super) struct Earlier {
+    expected: Option<String>,
     version: PageVersion,
     pub(super) text: String,
     /// Its source, once it is on screen.
@@ -63,6 +64,7 @@ impl PageState {
     #[cfg(feature = "visual-snapshot")]
     pub(super) fn fill(&mut self, versions: Vec<PageVersion>, earlier: Option<String>) {
         self.earlier = earlier.map(|text| Earlier {
+            expected: None,
             version: versions[1].clone(),
             text,
             input: None,
@@ -203,6 +205,7 @@ impl FilePage {
             return;
         };
         let version = version.clone();
+        let expected = self.document.buffer.modified_at.clone();
         let Some(api) = self.api(cx) else { return };
         let path_epoch = self.path_epoch;
         let (space, path, id) = (self.space_id.clone(), self.path.clone(), id.to_owned());
@@ -217,6 +220,7 @@ impl FilePage {
                 match result {
                     Ok(text) => {
                         this.document.page.earlier = Some(Earlier {
+                            expected,
                             version,
                             text,
                             input: None,
@@ -236,10 +240,22 @@ impl FilePage {
         let Some(earlier) = self.document.page.earlier.take() else {
             return;
         };
+        if earlier.expected != self.document.buffer.modified_at {
+            self.document.buffer.error =
+                Some("The file changed. Review the latest version before restoring.".into());
+            cx.notify();
+            return;
+        }
         if self.document.cells().is_some() {
             self.load_table(Held::open(&earlier.text, false), cx);
         } else if let Some(input) = self.document.input.clone() {
-            input.update(cx, |input, cx| input.set_value(earlier.text, window, cx));
+            input.update(cx, |input, cx| {
+                input.set_value(earlier.text.clone(), window, cx)
+            });
+            if let Some(rich) = self.document.rich.clone() {
+                self.set_rich_text(&rich, &earlier.text, cx);
+                self.track_markdown_draft(cx);
+            }
         }
         self.save_document(cx);
         cx.notify();

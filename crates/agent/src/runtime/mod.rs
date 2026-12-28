@@ -2,6 +2,7 @@ pub(crate) mod background_process_output;
 pub mod background_processes;
 pub(crate) mod background_scope;
 pub mod context;
+pub(crate) mod events;
 pub(crate) mod heartbeat;
 pub mod process_wake;
 pub(crate) mod registry;

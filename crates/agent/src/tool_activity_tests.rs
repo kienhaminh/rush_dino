@@ -61,19 +61,17 @@ fn an_unfenced_turn_or_one_without_a_mission_is_tracked_globally_but_not_per_mis
 }
 
 #[test]
-fn an_empty_actor_is_main_and_failures_are_kept() {
+fn an_empty_actor_cannot_claim_activity() {
     let log = ToolActivityLog::new();
-    let ticket = log
+    assert!(log
         .started(
             &fenced(Some("m2"), " "),
             "c",
             "edit",
-            &json!({ "path": "x.svg" }),
+            &json!({"path":"x.svg"})
         )
-        .unwrap();
-    log.finished(&ticket, true);
-    let call = &log.for_mission("m2")["main"][0];
-    assert!(call.failed);
+        .is_none());
+    assert!(log.for_mission("m2").is_empty());
 }
 
 #[test]

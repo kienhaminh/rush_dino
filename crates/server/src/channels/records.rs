@@ -478,11 +478,22 @@ pub(crate) async fn change_seat_role(
     channel_id: &str,
     bot_id: &str,
     role: &str,
+    expected: &[(String, String)],
 ) -> Result<()> {
     if !SEAT_ROLES.contains(&role) {
         return Err(AppError::Validation(format!("unknown seat role: {role}")));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let actual: Vec<(String, String)> =
+        sqlx::query_as("SELECT bot_id,role FROM channel_seats WHERE channel_id=? ORDER BY bot_id")
+            .bind(channel_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    if actual != expected {
+        return Err(AppError::Conflict(
+            "Channel roles changed during review".into(),
+        ));
+    }
     if role == "lead" {
         sqlx::query(
             "UPDATE channel_seats SET role = 'member' WHERE channel_id = ?1 AND role = 'lead' AND bot_id <> ?2",
@@ -571,6 +582,7 @@ pub(crate) async fn set_participant_role(
     platform: &str,
     platform_user_id: &str,
     role: &str,
+    version: &str,
 ) -> Result<ParticipantView> {
     if role == "operator" {
         return Err(AppError::Validation(
@@ -583,12 +595,12 @@ pub(crate) async fn set_participant_role(
         )));
     }
     let updated = sqlx::query(
-        "UPDATE channel_participants SET role = ?3, updated_at = ?4 WHERE platform = ?1 AND platform_user_id = ?2",
+        "UPDATE channel_participants SET role = ?3, updated_at = ?4 WHERE platform = ?1 AND platform_user_id = ?2 AND updated_at=?5",
     )
     .bind(platform)
     .bind(platform_user_id)
     .bind(role)
-    .bind(Utc::now().to_rfc3339())
+    .bind(Utc::now().to_rfc3339()).bind(version)
     .execute(pool)
     .await?
     .rows_affected();

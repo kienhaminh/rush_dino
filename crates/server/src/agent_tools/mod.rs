@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use rushdino_agent::tool_registry::{Tool, ToolContributor, ToolSource};
 use rushdino_common::{AppError, Result};
 
+mod artifact;
 pub mod browser;
 pub mod channel_history;
 mod channel_profile;
@@ -40,6 +41,10 @@ impl ToolContributor for ServerCoreToolContributor {
                 pool: self.pool.clone(),
                 audio_transcriber: self.audio_transcriber.clone(),
             }),
+            Arc::new(artifact::ArtifactTool::new(crate::spaces::SpaceStore::new(
+                self.pool.clone(),
+                self.data_dir.clone(),
+            ))),
             Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -96,6 +101,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<channel_send::ChannelSendTool>();
     check_schema::<context_source::ContextSource>();
     check_schema::<vision::RenderPreview>();
+    check_schema::<artifact::ArtifactTool>();
     check_schema::<spaces::SpaceTool>();
     check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();

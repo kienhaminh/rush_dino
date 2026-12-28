@@ -52,7 +52,7 @@ async fn speaking_bots_keep_the_chats_memory_through_the_tool() {
         actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
         actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         ..Default::default()
     };
     assert!(!Tool::offered(&tool, &office));
@@ -153,7 +153,7 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
             matches!(
                 err,
                 AppError::Refused {
-                    code: "main_operator_turn_required",
+                    code: "operator_turn_required",
                     ..
                 }
             ),
@@ -162,14 +162,14 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
     }
 
     let main = ToolContext {
-        actor_id: "00000000-0000-4000-8000-000000000010".to_owned(),
+        actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
         actor_is_main: true,
         conversation_id: Some("desktop".to_owned()),
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         desktop_turn: true,
         ..Default::default()
     };
-    // A paired Telegram DM can also carry TurnAuthority::Main.
+    // A paired Telegram DM can also carry TurnAuthority::Operator.
     assert!(Tool::offered(&tool, &main));
     assert!(!Tool::offered(
         &tool,
@@ -179,20 +179,35 @@ async fn channel_roles_refuses_channel_turns_before_looking_anything_up() {
         }
     ));
     assert!(!Tool::offered(&tool, &channel_turn("main")));
-    let changed: Value = serde_json::from_str(
-        &tool
-            .execute_with_context(
-                &main,
-                json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "00000000-0000-4000-8000-000000000012", "role": "lead" }),
-            )
-            .await
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        changed["seats"][0],
-        json!({ "bot_id": "00000000-0000-4000-8000-000000000012", "bot_name": "Support", "role": "lead" })
+    let change = json!({ "action": "set_seat", "channel_id": "vip", "bot_id": "00000000-0000-4000-8000-000000000012", "role": "lead" });
+    let err = tool
+        .execute_with_context(&main, change.clone())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AppError::Refused {
+            code: "direct_request_required",
+            ..
+        }
+    ));
+    main.operator_messages.write().unwrap().push(
+        rushdino_agent::runtime_context::OperatorMessage {
+            id: "source".into(),
+            conversation_id: "desktop".into(),
+            text: "Make Support the VIP lead.".into(),
+            said_at: chrono::Utc::now(),
+        },
     );
+    let err = tool.execute_with_context(&main, change).await.unwrap_err();
+    assert!(matches!(err, AppError::Provider(_)));
+    let lead: String = sqlx::query_scalar(
+        "SELECT bot_id FROM channel_seats WHERE channel_id='vip' AND role='lead'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(lead, "00000000-0000-4000-8000-000000000011");
     let listed: Value = serde_json::from_str(
         &tool
             .execute_with_context(&main, json!({ "action": "list" }))

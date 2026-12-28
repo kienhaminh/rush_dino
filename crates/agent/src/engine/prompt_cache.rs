@@ -7,9 +7,8 @@ pub fn prepare_chat_request(req: &mut ChatRequest, ctx: Option<&ToolExecutionCon
     if req.prompt_cache_key.is_none() {
         if let Some(ctx) = ctx {
             req.prompt_cache_key = ctx
-                .prompt_cache_key_override
+                .conversation_id
                 .clone()
-                .or_else(|| ctx.conversation_id.clone())
                 .or_else(|| ctx.session_id.clone());
         }
     }

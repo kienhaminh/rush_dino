@@ -46,16 +46,30 @@ pub(crate) struct SentMessage {
     text: String,
     /// The bot marked it as its final answer (`final: true`).
     is_final: bool,
+    board_owned: bool,
 }
 
 /// Records a `send_user` message that went out.
 pub(crate) fn note_send_user(sent: &SentReply, arguments: &Value) {
     if let Some(text) = arguments["text"].as_str() {
-        *sent.lock().unwrap_or_else(|e| e.into_inner()) = Some(SentMessage {
+        let mut latest = sent.lock().unwrap_or_else(|e| e.into_inner());
+        if latest.as_ref().is_some_and(|s| s.is_final) {
+            return;
+        }
+        *latest = Some(SentMessage {
+            board_owned: false,
             text: text.trim().to_owned(),
             is_final: is_final_send(arguments),
         });
     }
+}
+
+pub(crate) fn suppress_board_draft(sent: &SentReply) {
+    *sent.lock().unwrap_or_else(|e| e.into_inner()) = Some(SentMessage {
+        text: String::new(),
+        is_final: true,
+        board_owned: true,
+    });
 }
 
 /// Whether `send_user` arguments mark the bot's final answer.
@@ -64,7 +78,11 @@ pub(crate) fn is_final_send(arguments: &Value) -> bool {
 }
 
 pub(crate) fn forget_sent_reply(sent: &SentReply) {
-    *sent.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Steering invalidates the current draft, but cannot revoke a committed assignment.
+    let mut latest = sent.lock().unwrap_or_else(|e| e.into_inner());
+    if !latest.as_ref().is_some_and(|s| s.board_owned) {
+        *latest = None;
+    }
 }
 
 /// Whether closing `text` adds no message: it is empty, the bot already sent its final answer,
@@ -163,7 +181,10 @@ impl ModelTurns<'_> {
         }
         let sent = current_sent_reply(&self.sent_reply);
         let mut rich_content = match presented {
-            Some(presented) if closing_text_is_silent(sent.as_ref(), &response.content) => {
+            Some(presented)
+                if !sent.as_ref().is_some_and(|s| s.board_owned)
+                    && closing_text_is_silent(sent.as_ref(), &response.content) =>
+            {
                 presented
             }
             _ => RichContent::from_markdown(response.content.clone()),
@@ -207,9 +228,8 @@ impl ModelTurns<'_> {
         } else {
             rich_content.fallback_text.clone()
         };
-        // Main heard from its team and has nothing new for the operator: the chat gets no message.
+        // Internal exchanges may finish silently.
         let is_silent = !in_group
-            && self.exec_ctx.is_main()
             && self.exec_ctx.turn == crate::caller::TurnAuthority::Agent
             && self.exec_ctx.loop_id.is_none()
             && !crate::channel_turn::serves_telegram(self.exec_ctx)
@@ -401,3 +421,15 @@ fn widget_id(block: &RichContentBlock) -> Option<&str> {
 #[cfg(test)]
 #[path = "model_turn_tests.rs"]
 mod tests;
+
+#[test]
+fn steering_preserves_board_delivery() {
+    let sent = SentReply::default();
+    suppress_board_draft(&sent);
+    forget_sent_reply(&sent);
+    note_send_user(&sent, &serde_json::json!({"text":"progress"}));
+    assert!(may_be_silent(
+        current_sent_reply(&sent).as_ref(),
+        "competing answer"
+    ));
+}

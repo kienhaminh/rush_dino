@@ -14,6 +14,7 @@ pub(crate) enum TranscriptPolicy {
 
 pub(crate) struct TurnCompletion<'a> {
     pub notification_run: Option<&'a str>,
+    pub board_draft: Option<&'a str>,
     pub run_output: Option<&'a str>,
     pub opening_ids: &'a [String],
     pub messages: &'a [Message],
@@ -81,6 +82,26 @@ impl ConversationManager {
                 ));
             }
         }
+        // Commit the private draft with the receipt, before a coordinator can
+        // observe a completed source run. A standalone assignment has no handoff.
+        // A steered run or multiple coordinators make attribution ambiguous.
+        // Check durable state here, even if context compaction removed a steer.
+        if let (Some(run), Some(draft)) = (turn.notification_run, turn.board_draft) {
+            if !draft.trim().is_empty() {
+                sqlx::query(
+                    "UPDATE task_handoffs SET draft=?1 WHERE draft IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM run_steering WHERE run_id=?2)
+                    AND (SELECT count(*) FROM tasks WHERE coordinator_run_id=?2)=1
+                    AND task_id IN
+                    (SELECT task_id FROM tasks WHERE coordinator_run_id=?2 AND status='waiting'
+                     AND revision=task_handoffs.revision)",
+                )
+                .bind(draft)
+                .bind(run)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         let mut stored = Vec::new();
         for message in turn.messages.iter().filter(|message| {
             if message.role == Role::System
@@ -107,6 +128,7 @@ impl ConversationManager {
                 .rev()
                 .find(|message| message.role == Role::Assistant && message.tool_calls.is_none()),
         ) {
+            mirror_peer_reply(&mut tx, conversation_id, run_id, final_message).await?;
             rushdino_common::user_notifications::link_progress_final(
                 &mut tx,
                 conversation_id,
@@ -153,6 +175,41 @@ impl ConversationManager {
         self.notify_commit(conversation_id);
         Ok(stored)
     }
+}
+
+pub(crate) async fn mirror_peer_reply(
+    db: &mut sqlx::SqliteConnection,
+    conversation_id: &str,
+    run_id: &str,
+    final_message: &Message,
+) -> Result<()> {
+    // Desktop still reads the direct-message feed. Mirror the committed answer
+    // without creating an inbox wake or a second model turn.
+    if let Some(bot) = conversation_id.strip_prefix("desktop-peer:") {
+        let request: Option<String> = sqlx::query_scalar(
+                    "SELECT id FROM bot_messages WHERE id=? AND to_agent=? AND from_agent='operator' AND root_chat_conversation_id=?")
+                    .bind(run_id).bind(bot).bind(conversation_id).fetch_optional(&mut *db).await?;
+        if let Some(request) = request {
+            crate::agent_message_store::insert_structured(
+                db,
+                crate::agent_message_store::SendMessageOptions {
+                    id: Some(final_message.id.clone()),
+                    from: bot.into(),
+                    to: crate::team_ops::OPERATOR_ID.into(),
+                    content: final_message.content.clone(),
+                    rich_content: final_message.rich_content.clone(),
+                    state: crate::agent_message_store::AgentMessageState::Processed,
+                    kind: Some("deliverable".into()),
+                    reply_to_message_id: Some(request),
+                    root_run_id: Some(run_id.into()),
+                    root_chat_conversation_id: Some(conversation_id.into()),
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

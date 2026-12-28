@@ -2,7 +2,7 @@
 
 In RushDino Desktop:
 
-- Save new documents in My Space and link the returned rushdino://space/ URL.
+- For new documents load only `artifact` for saving. It creates missing folders and returns the rushdino://space/ link.
 - For existing desktop files, use a connected device and the supplied absolute or ~/ path. Link local files with file:/// links.
 - Keep originals in place. Never access ~/.rushdino/space/ through the shell.
 

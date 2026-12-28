@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use rushdino_agent::{AssignmentRecord, PersistTeammateInput};
+use rushdino_agent::{DirectMessageReceipt, PersistTeammateInput};
 use rushdino_common::{
     bot_service_identity::{self, BotAccountServices},
     Result,
@@ -134,7 +134,9 @@ pub async fn delete_agent(
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct AssignWorkRequest {
+pub struct DirectMessageRequest {
+    #[serde(alias = "question_id")]
+    pub question_id: Option<String>,
     pub message: String,
     pub request_id: Option<String>,
 }
@@ -150,15 +152,21 @@ pub async fn persist_agent(
     ))
 }
 
-/// POST /api/bots/:id/assign — persist work targeted at a named teammate.
-pub async fn assign_agent_work(
+/// POST /api/bots/:id/messages — send a direct message to a teammate.
+pub async fn send_direct_message(
     Path(id): Path<String>,
     State(state): State<AppState>,
-    Json(payload): Json<AssignWorkRequest>,
-) -> Result<Json<AssignmentRecord>> {
+    Json(payload): Json<DirectMessageRequest>,
+) -> Result<Json<DirectMessageReceipt>> {
     Ok(Json(
-        workspace_services::assign_agent_work(&state, id, payload.message, payload.request_id)
-            .await?,
+        workspace_services::send_direct_message(
+            &state,
+            id,
+            payload.message,
+            payload.request_id,
+            payload.question_id,
+        )
+        .await?,
     ))
 }
 

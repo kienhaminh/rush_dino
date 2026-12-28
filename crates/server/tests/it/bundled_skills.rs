@@ -460,9 +460,13 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
     let peer_turn = async |marker: &'static str| {
         let reply = h
             .api
-            .post(&format!("/api/bots/{id}/assign"), json!({"message":marker}))
+            .post(
+                &format!("/api/bots/{id}/messages"),
+                json!({"message":marker}),
+            )
             .await;
-        assert_eq!(reply["conversationId"], id);
+        assert_eq!(reply["agentId"], id);
+        assert_eq!(reply["conversationId"], format!("desktop-peer:{id}"));
         wait_until("peer video discovery", || async {
             h.requests
                 .lock()
@@ -488,7 +492,8 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
     let next = peer_turn("review-cut-two").await;
     assert_eq!(turn_context(&editor), turn_context(&next));
     assert_eq!(editor["tools"], next["tools"]);
-    for request in [main, editor] {
+    let mut main_actions = None;
+    for request in [&main, &editor] {
         let tools = request["tools"].as_array().unwrap();
         let definition = |name: &str| {
             let matches: Vec<_> = tools
@@ -507,6 +512,11 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
         let actions = definition("video")["parameters"]["properties"]["action"]["oneOf"]
             .as_array()
             .unwrap();
+        if let Some(expected) = main_actions {
+            assert_eq!(actions, expected, "peer and Main video actions differ");
+        } else {
+            main_actions = Some(actions);
+        }
         assert_eq!(
             actions
                 .iter()
@@ -534,7 +544,7 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
                 "{name}"
             );
         }
-        assert!(!turn_context(&request).contains("frame_times"));
+        assert!(!turn_context(request).contains("frame_times"));
     }
     h.stop().await;
 }

@@ -164,7 +164,7 @@ pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bo
     }
     match tool.name() {
         "memory" => true, // schema restricted to search_experience
-        "bash" | "read" => operator && !card,
+        "bash" | "read" | "tasks" => operator && !card,
         _ => match tool.action_scope(&Value::Null) {
             PublicOrCurrentChat => true,
             Conversation => !card,
@@ -242,7 +242,7 @@ fn is_sensitive_supplied_path(path: &str) -> bool {
         || lower.ends_with(".pfx")
 }
 
-fn match_exact_path(text: &str, path: &str) -> bool {
+pub(crate) fn match_exact_path(text: &str, path: &str) -> bool {
     text.match_indices(path).any(|(i, _)| {
         let left = text[..i].chars().next_back();
         let right = text[i + path.len()..].chars().next();
@@ -307,22 +307,25 @@ pub(crate) async fn check_scope(
     tool: &dyn Tool,
     call: &ToolInvocation,
 ) -> Result<(), &'static str> {
+    if call.context.is_task() && !crate::tasks::media::allows(tool, call).await {
+        return Err("This action requires a current task lease and a matching resource grant.");
+    }
     match &call.context.space_binding {
         crate::space_binding::SpaceBinding::DesktopSpace { .. } => {
             if matches!(tool.name(), "read" | "write" | "edit") {
                 if !tool.metadata().source.is_client() {
                     return Err(
-                        "Use space for artifacts. Cloud file operations are disabled in a Space chat.",
+                        "Use artifact for new documents. Cloud file operations are disabled in a Space chat.",
                     );
                 }
                 if tool.name() != "read" {
-                    return Err("Use space to write or edit artifacts in a Space chat.");
+                    return Err("Use artifact for new documents and space for edits.");
                 }
                 if !call.arguments["path"]
                     .as_str()
                     .is_some_and(|path| supplied_file(&call.context, path))
                 {
-                    return Err("Use space for artifacts. Local desktop files require the exact non-sensitive path supplied by the user.");
+                    return Err("Use artifact for new documents. Local desktop files require the exact non-sensitive path supplied by the user.");
                 }
             }
         }

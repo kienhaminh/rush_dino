@@ -85,13 +85,17 @@ impl ToolRegistry {
     }
 
     pub fn is_disabled(&self, name: &str) -> bool {
-        // Background starts execute shell commands and must not bypass a disabled bash.
+        // A specialized entry point must respect the underlying tool’s disabled setting.
         self.disabled
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|disabled| {
-                disabled == name || (name == "background_process" && disabled == "bash")
+                disabled == name
+                    || matches!(
+                        (name, disabled.as_str()),
+                        ("background_process", "bash") | ("artifact", "space")
+                    )
             })
     }
 
@@ -443,6 +447,15 @@ impl SessionToolContext {
         }
     }
 
+    /// Discover only this task's core tools. Build from the live registry so
+    /// server tools added after session construction are included.
+    pub(crate) fn for_task(&self, allowed: &[&str]) -> Self {
+        let mut scoped = self.workspace().restricted_to(allowed);
+        scoped.tools.retain(|tool| tool.metadata().source.is_core());
+        scoped.workspace_catalog = !allowed.is_empty();
+        scoped
+    }
+
     /// Creates a context without the named tools and with dynamic tool discovery disabled.
     pub fn excluding(&self, denied: &[&str]) -> Self {
         Self {
@@ -652,7 +665,9 @@ impl SessionToolContext {
                 "read" | "skill_load" | "skill_search" => true,
                 "send_user" => ctx.desktop_turn || paired_dm,
                 "group_chat" => group,
+                "tasks" | "bot_search" => true,
                 "space" => ctx.is_desktop_space(),
+                "artifact" => ctx.trigger == crate::runtime_context::RunTrigger::TaskCoordinator,
                 // The Telegram memory receipt check can retry a skipped write immediately.
                 "memory" => paired_dm,
                 _ => false,
@@ -687,11 +702,17 @@ impl SessionToolContext {
             }
             true
         });
-        if crate::team_ops::is_peer_operator_turn(ctx) {
-            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
-                crate::tools::manage_bots::peer_actions(bots);
+        if ctx.is_task() {
+            for def in &mut defs {
+                crate::tasks::media::narrow(
+                    def,
+                    ctx.trigger == crate::runtime_context::RunTrigger::TaskCoordinator,
+                );
             }
-        } else if !crate::team_ops::is_main_operator_turn(ctx) {
+        } else if let Some(def) = defs.iter_mut().find(|d| d.name == "tasks") {
+            crate::tools::tasks::operator_actions(def);
+        }
+        if !crate::team_ops::is_operator_turn(ctx) {
             if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
                 crate::tools::manage_bots::roster_actions(bots);
             }

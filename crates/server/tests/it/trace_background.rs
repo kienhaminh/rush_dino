@@ -1,8 +1,8 @@
 //! Traces for ReAct loops that run outside a chat turn's own loop.
 //!
-//! - A message delivered to an inbox-enabled Agent is one `request` root,
+//! - A direct operator message is one `request` root,
 //!   attributed to that Agent, with its `llm_call` children.
-//! - A `message_agent` delegation made inside that inbox turn traces both actors.
+//! - A `message_bot` call made inside that direct turn traces both actors.
 //!
 //! Failure modes this guards:
 //! - the dispatcher runs its loop untraced, so the Agent's work is invisible;
@@ -73,14 +73,14 @@ async fn create_agent(client: &reqwest::Client, base: &str, mut body: Value) -> 
 async fn assign(client: &reqwest::Client, base: &str, agent: &str, message: &str) -> Value {
     post_json(
         client,
-        format!("{base}/api/bots/{agent}/assign"),
+        format!("{base}/api/bots/{agent}/messages"),
         json!({"message": message}),
     )
     .await
 }
 
 #[tokio::test]
-async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
+async fn direct_message_is_a_trace_root_attributed_to_the_receiving_agent() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
@@ -102,13 +102,13 @@ async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
     let root = &tree["root"];
     let span = &root["span"];
     assert_eq!(span["kind"], "request", "{span}");
-    assert_eq!(span["name"], "inbox: courier", "{span}");
+    assert_eq!(span["name"], "request", "{span}");
     assert_eq!(span["agentId"], courier_id, "{span}");
     assert_eq!(span["status"], "ok", "{span}");
     assert_eq!(span["inputExcerpt"], "deliver the morning mail", "{span}");
     assert_eq!(span["outputExcerpt"], "mail delivered", "{span}");
     assert_eq!(
-        span["attributes"]["messageId"], assignment["assignmentId"],
+        span["attributes"]["requestId"], assignment["messageId"],
         "{span}"
     );
     assert!(span["parentSpanId"].is_null(), "{span}");
@@ -126,7 +126,7 @@ async fn inbox_message_is_a_trace_root_attributed_to_the_receiving_agent() {
 }
 
 #[tokio::test]
-async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
+async fn message_bot_inside_a_direct_turn_traces_both_actors() {
     let home = tempfile::tempdir().expect("temp home");
     let base = start_app(home.path()).await;
     let client = reqwest::Client::new();
@@ -180,10 +180,7 @@ async fn message_agent_inside_an_inbox_turn_traces_both_actors() {
     .expect("courier trace settles");
 
     let courier_root = &courier_tree["root"];
-    assert_eq!(
-        courier_root["span"]["name"], "inbox: courier",
-        "{courier_root}"
-    );
+    assert_eq!(courier_root["span"]["name"], "request", "{courier_root}");
     assert_eq!(
         courier_root["span"]["agentId"], courier_id,
         "{courier_root}"

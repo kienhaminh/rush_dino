@@ -24,8 +24,14 @@ fn args(action: SpaceAction, space_id: &str) -> SpaceArgs {
         action,
         space_id: Some(space_id.to_owned()),
         path: None,
+        query: None,
+        cursor: None,
         content: None,
         edits: None,
+        file_id: None,
+        region_id: None,
+        region_hash: None,
+        base_revision: None,
         cells: None,
         to: None,
         offset: None,
@@ -54,7 +60,7 @@ async fn a_chat_without_a_destination_uses_the_personal_space_by_identity() {
     let first = tool.call(&ctx, default_space()).await.unwrap();
     assert_eq!(first["space"]["id"], id);
     assert!(tool
-        .call(&ctx, args(SpaceAction::ListFiles, "other"))
+        .call(&ctx, args(SpaceAction::List, "other"))
         .await
         .is_err());
     assert!(!home.path().join("runtime/space-files").exists());
@@ -126,6 +132,7 @@ async fn local_check_rejects_background_work_and_invalidates_revoked_grants() {
     };
     let background = ToolContext {
         turn: rushdino_agent::caller::TurnAuthority::Background,
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -167,7 +174,7 @@ async fn local_check_rejects_background_work_and_invalidates_revoked_grants() {
             &background,
             SpaceArgs {
                 name: Some("New".into()),
-                kind: Some(NewFileKind::Doc),
+                kind: Some(Kind::Doc),
                 ..args(SpaceAction::CreateFile, &space)
             },
         )
@@ -215,6 +222,7 @@ async fn linked_content_uses_active_link_and_same_bot_chat() {
     sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?, 'a','brief.txt','text',7,'rev')")
         .bind(&space).execute(pool).await.unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("a".into()),
         ..Default::default()
     };
@@ -229,6 +237,7 @@ async fn linked_content_uses_active_link_and_same_bot_chat() {
         .unwrap();
     assert_eq!(queued["state"], "waiting_for_device");
     let other = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("b".into()),
         ..Default::default()
     };
@@ -260,6 +269,7 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         .await
         .unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -269,14 +279,14 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         ..args(SpaceAction::CreateFile, &space)
     };
     for (kind, ext) in [
-        (NewFileKind::Song, "song"),
-        (NewFileKind::Video, "rdvideo"),
-        (NewFileKind::Canvas, "canvas"),
+        (Kind::Song, "song"),
+        (Kind::Video, "rdvideo"),
+        (Kind::Canvas, "canvas"),
     ] {
         let job = tool.call(&ctx, create(kind)).await.unwrap();
         assert_eq!(job["path"], format!("Demo.{ext}"));
         assert_eq!(job["space_id"], space);
-        assert_eq!(job["link"], format!("rushdino://space/{space}/Demo.{ext}"));
+        assert!(job.get("link").is_none());
         assert_eq!(job["state"], "waiting_for_device");
         let status = tool
             .call(
@@ -292,10 +302,7 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         assert_eq!(status["operation_id"], job["operation_id"]);
         assert!(job.get("id").is_none() && status.get("id").is_none());
         assert_eq!(status["space_id"], space);
-        assert_eq!(
-            status["link"],
-            format!("rushdino://space/{space}/Demo.{ext}")
-        );
+        assert!(status.get("link").is_none());
         assert!(!home.path().join(format!("Album/Demo.{ext}")).exists());
     }
     let folder = tool
@@ -323,10 +330,10 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         .await
         .unwrap();
     assert_eq!(by_path["path"], "Rough cuts");
-    let doc = tool.call(&ctx, create(NewFileKind::Doc)).await.unwrap();
+    let doc = tool.call(&ctx, create(Kind::Doc)).await.unwrap();
     assert_eq!(doc["path"], "Demo.md");
     assert_eq!(doc["space_id"], space);
-    assert_eq!(doc["link"], format!("rushdino://space/{space}/Demo.md"));
+    assert!(doc.get("link").is_none());
     let written = tool
         .call(
             &ctx,
@@ -340,17 +347,14 @@ async fn projects_and_notes_are_queued_only_on_desktop() {
         .unwrap();
     assert_eq!(written["path"], "VAI-1.3.md");
     assert_eq!(written["space_id"], space);
-    assert_eq!(
-        written["link"],
-        format!("rushdino://space/{space}/VAI-1.3.md")
-    );
+    assert!(written.get("link").is_none());
     assert!(!home.path().join("runtime/space-files").exists());
     sqlx::query("DELETE FROM space_local_grants WHERE space_id=?")
         .bind(&space)
         .execute(pool)
         .await
         .unwrap();
-    assert!(tool.call(&ctx, create(NewFileKind::Song)).await.is_err());
+    assert!(tool.call(&ctx, create(Kind::Song)).await.is_err());
     assert!(!home.path().join("Album/Demo.song").exists());
 }
 
@@ -399,6 +403,9 @@ async fn offered_and_result_link_enforce_strict_guards() {
             json!({"kind":"render","path":"v.rdvideo","state":"completed","result":bad});
         attach_space_link(&space, &mut render_job, true);
         assert!(render_job.get("resultLink").is_none());
+        if bad != "available" {
+            assert!(render_job.get("link").is_none());
+        }
     }
 
     let mut render_ok =
@@ -412,6 +419,10 @@ async fn offered_and_result_link_enforce_strict_guards() {
     let mut create_same =
         json!({"kind":"create","path":"a.md","state":"completed","result":"a.md"});
     attach_space_link(&space, &mut create_same, true);
+    assert_eq!(
+        create_same["link"],
+        format!("rushdino://space/{space}/a.md")
+    );
     assert!(create_same.get("resultLink").is_none());
 
     let mut create_new =
@@ -452,7 +463,7 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
         },
         SpaceArgs {
             name: Some("Doc".into()),
-            kind: Some(NewFileKind::Doc),
+            kind: Some(Kind::Doc),
             ..args(SpaceAction::CreateFile, &space)
         },
     ] {
@@ -465,6 +476,7 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
 
     // Spotlight text: read result and record_outside("space").
     let chat_ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -492,12 +504,13 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
 
     // Interactive desktop turn carrying web research may read and update My Space.
     let web_ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
     web_ctx.source_reads.record_outside("web_fetch");
     assert!(tool
-        .call(&web_ctx, args(SpaceAction::ListFiles, &space))
+        .call(&web_ctx, args(SpaceAction::List, &space))
         .await
         .is_ok());
     assert!(tool
@@ -516,14 +529,15 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
     for ro in [
         "list_spaces",
         "default_space",
-        "list_files",
+        "list",
+        "search",
         "read_file",
         "enqueue_local_check",
         "local_job_status",
     ] {
         let a = json!({"action": ro});
         assert!(TypedTool::concurrency_safe_for_args(&tool, &a), "{ro}");
-        assert!(TypedTool::allows_in_read_only_subagent(&tool, &a), "{ro}");
+        assert!(TypedTool::allows_read_only(&tool, &a), "{ro}");
         assert!(!TypedTool::blocks_provisional_routine(&tool, &a), "{ro}");
         assert_eq!(
             TypedTool::is_status_poll(&tool, &a),
@@ -540,19 +554,20 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
     ] {
         let a = json!({"action": rw});
         assert!(!TypedTool::concurrency_safe_for_args(&tool, &a), "{rw}");
-        assert!(!TypedTool::allows_in_read_only_subagent(&tool, &a), "{rw}");
+        assert!(!TypedTool::allows_read_only(&tool, &a), "{rw}");
         assert!(TypedTool::blocks_provisional_routine(&tool, &a), "{rw}");
         assert!(!TypedTool::is_status_poll(&tool, &a), "{rw}");
     }
 
     // Trigger-woken turn blocks both reads and writes.
     let trigger_ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("trigger-abc".into()),
         ..Default::default()
     };
     trigger_ctx.source_reads.record_outside("trigger:abc");
     assert!(tool
-        .call(&trigger_ctx, args(SpaceAction::ListFiles, &space))
+        .call(&trigger_ctx, args(SpaceAction::List, &space))
         .await
         .is_err());
     assert!(tool
@@ -593,6 +608,7 @@ async fn taint_trigger_spotlight_and_empty_chat_guards_work() {
     .await
     .unwrap();
     let retry_ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -650,6 +666,7 @@ async fn a_bot_sees_the_page_it_asked_for_and_what_failed_in_it() {
         .await
         .unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         tool_image: Some(Arc::default()),
         ..Default::default()
@@ -717,6 +734,7 @@ async fn a_pdf_is_seen_by_page_and_documents_are_never_written() {
         .await
         .unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -770,7 +788,7 @@ async fn a_pdf_is_seen_by_page_and_documents_are_never_written() {
     };
     let make = SpaceArgs {
         name: Some("report.docx".into()),
-        kind: Some(NewFileKind::File),
+        kind: Some(Kind::File),
         ..args(SpaceAction::CreateFile, &space)
     };
     let cells = SpaceArgs {
@@ -806,6 +824,7 @@ async fn a_moved_file_is_linked_where_it_is_and_a_deleted_one_not_at_all() {
         .await
         .unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -824,7 +843,7 @@ async fn a_moved_file_is_linked_where_it_is_and_a_deleted_one_not_at_all() {
             ..args(action, &space)
         };
         let job = tool.call(&ctx, asked).await.unwrap();
-        assert!(job["link"].as_str().unwrap().ends_with("/plan.md"));
+        assert!(job.get("link").is_none());
         answer(&tool, &space, to.unwrap_or("plan.md"), json!({})).await;
         let status = SpaceArgs {
             operation_id: job["operation_id"].as_str().map(Into::into),
@@ -855,6 +874,7 @@ async fn a_long_read_tells_the_bot_where_to_go_on() {
         .await
         .unwrap();
     let ctx = ToolContext {
+        actor_id: "main".into(),
         conversation_id: Some("c1".into()),
         ..Default::default()
     };
@@ -889,4 +909,192 @@ async fn a_long_read_tells_the_bot_where_to_go_on() {
         let values = status["values"].as_str().unwrap();
         assert!(values.contains("E2 = 12") && values.len() > "E2 = 12\n".len());
     }
+}
+
+#[tokio::test]
+async fn direct_save_returns_a_fast_device_receipt_without_a_second_tool_call() {
+    use rushdino_agent::{caller::TurnAuthority, runtime_context::RunTrigger};
+    let (tool, space, _home) = local_tool().await;
+    let pool = tool.store.pool();
+    sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?, 'test')")
+        .bind(&space)
+        .execute(pool)
+        .await
+        .unwrap();
+    let mut ctx = ToolContext {
+        actor_id: "writer".into(),
+        conversation_id: Some("c1".into()),
+        run_id: Some("direct-save".into()),
+        desktop_turn: true,
+        turn: TurnAuthority::Operator,
+        trigger: RunTrigger::UserMessage,
+        ..Default::default()
+    };
+    let input = SpaceArgs {
+        path: Some("draft.md".into()),
+        content: Some("hello".into()),
+        operation_id: Some("direct-write".into()),
+        ..args(SpaceAction::WriteFile, &space)
+    };
+    let device = async {
+        loop {
+            let found = sqlx::query("UPDATE space_local_jobs SET state='completed',result=path WHERE operation_id='direct-write' AND origin_run_id='direct-save'")
+                .execute(pool).await.unwrap();
+            if found.rows_affected() == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    let (receipt, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(tool.call(&ctx, input), device)
+    })
+    .await
+    .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt["state"], "completed");
+    assert_eq!(receipt["link"], space_file_link(&space, "draft.md"));
+    ctx.trigger = RunTrigger::Routine;
+    assert!(direct_save_run(&ctx).is_none());
+    ctx.trigger = RunTrigger::UserMessage;
+    ctx.desktop_turn = false;
+    assert!(direct_save_run(&ctx).is_none());
+}
+
+#[tokio::test]
+async fn browse_pages_are_compact_scoped_and_distinct_from_catalog_truncation() {
+    let (tool, space, _home) = local_tool().await;
+    let ctx = ToolContext::default();
+    let pool = tool.store.pool();
+    let root = || args(SpaceAction::List, &space);
+    let unlinked = tool.call(&ctx, root()).await.unwrap();
+    assert_eq!(unlinked["linked"], false);
+    assert_eq!(unlinked["items"], json!([]));
+
+    sqlx::query("INSERT INTO space_local_catalogs(space_id,device_name,last_seen,truncated) VALUES (?, 'Desktop','2026-12-20T12:00:00Z',1)")
+        .bind(&space).execute(pool).await.unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
+        INSERT INTO space_local_entries(space_id,local_id,path,kind)
+        SELECT ?, i, printf('file%02d.md',i),'doc' FROM n",
+    )
+    .bind(&space)
+    .execute(pool)
+    .await
+    .unwrap();
+    for (path, kind, active) in [
+        ("work", "folder", true),
+        ("work/Đề cương.md", "doc", true),
+        ("work/Đề cương.txt", "code", true),
+        ("work/Đề cương cũ.md", "doc", false),
+        ("work2", "folder", true),
+        ("work2/Đề cương.md", "doc", true),
+        ("work2/ΟΣΑ.md", "doc", true),
+    ] {
+        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,active) VALUES (?,?,?,?,?)")
+            .bind(&space).bind(path).bind(path).bind(kind).bind(active).execute(pool).await.unwrap();
+    }
+
+    let first = tool.call(&ctx, root()).await.unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 20);
+    assert_eq!(first["next_cursor"], "file20.md");
+    assert_eq!(first["needs_relink"], true);
+    assert_eq!(first["last_seen"], "2026-12-20T12:00:00Z");
+    let last = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                cursor: first["next_cursor"].as_str().map(str::to_owned),
+                ..root()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        last["items"],
+        json!([
+            {"path":"file21.md","kind":"doc"},
+            {"path":"work","kind":"folder"},
+            {"path":"work2","kind":"folder"},
+        ])
+    );
+    assert!(last["next_cursor"].is_null());
+    assert_eq!(last["truncated"], true);
+
+    for query in ["ΟΣ", "ος", "οσ"] {
+        let page = tool
+            .call(
+                &ctx,
+                SpaceArgs {
+                    query: Some(query.into()),
+                    ..args(SpaceAction::Search, &space)
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(page["items"], json!([{"path":"work2/ΟΣΑ.md","kind":"doc"}]));
+    }
+    let search = |cursor| SpaceArgs {
+        query: Some("ĐỀ".into()),
+        kind: Some(Kind::Doc),
+        limit: Some(1),
+        cursor,
+        ..args(SpaceAction::Search, &space)
+    };
+    let page = tool.call(&ctx, search(None)).await.unwrap();
+    assert_eq!(page["next_cursor"], "work/Đề cương.md");
+    let page = tool
+        .call(&ctx, search(Some("work/Đề cương.md".into())))
+        .await
+        .unwrap();
+    assert_eq!(
+        page["items"],
+        json!([{"path":"work2/Đề cương.md","kind":"doc"}])
+    );
+    assert!(page["next_cursor"].is_null());
+    let scoped = tool
+        .call(
+            &ctx,
+            serde_json::from_value(json!({
+                "action":"search","path":"work","kind":"text"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        scoped["items"],
+        json!([{"path":"work/Đề cương.txt","kind":"text"}])
+    );
+    let children = tool
+        .call(
+            &ctx,
+            SpaceArgs {
+                path: Some("work/".into()),
+                ..root()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(children["items"].as_array().unwrap().len(), 2);
+    assert!(serde_json::from_value::<SpaceArgs>(json!({"action":"list_files"})).is_err());
+    for invalid in [
+        json!({"action":"list","limit":0}),
+        json!({"action":"list","limit":51}),
+        json!({"action":"list","path":"../work"}),
+        json!({"action":"list","path":"work","cursor":"work2/a"}),
+        json!({"action":"list","path":"file01.md"}),
+        json!({"action":"search","query":" "}),
+        json!({"action":"search","path":".git","query":"data"}),
+    ] {
+        assert!(tool
+            .call(&ctx, serde_json::from_value(invalid).unwrap())
+            .await
+            .is_err());
+    }
+    let denied = ToolContext {
+        channel_group: true,
+        ..Default::default()
+    };
+    assert!(tool.call(&denied, search(None)).await.is_err());
 }

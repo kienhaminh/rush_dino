@@ -860,3 +860,43 @@ async fn hub_merge_rejects_conflicting_knowledge_revision_after_space_remap() {
     let error = merge_database(&mut conn).await.unwrap_err().to_string();
     assert!(error.contains("policy_revisions"), "{error}");
 }
+
+#[tokio::test]
+async fn channel_task_origin_and_admission_key_move_together() {
+    let (_dir, pool) = schema().await;
+    let mut conn = pool.acquire().await.unwrap();
+    for (table, old, new) in [("channel", "a", "b"), ("channel_message", "m1", "m2")] {
+        sqlx::query(&format!(
+            "CREATE TEMP TABLE merge_{table} AS SELECT ? AS old, ? AS new"
+        ))
+        .bind(old)
+        .bind(new)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+    let expr = |col| mapped_expr("tasks", col, "s", &HashMap::new());
+    let sql = format!(
+        "SELECT {}, {} FROM (SELECT ? AS origin, ? AS source_key, ? AS parent_task_id) s",
+        expr("origin"),
+        expr("source_key")
+    );
+    for parent in [None, Some("parent")] {
+        let (origin, key): (String, String) = sqlx::query_as(&sql)
+            .bind(r#"{"channel":"channel","conversationId":"a","sourceMessageId":"m1","threadId":"7"}"#)
+            .bind(if parent.is_some() {"child:parent:1"} else {r#"["root","channel","a","7","m1"]"#})
+            .bind(parent).fetch_one(&mut *conn).await.unwrap();
+        assert_eq!(
+            origin,
+            r#"{"channel":"channel","conversationId":"b","sourceMessageId":"m2","threadId":"7"}"#
+        );
+        assert_eq!(
+            key,
+            if parent.is_some() {
+                "child:parent:1"
+            } else {
+                r#"["root","channel","b","7","m2"]"#
+            }
+        );
+    }
+}

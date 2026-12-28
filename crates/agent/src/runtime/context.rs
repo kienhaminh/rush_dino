@@ -25,6 +25,32 @@ pub struct OperatorMessage {
     pub said_at: chrono::DateTime<Utc>,
 }
 
+/// Internal inbox traffic always uses team visibility. Only a new message
+/// may initiate a group conversation or look up device skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerMessage {
+    New,
+    FollowUp,
+}
+
+/// How the runtime was woken. Authority and grants are always validated separately.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RunTrigger {
+    #[default]
+    Internal,
+    UserMessage,
+    BotMessage,
+    GroupMessage,
+    ChannelMessage,
+    Heartbeat,
+    Routine,
+    Task,
+    TaskCoordinator,
+    ProcessCompleted,
+    Greeting,
+    Recovery,
+}
+
 #[derive(Clone, Default)]
 pub struct ToolExecutionContext {
     pub background_process_allowed: bool,
@@ -58,8 +84,8 @@ pub struct ToolExecutionContext {
     pub generated_channel_images: Option<Arc<crate::images::GeneratedChannelImages>>,
     /// Exact inbox receipt for this channel turn, never inherited by delegates.
     pub channel_receipt_id: Option<String>,
-    /// A request from a known teammate in the internal inbox, without outside provenance.
-    pub internal_peer_assignment: bool,
+    /// A message from a known teammate without outside provenance.
+    pub internal_peer_message: Option<PeerMessage>,
     /// Bound paired DM for an untrusted Telegram card selection, never inherited by delegates.
     pub telegram_card_dm_id: Option<String>,
     /// The channel turn serves a Telegram group or topic, where a bot can read the channel's
@@ -81,9 +107,7 @@ pub struct ToolExecutionContext {
     pub root_chat: Option<RootChat>,
     /// The visible chat of a direct operator exchange. Delegated work has no such binding.
     pub operator_chat_id: Option<String>,
-    /// Brief summary of the parent/requesting agent's context, passed down so
-    /// child agents understand the broader task chain they belong to.
-    pub parent_context: Option<String>,
+    pub trigger: RunTrigger,
     /// The kind of turn, which decides whether actor `main` is Main (ADR 0064); a context built
     /// for another agent from this one never copies it.
     pub turn: crate::caller::TurnAuthority,
@@ -108,14 +132,8 @@ pub struct ToolExecutionContext {
     /// The `agent_loops.id` currently executing this routine/goal turn. Never inherited by
     /// delegated turns; locks background goal mutations strictly to the running goal.
     pub loop_id: Option<String>,
-    /// Exact `[system, ...completed_history]` prefix captured before tool execution so
-    /// `subagent(mode="fork")` can clone the parent's prompt prefix without mutating history.
-    pub turn_prefix_snapshot: Arc<RwLock<Option<Arc<Vec<rushdino_common::models::Message>>>>>,
-    /// Optional cache shard key override (used by `fork` subagents to share their parent's shard).
-    pub prompt_cache_key_override: Option<String>,
-    /// When `true` on a `subagent:` context, `ToolRouter` enforces `READ_ONLY_TOOLS` at dispatch
-    /// time so `fork` subagents can keep parent tool definitions byte-identical for cache hits.
-    pub subagent_read_only: bool,
+    /// Read-only playbooks also check each action at dispatch.
+    pub read_only: bool,
     /// Event key for telemetry on explicit Context Map queries.
     pub context_map_event_key: Option<String>,
 }
@@ -157,7 +175,7 @@ impl std::fmt::Debug for ToolExecutionContext {
             .field("space_binding", &self.space_binding)
             .field("root_run_id", &self.root_run_id)
             .field("root_chat", &self.root_chat)
-            .field("parent_context", &self.parent_context)
+            .field("trigger", &self.trigger)
             .field("turn", &self.turn)
             .field("mission_id", &self.mission_id)
             .field("hop_count", &self.hop_count)
@@ -172,6 +190,10 @@ impl std::fmt::Debug for ToolExecutionContext {
 }
 
 impl ToolExecutionContext {
+    pub fn is_task(&self) -> bool {
+        matches!(self.trigger, RunTrigger::Task | RunTrigger::TaskCoordinator)
+    }
+
     pub fn is_workspace_fenced(&self) -> bool {
         self.space_binding.is_pinned_folder()
     }
@@ -188,14 +210,9 @@ impl ToolExecutionContext {
         self.actor_is_main
     }
 
-    /// Returns the non-empty actor id from context, defaulting to `"main"`.
-    pub fn actor_or_main(&self) -> &str {
-        let trimmed = self.actor_id.trim();
-        if trimmed.is_empty() {
-            "main"
-        } else {
-            trimmed
-        }
+    /// An absent identity must never select a default bot.
+    pub fn actor(&self) -> &str {
+        self.actor_id.trim()
     }
 }
 

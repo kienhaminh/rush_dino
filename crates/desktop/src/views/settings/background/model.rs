@@ -48,10 +48,6 @@ pub struct BackgroundStatusEntry {
     pub follow_ups_active: usize,
     pub follow_ups_limit: usize,
     #[serde(default)]
-    pub subagents_active: usize,
-    #[serde(default)]
-    pub subagents_limit: usize,
-    #[serde(default)]
     pub active_runs: Vec<ActiveBackgroundRunEntry>,
     pub deferred_count: i64,
     pub suppressed_24h_count: i64,
@@ -63,7 +59,6 @@ pub struct BackgroundStatusEntry {
 pub struct RuntimePolicyConfig {
     pub max_concurrent_inbox_workers: usize,
     pub max_concurrent_follow_ups: usize,
-    pub max_concurrent_subagents: usize,
     pub max_active_routines: usize,
     pub max_active_one_shots: usize,
     pub quiet_hours_start: Option<String>,
@@ -113,10 +108,6 @@ pub fn parse_runtime_policy(value: &Value) -> Result<RuntimePolicyConfig, String
             .get("max_concurrent_follow_ups")
             .and_then(Value::as_u64)
             .unwrap_or(2) as usize,
-        max_concurrent_subagents: limits
-            .get("max_concurrent_subagents")
-            .and_then(Value::as_u64)
-            .unwrap_or(4) as usize,
         max_active_routines: limits
             .get("max_active_routines")
             .and_then(Value::as_u64)
@@ -234,8 +225,6 @@ pub(super) const INBOX_WORKER_OPTIONS: [(usize, &str); 4] =
     [(2, "2"), (4, "4"), (8, "8"), (12, "12")];
 pub(super) const FOLLOW_UP_WORKER_OPTIONS: [(usize, &str); 4] =
     [(1, "1"), (2, "2"), (4, "4"), (6, "6")];
-pub(super) const SUBAGENT_WORKER_OPTIONS: [(usize, &str); 4] =
-    [(2, "2"), (4, "4"), (8, "8"), (16, "16")];
 pub(super) const ROUTINE_CAP_OPTIONS: [(usize, &str); 4] =
     [(10, "10"), (20, "20"), (50, "50"), (100, "100")];
 pub(super) const ONE_SHOT_CAP_OPTIONS: [(usize, &str); 4] =

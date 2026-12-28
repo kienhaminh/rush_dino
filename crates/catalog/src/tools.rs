@@ -19,24 +19,8 @@ include!(concat!(env!("OUT_DIR"), "/tool_catalog.rs"));
 #[test]
 fn manage_bots_variants_share_the_bundled_skill_and_profile_fields() {
     assert!(crate::skills::is_bundled("manage-bots"));
-    for tool in [&MANAGE_BOTS, &MANAGE_BOTS_PEER] {
-        assert!(tool.description.contains("manage-bots"));
-    }
-
-    // Main describes each action separately. Peers receive the same actions as a flat enum.
-    let mut main = MANAGE_BOTS.parameters.clone();
-    let mut peer = MANAGE_BOTS_PEER.parameters.clone();
-    let main_action = main["properties"]["action"].take();
-    let peer_action = peer["properties"]["action"].take();
-    let actions: Vec<_> = main_action["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|action| &action["const"])
-        .collect();
-    assert_eq!(serde_json::json!(actions), peer_action["enum"]);
-    assert_eq!(main, peer);
-    let fields = &main["properties"];
+    assert!(MANAGE_BOTS.description.contains("manage-bots"));
+    let fields = &MANAGE_BOTS.parameters["properties"];
     assert!(fields.get("rules").is_none());
     for field in ["display_name", "team_role"] {
         assert_eq!(fields[field]["maxLength"], 40);

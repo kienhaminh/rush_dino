@@ -54,7 +54,7 @@ impl Refused {
                 self.reason
             ));
         }
-        let bot = ctx.actor_or_main().to_owned();
+        let bot = ctx.actor().to_owned();
         if let Some(pool) = ctx.run_pool.as_deref() {
             security_log::record_or_warn(
                 pool,
@@ -71,17 +71,15 @@ impl Refused {
                 },
             )
             .await;
-            if !ctx.is_main() {
-                if let Err(error) = AutoPause::pause_now(
-                    pool,
-                    ItemKind::Agent,
-                    &bot,
-                    crate::safety::AUTO_PAUSED_BOUNDARY,
-                )
-                .await
-                {
-                    tracing::warn!(%error, bot, "bot not paused after sandbox refusals");
-                }
+            if let Err(error) = AutoPause::pause_now(
+                pool,
+                ItemKind::Agent,
+                &bot,
+                crate::safety::AUTO_PAUSED_BOUNDARY,
+            )
+            .await
+            {
+                tracing::warn!(%error, bot, "bot not paused after sandbox refusals");
             }
         }
         if let Some(token) = ctx.cancellation_token.as_ref() {
@@ -127,7 +125,7 @@ impl ShellExecTool {
                 "the sandbox cannot be widened from here".to_owned(),
             ));
         };
-        let bot = ctx.actor_or_main().to_owned();
+        let bot = ctx.actor().to_owned();
         let reason = args.reason.trim().to_owned();
         if reason.is_empty() {
             return Err(refuse_validation(

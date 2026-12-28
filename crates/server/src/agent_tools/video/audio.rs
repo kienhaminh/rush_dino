@@ -100,16 +100,8 @@ impl VideoTool {
             from: Some(page.from),
             to: Some(page.to),
         };
-        local_jobs::enqueue_content(
-            self.store.pool(),
-            space,
-            path,
-            operation,
-            content,
-            ctx.actor_or_main(),
-            ctx.conversation_id.as_deref().unwrap_or_default(),
-        )
-        .await?;
+        local_jobs::enqueue_for_turn(self.store.pool(), space, path, operation, content, ctx)
+            .await?;
         let mut job = self.wait(ctx, space, operation).await?;
         if path.to_ascii_lowercase().ends_with(".rdvideo") {
             job["projectPreview"] = json!(true);
@@ -224,14 +216,13 @@ impl VideoTool {
             from: None,
             to: None,
         };
-        local_jobs::enqueue_content(
+        local_jobs::enqueue_for_turn(
             self.store.pool(),
             space,
             job["path"].as_str().unwrap_or_default(),
             &id,
             request,
-            ctx.actor_or_main(),
-            ctx.conversation_id.as_deref().unwrap_or_default(),
+            ctx,
         )
         .await?;
         let mut film = self.wait(ctx, space, &id).await?;

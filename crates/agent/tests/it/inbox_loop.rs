@@ -7,7 +7,7 @@ use rushdino_agent::{
     agent_manager::AgentManager,
     agent_message_store::{AgentMessageState, AgentMessageStore},
     runtime_context::ToolExecutionContext,
-    team_inbox::TeamInbox,
+    team_inbox::{SendAgentMessageInput, TeamInbox},
 };
 use rushdino_common::{init::ensure_rushdino_dir_at, test_db};
 use serde_json::json;
@@ -15,6 +15,26 @@ use serde_json::json;
 async fn test_pool(home: &std::path::Path) -> Arc<sqlx::SqlitePool> {
     ensure_rushdino_dir_at(home).unwrap();
     Arc::new(test_db::file_pool(&home.join("data.db")).await.unwrap())
+}
+
+fn message(to: &str, content: &str) -> SendAgentMessageInput {
+    SendAgentMessageInput {
+        to: to.to_owned(),
+        content: content.to_owned(),
+        ..Default::default()
+    }
+}
+
+async fn send_text(
+    inbox: &TeamInbox,
+    ctx: &ToolExecutionContext,
+    to: &str,
+    content: &str,
+) -> String {
+    let result = inbox.send_message(ctx, message(to, content)).await.unwrap();
+    result
+        .blocked_reason
+        .unwrap_or_else(|| result.status.to_owned())
 }
 
 fn context(actor: &str) -> ToolExecutionContext {
@@ -29,7 +49,7 @@ fn context(actor: &str) -> ToolExecutionContext {
         space_binding: rushdino_agent::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     }
 }
@@ -78,13 +98,7 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
         let inbox = &inbox;
         async move {
             let ctx = context(&from);
-            inbox
-                .run(
-                    &ctx,
-                    json!({"action":"send","to":to,"content":"Thanks, waiting."}),
-                )
-                .await
-                .unwrap()
+            send_text(inbox, &ctx, &to, "Thanks, waiting.").await
         }
     };
     let states = || async {
@@ -145,12 +159,12 @@ async fn a_pair_trading_messages_alone_is_held_after_the_streak() {
 
     // Someone else joining the conversation starts a new streak.
     inbox
-        .run(
+        .send_message(
             &ToolExecutionContext {
                 actor_is_main: true,
                 ..context(&main_id)
             },
-            json!({"action":"send","to":rex_id,"content":"Status?"}),
+            message(&rex_id, "Status?"),
         )
         .await
         .unwrap();
@@ -207,33 +221,22 @@ async fn the_sender_is_the_running_agent_and_reads_only_its_own_inbox() {
         .unwrap();
 
     let trike = context(&trike_id);
-    assert!(inbox
-        .run(&trike, json!({"action":"check","from":rex_id}))
-        .await
-        .is_err());
-    assert!(inbox
-        .run(
-            &trike,
-            json!({"action":"send","from":main_id,"to":rex_id,"content":"forged"})
+    assert!(
+        serde_json::from_value::<rushdino_agent::tools::message_bot::MessageBotArgs>(
+            json!({"from":main_id, "to":rex_id, "content":"forged"})
         )
-        .await
-        .is_err());
+        .is_err()
+    );
     inbox
-        .run(
-            &trike,
-            json!({"action":"send","to":rex_id,"content":"real"}),
-        )
+        .send_message(&trike, message(&rex_id, "real"))
         .await
         .unwrap();
-    inbox.run(&trike, json!({"action":"check"})).await.unwrap();
+    assert_eq!(inbox.check(&trike).await.unwrap(), "No unread messages.");
     let rex = store.inbox(&rex_id, true).await.unwrap();
     assert_eq!(rex.len(), 2, "trike's check must not read rex's inbox");
     assert!(rex.iter().any(|message| message.from_agent == trike_id));
 
-    assert!(inbox
-        .run(&context("ghost"), json!({"action":"check"}))
-        .await
-        .is_err());
+    assert!(inbox.check(&context("ghost")).await.is_err());
 }
 
 async fn team(
@@ -300,19 +303,13 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
                 actor_is_main,
                 ..context(&from)
             };
-            inbox
-                .run(
-                    &ctx,
-                    json!({"action":"send","to":to,"content":"Next round"}),
-                )
-                .await
-                .unwrap()
+            send_text(inbox, &ctx, &to, "Next round").await
         }
     };
     use rushdino_agent::caller::TurnAuthority;
     // The operator's own turn starts it; Main then answers each new message from echo with a
     // new one of its own, each time in a turn echo's message woke.
-    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
+    assert!(send(&main_id, &echo_id, TurnAuthority::Operator)
         .await
         .contains("queued"));
     for round in 0..7 {
@@ -327,11 +324,20 @@ async fn main_woken_by_a_teammate_is_held_in_a_loop_but_not_in_the_operators_tur
     }
     let held = send(&main_id, &echo_id, TurnAuthority::Agent).await;
     assert!(held.contains("Not delivered"), "{held}");
-    assert!(held.contains("tell the operator"), "{held}");
-    // The operator asking Main directly is never held.
-    assert!(send(&main_id, &echo_id, TurnAuthority::Main)
+    assert!(
+        held.contains("goes back to its sender automatically"),
+        "{held}"
+    );
+    // Direct operator turns can restart the exchange from either side.
+    assert!(send(&main_id, &echo_id, TurnAuthority::Operator)
         .await
         .contains("queued"));
+    assert!(send(&echo_id, &main_id, TurnAuthority::Operator)
+        .await
+        .contains("queued"));
+    assert!(send(&echo_id, &main_id, TurnAuthority::Agent)
+        .await
+        .contains("Not delivered"));
 }
 
 #[tokio::test]
@@ -350,10 +356,7 @@ async fn parallel_sends_in_one_response_cannot_pass_the_streak_together() {
         let delta = delta.clone();
         tokio::spawn(async move {
             inbox
-                .run(
-                    &context(&gamma),
-                    json!({"action":"send","to":delta,"content":format!("burst {i}")}),
-                )
+                .send_message(&context(&gamma), message(&delta, &format!("burst {i}")))
                 .await
                 .unwrap()
         })

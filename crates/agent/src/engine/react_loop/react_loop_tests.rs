@@ -220,7 +220,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     let context = ToolExecutionContext {
         actor_id: "main".into(),
         actor_is_main: true,
-        turn: crate::caller::TurnAuthority::Main,
+        turn: crate::caller::TurnAuthority::Operator,
         conversation_id: Some("desktop".into()),
         run_id: Some("steer".into()),
         run_pool: Some(pool.clone()),
@@ -249,7 +249,7 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
     }
     for (turn, fenced) in [
         (crate::caller::TurnAuthority::Agent, false),
-        (crate::caller::TurnAuthority::Main, true),
+        (crate::caller::TurnAuthority::Operator, true),
     ] {
         let unsafe_context = ToolExecutionContext {
             turn,
@@ -264,9 +264,13 @@ async fn steering_authority_tracks_only_delivered_messages_of_trusted_run() {
             ..context.clone()
         };
         let mut messages = Vec::new();
-        assert!(inject_steering(&unsafe_context, &mut messages, &[], false)
+        let injected = inject_steering(&unsafe_context, &mut messages, &[], false)
             .await
-            .unwrap());
+            .unwrap();
+        // A fenced operator turn receives the text without gaining authority.
+        // An ordinary bot turn cannot consume operator steering at all.
+        assert_eq!(injected, turn == crate::caller::TurnAuthority::Operator);
+        assert_eq!(messages.len(), if injected { 2 } else { 0 });
         assert!(unsafe_context.operator_messages.read().unwrap().is_empty());
         assert_eq!(unsafe_context.desktop_cli_closed.get().is_some(), fenced);
     }
@@ -296,9 +300,15 @@ fn desktop_file_content_is_dropped_from_archived_and_final_messages() {
             name: "space".into(),
             arguments: serde_json::json!({"action":"write_file","path":"note.md","content":"unique-payload"}),
         },
+        rushdino_common::models::ToolCall {
+            id: "save".into(),
+            name: "artifact".into(),
+            arguments: serde_json::json!({"path":"saved.md","content":"unique-payload"}),
+        },
     ]);
     calls.anthropic_content = Some(vec![
         serde_json::json!({"type":"tool_use","name":"space","input":{"content":"unique-payload","path":"note.md"}}),
+        serde_json::json!({"type":"tool_use","name":"artifact","input":{"content":"unique-payload","path":"saved.md"}}),
     ]);
     let history = completion_transcript(
         vec![
@@ -309,7 +319,31 @@ fn desktop_file_content_is_dropped_from_archived_and_final_messages() {
     );
     let raw = serde_json::to_string(&history).unwrap();
     assert!(!raw.contains("unique-payload"));
-    assert!(raw.contains("note.md") && raw.contains("text:unrelated"));
+    assert!(raw.contains("note.md") && raw.contains("saved.md") && raw.contains("text:unrelated"));
+}
+
+#[test]
+fn isolated_task_uses_restricted_cli_even_without_channel_metadata() {
+    let ctx = ToolExecutionContext {
+        trigger: crate::runtime_context::RunTrigger::Task,
+        turn: crate::caller::TurnAuthority::Background,
+        ..Default::default()
+    };
+    for bridge in [true, false] {
+        assert_eq!(cli_sandbox(&ctx, bridge), CliSandbox::ChannelRestricted);
+    }
+}
+
+#[test]
+fn read_only_playbook_isolates_provider_plugins_with_or_without_bridge() {
+    let ctx = ToolExecutionContext {
+        read_only: true,
+        workspace_override: Some("/tmp/example".into()),
+        ..Default::default()
+    };
+    for bridge in [true, false] {
+        assert_eq!(cli_sandbox(&ctx, bridge), CliSandbox::ChannelRestricted);
+    }
 }
 
 #[test]

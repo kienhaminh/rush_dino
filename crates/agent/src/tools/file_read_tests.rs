@@ -183,7 +183,7 @@ async fn remote_client_read_allows_main_and_teammates_but_blocks_channels() {
     );
 
     let main_ctx = ToolContext {
-        turn: TurnAuthority::Main,
+        turn: TurnAuthority::Operator,
         delegation_depth: 0,
         ..Default::default()
     };

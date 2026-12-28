@@ -112,6 +112,16 @@ async fn heartbeat_wakes_on_pending_backlog_and_cools_down_on_heartbeat_ok() {
     .await
     .unwrap();
     assert_eq!(desktop_msgs, 0);
+    let reply_routes: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM peer_inbox_runs p JOIN bot_messages m ON p.message_id=m.id WHERE m.kind='heartbeat'",
+    )
+    .fetch_one(pool.as_ref())
+    .await
+    .unwrap();
+    assert_eq!(
+        reply_routes, 0,
+        "heartbeat must not recover as a peer reply"
+    );
 
     tokio::time::sleep(std::time::Duration::from_millis(700)).await;
     assert_eq!(harness.requests.lock().unwrap().len(), 1);

@@ -24,6 +24,9 @@ pub struct Segment {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.1, max = 8))]
     speed: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1.35))]
+    zoom: Option<f64>,
 }
 
 impl Segment {
@@ -51,7 +54,13 @@ pub(super) fn interval(from: Option<f64>, to: Option<f64>) -> bool {
     start >= 0.0 && to.is_none_or(|end| end > start)
 }
 
-pub(super) fn cut(path: &str, segments: Vec<Segment>, aspect: Option<CutAspect>) -> Result<Value> {
+pub(super) fn cut(
+    path: &str,
+    segments: Vec<Segment>,
+    aspect: Option<CutAspect>,
+    captions: Option<Vec<rushdino_video::TimedText>>,
+    titles: Option<Vec<rushdino_video::TimedText>>,
+) -> Result<Value> {
     if kind_of(path) != FileKind::Video || !(1..=50).contains(&segments.len()) {
         return Err(AppError::Validation(
             "cut requires a new .rdvideo path and 1 to 50 segments".into(),
@@ -61,15 +70,27 @@ pub(super) fn cut(path: &str, segments: Vec<Segment>, aspect: Option<CutAspect>)
         if !is_plain_path(&part.path)?
             || kind_of(&part.path) != FileKind::Footage
             || !interval(part.from, part.to)
+            || part.zoom.is_some_and(|z| !(1.0..=1.35).contains(&z))
             || part.speed.is_some_and(|s| !(0.1..=8.0).contains(&s))
         {
             return Err(AppError::Validation(format!(
-                "segment {} requires a My Space video file, 0 <= from < to and speed 0.1 to 8",
+                "segment {} requires a My Space video file, 0 <= from < to, speed 0.1 to 8 and zoom 1 to 1.35",
                 index + 1
             )));
         }
     }
-    Ok(json!({"segments":segments, "aspect":aspect}))
+    let duration = Segment::timing(&segments)
+        .and_then(|(_, seconds)| seconds)
+        .map(|seconds| (seconds * 30.0).round() as u64);
+    let mut cut = json!({"segments": segments, "aspect": aspect});
+    for (name, track) in [("captions", captions), ("titles", titles)] {
+        if let Some(track) = track {
+            rushdino_video::TimedText::validate_track(&track, duration)
+                .map_err(|error| AppError::Validation(format!("{name}: {error}")))?;
+            cut[name] = json!(track);
+        }
+    }
+    Ok(cut)
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

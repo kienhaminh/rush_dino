@@ -492,7 +492,7 @@ pub fn has_versions(path: &str) -> bool {
     let frame = path.to_ascii_lowercase();
     is_page(path)
         || is_office(path)
-        || FileKind::from_name(path) == FileKind::Table
+        || matches!(FileKind::from_name(path), FileKind::Doc | FileKind::Table)
         || (frame.ends_with(".svg") && frame.contains(".canvas/"))
 }
 

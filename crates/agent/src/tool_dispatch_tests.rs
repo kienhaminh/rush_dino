@@ -25,7 +25,7 @@ async fn send_user_fixture() -> (ToolRegistry, ToolExecutionContext) {
     registry.register(crate::tools::send_user::SendUserTool::new(Arc::new(pool)));
 
     let mut ctx = desktop_context();
-    ctx.turn = crate::caller::TurnAuthority::Main;
+    ctx.turn = crate::caller::TurnAuthority::Operator;
     ctx.run_id = Some("run-1".to_owned());
     (registry, ctx)
 }
@@ -109,7 +109,7 @@ fn desktop_context() -> ToolExecutionContext {
         space_binding: crate::space_binding::SpaceBinding::None,
         root_run_id: None,
         root_chat: None,
-        parent_context: None,
+        trigger: Default::default(),
         ..Default::default()
     }
 }

@@ -1,4 +1,4 @@
-//! Outgoing channel messages: bots' answers, Main's `send_user` messages in a channel
+//! Outgoing channel messages: bots' answers, bots' `send_user` messages in a channel
 //! conversation, and `channel_send`, each sent at most once (docs/features/channels.md#speaking-out).
 
 use std::{sync::Weak, time::Duration};
@@ -94,7 +94,7 @@ pub(crate) async fn run_outbox_worker(
                         }
                     }
                     if has_channels {
-                        // A run completion notification can land slightly before `inbox_dispatcher`
+                        // A run completion notification can land slightly before the bot event worker
                         // inserts the channel reply row in `agent_messages`, so re-check once after 50ms.
                         pending_recheck = Some(POST_COMMIT_RECHECK);
                         break;
@@ -118,7 +118,7 @@ async fn tick(
     if !has_channels {
         return Ok(None);
     }
-    queue_main_notifications(pool.as_ref()).await?;
+    queue_channel_notifications(pool.as_ref()).await?;
     queue_replies(pool.as_ref()).await?;
     send_pending(pool.as_ref(), platforms).await?;
     super::peer_discussion::dispatch(runtime, platforms).await?;
@@ -133,23 +133,23 @@ async fn tick(
     Ok(next_attempt.map(|ts| Duration::from_secs(ts.saturating_sub(now_unix).max(1) as u64)))
 }
 
-/// Main speaks in a channel conversation through `send_user` and its run outcome.
-async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
-    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
+/// Anchor each notification to the bot that actually ran the channel turn.
+async fn queue_channel_notifications(pool: &SqlitePool) -> Result<()> {
     let rows = sqlx::query(
-        "SELECT un.id, un.text, c.id AS channel_id, \
+        "SELECT un.id, un.text, c.id AS channel_id, b.id AS bot_id, \
             CASE WHEN turn.run_id IS NOT NULL THEN trigger_message.platform_message_id ELSE \
             (SELECT m.platform_message_id FROM channel_messages m \
-             WHERE m.channel_id = c.id AND m.direction = 'in' AND m.bot_id = ?1 AND m.state = 'routed' \
+             WHERE m.channel_id = c.id AND m.direction = 'in' AND m.bot_id = b.id AND m.state = 'routed' \
              ORDER BY m.created_at DESC LIMIT 1) END AS reply_to \
          FROM user_notifications un JOIN channels c ON c.conversation_id = un.conversation_id \
+         LEFT JOIN runtime_runs r ON r.id=un.run_id
+         JOIN bots b ON (r.source='agent:' || b.id OR (r.source IS NULL AND b.is_main=1))
          LEFT JOIN channel_turn_runs turn ON turn.run_id = un.run_id \
          LEFT JOIN channel_messages trigger_message ON trigger_message.id = turn.inbound_id \
              AND trigger_message.channel_id = c.id \
          WHERE NOT EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.source_ref = 'notification:' || un.id) \
-         ORDER BY un.created_at LIMIT ?2",
+         ORDER BY un.created_at LIMIT ?1",
     )
-    .bind(&main_id)
     .bind(BATCH)
     .fetch_all(pool)
     .await?;
@@ -165,7 +165,7 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
         };
         records::Outbound {
             channel_id: &channel_id,
-            bot_id: &main_id,
+            bot_id: row.get("bot_id"),
             text: &text,
             trigger_message_id: reply_to.as_deref(),
             ..Default::default()
@@ -178,7 +178,6 @@ async fn queue_main_notifications(pool: &SqlitePool) -> Result<()> {
 
 /// A bot's final answer to a channel message.
 async fn queue_replies(pool: &SqlitePool) -> Result<()> {
-    let main_id = rushdino_common::bot_identity::main_id(pool).await?;
     let rows = sqlx::query(
         "SELECT am.id, am.from_agent, am.content, c.id AS channel_id,
                 trigger.id AS trigger_id, trigger.platform_message_id AS trigger_message_id,
@@ -224,19 +223,18 @@ async fn queue_replies(pool: &SqlitePool) -> Result<()> {
             next_bot_id: next_bot.as_deref(),
             telegram_reply_to: quote.as_deref(),
         };
-        let already_posted = if bot_id == main_id {
+        let already_posted = {
             sqlx::query_scalar::<_, Option<String>>(
                 "SELECT CASE WHEN EXISTS(SELECT 1 FROM channel_turn_runs WHERE inbound_id=?3)
                  THEN (SELECT un.id FROM channel_turn_runs turn JOIN user_notifications un ON un.run_id=turn.run_id
-                       WHERE turn.inbound_id=?3 AND un.text=?2 ORDER BY un.rowid DESC LIMIT 1)
+                       JOIN runtime_runs r ON r.id=turn.run_id
+                       WHERE turn.inbound_id=?3 AND un.text=?2 AND (r.source='agent:' || ?5 OR (r.source IS NULL AND EXISTS(SELECT 1 FROM bots b WHERE b.id=?5 AND b.is_main=1))) ORDER BY un.rowid DESC LIMIT 1)
                  ELSE (SELECT un.id FROM channel_messages out JOIN user_notifications un ON out.source_ref='notification:' || un.id
-                       WHERE out.channel_id=?1 AND out.direction='out' AND out.reply_to_platform_message_id=?4 AND out.text=?2
+                       WHERE out.channel_id=?1 AND out.bot_id=?5 AND out.direction='out' AND out.reply_to_platform_message_id=?4 AND out.text=?2
                        ORDER BY un.rowid DESC LIMIT 1) END",
             )
-            .bind(&channel_id).bind(&content).bind(&trigger).bind(&trigger_message_id)
+            .bind(&channel_id).bind(&content).bind(&trigger).bind(&trigger_message_id).bind(&bot_id)
             .fetch_one(pool).await?
-        } else {
-            None
         };
         let silent = channel_turn::is_no_reply(&content);
         if let Some(notification) = &already_posted {

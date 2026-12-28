@@ -10,7 +10,6 @@ use sqlx::SqlitePool;
 use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
-    agent_task_memory::AgentTaskMemory,
     conversation::ConversationManager,
     engine::{turn_runner::AgentTurnCtx, AgentConfig},
     jev::JevClient,
@@ -63,7 +62,6 @@ pub struct EngineDeps {
     pub tool_registry: Arc<ToolRegistry>,
     pub skill_manager: Arc<SkillManager>,
     pub agent_manager: Arc<AgentManager>,
-    pub task_memory: Arc<AgentTaskMemory>,
     pub message_store: Arc<AgentMessageStore>,
     pub session_ctx: Arc<SessionToolContext>,
     pub home_dir: std::path::PathBuf,
@@ -126,7 +124,6 @@ pub fn build_engine_deps(
     let skills = Arc::new(
         SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
     );
-    let task_memory = Arc::new(AgentTaskMemory::new(pool.clone()));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
@@ -165,19 +162,6 @@ pub fn build_engine_deps(
         crate::file_state::StalePolicy::default(),
         pool.clone(),
     ));
-    let subagent_runner = Arc::new(super::subagents::SubagentRunner::new(
-        pool.clone(),
-        runtime.clone(),
-        safety.clone(),
-        conversation.clone(),
-        provider.clone(),
-        agent_manager.clone(),
-        process_launcher.processes.clone(),
-        tracer.clone(),
-        spans.clone(),
-        config.clone(),
-        attachment_hydrator.clone(),
-    ));
     let registry = Arc::new(ToolRegistry::new());
     registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
@@ -201,7 +185,6 @@ pub fn build_engine_deps(
         commit_notifier,
         runtimes: registry.runtimes().clone(),
         activity: registry.activity().clone(),
-        subagent_runner: Some(subagent_runner.clone()),
     });
     for contributor in tool_contributors {
         registry.register_contributor(contributor.as_ref());
@@ -226,7 +209,6 @@ pub fn build_engine_deps(
         SessionToolContext::with_external(registry.enabled_tools(), registry.clone())
             .with_tool_metrics(tool_metrics.clone())
     });
-    subagent_runner.bind_tools(&registry, &session_ctx);
     Ok(EngineDeps {
         pool: pool.clone(),
         conversation,
@@ -234,7 +216,6 @@ pub fn build_engine_deps(
         skill_manager: skills,
         agent_manager,
         message_store,
-        task_memory,
         session_ctx,
         home_dir,
         message_notify,

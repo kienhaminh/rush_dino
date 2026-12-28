@@ -22,6 +22,9 @@ pub fn is_dm(actor: &str, id: &str) -> bool {
         && parts.next() == Some(actor)
         && parts.next().is_some_and(|s| s.parse::<u64>().is_ok())
         && parts.next().is_some_and(|s| s.parse::<i64>().is_ok())
+        && parts
+            .next()
+            .is_none_or(|thread| thread.parse::<i64>().is_ok_and(|value| value > 0))
         && parts.next().is_none()
 }
 

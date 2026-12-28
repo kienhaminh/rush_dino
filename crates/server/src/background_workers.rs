@@ -32,6 +32,10 @@ impl AppState {
                     tracing::warn!(%error, "failed to start Telegram pollers");
                 }
 
+                let tasks_runtime = Arc::downgrade(&self.runtime);
+                let tasks_platforms = Arc::downgrade(&self.channel_platforms);
+                self.workers.spawn_cancellable(move |stop| crate::task_dispatch::run(tasks_runtime,tasks_platforms,stop)).await;
+
                 let runtime_weak = Arc::downgrade(&self.runtime);
                 let platforms_weak = Arc::downgrade(&self.channel_platforms);
                 self.workers

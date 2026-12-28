@@ -67,3 +67,57 @@ async fn recovers_offline_completion_once_and_abandons_old_pairings() {
             .unwrap();
     assert_eq!(state, "abandoned");
 }
+
+#[tokio::test]
+async fn direct_reply_tracks_recovery_and_rechecks_pairing_before_claim() {
+    let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+    let bot = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let chat = super::super::dm_address(&bot, 123, 42, Some(17));
+    assert!(rushdino_agent::operator_chat::is_dm(&bot, &chat));
+    assert_ne!(chat, super::super::dm_address(&bot, 123, 42, None));
+    assert_ne!(chat, super::super::dm_address(&bot, 123, 42, Some(18)));
+    sqlx::query("INSERT INTO bot_telegram_connections(agent_id,enabled,allowed_chat_id,state) VALUES (?,1,42,'connected')").bind(&bot).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO conversations(id,title,source,owner_id,kind,created_at,updated_at) VALUES (?,'DM','telegram_dm','local','user','now','now')")
+        .bind(&chat).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,session_id,conversation_id,kind,state,title,provider,model,created_at,updated_at,output_text)
+        VALUES ('initial','s',?1,'assistant','failed','test','p','m','now',datetime('now'),NULL),
+        ('retry','s',?1,'assistant','completed','test','p','m','now','now','recovered')")
+        .bind(&chat).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO telegram_dm_replies(session_id,run_id,conversation_id,bot_id,account_id,chat_id,thread_id,message_id)
+        VALUES ('s','initial',?,?,'123',42,17,'55')").bind(&chat).bind(&bot).execute(&pool).await.unwrap();
+    assert!(super::claim_direct(&pool, &bot, 123)
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("UPDATE telegram_dm_replies SET run_id='retry'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        super::claim_direct(&pool, &bot, 123).await.unwrap(),
+        Some(("s".into(), 42, Some(17), "recovered".into()))
+    );
+    assert!(super::claim_direct(&pool, &bot, 123)
+        .await
+        .unwrap()
+        .is_none());
+    sqlx::query("UPDATE telegram_dm_replies SET state='pending'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE bot_telegram_connections SET allowed_chat_id=999")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(super::claim_direct(&pool, &bot, 123)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT state FROM telegram_dm_replies")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "abandoned"
+    );
+}

@@ -255,7 +255,8 @@ fn is_legacy_root_db_backup(name: &str, active_db_name: &str) -> bool {
 
 /// Expires abandoned `waiting_for_device` / `running` jobs whose deadline has passed,
 /// then deletes terminal (`expired`, `completed`, `cancelled`, `invalidated`) `space_local_jobs`
-/// rows older than 7 days using a sargable `created_at` comparison.
+/// rows older than 7 days. Preserve confirmed saves awaiting publication
+/// and the evidence required by an unfinished Board handoff.
 pub(crate) async fn prune_stale_local_jobs(
     pool: &sqlx::SqlitePool,
 ) -> rushdino_common::Result<u64> {
@@ -276,7 +277,14 @@ pub(crate) async fn prune_stale_local_jobs(
     let result = sqlx::query(
         "DELETE FROM space_local_jobs \
          WHERE state IN ('expired', 'completed', 'cancelled', 'invalidated') \
-           AND created_at <= datetime('now', '-7 days')",
+           AND created_at <= datetime('now', '-7 days')
+           AND NOT (state='completed' AND origin_run_id IS NOT NULL AND link_handled=0 AND (
+               EXISTS(SELECT 1 FROM ready_save_links WHERE id=space_local_jobs.id)
+               OR EXISTS(SELECT 1 FROM tasks t WHERE
+                   (t.coordinator_run_id=space_local_jobs.origin_run_id OR t.admission_run_id=space_local_jobs.origin_run_id)
+                   AND t.revision=1 AND (t.status NOT IN ('done','cancelled') OR EXISTS(
+                       SELECT 1 FROM task_deliveries d WHERE d.task_id=t.task_id AND d.revision=t.revision
+                           AND d.question_id IS NULL AND d.status IN ('pending','sending'))))))",
     )
     .execute(pool)
     .await?;

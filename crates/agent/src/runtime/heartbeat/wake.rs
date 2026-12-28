@@ -1,5 +1,5 @@
 //! Zero-token SQLite backlog gate for persistent-bot Heartbeat wakes.
-//! Checks eligible Main and Peer bots; skips sleeping bots completely when nothing is pending
+//! Checks eligible bots; skips sleeping bots completely when nothing is pending
 //! or when the backlog fingerprint has not changed inside the cooldown window.
 
 use std::collections::HashSet;
@@ -63,53 +63,29 @@ fn noop_backoff_secs(consecutive_noops: i64) -> i64 {
 pub(crate) async fn backlog_snapshot(
     pool: &SqlitePool,
     bot_id: &str,
-    is_main: bool,
     now: DateTime<Utc>,
-) -> Result<Option<BacklogSnapshot>> {
-    backlog_snapshot_with_running(pool, bot_id, is_main, now, &HashSet::new()).await
-}
-
-async fn backlog_snapshot_with_running(
-    pool: &SqlitePool,
-    _bot_id: &str,
-    is_main: bool,
-    now: DateTime<Utc>,
-    _running_bots: &HashSet<String>,
 ) -> Result<Option<BacklogSnapshot>> {
     let now_str = now.to_rfc3339();
     let mut keys: Vec<String> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
 
-    if is_main {
-        let paused: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT p.item_id, COALESCE(b.slug, p.item_id), COALESCE(p.paused_at, p.updated_at) \
-             FROM auto_pause p LEFT JOIN bots b ON b.id = p.item_id \
-             WHERE p.item_kind = 'agent' AND p.paused_at IS NOT NULL \
-             ORDER BY p.item_id LIMIT 25",
-        )
-        .fetch_all(pool)
-        .await?;
-        for (id, slug, at) in paused {
-            keys.push(format!("auto_pause:{id}:{at}"));
-            lines.push(format!("- auto-paused bot @{slug} ({id})"));
-        }
-
-        let failed_routines: Vec<(String, String, String)> = sqlx::query_as(
-            "SELECT id, name, updated_at FROM routines \
-             WHERE last_status = 'failed' AND enabled = 1 \
+    let failed_routines: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT id, name, updated_at FROM routines \
+             WHERE agent_id=?1 AND last_status = 'failed' AND enabled = 1 \
              ORDER BY id LIMIT 25",
-        )
-        .fetch_all(pool)
-        .await?;
-        for (id, name, updated) in failed_routines {
-            keys.push(format!("routine_failed:{id}:{updated}"));
-            lines.push(format!("- failed routine {id}: \"{}\"", clip(&name, 80)));
-        }
+    )
+    .bind(bot_id)
+    .fetch_all(pool)
+    .await?;
+    for (id, name, updated) in failed_routines {
+        keys.push(format!("routine_failed:{id}:{updated}"));
+        lines.push(format!("- failed routine {id}: \"{}\"", clip(&name, 80)));
+    }
 
-        let failed_msgs: Vec<(String, String, String, String)> = sqlx::query_as(
+    let failed_msgs: Vec<(String, String, String, String)> = sqlx::query_as(
             "SELECT m.id, COALESCE(b.slug, m.to_agent), COALESCE(m.failure_reason, ''), m.created_at \
              FROM bot_messages m LEFT JOIN bots b ON b.id = m.to_agent \
-             WHERE m.state = 'failed' \
+             WHERE m.state = 'failed' AND m.to_agent=?2 \
                AND m.from_agent <> 'heartbeat' \
                AND julianday(m.created_at) >= julianday(?1) - 1.0 \
                AND NOT EXISTS ( \
@@ -121,16 +97,15 @@ async fn backlog_snapshot_with_running(
                ) \
              ORDER BY m.id LIMIT 25",
         )
-        .bind(&now_str)
+        .bind(&now_str).bind(bot_id)
         .fetch_all(pool)
         .await?;
-        for (id, slug, reason, at) in failed_msgs {
-            keys.push(format!("msg_failed:{id}:{at}"));
-            lines.push(format!(
-                "- failed inbox message {id} for @{slug}: {}",
-                clip(&reason, 80)
-            ));
-        }
+    for (id, slug, reason, at) in failed_msgs {
+        keys.push(format!("msg_failed:{id}:{at}"));
+        lines.push(format!(
+            "- failed inbox message {id} for @{slug}: {}",
+            clip(&reason, 80)
+        ));
     }
 
     if keys.is_empty() {
@@ -163,7 +138,9 @@ async fn bot_is_busy(pool: &SqlitePool, bot_id: &str, is_main: bool) -> Result<b
              WHERE state NOT IN ('completed', 'failed', 'aborted') \
                AND (source = 'agent:' || ?1 \
                     OR source = 'heartbeat:' || ?1 \
-                    OR (?2 = 1 AND (source IS NULL OR source = 'recovery'))) \
+                    OR ((source IS NULL OR source = 'recovery') AND (conversation_id='desktop-peer:' || ?1 \
+                        OR conversation_id LIKE 'telegram-dm:' || ?1 || ':%' \
+                        OR (?2=1 AND EXISTS(SELECT 1 FROM conversations c WHERE c.id=runtime_runs.conversation_id AND c.source NOT IN ('desktop_peer','telegram_dm')))))) \
          )",
     )
     .bind(bot_id)
@@ -202,12 +179,12 @@ pub async fn sweep_and_enqueue_wakes_with_processes(
     let bots = sqlx::query(
         "SELECT b.id, b.is_main \
          FROM bots b \
-         WHERE (b.is_main = 1 OR b.inbox_enabled = 1) \
+         WHERE b.inbox_enabled = 1 \
            AND NOT EXISTS ( \
                SELECT 1 FROM auto_pause p \
                WHERE p.item_kind = 'agent' AND p.item_id = b.id AND p.paused_at IS NOT NULL \
            ) \
-         ORDER BY b.is_main DESC, b.id ASC",
+         ORDER BY b.id ASC",
     )
     .fetch_all(pool)
     .await?;
@@ -225,9 +202,7 @@ pub async fn sweep_and_enqueue_wakes_with_processes(
         if running_bots.contains(&bot_id) || bot_is_busy(pool, &bot_id, is_main).await? {
             continue;
         }
-        let Some(snapshot) =
-            backlog_snapshot_with_running(pool, &bot_id, is_main, now, running_bots).await?
-        else {
+        let Some(snapshot) = backlog_snapshot(pool, &bot_id, now).await? else {
             continue;
         };
         let fingerprint = snapshot.fingerprint;

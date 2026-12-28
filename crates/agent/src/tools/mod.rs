@@ -2,6 +2,7 @@ pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
+pub mod bot_search;
 pub mod context_map;
 pub mod file_edit;
 pub mod file_read;
@@ -21,7 +22,7 @@ pub mod runtime;
 pub mod send_user;
 pub mod skill_load;
 pub mod skill_search;
-pub mod subagent;
+pub mod tasks;
 pub mod update_plan;
 pub mod web_fetch;
 pub mod web_search;
@@ -90,7 +91,6 @@ pub struct BuiltinToolContributor {
     pub commit_notifier: Arc<crate::ConversationCommitNotifier>,
     pub runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
     pub activity: Arc<crate::tool_activity::ToolActivityLog>,
-    pub subagent_runner: Option<Arc<crate::engine::subagents::SubagentRunner>>,
 }
 
 impl ToolContributor for BuiltinToolContributor {
@@ -99,7 +99,7 @@ impl ToolContributor for BuiltinToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
-        let mut tools: Vec<Arc<dyn Tool>> = vec![
+        vec![
             Arc::new(
                 WebSearchTool::new(
                     self.tinyfish_search_endpoint.clone(),
@@ -154,6 +154,13 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(ContextMapTool::new(self.pool.clone())),
+            Arc::new(bot_search::BotSearchTool {
+                pool: self.pool.clone(),
+            }),
+            Arc::new(tasks::TasksTool {
+                pool: self.pool.clone(),
+                bots: self.agent_manager.clone(),
+            }),
             Arc::new(MessageBotTool::new(
                 self.message_store.clone(),
                 self.agent_manager.clone(),
@@ -198,11 +205,7 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_pool(self.pool.clone())
                     .with_runtimes(self.runtimes.clone()),
             ),
-        ];
-        if let Some(runner) = &self.subagent_runner {
-            tools.push(Arc::new(subagent::SubagentTool::new(runner.clone())));
-        }
-        tools
+        ]
     }
 }
 
@@ -237,6 +240,7 @@ fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
     check_schema::<app_guide::AppGuideTool>();
     check_schema::<bash::ShellExecTool>();
+    check_schema::<bot_search::BotSearchTool>();
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
     check_schema::<generate_image::GenerateImageTool>();
@@ -247,6 +251,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<group_chat::GroupChatTool>();
     check_schema::<manage_bots::ManageBotsTool>();
     check_schema::<memory::MemoryTool>();
+    check_schema::<tasks::TasksTool>();
     check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();
     check_schema::<render_ui::RenderUiTool>();
@@ -255,7 +260,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<send_user::SendUserTool>();
     check_schema::<skill_load::SkillLoadTool>();
     check_schema::<skill_search::SkillSearchTool>();
-    check_schema::<subagent::SubagentTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();

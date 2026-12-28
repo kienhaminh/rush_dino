@@ -49,6 +49,7 @@ struct Job {
     id: String,
     path: String,
     local_id: String,
+    parent_local_id: Option<String>,
     size: u64,
     modified_at: String,
     lease_id: String,
@@ -92,6 +93,8 @@ pub(super) struct RetouchAsk {
 #[derive(Deserialize, Clone)]
 struct TextEdits {
     edits: Vec<EditSpec>,
+    #[serde(flatten)]
+    section: local_versions::sections::Target,
 }
 /// What cells of a workbook get, each by its name.
 #[derive(Deserialize, Clone)]
@@ -172,15 +175,35 @@ fn completed_entry(api: &ApiClient, space: &str, root: &Path, path: &str) -> Opt
         return None;
     }
     let (raw_id, size, modified_at, is_file) = local_disk::inspect_created(root, path).ok()?;
+    Some(entry_metadata(
+        api,
+        space,
+        path,
+        raw_id,
+        size,
+        modified_at,
+        is_file,
+    ))
+}
+
+fn entry_metadata(
+    api: &ApiClient,
+    space: &str,
+    path: &str,
+    raw_id: String,
+    size: u64,
+    modified_at: String,
+    is_file: bool,
+) -> Value {
     let id = api.stable_id(space, &raw_id).unwrap_or(raw_id);
     let kind = local_disk::kind_of(path, !is_file);
-    Some(json!({
+    json!({
         "id": id,
         "path": path,
         "kind": kind,
         "size": is_file.then_some(size),
         "modifiedAt": modified_at,
-    }))
+    })
 }
 
 async fn space_root_async(api: &ApiClient, space: &str) -> Result<PathBuf, ApiError> {
@@ -215,7 +238,17 @@ impl Job {
             api.local_scope(&format!("{space}/{}", self.id))
         ))
     }
+    #[cfg(test)]
     fn create_once(&self, root: &Path, receipt: &Path) -> Result<String, String> {
+        self.create_under(root, receipt, None)
+    }
+
+    fn create_under(
+        &self,
+        root: &Path,
+        receipt: &Path,
+        expected_parent: Option<(&str, &str)>,
+    ) -> Result<String, String> {
         use crate::models::spaces::NewFileKind;
         if self.size != 0 || !self.modified_at.is_empty() {
             return Err("Invalid create revision".into());
@@ -231,6 +264,11 @@ impl Job {
             "folder" => (None, None),
             _ => return Err("Invalid create template".into()),
         };
+        if kind.is_none()
+            && (self.path.is_empty() || local_disk::kind_of(&self.path, true) != FileKind::Folder)
+        {
+            return Err("Invalid folder destination".into());
+        }
         let leaf = self.path.rsplit('/').next().unwrap_or("");
         if let Some(suffix) = suffix
             && (!leaf.to_ascii_lowercase().ends_with(suffix) || leaf.len() <= suffix.len())
@@ -241,10 +279,30 @@ impl Job {
             kind.is_some_and(|k| !matches!(k, NewFileKind::Canvas | NewFileKind::Slides));
         let intent = json!({"phase":"intent","template":self.local_id,"path":self.path});
         let signature = |output| json!({"template":self.local_id,"path":self.path,"output":output});
-        if let Ok(output) = local_disk::inspect_created(root, &self.path) {
+        let existing = if kind.is_none() {
+            local_disk::folder_output(root, &self.path, expected_parent, false)
+        } else {
+            local_disk::inspect_created(root, &self.path)
+        };
+        if let Ok(output) = existing {
             let saved = std::fs::read(receipt)
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            // Folder contents can change between retries, but its identity must match.
+            if kind.is_none() {
+                if output.3
+                    || saved.as_ref().is_some_and(|prior| {
+                        prior != &intent
+                            && (prior["template"] != "folder"
+                                || prior["path"] != self.path
+                                || prior["output"][0] != output.0)
+                    })
+                {
+                    return Err("Folder destination changed or is a file".into());
+                }
+                local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
+                return Ok(self.path.clone());
+            }
             if saved == Some(signature(output.clone())) {
                 return Ok(self.path.clone());
             }
@@ -256,20 +314,26 @@ impl Job {
         }
         local_spaces::save(receipt, &intent).map_err(|e| e.message)?;
         let created = if let Some(kind) = kind {
-            local_disk::create_file(root, &self.path, kind)
+            local_disk::create_file(root, &self.path, kind).map(|_| None)
         } else {
-            local_disk::create_folder(root, &self.path)
+            local_disk::folder_output(root, &self.path, expected_parent, true).map(Some)
         };
-        if let Err(e) = created {
-            let _ = std::fs::remove_file(receipt);
-            return Err(e);
-        }
-        let output = local_disk::inspect_created(root, &self.path)?;
+        let output = match created {
+            Ok(Some(output)) => output,
+            Ok(None) => local_disk::inspect_created(root, &self.path)?,
+            Err(e) => {
+                let _ = std::fs::remove_file(receipt);
+                return Err(e);
+            }
+        };
         local_spaces::save(receipt, &signature(output)).map_err(|e| e.message)?;
         Ok(self.path.clone())
     }
     /// The lines asked for, what the formulas in them give, and the revision they are of.
-    fn read(&self, root: &Path) -> Result<(text_part::Part, Option<String>, String), String> {
+    fn read(
+        &self,
+        root: &Path,
+    ) -> Result<(text_part::Part, Option<String>, String, Option<Value>), String> {
         let ask = self.request.clone().unwrap_or_default();
         let before = local_disk::inspect(root, &self.path)?;
         let text = if local_document::is_document(&self.path) {
@@ -292,7 +356,14 @@ impl Job {
             FileKind::Table => given::given(&text, part.from, part.to, MAX_VALUES_BYTES),
             _ => None,
         };
-        Ok((part, values, after.2))
+        let regions = if FileKind::from_name(&self.path) == FileKind::Doc {
+            Some(local_versions::sections::describe(
+                root, &self.path, &text, &after.2, part.from, part.to,
+            )?)
+        } else {
+            None
+        };
+        Ok((part, values, after.2, regions))
     }
     fn is_pdf(&self) -> bool {
         FileKind::from_name(&self.path) == FileKind::Pdf
@@ -548,7 +619,7 @@ impl ApiClient {
             if !local_access_async(self, space, token).await {
                 break;
             }
-            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true,"supportsVideoEditing":true,"supportsFiles":true});
+            let request = json!({"action":"claim","token":token,"botAccess":true,"supportsCreate":true,"supportsLook":true,"supportsVideo":true,"supportsVideoEditing":true,"supportsFiles":true,"supportsMarkdownSections":true});
             let claim: Claim = self.post_json(&route, Some(&request)).await?;
             let Some(job) = claim.job else { break };
             if !local_access_async(self, space, token).await {
@@ -587,6 +658,8 @@ impl ApiClient {
                 let Some(made) = wanted.during(job.make(self, space, &root)).await else {
                     continue;
                 };
+                let conflict = Arc::new(Mutex::new(None));
+                let details = conflict.clone();
                 let changed = match made {
                     Err(why) => Err(why),
                     Ok(made) => {
@@ -599,6 +672,10 @@ impl ApiClient {
                             root.clone(),
                             revoked.clone(),
                         );
+                        let stop = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+                        let stopped = stop.0.clone();
+                        let renewal = lease.clone();
+                        let endpoint = route.clone();
                         let work = self.disk_inner(space, true, false, move |current| {
                             if cancel.load(Ordering::Acquire)
                                 || current != expected
@@ -606,7 +683,32 @@ impl ApiClient {
                             {
                                 return Err("Local access changed".into());
                             }
+                            // This runs in spawn_blocking after waiting for the disk gate and
+                            // preparing the final bytes. Bound time spent holding that gate.
+                            let authorize = || {
+                                let answer = tokio::runtime::Handle::current().block_on(async {
+                                    tokio::time::timeout(
+                                        Duration::from_secs(10),
+                                        api.post_json::<Value>(&endpoint, Some(&renewal)),
+                                    )
+                                    .await
+                                });
+                                if !matches!(answer,Ok(Ok(ref reply)) if reply["ok"]==true)
+                                    || stopped.load(Ordering::Acquire)
+                                    || cancel.load(Ordering::Acquire)
+                                    || !api.local_access(&id, &tok)
+                                    || api.local_space_root(&id).as_deref().ok() != Some(current)
+                                {
+                                    return Err(
+                                        "The device could not confirm this operation before saving"
+                                            .to_owned(),
+                                    );
+                                }
+                                Ok(())
+                            };
                             let place = Place {
+                                conflict: Some(&details),
+                                authorize: Some(&authorize),
                                 api: &api,
                                 space: &id,
                                 root: current,
@@ -615,9 +717,41 @@ impl ApiClient {
                             let done = task.change_once(place, made)?;
                             let entry = match task.arranges() {
                                 true => None,
+                                false if task.is_new_write() => task.confirm_write(place)?,
                                 false => completed_entry(&api, &id, current, &done.path),
                             };
-                            Ok((done, entry))
+                            if task.local_id == "folder"
+                                && !local_spaces::is_canvas_child(&done.path)
+                            {
+                                task.write_parent(place)?;
+                                let held: Value = serde_json::from_slice(
+                                    &std::fs::read(&receipt).map_err(|e| e.to_string())?,
+                                )
+                                .map_err(|e| e.to_string())?;
+                                let raw = held["output"][0]
+                                    .as_str()
+                                    .ok_or("Missing folder identity")?;
+                                let stable = api.stable_id(&id, raw).map_err(|e| e.message)?;
+                                if entry
+                                    .as_ref()
+                                    .is_none_or(|e| e["kind"] != "folder" || e["id"] != stable)
+                                {
+                                    return Err("Folder changed before confirmation".into());
+                                }
+                            }
+                            let region = if let Some(edit) = &task.edit
+                                && FileKind::from_name(&task.path) == FileKind::Doc
+                            {
+                                Some(edit.section.receipt(
+                                    current,
+                                    &task.path,
+                                    &task.id,
+                                    entry.as_ref().ok_or("Cannot verify saved file")?,
+                                )?)
+                            } else {
+                                None
+                            };
+                            Ok((done, entry, region))
                         });
                         match wanted.during(work).await {
                             Some(changed) => changed.map_err(|e| e.message),
@@ -626,7 +760,10 @@ impl ApiClient {
                     }
                 };
                 match changed {
-                    Ok((done, entry)) => {
+                    Ok((done, entry, region)) => {
+                        if let Some(region) = region {
+                            more.insert("changedRegion".into(), region);
+                        }
                         inline_entry = entry;
                         if !done.notes.is_empty() {
                             more.insert("notes".into(), json!(done.notes));
@@ -652,6 +789,11 @@ impl ApiClient {
                         done.path
                     }
                     Err(why) => {
+                        if let Ok(mut details) = conflict.lock()
+                            && let Some(info) = details.take()
+                        {
+                            more.insert("conflict".into(), info);
+                        }
                         more.insert("reason".into(), json!(why));
                         "failed".into()
                     }
@@ -671,13 +813,16 @@ impl ApiClient {
                 match job.kind.as_str() {
                     "check" => "available".to_string(),
                     "read" => {
-                        let (dir, task) = (root.clone(), job.clone());
-                        match tokio::task::spawn_blocking(move || task.read(&dir))
+                        let task = job.clone();
+                        match self
+                            .disk_inner(space, false, false, move |dir| task.read(dir))
                             .await
-                            .map_err(|e| e.to_string())
-                            .flatten()
+                            .map_err(|e| e.message)
                         {
-                            Ok((part, values, rev)) => {
+                            Ok((part, values, rev, regions)) => {
+                                if let Some(regions) = regions {
+                                    more.insert("regions".into(), regions);
+                                }
                                 read_rev = Some(rev);
                                 if let Some(values) = values {
                                     more.insert("values".into(), json!(values));
@@ -864,6 +1009,18 @@ impl ApiClient {
                     _ => break,
                 }
             };
+            // Conflict excerpts obey the same release checks as a read.
+            if more.contains_key("conflict") {
+                if !local_access_async(self, space, token).await || revoked.load(Ordering::Acquire)
+                {
+                    break;
+                }
+                match self.post_json::<Value>(&route, Some(&lease)).await {
+                    Ok(_) => {}
+                    Err(e) if e.status_code == Some(409) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
             if matches!(
                 job.kind.as_str(),
                 "read" | "look" | "frames" | "sound" | "verify"
@@ -927,6 +1084,7 @@ mod tests {
             kind: "create".into(),
             id: uuid::Uuid::new_v4().to_string(),
             path: path.into(),
+            parent_local_id: None,
             local_id: template.into(),
             size: 0,
             modified_at: String::new(),
@@ -951,7 +1109,6 @@ mod tests {
             ("video", "Test.rdvideo"),
             ("canvas", "Test.canvas"),
             ("svg_frame", "Test.svg"),
-            ("folder", "Folder"),
         ] {
             let job = create_job(path, template);
             let receipt = local_spaces::directory().join(format!("test-{}", job.id));
@@ -967,6 +1124,57 @@ mod tests {
             }
             std::fs::remove_file(&receipt).unwrap();
             assert!(job.create_once(&root_path, &receipt).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn create_folder_reuses_only_a_real_directory_and_reports_its_identity() {
+        let api = ApiClient::new("http://127.0.0.1:1", &"75".repeat(32)).unwrap();
+        let space = api.personal_space().await.unwrap().id;
+        let root = api.local_space_root(&space).unwrap();
+        let path = "QA49";
+        let first = create_job(path, "folder");
+        first
+            .create_once(&root, &first.receipt_path(&api, &space))
+            .unwrap();
+        let raw = local_disk::identity(&root, path).unwrap();
+        let job = create_job(path, "folder");
+        let receipt = job.receipt_path(&api, &space);
+        assert_eq!(job.create_once(&root, &receipt).unwrap(), path);
+        std::fs::write(root.join("QA49/notes.md"), "keep").unwrap();
+        assert_eq!(job.create_once(&root, &receipt).unwrap(), path);
+        let other = create_job(path, "folder");
+        other
+            .create_once(&root, &other.receipt_path(&api, &space))
+            .unwrap();
+        let entry = completed_entry(&api, &space, &root, path).unwrap();
+        assert_eq!(entry["id"], raw);
+        assert_eq!(entry["kind"], "folder");
+        assert_eq!(entry["path"], path);
+        assert!(entry["modifiedAt"].is_string());
+        assert!(entry["size"].is_null());
+        std::fs::rename(root.join(path), root.join("original")).unwrap();
+        std::fs::create_dir(root.join(path)).unwrap();
+        assert!(job.create_once(&root, &receipt).is_err());
+        let reject = |path: &str| {
+            let job = create_job(path, "folder");
+            assert!(
+                job.create_once(&root, &job.receipt_path(&api, &space))
+                    .is_err(),
+                "{path}"
+            );
+        };
+        reject("original/notes.md");
+        assert_eq!(
+            std::fs::read_to_string(root.join("original/notes.md")).unwrap(),
+            "keep"
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("original"), root.join("alias")).unwrap();
+            reject("alias");
+            reject("alias/nested");
+            assert!(!root.join("original/nested").exists());
         }
     }
 
@@ -1015,6 +1223,8 @@ mod tests {
         let run = |job: &Job| {
             let receipt = job.receipt_path(&api, &space);
             let place = Place {
+                conflict: None,
+                authorize: None,
                 api: &api,
                 space: &space,
                 root: &root,
@@ -1055,6 +1265,8 @@ mod tests {
         let before = std::fs::read(root.join("talk.mp4")).unwrap();
         let receipt = root.join(".receipt");
         let place = Place {
+            conflict: None,
+            authorize: None,
             api: &api,
             space: "s",
             root: &root,
@@ -1141,6 +1353,8 @@ mod tests {
         let run = |job: &Job| {
             let receipt = job.receipt_path(&api, &space);
             let place = Place {
+                conflict: None,
+                authorize: None,
                 api: &api,
                 space: &space,
                 root: &root,
@@ -1189,14 +1403,14 @@ mod tests {
                 .extend(more.as_object().unwrap().clone());
             serde_json::from_value::<Job>(job).unwrap()
         };
-        let (whole, _, _) = job(json!({})).read(&root).unwrap();
+        let (whole, _, _, _) = job(json!({})).read(&root).unwrap();
         assert_eq!(
             whole.text,
             "--- Slide 1 of 2 ---\nOne\n\n--- Slide 2 of 2 ---\nTwo"
         );
         for (offset, text, from) in [(0, "--- Slide 2 of 2 ---\nTwo", 4), (4, "Two", 5)] {
             let ask = json!({"offset":offset,"limit":null,"page":2});
-            let (part, _, _) = job(json!({ "request": ask })).read(&root).unwrap();
+            let (part, _, _, _) = job(json!({ "request": ask })).read(&root).unwrap();
             assert_eq!((part.text.as_str(), part.from, part.total), (text, from, 5));
         }
         let past = job(json!({"request":{"page":3}})).read(&root).unwrap_err();
@@ -1205,6 +1419,8 @@ mod tests {
         let job = job(json!({"write":{"content":"new","revision":"rev"}}));
         let receipt = job.receipt_path(&api, "s");
         let place = Place {
+            conflict: None,
+            authorize: None,
             api: &api,
             space: "s",
             root: &root,
@@ -1239,6 +1455,7 @@ mod tests {
             kind: "read".into(),
             id: uuid::Uuid::new_v4().to_string(),
             path: "Deck.canvas/Home.svg".into(),
+            parent_local_id: None,
             local_id: "canvas-child".into(),
             size: 0,
             modified_at: String::new(),
@@ -1340,6 +1557,7 @@ mod tests {
             kind: "create".into(),
             id: job_id.clone(),
             path: "retry.md".into(),
+            parent_local_id: None,
             local_id: "write:retry".into(),
             size: 0,
             modified_at: String::new(),
@@ -1357,6 +1575,8 @@ mod tests {
         };
         let receipt = job.receipt_path(&api, "s");
         let place = Place {
+            conflict: None,
+            authorize: None,
             api: &api,
             space: "s",
             root: &root_path,
@@ -1396,8 +1616,8 @@ mod tests {
         );
         let renew_count = all.iter().filter(|e| e["action"] == "renew").count();
         assert_eq!(
-            renew_count, 1,
-            "should not send redundant 2nd renew on write"
+            renew_count, 2,
+            "check the lease before preparation and again just before saving"
         );
         let complete = all.iter().find(|e| e["action"] == "complete").unwrap();
         assert_eq!(complete["result"], "retry.md");
@@ -1437,11 +1657,12 @@ mod tests {
         assert!(saved.get("output").is_some(), "receipt should be upgraded");
         let _ = std::fs::remove_file(&receipt);
 
-        // Same recovery path for write_once verifying content SHA-256.
+        // A digest alone cannot establish that the file came from this job.
         let wjob = Job {
             kind: "create".into(),
             id: uuid::Uuid::new_v4().to_string(),
             path: "note.md".into(),
+            parent_local_id: None,
             local_id: "write:note".into(),
             size: 0,
             modified_at: String::new(),
@@ -1467,13 +1688,19 @@ mod tests {
         });
         local_spaces::save(&wreceipt, &wintent).unwrap();
         let place = Place {
+            conflict: None,
+            authorize: None,
             api: &api,
             space: "s",
             root: &root_path,
             receipt: &wreceipt,
         };
         let done = wjob.write_once(place, wjob.write.as_ref().unwrap());
-        assert_eq!(done.unwrap().path, "note.md");
+        assert!(done.unwrap_err().contains("Missing write receipt"));
+        assert_eq!(
+            std::fs::read_to_string(root_path.join("note.md")).unwrap(),
+            "expected body"
+        );
         let _ = std::fs::remove_file(&wreceipt);
     }
 
@@ -1544,7 +1771,8 @@ mod tests {
                                 }
                                 return (StatusCode::OK, Json(json!({"job": null})));
                             }
-                            if req["action"] == "renew" && req["leaseId"] == "stale-lease" {
+                            if req["action"] == "renew" && req["leaseId"] == "stale-lease"
+                                && events.lock().unwrap().iter().filter(|e|e["action"]=="renew" && e["leaseId"]=="stale-lease").count()==2 {
                                 return (
                                     StatusCode::CONFLICT,
                                     Json(json!({"error": "cancelled"})),
@@ -1573,9 +1801,23 @@ mod tests {
         let all = events.lock().unwrap();
         let doc_rev =
             all.iter().find(|e| e["action"] == "link").unwrap()["entries"][0]["modifiedAt"].clone();
-        let complete = all.iter().find(|e| e["action"] == "complete").unwrap();
+        assert!(!root.path().join("skip.md").exists());
+        assert_eq!(
+            all.iter()
+                .filter(|e| e["action"] == "renew" && e["leaseId"] == "stale-lease")
+                .count(),
+            2
+        );
+        let complete = all
+            .iter()
+            .find(|e| e["action"] == "complete" && e["leaseId"] == "good-lease")
+            .unwrap();
         assert_eq!(complete["result"], "text:hello bot");
         assert_eq!(complete["modifiedAt"], doc_rev);
+        assert_eq!(complete["regions"][0]["start_line"], 1);
+        assert_eq!(complete["regions"][0]["end_line"], 1);
+        assert!(complete["regions"][0]["region_id"].is_string());
+        assert!(complete["regions"][0]["region_hash"].is_string());
         server.abort();
     }
 }
