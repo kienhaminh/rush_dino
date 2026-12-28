@@ -536,7 +536,6 @@ mod authority {
                 runtime,
                 system_broker: Arc::new(TestBroker),
                 jev: None,
-                decisions: None,
                 tracing_config: TracingConfig::default(),
                 trace_secrets: Vec::new(),
                 shared_redactor: None,

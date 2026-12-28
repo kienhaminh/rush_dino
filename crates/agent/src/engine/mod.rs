@@ -24,7 +24,6 @@ pub mod background_model;
 pub mod background_processes;
 pub mod context;
 pub mod conversations;
-pub mod decisions;
 pub mod deps;
 pub mod fresh_bootstrap;
 pub mod live_stream;

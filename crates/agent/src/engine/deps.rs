@@ -37,7 +37,6 @@ pub struct EngineBuildInput {
     pub runtime: Arc<AgentRuntime>,
     pub system_broker: SharedSystemBroker,
     pub jev: Option<Arc<JevClient>>,
-    pub decisions: Option<Arc<crate::engine::decisions::DecisionsClient>>,
     pub tracing_config: rushdino_common::config::TracingConfig,
     pub trace_secrets: Vec<String>,
     /// Optional live shared redactor owned by the server runtime so credential updates apply without rebuild.
@@ -91,7 +90,6 @@ pub fn build_engine_deps(
         runtime,
         system_broker,
         jev,
-        decisions: _,
         tracing_config,
         trace_secrets,
         shared_redactor,

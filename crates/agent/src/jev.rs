@@ -9,34 +9,6 @@ const DEFAULT_ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 pub const MODEL: &str = "jev-latest";
 const MAX_QUESTIONS: usize = 32;
 
-pub fn feedback_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        "feedback".to_owned(),
-        json!({
-            "type": "noul",
-            "instructions": include_str!("../../catalog/prompts/jobs/judge/feedback.md"),
-            "criteria": {
-                "true": include_str!("../../catalog/prompts/jobs/judge/feedback-true.md"),
-                "false": include_str!("../../catalog/prompts/jobs/judge/feedback-false.md")
-            }
-        }),
-    )])
-}
-
-pub fn faithfulness_questions() -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        "faithful".to_owned(),
-        json!({
-            "type": "noul",
-            "instructions": include_str!("../../catalog/prompts/jobs/judge/faithful.md"),
-            "criteria": {
-                "true": include_str!("../../catalog/prompts/jobs/judge/faithful-true.md"),
-                "false": include_str!("../../catalog/prompts/jobs/judge/faithful-false.md")
-            }
-        }),
-    )])
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChannelReplyScores {
     pub needs_bot_response: f64,

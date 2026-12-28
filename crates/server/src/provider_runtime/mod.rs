@@ -7,8 +7,7 @@ pub(crate) mod subscriptions;
 use std::sync::{atomic::Ordering, Arc};
 
 use rushdino_agent::{
-    engine::decisions::DecisionsClient, engine_deps::EngineBuildInput, jev::JevClient, AgentConfig,
-    AgentEngine, ToolContributor,
+    engine_deps::EngineBuildInput, jev::JevClient, AgentConfig, AgentEngine, ToolContributor,
 };
 use rushdino_common::{
     config::{AuthMethod, Provider},
@@ -102,20 +101,6 @@ pub async fn refresh_runtime_from_disk(
                         .ok()
                         .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
                 });
-            let decisions = credentials
-                .openai_decisions_api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .and_then(|key| {
-                    DecisionsClient::new(key)
-                        .inspect_err(|_| {
-                            tracing::warn!("could not initialize OpenAI Decisions for Dreaming")
-                        })
-                        .ok()
-                })
-                .map(|client| Arc::new(client.with_usage_store(service_usage.clone())));
-
             let auth_method = if provider.is_cli_headless() {
                 AuthMethod::Cli
             } else {
@@ -179,7 +164,6 @@ pub async fn refresh_runtime_from_disk(
                     runtime: runtime.agent_runtime(),
                     system_broker: runtime.system_broker(),
                     jev,
-                    decisions,
                     tracing_config: config.tracing.clone(),
                     trace_secrets: credentials.secret_values(),
                     shared_redactor: Some(runtime.redactor().clone()),
