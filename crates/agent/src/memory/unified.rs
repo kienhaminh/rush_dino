@@ -71,28 +71,128 @@ pub(crate) async fn relevant(
     query: &str,
     limit: usize,
 ) -> Result<Vec<MemoryItem>> {
-    let candidates = search(pool, scopes, query, 32).await?;
+    let candidates = search(pool, scopes, &recall_query(query), 32).await?;
+    Ok(local(candidates, query, limit))
+}
+
+// unicode61 keeps crossed D distinct. Append alternatives after the original
+// terms so the FTS term cap never displaces an existing search term.
+fn recall_query(query: &str) -> String {
+    let mut expanded = query.to_owned();
+    for word in query.split(|c: char| !c.is_alphanumeric()) {
+        let mut chars = word.chars();
+        let alternate = match chars.next() {
+            Some('d' | 'D') => 'đ',
+            Some('đ' | 'Đ') => 'd',
+            _ => continue,
+        };
+        expanded.push(' ');
+        expanded.push(alternate);
+        expanded.push_str(chars.as_str());
+    }
+    expanded
+}
+
+fn local(candidates: Vec<MemoryItem>, query: &str, limit: usize) -> Vec<MemoryItem> {
     let request = words(query);
-    Ok(candidates
-        .into_iter()
-        .filter(|item| {
-            let topic = words(&item.attribute);
-            let terms = if item.kind == "lesson" && topic.len() >= 2 {
-                topic
+    let mut ranked = Vec::new();
+    let mut strongest = 0;
+    for item in candidates {
+        let topic = words(&item.attribute);
+        let terms = if item.kind == "lesson" && topic.len() >= 2 {
+            topic
+        } else {
+            words(&item.content)
+        };
+        let (score, diverges) =
+            if item.kind == "pin" || item.provenance.starts_with("operator:group:") {
+                // Operator instructions keep their independent lexical eligibility.
+                if !overlaps(&request, &terms) {
+                    continue;
+                }
+                (usize::MAX, false)
             } else {
-                words(&item.content)
+                let evidence = topic_score(&request, &terms);
+                strongest = strongest.max(evidence.0);
+                evidence
             };
-            overlaps(&request, &terms)
-        })
+        if score > 0 {
+            ranked.push((score, diverges, item));
+        }
+    }
+    // A short shared name alone is weak evidence when another note also
+    // matches the surrounding activity. Allow one word of variation.
+    ranked.retain(|&(score, diverges, _)| {
+        score >= strongest || (!diverges && score + 1 == strongest)
+    });
+    // Preserve the FTS order for equal scores.
+    ranked.sort_by_key(|(score, _, _)| std::cmp::Reverse(*score));
+    ranked
+        .into_iter()
         .take(limit)
-        .collect())
+        .map(|(_, _, item)| item)
+        .collect()
 }
 
 fn words(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
+    // Match unicode61's Vietnamese vowel folding, plus crossed D. This only
+    // affects candidates already returned by FTS.
+    text.to_lowercase()
+        .chars()
+        .filter_map(|c| {
+            Some(match c {
+                'à' | 'á' | 'â' | 'ã' | 'ă' | 'ạ'..='ặ' => 'a',
+                'è' | 'é' | 'ê' | 'ẹ'..='ệ' => 'e',
+                'ì' | 'í' | 'ĩ' | 'ỉ' | 'ị' => 'i',
+                'ò' | 'ó' | 'ô' | 'õ' | 'ơ' | 'ọ'..='ợ' => 'o',
+                'ù' | 'ú' | 'ũ' | 'ư' | 'ụ'..='ự' => 'u',
+                'ý' | 'ỳ'..='ỹ' => 'y',
+                'đ' => 'd',
+                '\u{300}'..='\u{303}' | '\u{306}' | '\u{309}' | '\u{31b}' | '\u{323}' => {
+                    return None
+                }
+                other => other,
+            })
+        })
+        .collect::<String>()
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
+        .map(str::to_owned)
         .collect()
+}
+
+// Prefer longer contiguous evidence anywhere in the label or free text.
+// Different continuations may indicate conflicting names. Reject isolated
+// divergent pairs and flag longer divergent matches for comparison with peers.
+fn topic_score(request: &[String], topic: &[String]) -> (usize, bool) {
+    if request.len().min(topic.len()) < 2 {
+        return (usize::from(overlaps(request, topic)), false);
+    }
+    let mut best = (0, false);
+    for (i, pair) in request.windows(2).enumerate() {
+        for (j, other) in topic.windows(2).enumerate() {
+            if pair != other {
+                continue;
+            }
+            let len = 2 + request[i + 2..]
+                .iter()
+                .zip(&topic[j + 2..])
+                .take(6)
+                .take_while(|(a, b)| a == b)
+                .count();
+            if len == 8 {
+                return (len, false);
+            }
+            let diverges = i + len < request.len() && j + len < topic.len();
+            if len == 2 && diverges {
+                continue;
+            }
+            if len > best.0 || (len == best.0 && !diverges) {
+                best = (len, diverges);
+            }
+        }
+    }
+    best
 }
 
 fn overlaps(request: &[String], topic: &[String]) -> bool {
@@ -211,10 +311,86 @@ mod tests {
 
     #[test]
     fn incidental_words_do_not_authorize_automatic_recall() {
-        let topic = words("Bản tin Lục Bình");
-        assert!(overlaps(&words("Theo tiêu chí Lục Bình?"), &topic));
-        assert!(!overlaps(&words("Tôi ghi biên bản, có tin hay"), &topic));
-        assert!(overlaps(&words("research"), &words("Research shared")));
-        assert!(!overlaps(&words(""), &topic));
+        let score = |query: &str, text: &str| topic_score(&words(query), &words(text)).0;
+        let topic = "Bản tin Lục Bình";
+        assert_eq!(score("Theo tiêu chí Lục Bình?", topic), 2);
+        assert_eq!(score("Tôi ghi biên bản, có tin hay", topic), 0);
+        assert_eq!(score("research", "Research shared"), 1);
+        assert_eq!(score("", topic), 0);
+        assert_eq!(score("phạm vi ngân sách", "Phạm vi góp ý lời thoại"), 0);
+        assert_eq!(score("Góp ý loi thoai", "Phạm vi góp ý lời thoại"), 4);
+        assert_eq!(recall_query("Đèn do"), "Đèn do dèn đo");
+        assert_eq!(words("ĐA\u{306}\u{301}K LẮK"), words("dak lak"));
+    }
+
+    #[tokio::test]
+    async fn automatic_recall_finds_crossed_d_through_fts() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,scope,owner,attribute,content,provenance,updated_at)
+             VALUES ('note','bot:a','a','Đèn đỏ','Stop','test','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let hits = relevant(&pool, &["bot:a".into()], "den do", 1)
+            .await
+            .unwrap();
+        assert_eq!(hits[0].id, "note");
+    }
+
+    #[test]
+    fn local_ranks_complete_project_names_before_partial_matches() {
+        let lesson = |name: &str| MemoryItem {
+            id: name.into(),
+            kind: "lesson".into(),
+            attribute: name.into(),
+            scope: "general".into(),
+            owner: "a".into(),
+            version: 1,
+            updated_at: "now".into(),
+            provenance: "test".into(),
+            content: String::new(),
+        };
+        let raw = |text: &str| MemoryItem {
+            attribute: String::new(),
+            content: text.into(),
+            ..lesson(text)
+        };
+        let hits = local(
+            vec![
+                raw("Riêng dự án Phố Nhỏ, chọn màu xanh"),
+                raw("Đối với dự án Hải Đăng, chọn màu tím"),
+                raw("Riêng dự án Hải Đăng, tránh màu đỏ"),
+            ],
+            "Đề xuất màu chủ đạo dự án Hải Đăng",
+            3,
+        );
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|hit| hit.content.contains("Hải Đăng")));
+        let newsletter = local(
+            vec![
+                raw("Dự án Lục Bình có logo hình chiếc lá."),
+                raw("Bản tin Lục Bình cần nêu rõ lợi ích."),
+            ],
+            "Đánh giá câu đầu bản tin Lục Bình",
+            3,
+        );
+        assert_eq!(newsletter.len(), 1);
+        assert!(newsletter[0].content.starts_with("Bản tin"));
+        assert!(local(vec![raw("Phạm vi góp ý lời thoại")], "phạm vi ngân sách", 1).is_empty());
+        let hits = local(
+            vec![
+                lesson("Dự án Hải Âu"),
+                lesson("Bản tin Hải Đăng"),
+                lesson("Dự án Hải Đăng"),
+            ],
+            "Tóm tắt du an hai dang",
+            3,
+        );
+        assert_eq!(
+            hits.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            ["Dự án Hải Đăng"]
+        );
     }
 }
