@@ -285,8 +285,8 @@ async fn check_coordinator(mixed: bool) {
     let peer_id = peer["id"].as_str().unwrap();
     sqlx::query(
         "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
-        ('worker-note','bot:'||?1,?1,'alpha specialist marker','test','now'),
-        ('source-note','conversation:desktop','local','alpha requester marker','test','now')",
+        ('worker-note','bot:'||?1,?1,'alpha goal specialist marker','test','now'),
+        ('source-note','conversation:desktop','local','alpha goal requester marker','test','now')",
     )
     .bind(peer_id)
     .execute(&*h.state.pool())
