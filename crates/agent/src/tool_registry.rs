@@ -469,23 +469,6 @@ impl SessionToolContext {
         scoped
     }
 
-    /// Creates a context without the named tools and with dynamic tool discovery disabled.
-    pub fn excluding(&self, denied: &[&str]) -> Self {
-        Self {
-            tools: self
-                .tools
-                .iter()
-                .filter(|tool| !denied.contains(&tool.name()))
-                .cloned()
-                .collect(),
-            external: None,
-            tool_metrics: self.tool_metrics.clone(),
-            cached_base_defs: OnceLock::new(),
-            workspace_catalog: false,
-            group_operator: false,
-        }
-    }
-
     pub fn with_tool_metrics(
         mut self,
         store: Arc<crate::tool_call_metrics::ToolCallMetricsStore>,

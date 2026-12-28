@@ -229,12 +229,4 @@ impl ApiClient {
         })
         .await
     }
-    /// Ends a run.
-    pub async fn abort_run(&self, run_id: &str) -> Result<Value, ApiError> {
-        self.post_json(
-            &format!("/api/runs/{}/abort", seg(run_id)),
-            Some(&json!({})),
-        )
-        .await
-    }
 }
