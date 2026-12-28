@@ -362,6 +362,17 @@ async fn memory_scope_inferred_from_project_and_bot_evidence() {
         "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
     );
 
+    let home_obs = obs(
+        Some("desktop-peer:dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
+        None,
+    );
+    assert_eq!(
+        infer_memory_scope(&pool, "memory", None, &[&bot_obs, &home_obs])
+            .await
+            .unwrap(),
+        "bot:dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    );
+
     // Case D: Mixed conversations -> general.
     let mixed_a = obs(Some("inbox-dddddddd-dddd-4ddd-8ddd-dddddddddddd"), None);
     let mixed_b = obs(Some("desktop"), None);

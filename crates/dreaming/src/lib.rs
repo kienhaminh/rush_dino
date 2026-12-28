@@ -387,15 +387,18 @@ fn embedded_json(content: &str) -> Option<&str> {
     }
 }
 
-/// Main's operator conversations, which the dream reads; never outside channels or event triggers.
+/// Operator conversations, which the dream reads; never outside channels or event triggers.
 pub(crate) const CONVERSATIONS: &str =
     "SELECT id FROM conversations WHERE (kind='user' AND (source IN ('desktop','session') \
+      OR (source='desktop_peer' AND owner_id='local' AND parent_id IS NULL \
+          AND id IN (SELECT 'desktop-peer:' || id FROM bots WHERE is_main=0)) \
       OR (source='telegram_dm' AND id LIKE 'telegram-dm:' || COALESCE((SELECT id FROM bots WHERE is_main=1), 'main') || ':%'))) \
      OR (kind='agent' AND id NOT LIKE 'inbox-%@channel-%' AND id NOT LIKE 'inbox-%@trigger-%')";
 
-/// Messages in Main's operator conversations.
+/// Messages in operator conversations.
 pub(crate) fn messages_of() -> String {
-    format!("conversation_id IN ({CONVERSATIONS})")
+    // Legacy Home mirrors are already gathered through their original inbox.
+    format!("conversation_id IN ({CONVERSATIONS}) AND id NOT GLOB 'desktop-inbox:*'")
 }
 
 /// The newest message, tool failure and Observation of `scope`.

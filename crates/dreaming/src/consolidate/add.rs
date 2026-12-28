@@ -608,7 +608,7 @@ pub(crate) async fn infer_memory_scope(
                     .evidence
                     .conversation_id
                     .as_deref()
-                    .and_then(idle_gate::inbox_bot_id)
+                    .and_then(idle_gate::peer_bot_id)
                     .filter(|id| *id != main_id)
             });
         let Some(bot_id) = candidate else {

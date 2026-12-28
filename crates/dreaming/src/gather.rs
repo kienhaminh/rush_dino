@@ -211,7 +211,7 @@ impl Gatherer<'_> {
         let Some(turn) = self.feedback_turn(message).await? else {
             return Ok((Vec::new(), 0, false));
         };
-        let owner = super::idle_gate::inbox_bot_id(&turn.reply.conversation_id)
+        let owner = super::idle_gate::peer_bot_id(&turn.reply.conversation_id)
             .unwrap_or(self.routes.main_id());
         if !self.routes.has_bot(owner) {
             tracing::debug!(bot_id = %owner, "skipping dream feedback for deleted bot");
@@ -289,7 +289,7 @@ impl Gatherer<'_> {
         }
         let earlier = sqlx::query(&format!(
             "SELECT {LOGGED_COLUMNS} FROM messages \
-             WHERE conversation_id=?1 AND rowid < ?2 ORDER BY rowid DESC LIMIT ?3"
+             WHERE conversation_id=?1 AND rowid < ?2 AND id NOT GLOB 'desktop-inbox:*' ORDER BY rowid DESC LIMIT ?3"
         ))
         .bind(&message.conversation_id)
         .bind(message.rowid)

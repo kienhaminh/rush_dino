@@ -44,16 +44,17 @@ WITH dm_ids AS (
              AND c.source='desktop_peer' AND c.kind='user' AND c.owner_id='local'))
         OR EXISTS (SELECT 1 FROM paired_dms d WHERE d.bot_id=b.id AND d.id=q.root_chat_conversation_id))
     UNION ALL
-    -- Main Home and DM use completed run input/output; agent-started inputs carry a server marker.
+    -- Home and Main DM use completed run input/output; agent-started inputs carry a server marker.
     SELECT b.id, 'run:' || r.id, r.created_at, substr(r.input_text,1,2000), substr(r.output_text,1,2000)
     FROM bot_experience_queue queue CROSS JOIN runtime_runs r ON r.id=queue.source_id
-    JOIN bots b ON b.id=queue.bot_id AND b.is_main=1
+    JOIN bots b ON b.id=queue.bot_id
     JOIN conversations c ON c.id=r.conversation_id AND c.owner_id='local' AND c.kind='user'
     WHERE queue.source_kind='office' AND r.kind='assistant' AND r.state='completed' AND r.source IS NULL
       AND r.parent_run_id IS NULL AND r.input_text NOT LIKE '[Started by agent %'
       AND julianday(r.created_at)>=julianday(b.created_at)
-      AND ((c.id='desktop' AND c.source='desktop') OR (c.source='session' AND c.parent_id IS NULL) OR
-        EXISTS (SELECT 1 FROM paired_dms d WHERE d.bot_id=b.id AND d.id=c.id))
+      AND ((b.is_main=0 AND c.id='desktop-peer:' || b.id AND c.source='desktop_peer' AND c.parent_id IS NULL)
+        OR (b.is_main=1 AND ((c.id='desktop' AND c.source='desktop') OR (c.source='session' AND c.parent_id IS NULL) OR
+        EXISTS (SELECT 1 FROM paired_dms d WHERE d.bot_id=b.id AND d.id=c.id))))
     UNION ALL
     -- A peer's public delivery is tied to the exact admitted per-bot request.
     SELECT b.id, 'inbox:' || q.id, q.created_at, substr(m.text,1,2000), substr(o.text,1,2000)

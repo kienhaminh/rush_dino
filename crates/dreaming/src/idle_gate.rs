@@ -43,6 +43,14 @@ pub(crate) fn inbox_bot_id(conversation_id: &str) -> Option<&str> {
     (!bot_id.is_empty()).then_some(bot_id)
 }
 
+/// Direct Home runs and older inbox turns belong to the same peer.
+pub(crate) fn peer_bot_id(conversation_id: &str) -> Option<&str> {
+    conversation_id
+        .strip_prefix("desktop-peer:")
+        .filter(|id| !id.is_empty())
+        .or_else(|| inbox_bot_id(conversation_id))
+}
+
 /// Marks a proposed `dream_changes` row as staged until its target bot is idle past cooldown.
 pub(crate) async fn stage_change(tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
     sqlx::query(
@@ -217,10 +225,11 @@ async fn last_bot_activity(pool: &SqlitePool, bot_id: &str) -> Result<Option<Dat
         sqlx::query_scalar(
             "SELECT MAX(created_at) \
              FROM messages \
-             WHERE conversation_id = ?1 OR conversation_id LIKE ?2",
+             WHERE conversation_id = ?1 OR conversation_id LIKE ?2 OR conversation_id = ?3",
         )
         .bind(exact)
         .bind(prefix)
+        .bind(rushdino_agent::operator_chat::home_id(bot_id))
         .fetch_one(pool)
         .await?
     };
@@ -238,6 +247,7 @@ fn parse_rfc3339(value: &str) -> Option<DateTime<Utc>> {
 
 fn matches_agent_key(value: &str, agent_id: &str) -> bool {
     value == agent_id
+        || value.strip_prefix("desktop-peer:") == Some(agent_id)
         || value == format!("inbox-{agent_id}")
         || value.starts_with(&format!("inbox-{agent_id}@"))
         || value == format!("agent:{agent_id}")
