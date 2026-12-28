@@ -4,6 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Desktop: keep Markdown tables separate from adjacent numbered list items
 * Spaces: find files by folder and save new documents with missing folders automatically
 * Board: preserve the agreed request and verify reserved documents before reporting completion
 * Spaces: receive confirmed file links in chat when your desktop reconnects

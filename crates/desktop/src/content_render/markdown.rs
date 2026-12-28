@@ -428,6 +428,103 @@ fn parse_callout_header(line: &str) -> Option<(CalloutKind, &str)> {
     CalloutKind::from_marker(marker).map(|kind| (kind, tail))
 }
 
+pub(crate) fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut raw_cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = trimmed.chars().peekable();
+    let mut saw_pipe = false;
+    let mut in_backtick = false;
+    let mut ended_with_unescaped_pipe = false;
+
+    while let Some(ch) = chars.next() {
+        if ch == '`' {
+            in_backtick = !in_backtick;
+            current.push(ch);
+            ended_with_unescaped_pipe = false;
+            continue;
+        }
+        if !in_backtick && ch == '\\' {
+            if chars.peek() == Some(&'|') {
+                current.push('|');
+                chars.next();
+                ended_with_unescaped_pipe = false;
+                continue;
+            }
+            if chars.peek() == Some(&'\\') {
+                current.push('\\');
+                chars.next();
+                ended_with_unescaped_pipe = false;
+                continue;
+            }
+        }
+        if !in_backtick && ch == '|' {
+            saw_pipe = true;
+            raw_cells.push(current);
+            current = String::new();
+            ended_with_unescaped_pipe = true;
+            continue;
+        }
+        current.push(ch);
+        ended_with_unescaped_pipe = false;
+    }
+    if !saw_pipe {
+        return None;
+    }
+    raw_cells.push(current);
+
+    if trimmed.starts_with('|') && !raw_cells.is_empty() {
+        raw_cells.remove(0);
+    }
+    if ended_with_unescaped_pipe && !raw_cells.is_empty() {
+        raw_cells.pop();
+    }
+
+    if raw_cells.is_empty() {
+        return None;
+    }
+    Some(
+        raw_cells
+            .into_iter()
+            .map(|cell| cell.trim().to_owned())
+            .collect(),
+    )
+}
+
+fn is_gfm_separator_row(line: &str, expected_cols: usize) -> bool {
+    let Some(cells) = parse_pipe_row(line) else {
+        return false;
+    };
+    if cells.len() != expected_cols {
+        return false;
+    }
+    cells.iter().all(|cell| {
+        if cell.is_empty() {
+            return false;
+        }
+        let s = cell.strip_prefix(':').unwrap_or(cell);
+        let s = s.strip_suffix(':').unwrap_or(s);
+        !s.is_empty() && s.bytes().all(|b| b == b'-')
+    })
+}
+
+/// Chat segments tables into native controls. Plain Markdown views use the
+/// same header and alignment checks before introducing paragraph boundaries.
+pub(crate) fn gfm_table_headers(header: &str, separator: &str) -> Option<Vec<String>> {
+    if !separator.contains('|') || !separator.contains('-') {
+        return None;
+    }
+    let headers = parse_pipe_row(header)?;
+    if headers.iter().all(|h| h.is_empty()) || !is_gfm_separator_row(separator, headers.len()) {
+        return None;
+    }
+    Some(headers)
+}
+
 fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
     let lines: Vec<&str> = source.lines().collect();
     let mut chunks = Vec::new();
@@ -449,6 +546,31 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
             fence = Some(opened);
             prose_lines.push(line);
             i += 1;
+            continue;
+        }
+        // A table touching prose can become a lazy list continuation. Separate
+        // both ends so a following numbered item cannot become a table row.
+        if line.contains('|')
+            && strip_up_to_three_spaces(line).is_some()
+            && let Some(separator) = lines.get(i + 1)
+            && strip_up_to_three_spaces(separator).is_some()
+            && gfm_table_headers(line, separator).is_some()
+        {
+            if prose_lines.last().is_some_and(|s| !s.trim().is_empty()) {
+                prose_lines.push("");
+            }
+            prose_lines.extend_from_slice(&lines[i..i + 2]);
+            i += 2;
+            while let Some(row) = lines.get(i)
+                && parse_fence_open(row).is_none()
+                && parse_pipe_row(row).is_some()
+            {
+                prose_lines.push(row);
+                i += 1;
+            }
+            if lines.get(i).is_some_and(|s| !s.trim().is_empty()) {
+                prose_lines.push("");
+            }
             continue;
         }
         if let Some((kind, tail)) = parse_callout_header(line) {
@@ -886,6 +1008,43 @@ mod tests {
         assert_eq!(web_host("https://me@cdn.x.com:8443/a.png"), "cdn.x.com");
         assert_eq!(web_host("http://Example.COM"), "example.com");
         assert_eq!(web_host("https://[::1]:8080/a.png"), "[::1]");
+    }
+
+    #[test]
+    fn gfm_table_between_numbered_items_is_a_separate_markdown_block() {
+        let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
+        let chunks = split_markdown_callouts(md);
+        let [MarkdownChunk::Prose(text)] = chunks.as_slice() else {
+            panic!("Expected one selectable block");
+        };
+        let tree = markdown::to_mdast(text, &markdown::ParseOptions::gfm()).unwrap();
+        use markdown::mdast::Node;
+        assert!(matches!(tree.children().unwrap().as_slice(), [
+            Node::List(_), Node::Table(table), Node::List(next), ..
+        ] if table.children.len() == 2 && next.start == Some(2)));
+        assert_eq!(split_markdown_callouts(text), chunks);
+    }
+
+    #[test]
+    fn gfm_table_breaks_preserve_fences_and_reject_malformed_headers() {
+        for md in [
+            "Intro\n~~~md\n| A | B |\n|---|---|\n| x | y |\n~~~",
+            "```\nIntro\n| A | B |\n|---|---|\n| x | y |\n```",
+            "Intro\n| A | B |\n|---|---|---|\n| x | y |",
+            "Intro\n| A | B |\n|---|no|\n| x | y |",
+            "Intro\n\nA | B\n:---|---:\nx | y\n\nEnd",
+        ] {
+            assert_eq!(
+                split_markdown_callouts(md),
+                [MarkdownChunk::Prose(md.to_owned())]
+            );
+        }
+        assert_eq!(
+            split_markdown_callouts("Intro\nA | B\n:---|---:\nx | y"),
+            [MarkdownChunk::Prose(
+                "Intro\n\nA | B\n:---|---:\nx | y".to_owned()
+            )]
+        );
     }
 
     #[test]

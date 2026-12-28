@@ -17,7 +17,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as KitIcon;
 
-use crate::content_render::markdown::inline_text;
+use crate::content_render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
 use crate::models::spaces::{MessageLink, message_link};
@@ -228,102 +228,8 @@ fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
     rest[count..].trim().is_empty()
 }
 
-fn parse_pipe_row(line: &str) -> Option<Vec<String>> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let mut raw_cells = Vec::new();
-    let mut current = String::new();
-    let mut chars = trimmed.chars().peekable();
-    let mut saw_pipe = false;
-    let mut in_backtick = false;
-    let mut ended_with_unescaped_pipe = false;
-
-    while let Some(ch) = chars.next() {
-        if ch == '`' {
-            in_backtick = !in_backtick;
-            current.push(ch);
-            ended_with_unescaped_pipe = false;
-            continue;
-        }
-        if !in_backtick && ch == '\\' {
-            if chars.peek() == Some(&'|') {
-                current.push('|');
-                chars.next();
-                ended_with_unescaped_pipe = false;
-                continue;
-            }
-            if chars.peek() == Some(&'\\') {
-                current.push('\\');
-                chars.next();
-                ended_with_unescaped_pipe = false;
-                continue;
-            }
-        }
-        if !in_backtick && ch == '|' {
-            saw_pipe = true;
-            raw_cells.push(current);
-            current = String::new();
-            ended_with_unescaped_pipe = true;
-            continue;
-        }
-        current.push(ch);
-        ended_with_unescaped_pipe = false;
-    }
-    if !saw_pipe {
-        return None;
-    }
-    raw_cells.push(current);
-
-    if trimmed.starts_with('|') && !raw_cells.is_empty() {
-        raw_cells.remove(0);
-    }
-    if ended_with_unescaped_pipe && !raw_cells.is_empty() {
-        raw_cells.pop();
-    }
-
-    if raw_cells.is_empty() {
-        return None;
-    }
-    Some(
-        raw_cells
-            .into_iter()
-            .map(|cell| cell.trim().to_owned())
-            .collect(),
-    )
-}
-
-fn is_gfm_separator_row(line: &str, expected_cols: usize) -> bool {
-    let Some(cells) = parse_pipe_row(line) else {
-        return false;
-    };
-    if cells.len() != expected_cols {
-        return false;
-    }
-    cells.iter().all(|cell| {
-        if cell.is_empty() {
-            return false;
-        }
-        let s = cell.strip_prefix(':').unwrap_or(cell);
-        let s = s.strip_suffix(':').unwrap_or(s);
-        !s.is_empty() && s.bytes().all(|b| b == b'-')
-    })
-}
-
 fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, usize)> {
-    if start + 1 >= lines.len() {
-        return None;
-    }
-    let headers = parse_pipe_row(lines[start])?;
-    if headers.iter().all(|h| h.is_empty()) {
-        return None;
-    }
-    if !is_gfm_separator_row(lines[start + 1], headers.len()) {
-        return None;
-    }
-
+    let headers = gfm_table_headers(lines[start], lines.get(start + 1)?)?;
     let col_count = headers.len();
     let mut rows = Vec::new();
     let mut end = start + 2;
@@ -1812,6 +1718,17 @@ mod tests {
     fn never_emits_empty_bubbles() {
         assert!(segment_message_bubbles("").is_empty());
         assert!(segment_message_bubbles("   \n\n\t\n").is_empty());
+    }
+
+    #[test]
+    fn gfm_table_between_numbered_items_is_a_native_chat_table() {
+        let md = "1. Ba góc nhìn độc lập\n| Góc nhìn | Nhận xét |\n|---|---|\n| Nội dung | Tốt |\n2. Cảm giác thiếu xuất hiện ở đâu?\n- 0–2s: Mở đầu tốt";
+        let bubbles = segment_message_bubbles(md);
+        assert!(matches!(bubbles.as_slice(), [
+            MessageBubble::Prose(first),
+            MessageBubble::DataTable { rows, .. },
+            MessageBubble::Prose(last),
+        ] if first == "1. Ba góc nhìn độc lập" && rows.len() == 1 && last.starts_with("2. Cảm giác")));
     }
 
     #[test]
