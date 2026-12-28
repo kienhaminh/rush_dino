@@ -327,7 +327,7 @@ impl UsagePanel {
                 rush,
             )
         };
-        page = page.child(heading("Memory maintenance", rush));
+        page = page.child(heading("Memory Maintenance", rush));
         if data.runs.is_empty() {
             page = page.child(muted("No cycles in this range.", rush));
         }
@@ -473,7 +473,7 @@ impl UsagePanel {
                             format!("{} measuring, {} reopened", s.measuring, s.reopened),
                         )),
                 )
-                .child(heading("Past research", rush));
+                .child(heading("Past Research", rush));
             let learning = &data.learning;
             let mut learning_parts = vec![format!("{} confirmed", learning.confirmed)];
             if let Some(savings) = learning.estimated_savings_usd {
