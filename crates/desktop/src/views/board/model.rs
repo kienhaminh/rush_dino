@@ -1,5 +1,4 @@
 //! A request stays together as its subtasks move between states.
-use std::collections::HashMap;
 
 use serde::Deserialize;
 
@@ -80,17 +79,25 @@ pub(super) fn delivery_label(status: &str) -> &'static str {
     }
 }
 
-impl Task {
-    pub fn state(&self) -> (&'static str, DotTone) {
-        match self.status {
+impl Status {
+    pub fn heading(self) -> (&'static str, DotTone) {
+        match self {
             Status::Todo => ("To do", DotTone::Idle),
             Status::InProgress => ("In progress", DotTone::Live),
-            Status::Waiting if self.question_id.is_some() => ("Needs you", DotTone::Attention),
-            Status::Waiting if self.wake_at.is_some() => ("Scheduled", DotTone::Idle),
-            Status::Waiting if self.blocked => ("Blocked", DotTone::Attention),
             Status::Waiting => ("Waiting", DotTone::Stopped),
             Status::Done => ("Done", DotTone::Ok),
             Status::Cancelled => ("Cancelled", DotTone::Stopped),
+        }
+    }
+}
+
+impl Task {
+    pub fn state(&self) -> (&'static str, DotTone) {
+        match self.status {
+            Status::Waiting if self.question_id.is_some() => ("Needs you", DotTone::Attention),
+            Status::Waiting if self.wake_at.is_some() => ("Scheduled", DotTone::Idle),
+            Status::Waiting if self.blocked => ("Blocked", DotTone::Attention),
+            status => status.heading(),
         }
     }
 
@@ -115,16 +122,9 @@ impl Task {
         title
     }
 
-    fn section(&self) -> Section {
-        if self.status == Status::Waiting && (self.question_id.is_some() || self.blocked)
+    pub fn needs_attention(&self) -> bool {
+        self.status == Status::Waiting && (self.question_id.is_some() || self.blocked)
             || matches!(self.delivery_status.as_deref(), Some("blocked" | "unknown"))
-        {
-            Section::NeedsYou
-        } else if matches!(self.status, Status::Done | Status::Cancelled) {
-            Section::History
-        } else {
-            Section::Active
-        }
     }
 }
 
@@ -179,28 +179,6 @@ pub(super) fn preview(text: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Section {
-    NeedsYou,
-    Active,
-    History,
-}
-
-impl Section {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::NeedsYou => "Needs You",
-            Self::Active => "Active",
-            Self::History => "History",
-        }
-    }
-}
-
-pub(super) struct Request<'a> {
-    pub section: Section,
-    pub tasks: Vec<&'a Task>,
-}
-
 #[derive(Hash, PartialEq, Eq)]
 enum RequestKey<'a> {
     Message {
@@ -233,30 +211,18 @@ fn request_key(task: &Task) -> RequestKey<'_> {
     }
 }
 
-/// The server returns newest first. Preserve that order between requests, keeping the
-/// coordinating task above its children even when their answers arrive later.
-pub(super) fn requests(tasks: &[Task]) -> Vec<Request<'_>> {
-    let mut groups = Vec::<Request>::new();
-    let mut sources = HashMap::new();
-    for task in tasks {
-        let pos = *sources.entry(request_key(task)).or_insert(groups.len());
-        if pos == groups.len() {
-            groups.push(Request {
-                section: task.section(),
-                tasks: vec![task],
-            });
-        } else {
-            groups[pos].section = groups[pos].section.min(task.section());
-            groups[pos].tasks.push(task);
-        }
-    }
-    for group in &mut groups {
-        group
-            .tasks
-            .sort_by_key(|task| (task.parent_task_id.is_some(), task.section()));
-    }
-    groups.sort_by_key(|group| group.section);
-    groups
+/// Preserve server order within each priority, including for completed deliveries.
+pub(super) fn lane(tasks: &[Task], status: Status) -> Vec<&Task> {
+    let mut cards: Vec<_> = tasks.iter().filter(|t| t.status == status).collect();
+    cards.sort_by_key(|t| !t.needs_attention());
+    cards
+}
+
+pub(super) fn same_request<'a>(tasks: &'a [Task], selected: &Task) -> Vec<&'a Task> {
+    let key = request_key(selected);
+    let mut group: Vec<_> = tasks.iter().filter(|t| request_key(t) == key).collect();
+    group.sort_by_key(|t| (t.parent_task_id.is_some(), !t.needs_attention()));
+    group
 }
 
 #[cfg(test)]
@@ -285,7 +251,7 @@ mod tests {
             let mut item = task("one", status);
             item.delivery_status = Some("unknown".into());
             assert_eq!(item.state().0, label);
-            assert!(item.section() == Section::NeedsYou);
+            assert!(item.needs_attention());
             assert_eq!(
                 delivery_label(item.delivery_status.as_deref().unwrap()),
                 "Delivery unconfirmed"
@@ -341,12 +307,31 @@ mod tests {
             task("project", "in_progress"),
             task("caption", "done"),
         ];
-        let groups = requests(&tasks);
-        assert_eq!(groups.len(), 2);
-        assert!(groups[0].section == Section::NeedsYou);
-        assert_eq!(groups[0].tasks[0].task_id, "project");
-        assert_eq!(groups[0].tasks[2].state().0, "Needs you");
-        assert_eq!(groups[1].tasks[0].task_id, "review");
+        let group = same_request(&tasks, &tasks[1]);
+        assert_eq!(group.len(), 3);
+        assert_eq!(group[0].task_id, "project");
+        assert_eq!(group[2].state().0, "Needs you");
+        assert_eq!(lane(&tasks, Status::Waiting)[0].task_id, "cut");
+        assert_eq!(lane(&tasks, Status::InProgress).len(), 2);
+        assert_eq!(lane(&tasks, Status::Done)[0].task_id, "caption");
+    }
+
+    #[test]
+    fn urgent_cards_lead_their_own_lane_without_reordering_peers() {
+        let mut tasks = [
+            task("new", "waiting"),
+            task("old", "waiting"),
+            task("cancel", "cancelled"),
+            task("question", "waiting"),
+        ];
+        tasks[3].question_id = Some("q".into());
+        let ids: Vec<_> = lane(&tasks, Status::Waiting)
+            .iter()
+            .map(|t| t.task_id.as_str())
+            .collect();
+        assert_eq!(ids, ["question", "new", "old"]);
+        assert!(lane(&tasks, Status::Todo).is_empty());
+        assert_eq!(lane(&tasks, Status::Cancelled).len(), 1);
     }
 
     #[test]
@@ -358,7 +343,6 @@ mod tests {
                 row
             })
             .collect();
-        assert_eq!(requests(&tasks).len(), 1000);
-        assert!(requests(&[]).is_empty());
+        assert_eq!(same_request(&tasks, &tasks[0]).len(), 1);
     }
 }

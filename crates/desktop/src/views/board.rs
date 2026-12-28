@@ -16,13 +16,13 @@ use crate::{
     state::{AppState, NavSection},
     theme::{
         self, ActiveRushTheme as _, KeyboardStop as _, RushTheme, TYPE_BODY, TYPE_SECONDARY,
-        TypeScale as _, error_line, load_failed, loading_line, notice, page_content_padding,
-        section_heading, toolbar_button, toolbar_title,
+        TypeScale as _, error_line, load_failed, loading_line, page_content_padding,
+        toolbar_button, toolbar_title,
     },
     views::chat::avatar::render_bot_avatar,
 };
 
-use self::model::{Origin, Request, Status, Task, delivery_label, file_label, preview, requests};
+use self::model::{Origin, Status, Task, delivery_label, file_label, lane, preview, same_request};
 
 #[derive(Default)]
 pub(crate) struct Board {
@@ -33,8 +33,14 @@ pub(crate) struct Board {
     error: Option<String>,
     selected: Option<String>,
     show_brief: bool,
-    list_scroll: ScrollHandle,
-    extra_requests: usize,
+    columns: [Column; 5],
+    show_cancelled: bool,
+}
+
+#[derive(Default)]
+struct Column {
+    scroll: ScrollHandle,
+    extra_cards: usize,
 }
 
 impl Board {
@@ -335,96 +341,195 @@ fn task_row(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
                 .size(theme::ICON_MD)
                 .text_color(rush.icon),
         )
-        .on_click(move |_, _, cx| {
-            app.update(cx, |state, cx| {
-                state.board.selected = Some(id.clone());
-                state.board.show_brief = false;
-                if state.board.missing_result().is_some() {
-                    state.refresh_board(cx);
-                }
-                cx.notify();
-            })
-        })
+        .on_click(move |_, _, cx| open_task(&app, &id, cx))
         .into_any_element()
 }
 
-fn task_list(app: &Entity<AppState>, tasks: &[Task], cx: &App) -> Div {
-    let rush = cx.rush_theme();
-    let state = app.read(cx);
-    let mut list = v_flex().w_full().gap_2();
-    let mut section = None;
-    // Limit eager GPUI layout to a page at a time. Keep a whole request on one page.
-    const PAGE: usize = 40;
-    let limit = PAGE + state.board.extra_requests;
-    let groups = requests(tasks);
-    let more = groups.len() > limit;
-    for request in groups.into_iter().take(limit) {
-        if section != Some(request.section) {
-            list = list.child(
-                section_heading(div())
-                    .pt_2()
-                    .text_color(rush.text_muted)
-                    .child(request.section.label()),
-            );
-            section = Some(request.section);
+fn open_task(app: &Entity<AppState>, id: &str, cx: &mut App) {
+    app.update(cx, |state, cx| {
+        state.board.selected = Some(id.to_owned());
+        state.board.show_brief = false;
+        if state.board.missing_result().is_some() {
+            state.refresh_board(cx);
         }
-        let mut group = v_flex().w_full();
-        if request.tasks.len() > 1 {
-            let done = request
-                .tasks
-                .iter()
-                .filter(|t| t.status == Status::Done)
-                .count();
-            group = group.child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .justify_between()
+        cx.notify();
+    })
+}
+
+fn task_card(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let agent = app
+        .read(cx)
+        .agents
+        .iter()
+        .find(|a| a.matches_id(&task.assignee_bot_id));
+    let name = agent.map(|a| a.name.as_str());
+    let id = task.task_id.clone();
+    let app = app.clone();
+    let card = v_flex()
+        .id(format!("board-card-{id}"))
+        .w_full()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .p_3()
+        .gap_3();
+    let selected = app.read(cx).board.selected.as_ref() == Some(&id);
+    theme::pick_row(card, selected, &rush)
+        .when(!selected, |card| card.bg(rush.inset()))
+        .keyboard_stop()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |s| s.border_color(rush.focus_edge()))
+        .child(
+            div()
+                .w_full()
+                .line_clamp(3)
+                .text_ellipsis()
+                .type_size(TYPE_BODY)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rush.text)
+                .child(task.headline_for(name)),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .gap_1p5()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(render_bot_avatar(agent, &task.assignee_bot_id, 22., cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(name.unwrap_or("Unavailable bot").to_owned()),
+                ),
+        )
+        .when(task.state().0 != task.status.heading().0, |card| {
+            card.child(state_label(task, &rush))
+        })
+        .when_some(
+            task.delivery_status.as_deref().filter(|s| *s != "sent"),
+            |card, status| {
+                card.child(
+                    h_flex()
+                        .gap_1p5()
+                        .type_size(TYPE_SECONDARY)
+                        .text_color(rush.text_muted)
+                        .when(task.needs_attention(), |row| {
+                            row.child(theme::status_dot(theme::DotTone::Attention, &rush))
+                        })
+                        .child(delivery_label(status)),
+                )
+            },
+        )
+        .when_some(timestamp(task.due_at), |card, date| {
+            card.child(
+                div()
                     .type_size(TYPE_SECONDARY)
                     .text_color(rush.text_muted)
-                    .when_some(request.tasks[0].origin.as_ref(), |row, origin| {
-                        row.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .child(source_label(origin, state)),
-                        )
-                    })
+                    .child(format!("Due {date}")),
+            )
+        })
+        .on_click(move |_, _, cx| open_task(&app, &id, cx))
+        .into_any_element()
+}
+
+const MIN_LANE: gpui::Pixels = gpui::px(166.);
+const LANE_GAP: gpui::Pixels = gpui::px(12.);
+
+fn kanban(app: &Entity<AppState>, tasks: &[Task], cx: &App) -> impl IntoElement {
+    const PAGE: usize = 20;
+    let rush = *cx.rush_theme();
+    let board = &app.read(cx).board;
+    let last = if board.show_cancelled {
+        Status::Cancelled
+    } else {
+        Status::Done
+    };
+    h_flex()
+        .id("board-columns")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_start()
+        .gap(LANE_GAP)
+        .overflow_x_scroll()
+        .children(
+            [Status::Todo, Status::InProgress, Status::Waiting, last].map(|status| {
+                let index = status as usize;
+                let column = &board.columns[index];
+                let cards = lane(tasks, status);
+                let limit = PAGE + column.extra_cards;
+                let (label, tone) = status.heading();
+                let header = h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .px_1()
+                    .py_2()
+                    .child(theme::status_dot(tone, &rush))
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .child(format!("{done} of {} done", request.tasks.len())),
-                    ),
-            );
-        }
-        for task in request.tasks {
-            group = group.child(
-                div()
+                            .type_size(TYPE_BODY)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rush.text)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .type_size(TYPE_SECONDARY)
+                            .text_color(rush.text_muted)
+                            .child(cards.len().to_string()),
+                    );
+                let list = v_flex()
+                    .id(format!("board-column-{index}"))
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .when(task.parent_task_id.is_some(), |row| {
-                        row.pl(theme::ROW_NAME_INSET)
+                    .gap_2()
+                    .overflow_y_scroll()
+                    .track_scroll(&column.scroll)
+                    .when(cards.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p_3()
+                                .rounded(theme::RADIUS_MD)
+                                .bg(rush.inset())
+                                .type_size(TYPE_SECONDARY)
+                                .text_color(rush.text_muted)
+                                .child("No tasks"),
+                        )
                     })
-                    .child(task_row(app, task, cx)),
-            );
-        }
-        list = list.child(group);
-    }
-    if more {
-        let app = app.clone();
-        list = list.child(
-            h_flex().child(
-                theme::secondary_button("board-more")
-                    .label("Show More Requests")
-                    .on_click(move |_, _, cx| {
-                        app.update(cx, |state, cx| {
-                            state.board.extra_requests += PAGE;
-                            cx.notify();
-                        })
-                    }),
-            ),
-        );
-    }
-    list
+                    .children(
+                        cards
+                            .iter()
+                            .take(limit)
+                            .map(|task| task_card(app, task, cx)),
+                    )
+                    .when(cards.len() > limit, |list| {
+                        let app = app.clone();
+                        list.child(
+                            toolbar_button(format!("board-more-{index}"), &rush)
+                                .label("Show More")
+                                .on_click(move |_, _, cx| {
+                                    app.update(cx, |state, cx| {
+                                        state.board.columns[index].extra_cards += PAGE;
+                                        cx.notify();
+                                    })
+                                }),
+                        )
+                    })
+                    .vertical_scrollbar(&column.scroll);
+                v_flex()
+                    .flex_1()
+                    .min_w(MIN_LANE)
+                    .h_full()
+                    .gap_1()
+                    .child(header)
+                    .child(list)
+            }),
+        )
 }
 
 fn timestamp(seconds: Option<i64>) -> Option<String> {
@@ -436,7 +541,7 @@ fn timestamp(seconds: Option<i64>) -> Option<String> {
     )
 }
 
-fn task_detail(app: &Entity<AppState>, task: &Task, request: &Request<'_>, cx: &App) -> Div {
+fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App) -> Div {
     let rush = *cx.rush_theme();
     let state = app.read(cx);
     let agent = state
@@ -589,7 +694,6 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &Request<'_>, cx: &
         ("Same Request", None),
     ] {
         let mut related = request
-            .tasks
             .iter()
             .filter(|other| {
                 other.task_id != task.task_id
@@ -614,36 +718,29 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &Request<'_>, cx: &
     body
 }
 
-pub(crate) fn render(app: &Entity<AppState>, window: &Window, cx: &App) -> AnyElement {
+fn drawer_width(page: gpui::Pixels) -> gpui::Pixels {
+    (page * 0.36)
+        .clamp(gpui::px(420.), gpui::px(560.))
+        .min(page)
+}
+
+fn task_drawer(app: &Entity<AppState>, task: &Task, tasks: &[Task], cx: &App) -> Div {
     let rush = *cx.rush_theme();
-    let state = app.read(cx);
-    let padding = page_content_padding(window);
-    let board = &state.board;
-    let selected = board.selected_task();
     let mut header = h_flex()
         .h(WINDOW_HEADER_HEIGHT)
-        .gap_2()
         .flex_shrink_0()
-        .pl(row_start(padding, state, window))
-        .pr(padding);
-    if selected.is_some() {
-        let back = app.clone();
-        header = header.child(
-            toolbar_button("board-back", &rush)
-                .icon(KitIcon::ChevronLeft)
-                .label("Board")
-                .on_click(move |_, _, cx| {
-                    back.update(cx, |state, cx| {
-                        state.board.selected = None;
-                        cx.notify();
-                    })
-                }),
+        .pl_5()
+        .pr_2()
+        .gap_2()
+        .child(
+            toolbar_title(div())
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(rush.text)
+                .child("Task Details"),
         );
-    } else {
-        header = header.child(toolbar_title(div()).text_color(rush.text).child("Board"));
-    }
-    header = header.child(window_drag(div().id("board-drag")).flex_1().h_full());
-    if let Some(origin) = selected.and_then(|task| task.origin.as_ref())
+    if let Some(origin) = task.origin.as_ref()
         && matches!(origin.channel.as_str(), "desktop" | "group")
     {
         let group = origin.channel == "group";
@@ -667,6 +764,83 @@ pub(crate) fn render(app: &Entity<AppState>, window: &Window, cx: &App) -> AnyEl
                 }),
         );
     }
+
+    let close = app.clone();
+    header = header.child(theme::glass_button(
+        "board-close",
+        KitIcon::X,
+        "Close",
+        move |_, cx| {
+            close.update(cx, |state, cx| {
+                state.board.selected = None;
+                cx.notify();
+            });
+        },
+    ));
+    let group = same_request(tasks, task);
+    v_flex()
+        .size_full()
+        .occlude()
+        .bg(rush.raised)
+        .shadow(rush.shadow_float())
+        .child(header)
+        .child(
+            div()
+                .id(format!("board-detail-{}", task.task_id))
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scrollbar()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .px_5()
+                        .pt_2()
+                        .pb_5()
+                        .child(task_detail(app, task, &group, cx)),
+                ),
+        )
+}
+
+pub(crate) fn render(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let rush = *cx.rush_theme();
+    let open = app.read(cx).board.selected_task().is_some();
+    let share = theme::side_panel_share("board-inspector", open, window, cx);
+    let state = app.read(cx);
+    let padding = page_content_padding(window);
+    let board = &state.board;
+    let selected = board.selected_task();
+    let mut header = h_flex()
+        .h(WINDOW_HEADER_HEIGHT)
+        .gap_2()
+        .flex_shrink_0()
+        .pl(row_start(padding, state, window))
+        .pr(padding);
+    header = header.child(toolbar_title(div()).text_color(rush.text).child("Board"));
+    header = header.child(window_drag(div().id("board-drag")).flex_1().h_full());
+    if board.show_cancelled
+        || board
+            .tasks
+            .iter()
+            .flatten()
+            .any(|task| task.status == Status::Cancelled)
+    {
+        let app = app.clone();
+        header = header.child(
+            toolbar_button("board-cancelled", &rush)
+                .label(if board.show_cancelled {
+                    "Show Done"
+                } else {
+                    "Show Cancelled"
+                })
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| {
+                        state.board.show_cancelled = !state.board.show_cancelled;
+                        cx.notify();
+                    })
+                }),
+        );
+    }
     let body = match board.tasks.as_deref() {
         None | Some([]) if board.error.is_some() => {
             let app = app.clone();
@@ -683,13 +857,6 @@ pub(crate) fn render(app: &Entity<AppState>, window: &Window, cx: &App) -> AnyEl
             .p(padding)
             .child(loading_line("Loading tasks…", &rush))
             .into_any_element(),
-        Some([]) => notice(
-            "No tasks yet",
-            "Ask a bot in chat to track work here.",
-            None,
-            &rush,
-        )
-        .into_any_element(),
         Some(tasks) => {
             let content = v_flex()
                 .w_full()
@@ -698,40 +865,54 @@ pub(crate) fn render(app: &Entity<AppState>, window: &Window, cx: &App) -> AnyEl
                 .when_some(board.error.as_ref(), |col, e| {
                     col.child(error_line(e, &rush))
                 });
-            if let Some(task) = selected
-                && let Some(group) = requests(tasks)
-                    .into_iter()
-                    .find(|g| g.tasks.iter().any(|t| t.task_id == task.task_id))
-            {
-                div()
-                    .id(format!("board-detail-{}", task.task_id))
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(content.child(task_detail(app, task, &group, cx)))
-                    .into_any_element()
-            } else {
-                div()
-                    .id("board-list")
-                    .relative()
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&board.list_scroll)
-                    .child(content.child(task_list(app, tasks, cx)))
-                    .vertical_scrollbar(&board.list_scroll)
-                    .into_any_element()
-            }
+            content
+                .h_full()
+                .pt_1()
+                .when(tasks.is_empty(), |body| {
+                    body.child(
+                        div()
+                            .type_size(TYPE_SECONDARY)
+                            .text_color(rush.text_muted)
+                            .child("Ask a bot in chat to track work here."),
+                    )
+                })
+                .child(kanban(app, tasks, cx))
+                .into_any_element()
         }
     };
+    let drawer = selected
+        .zip(board.tasks.as_deref())
+        .and_then(|(task, tasks)| {
+            theme::side_panel(
+                share,
+                drawer_width(crate::shell::page_width(state, window)),
+                task_drawer(app, task, tasks, cx),
+            )
+        });
+    // The board stays in normal flow. Only the drawer moves during the transition.
     v_flex()
+        .relative()
         .size_full()
+        .overflow_hidden()
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
+        .when_some(drawer, |page, drawer| {
+            page.child(drawer.absolute().top_0().right_0().bottom_0())
+        })
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawer_width_stays_readable_and_inside_the_page() {
+        use gpui::px;
+        assert_eq!(drawer_width(px(960.)), px(420.));
+        assert_eq!(drawer_width(px(1700.)), px(560.));
+        assert_eq!(drawer_width(px(380.)), px(380.));
+    }
 
     fn row(id: &str, result: Option<&str>) -> Task {
         serde_json::from_value(serde_json::json!({
