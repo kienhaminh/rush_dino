@@ -12,7 +12,6 @@ impl AppState {
         self.workers_started
             .get_or_try_init(|| async {
                 let pool = self.pool();
-                rushdino_dreaming::runs::mark_boot(chrono::Utc::now());
                 if let Err(error) = rushdino_dreaming::runs::interrupt_stale(&pool).await {
                     tracing::warn!(%error, "interrupted dreams not marked");
                 }

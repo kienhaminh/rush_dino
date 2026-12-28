@@ -58,14 +58,6 @@ pub async fn samples(
     pool: &SqlitePool,
     issue_id: &str,
 ) -> rushdino_common::Result<(Sample, Sample)> {
-    let (before, after, _, _) = issue_samples(pool, issue_id).await?;
-    Ok((before, after))
-}
-
-async fn issue_samples(
-    pool: &SqlitePool,
-    issue_id: &str,
-) -> rushdino_common::Result<(Sample, Sample, Vec<String>, Vec<String>)> {
     // A linked change with no usable version history must not silently fall back to an
     // unexposed cohort. New guidance has an unexposed baseline; edits need the old wording.
     let change = sqlx::query("SELECT i.change_id,c.operation,c.record_id,r.kind,v.version,v.text,old.text AS previous_text FROM dream_issues i LEFT JOIN dream_changes c ON c.id=i.change_id LEFT JOIN derived_records r ON r.id=c.record_id LEFT JOIN derived_record_versions v ON v.record_id=c.record_id AND v.change_id=c.id LEFT JOIN derived_record_versions old ON old.record_id=v.record_id AND old.version=v.version-1 WHERE i.id=?1")
@@ -117,20 +109,12 @@ async fn issue_samples(
         .is_some_and(|r| r.get::<&str, _>("detector") == "correction");
     let mut before = Vec::new();
     let mut after = Vec::new();
-    let mut before_ids = Vec::new();
-    let mut after_ids = Vec::new();
     for row in rows {
         let side: i64 = row.try_get("side")?;
         let target = if side == 0 { &mut before } else { &mut after };
         if target.len() >= 20 {
             continue;
         }
-        let ids = if side == 0 {
-            &mut before_ids
-        } else {
-            &mut after_ids
-        };
-        ids.push(row.try_get("task_id")?);
         target.push(Task {
             tokens: row.try_get("total_tokens")?,
             cost: row.try_get("cost_micro_usd")?,
@@ -147,56 +131,7 @@ async fn issue_samples(
         before.signal_rate = before.correction_rate;
         after.signal_rate = after.correction_rate;
     }
-    before_ids.truncate(n);
-    after_ids.truncate(n);
-    Ok((before, after, before_ids, after_ids))
-}
-
-/// Refresh only measurements of changes actually applied. Silence is not positive feedback.
-pub async fn refresh(pool: &SqlitePool) -> rushdino_common::Result<()> {
-    let ids: Vec<(String, String, String,Option<String>)> = sqlx::query_as("SELECT id, detector, applied_at,change_id FROM dream_issues WHERE status IN ('measuring','improved') AND applied_at IS NOT NULL").fetch_all(pool).await?;
-    for (id, detector, applied_at, change_id) in ids {
-        let (before, after, before_ids, after_ids) = issue_samples(pool, &id).await?;
-        let supported = before.tasks >= 5
-            && after.tasks >= 5
-            && (detector != "correction"
-                || (before.feedback_tasks >= 5 && after.feedback_tasks >= 5));
-        // A rolling comparison can lose support or return to baseline.
-        let threshold = if detector == "correction" { 0.2 } else { 0.3 };
-        let status = match before.signal_rate.zip(after.signal_rate) {
-            Some((b, a)) if supported && a - b + f64::EPSILON >= threshold => "reopened",
-            Some((b, a)) if supported && b - a + f64::EPSILON >= threshold => "improved",
-            _ => "measuring",
-        };
-        sqlx::query("UPDATE dream_issues SET status=?2, priority=CASE WHEN ?2='reopened' THEN 0 ELSE priority END, updated_at=?3 WHERE id=?1 AND status IN ('measuring','improved') AND status<>?2 AND applied_at=?4")
-                .bind(&id).bind(status).bind(chrono::Utc::now().to_rfc3339()).bind(&applied_at).execute(pool).await?;
-        if let Some(change) = change_id {
-            // Keep a decision history even if a later review reuses this issue.
-            let outcome = match status {
-                "improved" => "confirmed",
-                "reopened" => "regressed",
-                _ => "measuring",
-            };
-            let savings = before
-                .cost_usd
-                .zip(after.cost_usd)
-                .filter(|_| outcome == "confirmed")
-                .map(|(b, a)| (b - a) * after.tasks as f64);
-            let data = serde_json::json!({"issueId":id,"before":before,"after":after,
-                "beforeTaskIds":before_ids,"afterTaskIds":after_ids,
-                "observedTasks":after.tasks,"savingsUsd":savings});
-            sqlx::query("INSERT INTO dream_proposal_events(proposal_id,dream_id,status,reason,created_at,data_json)
-              SELECT c.id,c.dream_id,?2,?3,?4,?5 FROM dream_changes c
-              JOIN dream_proposals p ON p.id=c.id AND p.kind='guidance'
-              JOIN dream_issues i ON i.id=?6 AND i.change_id=c.id AND i.applied_at=?7 AND i.status=?8
-              WHERE c.id=?1 AND c.undone_at IS NULL AND c.status IN ('applied','approved')
-                AND EXISTS(SELECT 1 FROM dream_proposal_events e WHERE e.id=(SELECT MAX(id) FROM dream_proposal_events WHERE proposal_id=c.id)
-                    AND (e.status<>?2 OR e.data_json<>?5))")
-                .bind(change).bind(outcome).bind(format!("Matched task comparison for {detector}"))
-                .bind(chrono::Utc::now().to_rfc3339()).bind(data.to_string()).bind(&id).bind(applied_at).bind(status).execute(pool).await?;
-        }
-    }
-    Ok(())
+    Ok((before, after))
 }
 
 #[cfg(test)]

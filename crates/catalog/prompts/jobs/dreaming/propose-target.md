@@ -1,1 +1,0 @@
-You are reviewing {own_target}'s work. Target personal guidance at {own_target}. Only nominate transferable rules for the team.

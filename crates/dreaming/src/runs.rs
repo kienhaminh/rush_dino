@@ -1,19 +1,15 @@
-//! Dream runs and checkpoints.
-use chrono::{DateTime, Utc};
+//! Dream runs.
+use chrono::Utc;
 use serde::Serialize;
 use sqlx::{sqlite::SqliteRow, Row, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
 use rushdino_common::{AppError, Result};
 
-/// How a dream ended. A run-wide constraint such as its spend budget can defer a dream.
-/// An individual evaluation waiting for retry can belong to a completed dream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DreamStatus {
     Completed,
     Skipped,
-    Stopped,
-    Deferred,
     Failed,
 }
 
@@ -22,8 +18,6 @@ impl DreamStatus {
         match self {
             Self::Completed => "completed",
             Self::Skipped => "skipped",
-            Self::Stopped => "stopped",
-            Self::Deferred => "deferred",
             Self::Failed => "failed",
         }
     }
@@ -44,14 +38,6 @@ pub struct DreamRun {
     pub trace_id: Option<String>,
     pub started_at: String,
     pub finished_at: Option<String>,
-}
-
-/// Where dreams stopped reading, by rowid or sequence.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Checkpoint {
-    pub message_rowid: i64,
-    pub tool_rowid: i64,
-    pub observation_sequence: i64,
 }
 
 const COLUMNS: &str =
@@ -95,71 +81,21 @@ pub(crate) async fn finish(
     Ok(())
 }
 
-pub(crate) async fn set_trace(pool: &SqlitePool, id: &str, trace_id: &str) -> Result<()> {
-    sqlx::query("UPDATE dream_runs SET trace_id=?2 WHERE id=?1")
-        .bind(id)
-        .bind(trace_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-/// Tokens already recorded by all stages, including individual model judgments.
-pub(super) async fn spent(pool: &SqlitePool, id: &str) -> Result<u64> {
-    let tokens: i64 = sqlx::query_scalar("SELECT tokens FROM dream_runs WHERE id=?1")
-        .bind(id)
-        .fetch_one(pool)
-        .await?;
-    Ok(u64::try_from(tokens).unwrap_or(0))
-}
-
-/// Adds to the dream's counters, in the transaction that wrote what they count.
-pub(crate) async fn count(
-    tx: &mut Transaction<'_, Sqlite>,
-    id: &str,
-    observations: i64,
-    tokens: i64,
-) -> Result<()> {
-    sqlx::query("UPDATE dream_runs SET observations=observations+?2, tokens=tokens+?3 WHERE id=?1")
-        .bind(id)
-        .bind(observations)
-        .bind(tokens)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
-/// Adds a batch's operations and tokens to the dream's counters, in the transaction that wrote
-/// them.
+/// Counts edits in the same transaction that writes their journal entries.
 pub(crate) async fn count_operations(
     tx: &mut Transaction<'_, Sqlite>,
     id: &str,
     operations: i64,
-    tokens: i64,
 ) -> Result<()> {
-    sqlx::query("UPDATE dream_runs SET operations=operations+?2, tokens=tokens+?3 WHERE id=?1")
+    sqlx::query("UPDATE dream_runs SET operations=operations+?2 WHERE id=?1")
         .bind(id)
         .bind(operations)
-        .bind(tokens)
         .execute(&mut **tx)
         .await?;
     Ok(())
 }
 
-static BOOTED_AT: std::sync::OnceLock<DateTime<Utc>> = std::sync::OnceLock::new();
-
-/// Records when this server process started, before any tool can run; the server runs as one
-/// process, so a tool call still `running` from before then never finishes.
-pub fn mark_boot(at: DateTime<Utc>) {
-    let _ = BOOTED_AT.set(at);
-}
-
-/// When this server process started, if the server recorded it.
-pub(crate) fn booted_at() -> Option<DateTime<Utc>> {
-    BOOTED_AT.get().copied()
-}
-
-/// Marks dreams left running by a stopped server as interrupted; their checkpoints hold.
+/// Marks dreams left running by a stopped server as interrupted.
 pub async fn interrupt_stale(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "UPDATE dream_runs SET status='interrupted', finished_at=?1 WHERE status='running'",
@@ -199,41 +135,6 @@ pub async fn last_started(pool: &SqlitePool) -> Result<Option<String>> {
             .fetch_optional(pool)
             .await?,
     )
-}
-
-pub(crate) async fn checkpoint(pool: &SqlitePool) -> Result<Checkpoint> {
-    let row = sqlx::query(
-        "SELECT message_rowid,tool_rowid,observation_sequence FROM dream_checkpoints WHERE singleton=1",
-    )
-    .fetch_optional(pool)
-    .await?;
-    Ok(match row {
-        Some(row) => Checkpoint {
-            message_rowid: row.try_get("message_rowid")?,
-            tool_rowid: row.try_get("tool_rowid")?,
-            observation_sequence: row.try_get("observation_sequence")?,
-        },
-        None => Checkpoint::default(),
-    })
-}
-
-/// Moves the checkpoint forward, never back.
-pub(crate) async fn advance(tx: &mut Transaction<'_, Sqlite>, to: Checkpoint) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO dream_checkpoints (singleton,message_rowid,tool_rowid,observation_sequence,updated_at) \
-         VALUES (1,?1,?2,?3,?4) ON CONFLICT(singleton) DO UPDATE SET \
-         message_rowid=MAX(message_rowid,excluded.message_rowid), \
-         tool_rowid=MAX(tool_rowid,excluded.tool_rowid), \
-         observation_sequence=MAX(observation_sequence,excluded.observation_sequence), \
-         updated_at=excluded.updated_at",
-    )
-    .bind(to.message_rowid)
-    .bind(to.tool_rowid)
-    .bind(to.observation_sequence)
-    .bind(Utc::now().to_rfc3339())
-    .execute(&mut **tx)
-    .await?;
-    Ok(())
 }
 
 fn map_run(row: &SqliteRow) -> Result<DreamRun> {

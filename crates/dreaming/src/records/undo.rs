@@ -1,15 +1,12 @@
 use chrono::Utc;
 use serde_json::Value;
-use sqlx::{Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use rushdino_common::{AppError, Result};
 
-use crate::checks;
-
 use super::{
-    map_change,
     store::{change_in, record_in},
-    to_json, DerivedRecord, DreamChange, CHANGE_COLUMNS, PIN_OPERATIONS, UNDO_REASONS,
+    to_json, DerivedRecord, DreamChange, PIN_OPERATIONS, UNDO_REASONS,
 };
 
 /// Returns the pin of applied `pin_*` change `change` to what it was before it.
@@ -58,7 +55,9 @@ async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Re
                 .to_owned(),
         ));
     }
-    if PIN_OPERATIONS.contains(&change.operation.as_str()) {
+    if change.detail.get("maintenance").is_some() {
+        super::maintenance::restore(tx, &change).await?;
+    } else if PIN_OPERATIONS.contains(&change.operation.as_str()) {
         undo_pin(tx, &change).await?;
     } else if change.operation == "attach" {
         detach(
@@ -153,7 +152,7 @@ fn record_from_json(value: &Value) -> Result<DerivedRecord> {
 }
 
 /// Writes `current`'s next version with `before`'s text, tier, qualifiers and evidence.
-async fn restore(
+pub(super) async fn restore(
     tx: &mut Transaction<'_, Sqlite>,
     current: &DerivedRecord,
     status: &str,
@@ -226,137 +225,4 @@ fn valid_reason(reason: &str) -> Result<()> {
             UNDO_REASONS.join(", ")
         )))
     }
-}
-
-/// `attribute` as the claim attribute registry names it, when the registry knows it or an
-/// alias of it; an unknown attribute stays as given.
-pub(crate) async fn canonical_attribute(pool: &SqlitePool, attribute: &str) -> Result<String> {
-    Ok(
-        rushdino_agent::pinned_instructions::registered_attribute(pool, attribute)
-            .await?
-            .unwrap_or_else(|| attribute.to_owned()),
-    )
-}
-
-/// The newest undo, rejection or expiry of a change that wrote the claim key (subject,
-/// attribute, claim scope): its change id and when it was decided. None once a later change
-/// of the key applied or was approved and stands.
-pub(crate) async fn rejection_of(
-    pool: &SqlitePool,
-    subject: &str,
-    attribute: &str,
-    claim_scope: &str,
-) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
-    let rows = sqlx::query(
-        "SELECT c.id, COALESCE(c.undone_at, c.decided_at) AS at, r.subject, r.attribute, \
-         r.claim_scope, c.status, c.undone_at \
-         FROM dream_changes c JOIN derived_records r ON r.id=c.record_id \
-         WHERE c.operation IN ('add','merge','split','rephrase') \
-         AND c.status IN ('rejected','applied','approved')",
-    )
-    .fetch_all(pool)
-    .await?;
-    let key = |subject: &str, attribute: &str, claim_scope: &str| {
-        [subject, attribute, claim_scope].map(checks::normalize)
-    };
-    let wanted = key(
-        subject,
-        &canonical_attribute(pool, attribute).await?,
-        claim_scope,
-    );
-    let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
-    let mut standing: Option<chrono::DateTime<Utc>> = None;
-    for row in rows {
-        let recorded = canonical_attribute(pool, &row.try_get::<String, _>("attribute")?).await?;
-        let found = key(
-            &row.try_get::<String, _>("subject")?,
-            &recorded,
-            &row.try_get::<String, _>("claim_scope")?,
-        );
-        let Some(at) = row
-            .try_get::<Option<String>, _>("at")?
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
-            .map(|at| at.with_timezone(&Utc))
-        else {
-            continue;
-        };
-        if found != wanted {
-            continue;
-        }
-        let turned_down = row.try_get::<String, _>("status")? == "rejected"
-            || row.try_get::<Option<String>, _>("undone_at")?.is_some();
-        if !turned_down {
-            standing = standing.max(Some(at));
-        } else if newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
-            newest = Some((row.try_get("id")?, at));
-        }
-    }
-    Ok(newest.filter(|(_, at)| standing.is_none_or(|standing| standing < *at)))
-}
-
-/// The newest undo, rejection or expiry of a `retire`, `return`, `merge` or `split` of exactly
-/// `records` (or `delete` of one) in `scope`: its change id and when it was decided. A retire
-/// and a delete of one item take it out alike, so turning down one blocks both, and so do
-/// `pin_retire` and `pin_delete`.
-pub(crate) async fn turned_down_edit(
-    pool: &SqlitePool,
-    operation: &str,
-    records: &[String],
-) -> Result<Option<(String, chrono::DateTime<Utc>)>> {
-    let family = match operation {
-        "retire" | "delete" => "?1,'retire','delete'",
-        "pin_retire" | "pin_delete" => "?1,'pin_retire','pin_delete'",
-        _ => "?1",
-    };
-    let changes: Vec<DreamChange> = sqlx::query(&format!(
-        "SELECT {CHANGE_COLUMNS} FROM dream_changes WHERE operation IN ({family}) \
-         AND (status='rejected' OR undone_at IS NOT NULL)"
-    ))
-    .bind(operation)
-    .fetch_all(pool)
-    .await?
-    .iter()
-    .map(map_change)
-    .collect::<Result<_>>()?;
-    let sorted = |mut ids: Vec<String>| {
-        ids.sort();
-        ids.dedup();
-        ids
-    };
-    let wanted = sorted(records.to_vec());
-    let mut newest: Option<(String, chrono::DateTime<Utc>)> = None;
-    for change in changes {
-        let edited = if matches!(operation, "retire" | "return" | "delete") {
-            change.record_id.into_iter().collect()
-        } else {
-            change.inputs
-        };
-        let Some(at) = change
-            .undone_at
-            .or(change.decided_at)
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
-            .map(|at| at.with_timezone(&Utc))
-        else {
-            continue;
-        };
-        if sorted(edited) == wanted && newest.as_ref().is_none_or(|(_, newer)| at > *newer) {
-            newest = Some((change.id, at));
-        }
-    }
-    Ok(newest)
-}
-
-/// Observations cited by operations dropped because rejection `change_id` blocked them.
-pub(crate) async fn blocked_evidence(pool: &SqlitePool, change_id: &str) -> Result<Vec<String>> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT evidence_json FROM dream_changes WHERE status='dropped' \
-         AND json_extract(detail_json,'$.blockedBy')=?1",
-    )
-    .bind(change_id)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .iter()
-        .flat_map(|raw| serde_json::from_str::<Vec<String>>(raw).unwrap_or_default())
-        .collect())
 }

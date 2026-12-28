@@ -451,6 +451,8 @@ fn scope_key(scope: &str) -> String {
 fn scope_label(key: &str) -> String {
     match key {
         "" | "global" | "general" => "General".to_owned(),
+        s if s.starts_with("conversation:group:") => "Group chat".to_owned(),
+        s if s.starts_with("conversation:") => "Conversation".to_owned(),
         other => other.split_once(':').map_or(other, |(_, id)| id).to_owned(),
     }
 }
@@ -504,6 +506,10 @@ pub struct Audience {
 
 pub fn scope_audience(key: &str, names: &ScopeNames, bots: &[String]) -> Audience {
     match key.split_once(':') {
+        Some(("conversation", _)) => Audience {
+            bots: Vec::new(),
+            label: "This conversation only".to_owned(),
+        },
         Some(("space", _)) => Audience {
             bots: Vec::new(),
             label: format!("Work in {}", names.label(key)),
@@ -554,7 +560,12 @@ pub fn memory_entries(
             scope: scope_key(record_scope_key(record)),
             text: record.text.clone(),
             status,
-            actor: learned_by(&record.id, changes),
+            actor: record
+                .target
+                .as_deref()
+                .filter(|_| record.kind == "lesson")
+                .and_then(target_bot)
+                .unwrap_or_else(|| learned_by(&record.id, changes)),
             created_at: record.created_at.clone(),
             updated_at: record.updated_at.clone(),
             uses: None,
@@ -701,6 +712,7 @@ pub fn entry_source(entry: &MemoryEntry) -> String {
     match entry.kind {
         EntryKind::Pinned => "Pinned (your words)".to_owned(),
         EntryKind::Guidance => format!("Guidance ({observations})"),
+        EntryKind::Memory if entry.evidence == 0 => "Working note".to_owned(),
         EntryKind::Memory => observations,
     }
 }

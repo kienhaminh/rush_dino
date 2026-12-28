@@ -100,34 +100,16 @@ pub struct AssistantRunOutput {
     pub response: ChatResponse,
 }
 
-/// Dependencies extracted from `AgentEngine` to construct `rushdino_dreaming::Dreamer`.
-pub struct DreamerParts {
-    pub pool: Arc<sqlx::SqlitePool>,
-    pub jev: Option<Arc<JevClient>>,
-    pub decisions: Option<Arc<decisions::DecisionsClient>>,
-    pub tracer: Arc<crate::tracing::TraceStore>,
-    pub background: crate::background_model::BackgroundModels,
-    pub agent_manager: Arc<AgentManager>,
-    pub base_prompt: Arc<String>,
-    pub home_dir: std::path::PathBuf,
-    pub pinned_instructions_max_chars: usize,
-    pub safety: Arc<crate::safety::Safety>,
-    pub tool_registry: Arc<ToolRegistry>,
-    pub skill_manager: Arc<crate::skill_manager::SkillManager>,
-}
-
 pub struct AgentEngine {
     pub(crate) provider: Arc<Provider>,
     pub(crate) pool: Arc<sqlx::SqlitePool>,
     pub(crate) conversation: Arc<ConversationManager>,
     pub tool_registry: Arc<ToolRegistry>,
-    pub(crate) home_dir: std::path::PathBuf,
     pub(crate) skill_manager: Arc<crate::skill_manager::SkillManager>,
     pub(crate) agent_manager: Arc<AgentManager>,
     pub(crate) usage_metrics: Arc<UsageMetricsStore>,
     pub(crate) provider_name: String,
     pub(crate) jev: Option<Arc<JevClient>>,
-    pub(crate) decisions: Option<Arc<decisions::DecisionsClient>>,
     pub(crate) session_ctx: Arc<SessionToolContext>,
     pub(crate) message_store: Arc<crate::agent_message_store::AgentMessageStore>,
     pub(crate) config: AgentConfig,
@@ -245,7 +227,6 @@ impl AgentEngine {
     ) -> Result<Self> {
         let provider = input.provider.clone();
         let jev = input.jev.clone();
-        let decisions = input.decisions.clone();
         let config = input.config.clone();
         let thinking_level_override = input
             .thinking_level_override
@@ -281,7 +262,7 @@ impl AgentEngine {
             crate::runtime::events::BotEvents::new(
                 deps.turn_ctx.clone(),
                 deps.message_store.clone(),
-                deps.home_dir.clone(),
+                deps.home_dir,
                 deps.message_notify.clone(),
                 safety.clone(),
             )
@@ -298,13 +279,11 @@ impl AgentEngine {
             pool: deps.pool.clone(),
             conversation: deps.conversation,
             tool_registry: deps.tool_registry,
-            home_dir: deps.home_dir,
             skill_manager: deps.skill_manager,
             agent_manager: deps.agent_manager,
             usage_metrics,
             provider_name,
             jev,
-            decisions,
             session_ctx: deps.session_ctx,
             message_store: deps.message_store,
             config,
@@ -326,25 +305,6 @@ impl AgentEngine {
             self.pool.clone(),
             self.config.pinned_instructions_max_chars,
         )
-    }
-
-    /// Components needed to construct a `Dreamer` outside `rushdino-agent`.
-    pub fn dreamer_parts(&self) -> DreamerParts {
-        let base_prompt = crate::system_prompt::runtime_prompt(&self.agent_manager.get_main());
-        DreamerParts {
-            pool: self.pool.clone(),
-            jev: self.jev.clone(),
-            decisions: self.decisions.clone(),
-            tracer: self.tracer.clone(),
-            background: self.background.clone(),
-            agent_manager: self.agent_manager.clone(),
-            base_prompt: Arc::new(base_prompt),
-            home_dir: self.home_dir.clone(),
-            pinned_instructions_max_chars: self.config.pinned_instructions_max_chars,
-            safety: self.safety.clone(),
-            tool_registry: self.tool_registry.clone(),
-            skill_manager: self.skill_manager.clone(),
-        }
     }
 
     pub fn config(&self) -> &AgentConfig {

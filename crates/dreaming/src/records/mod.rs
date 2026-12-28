@@ -1,6 +1,4 @@
-//! Derived records and the journal of dream changes (ADR 0035). The Dreamer applies every
-//! change by itself, against the version it was written on, so a record that changed since is
-//! never overwritten; each applied change keeps what an operator undo needs to restore it.
+//! Journal and version-checked undo for maintenance and historical changes.
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::Value;
@@ -12,6 +10,7 @@ use rushdino_common::Result;
 mod apply;
 mod changelog;
 mod collisions;
+mod maintenance;
 mod queries;
 mod store;
 mod undo;
@@ -20,18 +19,9 @@ pub use changelog::{changelog, BrainChange};
 pub use collisions::{
     list_collisions, resolve_collision, CollisionRecordView, CollisionResolution, NearCollision,
 };
+pub(crate) use maintenance::tidy;
 pub use queries::{cases, journal, list};
 pub use undo::undo;
-
-pub(crate) use apply::{apply_auto, drop_change, insert_applied};
-pub(crate) use queries::{
-    active_guidance, current, edit_key, pending_edits, retired_of_issue, stale_regressions,
-    waiting_add, EditKey,
-};
-pub(crate) use store::{
-    attach, insert_case, insert_change, insert_record, settle_waiting, NewRegressionCase,
-};
-pub(crate) use undo::{blocked_evidence, canonical_attribute, rejection_of, turned_down_edit};
 
 pub use rushdino_agent::memory::derived_records::{map_record, DerivedRecord, RECORD_COLUMNS};
 
@@ -74,7 +64,7 @@ pub(crate) const PIN_OPERATIONS: [&str; 3] = ["pin_rephrase", "pin_retire", "pin
 pub struct RegressionCase {
     pub change_id: String,
     #[serde(skip)]
-    pub(crate) bot_id: String,
+    pub bot_id: String,
     /// The request shown to the runtime model.
     pub episode: String,
     /// Whether the item applies to it.

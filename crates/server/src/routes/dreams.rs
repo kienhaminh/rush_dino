@@ -1,6 +1,4 @@
-//! Dreams (ADR 0035) and pinned instructions: the operator reads what the Dreamer did, undoes
-//! a change, reviews skill proposals, and reads pinned instructions. Only the signed operator
-//! reaches these routes.
+//! Signed operator access to maintenance history, collision review, undo and pinned instructions.
 
 use std::collections::HashSet;
 
@@ -57,7 +55,22 @@ pub async fn changes(
 
 /// Derived Memory records and Guidance items, oldest first.
 pub async fn records(State(state): State<AppState>) -> Result<Json<Value>> {
-    let records = dreaming::records::list(state.pool().as_ref()).await?;
+    let pool = state.pool();
+    let records = dreaming::records::list(pool.as_ref()).await?;
+    let mut records: Vec<Value> = records.into_iter().map(|record| json!(record)).collect();
+    // Operator view only. Channel transcripts and note source messages stay in their own views.
+    let lessons = sqlx::query_as::<_, rushdino_agent::memory::unified::MemoryItem>(
+        "SELECT * FROM memory_items WHERE kind='lesson' ORDER BY updated_at,id",
+    )
+    .fetch_all(pool.as_ref())
+    .await?;
+    records.extend(lessons.into_iter().map(|item| {
+        json!({
+            "id":item.id,"kind":"lesson","memoryScope":item.scope,"text":item.content,
+            "attribute":item.attribute,"version":item.version,"updatedAt":item.updated_at,
+            "status":"active","target":format!("agent:{}",item.owner)
+        })
+    }));
     Ok(Json(json!({"records": records})))
 }
 

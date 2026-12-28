@@ -26,11 +26,6 @@ mod conversation_updates;
 mod devices;
 #[cfg(target_os = "macos")]
 mod dictation;
-mod dreaming_comprehension;
-mod dreaming_gather;
-mod dreaming_guidance;
-mod dreaming_journal;
-mod dreaming_maintenance;
 mod dreaming_runs;
 mod fresh_home;
 mod group_chat;
@@ -98,8 +93,6 @@ mod vercel;
 mod web_search_failures;
 mod worktree_scripts;
 
-mod dreaming_evaluators;
-mod dreaming_model_routes;
 mod heartbeat;
 mod routine_chat_delivery;
 mod routine_pause;

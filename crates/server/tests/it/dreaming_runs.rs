@@ -1,177 +1,212 @@
-//! Scheduled dreams expose read-only run history; a dream with nothing new since its
-//! checkpoint is skipped, and subsequent dreams advance from their checkpoint
-//! (ADR 0035, #315).
-//!
-//! Failure scenarios this E2E guards:
-//! - a scope with no activity since its checkpoint is dreamed again instead of skipped;
-//! - the retired manual trigger still accepts production API requests.
-//!
-//! Writes `$CARGO_TARGET_TMPDIR/dreaming_runs.json`.
+//! Scheduled maintenance is provider-free and undoable. The production API never starts it.
+use crate::support::tool_llm::ToolHarness;
+use rushdino_server::run_dream_for_tests;
 use serde_json::json;
 
-use crate::support::{dreaming::DreamEnv, server::write_artifact};
-
 #[tokio::test]
-async fn dreams_skip_idle_scopes_and_advance_from_the_checkpoint() {
-    let home = tempfile::tempdir().expect("temp home");
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    let api = env.api();
-
-    let fresh = env.dream().await;
-    assert_eq!(fresh["status"], "skipped", "{fresh}");
-    assert!(fresh.get("scope").is_none(), "{fresh}");
-    assert_eq!(fresh["trigger"], "schedule");
-
-    env.say("What is on today?", "Two meetings.").await;
-    let active = env.dream().await;
-    assert_eq!(active["status"], "completed", "{active}");
-    let idle = env.dream().await;
-    assert_eq!(idle["status"], "skipped", "{idle}");
-
-    env.say("And tomorrow?", "Nothing yet.").await;
-    let resumed = env.dream().await;
-    assert_eq!(resumed["status"], "completed", "{resumed}");
-    let caught_up = env.dream().await;
-    assert_eq!(caught_up["status"], "skipped", "{caught_up}");
-
-    let (post_status, _) = api
-        .call(
-            reqwest::Method::POST,
-            "/api/dreams",
-            Some(json!({"scope": "global"})),
-        )
-        .await;
-    assert_eq!(post_status, 405);
-
-    let runs = api.get("/api/dreams").await;
-    let statuses: Vec<&str> = runs["runs"]
-        .as_array()
-        .expect("runs")
-        .iter()
-        .map(|run| run["status"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        statuses,
-        ["skipped", "completed", "skipped", "completed", "skipped"],
-        "newest first"
-    );
-    write_artifact("dreaming_runs.json", &json!({"runs": runs}));
-}
-
-#[tokio::test]
-async fn a_correction_is_traced_from_the_original_reply_to_the_dream_review() {
-    use crate::support::{
-        dreaming::{is_stage, label_of, noul},
-        server::{open_db, wait_until},
-    };
+async fn maintenance_is_local_and_undo_survives_the_next_run() {
     let home = tempfile::tempdir().unwrap();
-    let env = DreamEnv::start(home.path(), |_| {}).await;
-    let pool = open_db(home.path()).await;
-    env.jev.answer_with(|name, _, _| match name {
-        "feedback" | "faithful" => Some(noul(0.99)),
-        _ => None,
-    });
-    env.respond_with(|body| {
-        if is_stage(body, "extract") {
-            let label = label_of(body, "The deadline is Tuesday")?;
-            return Some(
-                json!({"observations":[{"source":label,"kind":"correction",
-                "content":"The deadline is Tuesday."}]})
-                .to_string(),
-            );
-        }
-        if is_stage(body, "investigate") {
-            return Some(
-                json!({"verdict":"watching","finding":"One deadline was corrected.",
-                "action":"Check for recurrence.","sources":["e1"]})
-                .to_string(),
-            );
-        }
-        is_stage(body, "propose").then(|| json!({"operations":[]}).to_string())
-    });
-    env.say("When is the deadline?", "Monday.").await;
-    let original = wait_until("original assistant trace", || async {
-        sqlx::query_scalar::<_, String>(
-            "SELECT l.trace_id FROM trace_message_links l JOIN messages m ON m.id=l.message_id
-             JOIN trace_spans s ON s.trace_id=l.trace_id AND s.kind='request'
-             WHERE m.role='assistant' AND m.content='Monday.' AND s.ended_at IS NOT NULL",
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let pool = h.state.pool();
+    let fresh = run_dream_for_tests(&h.state).await.unwrap();
+    assert_eq!(fresh.status, "skipped", "{fresh:?}");
+    assert_eq!(fresh.trigger, "schedule");
+
+    for (id, owner, scope) in [
+        ("a", "writer", "general"),
+        ("b", "writer", "general"),
+        ("c", "reviewer", "general"),
+        ("d", "writer", "space:one"),
+    ] {
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
+            VALUES(?1,?2,?3,'private details','fixture','now')",
         )
-        .fetch_optional(&pool)
-        .await
-        .unwrap()
-    })
-    .await;
-    env.say("The deadline is Tuesday.", "Understood.").await;
-    let run = env.dream().await;
-    assert_eq!(run["status"], "completed", "{run}");
-    let issue:String = sqlx::query_scalar(
-        "SELECT id FROM dream_issues WHERE detector='correction' AND status='watching' AND priority=1")
-        .fetch_one(&pool).await.unwrap();
-    wait_until("review span", || async {
-        sqlx::query_scalar::<_, String>(
-            "SELECT span_id FROM trace_spans WHERE kind='llm_call'
-            AND json_extract(attributes_json,'$.dreamStage')='investigate'
-            AND json_extract(attributes_json,'$.dreamIssue')=?1",
-        )
-        .bind(&issue)
-        .fetch_optional(&pool)
-        .await
-        .unwrap()
-    })
-    .await;
-    let report = env.api().get("/api/metrics/dreaming?range=24h").await;
-    assert_eq!(report["issues"][0]["traceIds"], json!([original]));
-    assert!(report["runs"][0]["stages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|s| s["stage"] == "investigate" && s["issueId"] == issue && s["calls"] == 1));
-    assert_eq!(report["summary"]["improved"], 0);
-}
-
-#[tokio::test]
-async fn spend_budget_defers_dream_without_llm_calls() {
-    use chrono::Utc;
-    use rushdino_agent::observations::{
-        Evidence, NewObservation, ObservationKind, ObservationStore, Provenance,
-    };
-    use std::sync::Arc;
-
-    let home = tempfile::tempdir().unwrap();
-    let env = DreamEnv::start(home.path(), |config| {
-        config.limits.daily_budget_usd = Some(0.05);
-        config.limits.allow_over_budget = false;
-    })
-    .await;
-
-    let pool = Arc::new(crate::support::server::open_db(home.path()).await);
-    let store = ObservationStore::new(pool.clone());
-    store
-        .append(NewObservation {
-            source_id: "budget-obs-1".into(),
-            provenance: Provenance::User,
-            kind: ObservationKind::Feedback,
-            signal: None,
-            content: "Keep responses concise.".into(),
-            evidence: Evidence::default(),
-        })
+        .bind(id)
+        .bind(owner)
+        .bind(scope)
+        .execute(pool.as_ref())
         .await
         .unwrap();
+    }
+    let run = run_dream_for_tests(&h.state).await.unwrap();
+    assert_eq!(run.status, "completed", "{run:?}");
+    assert_eq!((run.operations, run.tokens, run.observations), (1, 0, 0));
+    let journal = h.api.get("/api/dreams/journal").await;
+    assert!(!journal.to_string().contains("private details"));
+    let change = &journal["changes"][0];
+    assert_eq!(change["detail"]["lessonId"], "b");
+    let undone = h
+        .api
+        .post(
+            &format!(
+                "/api/dreams/journal/{}/undo",
+                change["id"].as_str().unwrap()
+            ),
+            json!({"reason":"wrong"}),
+        )
+        .await;
+    assert_eq!(undone["status"], "undone");
+    let next = run_dream_for_tests(&h.state).await.unwrap();
+    assert_eq!(next.status, "skipped", "{next:?}");
+    let active: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_lessons WHERE removed_at IS NULL")
+            .fetch_one(pool.as_ref())
+            .await
+            .unwrap();
+    assert_eq!(active, 4);
+    assert!(h.requests.lock().unwrap().is_empty());
+    let (status, _) = h
+        .api
+        .call(reqwest::Method::POST, "/api/dreams", Some(json!({})))
+        .await;
+    assert_eq!(status, 405);
+    assert_eq!(h.api.get("/api/dreams").await["runs"][0]["id"], next.id);
+    h.stop().await;
+}
 
+async fn lesson(h: &ToolHarness, id: &str, scope: &str, content: &str) {
     sqlx::query(
-        "INSERT INTO service_usage (service, operation, estimated_cost_usd, created_at) \
-         VALUES ('tinyfish', 'web_search', 0.50, ?1)",
+        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
+         VALUES(?1,'writer',?2,?3,'fixture','now')",
     )
-    .bind(Utc::now().to_rfc3339())
+    .bind(id)
+    .bind(scope)
+    .bind(content)
+    .execute(h.state.pool().as_ref())
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn same_bot_recalls_only_the_bound_space_after_cleanup() {
+    use rushdino_agent::memory::unified::{search, turn_scopes};
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let pool = h.state.pool();
+    sqlx::query(
+        "INSERT INTO space_bindings(mission_id,folder,space_id)
+         VALUES ('m1','/tmp/one','one'),('m2','/tmp/two','two')",
+    )
     .execute(pool.as_ref())
     .await
     .unwrap();
+    lesson(&h, "a", "space:one", "launch Monday").await;
+    lesson(&h, "b", "space:one", "launch Monday").await;
+    lesson(&h, "c", "space:two", "launch Friday").await;
+    assert_eq!(run_dream_for_tests(&h.state).await.unwrap().operations, 1);
+    for (mission, expected) in [("m1", "launch Monday"), ("m2", "launch Friday")] {
+        let scopes = turn_scopes(&pool, "writer", Some(mission), "", true).await;
+        let items = search(&pool, &scopes, "launch", 10).await.unwrap();
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].content, expected);
+    }
+    h.stop().await;
+}
 
-    let run = env.dream().await;
-    assert_eq!(run["status"], "deferred", "{run}");
-    assert!(run["detail"]
-        .as_str()
-        .unwrap_or_default()
-        .contains("spend budget"));
-    assert!(env.llm.requests.lock().unwrap().is_empty());
+async fn clean_repeated_note(h: &ToolHarness) -> (String, String) {
+    let body = "Retain the original delivery instructions. ".repeat(9);
+    lesson(h, "note", "general", &format!("{body}\n\n{body}")).await;
+    let run = run_dream_for_tests(&h.state).await.unwrap();
+    assert_eq!(run.operations, 1, "{run:?}");
+    let journal = h.api.get("/api/dreams/journal").await;
+    let change = &journal["changes"][0];
+    assert_eq!(change["operation"], "rephrase");
+    assert_eq!(change["detail"]["lessonId"], "note");
+    assert!(!journal.to_string().contains("delivery instructions"));
+    let id = change["id"].as_str().unwrap();
+    (body, format!("/api/dreams/journal/{id}/undo"))
+}
+
+async fn note(h: &ToolHarness) -> (String, i64) {
+    sqlx::query_as("SELECT content,version FROM memory_items WHERE kind='lesson' AND id='note'")
+        .fetch_one(h.state.pool().as_ref())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn undo_restores_the_entire_repeated_note() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let (body, undo) = clean_repeated_note(&h).await;
+    assert_eq!(note(&h).await, (body.clone(), 2));
+    let result = h.api.post(&undo, json!({"reason":"wrong"})).await;
+    assert_eq!(result["status"], "undone");
+    assert_eq!(note(&h).await, (format!("{body}\n\n{body}"), 3));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn cleanup_preserves_conflicting_operator_instructions() {
+    use rushdino_agent::pinned_instructions::{NewPin, PinnedInstructions, DEFAULT_BUDGET_CHARS};
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let pins = PinnedInstructions::new(h.state.pool(), DEFAULT_BUDGET_CHARS);
+    for (attribute, text) in [
+        ("reply_language", "Always reply in English."),
+        ("language_preference", "Never reply in English."),
+    ] {
+        pins.create(NewPin {
+            text: text.into(),
+            attribute: attribute.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let before = pins.active().await.unwrap();
+    assert_eq!(before.len(), 2);
+    clean_repeated_note(&h).await;
+    assert_eq!(pins.active().await.unwrap(), before);
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn user_edit_during_next_cleanup_prevents_stale_undo() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let (_, undo) = clean_repeated_note(&h).await;
+    let pool = h.state.pool();
+    let edit = sqlx::query(
+        "UPDATE memory_lessons SET content='Updated by operator', version=version+1,
+         updated_at='later' WHERE id='note' AND version=2",
+    )
+    .execute(pool.as_ref());
+    let (edited, run) = tokio::join!(edit, run_dream_for_tests(&h.state));
+    assert_eq!(edited.unwrap().rows_affected(), 1);
+    assert_eq!(run.unwrap().status, "skipped");
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            &undo,
+            Some(json!({"reason":"wrong"})),
+        )
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(note(&h).await, ("Updated by operator".into(), 3));
+    assert_eq!(
+        h.api.get("/api/dreams/journal").await["changes"][0]["status"],
+        "applied"
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn restart_preserves_cleaned_note_and_undo_history() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    let (body, undo) = clean_repeated_note(&h).await;
+    h.stop().await;
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    assert_eq!(note(&h).await, (body.clone(), 2));
+    let result = h.api.post(&undo, json!({"reason":"wrong"})).await;
+    assert_eq!(result["status"], "undone");
+    assert_eq!(
+        run_dream_for_tests(&h.state).await.unwrap().status,
+        "skipped"
+    );
+    assert_eq!(note(&h).await, (format!("{body}\n\n{body}"), 3));
+    h.stop().await;
 }
