@@ -4,6 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Memory: improve local matching and optionally check paraphrases and exceptions with Jev
 * Memory: recall relevant notes in chats and Board tasks within their permitted scope
 * Dreaming: clean up duplicate notes locally and preserve explicit instructions
 * Telegram: keep chat memory separate from private bot notes

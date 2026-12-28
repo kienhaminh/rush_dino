@@ -10,6 +10,6 @@ Rust embeds these files at compile time. Keep whitespace, including leading and 
 | [A page's question](page-answer.md) and [the check of a page's action](authorization/page.md) | [Page requests](../../../agent/src/engine/page_requests.rs) |
 | [Bot creation](authorization/bot-creation.md) and [administration](authorization/bot-admin.md) | [Bot access](../../../agent/src/team/ops/bot_access.rs) |
 | [Shell](authorization/shell.md) and [connector](authorization/connector.md) authorization | [Shell tool](../../../agent/src/tools/bash_widen.rs) and [MCP tools](../../../server/src/mcp_manager/tools.rs) supply the [boundary reviewer](../../../agent/src/safety/boundary_review.rs) |
-| [Judge questions and criteria](judge/) | [Jev](../../../agent/src/jev.rs) pairs questions with matching `-true` and `-false` criteria. |
+| [Judge questions and criteria](judge/) | [Jev](../../../agent/src/jev.rs) uses [memory filtering](judge/memory.md) and [review](judge/memory-review.md) for recall. Other questions can use matching `-true` and `-false` criteria. |
 
 [Dreaming](../../../dreaming/src/lib.rs) maintains existing memory locally without model prompts.
