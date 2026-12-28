@@ -1519,3 +1519,154 @@ async fn draft_receipts_are_rechecked_at_synthesis_and_delivery() {
         );
     }
 }
+
+#[tokio::test]
+async fn user_review_preserves_history_and_supersedes_unsent_drafts() -> Result<()> {
+    let store = store().await;
+    let task = store
+        .create_task_with_files(
+            input("proposal"),
+            media::Files::default(),
+            TaskSpec {
+                review_mode: Some(ReviewMode::User),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let id = &task.task_id;
+    let waiting = store
+        .wait_for_answer(&claim(&store, &task).await, "Format?")
+        .await?;
+    let mut reply = task.origin.clone();
+    reply.source_message_id = "choice".into();
+    store
+        .answer(&reply, waiting.question_id.as_deref().unwrap(), "Brief")
+        .await?;
+    let draft = store.complete(&claim(&store, &task).await, "draft").await?;
+    assert_eq!(draft.status, TaskStatus::InReview);
+    assert!(!draft.blocked);
+    assert!(store.resume(id, 1).await.is_err());
+    assert!(store.review(id, 1, None, Some("  ")).await.is_err());
+    assert!(store.review(id, 1, Some("luna"), None).await.is_err());
+    let old = store.pending_deliveries().await?.remove(0);
+    assert!(old.text.contains("Awaiting your review"));
+    let second = store.review(id, 1, None, Some("add citations")).await?;
+    assert_eq!(second.status, TaskStatus::Todo);
+    assert_eq!(second.revision, 2);
+    assert_eq!(
+        store.decisions(&second).await?,
+        [("Format?".to_owned(), "Brief".to_owned())]
+    );
+    assert!(second.result.is_none());
+    assert!(store.claim_delivery(&old.delivery_id).await?.is_none());
+    assert!(store.board(None).await?[0].reviews.is_empty());
+    let detail = store.board(Some(id)).await?.remove(0);
+    assert_eq!(detail.reviews[0].result, "draft");
+    assert_eq!(detail.reviews[0].feedback.as_deref(), Some("add citations"));
+    store
+        .complete(&claim(&store, &second).await, "updated")
+        .await?;
+    assert!(store.review(id, 1, None, None).await.is_err());
+    let (a, b) = tokio::join!(
+        store.review(id, 2, None, None),
+        store.review(id, 2, None, None)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    let done = store.get(id).await?.unwrap();
+    assert_eq!(done.status, TaskStatus::Done);
+    assert_eq!(done.reviews.len(), 2);
+    assert!(done.reviews[1].approved_at.is_some());
+    let deliveries = store.pending_deliveries().await?;
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].text, "updated");
+    Ok(())
+}
+
+async fn review_child(store: &TaskStore) -> Result<(Task, Task)> {
+    let parent = store.create_task(input("parent")).await?;
+    let lease = claim(store, &parent).await;
+    let child = store
+        .create_child_with_files(
+            &lease,
+            "analysis",
+            "analyze",
+            "peer",
+            &[],
+            TaskSpec {
+                review_mode: Some(ReviewMode::Bot),
+                ..Default::default()
+            },
+        )
+        .await?;
+    store
+        .wait_for(&lease, std::slice::from_ref(&child.task_id))
+        .await?;
+    let draft = store
+        .complete(&claim(store, &child).await, "evidence")
+        .await?;
+    Ok((parent, draft))
+}
+
+#[tokio::test]
+async fn bot_review_blocks_consumers_and_allows_only_assigner() -> Result<()> {
+    let store = store().await;
+    let (parent, child) = review_child(&store).await?;
+    let id = &child.task_id;
+    assert_eq!(store.ready_reviews().await?.len(), 1);
+    assert!(store.ready().await?.is_empty());
+    let (a, b) = tokio::join!(store.claim_review(id, 1), store.claim_review(id, 1));
+    assert_ne!(a?.is_some(), b?.is_some());
+    assert!(store.review(id, 1, None, None).await.is_err());
+    assert!(store.review(id, 1, Some("peer"), None).await.is_err());
+    let revised = store.review(id, 1, Some("luna"), Some("expand")).await?;
+    store
+        .complete(&claim(&store, &revised).await, "more evidence")
+        .await?;
+    assert!(store.ready().await?.is_empty());
+    store.claim_review(id, 2).await?.unwrap();
+    store.review(id, 2, Some("luna"), None).await?;
+    assert_eq!(store.ready().await?[0].task_id, parent.task_id);
+    assert!(store.pending_deliveries().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_reviews_escalate_privately_and_cancelled_reviews_never_return() -> Result<()> {
+    for cancel in [false, true] {
+        let store = store().await;
+        let (parent, child) = review_child(&store).await?;
+        let id = &child.task_id;
+        store.claim_review(id, 1).await?.unwrap();
+        if cancel {
+            store.cancel(&parent.task_id, 1).await?;
+        }
+        sqlx::query("UPDATE task_reviews SET claimed_until=0 WHERE claimed_until IS NOT NULL")
+            .execute(store.pool.as_ref())
+            .await?;
+        store.recover().await?;
+        store.release_review(id, 1).await?;
+        assert!(store.review(id, 1, Some("luna"), None).await.is_err());
+        assert_eq!(store.review(id, 1, None, None).await.is_ok(), !cancel);
+        assert!(store.pending_deliveries().await?.is_empty());
+        assert!(store.next_wake().await?.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn aborted_review_run_cannot_publish_a_decision() -> Result<()> {
+    let store = store().await;
+    let (_, child) = review_child(&store).await?;
+    let id = &child.task_id;
+    let review = store.claim_review(id, 1).await?.unwrap();
+    sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at,abort_requested)
+        VALUES(?,'assistant','running','chat','test','p','m','now','now',1)")
+        .bind(&review.run_id).execute(store.pool.as_ref()).await?;
+    assert!(store.review(id, 1, Some("luna"), None).await.is_err());
+    let pending = store.get(id).await?.unwrap();
+    assert_eq!(pending.status, TaskStatus::InReview);
+    assert!(pending.reviews[0].approved_at.is_none());
+    store.release_review(id, 1).await?;
+    assert_eq!(store.get(id).await?.unwrap().review_mode, ReviewMode::User);
+    Ok(())
+}

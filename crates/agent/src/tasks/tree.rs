@@ -144,6 +144,7 @@ impl TaskStore {
             return Err(stale());
         }
         let mut goal = task.goal.as_str();
+        let mut mode = task.review_mode;
         let mut bot = task.assignee_bot_id.as_str();
         let mut state = TaskStatus::Todo;
         let key = format!("child:{task_id}:{}", revision + 1);
@@ -161,6 +162,15 @@ impl TaskStore {
                     return Err(AppError::Conflict("Revise the task to remove edit access before reassigning it.".into()));
                 }
                 bot = next;
+                if task.parent_task_id.is_some() {
+                    mode = if task.created_by == bot {
+                        ReviewMode::Auto
+                    } else {
+                        ReviewMode::Bot
+                    };
+                } else if mode == ReviewMode::Bot && task.created_by == bot {
+                    mode = ReviewMode::User;
+                }
                 sqlx::query(
                     "UPDATE tasks SET parent_revision=parent_revision+1,source_key=?
                     WHERE parent_task_id=? AND parent_revision=?",
@@ -222,10 +232,10 @@ impl TaskStore {
         for id in cancelled {
             dependencies::refresh(&mut tx, None, Some(&id)).await?;
         }
-        sqlx::query("UPDATE tasks SET status=?,revision=revision+1,goal=?,assignee_bot_id=?,execution_conversation_id=?,
+        sqlx::query("UPDATE tasks SET status=?,revision=revision+1,goal=?,assignee_bot_id=?,review_mode=?,execution_conversation_id=?,
             run_id=NULL,lease_token=NULL,lease_expires_at=NULL,waiting_reason=NULL,waiting_inputs=0,
             wake_at=NULL,question_id=NULL,pause_question=0,answer=NULL,scheduled_waits=0 WHERE task_id=?")
-            .bind(state).bind(goal).bind(bot).bind(id()).bind(task_id).execute(&mut *tx).await?;
+            .bind(state).bind(goal).bind(bot).bind(mode).bind(id()).bind(task_id).execute(&mut *tx).await?;
         let updated = fetch(&mut tx, task_id).await?;
         let updated = match change {
             Change::Cancel => {

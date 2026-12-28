@@ -138,6 +138,7 @@ impl TaskStore {
             Outcome::Complete(value) => {
                 artifacts::validate_completion(&mut tx, &task).await?;
                 complete_run(&mut tx, &task, value).await?;
+                review::submit(&mut tx, &task, value).await?;
                 result = Some(value);
                 None
             }
@@ -180,6 +181,7 @@ impl TaskStore {
                 Some("Waiting for required tasks")
             }
         };
+        let result = result.filter(|_| task.review_mode == ReviewMode::Auto);
         let changed=sqlx::query("UPDATE tasks SET status=?,result=?,waiting_reason=?,question_id=?,wake_at=?,waiting_inputs=?,
             lease_token=NULL,lease_expires_at=NULL,run_id=NULL WHERE task_id=? AND lease_expires_at>unixepoch()")
             .bind(if result.is_some(){"done"}else{"waiting"}).bind(result).bind(reason).bind(&question).bind(wake).bind(waiting)
@@ -189,7 +191,7 @@ impl TaskStore {
         }
         match outcome {
             Outcome::Inputs(_) => dependencies::refresh(&mut tx, Some(&task.task_id), None).await?,
-            Outcome::Complete(value) => {
+            Outcome::Complete(value) if result.is_some() => {
                 dependencies::refresh(&mut tx, None, Some(&task.task_id)).await?;
                 if task.parent_task_id.is_none() {
                     delivery::enqueue(&mut tx, &task, None, value).await?;
@@ -272,6 +274,7 @@ impl TaskStore {
     pub async fn resume(&self, task_id: &str, revision: i64) -> Result<Task> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed=sqlx::query("UPDATE tasks SET status='todo',waiting_reason=NULL,question_id=NULL,pause_question=0 WHERE task_id=? AND revision=?
+            AND NOT EXISTS(SELECT 1 FROM task_reviews r WHERE r.task_id=tasks.task_id AND r.revision=tasks.revision)
             AND status='waiting' AND waiting_inputs=0 AND (question_id IS NULL OR pause_question=1) AND wake_at IS NULL")
             .bind(task_id).bind(revision).execute(&mut *tx).await?;
         if changed.rows_affected() != 1 {
@@ -283,7 +286,7 @@ impl TaskStore {
     }
 
     pub async fn next_wake(&self) -> Result<Option<i64>> {
-        Ok(sqlx::query_scalar("SELECT MIN(t) FROM (SELECT MIN(wake_at) t FROM tasks UNION ALL SELECT MIN(lease_expires_at) FROM tasks)")
+        Ok(sqlx::query_scalar("SELECT MIN(t) FROM (SELECT MIN(wake_at) t FROM tasks UNION ALL SELECT MIN(lease_expires_at) FROM tasks UNION ALL SELECT MIN(claimed_until) FROM task_reviews)")
             .fetch_one(self.pool.as_ref()).await?)
     }
 
@@ -302,6 +305,7 @@ impl TaskStore {
     /// commits its outbox atomically with completion.
     pub async fn expire(&self) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        review::expire(&mut tx).await?;
         // An abort may commit just before the process exits. Respect it
         // even if the cleanup path had no time to release the lease.
         sqlx::query(

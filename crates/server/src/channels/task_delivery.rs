@@ -61,8 +61,8 @@ pub(crate) async fn deliver_task(
             }
         } else {
             let active=sqlx::query_scalar::<_,sqlx::types::Json<rushdino_agent::tasks::TaskOrigin>>(
-                "SELECT t.origin FROM task_deliveries d JOIN tasks t ON t.task_id=d.task_id AND d.revision=t.revision
-                AND t.question_id IS d.question_id WHERE d.status='sending' AND t.status IN ('waiting','done')
+                "SELECT t.origin FROM task_deliveries d JOIN task_state t ON t.task_id=d.task_id AND d.revision=t.revision
+                AND t.question_id IS d.question_id WHERE d.status='sending' AND (t.status IN ('waiting','done') OR (t.status='in_review' AND t.review_mode='user'))
                 AND d.delivery_id=? AND d.task_id=? AND d.question_id IS ? AND d.text=?")
                 .bind(&d.delivery_id).bind(&d.task_id).bind(&d.question_id).bind(&d.text).fetch_optional(pool).await;
             if !matches!(active,Ok(Some(current)) if current.0==*origin) {
@@ -433,6 +433,27 @@ mod tests {
                 .unwrap();
         assert_eq!(counts, (3, 3));
         answer_fixture(&pool, &d, "9", "8").await;
+        // A user submission uses the same trusted DM. Replaying the delivery
+        // must not publish a second copy, even after the operator accepts it.
+        d.delivery_id = "draft".into();
+        d.task_id = "draft".into();
+        d.text = "Review on Board".into();
+        fixture(&pool, &d).await;
+        sqlx::raw_sql("UPDATE tasks SET status='waiting',result=NULL,review_mode='user' WHERE task_id='draft';
+            INSERT INTO task_reviews(task_id,revision,result,mode) VALUES ('draft',1,'draft','user')")
+            .execute(&pool).await.unwrap();
+        assert_eq!(
+            deliver_task(&registry, &pool, &d).await,
+            DeliveryStatus::Sent
+        );
+        sqlx::query("UPDATE tasks SET status='done',result='draft' WHERE task_id='draft'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            deliver_task(&registry, &pool, &d).await,
+            DeliveryStatus::Sent
+        );
         d.origin.account_id = Some("51".into());
         assert_eq!(
             deliver_task(&registry, &pool, &d).await,
@@ -449,7 +470,7 @@ mod tests {
         );
         assert_eq!(
             *adapter.0.lock().unwrap(),
-            ["42/-7/12/88", "42/9//33", "42/9//33"]
+            ["42/-7/12/88", "42/9//33", "42/9//33", "42/9//33"]
         );
     }
 }

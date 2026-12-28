@@ -156,6 +156,9 @@ api_routes! {
     "/api/tasks" {
         GET routes::tasks::list => "List Board tasks",
     }
+    "/api/tasks/:id/review" {
+        POST routes::tasks::review [body crate::routes::tasks::ReviewRequest] => "Accept a submitted task or request changes",
+    }
     "/api/runs" {
         GET routes::runs::list_runs => "List runs",
         POST routes::runs::create_run [body crate::routes::runs::CreateRunRequest] => "Start a run",

@@ -2,9 +2,9 @@ name: tasks
 description: >-
   Use read_result with task_id, revision and optional character offset for missing details in a completed direct child or assigned input.
   List this assignment and its direct children. Use child for a distinct deliverable with a stable
-  objective_key and self-contained text. Assign a child to a teammate only when bot_search is
+  objective_key, self-contained text and acceptance. Assign a child to a teammate only when bot_search is
   available and returns a suitable teammate in items or alternatives. Otherwise keep the work yourself.
-  Grouping alone does not wait. Use wait_for with depends_on listing the new child task IDs needed for your answer. Never poll.
+  You review teammate submissions separately. Grouping alone does not wait. Use wait_for with depends_on listing the new child task IDs needed for your answer. Never poll.
   Use ask for a necessary operator decision, wait_until for a known time and pause for a required
   stop. Each wait ends this turn.
 parameters:
@@ -27,7 +27,7 @@ parameters:
       type: [array, 'null']
       items: {type: string}
       description: Optional task IDs from this request. Their results never delay this task.
-    acceptance: {type: [string, 'null'], description: 'What the result must contain and how to verify it.'}
+    acceptance: {type: [string, 'null'], description: 'Give one short, verifiable requirement per line for this assignment.'}
     objective_key: {type: [string, 'null']}
     title: {type: [string, 'null'], description: 'Always name the deliverable on child in the operator’s language, one line up to 100 characters.'}
     files:

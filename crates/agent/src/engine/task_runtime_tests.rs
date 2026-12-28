@@ -219,3 +219,151 @@ fn final_delivery_guidance_tracks_the_live_scope() {
         assert_eq!(data["delivery_path"].as_str(), path);
     }
 }
+
+#[test]
+fn review_requires_an_explicit_unambiguous_decision() {
+    assert_eq!(
+        review::feedback(&assignment(), r#"{"decision":"accept"}"#).unwrap(),
+        None
+    );
+    assert_eq!(
+        review::feedback(
+            &assignment(),
+            r#"{"decision":"request_changes","feedback":" Cite the table. "}"#
+        )
+        .unwrap()
+        .as_deref(),
+        Some("Cite the table.")
+    );
+    for invalid in [
+        "looks fine",
+        r#"{"decision":"accept","feedback":"Missing evidence"}"#,
+        r#"{"decision":"request_changes","feedback":" "}"#,
+        r#"{"decision":"escalate"}"#,
+        r#"{"decision":"accept"} {"decision":"accept"}"#,
+    ] {
+        assert!(
+            review::feedback(&assignment(), invalid).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn revision_carries_feedback_and_review_uses_full_submission() {
+    let mut task = assignment();
+    task.reviews = serde_json::from_value(json!([{
+        "revision":2, "result":"old submission", "feedback":"Include a source", "submittedAt":12,
+        "mode":"bot", "reviewerBotId":"main"
+    }]))
+    .unwrap();
+    let worker = task_request(&task, &[], &[], None);
+    let data: Value = serde_json::from_str(worker.content.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(data["prior_submission"], "old submission");
+    assert_eq!(data["review_feedback"], "Include a source");
+    task.result = Some("source".repeat(RESULT_CHARS));
+    task.acceptance = Some("cite evidence".into());
+    task.reviews.push(serde_json::from_value(json!({
+        "revision":3, "result":task.result, "submittedAt":13, "mode":"bot", "reviewerBotId":"main"
+    })).unwrap());
+    let decisions = vec![(
+        "Which source?".into(),
+        "Use only the operator figures".into(),
+    )];
+    let reviewer = review::request(&task, &decisions).unwrap();
+    assert!(reviewer
+        .content
+        .contains("take precedence over conflicting requirements and prior feedback"));
+    let data: Value = serde_json::from_str(reviewer.content.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(data["submission"], task.result.unwrap());
+    assert_eq!(data["prior_feedback"], "Include a source");
+    assert_eq!(data["questions_and_answers"], json!(decisions));
+    assert_eq!(data["acceptance"], "cite evidence");
+    task.result = Some("see rushdino://space/id/report.md".into());
+    assert!(review::request(&task, &[]).is_err());
+    task.revision = 5;
+    assert!(review::previous_feedback(&task).is_none());
+}
+
+#[tokio::test]
+async fn main_and_peer_review_in_isolation_with_a_stable_system_prefix() {
+    use crate::{
+        agent_manager::{default_main_template, AgentTemplate},
+        pinned_instructions::PinnedInstructions,
+    };
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let peer = AgentTemplate {
+        id: "peer".into(),
+        slug: "peer".into(),
+        is_main: false,
+        system_prompt: "Review the proposal.".into(),
+        ..default_main_template()
+    };
+    for bot in [default_main_template(), peer] {
+        let mut prefix = None;
+        for submission in ["Draft A", "Revised B"] {
+            let mut history = Vec::new();
+            let conv = uuid::Uuid::new_v4().to_string();
+            let system = TurnContext {
+                bot: &bot,
+                scope: TurnEnvelope {
+                    policy_key: &conv,
+                    chat: &conv,
+                    mission: None,
+                    space: &crate::space_binding::SpaceBinding::None,
+                    receipt: None,
+                    audience: Audience::Outside,
+                },
+                source: Some("task"),
+                selected: &[],
+            }
+            .prepare(
+                &pool,
+                PinnedInstructions::new(pool.clone(), 1000),
+                &mut history,
+            )
+            .await
+            .unwrap();
+            let mut task = assignment();
+            task.result = Some(submission.into());
+            let (messages, _) =
+                assemble_turn_messages(system, history, review::request(&task, &[]).unwrap());
+            assert_eq!(messages.len(), 2);
+            assert_eq!(messages[0].cache_breakpoint, Some(true));
+            assert_eq!(
+                prefix.get_or_insert_with(|| messages[0].content.clone()),
+                &messages[0].content
+            );
+            assert!(!messages[0].content.contains(submission));
+            assert_eq!(
+                messages[1]
+                    .content
+                    .matches("Review this delegated submission.")
+                    .count(),
+                1
+            );
+            assert_eq!(messages[1].content.matches(submission).count(), 1);
+        }
+    }
+}
+
+#[test]
+fn repeated_bot_rejections_require_operator_review_but_can_still_pass() {
+    let mut task = assignment();
+    let change = r#"{"decision":"request_changes","feedback":"Cite sources."}"#;
+    for revision in 1..=2 {
+        assert!(review::feedback(&task, change).is_ok());
+        task.reviews.push(
+            serde_json::from_value(json!({
+                "revision":revision, "result":"draft", "feedback":"Cite sources.", "submittedAt":12,
+                "mode":"bot", "reviewerBotId":"main"
+            }))
+            .unwrap(),
+        );
+    }
+    assert!(review::feedback(&task, change).is_err());
+    assert_eq!(
+        review::feedback(&task, r#"{"decision":"accept"}"#).unwrap(),
+        None
+    );
+}

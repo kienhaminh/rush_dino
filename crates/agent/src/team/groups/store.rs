@@ -534,9 +534,9 @@ pub(super) async fn post(
     let now = now();
     let root = match origin {
         Some(super::PostOrigin::Task(delivery))=>{
-            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_deliveries d JOIN tasks t
+            let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_deliveries d JOIN task_state t
                 ON t.task_id=d.task_id AND t.revision=d.revision AND t.question_id IS d.question_id
-                WHERE d.delivery_id=? AND d.status='sending' AND t.status IN ('waiting','done')
+                WHERE d.delivery_id=? AND d.status='sending' AND (t.status IN ('waiting','done') OR (t.status='in_review' AND t.review_mode='user'))
                 AND json_extract(t.origin,'$.channel')='group' AND json_extract(t.origin,'$.conversationId')=?
                 AND json_extract(t.origin,'$.replyBotId')=? AND json_extract(t.origin,'$.sourceMessageId')=? AND d.text=?)")
                 .bind(delivery).bind(id).bind(actor).bind(&req.parent_id).bind(&req.body).fetch_one(&mut *tx).await?;

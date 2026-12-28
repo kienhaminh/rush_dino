@@ -1,7 +1,7 @@
 name: tasks
 description: >-
-  Create related tasks in one turn with title, text and distinct stable objective_key per part.
-  Include brief on first Desktop delegation. Workers return internal results. The coordinator delivers to the user.
+  Create related tasks in one turn with title, text, acceptance and a distinct stable objective_key per part.
+  Include brief on first Desktop delegation. You review delegated results before dependent work starts. The user reviews final work.
   List to get the current revision before changing an existing task.
 parameters:
   type: object
@@ -21,7 +21,7 @@ parameters:
       type: [array, 'null']
       items: {type: string}
       description: Related task IDs. Never blocks.
-    acceptance: {type: [string, 'null'], description: 'What the result must contain and how to verify it.'}
+    acceptance: {type: [string, 'null'], description: 'Give one short, verifiable requirement per line for this assignment.'}
     artifacts:
       type: [array, 'null']
       items: {type: string}
@@ -34,7 +34,7 @@ parameters:
       description: >-
         Read-only My Space paths named by the user or verified here in direct Desktop chat.
         Omit for no access, even on revise.
-    brief: {type: [string, 'null'], description: 'Agreed project outcome. Keep worker restrictions in text.'}
+    brief: {type: [string, 'null'], description: 'Write the whole project checklist, one agreed deliverable or constraint per line. Keep worker restrictions in text.'}
     user_delivery: {type: [string, 'null'], description: "Omit for automatic delivery. Use 'chat' only if the user requires chat only, or a new relative .md path for a required document. For self alone, 'auto' with brief enables synthesis."}
     text: {type: [string, 'null'], description: 'Assignment and constraints. Worker cannot see brief.'}
     bot_id: {type: [string, 'null'], description: UUID from bot_search. Defaults to self.}

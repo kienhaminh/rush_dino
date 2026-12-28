@@ -6,7 +6,7 @@ async fn wait_for_status(h: &ToolHarness, n: usize, state: &str) -> Vec<Value> {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let board = h.api.get("/api/tasks").await;
-            let rows = board.as_array().expect("read-only Board");
+            let rows = board.as_array().expect("Board tasks");
             if rows.len() == n && rows.iter().all(|t| t["deliveryStatus"] == state) {
                 return rows.clone();
             }
@@ -79,7 +79,7 @@ async fn two_same_chat_tasks_overlap_without_blocking_chat_or_copying_history() 
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|t| t["status"] == "done")
+                .any(|t| t["status"] == "in_review")
             {
                 break;
             }
@@ -95,7 +95,7 @@ async fn two_same_chat_tasks_overlap_without_blocking_chat_or_copying_history() 
         rows[1]["executionConversationId"]
     );
     for result in ["alpha-result", "beta-result"] {
-        let ids:Vec<String>=sqlx::query_scalar("SELECT conversation_id FROM messages WHERE content=? AND role='assistant' AND conversation_id='desktop'").bind(result).fetch_all(&*h.state.pool()).await.unwrap();
+        let ids:Vec<String>=sqlx::query_scalar("SELECT conversation_id FROM messages WHERE instr(content,?)>0 AND role='assistant' AND conversation_id='desktop'").bind(result).fetch_all(&*h.state.pool()).await.unwrap();
         assert_eq!(ids, ["desktop"]);
     }
     let prompts: Vec<_> = h
@@ -205,12 +205,26 @@ async fn child_output_must_be_seen_before_publishing_parent_result() {
     }));
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|body| {
         let text = body["messages"].to_string();
+        if text.contains("Review this delegated submission.") {
+            return Some(
+                if text.contains("missing-evidence") {
+                    json!({"decision":"request_changes","feedback":"check the original source"})
+                } else {
+                    json!({"decision":"accept"})
+                }
+                .to_string(),
+            );
+        }
         if !text.contains("Work on this saved task.") {
             return None;
         }
         Some(
             if text.contains("Check headline accuracy.") {
-                "evidence-verified"
+                if text.contains("check the original source") {
+                    "evidence-verified"
+                } else {
+                    "missing-evidence"
+                }
             } else if text.contains("evidence-verified") {
                 "final-result"
             } else {
@@ -239,6 +253,10 @@ async fn child_output_must_be_seen_before_publishing_parent_result() {
                 assert_eq!(parent["result"], "final-result", "{rows:?}");
                 assert_eq!(child["result"], "evidence-verified");
                 assert_eq!(child["assigneeBotId"], peer["id"]);
+                assert_eq!(child["status"], "done");
+                assert_eq!(child["reviews"][0]["feedback"], "check the original source");
+                assert_eq!(child["reviews"][1]["result"], "evidence-verified");
+                assert!(child["reviews"][1]["approvedAt"].is_number());
                 assert!(child["deliveryStatus"].is_null());
                 break;
             }
@@ -286,6 +304,9 @@ async fn check_coordinator(mixed: bool) {
     }
     *h.llm.responder.lock().unwrap() = Some(Arc::new(move |body| {
         let messages = body["messages"].to_string();
+        if messages.contains("Review this delegated submission.") {
+            return Some(json!({"decision":"accept"}).to_string());
+        }
         if !messages.contains("Work on this saved task.") {
             return None;
         }
@@ -350,12 +371,13 @@ async fn check_coordinator(mixed: bool) {
     .expect("coordinator delivery");
     let messages: Vec<String> = sqlx::query_scalar(
         "SELECT content FROM messages WHERE conversation_id='desktop'
-        AND role='assistant' AND (content LIKE 'private working copy%' OR content IN ('done','source-a','source-b','coordinator-synthesis'))",
+        AND role='assistant' AND (content LIKE 'private working copy%' OR content IN ('done','source-a','source-b') OR instr(content,'coordinator-synthesis')>0)",
     )
     .fetch_all(&*h.state.pool())
     .await
     .unwrap();
-    assert_eq!(messages, ["coordinator-synthesis"]);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("coordinator-synthesis"));
     {
         let requests = h.requests.lock().unwrap();
         let direct = requests
@@ -473,6 +495,9 @@ async fn coordinator_reports_a_paused_worker_then_follows_up_after_a_targeted_an
     }));
     *h.llm.responder.lock().unwrap() = Some(Arc::new(|body| {
         let messages = body["messages"].to_string();
+        if messages.contains("Review this delegated submission.") {
+            return Some(json!({"decision":"accept"}).to_string());
+        }
         if !messages.contains("Work on this saved task.") {
             return None;
         }
@@ -507,7 +532,7 @@ async fn coordinator_reports_a_paused_worker_then_follows_up_after_a_targeted_an
     for expected in ["coordinator-question", "coordinator-final"] {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                let delivered:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id='desktop' AND role='assistant' AND content=?)")
+                let delivered:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id='desktop' AND role='assistant' AND instr(content,?)>0)")
                     .bind(expected).fetch_one(&*h.state.pool()).await.unwrap();
                 if delivered { break; }
                 tokio::time::sleep(Duration::from_millis(40)).await;
@@ -528,6 +553,88 @@ async fn coordinator_reports_a_paused_worker_then_follows_up_after_a_targeted_an
             .fetch_all(&*h.state.pool())
             .await
             .unwrap();
-    assert_eq!(deliveries, ["coordinator-question", "coordinator-final"]);
+    assert_eq!(deliveries.len(), 2);
+    assert_eq!(deliveries[0], "coordinator-question");
+    assert!(deliveries[1].contains("coordinator-final"));
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn operator_reviews_only_current_submission_without_duplicate_delivery() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |c| c.dreaming.scheduled = false).await;
+    *h.llm.responder.lock().unwrap() = Some(Arc::new(|body| {
+        let text = body["messages"].to_string();
+        text.contains("Work on this saved task.").then(|| {
+            if text.contains("add a deadline") {
+                "proposal-v2".into()
+            } else {
+                "proposal-v1".into()
+            }
+        })
+    }));
+    let result = h
+        .tool(
+            "desktop",
+            "tasks",
+            json!({"action":"create","objective_key":"1","text":"draft a proposal"}),
+        )
+        .await;
+    assert!(result.contains("task_id"), "{result}");
+    let first = &wait_for_status(&h, 1, "sent").await[0];
+    assert_eq!(first["status"], "in_review");
+    assert_eq!(first["result"], "proposal-v1");
+    let path = format!("/api/tasks/{}/review", first["taskId"].as_str().unwrap());
+    let rev = &first["revision"];
+    for invalid in [
+        json!({"revision":rev,"decision":"request_changes","feedback":" "}),
+        json!({"revision":rev,"decision":"accept","reviewer_bot_id":"main"}),
+    ] {
+        let (status, _) = h
+            .api
+            .call(reqwest::Method::POST, &path, Some(invalid))
+            .await;
+        assert!(status.is_client_error());
+    }
+    h.api
+        .post(
+            &path,
+            json!({"revision":rev,"decision":"request_changes","feedback":"add a deadline"}),
+        )
+        .await;
+    let next = &wait_for_status(&h, 1, "sent").await[0];
+    assert_ne!(next["revision"], *rev);
+    assert_eq!(next["result"], "proposal-v2");
+    assert_eq!(next["reviews"][0]["feedback"], "add a deadline");
+    let (status, _) = h
+        .api
+        .call(
+            reqwest::Method::POST,
+            &path,
+            Some(json!({"revision":rev,"decision":"accept"})),
+        )
+        .await;
+    assert_eq!(status, reqwest::StatusCode::CONFLICT);
+    let done = h
+        .api
+        .post(
+            &path,
+            json!({"revision":next["revision"],"decision":"accept"}),
+        )
+        .await;
+    assert_eq!(done["status"], "done");
+    let submissions: Vec<String> =
+        sqlx::query_scalar("SELECT text FROM task_deliveries WHERE task_id=? ORDER BY rowid")
+            .bind(first["taskId"].as_str().unwrap())
+            .fetch_all(&*h.state.pool())
+            .await
+            .unwrap();
+    assert_eq!(submissions.len(), 2);
+    for (delivery, version) in submissions.iter().zip(["proposal-v1", "proposal-v2"]) {
+        assert!(
+            delivery.contains(version) && delivery.contains("Board"),
+            "{delivery}"
+        );
+    }
     h.stop().await;
 }

@@ -31,6 +31,8 @@ pub use document_path::{is_sensitive_path, valid_document};
 mod lifecycle;
 pub(crate) mod media;
 mod result_read;
+mod review;
+pub use review::{ReviewMode, TaskReview};
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -90,6 +92,7 @@ pub enum TaskStatus {
     Todo,
     InProgress,
     Waiting,
+    InReview,
     Done,
     Cancelled,
 }
@@ -107,6 +110,12 @@ pub struct TaskOutput {
 #[derive(Clone, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    #[sqlx(default)]
+    #[serde(default)]
+    pub reviews: Json<Vec<TaskReview>>,
+    #[serde(default)]
+    pub review_mode: ReviewMode,
+    pub reviewer_bot_id: Option<String>,
     #[sqlx(default)]
     #[serde(default)]
     pub outputs: Json<Vec<TaskOutput>>,
@@ -238,7 +247,8 @@ impl TaskStore {
             "SELECT task_id, origin, objective_key, created_by, created_at, title, files, goal,
                     assignee_bot_id, execution_conversation_id, revision, status, parent_task_id,
                     space_id, due_at, wake_at, scheduled_waits, acceptance, depends_on, reference_ids, blocked, waiting_reason, question_id, answer,
-                    CASE WHEN task_id=? THEN result END AS result,
+                    CASE WHEN task_id=?1 THEN result END AS result,
+                    review_mode, reviewer_bot_id, CASE WHEN task_id=?1 THEN reviews ELSE '[]' END AS reviews,
                     delivery_status, run_id, coordinator_run_id,
                     (SELECT json_group_array(json_object(
                        'path',r.path,'region',r.region,'saved',r.modified_at,
@@ -316,13 +326,18 @@ async fn insert(
         ),
         _ => (input.origin.source_key()?, &input.origin.reply_bot_id),
     };
+    let mode = match spec.review_mode.unwrap_or_default() {
+        _ if parent.is_some() && creator == &input.assignee_bot_id => ReviewMode::Auto,
+        ReviewMode::Bot if creator == &input.assignee_bot_id => ReviewMode::User,
+        mode => mode,
+    };
     let created = sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,
-        execution_conversation_id,goal,space_id,due_at,parent_task_id,parent_revision,depth,files,title,acceptance)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,coalesce((SELECT depth+1 FROM tasks WHERE task_id=?11),0),?13,?14,?15)
+        execution_conversation_id,goal,space_id,due_at,parent_task_id,parent_revision,depth,files,title,acceptance,review_mode)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,coalesce((SELECT depth+1 FROM tasks WHERE task_id=?11),0),?13,?14,?15,?16)
         ON CONFLICT(source_key,objective_key) DO NOTHING")
         .bind(id()).bind(&key).bind(&input.objective_key).bind(Json(&input.origin)).bind(creator)
         .bind(&input.assignee_bot_id).bind(id()).bind(&input.goal).bind(&input.space_id).bind(input.due_at)
-        .bind(parent.map(|p| &p.task_id)).bind(parent.map(|p| p.revision)).bind(Json(files.paths)).bind(&stored_title).bind(spec.acceptance).execute(&mut *db).await?;
+        .bind(parent.map(|p| &p.task_id)).bind(parent.map(|p| p.revision)).bind(Json(files.paths)).bind(&stored_title).bind(spec.acceptance).bind(mode).execute(&mut *db).await?;
     let task: Task =
         sqlx::query_as("SELECT * FROM task_state WHERE source_key=? AND objective_key=?")
             .bind(key)
@@ -330,6 +345,7 @@ async fn insert(
             .fetch_one(&mut *db)
             .await?;
     if task.origin != input.origin
+        || task.review_mode != mode
         || task.parent_task_id.as_ref() != parent.map(|p| &p.task_id)
         || task.goal != input.goal
         || task.acceptance.as_deref() != spec.acceptance

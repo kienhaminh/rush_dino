@@ -110,7 +110,11 @@ pub(super) async fn validate_completion(db: &mut SqliteConnection, task: &Task) 
 
 pub(crate) async fn context(pool: &SqlitePool, task: &Task, inputs: &[Task]) -> Result<Vec<Value>> {
     let mut results = Vec::new();
-    for t in std::iter::once(task).chain(inputs) {
+    for t in std::iter::once(task).chain(
+        inputs
+            .iter()
+            .filter(|input| input.status == TaskStatus::Done),
+    ) {
         let rows:Vec<(String,String,Option<String>,Option<String>)>=sqlx::query_as("SELECT a.path,a.region,r.modified_at,e.modified_at
             FROM task_artifact_access a LEFT JOIN task_artifact_results r USING(task_id,revision,path,region,local_id)
             LEFT JOIN space_local_grants g ON g.token_hash=a.grant_hash

@@ -454,6 +454,46 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn revised_synthesis_keeps_approved_inputs_and_reserves_a_new_file() -> Result<()> {
+        let (store, lease) = coordinator().await?;
+        let root = &lease.task;
+        sqlx::query("UPDATE tasks SET review_mode='user' WHERE task_id=?")
+            .bind(&root.task_id)
+            .execute(store.pool.as_ref())
+            .await?;
+        save(&store, root).await?;
+        let inputs = store.team_snapshot(root).await?;
+        store.report_team(&lease, &inputs, "Draft").await?;
+        assert_eq!(
+            store.get(&root.task_id).await?.unwrap().status,
+            TaskStatus::InReview
+        );
+        let revised = store
+            .review(&root.task_id, 1, None, Some("More detail"))
+            .await?;
+        assert!(store.pending_deliveries().await?.is_empty());
+        let next = store.claim(&root.task_id, revised.revision).await?.unwrap();
+        assert_eq!(
+            store.team_snapshot(&next.task).await?[0].task_id,
+            inputs[0].task_id
+        );
+        let path = "QA69/Final report v2.md";
+        assert_eq!(
+            store
+                .handoff(&next.task)
+                .await?
+                .unwrap()
+                .delivery_path
+                .as_deref(),
+            Some(path)
+        );
+        let ctx = synthesis_context(&store, &next.task);
+        assert!(reserve_delivery(&ctx, PATH).await.is_err());
+        reserve_delivery(&ctx, path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn saved_receipt_requires_the_current_grant_and_revision() {
         let (store, lease) = coordinator().await.unwrap();
         let task = &lease.task;

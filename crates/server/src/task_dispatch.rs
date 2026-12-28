@@ -97,16 +97,30 @@ async fn dispatch(
             store.finish_delivery(&d.delivery_id, status).await
         });
     }
+    let at_capacity = |active: &HashMap<tokio::task::Id, String>, bot: &str| {
+        active.values().filter(|id| *id == bot).count() >= MAX_PER_BOT
+    };
+    for t in store.ready_reviews().await? {
+        if active.len() >= MAX_JOBS {
+            break;
+        }
+        let Some(bot) = t.reviewer_bot_id else {
+            continue;
+        };
+        if at_capacity(active, &bot) {
+            continue;
+        }
+        if let Some(task) = store.claim_review(&t.task_id, t.revision).await? {
+            let engine = engine.clone();
+            let handle = jobs.spawn(async move { engine.execute_task_review(&task).await });
+            active.insert(handle.id(), bot);
+        }
+    }
     for t in store.ready().await? {
         if active.len() >= MAX_JOBS {
             break;
         }
-        if active
-            .values()
-            .filter(|bot| **bot == t.assignee_bot_id)
-            .count()
-            >= MAX_PER_BOT
-        {
+        if at_capacity(active, &t.assignee_bot_id) {
             continue;
         }
         if let Some(lease) = store.claim(&t.task_id, t.revision).await? {

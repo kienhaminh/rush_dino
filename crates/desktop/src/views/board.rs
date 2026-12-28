@@ -1,6 +1,7 @@
-//! Read-only projection of server tasks. Only the original chat can change work.
+//! Kanban projection with revision-bound operator review.
 
 mod model;
+mod review;
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -33,7 +34,9 @@ pub(crate) struct Board {
     error: Option<String>,
     selected: Option<String>,
     show_brief: bool,
-    columns: [Column; 5],
+    columns: [Column; 6],
+    review_epoch: u64,
+    show_history: bool,
     show_cancelled: bool,
 }
 
@@ -49,21 +52,33 @@ impl Board {
         self.tasks.as_ref()?.iter().find(|t| &t.task_id == id)
     }
 
-    fn missing_result(&self) -> Option<&str> {
+    fn missing_detail(&self) -> Option<&str> {
         self.selected_task()
-            .filter(|t| t.status == Status::Done && t.result.is_none())
+            .filter(|t| {
+                !t.detailed
+                    && (t.review_mode.is_some() || (t.status == Status::Done && t.result.is_none()))
+            })
             .map(|t| t.task_id.as_str())
     }
 
     fn replace_tasks(&mut self, mut tasks: Vec<Task>) {
-        // Completed tasks cannot be revised. Keep only the open result across status polls.
+        // List polls omit bulky results. Never carry a draft or its review across revisions.
         if let Some(id) = &self.selected
             && let Some(next) = tasks.iter_mut().find(|t| &t.task_id == id)
-            && next.status == Status::Done
-            && next.result.is_none()
+            && !next.detailed
             && let Some(old) = self.tasks.iter_mut().flatten().find(|t| &t.task_id == id)
+            && old.revision == next.revision
+            && old.status == next.status
+            && old.review_mode == next.review_mode
+            && old.reviewer_bot_id == next.reviewer_bot_id
         {
-            next.result = old.result.take();
+            if next.result.is_none() {
+                next.result = old.result.take();
+            }
+            next.detailed = old.detailed;
+            if next.reviews.is_empty() {
+                next.reviews = std::mem::take(&mut old.reviews);
+            }
         }
         self.tasks = Some(tasks);
         self.error = None;
@@ -101,7 +116,8 @@ impl AppState {
             return;
         }
         self.board.loading = true;
-        let detail = self.board.missing_result().map(str::to_owned);
+        let epoch = self.board.review_epoch;
+        let detail = self.board.missing_detail().map(str::to_owned);
         let path = match detail.as_deref() {
             Some(id) => format!(
                 "/api/tasks?view=board&detail={}",
@@ -117,13 +133,23 @@ impl AppState {
                     return;
                 }
                 state.board.loading = false;
+                if epoch != state.board.review_epoch {
+                    state.refresh_board(cx);
+                    return;
+                }
                 match result {
-                    Ok(tasks) => {
+                    Ok(mut tasks) => {
+                        if let Some(task) = tasks
+                            .iter_mut()
+                            .find(|t| Some(t.task_id.as_str()) == detail.as_deref())
+                        {
+                            task.detailed = true;
+                        }
                         state.board.replace_tasks(tasks);
                         // Selection may have changed or completed while the poll was in flight.
                         if state
                             .board
-                            .missing_result()
+                            .missing_detail()
                             .is_some_and(|id| Some(id) != detail.as_deref())
                         {
                             state.refresh_board(cx);
@@ -349,7 +375,8 @@ fn open_task(app: &Entity<AppState>, id: &str, cx: &mut App) {
     app.update(cx, |state, cx| {
         state.board.selected = Some(id.to_owned());
         state.board.show_brief = false;
-        if state.board.missing_result().is_some() {
+        state.board.show_history = false;
+        if state.board.missing_detail().is_some() {
             state.refresh_board(cx);
         }
         cx.notify();
@@ -456,7 +483,14 @@ fn kanban(app: &Entity<AppState>, tasks: &[Task], cx: &App) -> impl IntoElement 
         .gap(LANE_GAP)
         .overflow_x_scroll()
         .children(
-            [Status::Todo, Status::InProgress, Status::Waiting, last].map(|status| {
+            [
+                Status::Todo,
+                Status::InProgress,
+                Status::Waiting,
+                Status::InReview,
+                last,
+            ]
+            .map(|status| {
                 let index = status as usize;
                 let column = &board.columns[index];
                 let cards = lane(tasks, status);
@@ -541,7 +575,13 @@ fn timestamp(seconds: Option<i64>) -> Option<String> {
     )
 }
 
-fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App) -> Div {
+fn task_detail(
+    app: &Entity<AppState>,
+    task: &Task,
+    request: &[&Task],
+    form: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     let rush = *cx.rush_theme();
     let state = app.read(cx);
     let agent = state
@@ -586,6 +626,27 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App)
             )
             .child(facts),
     );
+    if task.status == Status::InReview {
+        let reviewer = task
+            .reviewer_bot_id
+            .as_deref()
+            .and_then(|id| state.agents.iter().find(|a| a.matches_id(id)));
+        let label = if task.user_review() {
+            format!("Awaiting your review of version {}", task.revision)
+        } else {
+            format!(
+                "Version {} under review by {}",
+                task.revision,
+                reviewer.map_or("assigned bot", |bot| bot.name.as_str())
+            )
+        };
+        body = body.child(
+            div()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(label),
+        );
+    }
     let markdown = |part: &str, content: &str| {
         render_markdown(
             format!("board-{}-{part}", task.task_id).into(),
@@ -594,7 +655,7 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App)
             TextViewStyle::default(),
         )
     };
-    if state.board.loading && state.board.missing_result().is_some() {
+    if state.board.loading && state.board.missing_detail().is_some() {
         body = body.child(loading_line("Loading result…", &rush));
     }
     let waiting = if task.question_id.is_some() {
@@ -604,7 +665,6 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App)
     };
     for (heading, content) in [
         (waiting, task.waiting_reason.as_deref()),
-        ("Completion Criteria", task.acceptance.as_deref()),
         ("Result", task.result.as_deref()),
     ] {
         if let Some(content) = content.filter(|text| !text.trim().is_empty()) {
@@ -653,6 +713,82 @@ fn task_detail(app: &Entity<AppState>, task: &Task, request: &[&Task], cx: &App)
                 row = row.child(output.region.clone());
             }
             body = body.child(row);
+        }
+    }
+    body = body.children(form);
+    if let Some(criteria) = task
+        .acceptance
+        .as_deref()
+        .filter(|s| !task.user_review() && !s.trim().is_empty())
+    {
+        body = body.child(
+            v_flex()
+                .w_full()
+                .gap_2()
+                .child(theme::detail_heading("Completion Criteria", &rush))
+                .children(
+                    review::criteria(criteria)
+                        .map(|text| div().type_size(TYPE_BODY).child(text.to_owned())),
+                ),
+        );
+    }
+    if let Some(approved) = task
+        .reviews
+        .iter()
+        .find(|r| r.revision == task.revision && r.approved_at.is_some())
+    {
+        let actor = approved
+            .reviewer_bot_id
+            .as_deref()
+            .map(|id| {
+                state
+                    .agents
+                    .iter()
+                    .find(|a| a.matches_id(id))
+                    .map_or("reviewer", |a| a.name.as_str())
+            })
+            .unwrap_or("you");
+        body = body.child(
+            div()
+                .type_size(TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child(if approved.mode == model::ReviewMode::Auto {
+                    format!("Version {} completed automatically", approved.revision)
+                } else {
+                    format!("Version {} accepted by {actor}", approved.revision)
+                }),
+        );
+    }
+    if task.reviews.iter().any(|r| r.revision < task.revision) {
+        let open = state.board.show_history;
+        let target = app.clone();
+        body = body.child(
+            theme::disclosure_row("board-history", "Review History", div(), open, &rush)
+                .keyboard_stop()
+                .focus_visible(move |s| s.bg(rush.selection))
+                .on_click(move |_, _, cx| {
+                    target.update(cx, |state, cx| {
+                        state.board.show_history = !state.board.show_history;
+                        cx.notify();
+                    })
+                }),
+        );
+        if open {
+            for previous in task.reviews.iter().filter(|r| r.revision < task.revision) {
+                body = body.child(
+                    div()
+                        .type_size(TYPE_BODY)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Version {}", previous.revision)),
+                );
+                if let Some(note) = &previous.feedback {
+                    body = body.child(div().type_size(TYPE_BODY).child(note.clone()));
+                }
+                body = body.child(markdown(
+                    &format!("previous-{}", previous.revision),
+                    &previous.result,
+                ));
+            }
         }
     }
     if title != task.goal.trim() || !task.files.is_empty() {
@@ -724,7 +860,13 @@ fn drawer_width(page: gpui::Pixels) -> gpui::Pixels {
         .min(page)
 }
 
-fn task_drawer(app: &Entity<AppState>, task: &Task, tasks: &[Task], cx: &App) -> Div {
+fn task_drawer(
+    app: &Entity<AppState>,
+    task: &Task,
+    tasks: &[Task],
+    form: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     let rush = *cx.rush_theme();
     let mut header = h_flex()
         .h(WINDOW_HEADER_HEIGHT)
@@ -797,7 +939,7 @@ fn task_drawer(app: &Entity<AppState>, task: &Task, tasks: &[Task], cx: &App) ->
                         .px_5()
                         .pt_2()
                         .pb_5()
-                        .child(task_detail(app, task, &group, cx)),
+                        .child(task_detail(app, task, &group, form, cx)),
                 ),
         )
 }
@@ -806,6 +948,7 @@ pub(crate) fn render(app: &Entity<AppState>, window: &mut Window, cx: &mut App) 
     let rush = *cx.rush_theme();
     let open = app.read(cx).board.selected_task().is_some();
     let share = theme::side_panel_share("board-inspector", open, window, cx);
+    let form = review::form(app, window, cx);
     let state = app.read(cx);
     let padding = page_content_padding(window);
     let board = &state.board;
@@ -886,7 +1029,7 @@ pub(crate) fn render(app: &Entity<AppState>, window: &mut Window, cx: &mut App) 
             theme::side_panel(
                 share,
                 drawer_width(crate::shell::page_width(state, window)),
-                task_drawer(app, task, tasks, cx),
+                task_drawer(app, task, tasks, form, cx),
             )
         });
     // The board stays in normal flow. Only the drawer moves during the transition.
@@ -923,6 +1066,26 @@ mod tests {
     }
 
     #[test]
+    fn revision_change_invalidates_review_and_draft() {
+        let mut board = Board {
+            selected: Some("a".into()),
+            ..Board::default()
+        };
+        let mut draft = row("a", Some("old"));
+        draft.status = Status::InReview;
+        draft.review_mode = Some(model::ReviewMode::User);
+        draft.detailed = true;
+        board.replace_tasks(vec![draft]);
+        let mut next = row("a", None);
+        next.status = Status::InReview;
+        next.revision = 2;
+        next.review_mode = Some(model::ReviewMode::User);
+        board.replace_tasks(vec![next]);
+        assert_eq!(board.missing_detail(), Some("a"));
+        assert!(board.selected_task().unwrap().result.is_none());
+    }
+
+    #[test]
     fn polling_keeps_only_the_open_result_and_leaves_chat_questions_alone() {
         let mut board = Board {
             selected: Some("a".into()),
@@ -930,17 +1093,17 @@ mod tests {
             ..Board::default()
         };
         board.replace_tasks(vec![row("a", None)]);
-        assert_eq!(board.missing_result(), Some("a"));
+        assert_eq!(board.missing_detail(), Some("a"));
         board.replace_tasks(vec![row("a", Some("first"))]);
         board.replace_tasks(vec![row("b", None), row("a", None)]);
         assert_eq!(
             board.selected_task().unwrap().result.as_deref(),
             Some("first")
         );
-        assert_eq!(board.missing_result(), None);
+        assert_eq!(board.missing_detail(), None);
         board.selected = Some("b".into());
         board.replace_tasks(vec![row("a", None), row("b", None)]);
-        assert_eq!(board.missing_result(), Some("b"));
+        assert_eq!(board.missing_detail(), Some("b"));
         assert_eq!(board.questions[0].task_id, "question");
     }
 }

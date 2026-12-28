@@ -20,7 +20,34 @@ pub(super) struct TaskOutput {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(super) struct Review {
+    pub mode: ReviewMode,
+    pub revision: i64,
+    pub result: String,
+    pub feedback: Option<String>,
+    pub approved_at: Option<i64>,
+    pub reviewer_bot_id: Option<String>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReviewMode {
+    User,
+    Bot,
+    Auto,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Task {
+    #[serde(default)]
+    pub revision: i64,
+    pub review_mode: Option<ReviewMode>,
+    pub reviewer_bot_id: Option<String>,
+    #[serde(default)]
+    pub reviews: Vec<Review>,
+    #[serde(skip)]
+    pub detailed: bool,
     #[serde(default)]
     pub outputs: Vec<TaskOutput>,
     pub task_id: String,
@@ -65,6 +92,7 @@ pub(super) enum Status {
     Todo,
     InProgress,
     Waiting,
+    InReview,
     Done,
     Cancelled,
 }
@@ -85,6 +113,7 @@ impl Status {
             Status::Todo => ("To do", DotTone::Idle),
             Status::InProgress => ("In progress", DotTone::Live),
             Status::Waiting => ("Waiting", DotTone::Stopped),
+            Status::InReview => ("In review", DotTone::Attention),
             Status::Done => ("Done", DotTone::Ok),
             Status::Cancelled => ("Cancelled", DotTone::Stopped),
         }
@@ -94,6 +123,7 @@ impl Status {
 impl Task {
     pub fn state(&self) -> (&'static str, DotTone) {
         match self.status {
+            Status::InReview if self.user_review() => ("Your review", DotTone::Attention),
             Status::Waiting if self.question_id.is_some() => ("Needs you", DotTone::Attention),
             Status::Waiting if self.wake_at.is_some() => ("Scheduled", DotTone::Idle),
             Status::Waiting if self.blocked => ("Blocked", DotTone::Attention),
@@ -122,8 +152,13 @@ impl Task {
         title
     }
 
+    pub fn user_review(&self) -> bool {
+        self.status == Status::InReview && self.review_mode == Some(ReviewMode::User)
+    }
+
     pub fn needs_attention(&self) -> bool {
-        self.status == Status::Waiting && (self.question_id.is_some() || self.blocked)
+        self.user_review()
+            || self.status == Status::Waiting && (self.question_id.is_some() || self.blocked)
             || matches!(self.delivery_status.as_deref(), Some("blocked" | "unknown"))
     }
 }
@@ -245,6 +280,7 @@ mod tests {
             ("todo", "To do"),
             ("in_progress", "In progress"),
             ("waiting", "Waiting"),
+            ("in_review", "In review"),
             ("done", "Done"),
             ("cancelled", "Cancelled"),
         ] {

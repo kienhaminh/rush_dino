@@ -20,6 +20,7 @@ pub(crate) enum TableClass {
 pub(crate) const TABLES: &[(&str, TableClass)] = &[
     ("tasks", TableClass::Carry),
     ("task_briefs", TableClass::Carry),
+    ("task_reviews", TableClass::Carry),
     ("task_dependencies", TableClass::Carry),
     ("task_handoffs", TableClass::Carry),
     ("task_artifact_results", TableClass::Carry),

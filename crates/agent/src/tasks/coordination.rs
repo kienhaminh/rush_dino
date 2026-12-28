@@ -121,12 +121,12 @@ impl TaskStore {
                 "Provide brief with the whole approved project, deliverables and constraints. Keep text specific to this assignment.".into(),
             ))?;
         let inserted = sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,
-            execution_conversation_id,goal,space_id,coordinator_run_id,status,waiting_inputs,waiting_reason,title)
-            SELECT ?1,?2,'coordinate',?3,?4,?4,?5,?6,?7,?8,'waiting',1,'Waiting for delegated tasks',?9
+            execution_conversation_id,goal,space_id,coordinator_run_id,status,waiting_inputs,waiting_reason,title,review_mode)
+            SELECT ?1,?2,'coordinate',?3,?4,?4,?5,?6,?7,?8,'waiting',1,'Waiting for delegated tasks',?9,?10
             WHERE EXISTS (SELECT 1 FROM runtime_runs WHERE id=?8 AND state NOT IN ('completed','failed','aborted'))
             ON CONFLICT(source_key,objective_key) DO NOTHING")
             .bind(id()).bind(&key).bind(Json(o)).bind(&o.reply_bot_id).bind(id()).bind(goal)
-            .bind(&input.space_id).bind(run).bind(fallback_title(goal)).execute(&mut *tx).await?;
+            .bind(&input.space_id).bind(run).bind(fallback_title(goal)).bind(if spec.review_mode.is_some(){ReviewMode::User}else{ReviewMode::Auto}).execute(&mut *tx).await?;
         let parent: Task = sqlx::query_as(
             "SELECT * FROM task_state WHERE source_key=? AND objective_key='coordinate'",
         )
@@ -220,7 +220,7 @@ impl TaskStore {
         // A pending self-assignment has never been claimable, so it has
         // neither a live lease nor children or deliveries to move.
         let moved: Vec<String> = sqlx::query_scalar(
-            "UPDATE tasks SET parent_task_id=?,parent_revision=1,depth=1,admission_run_id=NULL
+            "UPDATE tasks SET parent_task_id=?,parent_revision=1,depth=1,admission_run_id=NULL,review_mode='auto'
             WHERE source_key=? AND admission_run_id=? AND status IN ('todo','waiting') RETURNING task_id",
         )
         .bind(&parent.task_id)
@@ -256,23 +256,24 @@ impl TaskStore {
     // A worker sees its own question. The coordinator sees the wording it
     // sent to the operator, only for members of the current revision.
     pub(crate) async fn decisions(&self, task: &Task) -> Result<Vec<(String, String)>> {
-        let query = if task.coordinator_run_id.is_some() {
-            "SELECT d.text,a.answer FROM task_team m
-             JOIN tasks t ON t.task_id=m.task_id
-             JOIN task_answers a ON a.task_id=t.task_id AND a.task_revision=t.revision
-             JOIN task_deliveries d ON d.task_id=t.task_id AND d.revision=t.revision
+        // Corrections preserve the original assignment. Follow only revisions
+        // joined by review feedback, never a reassignment or a new scope.
+        let coordinator = task.coordinator_run_id.is_some();
+        Ok(sqlx::query_as(
+            "WITH RECURSIVE scope(task_id,revision) AS (
+                SELECT task_id,revision FROM tasks WHERE task_id=?1 AND revision=?2 AND NOT ?3
+                UNION ALL
+                SELECT t.task_id,t.revision FROM task_team m JOIN tasks t ON t.task_id=m.task_id
+                WHERE ?3 AND m.root_id=?1 AND EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND revision=?2)
+                UNION ALL
+                SELECT r.task_id,r.revision FROM scope s JOIN task_reviews r
+                ON r.task_id=s.task_id AND r.revision=s.revision-1 WHERE r.feedback IS NOT NULL)
+             SELECT CASE WHEN ?3 THEN d.text ELSE a.question END, a.answer
+             FROM scope s JOIN task_answers a ON a.task_id=s.task_id AND a.task_revision=s.revision
+             LEFT JOIN task_deliveries d ON d.task_id=s.task_id AND d.revision=s.revision
                 AND d.question_id=a.question_id
-             WHERE m.root_id=?1 AND EXISTS(SELECT 1 FROM tasks WHERE task_id=?1 AND revision=?2)
-             ORDER BY a.rowid"
-        } else {
-            "SELECT question,answer FROM task_answers
-             WHERE task_id=?1 AND task_revision=?2 AND question IS NOT NULL ORDER BY rowid"
-        };
-        Ok(sqlx::query_as(query)
-            .bind(&task.task_id)
-            .bind(task.revision)
-            .fetch_all(self.pool.as_ref())
-            .await?)
+             WHERE CASE WHEN ?3 THEN d.text ELSE a.question END IS NOT NULL ORDER BY a.rowid"
+        ).bind(&task.task_id).bind(task.revision).bind(coordinator).fetch_all(self.pool.as_ref()).await?)
     }
 
     pub(crate) async fn team_snapshot(&self, task: &Task) -> Result<Vec<Task>> {
@@ -389,7 +390,10 @@ impl TaskStore {
                     "A shared output changed during review".into(),
                 ));
             }
-            delivery::enqueue(&mut tx, &root, None, text).await?;
+            review::submit(&mut tx, &root, text).await?;
+            if root.review_mode == ReviewMode::Auto {
+                delivery::enqueue(&mut tx, &root, None, text).await?;
+            }
         } else if unchanged {
             let target = current.first().ok_or_else(stale)?;
             let question = target.question_id.clone().unwrap_or_else(id);
@@ -406,9 +410,10 @@ impl TaskStore {
             }
             delivery::enqueue(&mut tx, target, Some(&question), text).await?;
         }
+        let accepted = completed && root.review_mode == ReviewMode::Auto;
         let updated=sqlx::query("UPDATE tasks SET status=?,result=?,waiting_inputs=?,waiting_reason=?,
             run_id=NULL,lease_token=NULL,lease_expires_at=NULL WHERE task_id=? AND lease_expires_at>unixepoch()")
-            .bind(if completed {"done"} else {"waiting"}).bind(completed.then_some(text))
+            .bind(if accepted {"done"} else {"waiting"}).bind(accepted.then_some(text))
             .bind(!completed).bind((!completed).then_some("Waiting for delegated tasks"))
             .bind(&root.task_id).execute(&mut *tx).await?;
         if updated.rows_affected() != 1 {

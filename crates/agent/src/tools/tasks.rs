@@ -3,7 +3,7 @@
 use crate::tasks::access::{denied, ensure_member, external_origin, same_source};
 use crate::{
     agent_manager::AgentManager,
-    tasks::{NewTask, Task, TaskOrigin, TaskSpec, TaskStore},
+    tasks::{NewTask, ReviewMode, Task, TaskOrigin, TaskSpec, TaskStore},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
@@ -73,8 +73,17 @@ pub struct Args {
     timestamp: Option<i64>,
 }
 
+// The model cannot opt out of review or choose a different reviewer.
+fn review_mode(assigner: &str, assignee: &str) -> ReviewMode {
+    if assigner == assignee {
+        ReviewMode::User
+    } else {
+        ReviewMode::Bot
+    }
+}
+
 fn summary(t: &Task) -> Value {
-    json!({"task_id":t.task_id,"acceptance":t.acceptance,"depends_on":t.depends_on,"reference_ids":t.reference_ids,"blocked":t.blocked,"parent_task_id":t.parent_task_id,"goal":t.goal,"title":t.title,"files":t.files,"revision":t.revision,"bot_id":t.assignee_bot_id,"status":t.status,"question_id":t.question_id,"waiting_reason":t.waiting_reason,"delivery_status":t.delivery_status})
+    json!({"task_id":t.task_id,"acceptance":t.acceptance,"depends_on":t.depends_on,"reference_ids":t.reference_ids,"blocked":t.blocked,"parent_task_id":t.parent_task_id,"goal":t.goal,"title":t.title,"files":t.files,"revision":t.revision,"bot_id":t.assignee_bot_id,"status":t.status,"review_mode":t.review_mode,"reviewer_bot_id":t.reviewer_bot_id,"question_id":t.question_id,"waiting_reason":t.waiting_reason,"delivery_status":t.delivery_status})
 }
 
 impl TasksTool {
@@ -171,7 +180,8 @@ impl TypedTool for TasksTool {
                 "Set user_delivery only on immediate creation.".into(),
             ));
         }
-        let spec = TaskSpec {
+        let mut spec = TaskSpec {
+            review_mode: None,
             delivery,
             title,
             acceptance: a
@@ -237,6 +247,7 @@ impl TypedTool for TasksTool {
                 Action::Child => {
                     let assignee = bot()?;
                     ensure_member(&self.pool, &lease.task.origin, &assignee).await?;
+                    spec.review_mode = Some(review_mode(&lease.task.assignee_bot_id, &assignee));
                     store
                         .create_child_with_files(&lease, &key()?, &text()?, &assignee, files, spec)
                         .await?
@@ -291,6 +302,7 @@ impl TypedTool for TasksTool {
                     }
                     let assignee_bot_id = bot()?;
                     ensure_member(&self.pool, &origin, &assignee_bot_id).await?;
+                    spec.review_mode = Some(review_mode(&origin.reply_bot_id, &assignee_bot_id));
                     let input = NewTask {
                         origin,
                         objective_key: key()?,
@@ -352,7 +364,7 @@ impl TypedTool for TasksTool {
             let (owner, next) = if coordinated {
                 (
                     "coordinator",
-                    "Board combines results and replies automatically after this turn ends. Do not poll or wait. Finish assigning work and pass on essential evidence. Leave final delivery to the coordinator. End with Board ⏳ or brief private evidence.",
+                    "Board combines accepted results for user review after this turn ends. Do not poll or wait. Finish assigning work and pass on essential evidence. Leave final delivery to the coordinator. End with Board ⏳ or brief private evidence.",
                 )
             } else {
                 (
@@ -365,7 +377,7 @@ impl TypedTool for TasksTool {
             return Ok(json!({
                 "task_id": task.task_id, "parent_task_id": task.parent_task_id,
                 "title": task.title, "bot_id": task.assignee_bot_id,
-                "revision": task.revision, "status": task.status,
+                "revision": task.revision, "status": task.status, "review_mode": task.review_mode,
                 "blocked": task.blocked, "reply_owner": owner, "next": next
             }));
         }

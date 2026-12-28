@@ -34,6 +34,7 @@ async fn http_api_rejects_caller_tokens_browser_sessions_and_removed_routes_whil
             "/api/metrics/dreaming/proposals/example",
         ),
         (reqwest::Method::GET, "/api/tasks"),
+        (reqwest::Method::POST, "/api/tasks/example/review"),
         (reqwest::Method::GET, "/api/system/capabilities"),
         (reqwest::Method::POST, "/api/chat"),
         (reqwest::Method::POST, "/api/runs"),

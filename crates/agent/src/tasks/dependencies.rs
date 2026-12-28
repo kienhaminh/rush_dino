@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TaskSpec<'a> {
+    pub review_mode: Option<ReviewMode>,
     pub delivery: Option<&'a str>,
     pub title: Option<&'a str>,
     pub depends_on: &'a [String],
