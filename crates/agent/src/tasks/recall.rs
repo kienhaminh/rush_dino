@@ -215,9 +215,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn review_only_resolves_unchanged_general_notes_seen_at_submission() -> Result<()> {
-        let (store, task) = fixture().await?;
-        let lease = store.claim(&task.task_id, task.revision).await?.unwrap();
+    async fn review_only_resolves_unchanged_general_notes_seen_at_submission() {
+        let (store, task) = fixture().await.unwrap();
+        let lease = store
+            .claim(&task.task_id, task.revision)
+            .await
+            .unwrap()
+            .unwrap();
         let pool = store.pool.as_ref();
         sqlx::raw_sql(
             "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at) VALUES
@@ -226,18 +230,21 @@ mod tests {
             ('shared-id','general','worker','Research shared','test','now')",
         )
         .execute(pool)
-        .await?;
-        let (memory, evidence) = store.recall(&lease, "worker").await?;
+        .await
+        .unwrap();
+        let (memory, evidence) = store.recall(&lease, "worker").await.unwrap();
         let body = memory.unwrap().content;
         assert!(body.contains("Research private") && body.contains("Research shared"));
         assert!(!body.contains("private-id"));
         assert_eq!(evidence.0.len(), 1);
         store
             .complete_with_evidence(&lease, "My recommendation", Some(&evidence))
-            .await?;
+            .await
+            .unwrap();
         let review = store
             .claim_review(&task.task_id, task.revision)
-            .await?
+            .await
+            .unwrap()
             .unwrap();
         let run = review.run_id.as_deref().unwrap();
         sqlx::query(
@@ -245,33 +252,40 @@ mod tests {
             VALUES('new','general','source','Research later','test','now')",
         )
         .execute(pool)
-        .await?;
+        .await
+        .unwrap();
         assert_eq!(
-            store.review_evidence(&review, "source", run).await?,
+            store.review_evidence(&review, "source", run).await.unwrap(),
             ["Research shared"]
         );
         assert!(store
             .review_evidence(&review, "worker", run)
-            .await?
+            .await
+            .unwrap()
             .is_empty());
         assert!(store
             .review_evidence(&review, "source", "wrong")
-            .await?
+            .await
+            .unwrap()
             .is_empty());
-        sqlx::query("UPDATE memory_lessons SET version=version+1,content='Research changed' WHERE id='shared-id'").execute(pool).await?;
+        sqlx::query("UPDATE memory_lessons SET version=version+1,content='Research changed' WHERE id='shared-id'").execute(pool).await.unwrap();
         assert!(store
             .review_evidence(&review, "source", run)
-            .await?
+            .await
+            .unwrap()
             .is_empty());
-        Ok(())
     }
 
     #[tokio::test]
-    async fn worker_scope_tracks_actor_origin_file_and_revision() -> Result<()> {
-        let (store, task) = fixture().await?;
-        let lease = store.claim(&task.task_id, task.revision).await?.unwrap();
+    async fn worker_scope_tracks_actor_origin_file_and_revision() {
+        let (store, task) = fixture().await.unwrap();
+        let lease = store
+            .claim(&task.task_id, task.revision)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            store.recall_access(&lease, "worker").await?,
+            store.recall_access(&lease, "worker").await.unwrap(),
             Access::Scoped(vec![
                 "general".into(),
                 "space:work".into(),
@@ -289,8 +303,9 @@ mod tests {
             ('f','general','worker','Unrelated','test','now')",
         )
         .execute(store.pool.as_ref())
-        .await?;
-        let msg = store.recall(&lease, "worker").await?.0.unwrap();
+        .await
+        .unwrap();
+        let msg = store.recall(&lease, "worker").await.unwrap().0.unwrap();
         assert_eq!(msg.is_ephemeral, Some(true));
         assert!(
             msg.content.contains("Research allowed") && msg.content.contains("Research project")
@@ -300,12 +315,16 @@ mod tests {
         }
         sqlx::query("UPDATE space_files SET archived_at='now'")
             .execute(store.pool.as_ref())
-            .await?;
-        assert_eq!(store.recall_access(&lease, "worker").await?, Access::None);
+            .await
+            .unwrap();
+        assert_eq!(
+            store.recall_access(&lease, "worker").await.unwrap(),
+            Access::None
+        );
         store
             .reassign_task(&task.task_id, task.revision, "source")
-            .await?;
+            .await
+            .unwrap();
         assert!(store.recall_access(&lease, "worker").await.is_err());
-        Ok(())
     }
 }

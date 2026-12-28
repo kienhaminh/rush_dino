@@ -1024,16 +1024,14 @@ async fn runtime_view_reports_full_deduped_tools() {
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
         );
     }
-    for scoped in ["channel_history"] {
-        assert!(
-            all_peer_tools.iter().any(|id| id == scoped),
-            "{scoped} missing from inventory"
-        );
-        assert!(
-            !enabled_peer_tools.iter().any(|id| id == scoped),
-            "{scoped} enabled in a peer desktop chat"
-        );
-    }
+    assert!(
+        all_peer_tools.iter().any(|id| id == "channel_history"),
+        "channel_history missing from inventory"
+    );
+    assert!(
+        !enabled_peer_tools.iter().any(|id| id == "channel_history"),
+        "channel_history enabled in a peer desktop chat"
+    );
     assert!(!all_peer_tools.iter().any(|id| id == "message"));
 
     // All bots have the same tools in direct operator chats.

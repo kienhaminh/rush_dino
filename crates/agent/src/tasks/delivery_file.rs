@@ -454,34 +454,41 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn revised_synthesis_keeps_approved_inputs_and_reserves_a_new_file() -> Result<()> {
-        let (store, lease) = coordinator().await?;
+    async fn revised_synthesis_keeps_approved_inputs_and_reserves_a_new_file() {
+        let (store, lease) = coordinator().await.unwrap();
         let root = &lease.task;
         sqlx::query("UPDATE tasks SET review_mode='user' WHERE task_id=?")
             .bind(&root.task_id)
             .execute(store.pool.as_ref())
-            .await?;
-        save(&store, root).await?;
-        let inputs = store.team_snapshot(root).await?;
-        store.report_team(&lease, &inputs, "Draft").await?;
+            .await
+            .unwrap();
+        save(&store, root).await.unwrap();
+        let inputs = store.team_snapshot(root).await.unwrap();
+        store.report_team(&lease, &inputs, "Draft").await.unwrap();
         assert_eq!(
-            store.get(&root.task_id).await?.unwrap().status,
+            store.get(&root.task_id).await.unwrap().unwrap().status,
             TaskStatus::InReview
         );
         let revised = store
             .review(&root.task_id, 1, None, Some("More detail"))
-            .await?;
-        assert!(store.pending_deliveries().await?.is_empty());
-        let next = store.claim(&root.task_id, revised.revision).await?.unwrap();
+            .await
+            .unwrap();
+        assert!(store.pending_deliveries().await.unwrap().is_empty());
+        let next = store
+            .claim(&root.task_id, revised.revision)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            store.team_snapshot(&next.task).await?[0].task_id,
+            store.team_snapshot(&next.task).await.unwrap()[0].task_id,
             inputs[0].task_id
         );
         let path = "QA69/Final report v2.md";
         assert_eq!(
             store
                 .handoff(&next.task)
-                .await?
+                .await
+                .unwrap()
                 .unwrap()
                 .delivery_path
                 .as_deref(),
@@ -489,8 +496,7 @@ pub(super) mod tests {
         );
         let ctx = synthesis_context(&store, &next.task);
         assert!(reserve_delivery(&ctx, PATH).await.is_err());
-        reserve_delivery(&ctx, path).await?;
-        Ok(())
+        reserve_delivery(&ctx, path).await.unwrap();
     }
 
     #[tokio::test]
