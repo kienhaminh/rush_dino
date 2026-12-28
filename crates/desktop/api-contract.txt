@@ -1881,3 +1881,16 @@ field TaskOutput.region
 field TaskOutput.saved
 field TaskOutput.space_id
 field TextEdits.section
+
+[level 21]
+field Review.approved_at
+field Review.feedback
+field Review.mode
+field Review.result
+field Review.reviewer_bot_id
+field Review.revision
+field Task.review_mode
+field Task.reviewer_bot_id
+field Task.reviews
+field Task.revision
+route /api/tasks/{}/review

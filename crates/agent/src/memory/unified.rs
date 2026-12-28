@@ -18,6 +18,15 @@ pub struct MemoryItem {
     pub owner: String,
 }
 
+/// Cross-scope lesson list for the authenticated operator's memory view only.
+pub async fn operator_lessons(pool: &SqlitePool) -> Result<Vec<MemoryItem>> {
+    Ok(
+        sqlx::query_as("SELECT * FROM memory_items WHERE kind='lesson' ORDER BY updated_at,id")
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
 pub async fn turn_scopes(
     pool: &SqlitePool,
     actor: &str,

@@ -55,6 +55,7 @@ fn assert_main_chat_prompt(system: &str) {
             "# Operating Principles",
             "# Understanding the Request",
             "# Planning and Confirmation",
+            "# Learning and judgment",
             "# Collaboration",
             "# Delivery",
             "# Tools and Skills",
@@ -156,7 +157,7 @@ async fn main_turns_send_the_basic_tools() {
             .unwrap();
         tool["function"]["description"].as_str().unwrap()
     };
-    // Keep the Desktop guidance and trace-format tool definitions independently bounded.
+    // Include the shared learning guidance and Board acceptance fields in separate budgets.
     let definitions = request["tools"]
         .as_array()
         .unwrap()
@@ -176,11 +177,11 @@ async fn main_turns_send_the_basic_tools() {
     let instructions = system.chars().count();
     let tools = definitions.chars().count();
     assert!(
-        instructions <= 3_111,
+        instructions <= 3_716,
         "Desktop instructions grew to {instructions} characters"
     );
     assert!(
-        tools <= 5_661,
+        tools <= 5_768,
         "Desktop tool definitions grew to {tools} characters"
     );
     assert!(!description("tasks").contains("Create all parts"));

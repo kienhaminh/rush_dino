@@ -22,7 +22,7 @@ async fn maintenance_does_not_extract_lessons_or_leak_between_home_and_group() {
     let main_id = rushdino_common::bot_identity::main_id(pool.as_ref())
         .await
         .unwrap();
-    const PRIVATE_NOTE: &str = "The bindery keeps its private stock in locker 452.";
+    const PRIVATE_NOTE: &str = "The bindery workshop stores its private stock in locker 452.";
     sqlx::query(
         "INSERT INTO memory_lessons (id, scope, owner, content, provenance, updated_at)
          VALUES ('bindery-note', 'bot:' || ?1, ?1, ?2, 'operator', datetime('now'))",
@@ -112,10 +112,10 @@ async fn maintenance_does_not_extract_lessons_or_leak_between_home_and_group() {
         &api,
         &state,
         "main",
-        "How should we fold the next bindery sample?",
+        "Where does the bindery workshop store its private stock?",
     )
     .await;
-    let office = provider_request(&tg, "How should we fold", false).await;
+    let office = provider_request(&tg, "Where does the bindery workshop", false).await;
     assert_request_contains(
         &office,
         &[PRIVATE_NOTE],
