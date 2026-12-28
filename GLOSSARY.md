@@ -17,7 +17,7 @@ _Avoid_: External user, participant, sender
 ### Bots & Teams
 
 **Bot**:
-A persistent AI team member with its own identity, personality, rules, assigned skills, and private workspace.
+A persistent AI team member with its own identity, personality, instructions, assigned skills, and private workspace.
 _Avoid_: Agent, assistant, worker
 
 **Main**:
@@ -28,13 +28,8 @@ _Avoid_: Primary agent, root bot
 Any persistent bot other than Main, specializing in a domain role and collaborating through direct messages, groups, and channels.
 _Avoid_: Teammate agent, worker bot, child bot
 
-**Subagent**:
-An ephemeral child run spawned inside a turn to perform a bounded subtask without becoming a persistent team member.
-_Avoid_: Peer, background bot
-
-**Bot Rules**:
-The lasting role contract for a bot defining owned work, independent authority, handoff triggers, and escalation thresholds.
-_Avoid_: Standing instructions, system rules
+**Bot instructions**
+The bot’s lasting responsibilities and decision criteria in `instructions.md`. Current work belongs in tasks.
 
 **Bot Notes**:
 A bot's private operational notes and lessons maintained for its own future turns.
@@ -67,6 +62,15 @@ An ephemeral live connection or runtime execution window, never a persisted conv
 _Avoid_: Conversation, persisted thread
 
 ### Work & Automation
+
+**Task**
+Work with one current assignee, a stable source conversation and its own lifecycle. Child tasks return their results to the parent.
+
+**Run**
+One attempt to execute a turn. A task may need several runs to finish.
+
+**Board**
+A read-only view of tasks and result delivery. The operator changes work in the source chat.
 
 **Routine**:
 A scheduled recurring workflow, bound playbook, or one-shot check-in executed by a bot.

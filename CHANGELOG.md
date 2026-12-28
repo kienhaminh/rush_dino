@@ -4,6 +4,29 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Spaces: find files by folder and save new documents with missing folders automatically
+* Board: preserve the agreed request and verify reserved documents before reporting completion
+* Spaces: receive confirmed file links in chat when your desktop reconnects
+* Bots: keep replies focused and reserve collaboration for work that benefits from it
+* Bots: apply the same direct chat permissions to Dino and teammates
+* Board: track prerequisites separately from task groups and show blocked work
+* Spaces: edit Markdown sections concurrently and flag conflicting changes
+* Board: keep agreed deliverables and draft work when teammates contribute
+* Bots: answer routine questions directly and coordinate specialist work after project approval
+* Board: name assignments automatically and summarize long reports with details available on demand
+* Bots: use Board tasks for parallel work and messages for quick questions
+* Heartbeat: deliver notices reliably when bots find something needing attention
+* API: send direct messages through `POST /api/bots/:id/messages` instead of `/assign`
+* Board: bots can find specialists and delegate parts of an assignment
+* Board: keep task titles when revising instructions
+* Board: group assignments by request and receive one combined reply in chat
+* Bots: recommend a direction and confirm important open choices
+* Tasks: let reviewers inspect specific My Space files without granting folder access
+* Video: add timed titles, captions and per-clip zoom to bot edits
+* Groups: limit mention chains and stop late replies after stopping a discussion
+* Chat: protect pending questions from duplicate or ambiguous replies
+* Bots: review proposed roles before creating a teammate
+* Bots: Dino groups instructions by recurring duties and keeps task updates in chat
 * Bots: distinguish teammates with short job titles and edit duties in Instructions
 * Bots: verify saved profiles and flag conflicting edits
 * Bots: each bot starts with its own Markdown identity before shared instructions

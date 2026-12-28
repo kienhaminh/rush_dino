@@ -18,7 +18,7 @@ RushDino keeps one local memory store on your server so your team remembers cont
 
 ## How memory is updated
 
-Foreground chat tools never overwrite derived memory directly. Bots can record durable observations for Dreaming with `memory.note_observation` (limited to 5 per run; unavailable to subagents and background turns). Per ADR 0035, only `user` or `system` observations may support Guidance — neither `agent` nor `third_party` observations (including those from outside-tainted or channel contexts) can become Guidance. A single background [Dreaming](dreaming.md) process reviews recent activity and maintains derived memory and guidance safely between runs.
+Foreground chat tools never overwrite derived memory directly. Bots can record durable observations for Dreaming with `memory.note_observation` (limited to 5 per run; unavailable to background turns). Per ADR 0035, only `user` or `system` observations may support Guidance — neither `agent` nor `third_party` observations (including those from outside-tainted or channel contexts) can become Guidance. A single background [Dreaming](dreaming.md) process reviews recent activity and maintains derived memory and guidance safely between runs.
 
 ## The Brain page
 

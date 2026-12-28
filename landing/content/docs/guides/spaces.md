@@ -9,6 +9,10 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 
 **My Space** is your single workspace folder owned by the RushDino desktop app. Add files locally on your desktop or ask bots to create and update documents directly while keeping paths scoped inside the Space.
 
+Ask a bot to browse a folder or find files by name. It can show one folder at a time and narrow a search by file type. If you know the path, give it directly.
+
+To save a new document, name the destination, for example `Marketing/Ideas.md`. The bot can create missing folders and returns a link once Desktop confirms the save. A new document cannot replace an existing file. Ask for an edit to change one.
+
 ## Open a file
 
 Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
@@ -240,6 +244,8 @@ Try “Keep seconds 1–3 and 8–12 of `Demo.mp4`, play the second part at doub
 
 The bot can assemble up to 50 ranges from MP4, MOV, M4V or WebM files in any order. It creates a new editable `.rdvideo` project, leaves the sources untouched and refuses to overwrite an existing project. Keep the source files in place. Choose landscape, portrait or square, or let the first clip determine the shape. Speeds range from 0.1× to 8×. This example gives a four-second timeline with a join at two seconds.
 
+For a short vertical edit, ask for a draft for TikTok, Reels or Shorts. Your bot can propose an opening from the recording and check the angle with you. It can place editable titles and phrase captions on the finished timeline, with room for phone controls in portrait, and zoom individual clips up to 1.35× around the center. Time text against the edited speech, including any speed changes.
+
 Once the desktop starts exporting, the bot can wait up to a minute per status check. This saves model turns for reviewing and correcting long videos.
 
 For a final check, the bot can decode the **saved MP4**, compare its dimensions, timing and sound track to the request, and inspect frames on both sides of a join. It checks up to three minutes per call and can continue through longer files. It flags black sections, frozen pictures and silence for review. A dark transition, a still slide or a pause in speech can be intentional. Ask for timestamps to see what the bot checked. A transcript alone cannot establish lip sync.
@@ -257,3 +263,10 @@ For a **chat attachment** or a **server workspace file**, a bot with visual tool
 <Tip>
 Audio and song projects inside a Space open in the built-in [Music Studio](music.md).
 </Tip>
+
+
+## Shared Markdown drafts
+
+Ask for a reusable draft in a direct desktop chat, or specify “chat only” to keep the answer in the conversation. A saved file stays in My Space. Its link opens the current file. If the linked computer is offline, a pending save still needs confirmation. When a direct chat has ended and the desktop confirms the save, RushDino can return the file link to that chat without another model request. It checks the file version and access again, and skips links already delivered. A cancelled or expired save may need a new request.
+
+Bots can work on separate sections of the same Markdown file. A task needs explicit edit access to the file or section. A review assignment stays read-only. Save any open edits first. If the same section changed, have the bot read the latest text and reconcile the changes. Use version history to inspect or restore an earlier draft.
