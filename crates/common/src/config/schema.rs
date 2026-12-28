@@ -142,9 +142,12 @@ impl Default for RemoteConfig {
 /// `tool_selection`, `model_selection`, `model_routing`) in an older config are ignored.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSection {
-    /// Enable Jev for tool-call metrics. Dreaming automatically uses connected evaluators.
+    /// Enable Jev for tool-call metrics.
     #[serde(default)]
     pub jev: bool,
+    /// Allow TypeSafe to rank scoped notes against the current request.
+    #[serde(default)]
+    pub memory_jev: bool,
     #[serde(default)]
     pub tool_evaluation: bool,
     #[serde(default)]
@@ -176,6 +179,7 @@ impl Default for AgentSection {
     fn default() -> Self {
         Self {
             jev: false,
+            memory_jev: false,
             tool_evaluation: false,
             thinking_level: None,
             max_context_tokens: None,

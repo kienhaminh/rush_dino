@@ -388,7 +388,13 @@ impl AgentEngine {
         };
         let mut evidence = None;
         if let Some(lease) = lease {
-            let (memory, shared) = store.recall(lease, actor).await?;
+            let (memory, shared) = store
+                .recall(
+                    lease,
+                    actor,
+                    self.jev.as_deref().filter(|j| j.memory_enabled()),
+                )
+                .await?;
             if let Some(memory) = memory {
                 history.push(memory);
                 if !coordinating {

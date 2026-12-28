@@ -68,7 +68,8 @@ impl TurnContext<'_> {
             .last()
             .map(|m| m.content.clone())
             .unwrap_or_default();
-        self.prepare_with_query(pool, pins, history, &query).await
+        self.prepare_with_query(pool, pins, history, &query, None)
+            .await
     }
 
     pub(crate) async fn prepare_with_query(
@@ -77,6 +78,7 @@ impl TurnContext<'_> {
         pins: PinnedInstructions,
         history: &mut Vec<Message>,
         query: &str,
+        jev: Option<&crate::jev::JevClient>,
     ) -> Result<Message> {
         let scope = &self.scope;
         let bot = self.bot.id.as_str();
@@ -100,7 +102,7 @@ impl TurnContext<'_> {
         if (personal || group) && !query.trim().is_empty() {
             use crate::memory::unified;
             let scopes = unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await;
-            let items = unified::relevant(pool, &scopes, query, 8).await?;
+            let items = unified::relevant(pool, &scopes, query, 8, jev, false).await?;
             let notes: Vec<_> = items
                 .into_iter()
                 .filter(|item| item.kind != "pin")
@@ -109,7 +111,7 @@ impl TurnContext<'_> {
                 .map(|item| item.content)
                 .collect();
             if !notes.is_empty()
-                && (!group
+                && ((!group && jev.is_none())
                     || unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await
                         == scopes)
             {
@@ -170,7 +172,9 @@ impl TurnContext<'_> {
         }
         timing.finish();
         if let Some(channel) = crate::channel_turn::channel_of_conversation(scope.chat) {
-            if let Some(memory) = crate::channel_memory::chat_memory(pool, channel).await? {
+            if let Some(memory) =
+                crate::channel_memory::chat_memory(pool, channel, query, jev).await?
+            {
                 history.push(memory);
             }
             if let Some(receipt) = scope.receipt {

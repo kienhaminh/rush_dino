@@ -24,6 +24,7 @@ async fn turn_ctx(
     let agent_manager = Arc::new(AgentManager::with_pool(pool.clone(), dir.to_owned()));
     agent_manager.hydrate().await.unwrap();
     crate::engine::turn_runner::AgentTurnCtx {
+        memory_jev: None,
         agent_manager,
         conversation: Arc::new(ConversationManager::new(pool.clone())),
         provider,

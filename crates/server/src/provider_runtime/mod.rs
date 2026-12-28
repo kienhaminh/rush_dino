@@ -97,9 +97,16 @@ pub async fn refresh_runtime_from_disk(
                 .filter(|key| !key.is_empty())
                 .and_then(|key| {
                     JevClient::new(key)
-                        .inspect_err(|_| tracing::warn!("could not initialize Jev for Dreaming"))
+                        .inspect_err(|_| tracing::warn!("could not initialize Jev"))
                         .ok()
-                        .map(|client| Arc::new(client.with_usage_store(service_usage.clone())))
+                        .map(|client| {
+                            let client = client.with_usage_store(service_usage.clone());
+                            Arc::new(if config.agent.memory_jev {
+                                client.with_memory_ranking(runtime.redactor().clone())
+                            } else {
+                                client
+                            })
+                        })
                 });
             let auth_method = if provider.is_cli_headless() {
                 AuthMethod::Cli

@@ -358,10 +358,10 @@ impl BotEvents {
                     .then_some(message.id.as_str()),
                 audience: if outside || !message.outside_sources.is_empty() {
                     Audience::Outside
-                } else if internal_peer_message.is_some() || heartbeat {
-                    Audience::Team
                 } else {
-                    Audience::Personal
+                    // Inbox senders (including legacy "operator" rows) do not
+                    // authenticate a private chat. Group membership is checked separately.
+                    Audience::Team
                 },
             },
             source: if paired_dm {
@@ -381,6 +381,7 @@ impl BotEvents {
             ),
             &mut prior_history,
             &user_content,
+            self.turn.memory_jev.as_deref(),
         )
         .await?;
         let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());

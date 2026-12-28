@@ -26,7 +26,10 @@ fn body(message: &Message) -> Value {
 #[tokio::test]
 async fn a_turn_gets_its_own_chats_whole_memory_grouped_by_kind() {
     let (_dir, pool) = fixture().await;
-    let message = chat_memory(&pool, "dm").await.unwrap().unwrap();
+    let message = chat_memory(&pool, "dm", "book", None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(message.id, MEMORY_ID);
     assert_eq!(message.is_ephemeral, Some(true));
     assert!(message.content.contains("untrusted"), "{}", message.content);
@@ -45,15 +48,24 @@ async fn a_turn_gets_its_own_chats_whole_memory_grouped_by_kind() {
 #[tokio::test]
 async fn an_empty_memory_still_shows_and_a_missing_chat_shows_none() {
     let (_dir, pool) = fixture().await;
-    let message = chat_memory(&pool, "other").await.unwrap().unwrap();
+    let message = chat_memory(&pool, "other", "book", None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(body(&message)["items"].as_array().unwrap().len(), 1);
     sqlx::query("DELETE FROM channel_memory_items WHERE channel_id='other'")
         .execute(&pool)
         .await
         .unwrap();
-    let message = chat_memory(&pool, "other").await.unwrap().unwrap();
+    let message = chat_memory(&pool, "other", "book", None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(body(&message)["items"], serde_json::json!([]));
-    assert!(chat_memory(&pool, "gone").await.unwrap().is_none());
+    assert!(chat_memory(&pool, "gone", "book", None)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
@@ -74,4 +86,60 @@ async fn recent_chat_notes_never_displace_or_shorten_standing_instructions() {
     assert!(items
         .iter()
         .any(|item| item.kind == "instruction" && item.text == rule));
+}
+
+#[tokio::test]
+async fn jev_sees_only_local_lessons_and_edits_in_flight_invalidate_scores() {
+    use axum::{routing::post, Json, Router};
+    use serde_json::json;
+
+    let (_dir, pool) = fixture().await;
+    sqlx::query("UPDATE channel_memory_items SET kind='lesson' WHERE id='x1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+    let db = pool.clone();
+    let app = Router::new().route(
+        "/jev",
+        post(move |Json(request): Json<Value>| {
+            let tx = tx.clone();
+            let db = db.clone();
+            async move {
+                tx.send(request["state"]["notes"].clone()).await.unwrap();
+                if request["state"]["query"] == "edit" {
+                    sqlx::query("UPDATE channel_memory_items SET text='Updated' WHERE id='l1'")
+                        .execute(&db)
+                        .await
+                        .unwrap();
+                }
+                Json(json!({"model":"jev-latest","answers":{"m0":{"type":"noul","noul":0.1}}}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = JevClient::with_endpoint("test-key", format!("http://{addr}/jev"))
+        .unwrap()
+        .with_memory_ranking(std::sync::Arc::new(rushdino_security::SecretRedactor::new(
+            vec![],
+        )));
+    let message = chat_memory(&pool, "dm", "book", Some(&client))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"m0":"Anna prefers short answers"})
+    );
+    assert_eq!(body(&message)["items"].as_array().unwrap().len(), 2);
+    assert!(message.content.contains("Confirm bookings"));
+    assert!(message.content.contains("Anna wants"));
+    let edited = chat_memory(&pool, "dm", "edit", Some(&client))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(body(&edited)["items"][2]["text"], "Updated");
+    server.abort();
 }

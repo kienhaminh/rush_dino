@@ -123,16 +123,25 @@ impl TaskStore {
         &self,
         lease: &TaskLease,
         actor: &str,
+        jev: Option<&crate::jev::JevClient>,
     ) -> Result<(Option<Message>, SharedEvidence)> {
         let mut evidence = SharedEvidence::default();
         let access = self.recall_access(lease, actor).await?;
         let message = match &access {
             Access::None => return Ok((None, evidence)),
-            Access::Channel(id) => crate::channel_memory::chat_memory(&self.pool, id).await?,
+            Access::Channel(id) => {
+                crate::channel_memory::chat_memory(&self.pool, id, &lease.task.goal, jev).await?
+            }
             Access::Scoped(scopes) => {
-                let items =
-                    crate::memory::unified::relevant(&self.pool, scopes, &lease.task.goal, 4)
-                        .await?;
+                let items = crate::memory::unified::relevant(
+                    &self.pool,
+                    scopes,
+                    &lease.task.goal,
+                    4,
+                    jev,
+                    true,
+                )
+                .await?;
                 if items.is_empty() {
                     return Ok((None, evidence));
                 }
@@ -232,7 +241,7 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        let (memory, evidence) = store.recall(&lease, "worker").await.unwrap();
+        let (memory, evidence) = store.recall(&lease, "worker", None).await.unwrap();
         let body = memory.unwrap().content;
         assert!(body.contains("Research private") && body.contains("Research shared"));
         assert!(!body.contains("private-id"));
@@ -305,7 +314,12 @@ mod tests {
         .execute(store.pool.as_ref())
         .await
         .unwrap();
-        let msg = store.recall(&lease, "worker").await.unwrap().0.unwrap();
+        let msg = store
+            .recall(&lease, "worker", None)
+            .await
+            .unwrap()
+            .0
+            .unwrap();
         assert_eq!(msg.is_ephemeral, Some(true));
         assert!(
             msg.content.contains("Research allowed") && msg.content.contains("Research project")

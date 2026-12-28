@@ -195,6 +195,7 @@ pub fn build_engine_deps(
     let mut turn_out = None;
     let session_ctx = Arc::new_cyclic(|weak: &Weak<SessionToolContext>| {
         let turn_ctx = AgentTurnCtx {
+            memory_jev: jev.clone().filter(|j| j.memory_enabled()),
             agent_manager: agent_manager.clone(),
             conversation: conversation.clone(),
             provider: provider.clone(),

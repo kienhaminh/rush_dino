@@ -5,7 +5,7 @@ use sqlx::SqlitePool;
 
 use super::scope::RecallScopes;
 
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, sqlx::FromRow)]
 pub struct MemoryItem {
     pub id: String,
     pub version: i64,
@@ -63,16 +63,103 @@ async fn group_member<'a>(
     .await?)
 }
 
-/// A broad FTS match is useful for explicit search. Automatic recall needs
-/// a matching topic phrase, so one incidental word cannot attach evidence.
+/// Semantic filtering is independent of word overlap. Local search still
+/// handles pinned instructions, overflow selection and offline recall.
 pub(crate) async fn relevant(
     pool: &SqlitePool,
     scopes: &[String],
     query: &str,
     limit: usize,
+    jev: Option<&crate::jev::JevClient>,
+    board: bool,
 ) -> Result<Vec<MemoryItem>> {
-    let candidates = search(pool, scopes, &recall_query(query), 32).await?;
+    let lexical = recall_query(query);
+    let mut candidates = search(pool, scopes, &lexical, 32).await?;
+    if let Some(client) = jev {
+        let batch = shortlist(pool, scopes, &candidates, board).await?;
+        if !batch.is_empty() {
+            let texts = batch
+                .iter()
+                .map(|item| format!("{}. {}", item.attribute, item.content))
+                .collect::<Vec<_>>();
+            let scores = client.rank_memory(query, &texts).await;
+            // Re-read after the external call, even on timeout. An edit, forget
+            // or change of scope must invalidate the earlier snapshot.
+            candidates = search(pool, scopes, &lexical, 32).await?;
+            if let Ok(scores) = scores {
+                let current = shortlist(pool, scopes, &candidates, board).await?;
+                let mut ranked: Vec<_> = scores
+                    .into_iter()
+                    .zip(batch)
+                    .filter(|(score, item)| {
+                        *score >= crate::jev::MEMORY_THRESHOLD && current.contains(item)
+                    })
+                    .collect();
+                ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+                // Never send pinned instructions for scoring. Desktop injects
+                // pins separately, Board keeps its existing lexical pin rules.
+                let mut result: Vec<_> = local(candidates, query, 32)
+                    .into_iter()
+                    .filter(|i| {
+                        (board && i.kind == "pin") || i.provenance.starts_with("operator:group:")
+                    })
+                    .collect();
+                result.extend(ranked.into_iter().map(|(_, item)| item));
+                result.truncate(limit);
+                return Ok(result);
+            }
+        }
+    }
     Ok(local(candidates, query, limit))
+}
+
+async fn shortlist(
+    pool: &SqlitePool,
+    scopes: &[String],
+    hits: &[MemoryItem],
+    board: bool,
+) -> Result<Vec<MemoryItem>> {
+    use crate::jev::MEMORY_BATCH;
+    let max_chars = if board { 480 } else { 600 };
+    let keys = serde_json::to_string(scopes).map_err(|e| AppError::Validation(e.to_string()))?;
+    // Filter before LIMIT so pins and other bots cannot crowd out eligible notes.
+    let recent = sqlx::query_as::<_, MemoryItem>(
+        "SELECT * FROM memory_items WHERE scope IN (SELECT value FROM json_each(?))
+         AND kind <> 'pin' AND provenance NOT GLOB 'operator:group:*'
+         AND length(content) <= ? ORDER BY updated_at DESC, id, kind LIMIT ?",
+    )
+    .bind(keys)
+    .bind(max_chars)
+    .bind((MEMORY_BATCH + 1) as i64)
+    .fetch_all(pool)
+    .await?;
+    // Bound long inputs as well as the number of questions. Above the budget,
+    // keep lexical hits first, then fill available space with recent notes.
+    const CHAR_BUDGET: usize = 16_000;
+    let size = |i: &MemoryItem| i.content.chars().count() + i.attribute.chars().count() + 2;
+    if recent.len() <= MEMORY_BATCH && recent.iter().map(size).sum::<usize>() <= CHAR_BUDGET {
+        return Ok(recent);
+    }
+    let mut remaining = CHAR_BUDGET;
+    let mut batch = Vec::new();
+    for item in hits.iter().chain(&recent) {
+        if item.kind == "pin"
+            || item.provenance.starts_with("operator:group:")
+            || item.content.chars().count() > max_chars as usize
+            || size(item) > remaining
+            || batch
+                .iter()
+                .any(|i: &MemoryItem| i.kind == item.kind && i.id == item.id)
+        {
+            continue;
+        }
+        remaining -= size(item);
+        batch.push(item.clone());
+        if batch.len() == MEMORY_BATCH {
+            break;
+        }
+    }
+    Ok(batch)
 }
 
 // unicode61 keeps crossed D distinct. Append alternatives after the original
@@ -333,7 +420,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let hits = relevant(&pool, &["bot:a".into()], "den do", 1)
+        let hits = relevant(&pool, &["bot:a".into()], "den do", 1, None, false)
             .await
             .unwrap();
         assert_eq!(hits[0].id, "note");
@@ -391,6 +478,129 @@ mod tests {
         assert_eq!(
             hits.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
             ["Dự án Hải Đăng"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod semantic_tests {
+    use super::*;
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn full_scope_recalls_old_notes_and_overflow_preserves_keyword_hits() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        let scopes = vec!["bot:a".to_owned()];
+        sqlx::query("WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<128)
+            INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
+            SELECT printf('%03d',n),'bot:a','a',CASE WHEN n=128 THEN 'oranges' ELSE 'general' END,'test','now' FROM seq")
+            .execute(&pool).await.unwrap();
+        let batch = shortlist(&pool, &scopes, &[], false).await.unwrap();
+        assert_eq!(batch.len(), 128);
+        assert_eq!(batch.last().unwrap().content, "oranges");
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at)
+            VALUES ('000','bot:a','a','unrelated','test','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let hits = search(&pool, &scopes, "oranges", 32).await.unwrap();
+        let batch = shortlist(&pool, &scopes, &hits, false).await.unwrap();
+        assert_eq!(batch.len(), 128);
+        assert_eq!(batch[0].content, "oranges");
+        sqlx::query("UPDATE memory_lessons SET content=printf('%0600d',1),version=version+1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            shortlist(&pool, &scopes, &[], false).await.unwrap().len(),
+            26
+        );
+        assert!(shortlist(&pool, &scopes, &[], true)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn semantic_selection_is_scoped_and_rechecks_versions() {
+        let pool = rushdino_common::test_db::memory_pool().await.unwrap();
+        sqlx::raw_sql("INSERT INTO memory_lessons(id,scope,owner,attribute,content,provenance,updated_at) VALUES
+            ('one','bot:a','a','Lời thoại','Chỉ nhận xét cách nói','test','now'),
+            ('two','bot:b','b','Private','Hidden','test','now'),
+            ('three','bot:a','a','Rule','Do not share','operator:group:req','now')")
+            .execute(&pool).await.unwrap();
+        let scopes = vec![String::from("bot:a")];
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let db = pool.clone();
+        let app = Router::new().route("/", post(move |Json(request): Json<Value>| {
+            let tx=tx.clone();
+            let db=db.clone();
+            async move {
+                let state=&request["state"];
+                tx.send(state.clone()).unwrap();
+                match state["query"].as_str().unwrap() {
+                    "edit" => {
+                        sqlx::query("UPDATE memory_lessons SET content='changed', version=version+1 WHERE id='one'").execute(&db).await.unwrap();
+                    }
+                    "Lời thoại quota" => return StatusCode::TOO_MANY_REQUESTS.into_response(),
+                    "Lời thoại timeout" => tokio::time::sleep(std::time::Duration::from_secs(3)).await,
+                    "Lời thoại malformed" => return Json(json!({"answers":{}})).into_response(),
+                    "implicit" | "Lời thoại exception" => {
+                        let reviewing = state.get("notes").is_none();
+                        if reviewing {
+                            assert_eq!(request["questions"]["m0"]["instructions"]["note"],"Lời thoại. Chỉ nhận xét cách nói");
+                        }
+                        let score = match (state["query"].as_str(), reviewing) {
+                            (Some("implicit"), true) => 0.91,
+                            (Some("implicit"), false) => 0.24,
+                            (_, true) => 0.11,
+                            (_, false) => 0.85,
+                        };
+                        return Json(json!({"answers":{"m0":{"type":"noul","noul":score}}})).into_response();
+                    }
+                    "Lời thoại override" => return Json(json!({"answers":{"m0":{"type":"noul","noul":0.1}}})).into_response(),
+                    _ => {}
+                }
+                Json(json!({"answers":{"m0":{"type":"noul","noul":0.85}}})).into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = crate::jev::JevClient::with_endpoint("test", endpoint).unwrap();
+        let prompt = "Review voice-over";
+        assert!(relevant(&pool, &scopes, prompt, 3, None, false)
+            .await
+            .unwrap()
+            .is_empty());
+        let client =
+            client.with_memory_ranking(Arc::new(rushdino_security::SecretRedactor::new(vec![
+                "sensitive-marker-1234".into(),
+            ])));
+        let retrieve = |query| relevant(&pool, &scopes, query, 3, Some(&client), false);
+        assert!(retrieve("sensitive-marker-1234").await.unwrap().is_empty());
+        assert!(rx.try_recv().is_err());
+        assert_eq!(retrieve(prompt).await.unwrap()[0].id, "one");
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"query":prompt,"task":include_str!("../../../catalog/prompts/jobs/judge/memory.md"),"notes":{"m0":"Lời thoại. Chỉ nhận xét cách nói"}})
+        );
+        assert_eq!(retrieve("implicit").await.unwrap()[0].id, "one");
+        assert!(retrieve("Lời thoại exception").await.unwrap().is_empty());
+        assert!(retrieve("Lời thoại override").await.unwrap().is_empty());
+        assert_eq!(retrieve("Lời thoại malformed").await.unwrap()[0].id, "one");
+        assert_eq!(retrieve("Lời thoại quota").await.unwrap()[0].id, "one");
+        assert_eq!(retrieve("Lời thoại timeout").await.unwrap()[0].id, "one");
+        assert!(retrieve("edit").await.unwrap().is_empty());
+        server.abort();
+        let _ = server.await;
+        assert_eq!(
+            retrieve("Lời thoại offline").await.unwrap()[0].content,
+            "changed"
         );
     }
 }

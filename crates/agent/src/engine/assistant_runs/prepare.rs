@@ -142,6 +142,7 @@ impl AgentEngine {
             self.pinned_instructions(),
             &mut prior_history,
             user_input,
+            self.jev.as_deref().filter(|j| j.memory_enabled()),
         )
         .await?;
         use crate::bot_identity::TurnService;
