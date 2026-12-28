@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+## v0.2.0 (2026-12-28)
+
 * Memory: improve local matching and optionally check paraphrases and exceptions with Jev
 * Memory: recall relevant notes in chats and Board tasks within their permitted scope
 * Dreaming: clean up duplicate notes locally and preserve explicit instructions

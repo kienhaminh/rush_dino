@@ -6896,7 +6896,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-client-rpc"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6904,7 +6904,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-desktop"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -6984,7 +6984,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-documents"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "hayro-interpret",
@@ -6998,7 +6998,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-local-client"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7036,7 +7036,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-video"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -7046,7 +7046,7 @@ dependencies = [
 
 [[package]]
 name = "rushdino-widgets"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
