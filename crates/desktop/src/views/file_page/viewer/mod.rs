@@ -4,6 +4,8 @@
 
 mod footage;
 mod framing;
+mod inline;
+pub(crate) use inline::InlineMedia;
 mod office;
 mod pages;
 mod picture;

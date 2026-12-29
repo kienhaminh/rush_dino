@@ -354,6 +354,10 @@ pub(crate) fn read_space_text(
     });
 }
 
+pub(super) fn link_state(cx: &App) -> Option<gpui::Entity<AppState>> {
+    cx.try_global::<LinkTarget>()?.0.upgrade()
+}
+
 fn open_context_source(state: &mut AppState, id: String, cx: &mut gpui::Context<AppState>) {
     let Some(api) = state.api.clone() else {
         return;

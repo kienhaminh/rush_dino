@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Desktop: bot replies appear one at a time with matching sidebar previews
+
 * Chat: bots send files separately by default, with video previews and audio waveforms
 
 * Video: adapt review checks to the picture and sound available to each model

@@ -195,6 +195,7 @@ fn tool_status_label(tool: &str) -> String {
         "edit" | "write" => "Editing files".to_owned(),
         "video" => "Working on a video".to_owned(),
         "bash" => "Running a command".to_owned(),
+        "send_user" => "Sending a message".to_owned(),
         "render_ui" | "preview_html" | "generate_image" => "Building visual".to_owned(),
         "message_bot" | "group_chat" => "Coordinating with team".to_owned(),
         "memory" => "Checking memory".to_owned(),

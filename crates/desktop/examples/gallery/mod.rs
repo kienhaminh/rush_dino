@@ -303,6 +303,13 @@ impl Gallery {
                 ),
             )
             .child(
+                row("Playback", r).child(
+                    v_flex().w(px(320.)).gap_2()
+                        .child(t::playback_track("Video", &self.amounts[0], &[], r))
+                        .child(t::playback_track("Audio", &self.amounts[1], &[0.2,0.7,0.4,0.6,0.9,0.3,0.1], r))
+                ),
+            )
+            .child(
                 row("Choice card", r).child(
                     t::choice_card("choice", r)
                         .child(t::choice_question(

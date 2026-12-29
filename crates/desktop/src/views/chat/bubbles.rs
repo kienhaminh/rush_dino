@@ -18,6 +18,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName as KitIcon;
 use rushdino_widgets::markdown::Fence;
 
+use crate::client::context_sources::source_link_id;
 use crate::content_render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
 use crate::fonts::MONO_FONT_FAMILY;
 use crate::models::UiWidgetData;
@@ -128,6 +129,7 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
             continue;
         }
 
+        let attachment = is_file_link_line(lines[i]);
         let block_start = i;
         let mut block_end = i + 1;
         while block_end < lines.len()
@@ -135,6 +137,7 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
             && Fence::open(lines[block_end]).is_none()
             && try_parse_gfm_table(&lines, block_end).is_none()
             && parse_standalone_image(lines[block_end]).is_none()
+            && is_file_link_line(lines[block_end]) == attachment
         {
             block_end += 1;
         }
@@ -287,6 +290,22 @@ fn has_balanced_parens(s: &str) -> bool {
     depth == 0
 }
 
+// Standalone attachment rows bypass the Markdown renderer.
+fn attachment_label(raw: &str) -> String {
+    let mut chars = raw.chars().peekable();
+    let mut label = String::with_capacity(raw.len());
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(next) = chars.next_if(char::is_ascii_punctuation)
+        {
+            label.push(next);
+            continue;
+        }
+        label.push(c);
+    }
+    label
+}
+
 fn parse_standalone_image(line: &str) -> Option<(Option<String>, String)> {
     let trimmed = line.trim();
     let after_bang = trimmed.strip_prefix('!')?;
@@ -298,7 +317,7 @@ fn parse_standalone_image(line: &str) -> Option<(Option<String>, String)> {
     }
 
     let alt_trimmed = alt_raw.trim();
-    let alt = (!alt_trimmed.is_empty()).then(|| alt_trimmed.to_owned());
+    let alt = (!alt_trimmed.is_empty()).then(|| attachment_label(alt_trimmed));
     Some((alt, target))
 }
 
@@ -332,6 +351,9 @@ fn is_quoted_title(s: &str) -> bool {
 }
 
 fn is_supported_image_target(target: &str) -> bool {
+    if target.starts_with("rushdino://") {
+        return source_link_id(target).is_some();
+    }
     let lower = target.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return true;
@@ -361,7 +383,51 @@ fn parse_standalone_link(line: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    Some((label.to_owned(), url.to_owned()))
+    Some((attachment_label(label), url.to_owned()))
+}
+
+// A file may follow the bot's caption with just a newline.
+pub(super) fn attachments_only(markdown: &str) -> bool {
+    let text = markdown.trim();
+    !text.is_empty()
+        && text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .all(|line| is_file_link_line(line) || parse_standalone_image(line).is_some())
+}
+
+pub(super) fn preload_reply(id: &str, markdown: &str, window: &Window, cx: &mut App) {
+    for (ix, part) in segment_message_bubbles(markdown).into_iter().enumerate() {
+        match part {
+            MessageBubble::Image { source, .. } => {
+                if let Some(source) = source_link_id(&source) {
+                    crate::views::links::ensure_source_image_preview(source, cx);
+                    return;
+                }
+            }
+            MessageBubble::LinkAttachment { items } => {
+                for (link, (name, url)) in items.into_iter().enumerate() {
+                    let key = SharedString::from(format!("md-{id}-seg-{ix}-link-{link}"));
+                    if source_link_id(&url).is_some()
+                        && let Some(media) =
+                            crate::views::file_page::InlineMedia::new(key, &name, &url)
+                    {
+                        media.preload(window, cx);
+                        return;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn is_file_link_line(line: &str) -> bool {
+    line.contains("](rushdino://")
+        && parse_standalone_link(line).is_some_and(|(_, url)| {
+            source_link_id(&url).is_some()
+                || matches!(message_link(&url), MessageLink::SpaceFile { .. })
+        })
 }
 
 fn parse_link_attachment_block(lines: &[&str]) -> Option<Vec<(String, String)>> {
@@ -1094,13 +1160,7 @@ fn resolve_image_target(source: &str) -> ResolvedImageTarget {
 }
 
 fn is_openable_message_link(href: &str) -> bool {
-    if let Some(id) = href.strip_prefix("rushdino://source/") {
-        return id.len() == 64
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    }
-    !matches!(message_link(href), MessageLink::Ignored)
+    source_link_id(href).is_some() || !matches!(message_link(href), MessageLink::Ignored)
 }
 
 fn render_image_bubble(
@@ -1110,6 +1170,17 @@ fn render_image_bubble(
     rush: RushTheme,
 ) -> AnyElement {
     let actions = image_actions(&source);
+    if let Some(id) = source_link_id(&source) {
+        let preview = crate::views::links::SourceImagePreview {
+            element_id: SharedString::from(format!("{element_id}-preview")),
+            source_id: id.to_owned(),
+            href: source,
+            name: alt.unwrap_or_else(|| "Image".to_owned()),
+            rush,
+            multi_tile: false,
+        };
+        return with_part_menu(element_id, false, preview.into_any_element(), actions);
+    }
     let show_caption = alt.is_some();
     let fallback_source = source.clone();
     let media = match resolve_image_target(&source) {
@@ -1258,7 +1329,21 @@ fn render_link_attachment_bubble(
         .min_w_0()
         .children(items.into_iter().enumerate().map(|(ix, (label, url))| {
             let row_id = SharedString::from(format!("{element_id}-link-{ix}"));
+            if let Some(media) =
+                crate::views::file_page::InlineMedia::new(row_id.clone(), &label, &url)
+            {
+                return media.into_any_element();
+            }
             let openable = is_openable_message_link(&url);
+            let attachment = source_link_id(&url)
+                .map(|_| crate::views::composer::attachment_category(&label, false));
+            let subtitle = if let Some(category) = attachment {
+                category.kind_description(&label)
+            } else if openable {
+                link_address(&url)
+            } else {
+                url.clone()
+            };
             // A link reads as one, as in Slack: link colour, underlined under the pointer, and
             // no fill of its own inside the message's.
             let title = div()
@@ -1279,11 +1364,7 @@ fn render_link_attachment_bubble(
                 .type_size(TYPE_MICRO)
                 .text_color(rush.text_muted)
                 .truncate()
-                .child(if openable {
-                    link_address(&url)
-                } else {
-                    url.clone()
-                });
+                .child(subtitle);
             let text = v_flex().flex_1().min_w_0().child(title).child(address);
             let row = h_flex()
                 .id(row_id.clone())
@@ -1301,7 +1382,12 @@ fn render_link_attachment_bubble(
                     .on_click(move |_, _, cx| {
                         crate::views::links::open_message_link(&href, cx);
                     })
-                    .child(link_icon(&url).size(ICON_SM).text_color(rush.text_muted))
+                    .child(
+                        attachment
+                            .map_or_else(|| link_icon(&url), |category| Icon::new(category.icon()))
+                            .size(ICON_SM)
+                            .text_color(rush.text_muted),
+                    )
                     .child(text);
                 if is_web {
                     row.context_menu(move |menu, _, _| {
@@ -1954,6 +2040,38 @@ mod tests {
             link_address("rushdino://space/s1/B%C3%A1o%20c%C3%A1o%2FQu%C3%BD%201.csv"),
             "Báo cáo/Quý 1.csv"
         );
+    }
+
+    #[test]
+    fn bot_attachments_keep_captions_and_route_images_separately_from_files() {
+        let uri = format!("rushdino://source/{}", "a".repeat(64));
+        assert_eq!(attachment_label(r"clip\_01\[v2\].mp4"), "clip_01[v2].mp4");
+        let space = "rushdino://space/s1/report%20file.pdf";
+        let text = format!(
+            "Files\n![Đồ thị.png]({uri})\n[clip.mp4]({uri})\n[voice.wav]({uri})\n[report file.pdf]({space})\nDone"
+        );
+        assert_eq!(
+            segment_message_bubbles(&text),
+            vec![
+                MessageBubble::Prose("Files".into()),
+                MessageBubble::Image {
+                    source: uri.clone(),
+                    alt: Some("Đồ thị.png".into())
+                },
+                MessageBubble::LinkAttachment {
+                    items: vec![
+                        ("clip.mp4".into(), uri.clone()),
+                        ("voice.wav".into(), uri),
+                        ("report file.pdf".into(), space.into()),
+                    ]
+                },
+                MessageBubble::Prose("Done".into()),
+            ]
+        );
+        for invalid in ["rushdino://source/bad.png", "rushdino://source/123"] {
+            assert!(!is_supported_image_target(invalid));
+            assert!(!is_openable_message_link(invalid));
+        }
     }
 
     #[test]

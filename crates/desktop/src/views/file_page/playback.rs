@@ -897,8 +897,12 @@ impl Player {
     }
     /// The picture now, filling the box it is put in.
     pub(super) fn image(&self) -> Option<AnyElement> {
+        self.rounded_image(gpui::px(0.))
+    }
+    pub(super) fn rounded_image(&self, radius: gpui::Pixels) -> Option<AnyElement> {
         self.on_screen().map(|shown| {
             img(ImageSource::Render(shown.image.clone()))
+                .rounded(radius)
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .into_any_element()

@@ -6,8 +6,8 @@ use std::{sync::Arc, time::Instant};
 use gpui::{
     AnyElement, Bounds, Context, Hsla, ImageSource, InteractiveElement as _, IntoElement as _,
     MouseButton, ObjectFit, ParentElement as _, Pixels, RenderImage,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, fill, img, point,
-    prelude::FluentBuilder as _, px, size,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -28,8 +28,6 @@ const COVER: f32 = 240.0;
 /// The widest the shape is drawn, and its height without and with a cover above it.
 const SHAPE_WIDTH: f32 = 880.0;
 const SHAPE_HEIGHT: (f32, f32) = (200.0, 120.0);
-/// One bar of the shape and the gap after it.
-const BAR: (f32, f32) = (3.0, 2.0);
 
 pub(super) struct SoundView {
     sound: Sound,
@@ -80,7 +78,7 @@ impl SoundView {
         vec![moment(self.sound.seconds), human_size(self.sound.bytes)]
     }
 
-    fn now(&self) -> f64 {
+    pub(super) fn now(&self) -> f64 {
         let played = self
             .playing
             .as_ref()
@@ -89,12 +87,25 @@ impl SoundView {
         (self.at + played).min(self.sound.seconds)
     }
 
+    pub(super) fn waveform(&self) -> &[f32] {
+        &self.sound.shape
+    }
+    pub(super) fn seconds(&self) -> f64 {
+        self.sound.seconds
+    }
+    pub(super) fn is_playing(&self) -> bool {
+        self.playing.is_some()
+    }
+    pub(super) fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
     pub(super) fn pause(&mut self) {
         self.at = self.now();
         self.playing = None;
     }
 
-    fn play(&mut self) {
+    pub(super) fn play(&mut self) {
         if self.at >= self.sound.seconds - 0.05 {
             self.at = 0.0;
         }
@@ -106,7 +117,7 @@ impl SoundView {
     }
 
     /// Goes to this moment, playing on if it was.
-    fn seek(&mut self, to: f64) {
+    pub(super) fn seek(&mut self, to: f64) {
         let plays = self.playing.take().is_some();
         self.at = to.clamp(0.0, self.sound.seconds);
         if plays {
@@ -289,7 +300,9 @@ impl FilePage {
         let bounds = view.shape.clone();
         let paint = gpui::canvas(
             move |area, _, _| bounds.set(area),
-            move |area, (), window, _| paint_shape(area, &bars, played, hover, &rush, window),
+            move |area, (), window, _| {
+                crate::theme::paint_waveform(area, &bars, played, hover, &rush, window)
+            },
         )
         .size_full();
         div()
@@ -346,75 +359,5 @@ impl FilePage {
             view.seek(view.at);
             cx.notify();
         }
-    }
-}
-
-fn paint_shape(
-    area: Bounds<Pixels>,
-    shape: &[f32],
-    played: f32,
-    hover: Option<f32>,
-    rush: &RushTheme,
-    window: &mut Window,
-) {
-    let (width, height) = (f32::from(area.size.width), f32::from(area.size.height));
-    let count = ((width + BAR.1) / (BAR.0 + BAR.1)).floor().max(1.0) as usize;
-    let rest = rush.text.opacity(0.22);
-    for (ix, loud) in resample(shape, count).into_iter().enumerate() {
-        let x = ix as f32 * (BAR.0 + BAR.1);
-        // Silence still shows as a dot, so the line reads as one length.
-        let tall = (loud * height).max(BAR.0);
-        let middle = (x + BAR.0 / 2.0) / width;
-        let color = if middle <= played {
-            rush.accent
-        } else if hover.is_some_and(|to| middle <= to) {
-            rush.accent.opacity(0.45)
-        } else {
-            rest
-        };
-        window.paint_quad(
-            fill(
-                Bounds::new(
-                    point(area.left() + px(x), area.top() + px((height - tall) / 2.0)),
-                    size(px(BAR.0), px(tall)),
-                ),
-                color,
-            )
-            .corner_radii(px(BAR.0 / 2.0)),
-        );
-    }
-}
-
-/// The shape in `count` bars, each the loudest of the ones it stands for.
-fn resample(shape: &[f32], count: usize) -> Vec<f32> {
-    (0..count)
-        .map(|ix| {
-            let from = ix * shape.len() / count;
-            let to = ((ix + 1) * shape.len() / count).max(from + 1);
-            shape
-                .get(from..to.min(shape.len()))
-                .into_iter()
-                .flatten()
-                .copied()
-                .fold(0.0, f32::max)
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Failure cases: a short peak disappears between bars, or a wide page asks for more bars
-    // than were measured and runs past the end.
-    #[test]
-    fn bars_keep_the_peaks_at_any_width() {
-        let mut shape = vec![0.1; 100];
-        shape[57] = 1.0;
-        let few = resample(&shape, 10);
-        assert_eq!(few.len(), 10);
-        assert_eq!(few[5], 1.0);
-        assert_eq!(resample(&shape, 400).len(), 400);
-        assert_eq!(resample(&[], 4), [0.0; 4]);
     }
 }

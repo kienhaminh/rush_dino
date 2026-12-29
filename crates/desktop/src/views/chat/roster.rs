@@ -134,6 +134,33 @@ fn format_operator_preview(raw_content: &str) -> Option<String> {
     )
 }
 
+pub(super) fn displayed_preview(rows: &[super::transcript::TranscriptRow]) -> Option<String> {
+    use super::transcript::TranscriptRow;
+    let preview = |text: &str, widgets: &[crate::models::UiWidgetData]| {
+        clean_message_preview(text).or_else(|| {
+            let widget = widgets.first()?;
+            clean_message_preview(if widget.title.trim().is_empty() {
+                &widget.summary
+            } else {
+                &widget.title
+            })
+        })
+    };
+    rows.iter().rev().find_map(|row| match row {
+        TranscriptRow::MainAgentTurn { replies, .. } => replies
+            .last()
+            .and_then(|r| preview(&r.markdown, &r.ui_widgets)),
+        TranscriptRow::PeerBotReply {
+            content,
+            ui_widgets,
+            ..
+        } => preview(content, ui_widgets),
+        TranscriptRow::MainUserTurn { content, .. }
+        | TranscriptRow::PeerOperatorMessage { content, .. } => format_operator_preview(content),
+        _ => None,
+    })
+}
+
 fn last_main_message_preview(
     messages: &[ChatMessage],
     live_draft: Option<&LiveStreamDraft>,
@@ -455,7 +482,14 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         let display_name = crate::models::agent_display_name(id, agents).to_owned();
                         let role_tag =
                             bot_role_tag(agent.and_then(|a| a.team_role.as_deref()), is_main);
-                        let last_preview = if is_main {
+                        // The server may already know the final reply of a burst.
+                        // Keep the open chat's preview at the last displayed message.
+                        let last_preview = if selected
+                            && view.transcript_sync_key
+                                == format!("{}:{id}", state.active_conversation_id)
+                        {
+                            displayed_preview(&view.transcript_rows)
+                        } else if is_main {
                             last_main_message_preview(&state.messages, state.live_draft.as_ref())
                         } else {
                             last_peer_message_preview(

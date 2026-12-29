@@ -19,6 +19,55 @@ use crate::theme::{
 };
 use crate::views::chat::transcript::TranscriptRow;
 
+/// Only pace new replies at the end of an open chat. The transcript remains
+/// authoritative, so edits, deletions and older pages need no queue of copies.
+#[derive(Default)]
+pub(crate) struct ReplyPacer {
+    initialized: bool,
+    pub(super) last_visible: Option<String>,
+    pub(super) upcoming: Option<(String, String)>,
+    next: Option<Instant>,
+    pub(crate) wake_at: Option<Instant>,
+}
+
+impl ReplyPacer {
+    pub(crate) fn visible(
+        &mut self,
+        ids: &[&str],
+        now: Instant,
+        markdown: impl Fn(usize) -> String,
+    ) -> usize {
+        self.upcoming = None;
+        self.wake_at = None;
+        let previous = self
+            .last_visible
+            .as_deref()
+            .and_then(|id| ids.iter().rposition(|&item| item == id));
+        let mut count = previous.map_or(0, |i| i + 1);
+        if previous.is_none() {
+            self.next = None;
+        }
+        if !self.initialized {
+            count = ids.len();
+            self.initialized = true;
+        } else if count < ids.len() && self.next.is_none_or(|at| now >= at) {
+            let gap = if super::bubbles::attachments_only(&markdown(count)) {
+                600
+            } else {
+                900
+            };
+            self.next = Some(now + Duration::from_millis(gap));
+            count += 1;
+        }
+        if count < ids.len() {
+            self.wake_at = self.next;
+            self.upcoming = Some((ids[count].to_owned(), markdown(count)));
+        }
+        self.last_visible = ids[..count].last().map(|id| (*id).to_owned());
+        count
+    }
+}
+
 /// How a new row enters the transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EnterMotion {
@@ -317,6 +366,31 @@ pub(crate) fn animate_enter(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn burst_keeps_its_deadline_across_refreshes_and_history_prepend() {
+        let mut pacer = ReplyPacer::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let content = |i| {
+            if i == 3 {
+                format!("[file.mp4](rushdino://source/{})", "a".repeat(64))
+            } else {
+                "hello".to_owned()
+            }
+        };
+        assert_eq!(pacer.visible(&["old"], at(0), content), 1);
+        assert_eq!(pacer.visible(&["old", "a"], at(1), content), 2);
+        assert_eq!(pacer.visible(&["old", "a", "b"], at(80), content), 2);
+        let ids = ["older", "old", "a", "b", "c"];
+        assert_eq!(pacer.visible(&ids, at(900), content), 3);
+        assert_eq!(pacer.wake_at, Some(at(901)));
+        assert_eq!(pacer.visible(&ids, at(901), content), 4);
+        assert_eq!(pacer.visible(&ids, at(1501), content), 5);
+        assert!(pacer.wake_at.is_none());
+        assert_eq!(pacer.visible(&[], at(1502), content), 0);
+        assert_eq!(pacer.visible(&["new"], at(1503), content), 1);
+    }
 
     fn keys(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

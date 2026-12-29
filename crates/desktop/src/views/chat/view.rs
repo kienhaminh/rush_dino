@@ -144,6 +144,8 @@ pub struct ChatView {
     pub(crate) transcript_row_keys: Vec<String>,
     /// Rows that just arrived, so they play their enter transition once.
     pub(crate) transcript_entering: crate::views::chat::motion::EnteringRows,
+    pub(crate) reply_pacer: super::motion::ReplyPacer,
+    pub(crate) reply_timer: Option<gpui::Task<()>>,
     pub(crate) transcript_sync_key: String,
     pub(crate) transcript_tail_fp: u64,
     pub(crate) transcript_cache_key: Option<TranscriptCacheKey>,
@@ -281,6 +283,8 @@ impl ChatView {
             transcript_rows: Arc::new(Vec::new()),
             transcript_row_keys: Vec::new(),
             transcript_entering: Default::default(),
+            reply_pacer: Default::default(),
+            reply_timer: None,
             transcript_sync_key: String::new(),
             transcript_tail_fp: 0,
             transcript_cache_key: None,

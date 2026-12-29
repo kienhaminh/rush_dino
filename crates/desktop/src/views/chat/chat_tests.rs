@@ -487,6 +487,7 @@ fn transcript_plan_precomputes_shared_string_markdown_and_surfaces_server_older_
         false,
         false,
         true,
+        &mut Default::default(),
     );
     assert!(matches!(
         plan.rows[0],
@@ -553,6 +554,7 @@ fn run_just_spoke_ignores_progress_notifications_and_active_steps() {
         false,
         false,
         false,
+        &mut Default::default(),
     );
     assert!(matches!(
         writing.rows.last(),
@@ -873,6 +875,64 @@ fn uuid_main_messages_keep_main_routing_semantics() {
 }
 
 #[test]
+fn live_chat_paces_main_replies_and_peer_rows_but_opens_history_immediately() {
+    use super::motion::ReplyPacer;
+    use super::transcript::{TranscriptRow, build_transcript_plan_with_older};
+    let designer: AgentSummary = serde_json::from_value(serde_json::json!({
+        "id":"designer", "slug":"designer", "name":"Designer", "isMain":false
+    }))
+    .unwrap();
+    let bots = build_bot_options(&[designer]);
+    let main = ["a", "b", "c"].map(|id| make_msg(id, ChatRole::Assistant, id));
+    let peer =
+        ["a", "b", "c"].map(|id| make_team_msg(id, "designer", "operator", "2026-11-29T10:00:10Z"));
+    for bot in &bots[..2] {
+        let plan = |pacer: &mut ReplyPacer| {
+            let plan = build_transcript_plan_with_older(
+                bot,
+                &main,
+                &peer,
+                &[],
+                &[],
+                None,
+                None,
+                &[],
+                60,
+                false,
+                false,
+                false,
+                pacer,
+            );
+            let expected = match (bot.is_main, pacer.wake_at.is_some()) {
+                (true, true) => "a",
+                (true, false) => "c",
+                (false, true) => "msg a",
+                (false, false) => "msg c",
+            };
+            assert_eq!(
+                super::roster::displayed_preview(&plan.rows).as_deref(),
+                Some(expected)
+            );
+            plan.rows
+                .iter()
+                .map(|row| match row {
+                    TranscriptRow::MainAgentTurn { replies, .. } => replies.len(),
+                    TranscriptRow::PeerBotReply { .. } => 1,
+                    _ => 0,
+                })
+                .sum::<usize>()
+        };
+        let mut live = ReplyPacer::default();
+        live.visible(&[], std::time::Instant::now(), |_| unreachable!());
+        assert_eq!(plan(&mut live), 1);
+        assert!(live.wake_at.is_some());
+        let mut reopened = ReplyPacer::default();
+        assert_eq!(plan(&mut reopened), 3);
+        assert!(reopened.wake_at.is_none());
+    }
+}
+
+#[test]
 fn ui_widget_bubbles_suppress_duplicate_fallback_in_main_and_peer_chats() {
     use crate::models::{RichContent, RichContentBlock, TextFormat};
     use crate::views::chat::transcript::{TranscriptRow, build_transcript_plan};
@@ -927,12 +987,16 @@ fn ui_widget_bubbles_suppress_duplicate_fallback_in_main_and_peer_chats() {
 
     // Peer chat: prose + widget keeps prose and extracts UiWidget without duplicating summary.
     let mut peer_msg = make_team_msg("p1", "designer", "operator", "2026-11-29T10:00:10Z");
-    peer_msg.content = "Here is the preview.\n\nChart\nSales chart".into();
+    let preview = format!(
+        "Here is the preview.\n\n![sales.png](rushdino://source/{})",
+        "a".repeat(64)
+    );
+    peer_msg.content = format!("{preview}\n\nChart\nSales chart");
     peer_msg.rich_content = Some(RichContent {
         fallback_text: peer_msg.content.clone(),
         blocks: vec![
             RichContentBlock::FormattedText {
-                text: "Here is the preview.".into(),
+                text: preview.clone(),
                 format: TextFormat::Markdown,
             },
             RichContentBlock::UiWidget {
@@ -962,19 +1026,27 @@ fn ui_widget_bubbles_suppress_duplicate_fallback_in_main_and_peer_chats() {
         false,
         false,
     );
-    let (peer_content, peer_widgets) = peer_plan
+    let (peer_content, peer_widgets, bubbles) = peer_plan
         .rows
         .iter()
         .find_map(|r| match r {
             TranscriptRow::PeerBotReply {
                 content,
                 ui_widgets,
+                bubbles,
                 ..
-            } => Some((content, ui_widgets)),
+            } => Some((content, ui_widgets, bubbles)),
             _ => None,
         })
         .expect("peer reply row");
-    assert_eq!(peer_content, "Here is the preview.");
+    assert_eq!(peer_content.as_ref(), preview.as_str());
+    assert!(matches!(
+        bubbles.as_slice(),
+        [
+            super::bubbles::MessageBubble::Prose(_),
+            super::bubbles::MessageBubble::Image { .. }
+        ]
+    ));
     assert_eq!(peer_widgets.len(), 1);
     assert_eq!(peer_widgets[0].title, "Chart");
 }

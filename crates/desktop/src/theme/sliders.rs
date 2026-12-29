@@ -1,8 +1,9 @@
 //! Sliders: an amount the person sets by eye, watching what it changes.
 
 use gpui::{
-    App, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px, relative,
+    App, Bounds, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, SharedString, Styled as _, Window, div, fill, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 use gpui_base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_component::{ThemeStyled as _, h_flex, slider::SliderState, v_flex};
@@ -176,6 +177,157 @@ impl RenderOnce for SliderLine {
     }
 }
 
+/// A playback scrubber. Pass decoded peaks for audio or an empty slice for video.
+/// Retains the slider's keyboard controls and drag target even on the thin track.
+pub fn playback_track(
+    name: impl Into<SharedString>,
+    state: &Entity<SliderState>,
+    peaks: &[f32],
+    rush: &RushTheme,
+) -> PlaybackTrack {
+    PlaybackTrack {
+        name: name.into(),
+        state: state.clone(),
+        peaks: peaks.to_vec(),
+        rush: *rush,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct PlaybackTrack {
+    name: SharedString,
+    state: Entity<SliderState>,
+    peaks: Vec<f32>,
+    rush: RushTheme,
+}
+
+impl RenderOnce for PlaybackTrack {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window
+            .use_keyed_state(("playback-focus", self.state.entity_id()), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let focused = window.last_input_was_keyboard() && focus.is_focused(window);
+        let at = self.state.read(cx).percentage().end.clamp(0., 1.);
+        let rush = self.rush;
+        let audio = !self.peaks.is_empty();
+        let height = if audio { REACH } else { TRACK };
+        let mut track = SliderIndicator::new(&self.state)
+            .relative()
+            .w_full()
+            .h(height);
+        if audio {
+            let peaks = self.peaks;
+            track = track.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        paint_waveform(bounds, &peaks, at, None, &rush, window)
+                    },
+                )
+                .size_full(),
+            );
+        } else {
+            track = track.rounded(RADIUS_PILL).bg(rush.border).child(
+                div()
+                    .h_full()
+                    .rounded(RADIUS_PILL)
+                    .w(relative(at))
+                    .bg(rush.accent),
+            );
+        }
+        let width = if audio { px(3.) } else { px(10.) };
+        let tall = if audio { REACH } else { width };
+        let thumb = div()
+            .absolute()
+            .left(relative(at))
+            .ml(-width / 2.)
+            .top((height - tall) / 2.)
+            .w(width)
+            .h(tall)
+            .rounded(RADIUS_PILL)
+            .bg(rush.accent)
+            .when(focused, |el| el.focus_ring_style(window, cx));
+        // Native drags can coalesce all intermediate moves. Sample the release
+        // before BaseSlider commits the seek, including releases beyond the track.
+        let held = window
+            .use_keyed_state(("seek-held", self.state.entity_id()), cx, |_, _| {
+                std::rc::Rc::new(std::cell::Cell::new(false))
+            })
+            .read(cx)
+            .clone();
+        let down = held.clone();
+        let moving = held.clone();
+        let release = || {
+            let held = held.clone();
+            let state = self.state.clone();
+            move |event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut App| {
+                if held.replace(false) {
+                    state.update(cx, |state, cx| {
+                        state.update_value_by_position(
+                            gpui::Axis::Horizontal,
+                            event.position,
+                            false,
+                            window,
+                            cx,
+                        );
+                        state.handle_release(cx);
+                    });
+                }
+            }
+        };
+        let bar = div()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                window.listener_for(
+                    &self.state,
+                    move |state, event: &gpui::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        down.set(true);
+                        state.update_value_by_position(
+                            gpui::Axis::Horizontal,
+                            event.position,
+                            false,
+                            window,
+                            cx,
+                        );
+                    },
+                ),
+            )
+            .on_mouse_move(window.listener_for(
+                &self.state,
+                move |state, event: &gpui::MouseMoveEvent, window, cx| {
+                    if moving.get() && event.dragging() {
+                        state.update_value_by_position(
+                            gpui::Axis::Horizontal,
+                            event.position,
+                            false,
+                            window,
+                            cx,
+                        );
+                    }
+                },
+            ))
+            .on_mouse_up(gpui::MouseButton::Left, release())
+            .on_mouse_up_out(gpui::MouseButton::Left, release())
+            .relative()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(REACH)
+            .cursor_pointer()
+            .child(track.child(thumb));
+        BaseSlider::new(&self.state)
+            .accessibility_label(self.name)
+            .track_focus(&focus.tab_index(0).tab_stop(true))
+            .w_full()
+            .px(width / 2.)
+            .child(bar)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +407,80 @@ mod interaction_tests {
         cx.simulate_keystrokes("right right left");
         cx.update(|_, cx| assert_eq!(state.read(cx).value(), SliderValue::Single(1.0)));
         assert_eq!(released.get(), 3);
+    }
+}
+
+/// Draw the decoded audio envelope in a file viewer or a compact playback track.
+pub(crate) fn paint_waveform(
+    area: Bounds<Pixels>,
+    shape: &[f32],
+    played: f32,
+    hover: Option<f32>,
+    rush: &RushTheme,
+    window: &mut Window,
+) {
+    const BAR: (f32, f32) = (3.0, 2.0);
+    let (width, height) = (f32::from(area.size.width), f32::from(area.size.height));
+    if width < BAR.0 {
+        return;
+    }
+    let count = ((width + BAR.1) / (BAR.0 + BAR.1)).floor().max(1.0) as usize;
+    let rest = rush.text.opacity(0.22);
+    for (ix, loud) in resample(shape, count).into_iter().enumerate() {
+        let x = ix as f32 * (BAR.0 + BAR.1);
+        // Silence still shows as a dot, so the line reads as one length.
+        let tall = (loud * height).max(BAR.0);
+        let middle = (x + BAR.0 / 2.0) / width;
+        let color = if middle <= played {
+            rush.accent
+        } else if hover.is_some_and(|to| middle <= to) {
+            rush.accent.opacity(0.45)
+        } else {
+            rest
+        };
+        window.paint_quad(
+            fill(
+                Bounds::new(
+                    point(area.left() + px(x), area.top() + px((height - tall) / 2.0)),
+                    size(px(BAR.0), px(tall)),
+                ),
+                color,
+            )
+            .corner_radii(px(BAR.0 / 2.0)),
+        );
+    }
+}
+
+/// The shape in `count` bars, each the loudest of the ones it stands for.
+fn resample(shape: &[f32], count: usize) -> Vec<f32> {
+    (0..count)
+        .map(|ix| {
+            let from = ix * shape.len() / count;
+            let to = ((ix + 1) * shape.len() / count).max(from + 1);
+            shape
+                .get(from..to.min(shape.len()))
+                .into_iter()
+                .flatten()
+                .copied()
+                .fold(0.0, f32::max)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod waveform_tests {
+    use super::*;
+
+    // Failure cases: a short peak disappears between bars, or a wide page asks for more bars
+    // than were measured and runs past the end.
+    #[test]
+    fn bars_keep_the_peaks_at_any_width() {
+        let mut shape = vec![0.1; 100];
+        shape[57] = 1.0;
+        let few = resample(&shape, 10);
+        assert_eq!(few.len(), 10);
+        assert_eq!(few[5], 1.0);
+        assert_eq!(resample(&shape, 400).len(), 400);
+        assert_eq!(resample(&[], 4), [0.0; 4]);
     }
 }

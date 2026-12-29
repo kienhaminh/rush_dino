@@ -41,7 +41,7 @@ use crate::views::chat::message_row::{
     bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
     should_group_consecutive,
 };
-use crate::views::chat::motion::{EnterMotion, animate_enter};
+use crate::views::chat::motion::{EnterMotion, ReplyPacer, animate_enter};
 use crate::views::chat::presence::{BotPresence, static_presence_avatar};
 use crate::views::chat::team_line::{
     TeamActivity, TeamExchange, one_line, render_team_exchanges, render_team_note,
@@ -366,6 +366,7 @@ pub(crate) fn build_transcript_plan(
         bot_is_working,
         developer_mode,
         false,
+        &mut ReplyPacer::default(),
     )
 }
 
@@ -383,6 +384,7 @@ pub(crate) fn build_transcript_plan_with_older(
     bot_is_working: bool,
     developer_mode: bool,
     has_older_server: bool,
+    pacer: &mut ReplyPacer,
 ) -> TranscriptPlan {
     let mut rows = Vec::new();
     let mut keys = Vec::new();
@@ -394,7 +396,21 @@ pub(crate) fn build_transcript_plan_with_older(
     let mut shown_wakes: HashSet<String> = HashSet::new();
 
     if active_bot.is_main {
-        let turns = group_messages_into_turns(combined_messages);
+        let mut turns = group_messages_into_turns(combined_messages);
+        let now = std::time::Instant::now();
+        if let Some(TranscriptTurn::Agent(turn)) = turns.last_mut() {
+            let ids: Vec<_> = turn.replies.iter().map(|msg| msg.id.as_str()).collect();
+            let shown = pacer.visible(&ids, now, |i| turn.reply_markdowns[i].to_string());
+            if shown < turn.replies.len() {
+                turn.replies.truncate(shown);
+                turn.reply_markdowns.truncate(shown);
+                turn.combined_text_len =
+                    turn.reply_markdowns.iter().map(|s| s.len()).sum::<usize>()
+                        + shown.saturating_sub(1) * 2;
+            }
+        } else {
+            pacer.visible(&[], now, |_| unreachable!());
+        }
         let (hidden_turns, visible_turns) = paginate_turns(&turns, visible_turn_limit);
         let last_turn_id = visible_turns.last().map(|t| t.id().to_owned());
         let last_user_prompt: Option<SharedString> = combined_messages
@@ -611,7 +627,23 @@ pub(crate) fn build_transcript_plan_with_older(
         let mut prev_day: Option<String> = None;
         let mut prev_side: Option<&'static str> = None;
         let mut prev_created_at: Option<&str> = None;
-        for item in visible_peer_chat_messages(direct_messages) {
+        let items = visible_peer_chat_messages(direct_messages);
+        let start = items
+            .iter()
+            .rposition(|m| m.to_agent == active_bot.id && is_human(&m.from_agent))
+            .map_or(0, |i| i + 1);
+        let replies: Vec<_> = items
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter(|(_, m)| m.from_agent == active_bot.id && is_human(&m.to_agent))
+            .collect();
+        let ids: Vec<_> = replies.iter().map(|(_, m)| m.id.as_str()).collect();
+        let shown = pacer.visible(&ids, std::time::Instant::now(), |i| {
+            replies[i].1.content.clone()
+        });
+        let end = replies.get(shown).map_or(items.len(), |(ix, _)| *ix);
+        for &item in &items[..end] {
             let day = format_day_label_with_today(Some(item.created_at.as_str()), today);
             let show_day = day.is_some() && day != prev_day;
             if let Some(label) = day {
@@ -1531,6 +1563,14 @@ pub fn render_transcript_area(
         let state = view.app_state().read(cx);
         state.awaiting_first_answer(state.chat_history_loaded())
     };
+    if is_empty {
+        view.reply_timer = None;
+        view.reply_pacer = ReplyPacer::default();
+        if view.app_state().read(cx).chat_history_loaded() {
+            view.reply_pacer
+                .visible(&[], std::time::Instant::now(), |_| unreachable!());
+        }
+    }
     if is_empty && history_pending {
         view.transcript_cache_key = Some(cache_key);
         if !view.transcript_rows.is_empty() {
@@ -1592,6 +1632,14 @@ pub fn render_transcript_area(
 
     if view.transcript_cache_key.as_ref() != Some(&cache_key) {
         let sync_key = format!("{}:{}", cache_key.conversation_id, active_bot.id);
+        let prior = view.reply_pacer.last_visible.clone();
+        let mut pacer = if view.transcript_sync_key == sync_key
+            && view.app_state().read(cx).chat_history_loaded()
+        {
+            std::mem::take(&mut view.reply_pacer)
+        } else {
+            ReplyPacer::default()
+        };
         let plan = {
             let app_state = view.app_state().read(cx);
             let messages = Arc::clone(&app_state.messages);
@@ -1609,8 +1657,29 @@ pub fn render_transcript_area(
                 bot_is_working,
                 cache_key.developer_mode,
                 cache_key.has_older_messages,
+                &mut pacer,
             )
         };
+        view.reply_timer = pacer.wake_at.map(|at| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(at.saturating_duration_since(std::time::Instant::now()))
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.transcript_cache_key = None;
+                    cx.notify();
+                });
+            })
+        });
+        if prior != pacer.last_visible {
+            // The sidebar may have painted before this transcript in the same frame.
+            let chat = cx.entity_id();
+            window.on_next_frame(move |_, cx| cx.notify(chat));
+        }
+        if let Some((id, markdown)) = pacer.upcoming.take() {
+            super::bubbles::preload_reply(&id, &markdown, window, cx);
+        }
+        view.reply_pacer = pacer;
 
         if view.transcript_sync_key != sync_key {
             view.transcript_sync_key = sync_key;

@@ -16,6 +16,7 @@ mod table;
 mod team;
 mod video;
 mod viewer;
+pub(crate) use viewer::InlineMedia;
 
 pub use leave::{Leave, LeaveNow};
 pub use open::{FilePlace, FileRequest};

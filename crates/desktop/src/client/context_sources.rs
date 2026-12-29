@@ -36,6 +36,11 @@ impl Source {
 fn error(message: impl Into<String>) -> ApiError {
     ApiError::new(message, None, None)
 }
+pub(crate) fn source_link_id(href: &str) -> Option<&str> {
+    href.strip_prefix("rushdino://source/")
+        .filter(|id| valid_id(id))
+}
+
 fn valid_id(id: &str) -> bool {
     id.len() == 64
         && id
@@ -295,6 +300,17 @@ impl ApiClient {
     }
 
     pub async fn download_context_source(&self, id: &str) -> Result<PathBuf, ApiError> {
+        self.download_source_up_to(id, u64::MAX)
+            .await?
+            .ok_or_else(|| error("Source is too large"))
+    }
+
+    /// A chat preview must not transfer a large file before the user chooses Play.
+    pub(crate) async fn download_source_up_to(
+        &self,
+        id: &str,
+        limit: u64,
+    ) -> Result<Option<PathBuf>, ApiError> {
         if !valid_id(id) {
             return Err(error("Invalid source link"));
         }
@@ -306,6 +322,9 @@ impl ApiClient {
             || !valid_id(&source.sha256)
         {
             return Err(error("Source is not ready"));
+        }
+        if source.size > limit {
+            return Ok(None);
         }
         let dir = std::env::temp_dir().join(format!("RushDino-source-{}", uuid::Uuid::new_v4()));
         #[allow(unused_mut)]
@@ -364,7 +383,7 @@ impl ApiClient {
             let _ = tokio::fs::remove_dir_all(&dir).await;
             return Err(e);
         }
-        Ok(target)
+        Ok(Some(target))
     }
 }
 
@@ -410,7 +429,7 @@ mod tests {
         let expected = original.clone();
         let server = tokio::spawn(async move {
             let mut first_admission = Vec::new();
-            for step in 0..8 {
+            for step in 0..9 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut data = Vec::new();
                 let header_end = loop {
@@ -466,8 +485,9 @@ mod tests {
                             ("200 OK", b"{}".to_vec())
                         }
                     }
-                    6 => {
+                    6 | 7 => {
                         assert!(header.starts_with("GET "));
+                        assert!(!header.contains("/pieces/"));
                         ("200 OK", metadata.into_bytes())
                     }
                     _ => {
@@ -543,6 +563,13 @@ mod tests {
             1
         );
         assert!(store.load("draft").unwrap().is_none());
+        assert!(
+            reconnected
+                .download_source_up_to(&id, 1)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let downloaded = reconnected.download_context_source(&id).await.unwrap();
         assert_eq!(tokio::fs::read(&downloaded).await.unwrap(), original);
         server.await.unwrap();
