@@ -138,8 +138,40 @@ impl AppState {
     pub fn set_updates_open(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.updates.open != open {
             self.updates.open = open;
+            if open
+                && let Some(api) = self.api.clone()
+                && self.begin_popover_status_check()
+            {
+                let generation = self.connection_generation;
+                self.spawn_tokio(
+                    cx,
+                    async move { api.get_version_status().await },
+                    move |state, result, cx| {
+                        state.updates.checking = false;
+                        if state.connection_generation != generation {
+                            return;
+                        }
+                        match result {
+                            Ok(status) => state.updates.server_status = Some(status),
+                            Err(err) => state.note_update_feedback(err.message, true, cx),
+                        }
+                    },
+                );
+            }
             cx.notify();
         }
+    }
+
+    // The host can replace a deployment without Desktop reconnecting. Never offer a
+    // restart based on the previous deployment while waiting or after a failed read.
+    fn begin_popover_status_check(&mut self) -> bool {
+        if self.updates.checking || self.updates.server_busy || self.server_is_app_bound() {
+            return false;
+        }
+        self.updates.status_revision = self.updates.status_revision.wrapping_add(1);
+        self.updates.server_status = None;
+        self.updates.checking = true;
+        true
     }
 
     /// At launch: look up everything now and again every hour.
@@ -189,6 +221,7 @@ impl AppState {
         self.check_desktop_update(ask_server, cx);
         let api = self.api.clone();
         let fetch = self.updates.server_fetcher.clone();
+        let revision = self.updates.status_revision;
         let generation = self.connection_generation;
         self.spawn_tokio(
             cx,
@@ -218,6 +251,12 @@ impl AppState {
                     Err(err) => log::debug!("release lookup failed: {err}"),
                 }
                 if state.connection_generation == generation {
+                    if host.is_some() {
+                        state.updates.server_host = host;
+                    }
+                    if state.updates.status_revision != revision {
+                        return;
+                    }
                     let mut checked = false;
                     match status {
                         Some(Ok(status)) => {
@@ -228,9 +267,6 @@ impl AppState {
                             state.note_update_feedback(err.message, true, cx);
                         }
                         _ => {}
-                    }
-                    if host.is_some() {
-                        state.updates.server_host = host;
                     }
                     if checked && let Some(note) = state.check_note() {
                         state.note_update_feedback(note, false, cx);
@@ -604,5 +640,40 @@ impl AppState {
                 self.note_update_feedback(format!("Copied {text}"), false, cx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_updates::DesktopRelease;
+    use crate::updates::decide::Part;
+
+    #[test]
+    fn updates_popover_rechecks_a_hosted_server_before_offering_update_both() {
+        let mut state = AppState::new_idle();
+        let updates = &mut state.updates;
+        updates.open = true;
+        updates.placement_override = Some(ServerPlacement::Hosted { image: true });
+        updates.desktop_release = Some(DesktopRelease::fixture("99.0.0"));
+        updates.latest_server = Some(semver::Version::new(0, 2, 0));
+        let snapshot = |version: &str| {
+            serde_json::from_value(serde_json::json!({
+                "currentVersion": version, "installSupported": false, "managedService": false,
+                "effectiveMode": "off", "hostedUpdate": {"deploymentId": version, "pending": false}
+            }))
+            .unwrap()
+        };
+        updates.server_status = Some(snapshot("0.1.10"));
+        assert_eq!(state.update_view().unwrap().popover.rows.len(), 2);
+        assert!(state.begin_popover_status_check());
+        assert!(!state.begin_popover_status_check());
+        assert!(state.updates.server_status.is_none());
+        assert_eq!(state.update_view().unwrap().popover.rows.len(), 1);
+        state.updates.checking = false;
+        state.updates.server_status = Some(snapshot("0.2.0"));
+        let view = state.update_view().unwrap();
+        assert_eq!(view.popover.rows.len(), 1);
+        assert_eq!(view.popover.rows[0].part, Part::App);
     }
 }
