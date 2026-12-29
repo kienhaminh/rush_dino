@@ -39,25 +39,15 @@ const WORK: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoAction {
-    /// See frames of a video or a .rdvideo project.
     Look,
-    /// Read what is said in a video or sound file.
     Transcribe,
-    /// Send a bounded sound excerpt directly to this turn's audio-capable model.
     ListenAudio,
-    /// Run local speech recognition with per-word times and confidence.
     TranscribeWords,
-    /// Measure levels, pauses and waveform without sending audio to a model.
     InspectAudio,
-    /// Hear an exported interval and see both sides of each supplied edit.
     ReviewJoins,
-    /// Save the whole sound of a video as an .m4a file beside it.
     ExtractAudio,
-    /// Set the retouch of the faces in a .rdvideo project.
     Retouch,
-    /// Create a new .rdvideo project from source intervals.
     Cut,
-    /// Decode a video file and find intervals worth inspecting.
     Verify,
 }
 
@@ -65,63 +55,48 @@ pub enum VideoAction {
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all(serialize = "camelCase"))]
 pub struct RetouchLevels {
-    /// Smooth skin
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub smooth: Option<f64>,
-    /// Even skin tone
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub even: Option<f64>,
-    /// Fade blemishes
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub blemishes: Option<f64>,
-    /// Brighten skin
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub brighten: Option<f64>,
-    /// Lighten dark circles
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub dark_circles: Option<f64>,
-    /// Soften smile lines
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub smile_lines: Option<f64>,
-    /// Brighten eyes
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub bright_eyes: Option<f64>,
-    /// Whiten teeth
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub white_teeth: Option<f64>,
-    /// Slimmer face; below 0 wider
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -50, max = 50))]
     pub slim: Option<f64>,
-    /// Narrower jaw
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub jaw: Option<f64>,
-    /// Longer chin; below 0 shorter
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -50, max = 50))]
     pub chin: Option<f64>,
-    /// Bigger eyes
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub eye_size: Option<f64>,
-    /// Slimmer nose
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0, max = 100))]
     pub slim_nose: Option<f64>,
-    /// Bigger mouth; below 0 smaller
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -50, max = 50))]
     pub mouth_size: Option<f64>,
-    /// More of a smile; below 0 less
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = -50, max = 50))]
     pub smile: Option<f64>,
@@ -130,43 +105,27 @@ pub struct RetouchLevels {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VideoArgs {
-    /// Operation to run
     pub action: VideoAction,
-    /// Path relative to My Space, e.g. Clips/talk.mp4
     pub path: String,
-    /// Spoken language for transcribe_words, e.g. vi. Default auto-detect.
     pub language: Option<String>,
-    /// Compact timing observations from the preceding clip, kept in the call history.
     #[schemars(length(max = 2400))]
     pub observations: Option<String>,
-    /// Seconds to show a frame of (look)
     #[schemars(length(max = 12))]
     pub at: Option<Vec<f64>>,
-    /// Second to start from (look without at, transcribe; default 0)
     pub from: Option<f64>,
-    /// Second to stop at (look without at, transcribe; default the end)
     pub to: Option<f64>,
-    /// How many frames to spread evenly between from and to (look without at; default 6)
     #[schemars(range(min = 1, max = 12))]
     pub frames: Option<u32>,
-    /// Which clip of the project to change, counted from 1 as in the clips look reports (retouch;
-    /// default every clip)
     #[schemars(range(min = 1))]
     pub clip: Option<u32>,
-    /// New amounts in percent (retouch); a tool left out keeps its amount and 0 turns it off
     pub levels: Option<RetouchLevels>,
-    /// Source ranges in playback order (cut).
     #[schemars(length(min = 1, max = 50))]
     pub segments: Option<Vec<Segment>>,
-    /// Output aspect (cut).
     pub aspect: Option<CutAspect>,
-    /// Spoken phrases in final output seconds (cut).
     #[schemars(length(max = 200))]
     pub captions: Option<Vec<rushdino_video::TimedText>>,
-    /// Top text in final output seconds (cut).
     #[schemars(length(max = 200))]
     pub titles: Option<Vec<rushdino_video::TimedText>>,
-    /// From an unfinished answer, to go on with that request
     pub operation_id: Option<String>,
 }
 

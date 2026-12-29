@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rushdino_common::chat_prompt;
+use rushdino_common::prompt;
 use serde_json::Value;
 
 use crate::runtime_context::ToolExecutionContext;
@@ -297,7 +297,7 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
                 note.push_str("\ngit status --short --branch:\n");
                 note.push_str(status);
             }
-            _ => note.push_str(concat!("\n", chat_prompt!(repository.status_unavailable))),
+            _ => note.push_str(concat!("\n", prompt!(repository.status_unavailable))),
         }
     }
     let mut budget = MAX_NOTE_CHARS;
@@ -312,13 +312,13 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         }
         if budget == 0 {
             note.push_str(&format!(
-                concat!("\n", chat_prompt!(repository.more)),
+                concat!("\n", prompt!(repository.more)),
                 file.display()
             ));
             continue;
         }
         if !wrote_heading {
-            note.push_str(concat!("\n", chat_prompt!(repository.instructions)));
+            note.push_str(concat!("\n", prompt!(repository.instructions)));
             wrote_heading = true;
         }
         let name = file
@@ -333,7 +333,7 @@ fn render(repo: &Path, new_repo: bool, status: Option<&str>, files: &[PathBuf]) 
         note.push_str(&format!("\n--- {name} ---\n{kept}"));
         if total > limit {
             note.push_str(&format!(
-                concat!("\n", chat_prompt!(repository.truncated)),
+                concat!("\n", prompt!(repository.truncated)),
                 total - limit,
                 file.display()
             ));

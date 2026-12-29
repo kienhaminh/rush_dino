@@ -7,52 +7,16 @@ description: >-
   user would type (a name, a number, a link), ask in your message and let them reply in the chat.
   Do NOT use for diagrams, charts, calculators, or non-blocking visual explorations (use
   `render_ui` instead).
-parameters:
-  additionalProperties: false
-  properties:
-    choices:
-      description: >-
-        2 to 6 choices, each a short label, or `{label, description, recommended}` to add one line
-        under it or mark the choice you suggest.
-      items:
-        anyOf:
-          - type: string
-          - additionalProperties: false
-            properties:
-              description:
-                description: One line under the label, what picking it does.
-                type:
-                  - string
-                  - 'null'
-              label:
-                description: What the choice says; the answer comes back as this label.
-                type: string
-              recommended:
-                default: false
-                description: Mark the one choice you suggest.
-                type: boolean
-            required:
-              - label
-            type: object
-      maxItems: 6
-      minItems: 2
-      type: array
-    description:
-      description: One line of context under the question.
-      type:
-        - string
-        - 'null'
-    multiple:
-      default: false
-      description: Let the user pick any number of the choices instead of one.
-      type: boolean
-    prompt:
-      description: The question, one sentence.
-      type: string
-  required:
-    - prompt
-    - choices
-  type: object
+fields:
+  choices: >-
+    2 to 6 choices, each a short label, or `{label, description, recommended}` to add one line under it
+    or mark the choice you suggest.
+  choices/items/anyOf/1/properties/description: One line under the label, what picking it does.
+  choices/items/anyOf/1/properties/label: What the choice says; the answer comes back as this label.
+  choices/items/anyOf/1/properties/recommended: Mark the one choice you suggest.
+  description: One line of context under the question.
+  multiple: Let the user pick any number of the choices instead of one.
+  prompt: The question, one sentence.
 discovery:
   summary: Ask the user to pick one of a few choices before going on.
   aliases:

@@ -5,149 +5,37 @@ description: >-
   (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
   `quiet_if_empty: true`). Check run history with `list_runs`. In outside channels, only bounded
   one-shot check-ins for the current channel and bot are permitted.
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      description: Routine operation to execute
-      enum:
-        - list
-        - get
-        - list_runs
-        - create
-        - update
-        - delete
-      type: string
-    after_seconds:
-      description: Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
-      format: int64
-      type:
-        - integer
-        - 'null'
-    bot_id:
-      description: Target bot id (`list`, `create`; peer bots are scoped to themselves)
-      type:
-        - string
-        - 'null'
-    cron_expr:
-      default: null
-      description: 5-field cron expression; pass null to clear on update
-      type:
-        - string
-        - 'null'
-    delivery_mode:
-      anyOf:
-        - enum:
-            - new_thread
-            - same_thread
-          type: string
-        - type: 'null'
-      description: Delivery mode (`new_thread` default for recurring, `same_thread` default for once)
-    enabled:
-      description: Whether the schedule is active
-      type:
-        - boolean
-        - 'null'
-    id:
-      description: Routine id (`get`, `list_runs`, `update`, `delete`)
-      type:
-        - string
-        - 'null'
-    interval_secs:
-      default: null
-      description: Interval in seconds between runs; pass null to clear on update
-      format: int64
-      type:
-        - integer
-        - 'null'
-    limit:
-      description: Maximum run history rows to return (`list_runs`, default 20)
-      format: int64
-      type:
-        - integer
-        - 'null'
-    max_rearms:
-      description: Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
-      format: int64
-      type:
-        - integer
-        - 'null'
-    model_tier:
-      anyOf:
-        - description: Model capability tier.
-          oneOf:
-            - const: fast
-              description: 'Simple, high-volume work: the cheapest capable model.'
-              type: string
-            - const: balanced
-              description: Ordinary work.
-              type: string
-            - const: deep
-              description: 'Deep reasoning or complex coding: the most capable model.'
-              type: string
-        - type: 'null'
-      description: Model tier for the routine's runs; null clears on update
-    name:
-      description: Routine or check-in display name (`create`, `update`)
-      type:
-        - string
-        - 'null'
-    parent_routine_id:
-      description: Optional previous one-shot check-in ID when chaining a follow-up check-in
-      type:
-        - string
-        - 'null'
-    playbook_settings:
-      additionalProperties: true
-      default: null
-      description: Optional JSON object of user-specific playbook settings (max 8 KiB); pass null to clear on update
-      type:
-        - object
-        - 'null'
-    prompt:
-      description: Prompt dispatched on each run (required unless `skill_name` is set)
-      type:
-        - string
-        - 'null'
-    quiet_if_empty:
-      description: Suppress delivery when reply is `[NO_UPDATE]`, `[NO_REPLY]`, `[quiet]`, or empty
-      type:
-        - boolean
-        - 'null'
-    run_at:
-      default: null
-      description: RFC 3339 timestamp with timezone for a one-shot check-in; pass null to clear on update
-      type:
-        - string
-        - 'null'
-    schedule_kind:
-      anyOf:
-        - enum:
-            - recurring
-            - once
-          type: string
-        - type: 'null'
-      description: Schedule kind (`recurring` default, or `once` for a one-shot check-in)
-    skill_name:
-      default: null
-      description: Optional installed skill name to bind as a live playbook; pass null to clear on update
-      type:
-        - string
-        - 'null'
-    timezone:
-      anyOf:
-        - oneOf:
-            - enum:
-                - UTC
-              type: string
-            - const: local
-              description: The computer's local time
-              type: string
-        - type: 'null'
-      description: Schedule timezone; null clears on update
-  required:
-    - action
-  type: object
+fields:
+  action: Routine operation to execute
+  after_seconds: >-
+    Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
+  bot_id: Target bot id (`list`, `create`; peer bots are scoped to themselves)
+  cron_expr: 5-field cron expression; pass null to clear on update
+  delivery_mode: Delivery mode (`new_thread` default for recurring, `same_thread` default for once)
+  enabled: Whether the schedule is active
+  id: Routine id (`get`, `list_runs`, `update`, `delete`)
+  interval_secs: Interval in seconds between runs; pass null to clear on update
+  limit: Maximum run history rows to return (`list_runs`, default 20)
+  max_rearms: Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
+  model_tier/anyOf/0: Model capability tier.
+  model_tier: Model tier for the routine's runs; null clears on update
+  name: Routine or check-in display name (`create`, `update`)
+  parent_routine_id: Optional previous one-shot check-in ID when chaining a follow-up check-in
+  playbook_settings: >-
+    Optional JSON object of user-specific playbook settings (max 8 KiB); pass null to clear on update
+  prompt: Prompt dispatched on each run (required unless `skill_name` is set)
+  quiet_if_empty: Suppress delivery when reply is `[NO_UPDATE]`, `[NO_REPLY]`, `[quiet]`, or empty
+  run_at: RFC 3339 timestamp with timezone for a one-shot check-in; pass null to clear on update
+  schedule_kind: Schedule kind (`recurring` default, or `once` for a one-shot check-in)
+  skill_name: Optional installed skill name to bind as a live playbook; pass null to clear on update
+  timezone: Schedule timezone; null clears on update
+choices:
+  model_tier/anyOf/0:
+    fast: 'Simple, high-volume work: the cheapest capable model.'
+    balanced: Ordinary work.
+    deep: 'Deep reasoning or complex coding: the most capable model.'
+  timezone/anyOf/0:
+    local: The computer's local time
 discovery:
   summary: Manage recurring routines, playbooks, and one-shot check-ins.
   aliases:

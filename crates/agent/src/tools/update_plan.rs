@@ -20,11 +20,9 @@ pub const MAX_STEP_TITLE_CHARS: usize = 80;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePlanArgs {
-    /// Short single-line status in the user's language, such as `Checking 3 files` (provide either `status` or `steps`, not both).
     #[serde(default)]
     #[schemars(length(min = 1, max = 80))]
     pub status: Option<String>,
-    /// The whole plan, every call, in order; at most one step `in_progress` (provide either `status` or `steps`, not both).
     #[serde(default)]
     #[schemars(length(min = 1, max = 10))]
     pub steps: Option<Vec<UpdatePlanStep>>,
@@ -33,10 +31,8 @@ pub struct UpdatePlanArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdatePlanStep {
-    /// Short action title in the user's language, such as `Read the presence code`.
     #[schemars(length(min = 1, max = 80))]
     pub title: String,
-    /// `in_progress` marks the step you are on now.
     pub status: RunPlanStepStatus,
 }
 

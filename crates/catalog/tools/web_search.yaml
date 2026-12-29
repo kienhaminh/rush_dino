@@ -3,31 +3,10 @@ description: >-
   Search the web. Returns structured results with titles, URLs, and snippets. Allowed once per turn:
   put every topic you need in `queries` in that one call. If results are insufficient, use web_fetch
   to read specific URLs rather than searching again.
-parameters:
-  additionalProperties: false
-  properties:
-    max_results:
-      description: Results per query (default 5)
-      format: uint64
-      maximum: 20
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    queries:
-      description: Several search queries run in one call, one per topic
-      items:
-        type: string
-      maxItems: 5
-      type:
-        - array
-        - 'null'
-    query:
-      description: Search query string
-      type:
-        - string
-        - 'null'
-  type: object
+fields:
+  max_results: Results per query (default 5)
+  queries: Several search queries run in one call, one per topic
+  query: Search query string
 discovery:
   summary: Search the web for pages and snippets.
   aliases:

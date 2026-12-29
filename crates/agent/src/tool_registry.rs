@@ -756,7 +756,7 @@ impl SessionToolContext {
             if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
                 let outside = &crate::tool_catalog::MEMORY_OUTSIDE;
                 memory.description = outside.description.into();
-                memory.parameters = outside.parameters.clone();
+                memory.parameters = crate::tool_catalog::outside_memory_parameters();
             }
         }
         defs

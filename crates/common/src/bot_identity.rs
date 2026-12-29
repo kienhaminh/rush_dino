@@ -1,10 +1,10 @@
 //! Stable storage keys for bots. Slugs are selectors only at user-facing boundaries.
-use crate::{chat_prompt, AppError, Result};
+use crate::{prompt, AppError, Result};
 use sqlx::SqlitePool;
 
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag};
 
-pub const MAIN_INSTRUCTIONS: &str = chat_prompt!(identity.main_instructions);
+pub const MAIN_INSTRUCTIONS: &str = prompt!(identity.main_instructions);
 
 /// Schema for a directory field. A blank value clears an optional label on update.
 pub const NAME_OR_TITLE_PATTERN: &str = r"^$|^[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+(?:(?: +|-+)[^\s\u0000-\u001F\u007F-\u009F–—·|:-]+)*$";
@@ -114,7 +114,7 @@ pub fn headings(
 /// The editable body stays verbatim, including any headings the operator supplied.
 pub fn identity_markdown(label: &str, body: &str) -> String {
     let mut text = format!(
-        concat!("# Identity\n\n", chat_prompt!(identity.intro)),
+        concat!("# Identity\n\n", prompt!(identity.intro)),
         label = label
     );
     if !body.trim().is_empty() {

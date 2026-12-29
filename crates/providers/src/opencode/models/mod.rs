@@ -12,18 +12,17 @@ mod zen;
 pub(crate) use go::GO_MODELS;
 pub(crate) use zen::ZEN_MODELS;
 
-const fn model(
+const fn reasoning_model(
     id: &'static str,
     name: &'static str,
     api: OpenCodeApi,
     context_window: u32,
-    reasoning: bool,
 ) -> OpenCodeModel {
     OpenCodeModel {
         id,
         name,
         api,
         context_window,
-        reasoning,
+        reasoning: true,
     }
 }

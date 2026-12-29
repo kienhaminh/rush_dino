@@ -4,58 +4,16 @@ description: >-
   order, all or nothing. Each old_text must match exactly once unless replace_all is set. Add
   surrounding lines to disambiguate. Work inside the workspace. Server edits preserve line endings and
   return a unified diff. Re-read changed files and verify the result.
-parameters:
-  additionalProperties: false
-  properties:
-    edits:
-      description: Replacements applied in order; if one fails none is written
-      items:
-        additionalProperties: false
-        properties:
-          new_text:
-            description: Replacement text
-            type: string
-          old_text:
-            description: Exact text to replace, including whitespace
-            type: string
-          replace_all:
-            default: false
-            description: Replace every match instead of requiring exactly one (default false)
-            type: boolean
-        required:
-          - old_text
-          - new_text
-        type: object
-      type:
-        - array
-        - 'null'
-    expected_revision:
-      default: null
-      description: Optional revision token returned by read when editing a local client file
-      type:
-        - string
-        - 'null'
-    new_text:
-      description: 'Single-edit form: replacement text'
-      type:
-        - string
-        - 'null'
-    old_text:
-      description: 'Single-edit form: exact text to replace (use `edits` for several)'
-      type:
-        - string
-        - 'null'
-    path:
-      description: File to edit (workspace-relative, or absolute / ~/ path on local)
-      type: string
-    replace_all:
-      description: 'Single-edit form: replace every match'
-      type:
-        - boolean
-        - 'null'
-  required:
-    - path
-  type: object
+fields:
+  edits: Replacements applied in order; if one fails none is written
+  edits/items/properties/new_text: Replacement text
+  edits/items/properties/old_text: Exact text to replace, including whitespace
+  edits/items/properties/replace_all: Replace every match instead of requiring exactly one (default false)
+  expected_revision: Optional revision token returned by read when editing a local client file
+  new_text: 'Single-edit form: replacement text'
+  old_text: 'Single-edit form: exact text to replace (use `edits` for several)'
+  path: File to edit (workspace-relative, or absolute / ~/ path on local)
+  replace_all: 'Single-edit form: replace every match'
 discovery:
   summary: Replace exact text in a workspace file.
   aliases:

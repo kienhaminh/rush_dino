@@ -21,6 +21,7 @@ path = "src/bin/rushdino_cef_helper.rs"
 cc = "1"
 
 [dependencies]
+rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-local-client = { path = "../local-client" }
 # The chat widget schema and expressions, shared with the agent that checks them.
 rushdino-widgets = { path = "../widgets" }

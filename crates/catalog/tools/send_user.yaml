@@ -2,31 +2,9 @@ name: send_user
 description: >-
   Send a progress update or blocker in the current chat. Text alongside tool calls stays internal.
   For a final answer use either closing text or final: true, which ends the turn. Never send both.
-parameters:
-  additionalProperties: false
-  properties:
-    final:
-      default: false
-      description: |-
-        `true` when this message is your final answer: your turn ends right after it is sent.
-        Leave it out for an acknowledgement or progress update and keep working.
-      type: boolean
-    text:
-      description: Progress or answer message sent directly to the user.
-      maxLength: 20000
-      minLength: 1
-      type: string
-    ui:
-      default: null
-      description: >-
-        Optional compact YAML for an interactive card, chart, table or diagram in this message.
-        Use a `blocks` array of native nodes with optional `title`, `summary` and `state`.
-        `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.
-      maxLength: 65536
-      minLength: 1
-      type:
-        - string
-        - 'null'
-  required:
-    - text
-  type: object
+fields:
+  final: '`true` when this message is your final answer: your turn ends right after it is sent.
+
+    Leave it out for an acknowledgement or progress update and keep working.'
+  text: Progress or answer message sent directly to the user.
+  ui: 'Optional compact YAML for an interactive card, chart, table or diagram in this message. Use a `blocks` array of native nodes with optional `title`, `summary` and `state`. `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.'

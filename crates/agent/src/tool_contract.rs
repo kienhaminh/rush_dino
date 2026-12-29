@@ -1,5 +1,5 @@
 //! Tool dispatch binds a catalog declaration to typed Rust arguments and outputs.
-//! Tests compare the declared input schema with the shape derived by `schemars`.
+//! Rust supplies the schema and the catalog supplies model-facing descriptions.
 
 use std::{
     any::TypeId,
@@ -428,7 +428,7 @@ impl<T: TypedTool> Tool for T {
     }
 
     fn parameters(&self) -> Value {
-        T::SPEC.parameters.clone()
+        crate::tool_catalog::parameters::<T>()
     }
 
     fn prompt_guide(&self) -> Option<&str> {
@@ -501,15 +501,16 @@ pub fn schema_for_type<T: JsonSchema + 'static>() -> Value {
     if let Some(cached) = cache.read().unwrap_or_else(|e| e.into_inner()).get(&id) {
         return cached.clone();
     }
-    let root = schemars::schema_for!(T);
-    let raw =
-        serde_json::to_value(root).unwrap_or_else(|_| serde_json::json!({ "type": "object" }));
-    let normalized = normalize_tool_schema(raw);
+    let normalized = derive_schema::<T>();
     cache
         .write()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id, normalized.clone());
     normalized
+}
+
+pub(crate) fn derive_schema<T: JsonSchema>() -> Value {
+    normalize_tool_schema(serde_json::to_value(schemars::schema_for!(T)).expect("serialize schema"))
 }
 
 /// Normalizes a `schemars`-generated schema for OpenAI strict mode, Anthropic, and Gemini:
@@ -674,11 +675,8 @@ mod tests {
         type Output = JsonOutput<EchoOut>;
 
         const SPEC: &'static crate::tool_catalog::ToolSpec = {
-            static ECHO: crate::tool_catalog::ToolSpec = crate::tool_catalog::ToolSpec {
-                name: "echo",
-                description: "Echo test",
-                parameters: std::sync::LazyLock::new(schema_for_type::<SampleArgs>),
-            };
+            static ECHO: crate::tool_catalog::ToolSpec =
+                crate::tool_catalog::ToolSpec::new("echo", "Echo test", &[], &[]);
             &ECHO
         };
 

@@ -212,9 +212,22 @@ impl Tool for Fake {
     }
     fn parameters(&self) -> Value {
         match self.0 {
-            "video" => crate::tool_catalog::VIDEO.parameters.clone(),
-            "space" => crate::tool_catalog::SPACE.parameters.clone(),
-            "artifact" => crate::tool_catalog::ARTIFACT.parameters.clone(),
+            // Real server argument types live downstream. Exercise narrowing with
+            // the catalog's named actions and a field unavailable to task workers.
+            "video" | "space" => {
+                let spec = if self.0 == "video" {
+                    &crate::tool_catalog::VIDEO
+                } else {
+                    &crate::tool_catalog::SPACE
+                };
+                let (_, labels) = spec
+                    .choices
+                    .iter()
+                    .find(|(path, _)| *path == "action")
+                    .unwrap();
+                let options: Vec<_> = labels.iter().map(|(key, _)| json!({"const":key})).collect();
+                json!({"properties":{"action":{"oneOf":options},"segments":{}}})
+            }
             _ => json!({}),
         }
     }
@@ -247,7 +260,7 @@ fn invocation(store: &TaskStore, lease: &TaskLease) -> ToolInvocation {
 }
 
 #[tokio::test]
-async fn scoped_discovery_loads_real_read_schemas_without_other_devices_or_writes() {
+async fn scoped_discovery_offers_only_assigned_read_actions_without_other_devices_or_writes() {
     let store = fixture().await.unwrap();
     let task = store
         .create_task_with_files(task(), direct(&[FILE.into()], &operator()), Some("Review"))
@@ -412,11 +425,6 @@ async fn coordinator_can_create_only_its_reserved_output_without_tool_search() {
     let defs = menu.definitions();
     let artifact = defs.iter().find(|d| d.name == "artifact").unwrap();
     assert!(artifact.description.contains(".md") && !artifact.description.contains(".html"));
-    assert_eq!(
-        artifact.parameters["properties"].as_object().unwrap().len(),
-        2
-    );
-    assert_eq!(artifact.parameters["required"], json!(["path", "content"]));
     assert!(!defs.iter().any(|d| d.name == "space"));
     for (args, permit) in [
         (json!({"path":path,"content":"draft"}), true),

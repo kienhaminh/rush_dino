@@ -1,4 +1,6 @@
+use crate::file_state::FileStateStore;
 use std::os::unix::fs::symlink;
+use std::sync::Arc;
 
 use tempfile::tempdir;
 

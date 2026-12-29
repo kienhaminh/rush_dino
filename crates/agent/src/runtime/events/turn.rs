@@ -3,9 +3,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use rushdino_common::{
-    chat_prompt,
     models::{Message, Role},
-    AppError, Result,
+    prompt, AppError, Result,
 };
 
 use super::BotEvents;
@@ -54,15 +53,15 @@ fn peer_turn_input(
     } else {
         let reply_hint = if channel.is_some() {
             if message.reply_to_message_id.is_some() {
-                let follow_up = format!(chat_prompt!(inbox.follow_up), message.from_agent);
-                format!("{}\n{}", chat_prompt!(channel.relay), follow_up)
+                let follow_up = format!(prompt!(inbox.follow_up), message.from_agent);
+                format!("{}\n{}", prompt!(channel.relay), follow_up)
             } else {
-                chat_prompt!(channel.relay).to_owned()
+                prompt!(channel.relay).to_owned()
             }
         } else if message.reply_to_message_id.is_some() {
-            format!(chat_prompt!(inbox.follow_up), message.from_agent)
+            format!(prompt!(inbox.follow_up), message.from_agent)
         } else {
-            format!(chat_prompt!(inbox.reply), message.from_agent)
+            format!(prompt!(inbox.reply), message.from_agent)
         };
         let extra_suffix = if message.artifact_refs.is_empty() {
             String::new()
@@ -83,12 +82,12 @@ fn peer_turn_input(
             String::new()
         } else {
             format!(
-                concat!(chat_prompt!(inbox.outside), "\n"),
+                concat!(prompt!(inbox.outside), "\n"),
                 message.from_agent, sources
             )
         };
         format!(
-            chat_prompt!(inbox.message),
+            prompt!(inbox.message),
             message.from_agent,
             message.id,
             message.created_at,
@@ -995,17 +994,17 @@ mod inbox_input_tests {
         message.kind = "message".to_owned();
         assert_eq!(peer_message(&message), PeerMessage::FollowUp);
         let follow_up_relay = peer_turn_input(&message, Some("slack:c1"), false, false);
-        assert!(follow_up_relay.contains(chat_prompt!(channel.relay)));
-        assert!(follow_up_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
+        assert!(follow_up_relay.contains(prompt!(channel.relay)));
+        assert!(follow_up_relay.contains(&format!(prompt!(inbox.follow_up), "main")));
 
         let non_channel_follow_up = peer_turn_input(&message, None, false, false);
-        assert!(!non_channel_follow_up.contains(chat_prompt!(channel.relay)));
-        assert!(non_channel_follow_up.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
+        assert!(!non_channel_follow_up.contains(prompt!(channel.relay)));
+        assert!(non_channel_follow_up.contains(&format!(prompt!(inbox.follow_up), "main")));
 
         message.reply_to_message_id = None;
         assert_eq!(peer_message(&message), PeerMessage::New);
         let initial_relay = peer_turn_input(&message, Some("slack:c1"), false, false);
-        assert!(initial_relay.contains(chat_prompt!(channel.relay)));
-        assert!(!initial_relay.contains(&format!(chat_prompt!(inbox.follow_up), "main")));
+        assert!(initial_relay.contains(prompt!(channel.relay)));
+        assert!(!initial_relay.contains(&format!(prompt!(inbox.follow_up), "main")));
     }
 }

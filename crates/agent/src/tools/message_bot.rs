@@ -17,11 +17,8 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MessageBotArgs {
-    /// Teammate's bot_id from bot_search. The address 'main' also selects Main.
     pub to: String,
-    /// Question or information to share
     pub content: String,
-    /// Optional artifact paths or shared record IDs relevant to this message
     #[serde(default)]
     pub artifact_refs: Vec<String>,
 }

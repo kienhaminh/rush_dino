@@ -1,6 +1,6 @@
 # RushDino prompt and tool catalog
 
-Edit the files here and rebuild the server. Rust embeds the Markdown and compiles the YAML into the tool definitions used in model requests. There is no runtime directory to install.
+Edit the files here and rebuild the server. Rust embeds prompt text, screen guides and official plugin bundles. The server syncs bundled skills separately from their published manifest.
 
 ## Prompts
 
@@ -18,52 +18,22 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 
 ## Tool schemas
 
-The YAML defines the name, description and JSON Schema parameters. Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+Each [tool file](tools/) owns the name and wording sent to the model. Rust derives the input schema from the handler’s `TypedTool::Args` on first use and caches the result. [Schema assembly](../agent/src/tool_catalog.rs) combines both sources.
 
-| Tool | Implementation |
-| --- | --- |
-| [app_guide](tools/app_guide.yaml) | [AppGuideTool](../agent/src/tools/app_guide.rs) |
-| [bash](tools/bash.yaml) | [ShellExecTool](../agent/src/tools/bash.rs) |
-| [bot_search](tools/bot_search.yaml) | [BotSearchTool](../agent/src/tools/bot_search.rs) |
-| [browser](tools/browser.yaml) | [BrowserTool](../server/src/agent_tools/browser.rs) |
-| [channel_history](tools/channel_history.yaml) | [ChannelHistoryTool](../server/src/agent_tools/channel_history.rs) |
-| [history](tools/history.yaml) | [HistoryTool](../agent/src/tools/memory.rs) |
-| [channel_profile](tools/channel_profile.yaml) | [ChannelProfileTool](../server/src/agent_tools/channel_profile.rs) |
-| [channel_roles](tools/channel_roles.yaml) | [ChannelRolesTool](../server/src/agent_tools/channels.rs) |
-| [channel_send](tools/channel_send.yaml) | [ChannelSendTool](../server/src/agent_tools/channel_send.rs) |
-| [context_map](tools/context_map.yaml) | [ContextMapTool](../agent/src/tools/context_map.rs) |
-| [context_source](tools/context_source.yaml) | [ContextSource](../server/src/agent_tools/context_source.rs) |
-| [edit](tools/edit.yaml) | [FileEditTool](../agent/src/tools/file_edit.rs) |
-| [generate_image](tools/generate_image.yaml) | [GenerateImageTool](../agent/src/tools/generate_image.rs) |
-| [git_remote](tools/git_remote.yaml) | [GitRemoteTool](../agent/src/tools/git_remote.rs) |
-| [github](tools/github.yaml) | [GithubTool](../agent/src/tools/git_remote.rs) |
-| [glob](tools/glob.yaml) | [GlobSearchTool](../agent/src/tools/glob_search.rs) |
-| [grep](tools/grep.yaml) | [GrepSearchTool](../agent/src/tools/grep_search.rs) |
-| [group_chat](tools/group_chat.yaml) | [GroupChatTool](../agent/src/tools/group_chat.rs) |
-| [manage_bots](tools/manage_bots.yaml) | [ManageBotsTool](../agent/src/tools/manage_bots.rs) |
-| [memory](tools/memory.yaml) | [MemoryTool](../agent/src/tools/memory.rs) |
-| [message_bot](tools/message_bot.yaml) | [MessageBotTool](../agent/src/tools/message_bot.rs) |
-| [preview_html](tools/preview_html.yaml) | [RenderPreview](../server/src/agent_tools/vision.rs) |
-| [read](tools/read.yaml) | [FileReadTool](../agent/src/tools/file_read.rs) |
-| [render_ui](tools/render_ui.yaml) | [RenderUiTool](../agent/src/tools/render_ui.rs) |
-| [request_user_input](tools/request_user_input.yaml) | [RequestUserInputTool](../agent/src/tools/request_user_input.rs) |
-| [routines](tools/routines.yaml) | [RoutinesTool](../agent/src/tools/routines.rs) |
-| [runtime](tools/runtime.yaml) | [RuntimeTool](../agent/src/tools/runtime.rs) |
-| [send_user](tools/send_user.yaml) | [SendUserTool](../agent/src/tools/send_user.rs) |
-| [skill_load](tools/skill_load.yaml) | [SkillLoadTool](../agent/src/tools/skill_load.rs) |
-| [skill_search](tools/skill_search.yaml) | [SkillSearchTool](../agent/src/tools/skill_search.rs) |
-| [space](tools/space.yaml) | [SpaceTool](../server/src/agent_tools/spaces.rs) |
-| [tasks](tools/tasks.yaml) · [worker](tools/variants/tasks_worker.yaml) | [TasksTool](../agent/src/tools/tasks.rs) |
-| [tool_search](tools/tool_search.yaml) | [Search](../agent/src/tool_search.rs) |
-| [update_plan](tools/update_plan.yaml) | [UpdatePlanTool](../agent/src/tools/update_plan.rs) |
-| [video](tools/video.yaml) | [VideoTool](../server/src/agent_tools/video.rs) |
-| [view_image](tools/view_image.yaml) | [ViewImage](../server/src/agent_tools/vision.rs) |
-| [web_fetch](tools/web_fetch.yaml) | [WebFetchTool](../agent/src/tools/web_fetch.rs) |
-| [web_search](tools/web_search.yaml) | [WebSearchTool](../agent/src/tools/web_search.rs) |
-| [write](tools/write.yaml) | [FileWriteTool](../agent/src/tools/file_write.rs) |
+- `fields` maps parameter names to descriptions. Nested keys use JSON Pointer paths relative to `properties/`, such as `buttons/items/items/properties/text`.
+- `choices` maps a field path to descriptions keyed by the serialized enum values. Named choices retain their Rust declaration order. Undocumented choices share a single enum.
+- [Variants](tools/variants/) supply wording for a narrower set of fields and actions. The Rust projections define those limits.
+
+Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+
+The [tool directory](tools/) is the index. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations. For example, [artifact](tools/artifact.yaml) is registered by the server and implemented by [ArtifactTool](../server/src/agent_tools/artifact.rs).
+
+## Plugins and skills
+
+Each [official plugin](plugins/) declares its skills in `plugin.json`. Build and install use the same [manifest types](src/plugin_manifest.rs). The [bundled skill manifest](skills/manifest.json) supplies the file paths and checksums. Update it when changing a shipped skill.
 
 ## Editing and verification
 
-- Change tool wording in YAML. Keep schema changes compatible with the handler's Rust argument type. The handler owns decoding, access checks, side effects and timeouts.
-- To add a tool, add `tools/<name>.yaml`, bind its generated constant in `TypedTool::SPEC`, register the handler and add it to the corresponding `yaml_matches_tool_arguments` test. Update this index.
+- Change tool wording in YAML. Change field types, required arguments and constraints in the Rust argument type. The handler owns decoding, access checks, side effects and timeouts.
+- To add a tool, add `tools/<name>.yaml`, bind its generated constant in `TypedTool::SPEC`, register the handler and add it to the corresponding `yaml_matches_tool_arguments` test.
 - Check argument compatibility with `cargo test --locked -p rushdino-agent -p rushdino-server --lib yaml_matches_tool_arguments`. Run `cargo test --locked -p rushdino-agent --lib -- engine::context tool_search tool_registry` for prompt assembly and discovery.

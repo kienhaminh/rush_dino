@@ -4,24 +4,9 @@ description: >-
   local device such as MacBook, Windows, or Mac Mini). Use `list` to see online runtimes and
   their tools, `select` to pin subsequent tool calls to a specific runtime, or `clear` to return
   to automatic path-based routing.
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      description: Operation to perform (`list`, `select`, or `clear`).
-      enum:
-        - list
-        - select
-        - clear
-      type: string
-    runtime:
-      description: Target runtime id or device name (e.g., `cloud`, `MacBook`, `Mac Mini`) for `select`.
-      type:
-        - string
-        - 'null'
-  required:
-    - action
-  type: object
+fields:
+  action: Operation to perform (`list`, `select`, or `clear`).
+  runtime: Target runtime id or device name (e.g., `cloud`, `MacBook`, `Mac Mini`) for `select`.
 discovery:
   summary: List or switch the active execution runtime (Cloud or connected local device).
   aliases:

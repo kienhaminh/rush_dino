@@ -30,6 +30,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
 rushdino-agent = { path = "../agent" }
+rushdino-client-rpc = { path = "../client-rpc" }
 rushdino-common = { path = "../common" }
 rushdino-server = { path = "../server" }
 rushdino-security = { path = "../security" }

@@ -4,25 +4,10 @@ description: >-
   not count. Prefer edit for partial changes.
   Server paths must be inside the workspace. Server overwrites reject stale reads, preserve line
   endings and final newline, and return a unified diff. Re-read after changes.
-parameters:
-  additionalProperties: false
-  properties:
-    content:
-      description: The whole new content of the file
-      type: string
-    expected_revision:
-      default: null
-      description: Optional revision token returned by read when overwriting an existing local client file
-      type:
-        - string
-        - 'null'
-    path:
-      description: File to create or overwrite (workspace-relative, or absolute / ~/ path on local)
-      type: string
-  required:
-    - path
-    - content
-  type: object
+fields:
+  content: The whole new content of the file
+  expected_revision: Optional revision token returned by read when overwriting an existing local client file
+  path: File to create or overwrite (workspace-relative, or absolute / ~/ path on local)
 discovery:
   summary: Create or replace a workspace text file.
   aliases:

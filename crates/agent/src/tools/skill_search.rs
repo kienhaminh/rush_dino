@@ -16,9 +16,7 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SkillSearchArgs {
-    /// Words describing the skill, such as `release notes` or `code review`.
     pub query: String,
-    /// Most skills to return (default 5).
     #[serde(default, deserialize_with = "super::deserialize_present_u64")]
     #[schemars(range(min = 1, max = 10))]
     pub limit: Option<u64>,

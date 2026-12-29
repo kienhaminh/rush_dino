@@ -166,7 +166,7 @@ impl TaskStore {
                     "task-memory",
                     Role::User,
                     format!(
-                        rushdino_common::chat_prompt!(context.memory),
+                        rushdino_common::prompt!(context.memory),
                         serde_json::json!(notes)
                     ),
                 );

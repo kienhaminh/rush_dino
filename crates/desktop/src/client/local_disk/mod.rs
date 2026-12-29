@@ -5,7 +5,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::Mutex;
 
-use crate::models::spaces::{FileKind, NewFileKind, TreeEntry, is_office};
+use crate::models::spaces::{FileBody, FileContent, FileKind, NewFileKind, TreeEntry, is_office};
 use chrono::{DateTime, SecondsFormat, Utc};
 
 mod board;
@@ -80,6 +80,87 @@ pub(super) fn whole(root: &Path, path: &str) -> Result<(Vec<u8>, String), String
         return Err("File changed during read".into());
     }
     Ok((bytes, before.2))
+}
+
+/// One extra byte distinguishes a complete file from a truncated preview.
+fn read_prefix(file: &mut fs::File, most: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes).map_err(err)?;
+    Ok(bytes)
+}
+
+fn read_preview(file: &mut fs::File, path: &str, m: &fs::Metadata) -> Result<FileContent, String> {
+    let most = most_bytes(path);
+    let bytes = read_prefix(file, most)?;
+    let (content, truncated) = start_of(bytes, most);
+    Ok(FileContent {
+        kind: kind(path, m),
+        file: FileBody {
+            path: path.into(),
+            size: m.len(),
+            binary: content.is_none(),
+            truncated,
+            content,
+            modified_at: Some(revision(m)),
+        },
+    })
+}
+
+fn check_bot_extension(path: &str) -> Result<(), String> {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "mp4"
+            | "mov"
+            | "m4v"
+            | "webm"
+            | "mp3"
+            | "wav"
+            | "aac"
+            | "flac"
+            | "ogg"
+            | "jpg"
+            | "jpeg"
+            | "png"
+            | "gif"
+            | "webp"
+            | "pdf"
+            | "zip"
+            | "gz"
+            | "tar"
+            | "exe"
+            | "dmg"
+            | "sqlite"
+            | "db"
+    ) {
+        return Err("Not a text file".into());
+    }
+    Ok(())
+}
+
+fn read_bot_bytes(file: &mut fs::File, path: &str) -> Result<Vec<u8>, String> {
+    let most = most_bytes(path);
+    let bytes = read_prefix(file, most)?;
+    if bytes.len() as u64 > most {
+        return Err(too_large(most));
+    }
+    Ok(bytes)
+}
+
+/// Decode only after the platform has verified the file revision.
+fn bot_text(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.contains(&0) {
+        return Err("Not a UTF-8 text file".into());
+    }
+    let content = String::from_utf8(bytes).map_err(|_| "Not a UTF-8 text file")?;
+    if contains_secret(&content) {
+        return Err("File contains private credentials".into());
+    }
+    Ok(content)
 }
 
 /// The text in the first `most` of `bytes`, if they are a text, and whether there are more.
@@ -433,15 +514,28 @@ mod tests {
         assert!(read_for_bot(t.path(), "ok.csv").is_ok());
         let most = MAX_TABLE_BYTES as usize;
         fs::write(t.path().join("ok.csv"), "ế".repeat(most / 3 + 1)).unwrap();
-        assert!(read_for_bot(t.path(), "ok.csv").is_err());
+        assert_eq!(
+            read_for_bot(t.path(), "ok.csv").unwrap_err(),
+            "File exceeds 8 MiB"
+        );
         // Its start is shown, up to the last whole letter.
         let start = read(t.path(), "ok.csv").unwrap().file;
         assert!(start.truncated);
         assert_eq!(start.content.unwrap(), "ế".repeat(most / 3));
-        fs::write(t.path().join("ok.txt"), [0xff]).unwrap();
-        assert!(read_for_bot(t.path(), "ok.txt").is_err());
+        for byte in [0, 0xff] {
+            fs::write(t.path().join("ok.txt"), [byte]).unwrap();
+            assert_eq!(
+                read_for_bot(t.path(), "ok.txt").unwrap_err(),
+                "Not a UTF-8 text file"
+            );
+        }
         fs::write(t.path().join("ok.txt"), "API_KEY=abc123").unwrap();
         assert!(read_for_bot(t.path(), "ok.txt").is_err());
+        // Reject extensions before checking whether the file exists.
+        assert_eq!(
+            read_for_bot(t.path(), "missing.Mp4").unwrap_err(),
+            "Not a text file"
+        );
         fs::write(t.path().join("movie.mp4"), "text").unwrap();
         assert!(read_for_bot(t.path(), "movie.mp4").is_err());
         fs::write(t.path().join("secret.txt"), "private").unwrap();

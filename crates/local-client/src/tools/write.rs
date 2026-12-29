@@ -1,19 +1,28 @@
 use async_trait::async_trait;
 use rushdino_client_rpc::RemoteToolSpec;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{
     registry::{LocalTool, LocalToolContext},
     tools::save_checked,
 };
 
-#[derive(Deserialize)]
-struct Args {
-    path: String,
-    content: String,
-    #[serde(default, alias = "expectedRevision")]
-    expected_revision: Option<String>,
+local_args! {
+    #[derive(Deserialize)]
+    struct Args {
+        required {
+            path: String => { "type": "string", "description": "Absolute or ~/ path on the local computer." },
+            content: String => { "type": "string", "description": "Full UTF-8 text content to write." },
+        }
+        optional {
+            #[serde(default, alias = "expectedRevision")]
+            expected_revision: Option<String> => {
+                "type": ["string", "null"],
+                "description": "Revision token from read when overwriting an existing file."
+            },
+        }
+    }
 }
 
 pub struct WriteTool;
@@ -24,16 +33,7 @@ impl LocalTool for WriteTool {
         RemoteToolSpec {
             name: "write".into(),
             description: "Create or overwrite a file on the operator's local computer (supports absolute or ~/ paths). Overwriting an existing file requires expected_revision from read.".into(),
-            parameters: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path", "content"],
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute or ~/ path on the local computer." },
-                    "content": { "type": "string", "description": "Full UTF-8 text content to write." },
-                    "expected_revision": { "type": ["string", "null"], "description": "Revision token from read when overwriting an existing file." }
-                }
-            }),
+            parameters: Args::parameters(),
             category: Some("files".into()),
             concurrency_safe: false,
             timeout_secs: Some(30),

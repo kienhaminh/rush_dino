@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use uuid::Uuid;
 
-use rushdino_common::{chat_prompt, AppError, Result};
+use rushdino_common::{prompt, AppError, Result};
 
 /// Characters of pin text delivered to one context when the configuration names no budget.
 pub const DEFAULT_BUDGET_CHARS: usize = 2000;
@@ -540,7 +540,7 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
             format!("- [{audience}] {}", pin.text.replace('\n', "\n  "))
         })
         .collect();
-    Some(format!(chat_prompt!(context.pins), lines.join("\n")))
+    Some(format!(prompt!(context.pins), lines.join("\n")))
 }
 
 /// Lower-case words separated by single spaces.

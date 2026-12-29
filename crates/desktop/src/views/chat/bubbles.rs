@@ -16,6 +16,7 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
+use rushdino_widgets::markdown::Fence;
 
 use crate::content_render::markdown::{gfm_table_headers, inline_text, parse_pipe_row};
 use crate::fonts::MONO_FONT_FAMILY;
@@ -76,12 +77,12 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
             break;
         }
 
-        if let Some((fence_char, fence_len, info)) = parse_fence_open(lines[i]) {
+        if let Some((fence, info)) = Fence::open(lines[i]) {
             let body_start = i + 1;
             let mut body_end = body_start;
             let mut closed = false;
             while body_end < lines.len() {
-                if is_fence_close(lines[body_end], fence_char, fence_len) {
+                if fence.closes(lines[body_end]) {
                     closed = true;
                     break;
                 }
@@ -131,7 +132,7 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
         let mut block_end = i + 1;
         while block_end < lines.len()
             && !lines[block_end].trim().is_empty()
-            && parse_fence_open(lines[block_end]).is_none()
+            && Fence::open(lines[block_end]).is_none()
             && try_parse_gfm_table(&lines, block_end).is_none()
             && parse_standalone_image(lines[block_end]).is_none()
         {
@@ -194,40 +195,6 @@ fn is_ui_format(lang_lower: &str) -> bool {
     matches!(lang_lower, "ui" | "rushui")
 }
 
-fn parse_fence_open(line: &str) -> Option<(char, usize, String)> {
-    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
-    if leading_spaces > 3 {
-        return None;
-    }
-    let rest = &line[leading_spaces..];
-    let fence_char = rest.chars().next()?;
-    if fence_char != '`' && fence_char != '~' {
-        return None;
-    }
-    let fence_len = rest.chars().take_while(|&c| c == fence_char).count();
-    if fence_len < 3 {
-        return None;
-    }
-    let info = rest[fence_len..].trim();
-    if fence_char == '`' && info.contains('`') {
-        return None;
-    }
-    Some((fence_char, fence_len, info.to_owned()))
-}
-
-fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
-    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
-    if leading_spaces > 3 {
-        return false;
-    }
-    let rest = &line[leading_spaces..];
-    let count = rest.chars().take_while(|&c| c == fence_char).count();
-    if count < min_len {
-        return false;
-    }
-    rest[count..].trim().is_empty()
-}
-
 fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, usize)> {
     let headers = gfm_table_headers(lines[start], lines.get(start + 1)?)?;
     let col_count = headers.len();
@@ -235,7 +202,7 @@ fn try_parse_gfm_table(lines: &[&str], start: usize) -> Option<(MessageBubble, u
     let mut end = start + 2;
     while end < lines.len() {
         let line = lines[end];
-        if line.trim().is_empty() || parse_fence_open(line).is_some() {
+        if line.trim().is_empty() || Fence::open(line).is_some() {
             break;
         }
         let Some(mut cells) = parse_pipe_row(line) else {

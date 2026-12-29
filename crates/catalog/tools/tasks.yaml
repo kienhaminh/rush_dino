@@ -3,43 +3,27 @@ description: >-
   Create related tasks in one turn with title, text, acceptance and a distinct stable objective_key per part.
   Include brief on first Desktop delegation. You review delegated results before dependent work starts. The user reviews final work.
   List to get the current revision before changing an existing task.
-parameters:
-  type: object
-  additionalProperties: false
-  properties:
-    action:
-      type: string
-      enum: [create, list, cancel, revise, reassign, resume, child, ask, wait_until, wait_for, pause, read_result]
-    task_id: {type: [string, 'null']}
-    revision: {type: [integer, 'null'], format: int64}
-    offset: {type: [integer, 'null'], format: int64}
-    depends_on:
-      type: [array, 'null']
-      items: {type: string}
-      description: Wait for these task IDs in this request.
-    reference_ids:
-      type: [array, 'null']
-      items: {type: string}
-      description: Related task IDs. Never blocks.
-    acceptance: {type: [string, 'null'], description: 'Give one short, verifiable requirement per line for this assignment.'}
-    artifacts:
-      type: [array, 'null']
-      items: {type: string}
-      description: 'Assign a verified draft from this chat or Markdown explicitly authorized by the user. Use path.md#region_id for section edits. A named new path grants exclusive creation. A reviewer gets files instead.'
-    objective_key: {type: [string, 'null']}
-    title: {type: [string, 'null'], description: 'One line ≤100 characters in user language. On revise only to rename.'}
-    files:
-      type: [array, 'null']
-      items: {type: string}
-      description: >-
-        Read-only My Space paths named by the user or verified here in direct Desktop chat.
-        Omit for no access, even on revise.
-    brief: {type: [string, 'null'], description: 'Write the whole project checklist, one agreed deliverable or constraint per line. Keep worker restrictions in text.'}
-    user_delivery: {type: [string, 'null'], description: "Omit for automatic delivery. Use 'chat' only if the user requires chat only, or a new relative .md path for a required document. For self alone, 'auto' with brief enables synthesis."}
-    text: {type: [string, 'null'], description: 'Assignment and constraints. Worker cannot see brief.'}
-    bot_id: {type: [string, 'null'], description: UUID from bot_search. Defaults to self.}
-    timestamp: {type: [integer, 'null'], format: int64, description: Unix seconds for due date on create.}
-  required: [action]
+fields:
+  acceptance: Give one short, verifiable requirement per line for this assignment.
+  artifacts: >-
+    Assign a verified draft from this chat or Markdown explicitly authorized by the user. Use
+    path.md#region_id for section edits. A named new path grants exclusive creation. A reviewer gets
+    files instead.
+  bot_id: UUID from bot_search. Defaults to self.
+  brief: >-
+    Write the whole project checklist, one agreed deliverable or constraint per line. Keep worker
+    restrictions in text.
+  depends_on: Wait for these task IDs in this request.
+  files: >-
+    Read-only My Space paths named by the user or verified here in direct Desktop chat. Omit for no
+    access, even on revise.
+  reference_ids: Related task IDs. Never blocks.
+  text: Assignment and constraints. Worker cannot see brief.
+  timestamp: Unix seconds for due date on create.
+  title: One line ≤100 characters in user language. On revise only to rename.
+  user_delivery: >-
+    Omit for automatic delivery. Use 'chat' only if the user requires chat only, or a new relative .md
+    path for a required document. For self alone, 'auto' with brief enables synthesis.
 discovery:
   summary: Track background work and coordinate independent deliverables on the Board.
   aliases: [assign work, delegate task, parallel work, giao việc, công việc]

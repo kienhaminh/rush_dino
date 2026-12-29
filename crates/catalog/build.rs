@@ -8,14 +8,16 @@ use std::{
 };
 
 use serde::Deserialize;
-use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Declaration {
     name: String,
     description: String,
-    parameters: Value,
+    #[serde(default)]
+    fields: BTreeMap<String, String>,
+    #[serde(default)]
+    choices: BTreeMap<String, BTreeMap<String, String>>,
     discovery: Option<Discovery>,
 }
 
@@ -46,6 +48,7 @@ fn main() {
     compile_prompts(&out);
     compile_tool_catalog(&out);
     compile_guide(&out);
+    compile_skills(&out);
     compile_plugins(&out);
 }
 
@@ -118,7 +121,8 @@ fn compile_tool_catalog(out: &Path) {
             let Declaration {
                 name,
                 description,
-                parameters,
+                fields,
+                choices,
                 discovery,
             } = serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let id = path.file_stem().unwrap().to_str().unwrap();
@@ -126,35 +130,30 @@ fn compile_tool_catalog(out: &Path) {
                 id.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
                 "invalid tool id {id}"
             );
+            assert!(!description.trim().is_empty(), "empty description in {id}");
+            let key = id.to_ascii_uppercase();
             if dir == &root {
                 assert_eq!(name, id, "tool name must match its filename");
             } else {
                 assert!(
-                    id.starts_with(&format!("{name}_")) && discovery.is_none(),
+                    id.starts_with(&format!("{name}_"))
+                        && discovery.is_none()
+                        && root.join(format!("{name}.yaml")).is_file(),
                     "invalid variant {id}"
                 );
             }
-            assert!(
-                !description.trim().is_empty() && parameters["type"] == "object",
-                "invalid definition {id}"
-            );
-            let encoded = parameters.to_string();
-            for keyword in ["$ref", "$schema", "$defs", "definitions"] {
-                assert!(
-                    !encoded.contains(&format!("\"{keyword}\"")),
-                    "unresolved {keyword} in {id}"
-                );
-            }
-            let key = id.to_ascii_uppercase();
-            writeln!(
-                code,
-                "pub static {key}: ToolSpec = ToolSpec {{
-                name: {name:?}, description: {description:?},
-                parameters: LazyLock::new(|| serde_json::from_str({:?}).expect(\"compiled tool schema\")),
-            }};",
-                encoded
-            )
-            .unwrap();
+            let fields: Vec<_> = fields.iter().collect();
+            let choices: Vec<_> = choices
+                .iter()
+                .map(|(path, labels)| {
+                    let labels: Vec<_> = labels.iter().collect();
+                    format!("({path:?}, &{labels:?})")
+                })
+                .collect();
+            writeln!(code,
+                    "pub static {key}: ToolSpec = ToolSpec::new({name:?}, {description:?}, &{fields:?}, &[{}]);",
+                    choices.join(",")
+                ).unwrap();
             if let Some(Discovery {
                 summary,
                 aliases,
@@ -296,19 +295,27 @@ fn slug(heading: &str) -> String {
     slug.trim_matches('-').to_owned()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PluginManifestBuild {
-    id: String,
-    name: String,
-    version: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    category: String,
-    #[serde(default)]
-    skills: Vec<String>,
+fn compile_skills(out: &Path) {
+    #[derive(Deserialize)]
+    struct Manifest {
+        files: Vec<SkillFile>,
+    }
+
+    #[derive(Deserialize)]
+    struct SkillFile {
+        path: String,
+    }
+
+    let path = "skills/manifest.json";
+    println!("cargo:rerun-if-changed={path}");
+    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let manifest: Manifest = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let paths: Vec<_> = manifest.files.into_iter().map(|file| file.path).collect();
+    fs::write(out.join("skill_paths.rs"), format!("&{paths:?}")).unwrap();
 }
+
+#[path = "src/plugin_manifest.rs"]
+mod plugin_manifest;
 
 fn compile_plugins(out: &Path) {
     let root = PathBuf::from("plugins");
@@ -328,7 +335,7 @@ fn compile_plugins(out: &Path) {
         let manifest_path = dir.join("plugin.json");
         let manifest_raw = fs::read_to_string(&manifest_path)
             .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
-        let manifest: PluginManifestBuild = serde_json::from_str(&manifest_raw)
+        let manifest: plugin_manifest::PluginManifest = serde_json::from_str(&manifest_raw)
             .unwrap_or_else(|e| panic!("{}: {e}", manifest_path.display()));
         assert_eq!(
             manifest.id, dir_name,

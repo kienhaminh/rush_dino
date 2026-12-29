@@ -1,33 +1,9 @@
 name: history
 description: Search, read or get messages from conversation history, or check your unread inbox. Use memory for durable lessons and operator preferences.
-parameters:
-  type: object
-  additionalProperties: false
-  required: [action]
-  properties:
-    action:
-      type: string
-      enum: [search, read, get, inbox]
-    query:
-      type: [string, 'null']
-    limit:
-      type: [integer, 'null']
-      format: int64
-    conversation_id:
-      type: [string, 'null']
-      description: Conversation to read.
-    message_id:
-      type: [string, 'null']
-      description: Message to get.
-    offset:
-      type: [integer, 'null']
-      format: int64
-    source:
-      type: [string, 'null']
-    before:
-      type: [object, 'null']
-      additionalProperties: true
-      description: Cursor containing createdAt, messageId and optional rank.
+fields:
+  before: Cursor containing createdAt, messageId and optional rank.
+  conversation_id: Conversation to read.
+  message_id: Message to get.
 discovery:
   summary: Read conversation history and check your unread inbox.
   aliases: [inbox]

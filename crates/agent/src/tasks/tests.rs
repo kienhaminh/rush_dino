@@ -793,7 +793,7 @@ fn operator_and_worker_task_actions_share_only_list() {
     let mut operator = ToolDefinition {
         name: TASKS.name.into(),
         description: TASKS.description.into(),
-        parameters: TASKS.parameters.clone(),
+        parameters: crate::tool_catalog::parameters::<crate::tools::tasks::TasksTool>(),
     };
     let mut worker = operator.clone();
     operator_actions(&mut operator);

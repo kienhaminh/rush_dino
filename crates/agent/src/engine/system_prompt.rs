@@ -1,7 +1,7 @@
 use pulldown_cmark::HeadingLevel;
 use rushdino_common::{
     bot_identity::{headings, identity_markdown, instructions_body},
-    chat_prompt, AppError, Result,
+    prompt, AppError, Result,
 };
 
 use crate::AgentTemplate;
@@ -76,7 +76,7 @@ pub fn bot_prompt(bot: &AgentTemplate) -> String {
         append_section(
             &mut text,
             "Tone",
-            &format!(chat_prompt!(identity.temperament), trait_name = trait_name),
+            &format!(prompt!(identity.temperament), trait_name = trait_name),
         );
     }
     text

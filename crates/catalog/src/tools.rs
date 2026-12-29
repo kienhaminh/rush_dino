@@ -1,10 +1,39 @@
 //! Model-facing tool declarations compiled from `crates/catalog/tools/` by `build.rs`.
-use std::sync::LazyLock;
+use std::sync::OnceLock;
+
+type Labels = &'static [(&'static str, &'static str)];
 
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
-    pub parameters: LazyLock<serde_json::Value>,
+    pub fields: Labels,
+    pub choices: &'static [(&'static str, Labels)],
+    schema: OnceLock<serde_json::Value>,
+}
+
+impl ToolSpec {
+    pub const fn new(
+        name: &'static str,
+        description: &'static str,
+        fields: Labels,
+        choices: &'static [(&'static str, Labels)],
+    ) -> Self {
+        Self {
+            name,
+            description,
+            fields,
+            choices,
+            schema: OnceLock::new(),
+        }
+    }
+
+    /// Each declaration belongs to one handler or one role-specific projection.
+    pub fn cached_parameters(
+        &self,
+        generate: impl FnOnce() -> serde_json::Value,
+    ) -> serde_json::Value {
+        self.schema.get_or_init(generate).clone()
+    }
 }
 
 pub struct Discovery {
@@ -17,21 +46,7 @@ pub struct Discovery {
 include!(concat!(env!("OUT_DIR"), "/tool_catalog.rs"));
 
 #[test]
-fn manage_bots_variants_share_the_bundled_skill_and_profile_fields() {
+fn manage_bots_points_to_a_bundled_skill() {
     assert!(crate::skills::is_bundled("manage-bots"));
     assert!(MANAGE_BOTS.description.contains("manage-bots"));
-    let fields = &MANAGE_BOTS.parameters["properties"];
-    assert!(fields.get("rules").is_none());
-    for field in ["display_name", "team_role"] {
-        assert_eq!(fields[field]["maxLength"], 40);
-        assert!(fields[field]["pattern"].is_string());
-    }
-    assert_eq!(fields["display_name"]["minLength"], 1);
-    assert!(fields["team_role"].get("minLength").is_none());
-    for field in ["expected_revision", "system_prompt"] {
-        assert!(fields[field].is_object());
-        assert!(MANAGE_BOTS_ROSTER.parameters["properties"]
-            .get(field)
-            .is_none());
-    }
 }

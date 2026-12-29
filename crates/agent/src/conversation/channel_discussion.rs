@@ -1,9 +1,8 @@
 //! Prompt-only excerpts from the public discussion preceding a channel turn.
 
 use rushdino_common::{
-    chat_prompt,
     models::{Message, Role},
-    Result,
+    prompt, Result,
 };
 use serde::Serialize;
 use sqlx::SqlitePool;
@@ -209,7 +208,7 @@ pub(crate) async fn recent_discussion(
             )
         });
     }
-    let header = chat_prompt!(channel.discussion);
+    let header = prompt!(channel.discussion);
     let mut message = Message::new(
         EXCERPTS_ID,
         Role::User,

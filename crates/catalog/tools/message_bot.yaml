@@ -2,25 +2,10 @@ name: message_bot
 description: >-
   Send a question or information to one teammate. Use tasks for work requiring a separate
   deliverable or continued tracking. Do not send the same request through both tools.
-parameters:
-  additionalProperties: false
-  properties:
-    artifact_refs:
-      default: []
-      description: Optional artifact paths or shared record IDs relevant to this message
-      items:
-        type: string
-      type: array
-    content:
-      description: Question or information to share
-      type: string
-    to:
-      description: Teammate's bot_id from bot_search. The address 'main' also selects Main.
-      type: string
-  required:
-    - to
-    - content
-  type: object
+fields:
+  artifact_refs: Optional artifact paths or shared record IDs relevant to this message
+  content: Question or information to share
+  to: Teammate's bot_id from bot_search. The address 'main' also selects Main.
 discovery:
   summary: Send a message to a teammate and wake them.
   aliases:

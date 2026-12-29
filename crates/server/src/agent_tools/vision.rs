@@ -45,14 +45,10 @@ pub(super) struct RenderPreview(pub PathBuf);
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ImageArgs {
-    /// Local file on the server, absolute or relative to your workspace.
     path: String,
-    /// Optional 1-based page number when visually inspecting a PDF file.
     #[schemars(range(min = 1))]
     page: Option<u32>,
-    /// Optional timestamp in seconds when extracting a frame from a video file.
     frame_sec: Option<f64>,
-    /// Video timestamps in seconds for one contact sheet, in order. Omit frame_sec.
     #[schemars(length(min = 1, max = 12))]
     frame_times: Option<Vec<f64>>,
 }
@@ -60,12 +56,9 @@ pub(super) struct ImageArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PreviewArgs {
-    /// Local HTML file on the server. Relative assets must be below its directory.
     path: String,
-    /// CSS viewport width, default 1440.
     #[schemars(range(min = 240, max = 2560))]
     width: Option<u32>,
-    /// CSS viewport height, default 950.
     #[schemars(range(min = 240, max = 2560))]
     height: Option<u32>,
 }

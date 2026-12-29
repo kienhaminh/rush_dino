@@ -98,15 +98,10 @@ impl ImageAspectRatioArg {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GenerateImageArgs {
-    /// Complete visual description of the image
     pub prompt: String,
-    /// Descriptive ASCII snake_case output filename without extension
     pub name: String,
-    /// Backend selection: auto (default), codex, antigravity, or gemini
     pub provider: Option<ImageProviderArg>,
-    /// Target resolution: 1K (default), 2K, or 4K
     pub resolution: Option<ImageResolutionArg>,
-    /// Optional aspect ratio
     pub aspect_ratio: Option<ImageAspectRatioArg>,
 }
 

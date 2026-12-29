@@ -19,41 +19,24 @@ use crate::browser::{BrowserAction, BrowserService, Screen, ScrollDirection};
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserToolAction {
-    /// Open `url` in your tab (opens your tab first if needed). With `private`, `width` or
-    /// `height` it opens in a private tab.
     Open,
-    /// Change the screen of your private tab to `width` by `height`.
     Resize,
-    /// The page as text: elements with refs such as `e3` to act on.
     Snapshot,
-    /// Click `target`.
     Click,
-    /// Replace the text of field `target` with `text`.
     Fill,
-    /// Type `text` into `target` without clearing it.
     Type,
-    /// Press `key` (`Enter`, `Tab`, `Control+a`).
     Press,
-    /// Choose `values` in the dropdown `target`.
     Select,
-    /// Tick checkbox or radio `target`.
     Check,
-    /// Untick checkbox `target`.
     Uncheck,
-    /// Hover over `target`.
     Hover,
-    /// Scroll `direction` by `pixels`.
     Scroll,
     Back,
     Forward,
     Reload,
-    /// Wait for `text` to appear, or `ms` milliseconds, or the page to load.
     Wait,
-    /// Visible text of `target`, or of the whole page.
     GetText,
-    /// Save a PNG and inspect it visually on supported models (`full_page` for its whole height).
     Screenshot,
-    /// Close your tab when you are done.
     Close,
 }
 
@@ -61,39 +44,24 @@ pub enum BrowserToolAction {
 #[serde(deny_unknown_fields)]
 pub struct BrowserArgs {
     pub action: BrowserToolAction,
-    /// Web address (open)
     pub url: Option<String>,
-    /// Use a private tab: no window, none of the operator's sign-ins (open)
     #[serde(default)]
     pub private: bool,
-    /// Screen width in CSS pixels, such as 375 for a phone or 1440 for a desktop (open, resize)
     #[schemars(range(min = 240, max = 2560))]
     pub width: Option<u32>,
-    /// Screen height in CSS pixels (open, resize)
     #[schemars(range(min = 240, max = 2560))]
     pub height: Option<u32>,
-    /// Element ref from your latest snapshot, such as `e3` (click, fill, type, select, check,
-    /// uncheck, hover, get_text)
     pub target: Option<String>,
-    /// Text to enter (fill, type) or to wait for (wait)
     pub text: Option<String>,
-    /// Key to press (press)
     pub key: Option<String>,
-    /// Option values or labels (select)
     #[serde(default)]
     pub values: Vec<String>,
-    /// up, down, left or right (scroll)
     pub direction: Option<String>,
-    /// Distance in pixels (scroll)
     pub pixels: Option<u32>,
-    /// Milliseconds to wait, at most 30000 (wait)
     pub ms: Option<u64>,
-    /// Only interactive elements; default true (snapshot)
     pub interactive_only: Option<bool>,
-    /// The page's whole height (screenshot)
     #[serde(default)]
     pub full_page: bool,
-    /// Short file name (screenshot)
     pub name: Option<String>,
 }
 

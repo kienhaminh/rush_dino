@@ -136,7 +136,8 @@ pub struct AgentLoopUsage {
     pub total_tokens: i64,
 }
 
-fn deserialize_double_option<'de, T, D>(
+/// Deserializes a tri-state patch field (`None` = omitted, `Some(None)` = explicit `null`, `Some(Some(T))` = value).
+pub(crate) fn deserialize_double_option<'de, T, D>(
     deserializer: D,
 ) -> std::result::Result<Option<Option<T>>, D::Error>
 where
@@ -146,9 +147,9 @@ where
     <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateAgentLoopInput {
+pub struct CreateAgentLoopBody {
     pub agent_id: String,
     pub name: String,
     #[serde(default)]
@@ -169,9 +170,9 @@ pub struct CreateAgentLoopInput {
     pub quiet_if_empty: Option<bool>,
 }
 
-#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct UpdateAgentLoopInput {
+pub struct UpdateAgentLoopBody {
     pub name: Option<String>,
     pub prompt: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
@@ -193,6 +194,10 @@ pub struct UpdateAgentLoopInput {
     pub timezone: Option<Option<String>>,
     pub quiet_if_empty: Option<bool>,
 }
+
+// The concrete names appear in HTTP schemas and Serde errors. Keep the agent API names.
+pub use CreateAgentLoopBody as CreateAgentLoopInput;
+pub use UpdateAgentLoopBody as UpdateAgentLoopInput;
 
 pub struct AgentLoopStore {
     pub(super) pool: Arc<SqlitePool>,

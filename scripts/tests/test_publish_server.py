@@ -33,6 +33,7 @@ case "$1" in
   exec)
     case "$3" in
       curl) echo '{"status":"ok","service":"rushdino"}' ;;
+      /usr/local/bin/entrypoint.sh) [[ ${FAILURE:-} != backup ]] ;;
       stat)
         if [[ ${FAILURE:-} == storage && -f $TEST_DIR/restarted ]]; then echo 2; else echo 1; fi ;;
     esac ;;
@@ -74,6 +75,7 @@ class PublishServer(unittest.TestCase):
             scripts.mkdir()
             script = scripts / PUBLISH.name
             shutil.copy2(PUBLISH, script)
+            shutil.copy2(PUBLISH.with_name("smoke-server.sh"), scripts)
             for name, content in (("docker", DOCKER), ("curl", CURL)):
                 executable = root / name
                 executable.write_text(content)
@@ -101,6 +103,12 @@ class PublishServer(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("docker push", calls)
         self.assertNotIn("curl -sS", calls)
+
+    def test_backup_failure_stops_before_registry(self):
+        result, calls, _, _ = self.run_release(FAILURE="backup")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/usr/local/bin/entrypoint.sh --backup", calls)
+        self.assertNotIn("docker push", calls)
 
     def test_storage_failure_stops_before_registry(self):
         result, calls, _, _ = self.run_release(FAILURE="storage")

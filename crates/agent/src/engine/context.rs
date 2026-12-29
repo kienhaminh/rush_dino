@@ -1,9 +1,8 @@
 //! Turn context shared by Main and inbox deliveries. The bot definition is stable;
 //! the harness adds only instructions and session data applicable to this request.
 use rushdino_common::{
-    chat_prompt,
     models::{Message, Role},
-    Result,
+    prompt, Result,
 };
 use sqlx::SqlitePool;
 
@@ -47,10 +46,10 @@ fn selected_skills_prompt(skills: &[LoadedSkill]) -> Option<String> {
     if skills.is_empty() {
         return None;
     }
-    let mut prompt = String::from(concat!(chat_prompt!(context.selected_skills), "\n"));
+    let mut prompt = String::from(concat!(prompt!(context.selected_skills), "\n"));
     for skill in skills {
         prompt.push_str(&format!(
-            concat!("\n", chat_prompt!(context.selected_skill), "\n"),
+            concat!("\n", prompt!(context.selected_skill), "\n"),
             skill.name, skill.description, skill.path, skill.hash, skill.instructions
         ));
     }
@@ -118,7 +117,7 @@ impl TurnContext<'_> {
                 let mut msg = Message::new(
                     format!("memory:{bot}"),
                     Role::User,
-                    format!(chat_prompt!(context.memory), serde_json::json!(notes)),
+                    format!(prompt!(context.memory), serde_json::json!(notes)),
                 );
                 msg.is_ephemeral = Some(true);
                 history.insert(0, msg);
@@ -129,12 +128,12 @@ impl TurnContext<'_> {
             if let crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } = scope.space
             {
                 if !root.as_os_str().is_empty() {
-                    environment.push(format!(chat_prompt!(context.folder), root.display()));
+                    environment.push(format!(prompt!(context.folder), root.display()));
                 }
             }
         }
         if self.source == Some("background") {
-            environment.push(chat_prompt!(desktop.ui_action).to_owned());
+            environment.push(prompt!(desktop.ui_action).to_owned());
         }
         if let Some(hint) = self
             .source

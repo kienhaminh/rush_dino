@@ -43,33 +43,21 @@ const PROTECTED_BRANCHES: [&str; 6] = ["main", "master", "dev", "develop", "prod
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum GitRemoteAction {
-    /// Push a branch to a configured remote.
     Push,
-    /// Fetch from a configured remote.
     Fetch,
-    /// Fetch and merge (or rebase, as the repository's `pull.rebase` says).
     Pull,
-    /// Clone a repository into a new folder.
     Clone,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GitRemoteArgs {
     pub action: GitRemoteAction,
-    /// The repository folder, relative to the workspace or absolute; the workspace when
-    /// omitted. For `clone`, the folder to clone into (it must not exist yet).
     pub repo: Option<String>,
-    /// A remote configured in the repository (`git remote`); `origin` when omitted.
     pub remote: Option<String>,
-    /// The branch to push (the current one when omitted), or to fetch or pull.
     pub branch: Option<String>,
-    /// For `clone`: the repository URL (`https://…`, `ssh://…` or `git@host:owner/repo.git`).
     pub url: Option<String>,
-    /// For `push`: record the remote branch as the branch's upstream.
     #[serde(default)]
     pub set_upstream: bool,
-    /// For `push`: replace the remote branch if it has not moved since the last fetch. Refused
-    /// for the default and protected branches.
     #[serde(default)]
     pub force_with_lease: bool,
 }
@@ -603,10 +591,7 @@ async fn log(ctx: &ToolContext, kind: &str, repo: &Path, remote: &str, branch: &
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GithubArgs {
-    /// The `gh` arguments, without `gh` (`["pr", "create", "--fill"]`).
     pub args: Vec<String>,
-    /// The repository folder to run in, relative to the workspace or absolute; the workspace
-    /// when omitted.
     pub repo: Option<String>,
 }
 

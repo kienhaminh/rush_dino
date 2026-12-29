@@ -29,13 +29,10 @@ impl ChannelHistoryTool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelHistoryArgs {
-    /// Fetch messages older than this Telegram message ID (exclusive).
     #[serde(default)]
     before_message_id: Option<String>,
-    /// Find a literal, case-insensitive substring (at most 128 characters).
     #[serde(default)]
     query: Option<String>,
-    /// Fetch one message's full text by its Telegram message ID; cannot be combined with other filters.
     #[serde(default)]
     message_id: Option<String>,
 }

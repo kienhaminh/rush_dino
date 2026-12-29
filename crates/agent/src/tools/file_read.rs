@@ -21,12 +21,8 @@ const DEFAULT_LIMIT: u64 = 2000;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileReadArgs {
-    /// Absolute path or relative path. Relative reads check the current workspace (default work
-    /// folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.
     pub path: String,
-    /// Line number to start reading from (0-indexed, default 0)
     pub offset: Option<u64>,
-    /// Maximum number of lines to return (default 2000)
     #[schemars(range(min = 1))]
     pub limit: Option<u64>,
 }

@@ -12,11 +12,24 @@ use crate::{
     tools::resolve_search_root,
 };
 
-#[derive(Deserialize)]
-struct Args {
-    pattern: String,
-    path: String,
-    limit: Option<u64>,
+local_args! {
+    #[derive(Deserialize)]
+    struct Args {
+        required {
+            pattern: String => { "type": "string", "description": "Glob pattern such as '**/*.rs'." },
+            path: String => {
+                "type": "string",
+                "description": "Explicit absolute or ~/ directory to search."
+            },
+        }
+        optional {
+            limit: Option<u64> => {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum number of files to return (default 200)."
+            },
+        }
+    }
 }
 
 pub struct GlobTool;
@@ -27,16 +40,7 @@ impl LocalTool for GlobTool {
         RemoteToolSpec {
             name: "glob".into(),
             description: "Find files matching a glob pattern inside an explicit local directory (absolute or ~/ path).".into(),
-            parameters: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["pattern", "path"],
-                "properties": {
-                    "pattern": { "type": "string", "description": "Glob pattern such as '**/*.rs'." },
-                    "path": { "type": "string", "description": "Explicit absolute or ~/ directory to search." },
-                    "limit": { "type": "integer", "minimum": 1, "description": "Maximum number of files to return (default 200)." }
-                }
-            }),
+            parameters: Args::parameters(),
             category: Some("files".into()),
             concurrency_safe: true,
             timeout_secs: Some(30),

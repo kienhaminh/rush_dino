@@ -1,7 +1,8 @@
-use std::{fmt::Write as _, path::Path};
+use std::path::Path;
 
 use tokio::{fs, io::AsyncWriteExt};
 
+use rushdino_client_rpc::file_page;
 use rushdino_common::{AppError, Result};
 
 use crate::file_state::{FileStateStore, Purpose};
@@ -60,7 +61,7 @@ pub async fn read_file(
                 "[PDF file: {display_name}{pages} contains no selectable text (likely scanned). Use view_image with path and page=1 to inspect it visually.]"
             ));
         }
-        let page = paginate(&text, offset, limit);
+        let page = file_page(&text, offset, limit);
         if offset == 0 {
             let meta = match (kind, page_count) {
                 (crate::media::documents::DocumentKind::Pdf, Some(n)) => {
@@ -93,7 +94,7 @@ pub async fn read_file(
     states
         .record_async(session, &canonical, &bytes, modified(&canonical).await)
         .await;
-    Ok(paginate(&file.text, offset, limit))
+    Ok(file_page(&file.text, offset, limit))
 }
 
 fn is_visual_media(bytes: &[u8], name: Option<&str>) -> bool {
@@ -108,33 +109,6 @@ fn is_visual_media(bytes: &[u8], name: Option<&str>) -> bool {
     name.and_then(|n| n.rsplit_once('.'))
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .is_some_and(|ext| matches!(ext.as_str(), "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"))
-}
-
-fn paginate(text: &str, offset: usize, limit: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let total = lines.len();
-    if total == 0 {
-        return "[empty file]".to_owned();
-    }
-    if offset >= total {
-        return format!("[file has {total} lines, offset {offset} is past the end]");
-    }
-    let end = offset.saturating_add(limit).min(total);
-    let width = end.to_string().len();
-    let mut out = String::new();
-    for (index, line) in lines[offset..end].iter().enumerate() {
-        let _ = writeln!(out, "{:>width$}\t{line}", offset + index + 1);
-    }
-    if end < total {
-        let _ = write!(
-            out,
-            "\n[lines {}-{end} of {total} total; continue with offset {end}]",
-            offset + 1
-        );
-    } else if offset > 0 {
-        let _ = write!(out, "\n[lines {}-{end} of {total} total]", offset + 1);
-    }
-    out
 }
 
 /// Applies `edits` to the text file at `path` after checking `session` read its

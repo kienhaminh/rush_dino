@@ -61,6 +61,24 @@ impl ApiError {
         self
     }
 
+    fn request_failed(error: reqwest::Error) -> Self {
+        Self::new(
+            format!(
+                "HTTP request failed: {}",
+                crate::client::tls::error_text(&error)
+            ),
+            None,
+            None,
+        )
+        .with_retryable(true)
+    }
+
+    fn from_http_status(status: u16, body: &[u8]) -> Self {
+        let message = Self::parse_error_message(body)
+            .unwrap_or_else(|| format!("Server returned HTTP {status}"));
+        Self::new(message, Some(status), Self::parse_error_code(body))
+    }
+
     pub fn is_resync_required(&self) -> bool {
         self.status_code == Some(409)
             && self.code.as_deref() == Some("conversation_resync_required")
@@ -212,17 +230,6 @@ impl ApiClient {
         out
     }
 
-    async fn request_bytes(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<Vec<u8>>,
-        timeout: Option<Duration>,
-    ) -> Result<Vec<u8>, ApiError> {
-        self.request_with(method, path, body, "application/json", timeout)
-            .await
-    }
-
     /// Sends `bytes` as they are (one piece of an upload) and reads the JSON answer.
     pub async fn put_bytes(&self, path: &str, bytes: Vec<u8>) -> Result<Value, ApiError> {
         let resp = self
@@ -234,8 +241,7 @@ impl ApiClient {
                 Some(Duration::from_secs(120)),
             )
             .await?;
-        serde_json::from_slice(&resp)
-            .map_err(|e| ApiError::new(format!("JSON decode error on PUT {path}: {e}"), None, None))
+        decode_json(&Method::PUT, path, &resp)
     }
 
     /// Reads a response as it is (a downloaded file), allowing `timeout` for it.
@@ -257,27 +263,15 @@ impl ApiClient {
         if path.starts_with("/api/state/exports/") {
             request = request.header(reqwest::header::ACCEPT_ENCODING, "identity");
         }
-        let response = request.timeout(timeout).send().await.map_err(|e| {
-            ApiError::new(
-                format!(
-                    "HTTP request failed: {}",
-                    crate::client::tls::error_text(&e)
-                ),
-                None,
-                None,
-            )
-            .with_retryable(true)
-        })?;
+        let response = request
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(ApiError::request_failed)?;
         let status = response.status();
         if !status.is_success() {
             let data = response.bytes().await.unwrap_or_default();
-            let message = ApiError::parse_error_message(&data)
-                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
-            return Err(ApiError::new(
-                message,
-                Some(status.as_u16()),
-                ApiError::parse_error_code(&data),
-            ));
+            return Err(ApiError::from_http_status(status.as_u16(), &data));
         }
         Ok(response)
     }
@@ -342,8 +336,6 @@ impl ApiClient {
     ) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}{}", self.base_url, path);
         let body_bytes = body.unwrap_or_default();
-        let has_body =
-            !body_bytes.is_empty() || matches!(method, Method::POST | Method::PUT | Method::PATCH);
         let auth = self.authorization(method.as_str(), path, &body_bytes);
 
         let mut req = self
@@ -353,21 +345,11 @@ impl ApiClient {
         if let Some(t) = timeout {
             req = req.timeout(t);
         }
-        if has_body && !body_bytes.is_empty() {
+        if !body_bytes.is_empty() {
             req = req.header("Content-Type", content_type).body(body_bytes);
         }
 
-        let response = req.send().await.map_err(|e| {
-            ApiError::new(
-                format!(
-                    "HTTP request failed: {}",
-                    crate::client::tls::error_text(&e)
-                ),
-                None,
-                None,
-            )
-            .with_retryable(true)
-        })?;
+        let response = req.send().await.map_err(ApiError::request_failed)?;
         let status = response.status();
         let data = response.bytes().await.map_err(|e| {
             ApiError::new(format!("Failed reading response body: {e}"), None, None)
@@ -375,22 +357,15 @@ impl ApiClient {
         })?;
 
         if !status.is_success() {
-            let retryable = ApiError::parse_retryable(&data);
-            let code = ApiError::parse_error_code(&data);
-            let message = ApiError::parse_error_message(&data)
-                .unwrap_or_else(|| format!("Server returned HTTP {}", status.as_u16()));
-            return Err(
-                ApiError::new(message, Some(status.as_u16()), code).with_retryable(retryable)
-            );
+            return Err(ApiError::from_http_status(status.as_u16(), &data)
+                .with_retryable(ApiError::parse_retryable(&data)));
         }
 
         Ok(data.to_vec())
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
-        let bytes = self.request_bytes(Method::GET, path, None, None).await?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| ApiError::new(format!("JSON decode error on GET {path}: {e}"), None, None))
+        self.send_json(Method::GET, path, None).await
     }
 
     pub async fn get_json(&self, path: &str) -> Result<Value, ApiError> {
@@ -402,14 +377,7 @@ impl ApiClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<T, ApiError> {
-        let bytes = body
-            .map(serde_json::to_vec)
-            .transpose()
-            .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
-        let resp = self.request_bytes(Method::POST, path, bytes, None).await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
-        })
+        self.send_json(Method::POST, path, body).await
     }
 
     /// A POST whose answer may take up to `timeout`.
@@ -419,14 +387,8 @@ impl ApiClient {
         body: &Value,
         timeout: Duration,
     ) -> Result<T, ApiError> {
-        let bytes = serde_json::to_vec(body)
-            .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
-        let resp = self
-            .request_bytes(Method::POST, path, Some(bytes), Some(timeout))
-            .await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(format!("JSON decode error on POST {path}: {e}"), None, None)
-        })
+        self.send_json_with_timeout(Method::POST, path, Some(body), Some(timeout))
+            .await
     }
 
     pub async fn send_json<T: DeserializeOwned>(
@@ -435,20 +397,24 @@ impl ApiClient {
         path: &str,
         body: Option<&Value>,
     ) -> Result<T, ApiError> {
+        self.send_json_with_timeout(method, path, body, None).await
+    }
+
+    async fn send_json_with_timeout<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Option<Duration>,
+    ) -> Result<T, ApiError> {
         let bytes = body
             .map(serde_json::to_vec)
             .transpose()
             .map_err(|e| ApiError::new(format!("JSON encode error: {e}"), None, None))?;
         let resp = self
-            .request_bytes(method.clone(), path, bytes, None)
+            .request_with(method.clone(), path, bytes, "application/json", timeout)
             .await?;
-        serde_json::from_slice(&resp).map_err(|e| {
-            ApiError::new(
-                format!("JSON decode error on {} {path}: {e}", method.as_str()),
-                None,
-                None,
-            )
-        })
+        decode_json(&method, path, &resp)
     }
 
     // --- Health ---
@@ -1003,6 +969,50 @@ async fn save_response(
     file.flush().await.map_err(local)?;
     file.sync_all().await.map_err(local)?;
     Ok(written)
+}
+
+fn decode_json<T: DeserializeOwned>(
+    method: &Method,
+    path: &str,
+    bytes: &[u8],
+) -> Result<T, ApiError> {
+    serde_json::from_slice(bytes).map_err(|e| {
+        ApiError::new(
+            format!("JSON decode error on {method} {path}: {e}"),
+            None,
+            None,
+        )
+    })
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    #[test]
+    fn http_status_preserves_server_details_and_leaves_retry_policy_to_caller() {
+        let body = br#"{"error":"busy: Try again","retryable":true}"#;
+        assert_eq!(
+            ApiError::from_http_status(503, body),
+            ApiError::new("Try again", Some(503), Some("busy".into()))
+        );
+        assert_eq!(
+            ApiError::from_http_status(502, b"Bad Gateway"),
+            ApiError::new("Server returned HTTP 502", Some(502), None)
+        );
+    }
+
+    #[test]
+    fn json_decode_failure_identifies_method_and_path() {
+        let cause = serde_json::from_slice::<Value>(b"").unwrap_err();
+        for method in [Method::GET, Method::POST, Method::PUT, Method::PATCH] {
+            let error = decode_json::<Value>(&method, "/api/test", b"").unwrap_err();
+            assert_eq!(
+                error.message,
+                format!("JSON decode error on {method} /api/test: {cause}")
+            );
+        }
+    }
 }
 
 fn agent_update_request(agent_id: &str, mut fields: Value) -> (Method, String, Value) {

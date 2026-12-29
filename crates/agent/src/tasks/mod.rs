@@ -33,6 +33,8 @@ mod document_path;
 pub use document_path::{is_sensitive_path, valid_document};
 mod lifecycle;
 pub(crate) mod media;
+#[cfg(feature = "test-support")]
+pub use media::check_task_schema;
 mod result_read;
 mod review;
 pub use review::{ReviewMode, TaskReview};

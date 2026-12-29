@@ -3,22 +3,9 @@ description: >-
   Fetch the readable text of a URL (HTML, JSON, or plain text) without a browser. An HTML page over
   20,000 characters comes back condensed by a model, which takes longer; set max_chars up to
   50000 to get a page of that length word for word.
-parameters:
-  additionalProperties: false
-  properties:
-    max_chars:
-      description: Maximum characters to return (truncates when exceeded).
-      format: uint64
-      minimum: 100
-      type:
-        - integer
-        - 'null'
-    url:
-      description: HTTP or HTTPS URL to fetch.
-      type: string
-  required:
-    - url
-  type: object
+fields:
+  max_chars: Maximum characters to return (truncates when exceeded).
+  url: HTTP or HTTPS URL to fetch.
 discovery:
   summary: Fetch and read a public web page by URL.
   aliases:

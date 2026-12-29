@@ -866,30 +866,37 @@ async fn main_and_peers_can_discover_the_full_roster_via_manage_bots() {
 
 #[test]
 fn name_and_title_schemas_allow_hyphenated_words_and_reject_combined_labels() {
-    for spec in [&crate::tool_catalog::MANAGE_BOTS] {
-        for key in ["display_name", "team_role"] {
-            let schema = &spec.parameters["properties"][key];
-            let pattern = regex::Regex::new(schema["pattern"].as_str().unwrap()).unwrap();
-            for allowed in ["Jean-Luc", "Full-stack Engineer", "Trưởng nhóm Media"] {
-                assert!(pattern.is_match(allowed), "{key}: {allowed}");
-            }
-            for invalid in [
-                "Minh – Trưởng nhóm Media",
-                "Minh—Lead",
-                "Minh - Lead",
-                "Minh- Lead",
-                "Minh -Lead",
-                "Minh|Lead",
-                "Minh · Lead",
-                "Minh:Lead",
-                "Minh\nLead",
-                "  ",
-            ] {
-                assert!(!pattern.is_match(invalid), "{key}: {invalid}");
-            }
-            if key == "team_role" {
-                assert!(pattern.is_match(""));
-            }
+    let params = crate::tool_catalog::parameters::<ManageBotsTool>();
+    let fields = &params["properties"];
+    assert!(fields.get("rules").is_none());
+    assert_eq!(fields["display_name"]["minLength"], 1);
+    assert!(fields["team_role"].get("minLength").is_none());
+    for field in ["expected_revision", "system_prompt"] {
+        assert!(fields[field].is_object());
+    }
+    for key in ["display_name", "team_role"] {
+        let schema = &fields[key];
+        assert_eq!(schema["maxLength"], 40);
+        let pattern = regex::Regex::new(schema["pattern"].as_str().unwrap()).unwrap();
+        for allowed in ["Jean-Luc", "Full-stack Engineer", "Trưởng nhóm Media"] {
+            assert!(pattern.is_match(allowed), "{key}: {allowed}");
+        }
+        for invalid in [
+            "Minh – Trưởng nhóm Media",
+            "Minh—Lead",
+            "Minh - Lead",
+            "Minh- Lead",
+            "Minh -Lead",
+            "Minh|Lead",
+            "Minh · Lead",
+            "Minh:Lead",
+            "Minh\nLead",
+            "  ",
+        ] {
+            assert!(!pattern.is_match(invalid), "{key}: {invalid}");
+        }
+        if key == "team_role" {
+            assert!(pattern.is_match(""));
         }
     }
 }

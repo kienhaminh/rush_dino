@@ -1,22 +1,28 @@
 use async_trait::async_trait;
 use rushdino_client_rpc::RemoteToolSpec;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{
     registry::{LocalTool, LocalToolContext},
     tools::{save_checked, snapshot_file, STALE_REVISION_MSG},
 };
 
-/// One passage to replace, found by its exact text.
-#[derive(Debug, Clone, Deserialize)]
-pub struct EditSpec {
-    #[serde(alias = "oldText")]
-    pub old_text: String,
-    #[serde(alias = "newText")]
-    pub new_text: String,
-    #[serde(default, alias = "replaceAll")]
-    pub replace_all: bool,
+local_args! {
+    /// One passage to replace, found by its exact text.
+    #[derive(Debug, Clone, Deserialize)]
+    pub struct EditSpec {
+        required {
+            #[serde(alias = "oldText")]
+            pub old_text: String => { "type": "string" },
+            #[serde(alias = "newText")]
+            pub new_text: String => { "type": "string" },
+        }
+        optional {
+            #[serde(default, alias = "replaceAll")]
+            pub replace_all: bool => { "type": "boolean" },
+        }
+    }
 }
 
 /// How many places an ambiguous passage names before it stops listing them.
@@ -62,19 +68,43 @@ pub fn apply_edits(
     Ok((text, replacements))
 }
 
-#[derive(Deserialize)]
-struct Args {
-    path: String,
-    #[serde(default, alias = "expectedRevision")]
-    expected_revision: Option<String>,
-    #[serde(default)]
-    edits: Vec<EditSpec>,
-    #[serde(alias = "oldText")]
-    old_text: Option<String>,
-    #[serde(alias = "newText")]
-    new_text: Option<String>,
-    #[serde(default, alias = "replaceAll")]
-    replace_all: bool,
+local_args! {
+    #[derive(Deserialize)]
+    struct Args {
+        required {
+            path: String => { "type": "string", "description": "Absolute or ~/ path on the local computer." },
+            #[serde(default, alias = "expectedRevision")]
+            expected_revision: Option<String> => {
+                "type": "string",
+                "description": "Revision token returned by read."
+            },
+        }
+        optional {
+            #[serde(default)]
+            edits: Vec<EditSpec> => {
+                "type": "array",
+                "description": "Batch of edits to apply atomically.",
+                "items": EditSpec::parameters()
+            },
+            #[serde(alias = "oldText")]
+            old_text: Option<String> => {
+                "type": "string",
+                "description": "Exact text to replace (for single edit)."
+            },
+            #[serde(alias = "newText")]
+            new_text: Option<String> => {
+                "type": "string",
+                "description": "Replacement text (for single edit)."
+            },
+            #[serde(default, alias = "replaceAll")]
+            replace_all: bool => {
+                "type": "boolean",
+                "description": "Replace all occurrences when using old_text/new_text."
+            },
+        }
+        // Positional Serde input puts edits third, the advertised schema puts it last.
+        schema_last: edits,
+    }
 }
 
 pub struct EditTool;
@@ -85,32 +115,7 @@ impl LocalTool for EditTool {
         RemoteToolSpec {
             name: "edit".into(),
             description: "Edit a text file on the operator's local computer using exact string replacement. Requires expected_revision from read.".into(),
-            parameters: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path", "expected_revision"],
-                "properties": {
-                    "path": { "type": "string", "description": "Absolute or ~/ path on the local computer." },
-                    "expected_revision": { "type": "string", "description": "Revision token returned by read." },
-                    "old_text": { "type": "string", "description": "Exact text to replace (for single edit)." },
-                    "new_text": { "type": "string", "description": "Replacement text (for single edit)." },
-                    "replace_all": { "type": "boolean", "description": "Replace all occurrences when using old_text/new_text." },
-                    "edits": {
-                        "type": "array",
-                        "description": "Batch of edits to apply atomically.",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": ["old_text", "new_text"],
-                            "properties": {
-                                "old_text": { "type": "string" },
-                                "new_text": { "type": "string" },
-                                "replace_all": { "type": "boolean" }
-                            }
-                        }
-                    }
-                }
-            }),
+            parameters: Args::parameters(),
             category: Some("files".into()),
             concurrency_safe: false,
             timeout_secs: Some(30),
@@ -184,6 +189,30 @@ mod tests {
             new_text: new.into(),
             replace_all,
         }
+    }
+
+    #[test]
+    fn schema_requires_revision_but_legacy_arguments_still_parse() {
+        let schema = Args::parameters();
+        assert_eq!(
+            schema["required"],
+            serde_json::json!(["path", "expected_revision"])
+        );
+        let legacy: Args =
+            serde_json::from_str(r#"{"path":"file","oldText":"before","newText":"after"}"#)
+                .unwrap();
+        assert!(legacy.expected_revision.is_none());
+        assert_eq!(legacy.old_text.as_deref(), Some("before"));
+        assert_eq!(legacy.new_text.as_deref(), Some("after"));
+        assert!(!legacy.replace_all);
+        assert!(legacy.edits.is_empty());
+
+        let batch: Args = serde_json::from_str(
+            r#"["file","revision",[{"oldText":"a","newText":"b"}],null,null,false]"#,
+        )
+        .unwrap();
+        assert_eq!(batch.edits[0].old_text, "a");
+        assert!(!batch.edits[0].replace_all);
     }
 
     #[test]

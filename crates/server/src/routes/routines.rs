@@ -6,7 +6,10 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 
-use rushdino_agent::{AgentLoop, AgentMessage, CreateAgentLoopInput, UpdateAgentLoopInput};
+use rushdino_agent::{AgentLoop, AgentMessage};
+pub use rushdino_agent::{
+    CreateAgentLoopInput as CreateAgentLoopBody, UpdateAgentLoopInput as UpdateAgentLoopBody,
+};
 use rushdino_common::Result;
 
 use crate::{
@@ -19,108 +22,6 @@ use crate::{
 #[serde(rename_all = "camelCase")]
 pub struct ListAgentLoopsQuery {
     pub agent_id: Option<String>,
-}
-
-fn deserialize_double_option<'de, T, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<T>>, D::Error>
-where
-    T: serde::Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    <Option<T> as serde::Deserialize>::deserialize(deserializer).map(Some)
-}
-
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateAgentLoopBody {
-    pub agent_id: String,
-    pub name: String,
-    #[serde(default)]
-    pub prompt: String,
-    pub schedule_kind: Option<String>,
-    pub run_at: Option<String>,
-    pub after_seconds: Option<i64>,
-    pub delivery_mode: Option<String>,
-    pub skill_name: Option<String>,
-    pub playbook_settings: Option<serde_json::Value>,
-    pub parent_loop_id: Option<String>,
-    pub max_rearms: Option<i64>,
-    pub interval_secs: Option<i64>,
-    pub cron_expr: Option<String>,
-    pub enabled: Option<bool>,
-    pub model_tier: Option<String>,
-    pub timezone: Option<String>,
-    pub quiet_if_empty: Option<bool>,
-}
-
-impl From<CreateAgentLoopBody> for CreateAgentLoopInput {
-    fn from(body: CreateAgentLoopBody) -> Self {
-        Self {
-            agent_id: body.agent_id,
-            name: body.name,
-            prompt: body.prompt,
-            schedule_kind: body.schedule_kind,
-            run_at: body.run_at,
-            after_seconds: body.after_seconds,
-            delivery_mode: body.delivery_mode,
-            skill_name: body.skill_name,
-            playbook_settings: body.playbook_settings,
-            parent_loop_id: body.parent_loop_id,
-            max_rearms: body.max_rearms,
-            interval_secs: body.interval_secs,
-            cron_expr: body.cron_expr,
-            enabled: body.enabled,
-            model_tier: body.model_tier,
-            timezone: body.timezone,
-            quiet_if_empty: body.quiet_if_empty,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateAgentLoopBody {
-    pub name: Option<String>,
-    pub prompt: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub run_at: Option<Option<String>>,
-    pub delivery_mode: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub skill_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub playbook_settings: Option<Option<serde_json::Value>>,
-    pub max_rearms: Option<i64>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub interval_secs: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub cron_expr: Option<Option<String>>,
-    pub enabled: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub model_tier: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_double_option")]
-    pub timezone: Option<Option<String>>,
-    pub quiet_if_empty: Option<bool>,
-}
-
-impl From<UpdateAgentLoopBody> for UpdateAgentLoopInput {
-    fn from(body: UpdateAgentLoopBody) -> Self {
-        Self {
-            name: body.name,
-            prompt: body.prompt,
-            run_at: body.run_at,
-            delivery_mode: body.delivery_mode,
-            skill_name: body.skill_name,
-            playbook_settings: body.playbook_settings,
-            max_rearms: body.max_rearms,
-            interval_secs: body.interval_secs,
-            cron_expr: body.cron_expr,
-            enabled: body.enabled,
-            model_tier: body.model_tier,
-            timezone: body.timezone,
-            quiet_if_empty: body.quiet_if_empty,
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]
@@ -150,9 +51,7 @@ pub async fn create_loop(
     State(state): State<AppState>,
     Json(input): Json<CreateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
-    Ok(Json(
-        workspace_services::create_loop(&state, input.into()).await?,
-    ))
+    Ok(Json(workspace_services::create_loop(&state, input).await?))
 }
 
 pub async fn update_loop(
@@ -161,7 +60,7 @@ pub async fn update_loop(
     Json(input): Json<UpdateAgentLoopBody>,
 ) -> Result<Json<AgentLoop>> {
     Ok(Json(
-        workspace_services::update_loop(&state, &id, input.into()).await?,
+        workspace_services::update_loop(&state, &id, input).await?,
     ))
 }
 
@@ -189,4 +88,27 @@ pub async fn list_loop_runs(
 ) -> Result<Json<serde_json::Value>> {
     let items = workspace_services::list_loop_runs(&state, &id, query.limit.unwrap_or(20)).await?;
     Ok(Json(serde_json::json!({ "items": items })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn routine_bodies_keep_schema_names_and_patch_semantics() {
+        assert_eq!(
+            schemars::schema_for!(CreateAgentLoopBody).get("title"),
+            Some(&json!("CreateAgentLoopBody"))
+        );
+        assert_eq!(
+            schemars::schema_for!(UpdateAgentLoopBody).get("title"),
+            Some(&json!("UpdateAgentLoopBody"))
+        );
+        let patch: UpdateAgentLoopBody =
+            serde_json::from_value(json!({"runAt": null, "intervalSecs": 900})).unwrap();
+        assert_eq!(patch.run_at, Some(None));
+        assert_eq!(patch.interval_secs, Some(Some(900)));
+        assert_eq!(patch.cron_expr, None);
+    }
 }
