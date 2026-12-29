@@ -378,7 +378,7 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
                 "teamRole": "Security Reviewer",
                 "description": "Reviews authentication changes for the team",
                 "systemPrompt": REVIEW,
-                "skills": "verify-work",
+                "skills": "skill-creator",
                 "inboxEnabled": true,
                 "create": true,
             }),
@@ -469,7 +469,7 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     assert!(!reviewer_system.contains("After a confirmed save"));
     assert!(!reviewer_system.contains("## Chief of Staff"));
     assert!(
-        !reviewer_system.contains("verify-work"),
+        !reviewer_system.contains("skill-creator"),
         "{reviewer_system}"
     );
     let reviewer_all = reviewer_req["messages"]

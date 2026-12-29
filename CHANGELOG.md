@@ -4,7 +4,9 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
-* Bots: start clear tasks directly and ask about decisions that change the outcome
+* Video: adapt review checks to the picture and sound available to each model
+
+* Bots: check assumptions and results without a separate verify-work skill
 
 * Desktop: recheck the connected server before offering Update Both
 

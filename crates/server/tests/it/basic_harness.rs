@@ -54,8 +54,11 @@ fn assert_main_chat_prompt(system: &str) {
             "# Identity",
             "# Operating Principles",
             "# Understanding the Request",
+            "# Judgment",
+            "# Execution",
             "# Collaboration",
-            "# Learning and judgment",
+            "# Quality",
+            "# Learning",
             "# Communication",
             "# Environment"
         ]
@@ -186,7 +189,12 @@ async fn main_turns_send_the_basic_tools() {
     assert!(!description("send_user").contains("starting agreed"));
     let search = description("tool_search");
     assert!(search.contains("exact name") && !search.contains("English"));
-    assert_eq!(system.matches("Search and load relevant skills").count(), 1);
+    assert_eq!(
+        system
+            .matches("Use specialist skills when they materially improve the result")
+            .count(),
+        1
+    );
     assert_eq!(system.matches("look them up early").count(), 0);
     assert!(!system.contains("target=client"), "{system}");
     assert_main_chat_prompt(&system);
@@ -253,7 +261,12 @@ async fn main_uses_the_same_guidance_before_and_after_discovery_in_a_session() {
     let guide = system_text(&first);
     assert_main_chat_prompt(&guide);
     assert!(!guide.contains("Teammate roster"));
-    assert_eq!(guide.matches("Search and load relevant skills").count(), 1);
+    assert_eq!(
+        guide
+            .matches("Use specialist skills when they materially improve the result")
+            .count(),
+        1
+    );
     assert_eq!(guide, system_text(&next));
     assert!(!next["messages"]
         .to_string()

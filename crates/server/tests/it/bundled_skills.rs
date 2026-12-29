@@ -22,13 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 5] = [
-    "interactive-ui",
-    "manage-bots",
-    "skill-creator",
-    "verify-work",
-    "video",
-];
+const BUNDLED_SKILLS: [&str; 4] = ["interactive-ui", "manage-bots", "skill-creator", "video"];
 
 async fn install_packs(h: &ToolHarness) {
     for id in ["design-studio", "web-platform"] {

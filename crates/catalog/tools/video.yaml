@@ -82,8 +82,8 @@ choices:
       moments before and after.
     cut: >-
       Create a new editable .rdvideo at path from segments. Keeps originals and refuses overwrites.
-      Explicit ends give duration, join_times and review_windows for review_joins. For speech, preview the
-      .rdvideo with listen_audio before the first MP4 render.
+      Explicit ends give duration, join_times and review_windows for review_joins. Check speech before the first MP4 render
+      using listen_audio when supported or a transcript and measurements when available.
     verify: >-
       Decode up to 180 seconds of a video file, including audio if present. Returns coverage, dimensions,
       stream facts and up to 32 black, freeze or silence events. These are leads to inspect. If truncated,

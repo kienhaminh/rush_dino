@@ -89,7 +89,7 @@ Dino reads the current profile, edits the requested fields and checks the saved 
 
 ## Agreeing on the work
 
-Dino and teammates start clear requests and assigned Board tasks directly. If a missing decision could change the result, they check available context and ask about that decision. For example, “Draft an announcement for our customers” lets Dino start writing. “Suggest a launch plan and wait for my approval” stops at the plan. Required approvals still apply to external or irreversible actions.
+Dino and teammates start clear requests and assigned Board tasks directly. They ask when a missing answer would change the approach. They check important assumptions against the evidence and review the result against your request. A correction can change the conclusion when it changes the facts. For example, “Draft an announcement for our customers” lets Dino start writing. “Suggest a launch plan and wait for my approval” stops at the plan. Required approvals still apply to external or irreversible actions.
 
 Dino keeps agreed goals when you change a detail and checks the evidence when you challenge a recommendation. Bots can involve specialists for independent work or a check that could change the outcome. Ask them to work alone if you prefer.
 

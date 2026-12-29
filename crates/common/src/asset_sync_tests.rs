@@ -51,6 +51,7 @@ fn retired_skills_are_cleaned_during_offline_maintenance() {
     for path in RETIRED_SKILL_PATHS
         .iter()
         .filter(|p| p.starts_with("avatar/"))
+        .chain(["verify-work/SKILL.md"].iter())
     {
         let file = skills_dir.join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -67,6 +68,7 @@ fn retired_skills_are_cleaned_during_offline_maintenance() {
 
     ensure_bundled_core_skills(home.path()).unwrap();
     assert!(!retired.exists(), "the previous managed skill is retired");
+    assert!(!skills_dir.join("verify-work/SKILL.md").exists());
     assert!(!skills_dir.join("avatar/SKILL.md").exists());
     assert!(!skills_dir.join("avatar/scripts/anatomy_check.mjs").exists());
     assert_eq!(
@@ -142,6 +144,7 @@ async fn stale_catalog_does_not_shadow_plugins_or_publish_incomplete_skills() {
     let entry = |path: &str| serde_json::json!({"path": path, "sha256": sha256_hex(b"body")});
     let manifest = serde_json::json!({"files": [
         entry("modern-web-guidance/SKILL.md"),
+        entry("verify-work/SKILL.md"),
         entry("z-sample/SKILL.md"),
         entry("z-sample/references/missing.md")
     ]});
@@ -159,6 +162,7 @@ async fn stale_catalog_does_not_shadow_plugins_or_publish_incomplete_skills() {
         .path()
         .join("skills/modern-web-guidance/SKILL.md")
         .exists());
+    assert!(!home.path().join("skills/verify-work/SKILL.md").exists());
     assert!(!home.path().join("skills/z-sample/SKILL.md").exists());
     server.abort();
 }

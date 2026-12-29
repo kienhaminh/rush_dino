@@ -1,4 +1,4 @@
-//! Installs the skills embedded in the binary into `<home>/skills/`. A manifest
+//! Syncs published skills from the remote catalog into `<home>/skills/`. A manifest
 //! (`.bundled_manifest.json`) records the hash of each shipped file, so a pristine file is
 //! updated and a file the user changed is kept.
 use std::collections::HashMap;
@@ -69,6 +69,7 @@ struct RemoteSkillFile {
 /// Path of the manifest file relative to `~/.rushdino/skills/`.
 const MANIFEST_FILENAME: &str = ".bundled_manifest.json";
 const RETIRED_SKILL_PATHS: &[&str] = &[
+    "verify-work/SKILL.md",
     "project-glossary/SKILL.md",
     "setup-project-docs/SKILL.md",
     "setup-project-docs/domain.md",

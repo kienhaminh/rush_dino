@@ -13,7 +13,7 @@ description: "Reusable, on-demand procedures that bots search and load when a ta
 
 ## Bundled skills
 
-Core skills include `verify-work` for checking results and `video` for working with recordings. For design, web development or marketing, install the corresponding [plugin](plugins.md#built-in-skills-vs-plugins). Its skills become searchable when the plugin is enabled.
+Bots check results as part of the task. Use `video` for timed scripts, shot lists, editing and playback checks. A written brief is enough for a script or shot list. Video reviews depend on the model and source. When picture or sound is unavailable, bots can still check transcripts, timing or signal levels and flag what remains unverified. For design, web development or marketing, install the corresponding [plugin](plugins.md#built-in-skills-vs-plugins). Its skills become searchable when the plugin is enabled.
 
 ## Scheduled playbook metadata
 

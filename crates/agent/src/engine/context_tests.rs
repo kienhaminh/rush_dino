@@ -105,7 +105,11 @@ async fn main_and_peer_share_stable_decision_and_reply_guidance() {
                 "Obtain required approvals",
                 "Start clear requests and assigned Board tasks directly",
                 "Respect the agreed scope, exclusions and review checkpoints",
-                "Ask only when a missing decision",
+                "Ask a focused question when the answer would change your approach",
+                "Use specialist skills when they materially improve the result",
+                "Separate evidence from assumptions",
+                "Consider what could invalidate your conclusion",
+                "Check the result against the request as the recipient will use it",
                 "Involve specialists when",
                 "Pin only explicit standing requests",
                 "After a confirmed save",
@@ -113,8 +117,12 @@ async fn main_and_peer_share_stable_decision_and_reply_guidance() {
                 assert_eq!(sys.content.matches(rule).count(), 1, "{rule}");
             }
             for obsolete in [
+                "Verify current claims against public sources",
+                "Evidence and decisions",
+                "Scripts and shot lists",
                 "Ask for confirmation and wait",
                 "Reconfirm changed plans",
+                "Search and load relevant skills for specialist work",
                 "No tools, assignments or drafts",
             ] {
                 assert!(!sys.content.contains(obsolete));
@@ -178,6 +186,10 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
         .any(|skill| { skill.name == "manage-bots" && skill.description.contains("teammates") }));
     let loaded = skill_manager.load("manage-bots").unwrap();
     assert!(loaded.instructions.contains("display_name"));
+    let skill = skill_manager.snapshot("video").unwrap();
+    let selected = selected_skills_prompt(&[skill]).unwrap();
+    assert_eq!(selected.matches("Scripts and shot lists").count(), 1);
+    assert!(!SYSTEM_PROMPT.contains("Scripts and shot lists"));
 }
 
 async fn seed_peer_bot(pool: &SqlitePool, id: &str, slug: &str, description: &str) {

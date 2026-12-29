@@ -14,7 +14,6 @@ RushDino ships a small set of core built-in skills that stay available automatic
 
 - `manage-bots` — create, update, and organize teammates with consistent names and position tags.
 - `skill-creator` — author, structure, and test reusable `SKILL.md` playbooks.
-- `verify-work` — prove deliverables are right before reporting completion.
 - `video` — inspect, listen to, cut, render, and verify video in My Space or attachments.
 - `interactive-ui` — build native interactive cards, charts, tables, and diagrams in chat.
 

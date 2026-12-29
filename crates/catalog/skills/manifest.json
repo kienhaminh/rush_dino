@@ -14,16 +14,12 @@
       "sha256": "25b658f11586443f34d7d33b2bc91b21b3b1e2acd2506e9b13b8dca1e153983b"
     },
     {
-      "path": "verify-work/SKILL.md",
-      "sha256": "02b1ab4580f5251f17a0b9677ff32e56ca4d358b9f5e530ded00050e28cfbf2f"
-    },
-    {
       "path": "video/SKILL.md",
-      "sha256": "ba541adf9a3aea396e9f046c23647097b9ab185e15b6427d3e02ad1f7f92ca98"
+      "sha256": "69c6b22613c4086fc57f73ba8054fed439194fdd59db2949c1b6632e795d73c1"
     },
     {
       "path": "video/references/editing.md",
-      "sha256": "99a7044bf42ac899322d7a959ac830b99bde006f230bae409ff2b3a9e19125d9"
+      "sha256": "80ee93530be8879a358e16ac3ac8a36c48bb30cbdde04f6dca821c1cd9ef6d83"
     }
   ]
 }
