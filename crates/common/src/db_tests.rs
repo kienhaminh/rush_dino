@@ -183,6 +183,7 @@ async fn fresh_database_migrates_and_reopens() {
             20270126000024,
             20270126000025,
             20270126000026,
+            20270126000028,
         ]
     );
 
@@ -700,6 +701,29 @@ async fn legacy_bot_profiles_merge_duties_and_split_only_unambiguous_titles_once
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn notification_content_accepts_only_the_uncommented_dev_migration() {
+    use sha2::{Digest, Sha384};
+    let home = tempfile::tempdir().unwrap();
+    let pool = open_and_migrate(&home.path().join("data.db"))
+        .await
+        .unwrap();
+    let update = "UPDATE _sqlx_migrations SET checksum=? WHERE version=20270126000028";
+    let dev = Sha384::digest(b"ALTER TABLE user_notifications ADD COLUMN rich_content TEXT;\n");
+    sqlx::query(update)
+        .bind(dev.to_vec())
+        .execute(&pool)
+        .await
+        .unwrap();
+    run_migrations(&pool).await.unwrap();
+    sqlx::query(update)
+        .bind(vec![0_u8; 48])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(run_migrations(&pool).await.is_err());
 }
 
 #[tokio::test]

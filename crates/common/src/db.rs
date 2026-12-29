@@ -86,16 +86,27 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     if legacy {
         bot_profiles::upgrade(&mut tx).await?;
     }
-    // Early dev builds applied the identical view before its contract comment was added.
+    // Early dev builds applied identical SQL before its contract comment was added.
     // Accept only the exact uncommented SQL. SQLx still rejects any other mismatch.
     if tracked {
         use sha2::{Digest, Sha384};
-        const VIEW: &str = include_str!("../migrations/20270126000020_artifact_folders.sql");
-        if let Some((_, body)) = VIEW.split_once('\n') {
-            sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=20270126000020 AND success=1 AND checksum=?")
-                .bind(Sha384::digest(VIEW.as_bytes()).to_vec())
-                .bind(Sha384::digest(body.as_bytes()).to_vec())
-                .execute(&mut *tx).await?;
+        for (version, sql) in [
+            (
+                20270126000020_i64,
+                include_str!("../migrations/20270126000020_artifact_folders.sql"),
+            ),
+            (
+                20270126000028_i64,
+                include_str!("../migrations/20270126000028_notification_rich_content.sql"),
+            ),
+        ] {
+            if let Some((_, body)) = sql.split_once('\n') {
+                sqlx::query("UPDATE _sqlx_migrations SET checksum=? WHERE version=? AND success=1 AND checksum=?")
+                    .bind(Sha384::digest(sql.as_bytes()).to_vec())
+                    .bind(version)
+                    .bind(Sha384::digest(body.as_bytes()).to_vec())
+                    .execute(&mut *tx).await?;
+            }
         }
     }
     MIGRATOR.run_direct(&mut *tx).await?;
