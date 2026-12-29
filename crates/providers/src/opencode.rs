@@ -330,6 +330,20 @@ mod tests {
     }
 
     #[test]
+    fn shared_ids_keep_plan_specific_transports() {
+        for id in ["minimax-m3", "qwen3.8-max"] {
+            assert_eq!(
+                OpenCodePlan::Go.bundled_api(id),
+                Some(OpenCodeApi::Messages)
+            );
+            assert_eq!(
+                OpenCodePlan::Zen.bundled_api(id),
+                Some(OpenCodeApi::ChatCompletions)
+            );
+        }
+    }
+
+    #[test]
     fn zen_and_go_catalogs_mark_free_models_accurately() {
         let zen = catalog(None);
         let big_pickle = zen

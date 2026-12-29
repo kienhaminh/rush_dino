@@ -17,6 +17,17 @@ pub struct RuntimeLogRow {
     pub created_at: String,
 }
 
+fn log_row(row: sqlx::sqlite::SqliteRow) -> RuntimeLogRow {
+    RuntimeLogRow {
+        id: row.get("id"),
+        level: row.get("level"),
+        target: row.get("target"),
+        message: row.get("message"),
+        fields: row.get("fields"),
+        created_at: row.get("created_at"),
+    }
+}
+
 pub struct RuntimeLogStore {
     pool: Arc<SqlitePool>,
 }
@@ -77,17 +88,7 @@ impl RuntimeLogStore {
         .fetch_all(self.pool.as_ref())
         .await?;
 
-        Ok(rows
-            .into_iter()
-            .map(|row| RuntimeLogRow {
-                id: row.get("id"),
-                level: row.get("level"),
-                target: row.get("target"),
-                message: row.get("message"),
-                fields: row.get("fields"),
-                created_at: row.get("created_at"),
-            })
-            .collect())
+        Ok(rows.into_iter().map(log_row).collect())
     }
 
     pub async fn list_incidents(&self, limit: i64) -> Result<Vec<RuntimeLogRow>> {
@@ -102,16 +103,32 @@ impl RuntimeLogStore {
         .fetch_all(self.pool.as_ref())
         .await?;
 
-        Ok(rows
-            .into_iter()
-            .map(|row| RuntimeLogRow {
-                id: row.get("id"),
-                level: row.get("level"),
-                target: row.get("target"),
-                message: row.get("message"),
-                fields: row.get("fields"),
-                created_at: row.get("created_at"),
-            })
-            .collect())
+        Ok(rows.into_iter().map(log_row).collect())
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn incidents_and_search_return_the_same_log_entry() {
+    let store = RuntimeLogStore::new(Arc::new(
+        rushdino_common::test_db::memory_pool().await.unwrap(),
+    ));
+    let fields = serde_json::json!({"attempt": 2});
+    store
+        .insert("info", "worker", "started", None)
+        .await
+        .unwrap();
+    store
+        .insert("warn", "worker", "retry", Some(fields.clone()))
+        .await
+        .unwrap();
+    let incidents = store.list_incidents(10).await.unwrap();
+    let search = store
+        .list(None, Some("attempt"), None, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(incidents.len(), 1);
+    assert_eq!(search.len(), 1);
+    assert_eq!(incidents[0].id, search[0].id);
+    assert_eq!(incidents[0].fields, Some(fields.to_string()));
 }
