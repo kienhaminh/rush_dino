@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const SERVERS_PATH_ENV: &str = "RUSHDINO_DESKTOP_SERVERS_PATH";
+use rushdino_client_rpc::server_address;
+pub use rushdino_client_rpc::server_address::SERVERS_PATH_ENV;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -148,15 +149,8 @@ impl SavedServers {
 }
 
 pub fn servers_file_path() -> PathBuf {
-    if let Ok(path) = std::env::var(SERVERS_PATH_ENV)
-        && !path.trim().is_empty()
-    {
-        return PathBuf::from(path);
-    }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rushdino-desktop")
-        .join("servers.json")
+    let path = std::env::var(SERVERS_PATH_ENV).ok();
+    server_address::servers_file_path(path.as_deref(), dirs::config_dir)
 }
 
 pub fn load_saved_servers() -> SavedServers {
@@ -199,13 +193,7 @@ pub fn normalize_server_url(raw: &str) -> Result<String, &'static str> {
         return Err("Server address cannot contain spaces.");
     }
 
-    let candidate = if trimmed.contains("://") {
-        trimmed.to_owned()
-    } else if starts_with_loopback(trimmed) {
-        format!("http://{trimmed}")
-    } else {
-        format!("https://{trimmed}")
-    };
+    let candidate = server_address::with_default_scheme(trimmed);
 
     let (scheme, rest) = candidate
         .split_once("://")
@@ -257,16 +245,6 @@ fn default_remote_name(api_url: &str) -> String {
         .map(|(_, rest)| rest)
         .unwrap_or(api_url);
     host.split('.').next().unwrap_or("Remote server").to_owned()
-}
-
-fn starts_with_loopback(raw: &str) -> bool {
-    let lower = raw.to_ascii_lowercase();
-    lower == "localhost"
-        || lower.starts_with("localhost:")
-        || lower == "127.0.0.1"
-        || lower.starts_with("127.0.0.1:")
-        || lower == "[::1]"
-        || lower.starts_with("[::1]:")
 }
 
 fn is_loopback_host(host_lower: &str) -> bool {

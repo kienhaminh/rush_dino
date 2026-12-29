@@ -9,13 +9,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::models::canvas::{CanvasDetail, CanvasFrame, CanvasPage, FrameKind};
-use crate::models::spaces::{FileBody, FileContent, FileKind, TreeEntry};
+use crate::models::spaces::{FileContent, FileKind, TreeEntry};
 use sha2::{Digest, Sha256};
 
-use super::{
-    IO, MAX_SCAN_ENTRIES, contains_secret, err, io_err, kind, most_bytes, most_saved, parts,
-    revision, start_of, too_large, visible,
-};
+use super::{IO, MAX_SCAN_ENTRIES, err, io_err, kind, most_saved, parts, revision, visible};
 
 fn name(s: &str) -> Result<CString, String> {
     CString::new(s).map_err(err)
@@ -322,24 +319,7 @@ pub(in crate::client) fn read(root: &Path, path: &str) -> Result<FileContent, St
     if !m.is_file() {
         return Err("Not a regular file".into());
     }
-    let most = most_bytes(path);
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(most + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    let (content, truncated) = start_of(bytes, most);
-    Ok(FileContent {
-        kind: kind(path, &m),
-        file: FileBody {
-            path: path.into(),
-            size: m.len(),
-            binary: content.is_none(),
-            truncated,
-            content,
-            modified_at: Some(revision(&m)),
-        },
-    })
+    super::read_preview(&mut file, path, &m)
 }
 
 /// Opens the file at `path` for reading, as [`read_for_bot`] does.
@@ -353,64 +333,19 @@ pub(in crate::client) fn file(root: &Path, path: &str) -> Result<File, String> {
 
 /// Read bounded text for a bot without exposing private paths, links, or binary data.
 pub(in crate::client) fn read_for_bot(root: &Path, path: &str) -> Result<String, String> {
-    let extension = Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(
-        extension.as_str(),
-        "mp4"
-            | "mov"
-            | "m4v"
-            | "webm"
-            | "mp3"
-            | "wav"
-            | "aac"
-            | "flac"
-            | "ogg"
-            | "jpg"
-            | "jpeg"
-            | "png"
-            | "gif"
-            | "webp"
-            | "pdf"
-            | "zip"
-            | "gz"
-            | "tar"
-            | "exe"
-            | "dmg"
-            | "sqlite"
-            | "db"
-    ) {
-        return Err("Not a text file".into());
-    }
+    super::check_bot_extension(path)?;
     let mut file = existing(root, path)?;
     let before = file.metadata().map_err(err)?;
     if !before.is_file() {
         return Err("Not a regular file".into());
     }
-    let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
-        .take(most_bytes(path) + 1)
-        .read_to_end(&mut bytes)
-        .map_err(err)?;
-    if bytes.len() as u64 > most_bytes(path) {
-        return Err(too_large(most_bytes(path)));
-    }
+    let bytes = super::read_bot_bytes(&mut file, path)?;
     if !same_revision(&before, &file.metadata().map_err(err)?)
         || !same_revision(&before, &existing(root, path)?.metadata().map_err(err)?)
     {
         return Err("File changed during read".into());
     }
-    if bytes.contains(&0) {
-        return Err("Not a UTF-8 text file".into());
-    }
-    let content = String::from_utf8(bytes).map_err(|_| "Not a UTF-8 text file")?;
-    if contains_secret(&content) {
-        return Err("File contains private credentials".into());
-    }
-    Ok(content)
+    super::bot_text(bytes)
 }
 
 /// Snapshot an opened file into private staging and retain its identity and revision.

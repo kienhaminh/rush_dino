@@ -10,6 +10,7 @@ use std::{
 
 use rand::Rng;
 use reqwest::{Client, Method};
+use rushdino_client_rpc::server_address::{self, starts_with_loopback, SERVERS_PATH_ENV};
 use rushdino_common::{AppConfig, AppError, CredentialsConfig, Result};
 use rushdino_security::{
     auth_hmac::{canonical_message, compute_hmac, request_target},
@@ -21,7 +22,6 @@ use serde_json::Value;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_KEY_FILE_BYTES: u64 = 1024 * 1024;
-const SERVERS_PATH_ENV: &str = "RUSHDINO_DESKTOP_SERVERS_PATH";
 const SERVER_TARGET_ENV: &str = "RUSHDINO_SERVER";
 const SERVER_URL_ENV: &str = "RUSHDINO_URL";
 const DEVICE_KEY_ENV: &str = "RUSHDINO_DEVICE_KEY";
@@ -422,16 +422,8 @@ enum ResolvedTarget {
 }
 
 fn servers_file_path() -> PathBuf {
-    if let Ok(path) = std::env::var(SERVERS_PATH_ENV) {
-        let trimmed = path.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("rushdino-desktop")
-        .join("servers.json")
+    let path = std::env::var(SERVERS_PATH_ENV).ok();
+    server_address::servers_file_path(path.as_deref().map(str::trim), dirs::config_dir)
 }
 
 fn load_saved_servers(path: &Path) -> Result<SavedServers> {
@@ -613,13 +605,7 @@ fn normalize_remote_url(raw: &str) -> Result<String> {
             "server address cannot contain spaces".into(),
         ));
     }
-    let candidate = if trimmed.contains("://") {
-        trimmed.to_owned()
-    } else if starts_with_loopback(trimmed) {
-        format!("http://{trimmed}")
-    } else {
-        format!("https://{trimmed}")
-    };
+    let candidate = server_address::with_default_scheme(trimmed);
     let parsed = reqwest::Url::parse(&candidate)
         .map_err(|_| AppError::Validation(format!("invalid server address `{raw}`")))?;
     let scheme = parsed.scheme();
@@ -653,18 +639,6 @@ fn normalize_remote_url(raw: &str) -> Result<String> {
         ));
     }
     Ok(parsed.as_str().trim_end_matches('/').to_owned())
-}
-
-fn starts_with_loopback(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    for prefix in ["localhost", "127.0.0.1", "[::1]"] {
-        if let Some(rest) = lower.strip_prefix(prefix) {
-            if rest.is_empty() || rest.starts_with(':') {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn looks_like_url_or_host(raw: &str) -> bool {
@@ -895,6 +869,10 @@ mod tests {
         assert_eq!(
             normalize_remote_url("http://[::1]:28847").unwrap(),
             "http://[::1]:28847"
+        );
+        assert_eq!(
+            normalize_remote_url("https://example.com:0").unwrap(),
+            "https://example.com:0"
         );
         assert!(normalize_remote_url("http://example.com").is_err());
         assert!(normalize_remote_url("http://[::ffff:127.0.0.1]:28847").is_err());

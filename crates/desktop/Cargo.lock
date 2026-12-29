@@ -6948,6 +6948,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest",
  "roxmltree 0.21.2",
+ "rushdino-client-rpc",
  "rushdino-dino",
  "rushdino-documents",
  "rushdino-local-client",

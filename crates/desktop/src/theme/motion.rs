@@ -576,12 +576,16 @@ impl ThemeButton {
         self
     }
 
-    pub fn default_smooth(id: impl Into<ElementId>) -> Self {
+    fn styled(
+        id: impl Into<ElementId>,
+        kind: ThemeButtonKind,
+        style: impl FnOnce(Button) -> Button,
+    ) -> Self {
         let id = id.into();
         Self {
-            button: Button::new(id.clone()).border_1(),
+            button: style(Button::new(id.clone())),
             id,
-            kind: ThemeButtonKind::Default,
+            kind,
             disabled: false,
             selected: false,
             open: false,
@@ -592,6 +596,10 @@ impl ThemeButton {
             named: false,
             toolbar: false,
         }
+    }
+
+    pub fn default_smooth(id: impl Into<ElementId>) -> Self {
+        Self::styled(id, ThemeButtonKind::Default, |button| button.border_1())
     }
 
     pub fn ghost_raw(id: impl Into<ElementId>) -> Self {
@@ -599,94 +607,24 @@ impl ThemeButton {
     }
 
     pub(crate) fn primary(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).primary(),
-            id,
-            kind: ThemeButtonKind::Primary,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+        Self::styled(id, ThemeButtonKind::Primary, |button| button.primary())
     }
 
     pub(crate) fn secondary(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).secondary(),
-            id,
-            kind: ThemeButtonKind::Secondary,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+        Self::styled(id, ThemeButtonKind::Secondary, |button| button.secondary())
     }
 
     pub(crate) fn ghost(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).ghost(),
-            id,
-            kind: ThemeButtonKind::Ghost,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+        Self::styled(id, ThemeButtonKind::Ghost, |button| button.ghost())
     }
 
     pub(crate) fn danger(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).danger(),
-            id,
-            kind: ThemeButtonKind::Danger,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+        Self::styled(id, ThemeButtonKind::Danger, |button| button.danger())
     }
 
     /// Solid red face with a white label: the destructive action at primary weight.
     pub(crate) fn danger_solid(id: impl Into<ElementId>) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()).danger(),
-            id,
-            kind: ThemeButtonKind::DangerSolid,
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+        Self::styled(id, ThemeButtonKind::DangerSolid, |button| button.danger())
     }
 
     /// Custom-tinted button whose resting, hovered, and active backgrounds transition smoothly.
@@ -697,27 +635,17 @@ impl ThemeButton {
         active_bg: Hsla,
         fg: Hsla,
     ) -> Self {
-        let id = id.into();
-        Self {
-            button: Button::new(id.clone()),
+        Self::styled(
             id,
-            kind: ThemeButtonKind::CustomSmooth {
+            ThemeButtonKind::CustomSmooth {
                 rest_bg,
                 hover_bg,
                 active_bg,
                 fg,
                 border: gpui::transparent_black(),
             },
-            disabled: false,
-            selected: false,
-            open: false,
-            loading: false,
-            user_on_hover: None,
-            tooltip: None,
-            words: None,
-            named: false,
-            toolbar: false,
-        }
+            |button| button,
+        )
     }
 
     /// The crate's own label comes in sizes of its own, none of them a control's of macOS.
