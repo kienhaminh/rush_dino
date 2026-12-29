@@ -1,6 +1,6 @@
 name: read
 description: >-
-  Read numbered server text lines or extract PDF, DOCX, XLSX or PPTX text.
+  Read numbered lines or extract PDF, DOCX, XLSX or PPTX text.
 fields:
   limit: Lines (default 2000).
   offset: Zero-based start line (default 0).

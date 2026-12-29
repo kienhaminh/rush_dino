@@ -1,14 +1,13 @@
 name: bash
 description: >-
-  Run shell commands for builds, tests, background jobs and process logs in a terminal.
-  Work directly on server files. Inspect before editing and verify changes. Never run coding CLIs
-  on the server, even through scripts. Use git_remote for network Git and github for gh. For long
-  jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop.
+  Run shell commands for builds, tests and server files. Inspect before edits. Verify output and exit status.
+  Use the returned ID for background process logs or wait. Use git_remote for network Git and github for gh.
+  Never run coding CLIs on the server, even via scripts.
 fields:
   async_after_ms: >-
-    Start once under supervision and wait this many milliseconds before returning its handle.
-  command: Command to execute. Omit when inspecting or stopping a process.
-  cwd: Optional working directory for the command, relative to the workspace
+    Start once. If still running after 1–3600000 ms, track by ID. Omit process and widen.
+  command: Required to run or start. For other process actions omit command and cwd.
+  cwd: Working directory relative to workspace.
   process/anyOf/0/properties/follow_for_secs: Wait up to N seconds for new logs (`logs`)
   process/anyOf/0/properties/for_output: Regex line to wait for (`wait`)
   process/anyOf/0/properties/grep: Regex filter (`logs`)
@@ -19,19 +18,16 @@ fields:
   process/anyOf/0/properties/stream: Output stream filter (`logs`)
   process/anyOf/0/properties/tail: Last N output lines (`logs`)
   process/anyOf/0/properties/timeout_secs: Wait timeout in seconds (`wait`)
-  process: Supervised server process operation. For start, the top-level command and cwd are used.
+  process: Start or control a job. Omit timeout_seconds, async_after_ms and widen.
   timeout_seconds: >-
-    Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
+    Command deadline in seconds (1–3600).
   widen/anyOf/0/properties/hosts: Hosts the command must reach (`api.example.com`, or `*.example.com` for subdomains).
   widen/anyOf/0/properties/paths: Absolute folders (or files) outside the sandbox the command must write.
   widen/anyOf/0/properties/reason: Why the operator's task needs them.
   widen: >-
-    After a blocked server command, request only the access the task needs. Grants persist for this bot.
+    After a blocked foreground command, request minimum access. Grants persist per bot.
 contexts:
   file_chat:
     description: >-
-      Run code that checks your work on this file: recalculate a table, test a script, compare
-      with the source. Commands write only in a folder of their own, which is thrown away later,
-      so change files of My Space with `space`. From that folder they can be read under
-      `../../../space/`; if that is missing, the server runs on another machine, so read them with
-      `space` and put what the check needs into the script. Never run coding CLIs.
+      Check output and exit status in the foreground. Writes are temporary. Read under
+      `../../../space/` or use space. Persist edits via space. Never run coding CLIs, even via scripts.

@@ -1,10 +1,9 @@
 name: update_plan
 description: >-
-  Show live progress by updating the current status line or marking milestone steps complete.
-  Pass either `status` (single line) or `steps` (full milestone plan). Only
-  the `in_progress` title shows as status.
+  Replace live progress with a status line or milestone steps. Only in_progress appears as status.
+  Use tasks for tracked work.
 fields:
-  status: Short status label in the user's language, e.g. `Checking 3 files`.
-  steps: Full ordered plan; at most one step `in_progress`.
+  status: Up to 80 characters in the user’s language.
+  steps: 1–10 ordered steps, at most one in_progress.
   steps/items/properties/status: '`in_progress` marks the active step.'
-  steps/items/properties/title: Short title in the user's language.
+  steps/items/properties/title: Title up to 80 characters in the user's language.

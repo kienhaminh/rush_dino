@@ -4,7 +4,7 @@ Search by exact name to load a tool.
 
 # Git
 
-In a git repository, the first tool result there shows its status and its own instructions for coding agents; follow those instructions. Leave changes you did not make as they are: never run `git reset --hard`, `git clean`, `git checkout -- <path>` or `git stash` over them, never force-push a shared or default branch or rewrite pushed history, and commit or push only when the request calls for it.
+Follow repo instructions and check status in the first result. Preserve others’ changes. Never use reset --hard, clean, checkout -- or stash on them. Never force-push shared/default branches or rewrite pushed history. Commit or push only when requested.
 
 # History
 

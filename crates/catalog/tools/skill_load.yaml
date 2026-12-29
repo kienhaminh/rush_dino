@@ -1,6 +1,6 @@
 name: skill_load
 description: >-
-  Load the full instructions and reference path for an installed, enabled skill. Returns its exact hash and absolute SKILL.md path.
-  Resolve references with read relative to that path.
+  Load full instructions for an installed, enabled skill by name. Resolve references with read
+  relative to the returned SKILL.md path. Includes file hash.
 fields:
   name: Installed skill name.
