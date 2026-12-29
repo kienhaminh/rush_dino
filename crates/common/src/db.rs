@@ -52,6 +52,26 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 
 mod bot_profiles;
 
+// SQLx must verify both released histories with their original checksums.
+// Only the initial migration differs. All subsequent releases share one tail.
+static UPGRADE: sqlx::migrate::Migrator = sqlx::migrate!("./upgrade_0110");
+const RELEASE_0110: i64 = 20270121000000;
+
+fn release_chain() -> &'static sqlx::migrate::Migrator {
+    static CHAIN: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
+        let migrations = UPGRADE
+            .iter()
+            .chain(MIGRATOR.iter().skip(1))
+            .cloned()
+            .collect::<Vec<_>>();
+        sqlx::migrate::Migrator {
+            migrations: migrations.into(),
+            ..sqlx::migrate::Migrator::DEFAULT
+        }
+    });
+    &CHAIN
+}
+
 const PREVIOUS_CHIEF_OF_STAFF: &str = "## Chief of Staff
 
 Use context. Preserve agreed goals across changes. Own routine choices. Clarify intent before proposing. Reconfirm changed plans. Weigh team findings. Check objections against evidence. Explain why.";
@@ -83,6 +103,22 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     )
     .fetch_one(&mut *tx)
     .await?;
+    let from_release = tracked
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=?)",
+        )
+        .bind(RELEASE_0110)
+        .fetch_one(&mut *tx)
+        .await?;
+    let migrator = if from_release {
+        // Check the original checksum and add team_role before normalizing profiles.
+        if legacy {
+            UPGRADE.run_direct(&mut *tx).await?;
+        }
+        release_chain()
+    } else {
+        &MIGRATOR
+    };
     if legacy {
         bot_profiles::upgrade(&mut tx).await?;
     }
@@ -109,7 +145,10 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             }
         }
     }
-    MIGRATOR.run_direct(&mut *tx).await?;
+    migrator.run_direct(&mut *tx).await?;
+    if from_release && legacy {
+        sqlx::Executor::execute(&mut *tx, include_str!("db/archive_board.sql")).await?;
+    }
     // Only replace unedited factory profiles. The older installer
     // omitted the personality heading. Keep custom text and renamed bots.
     let profile =
@@ -170,7 +209,9 @@ pub async fn migrate_copy(db_path: &Path) -> Result<()> {
 /// Check the compatibility boundary before opening a home or accepting a state bundle.
 /// SQLx subsequently verifies every applied migration and its checksum.
 pub fn validate_schema_version(version: i64) -> Result<()> {
-    if version < MIGRATOR.iter().next().expect("initial migration").version {
+    if version != RELEASE_0110
+        && version < MIGRATOR.iter().next().expect("initial migration").version
+    {
         return Err(crate::AppError::Validation(
             "Unsupported pre-release database. Keep the original home with its previous build and use a new RUSHDINO_HOME for this release.".into(),
         ));
@@ -256,7 +297,12 @@ async fn backup_before_pending_migrations(
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")
             .fetch_all(pool)
             .await?;
-    let pending = MIGRATOR
+    let chain = if applied.contains(&RELEASE_0110) {
+        release_chain()
+    } else {
+        &MIGRATOR
+    };
+    let pending = chain
         .iter()
         .filter(|migration| !migration.migration_type.is_down_migration())
         .any(|migration| !applied.contains(&migration.version));

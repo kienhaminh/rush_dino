@@ -326,7 +326,7 @@ pub(super) async fn merge_database(conn: &mut SqliteConnection) -> Result<Databa
     sqlx::query("CREATE TEMP TABLE lessons_before AS SELECT id FROM main.memory_lessons")
         .execute(&mut *conn)
         .await?;
-    let before_rows = max_rowids(conn, &merged).await?;
+    let before_rows = foreign_key_rowids(conn, &merged).await?;
     let cursors_before = cursors(conn).await?;
     let mut result = DatabaseMerge::default();
     for table in &merged {
@@ -612,9 +612,22 @@ async fn merge_table(
     Ok((incoming, added))
 }
 
-async fn max_rowids(conn: &mut SqliteConnection, merged: &[&str]) -> Result<HashMap<String, i64>> {
+// Only newly inserted rows with outgoing foreign keys can need repair.
+// History tables without such keys can use WITHOUT ROWID.
+async fn foreign_key_rowids(
+    conn: &mut SqliteConnection,
+    merged: &[&str],
+) -> Result<HashMap<String, i64>> {
     let mut max = HashMap::new();
     for table in merged {
+        if sqlx::query("SELECT 1 FROM pragma_foreign_key_list(?, 'main') LIMIT 1")
+            .bind(*table)
+            .fetch_optional(&mut *conn)
+            .await?
+            .is_none()
+        {
+            continue;
+        }
         let rowid: i64 = sqlx::query_scalar(&format!(
             "SELECT COALESCE(MAX(rowid), 0) FROM main.\"{table}\""
         ))
@@ -638,7 +651,9 @@ async fn drop_dangling(
     for _ in 0..8 {
         let mut changed = false;
         for table in merged {
-            let since = before.get(*table).copied().unwrap_or_default();
+            let Some(&since) = before.get(*table) else {
+                continue;
+            };
             let found = sqlx::query(&format!("PRAGMA main.foreign_key_check(\"{table}\")"))
                 .fetch_all(&mut *conn)
                 .await?;

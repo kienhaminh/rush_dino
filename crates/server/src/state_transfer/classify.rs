@@ -18,6 +18,7 @@ pub(crate) enum TableClass {
 
 /// Every table of the current schema and its class. A table a migration adds must be listed.
 pub(crate) const TABLES: &[(&str, TableClass)] = &[
+    ("board_history", TableClass::Carry),
     ("tasks", TableClass::Carry),
     ("task_briefs", TableClass::Carry),
     // shared_evidence contains general references only, revalidated against live versions on read.

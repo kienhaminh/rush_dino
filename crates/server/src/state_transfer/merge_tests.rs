@@ -956,3 +956,21 @@ async fn merging_lessons_keeps_private_revisions_with_their_own_head() {
         1
     );
 }
+
+#[tokio::test]
+async fn board_history_preserves_distinct_records_with_the_same_local_row_number() {
+    let shared = "INSERT INTO board_history VALUES ('bot_tasks',1,json_object('id','shared'))";
+    let (_dir, pool, _) = merge(
+        &[
+            shared,
+            "INSERT INTO board_history VALUES ('bot_tasks',2,json_object('id','left'))",
+        ],
+        &[
+            shared,
+            "INSERT INTO board_history VALUES ('bot_tasks',2,json_object('id','right'))",
+        ],
+    )
+    .await;
+    assert_eq!(number(&pool, "SELECT count(*) FROM board_history").await, 3);
+    assert_eq!(number(&pool, "SELECT count(*) FROM tasks").await, 0);
+}
