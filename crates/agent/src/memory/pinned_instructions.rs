@@ -3,7 +3,7 @@
 //! personal pins are excluded from its input, edits, and undo to keep them private.
 //! Original words and Dreaming changes remain available to the operator.
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,8 @@ const FALLBACK_DIGEST_BYTES: usize = 4;
 pub struct PinnedInstruction {
     pub id: String,
     pub text: String,
+    /// Explicitly applies across topics within the authorized scope.
+    pub always_apply: bool,
     pub subject: String,
     pub attribute: String,
     pub scope_owner: String,
@@ -39,10 +41,24 @@ pub struct PinnedInstruction {
     pub removed_at: Option<String>,
 }
 
+impl PinnedInstruction {
+    /// A digest-shaped project ID alone is insufficient evidence that a
+    /// label was generated. Match the complete key derived from this text.
+    fn topic(&self) -> &str {
+        if self.attribute == fallback_attribute(&self.text) {
+            ""
+        } else {
+            &self.attribute
+        }
+    }
+}
+
 /// A pin to create. `attribute` is any registry name or alias; a new name is registered.
 #[derive(Debug, Clone, Default)]
 pub struct NewPin {
     pub text: String,
+    /// Omission inherits the target on replacement and defaults to topical on creation.
+    pub always_apply: Option<bool>,
     pub attribute: String,
     /// The user message that carried the instruction; creating twice from it adds nothing.
     pub source_message_id: Option<String>,
@@ -72,7 +88,7 @@ pub struct PinnedInstructions {
     budget_chars: usize,
 }
 
-const COLUMNS: &str = "id,text,subject,attribute,scope_owner,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
+const COLUMNS: &str = "id,text,always_apply,subject,attribute,scope_owner,source_bot_id,conversation_id,COALESCE(operator_message_id,source_message_id) AS source_message_id,\
                        created_at,updated_at,superseded_by,removed_at";
 const ACTIVE: &str = "superseded_by IS NULL AND removed_at IS NULL";
 
@@ -192,9 +208,10 @@ impl PinnedInstructions {
                 return map_row(&row);
             }
         }
+        let mut always_apply = pin.always_apply;
         let attribute = if let Some(target_id) = target_id {
             let row = sqlx::query(&format!(
-                "SELECT attribute, COALESCE(instructed_at, created_at) AS given FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"
+                "SELECT attribute, text, always_apply, COALESCE(instructed_at, created_at) AS given FROM pinned_instructions WHERE id=?1 AND scope_owner=?2 AND {ACTIVE}"
             ))
             .bind(target_id).bind(owner).fetch_optional(&mut *tx).await?
             .ok_or_else(not_found)?;
@@ -207,45 +224,62 @@ impl PinnedInstructions {
                     "Replacement source predates the active pin".into(),
                 ));
             }
-            row.try_get("attribute")?
+            always_apply.get_or_insert(row.try_get("always_apply")?);
+            let previous: String = row.try_get("attribute")?;
+            if previous == fallback_attribute(row.try_get("text")?) {
+                resolve_attribute(&mut tx, &pin.attribute, &text).await?
+            } else {
+                previous
+            }
         } else {
             resolve_attribute(&mut tx, &pin.attribute, &text).await?
         };
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
-        let on_key: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, COALESCE(instructed_at, created_at) FROM pinned_instructions \
-             WHERE subject=?1 AND attribute=?2 AND scope_owner=?3",
-        )
+        let on_key: Vec<(String, String, bool)> = sqlx::query_as(&format!(
+            "SELECT id, COALESCE(instructed_at, created_at), ({ACTIVE}) FROM pinned_instructions \
+             WHERE subject=?1 AND attribute=?2 AND scope_owner=?3"
+        ))
         .bind(SUBJECT)
         .bind(&attribute)
         .bind(owner)
         .fetch_all(&mut *tx)
         .await?;
+        // An edit may move a generated key. It may only supersede the
+        // requested row, never an existing instruction at the destination.
+        if let Some(target) = target_id {
+            if on_key.iter().any(|(id, _, active)| *active && id != target) {
+                return Err(AppError::Conflict(
+                    "Another active instruction already uses this topic".into(),
+                ));
+            }
+        }
         let newer = on_key
             .into_iter()
-            .filter_map(|(id, given)| Some((DateTime::parse_from_rfc3339(&given).ok()?, id)))
+            .filter_map(|(id, given, _)| Some((DateTime::parse_from_rfc3339(&given).ok()?, id)))
             .filter(|(given, _)| *given > instructed_at)
             .max()
             .map(|(_, newer)| newer);
         if newer.is_none() {
             sqlx::query(&format!(
                 "UPDATE pinned_instructions SET superseded_by=?1, updated_at=?2 \
-                 WHERE subject=?3 AND attribute=?4 AND scope_owner=?5 AND {ACTIVE}"
+                 WHERE subject=?3 AND scope_owner=?5 AND {ACTIVE} \
+                 AND ((?6 IS NULL AND attribute=?4) OR id=?6)"
             ))
             .bind(&id)
             .bind(&now)
             .bind(SUBJECT)
             .bind(&attribute)
             .bind(owner)
+            .bind(target_id)
             .execute(&mut *tx)
             .await?;
         }
         sqlx::query(
             "INSERT INTO pinned_instructions \
              (id,text,subject,attribute,source_message_id,conversation_id,created_at,\
-              updated_at,instructed_at,superseded_by,original_text,scope_owner,operator_message_id,scoped_dedupe_key,source_bot_id) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2,?10,?11,?12,?13)",
+              updated_at,instructed_at,superseded_by,original_text,scope_owner,operator_message_id,scoped_dedupe_key,source_bot_id,always_apply) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?7,?8,?9,?2,?10,?11,?12,?13,?14)",
         )
         .bind(&id)
         .bind(&text)
@@ -260,6 +294,7 @@ impl PinnedInstructions {
         .bind(scoped_source.map(|s| s.0))
         .bind(scoped_source.map(|s| s.1))
         .bind(scoped_source.map(|s| s.2))
+        .bind(always_apply.unwrap_or(false))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -308,40 +343,95 @@ impl PinnedInstructions {
         Ok(())
     }
 
-    /// The pins delivered to a context: newest first, each whole while the budget lasts;
-    /// oldest first.
-    pub async fn delivered(&self) -> Result<Vec<PinnedInstruction>> {
-        self.delivered_for("").await
+    /// Standing pins that fit even without a topical query.
+    pub async fn delivered_for(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
+        self.applicable_for(bot_id, "").await
     }
 
-    /// Team pins and the named bot's own pins, subject to a shared budget.
-    pub async fn delivered_for(&self, bot_id: &str) -> Result<Vec<PinnedInstruction>> {
-        let mut candidates = self.active().await?;
-        candidates.retain(|pin| {
-            pin.scope_owner.is_empty() || (!bot_id.is_empty() && pin.scope_owner == bot_id)
-        });
-        candidates.reverse();
+    /// Standing directions have first claim on the budget. Select topical
+    /// pins independently of lessons, locally, after checking ownership.
+    pub async fn applicable_for(
+        &self,
+        bot_id: &str,
+        query: &str,
+    ) -> Result<Vec<PinnedInstruction>> {
+        use super::unified::{recall_query, topical_score, words};
+
+        let mut tx = self.pool.begin().await?;
+        let scope = format!("{ACTIVE} AND deleted_at IS NULL AND scope_owner IN ('',?1)");
         let mut left = self.budget_chars;
-        let mut kept: HashSet<String> = HashSet::new();
-        for pin in &candidates {
-            let size = pin.text.chars().count();
-            if size <= left {
-                left -= size;
-                kept.insert(pin.id.clone());
+        let mut selected = Vec::new();
+        for row in sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pinned_instructions WHERE {scope} AND always_apply=1
+             ORDER BY created_at DESC, rowid DESC"
+        ))
+        .bind(bot_id)
+        .fetch_all(&mut *tx)
+        .await?
+        {
+            let pin = map_row(&row)?;
+            if let Some(remaining) = left.checked_sub(pin.text.chars().count()) {
+                left = remaining;
+                selected.push(pin);
             }
         }
-        candidates.retain(|pin| kept.contains(&pin.id));
-        candidates.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-        Ok(candidates)
-    }
-
-    /// The pinned-instruction section a context receives; `None` without pins.
-    pub async fn section(&self) -> Result<Option<String>> {
-        Ok(render(&self.delivered().await?))
-    }
-
-    pub async fn section_for(&self, bot_id: &str) -> Result<Option<String>> {
-        Ok(render(&self.delivered_for(bot_id).await?))
+        selected.reverse();
+        if left == 0 {
+            return Ok(selected);
+        }
+        let Some(expression) =
+            super::derived_records::build_fts5_match_expression(&recall_query(query))
+        else {
+            return Ok(selected);
+        };
+        let request = words(query);
+        let mut matches = Vec::new();
+        for row in sqlx::query(&format!(
+            "SELECT {COLUMNS} FROM pinned_instructions
+             JOIN (SELECT rowid AS hit, rank AS score FROM pinned_instructions_fts
+                   WHERE pinned_instructions_fts MATCH ?2) ON hit=pinned_instructions.rowid
+             WHERE {scope} AND always_apply=0
+             ORDER BY score, created_at DESC, id LIMIT 32"
+        ))
+        .bind(bot_id)
+        .bind(expression)
+        .fetch_all(&mut *tx)
+        .await?
+        {
+            let pin = map_row(&row)?;
+            let topic = pin.topic();
+            let mut score = topical_score(&request, topic, &pin.text);
+            // Legacy response categories describe a property, not a subject.
+            // Require a longer phrase before using the body for those labels.
+            if score == 0
+                && matches!(
+                    topic,
+                    "response formatting"
+                        | "response language"
+                        | "response length"
+                        | "response tone"
+                )
+            {
+                let body_score = topical_score(&request, "", &pin.text);
+                if body_score >= 3 {
+                    score = body_score;
+                }
+            }
+            if score > 0 {
+                matches.push((score, pin));
+            }
+        }
+        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        selected.extend(
+            matches
+                .into_iter()
+                .filter_map(|(_, pin)| {
+                    left = left.checked_sub(pin.text.chars().count())?;
+                    Some(pin)
+                })
+                .take(3),
+        );
+        Ok(selected)
     }
 
     fn checked_text(&self, text: &str) -> Result<String> {
@@ -529,6 +619,20 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
     if pins.is_empty() {
         return None;
     }
+    Some(format!(prompt!(context.pins), lines(pins)))
+}
+
+/// The heading and instructions are already in the stable prompt when
+/// standing pins are present. Avoid repeating their guidance in history.
+pub(crate) fn topical_body(pins: &[PinnedInstruction], has_standing: bool) -> Option<String> {
+    if has_standing {
+        (!pins.is_empty()).then(|| titled(&lines(pins)))
+    } else {
+        render(pins).map(|body| titled(&body))
+    }
+}
+
+fn lines(pins: &[PinnedInstruction]) -> String {
     let lines: Vec<String> = pins
         .iter()
         .map(|pin| {
@@ -537,10 +641,16 @@ pub fn render(pins: &[PinnedInstruction]) -> Option<String> {
             } else {
                 "You only"
             };
-            format!("- [{audience}] {}", pin.text.replace('\n', "\n  "))
+            let topic = pin.topic();
+            let text = pin.text.replace('\n', "\n  ");
+            if pin.always_apply || topic.is_empty() {
+                format!("- [{audience}] {text}")
+            } else {
+                format!("- [{audience}] [{}] {text}", serde_json::json!(topic))
+            }
         })
         .collect();
-    Some(format!(prompt!(context.pins), lines.join("\n")))
+    lines.join("\n")
 }
 
 /// Lower-case words separated by single spaces.
@@ -624,6 +734,7 @@ fn map_row(row: &SqliteRow) -> Result<PinnedInstruction> {
     Ok(PinnedInstruction {
         id: row.try_get("id")?,
         text: row.try_get("text")?,
+        always_apply: row.try_get("always_apply")?,
         subject: row.try_get("subject")?,
         attribute: row.try_get("attribute")?,
         scope_owner: row.try_get("scope_owner")?,
@@ -642,12 +753,151 @@ mod scoped_tests {
     use super::*;
 
     #[tokio::test]
+    async fn replacing_an_unlabeled_pin_moves_only_the_target_to_its_new_topic() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let store = PinnedInstructions::new(pool, 2000);
+        let source = |id: &str| TrustedPinSource {
+            bot_id: "alice".into(),
+            message_id: id.into(),
+            conversation_id: "chat".into(),
+        };
+        let pin = |text: &str| NewPin {
+            text: text.into(),
+            ..Default::default()
+        };
+        let owner = PinScope::Personal("alice".into());
+        let old = store
+            .create_scoped(pin("Check video editing"), source("1"), owner.clone())
+            .await
+            .unwrap();
+        let other = store
+            .create_scoped(pin("Review payroll data"), source("2"), owner)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .replace_personal(pin(&other.text), source("3"), &old.id)
+                .await,
+            Err(AppError::Conflict(_))
+        ));
+        assert_eq!(store.active().await.unwrap().len(), 2);
+        let new = store
+            .replace_personal(pin("Check OTP login"), source("4"), &old.id)
+            .await
+            .unwrap();
+        assert_eq!(new.attribute, fallback_attribute(&new.text));
+        assert_eq!(
+            store
+                .stored_pin(&old.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .superseded_by
+                .as_ref(),
+            Some(&new.id)
+        );
+        assert!(store
+            .applicable_for("alice", "video editing")
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store.applicable_for("alice", "OTP login").await.unwrap(),
+            [new]
+        );
+        assert_eq!(
+            store.applicable_for("alice", "payroll data").await.unwrap(),
+            [other]
+        );
+    }
+
+    #[tokio::test]
+    async fn explicit_topics_gate_body_matches_and_generated_keys_use_the_text() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let store = PinnedInstructions::new(pool, 2000);
+        for (attribute, text) in [
+            ("Payroll", "Use red"),
+            ("Project deadbeef", "Use red"),
+            (
+                "response formatting",
+                "For quarterly revenue reports add a summary",
+            ),
+            (
+                "",
+                "Check the project timeline before starting video editing",
+            ),
+        ] {
+            store
+                .create(NewPin {
+                    text: text.into(),
+                    attribute: attribute.into(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+        }
+        assert!(store.delivered_for("").await.unwrap().is_empty());
+        assert!(store
+            .applicable_for("", "Use red for the logo")
+            .await
+            .unwrap()
+            .is_empty());
+        let legacy_format = store
+            .applicable_for("", "Draft quarterly revenue reports")
+            .await
+            .unwrap();
+        assert_eq!(legacy_format.len(), 1);
+        assert_eq!(legacy_format[0].attribute, "response formatting");
+        let payroll = store.applicable_for("", "Prepare payroll").await.unwrap();
+        assert_eq!(payroll.len(), 1);
+        assert_eq!(payroll[0].text, "Use red");
+        assert!(render(&payroll).unwrap().contains("payroll"));
+        let legacy = store
+            .applicable_for("", "Plan video editing")
+            .await
+            .unwrap();
+        assert_eq!(legacy.len(), 1);
+        assert!(legacy[0].text.contains("video editing"));
+        assert!(!render(&legacy).unwrap().contains(&legacy[0].attribute));
+    }
+
+    #[tokio::test]
+    async fn standing_pins_take_priority_and_topical_pins_fit_whole() {
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let store = PinnedInstructions::new(pool.clone(), 2000);
+        for (index, text) in ["Tiếng Việt", "một", "hai", "ba!", "bốn", "năm"]
+            .into_iter()
+            .enumerate()
+        {
+            store
+                .create(NewPin {
+                    text: text.into(),
+                    attribute: format!("Đèn đỏ {index}"),
+                    always_apply: Some(index == 0),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+        }
+        let selected = store.applicable_for("", "den do").await.unwrap();
+        assert_eq!(selected.len(), 4);
+        assert_eq!(selected[0].text, "Tiếng Việt");
+        let small = PinnedInstructions::new(pool, "Tiếng Việt".chars().count() + 2);
+        assert_eq!(
+            small.applicable_for("", "den do").await.unwrap(),
+            &selected[..1]
+        );
+        assert_eq!(small.active().await.unwrap().len(), 6);
+    }
+
+    #[tokio::test]
     async fn scope_delivery_replacement_and_retry_are_isolated() {
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         let store = PinnedInstructions::new(pool.clone(), 2000);
         let pin = |text: &str| NewPin {
             text: text.into(),
             attribute: "language".into(),
+            always_apply: Some(true),
             ..Default::default()
         };
         let source = |bot: &str, message: &str| TrustedPinSource {
@@ -697,14 +947,14 @@ mod scoped_tests {
             )
             .await
             .unwrap();
-        let alice = store.section_for("alice").await.unwrap().unwrap();
+        let alice = render(&store.delivered_for("alice").await.unwrap()).unwrap();
         assert!(alice.contains("[Whole team] Team replacement"));
         assert!(alice.contains("[You only] Private replacement"));
         assert!(!alice.contains("original") && !alice.contains("Bob private"));
-        let bob = store.section_for("bob").await.unwrap().unwrap();
+        let bob = render(&store.delivered_for("bob").await.unwrap()).unwrap();
         assert!(bob.contains("Team replacement") && bob.contains("Bob private"));
         assert!(!bob.contains("Private"));
-        let team = store.section().await.unwrap().unwrap();
+        let team = render(&store.delivered_for("").await.unwrap()).unwrap();
         assert!(
             team.contains("Team replacement")
                 && !team.contains("private")

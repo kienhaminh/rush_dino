@@ -12,7 +12,7 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     caller::TurnAuthority,
-    memory::unified::{self, Lesson},
+    memory::unified::{self, Condition, Lesson},
     pinned_instructions::{
         NewPin, PinScope, PinnedInstructions, TrustedPinSource, DEFAULT_BUDGET_CHARS,
     },
@@ -115,6 +115,10 @@ pub struct MemoryArgs {
     pub attribute: Option<String>,
     pub id: Option<String>,
     pub version: Option<i64>,
+    pub always_apply: Option<bool>,
+    pub model_specific: Option<bool>,
+    pub requires_tool: Option<String>,
+    pub expires_at: Option<String>,
 }
 
 pub struct MemoryTool {
@@ -198,6 +202,7 @@ impl MemoryTool {
         };
         let pins = PinnedInstructions::new(self.pool.clone(), self.pin_budget_chars);
         let new_pin = NewPin {
+            always_apply: args.always_apply,
             text: excerpt,
             attribute: args.attribute.unwrap_or_default(),
             source_message_id: Some(source.id.clone()),
@@ -320,6 +325,15 @@ impl TypedTool for MemoryTool {
             return Err(inaccessible());
         }
         if crate::channel_turn::channel_of_context(ctx).is_some() {
+            if args.always_apply == Some(true)
+                || args.model_specific == Some(true)
+                || args.requires_tool.is_some()
+                || args.expires_at.is_some()
+            {
+                return Err(AppError::Validation(
+                    "Channel notes cannot carry lesson conditions".into(),
+                ));
+            }
             let channel = self.channel.as_ref().ok_or_else(inaccessible)?;
             return channel
                 .execute(
@@ -360,13 +374,32 @@ impl TypedTool for MemoryTool {
             return Err(inaccessible());
         }
         if args.action == MemoryAction::Search {
-            let mut items = unified::search(
+            let session = ctx.memory_tools.upgrade();
+            let empty = crate::tool_registry::SessionToolContext::new(Vec::new());
+            let environment = unified::RecallEnvironment::new(
+                ctx.turn_model.as_deref().unwrap_or_default(),
+                session.as_deref().unwrap_or(&empty),
+            );
+            let kind = match args.kind.as_deref() {
+                Some("lesson") => unified::SearchKind::Lesson,
+                Some("instruction" | "pin") => unified::SearchKind::Instruction,
+                _ => unified::SearchKind::All,
+            };
+            let query = args.query.as_deref().unwrap_or_default().trim();
+            let limit = args.limit.unwrap_or(10).clamp(1, 50) as usize;
+            let mut items = unified::search_items(
                 &self.pool,
                 &scopes,
-                args.query.as_deref().unwrap_or_default(),
-                args.limit.unwrap_or(10).clamp(1, 50) as usize,
+                &unified::recall_query(query),
+                if query.is_empty() { limit } else { 50 },
+                Some(environment),
+                kind,
             )
             .await?;
+            if !query.is_empty() {
+                items.retain(unified::lexical_match(query));
+                items.truncate(limit);
+            }
             if group
                 && unified::turn_scopes(&self.pool, ctx.actor(), None, conversation, true)
                     .await
@@ -398,6 +431,58 @@ impl TypedTool for MemoryTool {
         if args.action == MemoryAction::Save && (args.id.is_some() || args.version.is_some()) {
             return Err(AppError::Validation("Use update for existing items".into()));
         }
+        let updating_lesson = args.action == MemoryAction::Update && !instruction;
+        let tool = args.requires_tool.as_deref();
+        if (args.always_apply == Some(true) && (!instruction || group))
+            || ((instruction || args.action == MemoryAction::Forget)
+                && (args.model_specific == Some(true)
+                    || tool.is_some()
+                    || args.expires_at.is_some()))
+        {
+            return Err(AppError::Validation(
+                "Invalid conditions for this memory kind".into(),
+            ));
+        }
+        let model_id = match args.model_specific {
+            Some(true) => Condition::Set(
+                ctx.turn_model
+                    .as_deref()
+                    .filter(|m| !m.is_empty())
+                    .ok_or_else(inaccessible)?,
+            ),
+            Some(false) if updating_lesson => Condition::Clear,
+            _ => Condition::Keep,
+        };
+        let tool_name = match tool {
+            None => Condition::Keep,
+            Some("") if updating_lesson => Condition::Clear,
+            Some(name)
+                if !name.is_empty()
+                    && name.len() <= 128
+                    && name
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+                    && !crate::boundary_review::holds_secret(name) =>
+            {
+                Condition::Set(name)
+            }
+            _ => return Err(AppError::Validation("Invalid tool name".into())),
+        };
+        let deadline;
+        let expires_at = match args.expires_at.as_deref() {
+            None => Condition::Keep,
+            Some("") if updating_lesson => Condition::Clear,
+            Some(value) => {
+                deadline = chrono::DateTime::parse_from_rfc3339(value)
+                    .ok()
+                    .filter(|time| *time > chrono::Utc::now())
+                    .map(|time| time.to_utc().to_rfc3339())
+                    .ok_or_else(|| {
+                        AppError::Validation("Use an explicit future RFC3339 deadline".into())
+                    })?;
+                Condition::Set(&deadline)
+            }
+        };
         let provenance = match args.kind.as_deref().unwrap_or("lesson") {
             "instruction" | "pin" if !group => return self.instruction(ctx, args).await,
             "instruction" | "pin" => {
@@ -407,7 +492,14 @@ impl TypedTool for MemoryTool {
                 }
                 format!("operator:group:{}", source.id)
             }
-            "lesson" if args.source_message_id.is_none() => {
+            "lesson" if args.source_message_id.is_some() => {
+                let source = Self::operator_source(ctx, &args)?;
+                if source.conversation_id != conversation {
+                    return Err(inaccessible());
+                }
+                format!("feedback:{}", source.id)
+            }
+            "lesson" => {
                 format!("bot:{}", ctx.run_id.as_deref().unwrap_or(ctx.actor()))
             }
             _ => {
@@ -417,7 +509,10 @@ impl TypedTool for MemoryTool {
             }
         };
         let forget = args.action == MemoryAction::Forget;
-        if !forget && content.is_empty() {
+        let conditions_only = updating_lesson
+            && args.content.is_none()
+            && (args.model_specific.is_some() || tool.is_some() || args.expires_at.is_some());
+        if !forget && content.is_empty() && !conditions_only {
             return Err(AppError::Validation("content is required".into()));
         }
         let target = if args.action == MemoryAction::Save {
@@ -441,6 +536,9 @@ impl TypedTool for MemoryTool {
             content,
             attribute,
             provenance: &provenance,
+            model_id,
+            tool_name,
+            expires_at,
         }
         .write(&self.pool, target, forget)
         .await?;

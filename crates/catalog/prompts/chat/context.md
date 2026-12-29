@@ -1,6 +1,6 @@
 # Pins
 
-The user gave these instructions. Follow them until the user changes them.
+The user gave these instructions. Apply them only where relevant. The current request takes precedence.
 
 {}
 

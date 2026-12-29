@@ -4,6 +4,8 @@ pub(crate) mod exposure;
 pub mod import;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod longevity;
 pub mod observations;
 pub mod pinned_instructions;
 pub mod recall;

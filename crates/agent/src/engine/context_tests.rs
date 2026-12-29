@@ -389,3 +389,100 @@ async fn channel_relay_receives_channel_memory_without_receipt() {
         "outside channel turns must not inject context-map when context_map tool is withheld"
     );
 }
+
+#[tokio::test]
+async fn topical_pins_are_ephemeral_and_scoped_across_main_and_peer_turns() {
+    use crate::pinned_instructions::{NewPin, PinScope, TrustedPinSource};
+
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let pins = PinnedInstructions::new(pool.clone(), 1000);
+    let main = crate::agent_manager::default_main_template();
+    let peer = AgentTemplate {
+        id: "reviewer".into(),
+        slug: "reviewer".into(),
+        is_main: false,
+        ..crate::agent_manager::default_main_template()
+    };
+    pins.create(NewPin {
+        text: "Use Vietnamese throughout.".into(),
+        always_apply: Some(true),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    pins.create(NewPin {
+        text: "Subtitle at original speed.".into(),
+        attribute: "video editing".into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    pins.create_scoped(
+        NewPin {
+            text: "Video editing uses my private drive.".into(),
+            ..Default::default()
+        },
+        TrustedPinSource {
+            bot_id: peer.id.clone(),
+            message_id: "private".into(),
+            conversation_id: "review".into(),
+        },
+        PinScope::Personal(peer.id.clone()),
+    )
+    .await
+    .unwrap();
+    for (bot, audience, team, private) in [
+        (&main, Audience::DesktopMain, true, false),
+        (&peer, Audience::Personal, true, true),
+        (&peer, Audience::Team, true, false),
+        (&peer, Audience::Outside, false, false),
+    ] {
+        let turn = TurnContext {
+            bot,
+            scope: TurnEnvelope {
+                policy_key: &format!("pins-{}-{audience:?}", bot.id),
+                chat: "review",
+                mission: None,
+                space: &NO_SPACE,
+                receipt: None,
+                audience,
+            },
+            source: None,
+            selected: &[],
+        };
+        let mut previous = None;
+        for query in ["Plan video editing", "Debug OTP login", ""] {
+            let mut history = vec![Message::new("request", Role::User, query)];
+            let sys = turn
+                .prepare(&pool, pins.clone(), &mut history)
+                .await
+                .unwrap();
+            assert_eq!(
+                sys.content.matches("Use Vietnamese throughout.").count(),
+                usize::from(team)
+            );
+            assert!(!sys.content.contains("Subtitle at original speed."));
+            assert!(!sys.content.contains("private drive"));
+            if let Some(prefix) = previous {
+                assert_eq!(sys.content, prefix);
+            }
+            previous = Some(sys.content);
+            let topical = team && query.contains("video");
+            assert_eq!(history.len(), 1 + usize::from(topical));
+            if topical {
+                assert_eq!(history[0].is_ephemeral, Some(true));
+                assert_eq!(
+                    history[0]
+                        .content
+                        .matches("Subtitle at original speed.")
+                        .count(),
+                    1
+                );
+                assert_eq!(history[0].content.contains("private drive"), private);
+                assert!(!history[0].content.contains("Use Vietnamese throughout."));
+            }
+        }
+    }
+    assert_eq!(pins.active().await.unwrap().len(), 3);
+    assert_eq!(pins.delivered_for("reviewer").await.unwrap().len(), 1);
+}

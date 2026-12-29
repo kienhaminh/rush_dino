@@ -1894,3 +1894,6 @@ field Task.reviewer_bot_id
 field Task.reviews
 field Task.revision
 route /api/tasks/{}/review
+
+[level 22]
+field PinnedInstruction.always_apply

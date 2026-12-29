@@ -986,6 +986,8 @@ fn render_inspector(
         let pin = pin?;
         let status = if pin.superseded_by.is_some() {
             "Replaced"
+        } else if pin.always_apply == Some(false) {
+            "When relevant"
         } else if pin.scope_owner.is_empty() && pin.delivered {
             "In Dino’s prompt"
         } else if pin.scope_owner.is_empty() {

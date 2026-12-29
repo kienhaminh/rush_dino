@@ -84,7 +84,7 @@ async fn direct_chat_saves_scoped_instructions_on_the_first_turn_without_jev() {
             return None;
         };
         Some(json!({"tool":"memory", "args": {
-            "action":"save","kind":"instruction", "content":content, "scope":scope,
+            "action":"save","kind":"instruction", "always_apply":content != SPACE, "content":content, "scope":scope,
             "source_message_id":receipt, "attribute":attribute
         }}))
     }));
@@ -234,6 +234,7 @@ fn active(list: &Value) -> Vec<(String, String)> {
 
 fn pin(text: &str, attribute: &str) -> NewPin {
     NewPin {
+        always_apply: Some(true),
         text: text.to_owned(),
         attribute: attribute.to_owned(),
         ..NewPin::default()

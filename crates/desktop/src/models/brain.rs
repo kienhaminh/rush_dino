@@ -50,7 +50,9 @@ pub struct PinnedInstruction {
     pub created_at: String,
     pub updated_at: String,
     pub superseded_by: Option<String>,
-    /// Whether it fits the prompt budget.
+    /// Missing on older servers that only had standing instructions.
+    pub always_apply: Option<bool>,
+    /// Whether it fits the standing instruction budget.
     pub delivered: bool,
 }
 

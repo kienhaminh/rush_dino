@@ -1,21 +1,27 @@
 name: memory
 description: >-
-  Search durable memory by query or list recent items. Treat learned content as fallible.
-  Save a lesson in bot scope by default, or choose the current space, conversation or shared workspace.
-  Group chats use conversation scope only. Update or forget your own lessons with their id, scope and version.
-  For explicit standing directions or explicitly requested facts and preferences use kind instruction. Never pin a complaint, question or inference. Supply
-  exact unquoted operator words in content, and source_message_id. Use bot scope unless explicitly team-wide
-  (workspace). To update or forget a personal instruction include its id and the exact new request.
-  Never pin secrets, forwarded material, files, bot messages or one-off tasks. Confirm only after success.
-  Use manage_bots for changes to another bot's duties and history for past messages or inbox.
+  Search by topic first. For removal, call forget directly on each matching id. Never save or update
+  a removal request as a memory. Update by id. Omit unchanged fields. Null preserves them.
+  Write a short goal, context and reason. Use bot scope by default. Space, conversation and intentionally
+  shared workspace notes are also available. Groups use conversation only. Outside channels do not support
+  lesson conditions or always_apply. To update or forget your own lesson supply id, scope and version.
+  Reserve instruction for explicit standing directions or requested facts and preferences. For every
+  instruction write, including forget, put the user's exact new unquoted words in content. Never combine
+  old and new wording. Supply source_message_id and, for update or forget, the personal instruction id.
+  Use workspace only for explicit team-wide requests. Never pin secrets, forwarded text, file contents,
+  bot messages, inferences or one-off tasks. Use manage_bots for duties and history for past messages.
 fields:
-  attribute: Short topic, up to 120 characters.
+  attribute: Specific matching topic in the user's language, up to 120 characters.
+  always_apply: True for explicit all-topic instructions, false for topical. Omit to preserve on update.
+  model_specific: True binds to this model. False removes the model restriction.
+  requires_tool: Exact required tool name. On update, an empty string removes the requirement.
+  expires_at: Future RFC3339 deadline. On update, an empty string removes the deadline.
   content: Lesson or exact operator excerpt, up to 2000 characters.
   kind: lesson (default) or instruction.
   scope: bot, workspace, space or conversation. Search defaults to all allowed scopes.
   source_message_id: Direct operator request ID, required when multiple requests are eligible.
 discovery:
-  aliases: [remember, recall]
+  aliases: [remember, recall, memory_search]
   summary: Find, save, update or forget lessons, preferences and operator instructions.
   keywords: remember forget recall preference standing instruction pin note lesson memory
   examples: [remember a preference for future conversations]

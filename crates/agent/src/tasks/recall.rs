@@ -56,7 +56,7 @@ impl TaskStore {
         Ok(Access::Scoped(scopes))
     }
 
-    async fn verified_desktop(db: &mut SqliteConnection, task: &Task) -> Result<bool> {
+    pub(super) async fn verified_desktop(db: &mut SqliteConnection, task: &Task) -> Result<bool> {
         let o = &task.origin;
         if o.channel != "desktop"
             || o.requester_id != "local"
@@ -107,7 +107,7 @@ impl TaskStore {
         if let Some(Json(SharedEvidence(items))) = refs {
             for (kind, id, version, digest) in items.into_iter().take(4) {
                 let body: Option<String> = sqlx::query_scalar(
-                    "SELECT content FROM memory_items WHERE scope='general' AND kind=? AND id=? AND version=?"
+                    "SELECT content FROM memory_items WHERE scope='general' AND model_id IS NULL AND tool_name IS NULL AND kind=? AND id=? AND version=?"
                 ).bind(kind).bind(id).bind(version).fetch_optional(&mut *tx).await?;
                 if let Some(text) =
                     body.filter(|s| rushdino_common::digest::sha256_hex(s) == digest)
@@ -124,6 +124,8 @@ impl TaskStore {
         lease: &TaskLease,
         actor: &str,
         jev: Option<&crate::jev::JevClient>,
+        pins: crate::pinned_instructions::PinnedInstructions,
+        environment: crate::memory::unified::RecallEnvironment<'_>,
     ) -> Result<(Option<Message>, SharedEvidence)> {
         let mut evidence = SharedEvidence::default();
         let access = self.recall_access(lease, actor).await?;
@@ -140,36 +142,61 @@ impl TaskStore {
                     4,
                     jev,
                     true,
+                    environment,
                 )
                 .await?;
-                if items.is_empty() {
-                    return Ok((None, evidence));
+                // Only a verified desktop source authorizes team and worker pins.
+                // Read after any remote ranking so edits/forget take effect immediately.
+                let instructions = if lease.task.origin.channel == "desktop" {
+                    pins.applicable_for(actor, &lease.task.goal).await?
+                } else {
+                    Vec::new()
+                };
+                let mut notes: Vec<String> = Vec::new();
+                let reviewing = lease.task.origin.channel == "desktop"
+                    && lease.task.review_mode == ReviewMode::Bot;
+                for pin in instructions.iter().take(4) {
+                    if reviewing && pin.scope_owner.is_empty() && pin.text.chars().count() <= 480 {
+                        evidence.0.push((
+                            "pin".into(),
+                            pin.id.clone(),
+                            1,
+                            rushdino_common::digest::sha256_hex(&pin.text),
+                        ));
+                    }
                 }
-                let notes: Vec<String> = items
+                for item in items
                     .into_iter()
-                    .map(|item| {
-                        if item.scope == "general"
-                            && lease.task.origin.channel == "desktop"
-                            && lease.task.review_mode == ReviewMode::Bot
-                        {
-                            evidence.0.push((
-                                item.kind,
-                                item.id,
-                                item.version,
-                                rushdino_common::digest::sha256_hex(&item.content),
-                            ));
-                        }
-                        item.content.chars().take(480).collect()
-                    })
-                    .collect();
-                let mut msg = Message::new(
-                    "task-memory",
-                    Role::User,
-                    format!(
+                    .take(4_usize.saturating_sub(instructions.len()))
+                {
+                    if reviewing
+                        && item.scope == "general"
+                        && item.model_id.is_none()
+                        && item.tool_name.is_none()
+                    {
+                        evidence.0.push((
+                            item.kind,
+                            item.id,
+                            item.version,
+                            rushdino_common::digest::sha256_hex(&item.content),
+                        ));
+                    }
+                    notes.push(item.content.chars().take(480).collect());
+                }
+                let mut sections = Vec::new();
+                if let Some(body) = crate::pinned_instructions::render(&instructions) {
+                    sections.push(crate::pinned_instructions::titled(&body));
+                }
+                if !notes.is_empty() {
+                    sections.push(format!(
                         rushdino_common::prompt!(context.memory),
                         serde_json::json!(notes)
-                    ),
-                );
+                    ));
+                }
+                if sections.is_empty() {
+                    return Ok((None, evidence));
+                }
+                let mut msg = Message::new("task-memory", Role::User, sections.join("\n\n"));
                 msg.is_ephemeral = Some(true);
                 Some(msg)
             }
@@ -241,9 +268,30 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
-        let (memory, evidence) = store.recall(&lease, "worker", None).await.unwrap();
+        use crate::pinned_instructions::{NewPin, PinScope, PinnedInstructions, TrustedPinSource};
+        let pins = PinnedInstructions::new(store.pool.clone(), 2000);
+        pins.create_scoped(
+            NewPin {
+                text: "Use the worker's private checklist.".into(),
+                always_apply: Some(true),
+                ..Default::default()
+            },
+            TrustedPinSource {
+                bot_id: "worker".into(),
+                message_id: "m1".into(),
+                conversation_id: "personal".into(),
+            },
+            PinScope::Personal("worker".into()),
+        )
+        .await
+        .unwrap();
+        let (memory, evidence) = store
+            .recall(&lease, "worker", None, pins, Default::default())
+            .await
+            .unwrap();
         let body = memory.unwrap().content;
         assert!(body.contains("Research private") && body.contains("Research shared"));
+        assert!(body.contains("worker's private checklist"));
         assert!(!body.contains("private-id"));
         assert_eq!(evidence.0.len(), 1);
         store
@@ -314,8 +362,17 @@ mod tests {
         .execute(store.pool.as_ref())
         .await
         .unwrap();
+        let pins = crate::pinned_instructions::PinnedInstructions::new(store.pool.clone(), 2000);
+        for text in ["Research methodology", "Video subtitles"] {
+            pins.create(crate::pinned_instructions::NewPin {
+                text: text.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
         let msg = store
-            .recall(&lease, "worker", None)
+            .recall(&lease, "worker", None, pins, Default::default())
             .await
             .unwrap()
             .0
@@ -324,7 +381,14 @@ mod tests {
         assert!(
             msg.content.contains("Research allowed") && msg.content.contains("Research project")
         );
-        for private in ["secret", "Research chat", "Research other", "Unrelated"] {
+        assert!(msg.content.contains("Research methodology"));
+        for private in [
+            "secret",
+            "Research chat",
+            "Research other",
+            "Unrelated",
+            "Video subtitles",
+        ] {
             assert!(!msg.content.contains(private));
         }
         sqlx::query("UPDATE space_files SET archived_at='now'")

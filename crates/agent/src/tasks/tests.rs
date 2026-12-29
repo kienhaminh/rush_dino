@@ -1754,7 +1754,18 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
     let found: serde_json::Value = serde_json::from_str(&found).unwrap();
     assert_eq!(found["items"].as_array().unwrap().len(), 1);
     assert_eq!(found["items"][0]["bot_id"], root.origin.reply_bot_id);
-    let msg = store.recall(&lease, worker, None).await.unwrap().0.unwrap();
+    let msg = store
+        .recall(
+            &lease,
+            worker,
+            None,
+            crate::pinned_instructions::PinnedInstructions::new(store.pool.clone(), 2000),
+            Default::default(),
+        )
+        .await
+        .unwrap()
+        .0
+        .unwrap();
     assert!(!msg.content.contains("Render private"));
     assert!(store
         .reassign_task(&root.task_id, 1, "outsider")
@@ -1776,7 +1787,16 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
         .execute_with_context(&context, serde_json::json!({}))
         .await
         .is_err());
-    assert!(store.recall(&lease, worker, None).await.is_err());
+    assert!(store
+        .recall(
+            &lease,
+            worker,
+            None,
+            crate::pinned_instructions::PinnedInstructions::new(store.pool.clone(), 2000),
+            Default::default()
+        )
+        .await
+        .is_err());
     assert!(!store.renew(&lease).await.unwrap());
     assert!(store.complete(&lease, "stale").await.is_err());
 }

@@ -609,6 +609,20 @@ impl SessionToolContext {
         self
     }
 
+    /// Avoid cloning entire tool schemas merely to check memory dependencies.
+    pub(crate) fn memory_tool_names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.visible_tools().map(|t| t.name().to_owned()).collect();
+        if let Some(registry) = &self.external {
+            names.extend(
+                registry
+                    .enabled_external_tools()
+                    .into_iter()
+                    .map(|t| t.name().to_owned()),
+            );
+        }
+        names
+    }
+
     /// Definitions of this context's tools and the enabled external ones, sorted by name.
     pub fn active_definitions(&self) -> Vec<ToolDefinition> {
         let base_defs = self.cached_base_defs.get_or_init(|| {

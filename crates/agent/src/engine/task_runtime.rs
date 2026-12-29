@@ -386,6 +386,18 @@ impl AgentEngine {
 
             (children, request)
         };
+        let allowed = if reviewing {
+            &[][..]
+        } else if coordinating
+            && children
+                .iter()
+                .any(|child| child.status != TaskStatus::Done)
+        {
+            &["tasks"][..]
+        } else {
+            crate::tasks::media::task_tools(&self.pool, t).await?
+        };
+        let tools = Arc::new(self.session_ctx.for_task(allowed));
         let mut evidence = None;
         if let Some(lease) = lease {
             let (memory, shared) = store
@@ -393,6 +405,8 @@ impl AgentEngine {
                     lease,
                     actor,
                     self.jev.as_deref().filter(|j| j.memory_enabled()),
+                    self.pinned_instructions(),
+                    crate::memory::unified::RecallEnvironment::new(&choice.model, &tools),
                 )
                 .await?;
             if let Some(memory) = memory {
@@ -458,18 +472,6 @@ impl AgentEngine {
         config.auto_recovery = false;
         config.acknowledge_tool_work = false;
         config.model_override = Some(choice.model);
-        let allowed = if reviewing {
-            &[][..]
-        } else if coordinating
-            && children
-                .iter()
-                .any(|child| child.status != TaskStatus::Done)
-        {
-            &["tasks"][..]
-        } else {
-            crate::tasks::media::task_tools(&self.pool, t).await?
-        };
-        let tools = Arc::new(self.session_ctx.for_task(allowed));
         if let Some(lease) = lease {
             if !store.renew(lease).await? {
                 return Err(AppError::Conflict("Task superseded".into()));

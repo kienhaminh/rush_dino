@@ -117,7 +117,7 @@ pub async fn undo(
 pub struct PinView {
     #[serde(flatten)]
     pin: PinnedInstruction,
-    /// Whether it fits the delivery budget.
+    /// Whether this standing instruction fits without a topical query.
     delivered: bool,
 }
 

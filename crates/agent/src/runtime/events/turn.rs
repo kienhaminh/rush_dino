@@ -381,6 +381,7 @@ impl BotEvents {
             &mut prior_history,
             &user_content,
             self.turn.memory_jev.as_deref(),
+            crate::memory::unified::RecallEnvironment::new(&active_model, &scoped_ctx),
         )
         .await?;
         let user_msg = Message::new(user_msg_id.clone(), Role::User, user_content.clone());
@@ -603,6 +604,7 @@ impl BotEvents {
             hop_count: message.hop_count,
             turn_provider: Some(provider.clone()),
             turn_model: Some(active_model.to_owned()),
+            memory_tools: std::sync::Arc::downgrade(&scoped_ctx),
             run_pool,
             cancellation_token,
             pause_operator: message

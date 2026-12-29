@@ -638,6 +638,7 @@ mod authority {
             .unwrap();
         PinnedInstructions::new(engine.pool.clone(), 2000)
             .create(NewPin {
+                always_apply: Some(true),
                 text: "SECRET_OFFICE_PIN_NEVER_FOR_CHANNELS".to_owned(),
                 attribute: "style".to_owned(),
                 ..Default::default()
@@ -651,6 +652,7 @@ mod authority {
         PinnedInstructions::new(engine.pool.clone(), 2000)
             .create_scoped(
                 NewPin {
+                    always_apply: Some(true),
                     text: "PERSONAL_MAIN_INSTRUCTION".into(),
                     ..Default::default()
                 },

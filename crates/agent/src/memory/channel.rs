@@ -20,14 +20,15 @@ pub struct Item {
     updated_at: String,
 }
 
-/// Shared by the ambient gate and chat. Instructions cannot be evicted by recent notes.
+/// Shared by the ambient gate and chat. Only chat ranks lessons against
+/// the request. Instructions cannot be evicted by recent notes.
 pub async fn selected_items(pool: &SqlitePool, channel_id: &str) -> Result<Vec<Item>> {
     let items: Vec<Item> = sqlx::query_as(
         "SELECT i.id, i.kind, substr(i.text,1,600) AS text,
                 COALESCE(NULLIF(trim(b.display_name),''), i.written_by) AS written_by, i.updated_at
          FROM channel_memory_items i LEFT JOIN bots b ON b.id=i.written_by
          WHERE i.channel_id=?1 AND (i.kind='instruction' OR i.id IN (
-             SELECT id FROM channel_memory_items WHERE channel_id=?1 AND kind<>'instruction'
+             SELECT id FROM channel_memory_items WHERE channel_id=?1 AND kind NOT IN ('instruction','lesson')
              ORDER BY updated_at DESC, id DESC LIMIT 8))
          ORDER BY CASE i.kind WHEN 'about' THEN 0 WHEN 'decided' THEN 1 WHEN 'instruction' THEN 2
                   WHEN 'open' THEN 3 ELSE 4 END, i.created_at, i.id",
@@ -104,8 +105,19 @@ pub(crate) async fn chat_memory(
     };
     let mut items = selected_items(pool, channel_id).await?;
     if let Some(lessons) = ranked {
-        items.retain(|item| item.kind != "lesson");
         items.extend(lessons);
+    } else if !query.trim().is_empty() {
+        let request = super::unified::words(query);
+        let mut local: Vec<_> = recent_lessons(pool, channel_id)
+            .await?
+            .into_iter()
+            .filter_map(|item| {
+                let score = super::unified::topical_score(&request, "", &item.text);
+                (score > 0).then_some((score, item))
+            })
+            .collect();
+        local.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        items.extend(local.into_iter().take(3).map(|(_, item)| item));
     }
     let header = prompt!(channel.memory);
     let mut message = Message::new(

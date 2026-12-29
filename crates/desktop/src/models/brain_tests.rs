@@ -67,6 +67,9 @@ fn decodes_server_payloads_leniently() {
     )
     .unwrap();
     assert!(!pins.pins[0].delivered);
+    assert_eq!(pins.pins[0].always_apply, None);
+    let topical: PinnedInstruction = serde_json::from_str(r#"{"alwaysApply":false}"#).unwrap();
+    assert_eq!(topical.always_apply, Some(false));
 
     let changes: ChangesResponse = serde_json::from_str(
         r#"{"changes":[{"id":"c1","at":"x","actor":"dreamer","kind":"pin","action":"deleted",

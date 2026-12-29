@@ -67,7 +67,7 @@ impl TurnContext<'_> {
             .last()
             .map(|m| m.content.clone())
             .unwrap_or_default();
-        self.prepare_with_query(pool, pins, history, &query, None)
+        self.prepare_with_query(pool, pins, history, &query, None, Default::default())
             .await
     }
 
@@ -78,6 +78,7 @@ impl TurnContext<'_> {
         history: &mut Vec<Message>,
         query: &str,
         jev: Option<&crate::jev::JevClient>,
+        environment: crate::memory::unified::RecallEnvironment<'_>,
     ) -> Result<Message> {
         let scope = &self.scope;
         let bot = self.bot.id.as_str();
@@ -101,10 +102,9 @@ impl TurnContext<'_> {
         if (personal || group) && !query.trim().is_empty() {
             use crate::memory::unified;
             let scopes = unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await;
-            let items = unified::relevant(pool, &scopes, query, 8, jev, false).await?;
+            let items = unified::relevant(pool, &scopes, query, 8, jev, false, environment).await?;
             let notes: Vec<_> = items
                 .into_iter()
-                .filter(|item| item.kind != "pin")
                 .filter(|item| item.content.chars().count() <= 600)
                 .take(3)
                 .map(|item| item.content)
@@ -149,14 +149,20 @@ impl TurnContext<'_> {
                 &format!("# Environment\n\n{}", environment.join("\n\n")),
             );
         }
-        let pin_body = match scope.audience {
-            Audience::Outside => None,
-            _ if group_turn => None,
-            Audience::Team => pins.section().await?,
-            Audience::Personal | Audience::DesktopMain => pins.section_for(bot).await?,
-        };
-        if let Some(body) = pin_body {
-            append("pins", &crate::pinned_instructions::titled(&body));
+        if !group_turn && !matches!(scope.audience, Audience::Outside) {
+            use crate::pinned_instructions::{render, titled, topical_body};
+            let owner = if personal { bot } else { "" };
+            let applicable = pins.applicable_for(owner, query).await?;
+            let (standing, topical) =
+                applicable.split_at(applicable.partition_point(|p| p.always_apply));
+            if let Some(body) = render(standing) {
+                append("pins", &titled(&body));
+            }
+            if let Some(body) = topical_body(topical, !standing.is_empty()) {
+                let mut msg = Message::new(format!("pins:{bot}"), Role::User, body);
+                msg.is_ephemeral = Some(true);
+                history.insert(0, msg);
+            }
         }
         if let Some(skill) = selected_skills_prompt(self.selected) {
             append("selected-skills", &skill);

@@ -119,6 +119,8 @@ pub struct ToolExecutionContext {
     pub turn_provider: Option<Arc<Provider>>,
     /// Model actually selected for this turn, including its per-chat override.
     pub turn_model: Option<String>,
+    /// Weak so a memory lookup cannot keep a session's tool implementations alive.
+    pub memory_tools: std::sync::Weak<crate::tool_registry::SessionToolContext>,
     /// Runtime SQLite pool for active-run abort checks & steering injection during the turn.
     pub run_pool: Option<Arc<SqlitePool>>,
     /// Event-driven cancellation signal for the active run and its descendants.
