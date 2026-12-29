@@ -2563,12 +2563,21 @@ async fn operator_group_greeting_reaches_each_speaking_seat_once() {
         assert!(items.iter().all(|item| item["agentId"] == bot), "{traces}");
     }
     for turn in &turns {
-        assert!(turn["messages"].as_array().unwrap().iter().any(|message| {
-            matches!(message["role"].as_str(), Some("system" | "developer"))
-                && support::text_of(message).contains("group's language and tone")
-                && support::text_of(message)
-                    .contains("Members may join in their own voice or listen")
-        }));
+        let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
+        let system = turn["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| matches!(message["role"].as_str(), Some("system" | "developer")))
+            .map(support::text_of)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(system.matches(shared).count(), 1);
+        assert_eq!(system.matches("return exactly [NO_REPLY]").count(), 1);
+        assert!(!system.contains("After a confirmed save"));
+        assert!(!system.contains("In this Telegram DM"));
+        assert!(system.contains("group's language and tone"));
+        assert!(system.contains("Members may join in their own voice or listen"));
     }
     for (seat, account) in [
         ("lead", "@rushdino_test_bot"),

@@ -1544,7 +1544,7 @@ async fn bot_profiles_validate_effective_values_and_refuse_stale_edits() {
         "## Approach\n\nEdit.\n\n# Identity\n\nAnother name.",
         "## Responsibilities\n\nCheck each claim.\n\n## Responsibilities\n\nEdit.",
         "# Environment\n\nLocal only.",
-        "# Tools and Skills\n\nLocal only.",
+        "# Collaboration\n\nLocal only.",
     ] {
         let (status, detail) =
             send_json(&app, Method::PATCH, &path, json!({"systemPrompt":invalid})).await;

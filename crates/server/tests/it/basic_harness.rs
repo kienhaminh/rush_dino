@@ -54,24 +54,21 @@ fn assert_main_chat_prompt(system: &str) {
             "# Identity",
             "# Operating Principles",
             "# Understanding the Request",
-            "# Planning and Confirmation",
-            "# Learning and judgment",
             "# Collaboration",
-            "# Delivery",
-            "# Tools and Skills",
+            "# Learning and judgment",
             "# Communication",
             "# Environment"
         ]
     );
     let shared = rushdino_agent::system_prompt::SYSTEM_PROMPT.trim();
     assert_eq!(system.matches(shared).count(), 1);
-    assert_eq!(system.matches("Ask for confirmation and wait").count(), 1);
     assert_eq!(
         system
-            .matches("Verify the save, then send the link")
+            .matches("Start clear requests and assigned Board tasks directly")
             .count(),
         1
     );
+    assert_eq!(system.matches("After a confirmed save").count(), 1);
     let (identity, environment) = system.split_once(shared).unwrap();
     let instructions = rushdino_common::bot_identity::MAIN_INSTRUCTIONS.trim();
     assert_eq!(identity.matches(instructions).count(), 1);
@@ -301,11 +298,11 @@ async fn main_can_delegate_without_group_chat() {
     .await;
     let (_, request) = h.tool_request("desktop", "bot_search", json!({})).await;
     let guide = system_text(&request);
-    assert!(guide.contains("Delegate distinct outcomes through tasks"));
-    assert!(guide.contains("Use messages and mentions for discussion"));
+    assert!(guide.contains("Use tasks for assignments"));
+    assert!(guide.contains("messages for discussion"));
     assert!(!guide.contains("team_room"));
     assert!(!guide.contains("reuse a suitable group"));
-    assert!(guide.contains("obtain required approvals"));
+    assert!(guide.contains("Obtain required approvals"));
     assert!(tool_names(&request).iter().any(|name| name == "tasks"));
     let tasks = request["tools"]
         .as_array()

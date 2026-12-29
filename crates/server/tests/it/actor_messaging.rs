@@ -455,7 +455,7 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     assert_eq!(reviewer_system.matches(shared).count(), 1);
     assert_eq!(
         reviewer_system
-            .matches("Ask for confirmation and wait")
+            .matches("Start clear requests and assigned Board tasks directly")
             .count(),
         1
     );
@@ -466,6 +466,8 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     assert!(identity.contains(reviewer["temperament"].as_str().unwrap()));
     assert!(!reviewer_system.contains("## Role"));
     assert!(!reviewer_system.contains("# Environment"));
+    assert!(!reviewer_system.contains("After a confirmed save"));
+    assert!(!reviewer_system.contains("## Chief of Staff"));
     assert!(
         !reviewer_system.contains("verify-work"),
         "{reviewer_system}"
@@ -502,6 +504,11 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
         })
     })
     .await;
+    let analyst_system = text_of(&analyst_req["messages"][0]);
+    assert_eq!(analyst_system.matches(shared).count(), 1);
+    assert!(!analyst_system.contains(REVIEW));
+    assert!(!analyst_system.contains("## Chief of Staff"));
+    assert!(!analyst_system.contains("# Environment"));
     let analyst_user = text_of(analyst_req["messages"].as_array().unwrap().last().unwrap());
     assert!(!analyst_req["messages"].to_string().contains("Log analyst"));
     assert!(analyst_user.contains("delivered back to"), "{analyst_user}");

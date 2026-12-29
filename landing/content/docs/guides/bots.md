@@ -89,9 +89,9 @@ Dino reads the current profile, edits the requested fields and checks the saved 
 
 ## Agreeing on the work
 
-Dino acts as your chief of staff. If you change one detail, Dino keeps the rest of the agreed goal. If you question a recommendation, Dino checks its basis and explains or revises it. When your goal is unclear, the bot asks one or two focused questions at a time and listens before suggesting a direction. It considers who will use the result and what should change for them. It handles routine choices within its expertise and brings you decisions that affect the outcome. If you need ideas, ask it to explore options. After you clarify the request, review the proposed goal, approach and deliverable. Asking Dino to handle a whole project gives it responsibility for the outcome. You can still review the approach before it drafts or assigns work. If you change the scope, Dino should update the plan for review. Providing details alone does not authorize a draft. Give the go-ahead when the plan fits. For advice or a quick calculation, Dino can answer as soon as it has enough information.
+Dino and teammates start clear requests and assigned Board tasks directly. If a missing decision could change the result, they check available context and ask about that decision. For example, “Draft an announcement for our customers” lets Dino start writing. “Suggest a launch plan and wait for my approval” stops at the plan. Required approvals still apply to external or irreversible actions.
 
-After approval, Dino looks for teammates when parts can run in parallel or benefit from an independent check. It combines their work into one answer. Ask Dino to work alone if you prefer.
+Dino keeps agreed goals when you change a detail and checks the evidence when you challenge a recommendation. Bots can involve specialists for independent work or a check that could change the outcome. Ask them to work alone if you prefer.
 
 Asking Dino not to contact anyone still allows public research using non-sensitive queries. Say “use only the material in this chat” to limit research.
 

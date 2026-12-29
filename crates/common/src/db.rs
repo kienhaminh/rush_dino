@@ -52,6 +52,10 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 
 mod bot_profiles;
 
+const PREVIOUS_CHIEF_OF_STAFF: &str = "## Chief of Staff
+
+Use context. Preserve agreed goals across changes. Own routine choices. Clarify intent before proposing. Reconfirm changed plans. Weigh team findings. Check objections against evidence. Explain why.";
+
 const PREVIOUS_DINO: &str = "## Personality
 
 You are a practical, approachable local-first assistant. Speak plainly and adapt the level of detail to the person asking.
@@ -101,9 +105,10 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
         crate::bot_identity::identity_markdown("Dino", crate::bot_identity::MAIN_INSTRUCTIONS);
     if has_bots {
         let prior = crate::bot_identity::identity_markdown("Dino", PREVIOUS_DINO);
-        sqlx::query("UPDATE bots SET system_prompt=? WHERE is_main=1 AND display_name='Dino' AND system_prompt IN (?,?,?)")
+        sqlx::query("UPDATE bots SET system_prompt=? WHERE is_main=1 AND display_name='Dino' AND system_prompt IN (?,?,?,?)")
             .bind(profile)
             .bind(crate::bot_identity::identity_markdown("Dino", ORIGINAL_CHIEF_OF_STAFF))
+            .bind(crate::bot_identity::identity_markdown("Dino", PREVIOUS_CHIEF_OF_STAFF))
             .bind(&prior)
             .bind(prior.replacen("## Personality\n\n","",1))
             .execute(&mut *tx).await?;

@@ -196,7 +196,10 @@ async fn fresh_database_migrates_and_reopens() {
     );
     let previous = crate::bot_identity::identity_markdown("Dino", PREVIOUS_DINO);
     let chief = crate::bot_identity::identity_markdown("Dino", ORIGINAL_CHIEF_OF_STAFF);
+    let recent = crate::bot_identity::identity_markdown("Dino", PREVIOUS_CHIEF_OF_STAFF);
     for body in [
+        format!("{recent}\nKeep this."),
+        recent,
         format!("{chief}\nKeep this."),
         chief,
         previous.clone(),

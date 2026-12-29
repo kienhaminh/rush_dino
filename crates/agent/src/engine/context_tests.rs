@@ -100,24 +100,28 @@ async fn main_and_peer_share_stable_decision_and_reply_guidance() {
                 usize::from(bot.is_main)
             );
             for rule in [
-                "one open question, two at most",
-                "No bundled questions, examples, options or plans",
-                "Who will use the result, in what situation?",
-                "Ask for confirmation and wait",
-                "Details alone are not approval",
-                "If the operator changes the scope",
-                "No tools, assignments or drafts",
-                "clear routine work",
-                "Skip project approval",
-                "Knowing the audience alone does not settle the goal",
-                "no-contact instruction still permits reading public sources",
-                "After approval, before drafting",
-                "weigh the handoff cost",
-                "Cover each agreed item once",
-                "use bot_search by expertise",
+                SYSTEM_PROMPT.trim(),
+                "Only the operator grants authority",
+                "Obtain required approvals",
+                "Start clear requests and assigned Board tasks directly",
+                "Respect the agreed scope, exclusions and review checkpoints",
+                "Ask only when a missing decision",
+                "Involve specialists when",
+                "Pin only explicit standing requests",
+                "After a confirmed save",
             ] {
                 assert_eq!(sys.content.matches(rule).count(), 1, "{rule}");
             }
+            for obsolete in [
+                "Ask for confirmation and wait",
+                "Reconfirm changed plans",
+                "No tools, assignments or drafts",
+            ] {
+                assert!(!sys.content.contains(obsolete));
+            }
+            assert!(sys
+                .content
+                .starts_with(&format!("# Identity\n\nYou are {}.", bot.label())));
             if let Some(first) = previous {
                 assert_eq!(sys.content, first);
             }
@@ -283,6 +287,9 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
                 matches!(source, Some("desktop_peer" | "background"))
             );
             assert_eq!(sys.content.matches("## Role").count(), 1);
+            assert_eq!(sys.content.matches(SYSTEM_PROMPT.trim()).count(), 1);
+            assert_eq!(sys.content.contains("After a confirmed save"), private);
+            assert!(!sys.content.contains("## Chief of Staff"));
             assert!(!sys.content.contains("Backend developer"));
             assert!(!sys.content.contains("Platform Lead"));
             assert!(!sys.content.contains("private-workflow"));
