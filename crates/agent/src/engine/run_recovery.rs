@@ -200,18 +200,18 @@ pub fn build_main_recovery_prompt(
     let bounded_request = truncate_chars(original_request.trim(), 1200);
     let mode_hint = match kind {
         RecoveryKind::TransientProvider => {
-            include_str!("../../../catalog/prompts/recovery/transient.md")
+            rushdino_common::prompt!(failure.transient)
         }
         RecoveryKind::IterationLimit => {
-            include_str!("../../../catalog/prompts/recovery/limit.md")
+            rushdino_common::prompt!(failure.limit)
         }
         RecoveryKind::LoopStall => {
-            include_str!("../../../catalog/prompts/recovery/stall.md")
+            rushdino_common::prompt!(failure.stall)
         }
-        RecoveryKind::RuntimeStep => include_str!("../../../catalog/prompts/recovery/runtime.md"),
+        RecoveryKind::RuntimeStep => rushdino_common::prompt!(failure.runtime),
     };
     format!(
-        include_str!("../../../catalog/prompts/recovery/main.md"),
+        rushdino_common::prompt!(failure.main),
         failed_run_id = failed_run_id,
         mode_hint = mode_hint,
         error_summary = error_summary,

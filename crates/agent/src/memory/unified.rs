@@ -596,7 +596,7 @@ mod semantic_tests {
         assert_eq!(retrieve(prompt).await.unwrap()[0].id, "one");
         assert_eq!(
             rx.try_recv().unwrap(),
-            json!({"query":prompt,"task":include_str!("../../../catalog/prompts/jobs/judge/memory.md"),"notes":{"m0":"Lời thoại. Chỉ nhận xét cách nói"}})
+            json!({"query":prompt,"task":rushdino_common::prompt!(judge_memory.memory),"notes":{"m0":"Lời thoại. Chỉ nhận xét cách nói"}})
         );
         assert_eq!(retrieve("implicit").await.unwrap()[0].id, "one");
         assert!(retrieve("Lời thoại exception").await.unwrap().is_empty());

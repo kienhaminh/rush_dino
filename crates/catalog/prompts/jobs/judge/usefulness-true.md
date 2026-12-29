@@ -1,1 +1,0 @@
-The result advances the task or supplies relevant evidence, including evidence of absence or an actionable blocker.

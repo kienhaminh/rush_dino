@@ -221,7 +221,7 @@ async fn run_protocol(
                 "ephemeral": true,
                 "sandbox": "read-only",
                 "approvalPolicy": "never",
-                "baseInstructions": include_str!("../../../../catalog/prompts/media/codex-system.md"),
+                "baseInstructions": rushdino_common::prompt!(codex.system),
                 "runtimeWorkspaceRoots": [cwd],
                 "environments": [],
                 "disabledPluginIds": [],
@@ -236,18 +236,16 @@ async fn run_protocol(
         .to_owned();
 
     let mut request = format!(
-        include_str!("../../../../catalog/prompts/media/codex-request.md"),
+        rushdino_common::prompt!(codex.request),
         resolution = resolution
     );
     if let Some(aspect_ratio) = aspect_ratio {
         request.push_str(&format!(
-            include_str!("../../../../catalog/prompts/media/codex-ratio.md"),
+            concat!(" ", rushdino_common::prompt!(codex.ratio)),
             aspect_ratio = aspect_ratio
         ));
     }
-    request.push_str(include_str!(
-        "../../../../catalog/prompts/media/codex-input.md"
-    ));
+    request.push_str(concat!("\n\n", rushdino_common::prompt!(codex.input), "\n"));
     request.push_str(prompt);
     if let Some(trace) = rushdino_agent::tracing::scope::current() {
         trace.record_bot_service("provider:openai").await;

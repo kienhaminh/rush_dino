@@ -6,12 +6,12 @@ Edit the files here and rebuild the server. Rust embeds the Markdown and compile
 
 | Start here | What it controls |
 | --- | --- |
-| [System](prompts/system.md) · [Chat assembly](prompts/chat/README.md) | Shared rules, identity, Main and teammate guidance, groups, channels and delivery |
-| [Tool guidance](prompts/tools/) | Git rules, tool search results and capability guidance |
+| [System](prompts/system.md) · [Chat assembly](prompts/README.md) | Shared rules, identity, Main and teammate guidance, groups, channels and delivery |
+| [Tool guidance](prompts/tools.md) | Git rules, tool search results and capability guidance |
 | [Recovery](prompts/recovery/) | Retry, interruption and teammate failure messages |
-| [Background jobs](prompts/jobs/README.md) | Compaction, authorization, Heartbeat, web extraction, Dreaming and evaluations |
+| [Background jobs](prompts/README.md#background-and-auxiliary-prompts) | Compaction, authorization, Heartbeat, web extraction, Dreaming and evaluations |
 | [Media](prompts/media/) | Image worker instructions and dictation |
-| [Provider prompts](prompts/providers/) | Provider-specific identity, kept out of the shared chat prompt |
+| [Provider prompts](prompts/providers.md) | Provider-specific identity, kept out of the shared chat prompt |
 | [Bundled skills](skills/) | Versioned skill packages installed into the operator's home and loaded separately |
 
 [TurnContext::prepare](../agent/src/engine/context.rs) selects and orders the chat fragments. Preserve whitespace and format placeholders when editing templates. Names, personality overrides, pins, selected skills, workspace context and other live data come from the current turn or storage.

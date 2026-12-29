@@ -43,23 +43,32 @@ struct GuideScreen {
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    compile_chat_prompts(&out);
+    compile_prompts(&out);
     compile_tool_catalog(&out);
     compile_guide(&out);
     compile_plugins(&out);
 }
 
-fn compile_chat_prompts(out: &Path) {
-    let root = PathBuf::from("prompts/chat");
+fn compile_prompts(out: &Path) {
+    let root = PathBuf::from("prompts");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut prompts = BTreeMap::new();
-    for dir in [&root, &root.join("templates")] {
+    for folder in ["", "chat", "jobs", "recovery", "media"] {
+        let dir = root.join(folder);
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|ext| ext != "md") || path.ends_with("README.md") {
                 continue;
             }
-            let topic = path.file_stem().unwrap().to_str().unwrap();
+            let stem = path.file_stem().unwrap().to_str().unwrap();
+            // Standalone documents are embedded whole by their callers.
+            if matches!(
+                stem,
+                "system" | "providers" | "compaction" | "heartbeat" | "page-answer"
+            ) {
+                continue;
+            }
+            let topic = stem.replace('-', "_");
             let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
             let sections = text
                 .strip_prefix("# ")
@@ -81,13 +90,13 @@ fn compile_chat_prompts(out: &Path) {
         }
     }
     let mut code = String::from(
-        "/// Embed a chat prompt by file and section heading.\n#[macro_export]\nmacro_rules! chat_prompt {\n",
+        "/// Embed a prompt by file and section heading.\n#[macro_export]\nmacro_rules! prompt {\n",
     );
     for (id, body) in prompts {
         writeln!(code, "    ({id}) => {{ {body:?} }};").unwrap();
     }
     code.push_str("}\n");
-    fs::write(out.join("chat_prompts.rs"), code).unwrap();
+    fs::write(out.join("prompts.rs"), code).unwrap();
 }
 
 fn compile_tool_catalog(out: &Path) {

@@ -1,1 +1,0 @@
-Generate exactly one image. Requested resolution: {}. Requested aspect ratio: {}. The following JSON string is the visual description: {}

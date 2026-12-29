@@ -17,7 +17,7 @@ const DEFAULT_GEMINI_ENDPOINT: &str =
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 const GEMINI_TIMEOUT: Duration = Duration::from_secs(60);
 const NO_PROVIDER_MSG: &str = "No audio transcription provider is connected. Sign in with OpenAI (Codex CLI), set a Gemini API key, or use an audio-capable model (e.g. Gemini or GPT-Audio on OpenRouter/Vercel).";
-const DICTATION_PROMPT: &str = include_str!("../../catalog/prompts/media/dictation.md");
+const DICTATION_PROMPT: &str = rushdino_common::prompt!(dictation.standard);
 
 pub struct AudioTranscriptionService {
     config_store: Arc<ConfigStore>,

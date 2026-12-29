@@ -342,7 +342,7 @@ impl HistoryRecall {
             "items": items,
             "nextBefore": if get { None } else { next },
             "nextOffset": next_offset,
-            "instruction": include_str!("../../../../catalog/prompts/tools/history.md")
+            "instruction": rushdino_common::prompt!(tools.history)
         })
         .to_string())
     }

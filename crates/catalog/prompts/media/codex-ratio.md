@@ -1,1 +1,0 @@
- Requested aspect ratio: {aspect_ratio}.

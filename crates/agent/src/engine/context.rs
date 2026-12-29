@@ -118,7 +118,7 @@ impl TurnContext<'_> {
                 let mut msg = Message::new(
                     format!("memory:{bot}"),
                     Role::User,
-                    format!(chat_prompt!(teamwork.memory), serde_json::json!(notes)),
+                    format!(chat_prompt!(context.memory), serde_json::json!(notes)),
                 );
                 msg.is_ephemeral = Some(true);
                 history.insert(0, msg);
@@ -129,7 +129,7 @@ impl TurnContext<'_> {
             if let crate::space_binding::SpaceBinding::LegacyPinnedFolder { root, .. } = scope.space
             {
                 if !root.as_os_str().is_empty() {
-                    environment.push(format!(chat_prompt!(space.folder), root.display()));
+                    environment.push(format!(chat_prompt!(context.folder), root.display()));
                 }
             }
         }

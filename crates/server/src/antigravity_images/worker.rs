@@ -7,7 +7,7 @@ use serde_json::json;
 use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path, time::Duration};
 use tokio::io::AsyncReadExt;
 
-const AGENT: &str = include_str!("../../../catalog/prompts/media/antigravity-agent.md");
+const AGENT: &str = concat!(rushdino_common::prompt!(antigravity.agent), "\n");
 const GUARD: &str = r#"set -eu
 payload="$TMPDIR/guard-input-$$"
 /bin/cat > "$payload"
@@ -140,7 +140,7 @@ pub(super) async fn generate(
         write_denied: vec![assets.clone(), guard.clone()],
     };
     let prompt = format!(
-        include_str!("../../../catalog/prompts/media/antigravity-request.md"),
+        rushdino_common::prompt!(antigravity.request),
         request.resolution,
         request.aspect_ratio.as_deref().unwrap_or("model default"),
         json!(request.prompt)

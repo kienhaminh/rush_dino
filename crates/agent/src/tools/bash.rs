@@ -97,7 +97,7 @@ const NOT_IN_FILE_CHATS: [&str; 3] = ["process", "async_after_ms", "widen"];
 
 /// Describes bash for the chat of a My Space file, where it runs checks and nothing else.
 pub(crate) fn for_file_chat(bash: &mut rushdino_providers::types::ToolDefinition) {
-    bash.description = include_str!("../../../catalog/prompts/tools/bash-file-chat.md").into();
+    bash.description = rushdino_common::prompt!(tools.bash_file_chat).into();
     if let Some(fields) = bash.parameters["properties"].as_object_mut() {
         for name in NOT_IN_FILE_CHATS {
             fields.remove(name);
@@ -136,7 +136,7 @@ impl TypedTool for ShellExecTool {
     const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::BASH;
 
     fn prompt_guide(&self) -> Option<&str> {
-        Some(include_str!("../../../catalog/prompts/tools/git.md"))
+        Some(rushdino_common::prompt!(tools.git))
     }
 
     fn metadata(&self) -> ToolMetadata {

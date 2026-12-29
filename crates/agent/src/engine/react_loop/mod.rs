@@ -277,7 +277,7 @@ async fn drive(
             let mut note = Message::new(
                 Uuid::new_v4().to_string(),
                 Role::User,
-                include_str!("../../../../catalog/prompts/recovery/final-step.md"),
+                rushdino_common::prompt!(execution.final_step),
             );
             note.is_ephemeral = Some(true);
             messages.push(note);
@@ -392,7 +392,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    include_str!("../../../../catalog/prompts/recovery/empty-call.md"),
+                    rushdino_common::prompt!(execution.empty_call),
                 );
                 reminder.is_ephemeral = Some(true);
                 continuation_messages.push(reminder);
@@ -459,7 +459,7 @@ async fn drive(
             let mut instruction = Message::new(
                 Uuid::new_v4().to_string(),
                 Role::User,
-                include_str!("../../../../catalog/prompts/recovery/continue.md"),
+                rushdino_common::prompt!(execution.continue),
             );
             instruction.is_ephemeral = Some(true);
             continuation_messages.push(instruction);
@@ -477,7 +477,7 @@ async fn drive(
                 let mut reminder = Message::new(
                     Uuid::new_v4().to_string(),
                     Role::User,
-                    include_str!("../../../../catalog/prompts/recovery/memory.md"),
+                    rushdino_common::prompt!(execution.memory),
                 );
                 reminder.is_ephemeral = Some(true);
                 messages.push(reminder);
@@ -718,7 +718,7 @@ async fn drive_cli_headless(
                 request.messages.push(Message::new(
                     Uuid::new_v4().to_string(),
                     Role::System,
-                    include_str!("../../../../catalog/prompts/recovery/steering-cli.md"),
+                    rushdino_common::prompt!(steering.cli),
                 ));
             }
         }
@@ -766,7 +766,7 @@ async fn drive_cli_headless(
         let mut note = Message::new(
             Uuid::new_v4().to_string(),
             Role::User,
-            include_str!("../../../../catalog/prompts/recovery/steering-follow-up.md"),
+            rushdino_common::prompt!(steering.follow_up),
         );
         note.is_ephemeral = Some(true);
         messages.push(note);

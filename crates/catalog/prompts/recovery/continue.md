@@ -1,1 +1,0 @@
-[runtime context — ephemeral] The previous response reached its output limit. Continue from the exact text boundary without repeating earlier text or messages already sent through send_user. No tools from the interrupted response executed; regenerate any needed calls in full. Earlier completed tools and their results remain valid; do not repeat those calls.

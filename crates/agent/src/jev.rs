@@ -25,10 +25,10 @@ pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
             "needs_bot_response".to_owned(),
             json!({
                 "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed.md"),
+                "instructions": rushdino_common::prompt!(judge_channel.needed),
                 "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-needed-false.md")
+                    "true": rushdino_common::prompt!(judge_channel.needed_true),
+                    "false": rushdino_common::prompt!(judge_channel.needed_false)
                 }
             }),
         ),
@@ -36,10 +36,10 @@ pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
             "allowed_by_agreements".to_owned(),
             json!({
                 "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements.md"),
+                "instructions": rushdino_common::prompt!(judge_channel.agreements),
                 "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-agreements-false.md")
+                    "true": rushdino_common::prompt!(judge_channel.agreements_true),
+                    "false": rushdino_common::prompt!(judge_channel.agreements_false)
                 }
             }),
         ),
@@ -47,10 +47,10 @@ pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
             "has_relevant_knowledge".to_owned(),
             json!({
                 "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge.md"),
+                "instructions": rushdino_common::prompt!(judge_channel.knowledge),
                 "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-knowledge-false.md")
+                    "true": rushdino_common::prompt!(judge_channel.knowledge_true),
+                    "false": rushdino_common::prompt!(judge_channel.knowledge_false)
                 }
             }),
         ),
@@ -60,10 +60,10 @@ pub fn channel_reply_questions(has_teammates: bool) -> BTreeMap<String, Value> {
             "teammate_better_suited".to_owned(),
             json!({
                 "type": "noul",
-                "instructions": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate.md"),
+                "instructions": rushdino_common::prompt!(judge_channel.teammate),
                 "criteria": {
-                    "true": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate-true.md"),
-                    "false": include_str!("../../catalog/prompts/jobs/judge/channel-reply-teammate-false.md")
+                    "true": rushdino_common::prompt!(judge_channel.teammate_true),
+                    "false": rushdino_common::prompt!(judge_channel.teammate_false)
                 }
             }),
         );
@@ -155,7 +155,7 @@ impl JevClient {
     }
 
     async fn filter_memory(&self, query: &str, candidates: &[String]) -> Result<Vec<f64>> {
-        const TASK: &str = include_str!("../../catalog/prompts/jobs/judge/memory.md");
+        const TASK: &str = rushdino_common::prompt!(judge_memory.memory);
         // Short request-local labels keep database identifiers out of the payload.
         let mut notes = BTreeMap::new();
         let mut questions = BTreeMap::new();
@@ -192,7 +192,7 @@ impl JevClient {
                 "type": "noul",
                 "instructions": {
                     "note": candidates[index],
-                    "question": include_str!("../../catalog/prompts/jobs/judge/memory-review.md").trim()
+                    "question": concat!(rushdino_common::prompt!(judge_memory.memory_review), "\n").trim()
                 }
             }))
         }).collect();
@@ -225,10 +225,10 @@ impl JevClient {
                 "relevance".to_owned(),
                 json!({
                     "type": "noul",
-                    "instructions": include_str!("../../catalog/prompts/jobs/judge/relevance.md"),
+                    "instructions": rushdino_common::prompt!(judge_tools.relevance),
                     "criteria": {
-                        "true": include_str!("../../catalog/prompts/jobs/judge/relevance-true.md"),
-                        "false": include_str!("../../catalog/prompts/jobs/judge/relevance-false.md")
+                        "true": rushdino_common::prompt!(judge_tools.relevance_true),
+                        "false": rushdino_common::prompt!(judge_tools.relevance_false)
                     }
                 }),
             ),
@@ -236,10 +236,10 @@ impl JevClient {
                 "arguments".to_owned(),
                 json!({
                     "type": "noul",
-                    "instructions": include_str!("../../catalog/prompts/jobs/judge/arguments.md"),
+                    "instructions": rushdino_common::prompt!(judge_tools.arguments),
                     "criteria": {
-                        "true": include_str!("../../catalog/prompts/jobs/judge/arguments-true.md"),
-                        "false": include_str!("../../catalog/prompts/jobs/judge/arguments-false.md")
+                        "true": rushdino_common::prompt!(judge_tools.arguments_true),
+                        "false": rushdino_common::prompt!(judge_tools.arguments_false)
                     }
                 }),
             ),
@@ -247,10 +247,10 @@ impl JevClient {
                 "usefulness".to_owned(),
                 json!({
                     "type": "noul",
-                    "instructions": include_str!("../../catalog/prompts/jobs/judge/usefulness.md"),
+                    "instructions": rushdino_common::prompt!(judge_tools.usefulness),
                     "criteria": {
-                        "true": include_str!("../../catalog/prompts/jobs/judge/usefulness-true.md"),
-                        "false": include_str!("../../catalog/prompts/jobs/judge/usefulness-false.md")
+                        "true": rushdino_common::prompt!(judge_tools.usefulness_true),
+                        "false": rushdino_common::prompt!(judge_tools.usefulness_false)
                     }
                 }),
             ),
@@ -290,10 +290,10 @@ impl JevClient {
                         format!("candidate_{index}"),
                         json!({
                             "type": "noul",
-                            "instructions": format!(include_str!("../../catalog/prompts/jobs/judge/candidate.md"), index = index),
+                            "instructions": format!(rushdino_common::prompt!(judge_tools.candidate), index = index),
                             "criteria": {
-                                "true": include_str!("../../catalog/prompts/jobs/judge/candidate-true.md"),
-                                "false": include_str!("../../catalog/prompts/jobs/judge/candidate-false.md")
+                                "true": rushdino_common::prompt!(judge_tools.candidate_true),
+                                "false": rushdino_common::prompt!(judge_tools.candidate_false)
                             }
                         }),
                     )

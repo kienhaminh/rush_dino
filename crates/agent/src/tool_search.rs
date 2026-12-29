@@ -146,14 +146,12 @@ impl TypedTool for Search {
                 })
                 .collect();
             return Ok(
-                json!({"candidates":candidates,"hint":include_str!("../../catalog/prompts/tools/ambiguous.md")}),
+                json!({"candidates":candidates,"hint":rushdino_common::prompt!(tools.ambiguous)}),
             );
         }
         let indices = ranked.load();
         if indices.is_empty() {
-            return Ok(
-                json!({"loaded":[], "hint":include_str!("../../catalog/prompts/tools/miss.md")}),
-            );
+            return Ok(json!({"loaded":[], "hint":rushdino_common::prompt!(tools.miss)}));
         }
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
         for &i in indices {
