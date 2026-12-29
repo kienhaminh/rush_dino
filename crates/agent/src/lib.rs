@@ -7,7 +7,6 @@ pub use memory::pinned_instructions;
 pub use memory::recall;
 pub(crate) use memory::repo_context;
 pub use memory::scope as memory_scope;
-pub use memory::task_memory as agent_task_memory;
 pub use sandbox::space_binding::{self, SpaceBinding};
 pub mod safety;
 pub use safety::action_origin;

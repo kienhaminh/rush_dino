@@ -9,5 +9,4 @@ pub mod pinned_instructions;
 pub mod recall;
 pub(crate) mod repo_context;
 pub mod scope;
-pub mod task_memory;
 pub mod unified;

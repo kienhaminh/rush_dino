@@ -82,16 +82,13 @@ async fn files_become_scoped_rows_and_are_renamed_once() {
         "a bot's private files must not become General Memory"
     );
 
-    let memory = AgentTaskMemory::new(std::sync::Arc::new(pool.clone()));
-    assert_eq!(
-        memory
-            .current_seat_note("scout")
-            .await
-            .unwrap()
-            .map(|note| note.text)
-            .as_deref(),
-        Some("Prefer primary RFC drafts.")
-    );
+    let archived: String = sqlx::query_scalar(
+        "SELECT text FROM bot_notes WHERE bot_id='scout' AND version=1 AND source='import'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(archived, "Prefer primary RFC drafts.");
     let notes = super::super::unified::search(&pool, &["bot:scout".into()], "draft", 5)
         .await
         .unwrap();
@@ -201,4 +198,12 @@ async fn a_link_out_of_the_home_is_never_read() {
         ImportReport::default()
     );
     assert!(outside.path().join("secret.md").exists());
+}
+
+#[test]
+fn rejects_invalid_legacy_bot_names() {
+    for name in ["../escape", "a/b", r"a\b", "", ".hidden", "a\nb"] {
+        assert!(validate_name(name).is_err());
+    }
+    assert!(validate_name("scout").is_ok());
 }

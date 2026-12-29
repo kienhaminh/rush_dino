@@ -18,10 +18,27 @@ use sha2::{Digest, Sha256};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use walkdir::WalkDir;
 
-use crate::agent_task_memory::{AgentTaskMemory, TASK_ENTRY_MAX_CHARS};
 use rushdino_common::text::truncate_chars;
 
 const IMPORTED_SUFFIX: &str = "imported";
+
+const TASK_ENTRY_MAX_CHARS: usize = 200;
+
+/// Rejects an empty bot id or one with a path or control character.
+fn validate_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+        || name.starts_with('.')
+        || name.chars().any(char::is_control)
+    {
+        return Err(AppError::Validation(format!(
+            "invalid agent name for memory import: {name:?}"
+        )));
+    }
+    Ok(())
+}
 
 /// What one import moved into SQLite.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -184,7 +201,7 @@ fn find_files(home: &Path) -> Vec<Found> {
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .filter_map(|entry| {
                 let bot = entry.file_name().to_str()?.to_owned();
-                AgentTaskMemory::validate_name(&bot).ok()?;
+                validate_name(&bot).ok()?;
                 let path = entry.path().join(file);
                 regular_file(&path).then_some((bot, path))
             })

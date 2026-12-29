@@ -559,9 +559,6 @@ impl AgentManager {
                     "UPDATE routines SET enabled=0, next_run_at=NULL WHERE agent_id=? AND enabled=1",
                     "UPDATE pinned_instructions SET removed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                      WHERE scope_owner=? AND removed_at IS NULL AND superseded_by IS NULL",
-                    "INSERT INTO bot_notes (bot_id,version,text,source,created_at)
-                     SELECT bot_id,version+1,'','operator',strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                     FROM bot_notes WHERE bot_id=? ORDER BY version DESC LIMIT 1",
                 ] {
                     sqlx::query(statement).bind(name).execute(&mut *tx).await?;
                 }
@@ -821,11 +818,15 @@ mod deletion_tests {
         let original = manager.get("pm").unwrap();
         let old_id = &original.id;
         sqlx::query("INSERT INTO routines(id,agent_id,name,prompt,created_at,updated_at) VALUES('r',?,'name','task','now','now')").bind(old_id).execute(pool.as_ref()).await.unwrap();
-        let notes = crate::agent_task_memory::AgentTaskMemory::new(pool.clone());
-        notes
-            .save_bot_memory(old_id, "Old role", "self")
-            .await
-            .unwrap();
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
+             VALUES ('private',?1,'bot:' || ?1,'Old role','fixture','now'),
+                    ('shared',?1,'general','Shared guidance','fixture','now')",
+        )
+        .bind(old_id)
+        .execute(pool.as_ref())
+        .await
+        .unwrap();
         let snapshot = PeerIdentity::roster(pool.as_ref()).await.unwrap();
         manager.delete_bot("pm").await.unwrap();
         assert!(matches!(
@@ -855,10 +856,20 @@ mod deletion_tests {
             .await
             .unwrap();
         assert!(!enabled);
-        assert_eq!(
-            notes.current_seat_note(old_id).await.unwrap().unwrap().text,
-            ""
-        );
+        let remaining: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM memory_items WHERE owner=? AND kind='lesson'")
+                .bind(old_id)
+                .fetch_all(pool.as_ref())
+                .await
+                .unwrap();
+        assert_eq!(remaining, ["shared"]);
+        let previous: String = sqlx::query_scalar(
+            "SELECT content FROM memory_lesson_versions WHERE id='private' AND version=1",
+        )
+        .fetch_one(pool.as_ref())
+        .await
+        .unwrap();
+        assert_eq!(previous, "Old role");
     }
 
     #[tokio::test]
