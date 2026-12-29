@@ -6,7 +6,7 @@ The [tool registry](../../agent/src/tool_registry.rs) selects the initial menu f
 
 ## Editing templates
 
-The [build script](../build.rs) compiles each top-level heading into a string literal. For example, `# Arguments true` in [judge-tools.md](jobs/judge-tools.md) becomes `rushdino_common::prompt!(judge_tools.arguments_true)`. Chat callers can use the same macro as `chat_prompt!`. Use a unique file stem and preserve format placeholders. Section bodies are trimmed. Keep any required outer whitespace at the call site with `concat!`.
+The [build script](../build.rs) compiles each top-level heading into a string literal. For example, `# Arguments true` in [judge-tools.md](jobs/judge-tools.md) becomes `rushdino_common::prompt!(judge_tools.arguments_true)`. Use `prompt!` for both chat and background tasks. Use a unique file stem and preserve format placeholders. Section bodies are trimmed. Keep any required outer whitespace at the call site with `concat!`.
 
 System, provider, compaction, heartbeat, page answer and authorization prompts are embedded whole with `include_str!`. Rebuild after editing.
 

@@ -187,15 +187,22 @@ impl JevClient {
 
         // Isolate each borderline note from competing projects. The second
         // response uses fresh labels in rank order, not the original indices.
-        let questions = review.iter().enumerate().map(|(rank, &index)| {
-            (format!("m{rank}"), json!({
-                "type": "noul",
-                "instructions": {
-                    "note": candidates[index],
-                    "question": concat!(rushdino_common::prompt!(judge_memory.memory_review), "\n").trim()
-                }
-            }))
-        }).collect();
+        let questions = review
+            .iter()
+            .enumerate()
+            .map(|(rank, &index)| {
+                (
+                    format!("m{rank}"),
+                    json!({
+                        "type": "noul",
+                        "instructions": {
+                            "note": candidates[index],
+                            "question": rushdino_common::prompt!(judge_memory.memory_review)
+                        }
+                    }),
+                )
+            })
+            .collect();
         let response = self
             .evaluate_once(json!({"query":query,"task":TASK}), &questions)
             .await?;

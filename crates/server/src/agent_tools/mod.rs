@@ -109,3 +109,17 @@ fn yaml_matches_tool_arguments() {
     check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();
 }
+
+#[test]
+fn task_projections_use_real_server_schemas() {
+    fn check<T: rushdino_agent::TypedTool>() {
+        rushdino_agent::tasks::check_task_schema(rushdino_providers::types::ToolDefinition {
+            name: T::SPEC.name.into(),
+            description: T::SPEC.description.into(),
+            parameters: rushdino_agent::tool_catalog::parameters::<T>(),
+        });
+    }
+    check::<video::VideoTool>();
+    check::<spaces::SpaceTool>();
+    check::<artifact::ArtifactTool>();
+}

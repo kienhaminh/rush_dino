@@ -14,12 +14,9 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct WebSearchArgs {
-    /// Search query string
     pub query: Option<String>,
-    /// Several search queries run in one call, one per topic
     #[schemars(length(max = 5))]
     pub queries: Option<Vec<String>>,
-    /// Results per query (default 5)
     #[serde(alias = "maxResults")]
     #[schemars(range(min = 1, max = 20))]
     pub max_results: Option<u64>,

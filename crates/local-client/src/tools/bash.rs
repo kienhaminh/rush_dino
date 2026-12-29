@@ -3,16 +3,30 @@ use std::time::Duration;
 use async_trait::async_trait;
 use rushdino_client_rpc::RemoteToolSpec;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::process::Command;
 
 use crate::registry::{LocalTool, LocalToolContext};
 
-#[derive(Deserialize)]
-struct Args {
-    command: String,
-    cwd: Option<String>,
-    timeout_seconds: Option<u64>,
+local_args! {
+    #[derive(Deserialize)]
+    struct Args {
+        required {
+            command: String => { "type": "string", "description": "Shell command to execute locally." },
+        }
+        optional {
+            cwd: Option<String> => {
+                "type": ["string", "null"],
+                "description": "Optional absolute or ~/ working directory."
+            },
+            timeout_seconds: Option<u64> => {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "maximum": 3600,
+                "description": "Optional timeout in seconds (default 120)."
+            },
+        }
+    }
 }
 
 pub struct BashTool;
@@ -23,16 +37,7 @@ impl LocalTool for BashTool {
         RemoteToolSpec {
             name: "bash".into(),
             description: "Execute a shell command directly on the operator's local computer (supports optional cwd and timeout_seconds).".into(),
-            parameters: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["command"],
-                "properties": {
-                    "command": { "type": "string", "description": "Shell command to execute locally." },
-                    "cwd": { "type": ["string", "null"], "description": "Optional absolute or ~/ working directory." },
-                    "timeout_seconds": { "type": ["integer", "null"], "minimum": 1, "maximum": 3600, "description": "Optional timeout in seconds (default 120)." }
-                }
-            }),
+            parameters: Args::parameters(),
             category: Some("runtime".into()),
             concurrency_safe: false,
             timeout_secs: Some(120),

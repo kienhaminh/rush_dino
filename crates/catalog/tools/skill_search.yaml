@@ -2,24 +2,9 @@ name: skill_search
 description: >-
   Find enabled skills by name, description or server tags. Search by task keywords.
   Returns summaries. Use skill_load for matching instructions.
-parameters:
-  additionalProperties: false
-  properties:
-    limit:
-      default: null
-      description: Most skills to return (default 5).
-      format: uint64
-      maximum: 10
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    query:
-      description: Words describing the skill, such as `release notes` or `code review`.
-      type: string
-  required:
-    - query
-  type: object
+fields:
+  limit: Most skills to return (default 5).
+  query: Words describing the skill, such as `release notes` or `code review`.
 discovery:
   summary: Find installed and enabled skills by name or description.
   aliases:

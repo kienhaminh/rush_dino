@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool};
 use rushdino_common::{AppError, Result};
+use rushdino_widgets::links::space_file_link;
 
 use super::require_non_empty;
 use crate::spaces::{
@@ -18,40 +19,22 @@ use crate::spaces::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpaceAction {
-    /// Queue a metadata-only availability check on the linked device. Requires path and operation_id.
     EnqueueLocalCheck,
-    /// Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
     EnqueueLocalRender,
-    /// Get a queued job and its result using operation_id.
     LocalJobStatus,
-    /// Cancel a queued or running job using operation_id.
     CancelLocalJob,
-    /// The desktop Space.
     ListSpaces,
-    /// Resolve the current Space or ensure the personal Space for a delivery with no specified destination. Use its id as space_id.
     DefaultSpace,
-    /// List one folder in the last desktop catalog.
     List,
-    /// Search the catalog recursively by path fragment or kind.
     Search,
-    /// Queue a read on the desktop of a text, PDF or Office file.
     ReadFile,
-    /// Queue a UTF-8 save. Replacing a file requires expected_modified_at.
     WriteFile,
-    /// Queue replacements of exact passages in a text, Word or PowerPoint file, or new cells of an
-    /// Excel file.
     EditFile,
-    /// Queue a rename of a file, folder, canvas or deck, or its move to another folder.
     MoveFile,
-    /// Queue a copy of a file, folder, canvas or deck, or its export as another kind of file.
     CopyFile,
-    /// Queue a move of a file, folder, canvas or deck to the Trash.
     DeleteFile,
-    /// See a page (.html, .svg) as it runs on the desktop, with its script errors, or one of a PDF.
     ViewPage,
-    /// Make a folder.
     CreateFolder,
-    /// Make an empty named file or initialize a canvas, slides, svg_frame, song or doc from its template.
     CreateFile,
 }
 
@@ -101,66 +84,34 @@ fn parse_action(args: &Value) -> Option<SpaceAction> {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SpaceArgs {
-    /// Operation to run
     pub action: SpaceAction,
-    /// Destination Space. A Space file's team chat and its delegated turns default to their own Space.
     pub space_id: Option<String>,
-    /// Path relative to My Space, e.g. notes.md.
     pub path: Option<String>,
-    /// Case-insensitive name or path fragment (search).
     pub query: Option<String>,
-    /// next_cursor from the previous list or search with the same arguments.
     pub cursor: Option<String>,
-    /// Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
-    /// v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
-    /// syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
-    /// solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
-    /// null for a rest. Instruments are General MIDI program numbers. A drum track holds one bar,
-    /// repeated through the song, in steps {kick, snare, hat}: arrays of exactly 16 booleans; a
-    /// row of any other length is not played. Read the song before editing, preserve other
-    /// fields, and use the read revision. On conflict, reread and merge the edit.
     pub content: Option<String>,
-    /// Replacements for edit_file, applied in order to the file as it is then; if one fails none is
-    /// written
     pub edits: Option<Vec<TextEdit>>,
     pub file_id: Option<String>,
     pub region_id: Option<String>,
     pub region_hash: Option<String>,
     pub base_revision: Option<String>,
-    /// What to put into the cells of an .xlsx file, by cell (edit_file)
     pub cells: Option<Vec<CellEdit>>,
-    /// New path relative to My Space, with the name and ending (move_file, copy_file)
     pub to: Option<String>,
-    /// Line to start reading from (read_file; 0-indexed, default 0)
     pub offset: Option<u64>,
-    /// Maximum number of lines to read (read_file; default as many as fit in 32 KiB)
     #[schemars(range(min = 1))]
     pub limit: Option<u64>,
-    /// Window width in CSS pixels (view_page; default 1280, a phone is about 390)
     #[schemars(range(min = 240, max = 1920))]
     pub width: Option<u32>,
-    /// Window height in CSS pixels (view_page; default 900)
     #[schemars(range(min = 240, max = 1920))]
     pub height: Option<u32>,
-    /// How far down the page to look, in CSS pixels (view_page; default 0)
     pub top: Option<u32>,
-    /// Page of a PDF to look at (view_page; default 1), or the page, slide or sheet of a PDF or
-    /// Office file to read from (read_file), from 1
     #[schemars(range(min = 1))]
     pub page: Option<u32>,
-    /// `modified_at` from your last completed `local_job_status` response for this path; required
-    /// to replace an existing file (write_file)
     pub expected_modified_at: Option<String>,
-    /// Destination folder relative to My Space root (create_folder or create_file); omit for root.
     pub parent: Option<String>,
-    /// New folder or file name (create_folder, create_file); the kind's extension is added
     pub name: Option<String>,
-    /// file (exact filename), canvas, slides, svg_frame (inside a canvas or page), song, video or doc (create_file)
     pub kind: Option<Kind>,
-    /// Stable unique ID for retrying the same device job. Generated for local creation if omitted.
     pub operation_id: Option<String>,
-    /// Optional wait in milliseconds for direct saves, `local_job_status` (default 3000) and `view_page`
-    /// (default 10000). Cap 60000 for running renders, 10000 otherwise. Zero returns immediately.
     pub wait_ms: Option<u64>,
 }
 
@@ -226,19 +177,6 @@ pub(super) fn reaches_spaces(ctx: &ToolContext) -> bool {
         && ctx.channel_receipt_id.is_none()
         && !ctx.channel_group
         && space_allowed
-}
-
-fn space_file_link(space_id: &str, path: &str) -> String {
-    let encoded: String = path
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("rushdino://space/{space_id}/{encoded}")
 }
 
 pub(super) fn attach_space_link(space_id: &str, job: &mut Value, include_link: bool) {

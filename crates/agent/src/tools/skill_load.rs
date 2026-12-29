@@ -17,7 +17,6 @@ const MAX_REMOTE_SKILL_BYTES: usize = 128 * 1024;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SkillLoadArgs {
-    /// Installed skill name, such as `code-review`.
     pub name: String,
 }
 

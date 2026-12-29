@@ -1,6 +1,8 @@
 //! Bidirectional WSS/RPC wire protocol shared between the Cloud Server's
 //! `ClientGateway` and the Local Client's `ConnectionManager`.
 
+pub mod server_address;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -120,10 +122,58 @@ pub enum RpcMessage {
     },
 }
 
+/// Numbered text shared by server and local file reads, before any revision header.
+pub fn file_page(text: &str, offset: usize, limit: usize) -> String {
+    use std::fmt::Write as _;
+
+    let lines: Vec<&str> = text.lines().collect();
+    let total = lines.len();
+    if total == 0 {
+        return "[empty file]".to_owned();
+    }
+    if offset >= total {
+        return format!("[file has {total} lines, offset {offset} is past the end]");
+    }
+    let end = offset.saturating_add(limit).min(total);
+    let width = end.to_string().len();
+    let mut out = String::new();
+    for (index, line) in lines[offset..end].iter().enumerate() {
+        let _ = writeln!(out, "{:>width$}\t{line}", offset + index + 1);
+    }
+    if end < total {
+        let _ = write!(
+            out,
+            "\n[lines {}-{end} of {total} total; continue with offset {end}]",
+            offset + 1
+        );
+    } else if offset > 0 {
+        let _ = write!(out, "\n[lines {}-{end} of {total} total]", offset + 1);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn file_pages_preserve_line_numbers_and_continuation_offsets() {
+        assert_eq!(file_page("", 0, 1), "[empty file]");
+        let text = "a\r\nb\nc\n";
+        assert_eq!(
+            file_page(text, 0, 2),
+            "1\ta\n2\tb\n\n[lines 1-2 of 3 total; continue with offset 2]"
+        );
+        assert_eq!(
+            file_page(text, 2, usize::MAX),
+            "3\tc\n\n[lines 3-3 of 3 total]"
+        );
+        assert_eq!(
+            file_page(text, 3, 1),
+            "[file has 3 lines, offset 3 is past the end]"
+        );
+    }
 
     #[test]
     fn rpc_messages_and_device_descriptor_round_trip_json() {

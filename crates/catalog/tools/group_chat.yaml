@@ -6,82 +6,17 @@ description: >-
   members. In a group, use your final answer to reply. Only a lead can
   update the group. Group messages natively render ```ui compact YAML cards, ```mermaid diagrams,
   and structured data fences (`csv`/`json`/`yaml`/`toml`).
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      enum:
-        - list
-        - get
-        - create
-        - update
-        - send_message
-      type: string
-    add:
-      description: Members to invite on update.
-      items:
-        type: string
-      type:
-        - array
-        - 'null'
-    before:
-      description: Read messages older than this sequence number.
-      format: int64
-      type:
-        - integer
-        - 'null'
-    body:
-      description: Message to send to the group.
-      type:
-        - string
-        - 'null'
-    group_id:
-      description: Required except when creating, listing or working inside the current group.
-      type:
-        - string
-        - 'null'
-    lead:
-      description: Bot managing membership and group settings. Defaults to the creator.
-      type:
-        - string
-        - 'null'
-    limit:
-      format: int64
-      type:
-        - integer
-        - 'null'
-    members:
-      description: Initial members, by bot ID or slug.
-      items:
-        type: string
-      type:
-        - array
-        - 'null'
-    parent_id:
-      description: Message ID when posting a reply.
-      type:
-        - string
-        - 'null'
-    remove:
-      description: Members to remove on update. Transfer leadership before removing the lead.
-      items:
-        type: string
-      type:
-        - array
-        - 'null'
-    space_id:
-      description: Shared Space ID. An empty string unlinks it on update.
-      type:
-        - string
-        - 'null'
-    title:
-      description: Group title.
-      type:
-        - string
-        - 'null'
-  required:
-    - action
-  type: object
+fields:
+  add: Members to invite on update.
+  before: Read messages older than this sequence number.
+  body: Message to send to the group.
+  group_id: Required except when creating, listing or working inside the current group.
+  lead: Bot managing membership and group settings. Defaults to the creator.
+  members: Initial members, by bot ID or slug.
+  parent_id: Message ID when posting a reply.
+  remove: Members to remove on update. Transfer leadership before removing the lead.
+  space_id: Shared Space ID. An empty string unlinks it on update.
+  title: Group title.
 discovery:
   summary: Manage group chats and send messages to teammates.
   aliases:

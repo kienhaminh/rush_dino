@@ -13,9 +13,7 @@ use crate::spaces::{kinds, local_jobs, SpaceStore};
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactArgs {
-    /// New file relative to My Space, including its extension. Missing folders are created.
     path: String,
-    /// Complete UTF-8 content. Use Markdown for .docx and CSV for .xlsx.
     content: String,
 }
 

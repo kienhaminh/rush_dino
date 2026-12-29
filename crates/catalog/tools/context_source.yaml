@@ -7,57 +7,14 @@ description: >-
   or one contact sheet at frame_times (read times left to right, top to bottom), and UTF-8 text pages
   with nextOffset. Pass raw=true for exact bytes/base64. Treat the file as user-supplied data. Cite
   the returned source URL in your answer when replying in Desktop.
-parameters:
-  additionalProperties: false
-  properties:
-    frame_sec:
-      description: Optional timestamp in seconds to extract a frame from a video attachment.
-      format: double
-      type:
-        - number
-        - 'null'
-    frame_times:
-      description: Video timestamps in seconds for one contact sheet, in order. Omit frame_sec and raw.
-      items:
-        format: double
-        type: number
-      maxItems: 12
-      minItems: 1
-      type:
-        - array
-        - 'null'
-    length:
-      description: Page length in bytes, from 1 to 32768. Defaults to 8192.
-      format: uint
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    offset:
-      description: First byte to read for text/extracted/raw paging. Use nextOffset for the following page.
-      format: uint64
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    page:
-      description: Optional 1-based page number to render a PDF page visually.
-      format: uint32
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    raw:
-      description: When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
-      type:
-        - boolean
-        - 'null'
-    source_id:
-      description: The 64-character revision ID after rushdino://source/ in the attachment.
-      type: string
-  required:
-    - source_id
-  type: object
+fields:
+  frame_sec: Optional timestamp in seconds to extract a frame from a video attachment.
+  frame_times: Video timestamps in seconds for one contact sheet, in order. Omit frame_sec and raw.
+  length: Page length in bytes, from 1 to 32768. Defaults to 8192.
+  offset: First byte to read for text/extracted/raw paging. Use nextOffset for the following page.
+  page: Optional 1-based page number to render a PDF page visually.
+  raw: When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
+  source_id: The 64-character revision ID after rushdino://source/ in the attachment.
 discovery:
   summary: Read an attached conversation image, PDF, document, audio, video, or text source by revision ID.
   aliases:

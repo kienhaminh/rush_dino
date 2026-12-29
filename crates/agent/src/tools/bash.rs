@@ -19,13 +19,10 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ShellExecArgs {
-    /// Command to execute. Omit when inspecting or stopping a process.
     #[serde(default)]
     #[serde(alias = "cmd")]
     pub command: String,
-    /// Optional working directory for the command, relative to the workspace
     pub cwd: Option<String>,
-    /// Optional deadline for long builds or tests, up to one hour. Omit to use the default tool timeout.
     #[serde(
         default,
         alias = "timeoutSeconds",
@@ -33,24 +30,18 @@ pub struct ShellExecArgs {
     )]
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: Option<u64>,
-    /// Supervised server process operation. For start, the top-level command and cwd are used.
     pub process: Option<super::background_process::ProcessOptions>,
-    /// Start once under supervision and wait this many milliseconds before returning its handle.
     #[schemars(range(min = 1, max = 3600000))]
     pub async_after_ms: Option<u64>,
-    /// After a blocked server command, request only the access the task needs. Grants persist for this bot.
     pub widen: Option<WidenArgs>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct WidenArgs {
-    /// Absolute folders (or files) outside the sandbox the command must write.
     #[serde(default)]
     pub paths: Vec<String>,
-    /// Hosts the command must reach (`api.example.com`, or `*.example.com` for subdomains).
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// Why the operator's task needs them.
     pub reason: String,
 }
 

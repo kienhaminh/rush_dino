@@ -13,16 +13,40 @@ use crate::{
     tools::resolve_search_root,
 };
 
-#[derive(Deserialize)]
-struct Args {
-    pattern: String,
-    path: String,
-    glob: Option<String>,
-    output_mode: Option<String>,
-    context_lines: Option<u64>,
-    #[serde(default)]
-    case_insensitive: bool,
-    max_results: Option<u64>,
+local_args! {
+    #[derive(Deserialize)]
+    struct Args {
+        required {
+            pattern: String => { "type": "string", "description": "Regular expression pattern." },
+            path: String => {
+                "type": "string",
+                "description": "Explicit absolute or ~/ directory or file to search."
+            },
+        }
+        optional {
+            glob: Option<String> => {
+                "type": ["string", "null"],
+                "description": "Optional filename glob filter."
+            },
+            output_mode: Option<String> => {
+                "type": "string",
+                "enum": ["files", "content", "count"],
+                "description": "Output mode (default 'files')."
+            },
+            context_lines: Option<u64> => {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Lines of context around matches in 'content' mode."
+            },
+            #[serde(default)]
+            case_insensitive: bool => { "type": "boolean" },
+            max_results: Option<u64> => {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum matches (default 100)."
+            },
+        }
+    }
 }
 
 pub struct GrepTool;
@@ -33,20 +57,7 @@ impl LocalTool for GrepTool {
         RemoteToolSpec {
             name: "grep".into(),
             description: "Search file contents with a regular expression inside an explicit local directory or file (absolute or ~/ path).".into(),
-            parameters: json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["pattern", "path"],
-                "properties": {
-                    "pattern": { "type": "string", "description": "Regular expression pattern." },
-                    "path": { "type": "string", "description": "Explicit absolute or ~/ directory or file to search." },
-                    "glob": { "type": ["string", "null"], "description": "Optional filename glob filter." },
-                    "output_mode": { "type": "string", "enum": ["files", "content", "count"], "description": "Output mode (default 'files')." },
-                    "context_lines": { "type": "integer", "minimum": 0, "description": "Lines of context around matches in 'content' mode." },
-                    "case_insensitive": { "type": "boolean" },
-                    "max_results": { "type": "integer", "minimum": 1, "description": "Maximum matches (default 100)." }
-                }
-            }),
+            parameters: Args::parameters(),
             category: Some("files".into()),
             concurrency_safe: true,
             timeout_secs: Some(30),

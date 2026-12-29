@@ -42,48 +42,34 @@ impl ChannelSendTool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChannelSendArgs {
-    /// Channel ID, or paired_dm for your operator's linked Telegram DM. Defaults to the current Telegram chat.
     #[serde(default)]
     pub channel_id: Option<String>,
-    /// Message text. When sent with media, this also works as its caption.
     #[serde(default)]
     #[schemars(length(max = 20000))]
     pub text: Option<String>,
-    /// Text under the media in the same Telegram post. Omit for media alone.
     #[serde(default)]
     #[schemars(length(max = 1024))]
     caption: Option<String>,
-    /// One native Telegram attachment, using exactly one of path, url or file_id.
     #[serde(default)]
     media: Option<AttachmentArgs>,
-    /// Rows of buttons, for example [[{"text":"Yes","value":"yes"},{"text":"No","value":"no"}]] or [[{"text":"Open","url":"https://example.com"}]]. A card must fit in one Telegram message.
     #[serde(default)]
     buttons: Option<Vec<Vec<Button>>>,
-    /// Deliver one text message immediately and return its Telegram message ID for later edits.
     #[serde(default)]
     deliver_now: bool,
-    /// Reply to a visible message in the current Telegram chat or topic.
     #[serde(default)]
     reply_to_message_id: Option<String>,
-    /// Edit a text message previously delivered by this bot in the current chat or topic.
     #[serde(default)]
     edit_message_id: Option<String>,
-    /// Native anonymous Telegram poll options (2 to 10); use text for the question.
     #[serde(default)]
     poll_options: Option<Vec<String>>,
-    /// Pin a visible message in the current group or topic when the paired operator requests it.
     #[serde(default)]
     pin_message_id: Option<String>,
-    /// Unpin a specific visible message in the current group or topic when the paired operator requests it.
     #[serde(default)]
     unpin_message_id: Option<String>,
-    /// Set alone to list the channels you can post into.
     #[serde(default)]
     list_channels: bool,
-    /// Set alone with one standard Telegram emoji (such as 👍, ❤, 🎉, 🤔 or 👏) to react to the human message that triggered this group or topic turn.
     #[serde(default)]
     react_emoji: Option<String>,
-    /// Bot ID to invite to speak next after your final reply in this Telegram group or topic (set without posting fields to configure final-reply delivery).
     #[serde(default)]
     next_bot_id: Option<String>,
 }

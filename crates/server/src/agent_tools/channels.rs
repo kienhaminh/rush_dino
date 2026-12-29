@@ -89,13 +89,9 @@ impl rushdino_agent::tool_registry::ChannelMemory for ChatMemory {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelRolesAction {
-    /// Outside channels with their seated bots.
     List,
-    /// The people who wrote in `channel_id`.
     People,
-    /// Set `bot_id`'s seat in `channel_id` to `role`; a new lead replaces the old one.
     SetSeat,
-    /// Set the platform-wide `role` of the person `platform` and `user_id` name.
     SetPerson,
 }
 
@@ -127,19 +123,14 @@ impl ChannelRole {
 #[serde(deny_unknown_fields)]
 pub struct ChannelRolesArgs {
     pub action: ChannelRolesAction,
-    /// Channel id (`people`, `set_seat`)
     #[serde(default)]
     pub channel_id: Option<String>,
-    /// The seated bot's id (`set_seat`)
     #[serde(default)]
     pub bot_id: Option<String>,
-    /// The person's platform, as `people` lists it (`set_person`)
     #[serde(default)]
     pub platform: Option<String>,
-    /// The person's platform user id, as `people` lists it (`set_person`)
     #[serde(default, alias = "user_id")]
     pub platform_user_id: Option<String>,
-    /// `lead`, `member` or `observer` (`set_seat`); `staff`, `customer` or `blocked` (`set_person`)
     #[serde(default)]
     pub role: Option<ChannelRole>,
 }

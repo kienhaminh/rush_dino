@@ -5,7 +5,7 @@ mod store;
 pub mod wakes;
 
 use crate::agent_message_store::AgentMessageStore;
-use rushdino_common::{chat_prompt, Result};
+use rushdino_common::{prompt, Result};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use std::sync::Arc;
@@ -126,7 +126,7 @@ async fn file_card(conn: &mut SqliteConnection, group: &str) -> Result<Option<St
     .await?
     .map(|row| {
         format!(
-            chat_prompt!(group.file),
+            prompt!(group.file),
             path = row.get::<String, _>("path"),
             space = row.get::<String, _>("name"),
             id = row.get::<String, _>("id"),

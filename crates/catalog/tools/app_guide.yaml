@@ -4,15 +4,8 @@ description: >-
   what it is for, the steps for what the user can do there, and which of your tools can do that
   work for them. Read it before you explain the app or tell the user where to click. Without
   `screen` it lists the screens.
-parameters:
-  additionalProperties: false
-  properties:
-    screen:
-      description: A screen's id or name from the list, such as `board`, `Board` or `Settings › Providers`.
-      type:
-        - string
-        - 'null'
-  type: object
+fields:
+  screen: A screen's id or name from the list, such as `board`, `Board` or `Settings › Providers`.
 discovery:
   summary: Explain RushDino's own screens and settings, and how to do things in the desktop app.
   aliases:

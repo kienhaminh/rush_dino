@@ -14,11 +14,8 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GlobSearchArgs {
-    /// Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
     pub pattern: String,
-    /// Directory to search in. Defaults to workspace root. Supports absolute paths.
     pub path: Option<String>,
-    /// Maximum number of results to return (default 100)
     #[schemars(range(min = 1))]
     pub limit: Option<u64>,
 }

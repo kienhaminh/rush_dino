@@ -15,9 +15,7 @@ use crate::{
 
 #[derive(Deserialize, JsonSchema)]
 pub struct WebFetchArgs {
-    /// HTTP or HTTPS URL to fetch.
     pub url: String,
-    /// Maximum characters to return (truncates when exceeded).
     #[serde(alias = "maxChars")]
     #[schemars(range(min = 100))]
     pub max_chars: Option<u64>,

@@ -60,267 +60,114 @@ description: >-
   they give.
   After changing a page or a frame, look at it with view_page and fix the problems it reports before you say it is done. Link files as [name](<link>) using the returned link field, or
   [name](rushdino://space/<space_id>/<url-encoded path>).
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      description: Operation to run
-      oneOf:
-        - const: enqueue_local_check
-          description: >-
-            Queue a metadata-only availability check on the linked device. Requires path and operation_id.
-          type: string
-        - const: enqueue_local_render
-          description: >-
-            Render a linked .rdvideo project on the owner's computer. Requires path and operation_id.
-            Check the resulting MP4 with video verify and look before delivery.
-          type: string
-        - const: local_job_status
-          description: Get a queued job and its result using operation_id.
-          type: string
-        - const: cancel_local_job
-          description: Cancel a queued or running job using operation_id.
-          type: string
-        - const: list_spaces
-          description: The desktop Space.
-          type: string
-        - const: default_space
-          description: >-
-            Resolve the current Space or ensure the personal Space for a delivery with no specified
-            destination. Omit space_id for My Space or the current Space file chat.
-          type: string
-        - const: list
-          description: >-
-            List one folder (path, default root). Canvas and slides bundles each appear as one entry.
-          type: string
-        - const: search
-          description: >-
-            Find entries recursively under path (default root) by query, kind or both.
-          type: string
-        - const: read_file
-          description: >-
-            Queue a read of a text, PDF or Office file on the desktop; read modified_at from the completed
-            local_job_status result for write_file concurrency (empty at enqueue time for canvas children).
-          type: string
-        - const: write_file
-          description: >-
-            Queue a UTF-8 save. Replacing an existing file requires expected_modified_at from the
-            completed local_job_status modified_at field.
-          type: string
-        - const: edit_file
-          description: >-
-            Queue replacements of exact passages in a text, Word or PowerPoint file (path and edits), or
-            new cells of an .xlsx file (path and cells). They apply to the file as it is then, so read
-            the passage first; expected_modified_at is not needed.
-          type: string
-        - const: move_file
-          description: >-
-            Queue a rename of a file, folder, canvas or deck, or its move to another folder (path and
-            to). Links to it from other files stay as they are.
-          type: string
-        - const: copy_file
-          description: >-
-            Queue a copy of a file, folder, canvas or deck (path and to). Another ending makes another
-            kind of file: .docx or .pdf from .md, .xlsx from .csv, .pdf or .png from .html, .png from
-            .svg, .pdf from .canvas, .pptx or .pdf from .slides.
-          type: string
-        - const: delete_file
-          description: >-
-            Queue a move of a file, folder, canvas or deck to the Trash of My Space (path). Only what
-            you were asked to delete or made yourself.
-          type: string
-        - const: view_page
-          description: >-
-            See a .html or .svg file as it runs on the desktop, in your next model step, with its
-            script errors and blocked requests in problems. Needs path; answers with the picture
-            itself, without local_job_status. Set width to check a phone and top to see further down
-            (page_height is the whole page). Shows a page of a PDF too, whole unless you set height.
-          type: string
-        - const: create_folder
-          description: Make a folder.
-          type: string
-        - const: create_file
-          description: Make an empty named file or initialize a canvas, slides, svg_frame, song or
-            doc from its template.
-          type: string
-    cells:
-      description: What to put into the cells of an .xlsx file, by cell (edit_file)
-      items:
-        additionalProperties: false
-        properties:
-          cell:
-            description: >-
-              Cell as Sheet!B2, or B2 in a file of one sheet. A new name makes a sheet. B2:B9 fills a
-              formula along. Whole rows 5:6 or columns C:C take insert or delete, which is done first:
-              read the totals after it
-            type: string
-          value:
-            description: >-
-              What to type into it: a number in plain digits, 12%, a date 2026-12-24, a text, a formula
-              =SUM(B2:B9), or nothing to empty it
-            type: string
-        required:
-          - cell
-          - value
-        type: object
-      type:
-        - array
-        - 'null'
-    content:
-      description: |-
-        Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
-        v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
-        syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
-        solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
-        null for a rest. Instruments are General MIDI program numbers. A drum track holds one bar,
-        repeated through the song, in steps {kick, snare, hat}: arrays of exactly 16 booleans; a
-        row of any other length is not played. Read the song before editing, preserve other
-        fields, and use the read revision. On conflict, reread and merge the edit.
-      type:
-        - string
-        - 'null'
-    file_id: {type: [string, 'null']}
-    region_id: {type: [string, 'null']}
-    region_hash: {type: [string, 'null']}
-    base_revision: {type: [string, 'null']}
-    edits:
-      description: >-
-        Replacements for edit_file, applied in order to the file as it is then; if one fails none is
-        written
-      items:
-        additionalProperties: false
-        properties:
-          new_text:
-            description: Replacement text
-            type: string
-          old_text:
-            description: Exact text to replace, including whitespace
-            type: string
-          replace_all:
-            default: false
-            description: Replace every match instead of requiring exactly one (default false)
-            type: boolean
-        required:
-          - old_text
-          - new_text
-        type: object
-      type:
-        - array
-        - 'null'
-    expected_modified_at:
-      description: |-
-        `modified_at` from the completed `local_job_status` response of your last read of this
-        path (required to replace an existing file with `write_file`; enqueue responses for canvas
-        children leave `modified_at` empty)
-      type:
-        - string
-        - 'null'
-    height:
-      description: Window height in CSS pixels (view_page; default 900)
-      format: uint32
-      maximum: 1920
-      minimum: 240
-      type:
-        - integer
-        - 'null'
-    cursor:
-      description: next_cursor from the previous list or search with the same arguments
-      type: [string, 'null']
-    query:
-      description: Case-insensitive name or path fragment (search)
-      type: [string, 'null']
-    kind:
-      anyOf:
-        - type: string
-          enum: [file, canvas, slides, svg_frame, song, video, doc, folder, text, image, pdf, audio, footage, other]
-        - type: 'null'
-      description: >-
-        create_file takes file (exact name), canvas, slides, svg_frame (in a canvas), song, video or doc.
-        search accepts all except svg_frame. Use footage for video files, video for projects.
-    limit:
-      description: Entries for list or search (default 20, max 50), or lines for read_file (default as many as fit in 32 KiB)
-      format: uint64
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    name:
-      description: New folder or file name (create_folder, create_file); the kind's extension is added
-      type:
-        - string
-        - 'null'
-    offset:
-      description: Line to start reading from (read_file; 0-indexed, default 0)
-      format: uint64
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    operation_id:
-      description: >-
-        Stable unique ID for retrying the same device job. Generated for local creation if omitted.
-      type:
-        - string
-        - 'null'
-    page:
-      description: >-
-        Page of a PDF to look at (view_page; default 1), or the page, slide or sheet of a PDF or
-        Office file to read from (read_file), from 1
-      format: uint32
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    parent:
-      description: Destination folder relative to My Space root (create_folder or create_file); omit for root.
-      type:
-        - string
-        - 'null'
-    path:
-      description: Path relative to My Space, e.g. notes.md.
-      type:
-        - string
-        - 'null'
-    space_id:
-      description: >-
-        Destination Space id (optional). Omit for My Space or the current Space file chat and its
-        delegated turns.
-      type:
-        - string
-        - 'null'
-    to:
-      description: New path relative to My Space, with the name and ending (move_file, copy_file)
-      type:
-        - string
-        - 'null'
-    top:
-      description: How far down the page to look, in CSS pixels (view_page; default 0)
-      format: uint32
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    wait_ms:
-      description: >-
-        Wait in milliseconds for direct saves and local_job_status (default 3000) or view_page (default 10000).
-        Use 60000 for MP4 renders to avoid frequent polls. Only a running render can wait
-        that long. Other waits stop at 10000. Pass 0 for immediate return.
-      format: uint64
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    width:
-      description: Window width in CSS pixels (view_page; default 1280, a phone is about 390)
-      format: uint32
-      maximum: 1920
-      minimum: 240
-      type:
-        - integer
-        - 'null'
-  required:
-    - action
-  type: object
+fields:
+  action: Operation to run
+  cells: What to put into the cells of an .xlsx file, by cell (edit_file)
+  cells/items/properties/cell: >-
+    Cell as Sheet!B2, or B2 in a file of one sheet. A new name makes a sheet. B2:B9 fills a formula
+    along. Whole rows 5:6 or columns C:C take insert or delete, which is done first: read the totals
+    after it
+  cells/items/properties/value: >-
+    What to type into it: a number in plain digits, 12%, a date 2026-12-24, a text, a formula
+    =SUM(B2:B9), or nothing to empty it
+  content: 'Full new text of the file (write_file). A `*.song` file is JSON in format rushdino.song
+
+    v1: title, language, key, meter, tempo, sections {name, startBar, bars}, notes {bar, beat, pitch, duration,
+
+    syllable}, chords {bar, beat, symbol}, style, tracks {part, instrument, volume, mute,
+
+    solo}. Bars and beats start at 1, duration is in beats, and pitch is a name like C4 or
+
+    null for a rest. Instruments are General MIDI program numbers. A drum track holds one bar,
+
+    repeated through the song, in steps {kick, snare, hat}: arrays of exactly 16 booleans; a
+
+    row of any other length is not played. Read the song before editing, preserve other
+
+    fields, and use the read revision. On conflict, reread and merge the edit.'
+  cursor: next_cursor from the previous list or search with the same arguments
+  edits: >-
+    Replacements for edit_file, applied in order to the file as it is then; if one fails none is written
+  edits/items/properties/new_text: Replacement text
+  edits/items/properties/old_text: Exact text to replace, including whitespace
+  edits/items/properties/replace_all: Replace every match instead of requiring exactly one (default false)
+  expected_modified_at: '`modified_at` from the completed `local_job_status` response of your last read of this
+
+    path (required to replace an existing file with `write_file`; enqueue responses for canvas
+
+    children leave `modified_at` empty)'
+  height: Window height in CSS pixels (view_page; default 900)
+  kind: >-
+    create_file takes file (exact name), canvas, slides, svg_frame (in a canvas), song, video or doc.
+    search accepts all except svg_frame. Use footage for video files, video for projects.
+  limit: >-
+    Entries for list or search (default 20, max 50), or lines for read_file (default as many as fit in
+    32 KiB)
+  name: New folder or file name (create_folder, create_file); the kind's extension is added
+  offset: Line to start reading from (read_file; 0-indexed, default 0)
+  operation_id: >-
+    Stable unique ID for retrying the same device job. Generated for local creation if omitted.
+  page: >-
+    Page of a PDF to look at (view_page; default 1), or the page, slide or sheet of a PDF or Office file
+    to read from (read_file), from 1
+  parent: >-
+    Destination folder relative to My Space root (create_folder or create_file); omit for root.
+  path: Path relative to My Space, e.g. notes.md.
+  query: Case-insensitive name or path fragment (search)
+  space_id: >-
+    Destination Space id (optional). Omit for My Space or the current Space file chat and its delegated
+    turns.
+  to: New path relative to My Space, with the name and ending (move_file, copy_file)
+  top: How far down the page to look, in CSS pixels (view_page; default 0)
+  wait_ms: >-
+    Wait in milliseconds for direct saves and local_job_status (default 3000) or view_page (default
+    10000). Use 60000 for MP4 renders to avoid frequent polls. Only a running render can wait that long.
+    Other waits stop at 10000. Pass 0 for immediate return.
+  width: Window width in CSS pixels (view_page; default 1280, a phone is about 390)
+choices:
+  action:
+    enqueue_local_check: >-
+      Queue a metadata-only availability check on the linked device. Requires path and operation_id.
+    enqueue_local_render: >-
+      Render a linked .rdvideo project on the owner's computer. Requires path and operation_id. Check the
+      resulting MP4 with video verify and look before delivery.
+    local_job_status: Get a queued job and its result using operation_id.
+    cancel_local_job: Cancel a queued or running job using operation_id.
+    list_spaces: The desktop Space.
+    default_space: >-
+      Resolve the current Space or ensure the personal Space for a delivery with no specified destination.
+      Omit space_id for My Space or the current Space file chat.
+    list: >-
+      List one folder (path, default root). Canvas and slides bundles each appear as one entry.
+    search: Find entries recursively under path (default root) by query, kind or both.
+    read_file: >-
+      Queue a read of a text, PDF or Office file on the desktop; read modified_at from the completed
+      local_job_status result for write_file concurrency (empty at enqueue time for canvas children).
+    write_file: >-
+      Queue a UTF-8 save. Replacing an existing file requires expected_modified_at from the completed
+      local_job_status modified_at field.
+    edit_file: >-
+      Queue replacements of exact passages in a text, Word or PowerPoint file (path and edits), or new
+      cells of an .xlsx file (path and cells). They apply to the file as it is then, so read the passage
+      first; expected_modified_at is not needed.
+    move_file: >-
+      Queue a rename of a file, folder, canvas or deck, or its move to another folder (path and to). Links
+      to it from other files stay as they are.
+    copy_file: >-
+      Queue a copy of a file, folder, canvas or deck (path and to). Another ending makes another kind of
+      file: .docx or .pdf from .md, .xlsx from .csv, .pdf or .png from .html, .png from .svg, .pdf from
+      .canvas, .pptx or .pdf from .slides.
+    delete_file: >-
+      Queue a move of a file, folder, canvas or deck to the Trash of My Space (path). Only what you were
+      asked to delete or made yourself.
+    view_page: >-
+      See a .html or .svg file as it runs on the desktop, in your next model step, with its script errors
+      and blocked requests in problems. Needs path; answers with the picture itself, without
+      local_job_status. Set width to check a phone and top to see further down (page_height is the whole
+      page). Shows a page of a PDF too, whole unless you set height.
+    create_folder: Make a folder.
+    create_file: >-
+      Make an empty named file or initialize a canvas, slides, svg_frame, song or doc from its template.
 discovery:
   summary: Manage Space files and creative documents.
   aliases:

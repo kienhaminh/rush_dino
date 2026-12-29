@@ -3,9 +3,8 @@
 
 use crate::jev::JevClient;
 use rushdino_common::{
-    chat_prompt,
     models::{Message, Role},
-    Result,
+    prompt, Result,
 };
 use serde::Serialize;
 use sqlx::SqlitePool;
@@ -108,7 +107,7 @@ pub(crate) async fn chat_memory(
         items.retain(|item| item.kind != "lesson");
         items.extend(lessons);
     }
-    let header = chat_prompt!(channel.memory);
+    let header = prompt!(channel.memory);
     let mut message = Message::new(
         MEMORY_ID,
         Role::User,

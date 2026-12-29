@@ -35,18 +35,11 @@ impl SendUserTool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendUserArgs {
-    /// Progress or answer message sent directly to the user.
     #[schemars(length(min = 1, max = 20000))]
     pub text: String,
-    /// Optional compact YAML string describing a native UI card attached to this message (with
-    /// optional `title` and `state`, plus `blocks` array of native nodes such as `kpi`, `slider`,
-    /// `toggle`, `tabs`, `segmented`, `table`, `chart`, `diagram`, `card`, `callout`, `button`,
-    /// `text`, `badge`, `progress`, `accordion`, `grid`, `row`, `stack`, `divider`).
     #[serde(default)]
     #[schemars(length(min = 1, max = 65536))]
     pub ui: Option<String>,
-    /// `true` when this message is your final answer: your turn ends right after it is sent.
-    /// Leave it out for an acknowledgement or progress update and keep working.
     #[serde(default, rename = "final")]
     pub is_final: bool,
 }

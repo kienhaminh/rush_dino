@@ -5,54 +5,12 @@ description: >-
   any exact text. Correct rejected inputs before retrying. Avoid duplicate generations and respect provider
   limits. Show the returned image to the user: on Telegram, pass its `path` to channel_send as a photo;
   in RushDino show the returned `path`.
-parameters:
-  additionalProperties: false
-  properties:
-    aspect_ratio:
-      anyOf:
-        - enum:
-            - '1:1'
-            - '2:3'
-            - '3:2'
-            - '3:4'
-            - '4:3'
-            - '4:5'
-            - '5:4'
-            - '9:16'
-            - '16:9'
-            - '21:9'
-          type: string
-        - type: 'null'
-      description: Optional aspect ratio
-    name:
-      description: Descriptive ASCII snake_case output filename without extension
-      type: string
-    prompt:
-      description: Complete visual description of the image
-      type: string
-    provider:
-      anyOf:
-        - enum:
-            - auto
-            - codex
-            - antigravity
-            - gemini
-          type: string
-        - type: 'null'
-      description: 'Backend selection: auto (default), codex, antigravity, or gemini'
-    resolution:
-      anyOf:
-        - enum:
-            - 1K
-            - 2K
-            - 4K
-          type: string
-        - type: 'null'
-      description: 'Target resolution: 1K (default), 2K, or 4K'
-  required:
-    - prompt
-    - name
-  type: object
+fields:
+  aspect_ratio: Optional aspect ratio
+  name: Descriptive ASCII snake_case output filename without extension
+  prompt: Complete visual description of the image
+  provider: 'Backend selection: auto (default), codex, antigravity, or gemini'
+  resolution: 'Target resolution: 1K (default), 2K, or 4K'
 discovery:
   summary: Generate an image from a visual prompt.
   aliases:

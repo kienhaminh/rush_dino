@@ -9,7 +9,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 
-use rushdino_common::{chat_prompt, Result};
+use rushdino_common::{prompt, Result};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -160,7 +160,7 @@ impl SendMessageOptions {
 pub const TELEGRAM_CARD_SENDER: &str = ".telegram-card";
 
 pub(crate) fn telegram_card_input(text: &str) -> String {
-    format!(chat_prompt!(telegram.card), text = text)
+    format!(prompt!(telegram.card), text = text)
 }
 
 pub(crate) const INBOX_PREFIX: &str = "inbox-";

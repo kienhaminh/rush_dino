@@ -1,18 +1,9 @@
 name: bot_search
 description: >-
   Find up to five eligible teammates by name, role or skill. Use a returned bot_id to assign work.
-parameters:
-  type: object
-  additionalProperties: false
-  properties:
-    offset:
-      type: [integer, 'null']
-      format: uint
-      minimum: 0
-      description: Use next_offset from the previous result for the same query.
-    query:
-      description: Optional keywords such as "video editor".
-      type: [string, 'null']
+fields:
+  offset: Use next_offset from the previous result for the same query.
+  query: Optional keywords such as "video editor".
 discovery:
   summary: Find available teammates and their bot IDs by role or skill.
   aliases:

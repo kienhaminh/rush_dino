@@ -45,19 +45,12 @@ impl From<ContextMapExpandMode> for ExpandMode {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ContextMapArgs {
-    /// Navigation action (`inspect`, `expand`, or `find`).
     pub action: ContextMapAction,
-    /// Up to 5 canonical node IDs for `inspect`.
     pub ids: Option<Vec<String>>,
-    /// Target canonical node ID for `expand`.
     pub id: Option<String>,
-    /// Traversal direction for `expand` (`causes`, `effects`, or `neighbors`).
     pub mode: Option<ContextMapExpandMode>,
-    /// Hop depth for `expand` (1 or 2, default 1).
     pub hops: Option<i64>,
-    /// Search terms for `find`.
     pub query: Option<String>,
-    /// Maximum result seeds for `find` (1..=20, default 8).
     pub limit: Option<i64>,
 }
 

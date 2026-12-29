@@ -22,9 +22,7 @@ pub enum RuntimeAction {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RuntimeArgs {
-    /// Operation to perform (`list`, `select`, or `clear`).
     pub action: RuntimeAction,
-    /// Target runtime id or device name (e.g., `cloud`, `MacBook`, `Mac Mini`) for `select`.
     pub runtime: Option<String>,
 }
 

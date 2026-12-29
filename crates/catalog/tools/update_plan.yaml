@@ -2,44 +2,11 @@ name: update_plan
 description: >-
   Share live progress: pass either `status` (single line) or `steps` (full milestone plan). Only
   the `in_progress` title shows as status.
-parameters:
-  additionalProperties: false
-  properties:
-    status:
-      default: null
-      description: Short status label in the user's language, e.g. `Checking 3 files`.
-      maxLength: 80
-      minLength: 1
-      type:
-        - string
-        - 'null'
-    steps:
-      description: Full ordered plan; at most one step `in_progress`.
-      items:
-        additionalProperties: false
-        properties:
-          status:
-            description: '`in_progress` marks the active step.'
-            enum:
-              - pending
-              - in_progress
-              - done
-            type: string
-          title:
-            description: Short title in the user's language.
-            maxLength: 80
-            minLength: 1
-            type: string
-        required:
-          - title
-          - status
-        type: object
-      maxItems: 10
-      minItems: 1
-      type:
-        - array
-        - 'null'
-  type: object
+fields:
+  status: Short status label in the user's language, e.g. `Checking 3 files`.
+  steps: Full ordered plan; at most one step `in_progress`.
+  steps/items/properties/status: '`in_progress` marks the active step.'
+  steps/items/properties/title: Short title in the user's language.
 discovery:
   summary: Update your live status line or work plan milestones.
   aliases:

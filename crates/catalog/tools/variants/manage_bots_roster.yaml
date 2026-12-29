@@ -2,22 +2,10 @@ name: manage_bots
 description: >-
   Inspect the team roster (Main and teammates, their descriptions, auto-pause state, and assigned
   skills).
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      oneOf:
-        - const: list
-          description: List Main and teammates, including descriptions, auto-pause state and assigned skill names.
-          type: string
-        - const: get
-          description: Look up a bot by id, including its assigned skill names.
-          type: string
-    bot_id:
-      description: Bot UUID or slug for `get`
-      type:
-        - string
-        - 'null'
-  required:
-    - action
-  type: object
+fields:
+  bot_id: Bot UUID or slug for `get`
+choices:
+  action:
+    list: >-
+      List Main and teammates, including descriptions, auto-pause state and assigned skill names.
+    get: Look up a bot by id, including its assigned skill names.

@@ -10,7 +10,9 @@ use rushdino_common::{AppError, Result};
 
 use super::arg_types::ModelTierArg;
 use crate::{
-    agent_loops::{AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput},
+    agent_loops::{
+        deserialize_double_option, AgentLoopStore, BotRoutines, NewRoutine, UpdateAgentLoopInput,
+    },
     agent_manager::AgentManager,
     skill_manager::SkillManager,
     tool_contract::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, TypedTool},
@@ -31,7 +33,6 @@ pub enum RoutineAction {
 pub enum TimezoneArg {
     #[serde(rename = "UTC", alias = "utc")]
     Utc,
-    /// The computer's local time
     #[serde(rename = "local")]
     Local,
 }
@@ -79,54 +80,36 @@ impl DeliveryModeArg {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct RoutinesArgs {
-    /// Routine operation to execute
     pub action: RoutineAction,
-    /// Routine id (`get`, `list_runs`, `update`, `delete`)
     pub id: Option<String>,
-    /// Target bot id (`list`, `create`; peer bots are scoped to themselves)
     #[serde(alias = "agent_id")]
     pub bot_id: Option<String>,
-    /// Routine or check-in display name (`create`, `update`)
     pub name: Option<String>,
-    /// Prompt dispatched on each run (required unless `skill_name` is set)
     pub prompt: Option<String>,
-    /// Schedule kind (`recurring` default, or `once` for a one-shot check-in)
     pub schedule_kind: Option<ScheduleKindArg>,
-    /// RFC 3339 timestamp with timezone for a one-shot check-in; pass null to clear on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub run_at: Option<Option<String>>,
-    /// Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
     pub after_seconds: Option<i64>,
-    /// Delivery mode (`new_thread` default for recurring, `same_thread` default for once)
     pub delivery_mode: Option<DeliveryModeArg>,
-    /// Optional installed skill name to bind as a live playbook; pass null to clear on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub skill_name: Option<Option<String>>,
-    /// Optional JSON object of user-specific playbook settings (max 8 KiB); pass null to clear on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub playbook_settings: Option<Option<serde_json::Map<String, serde_json::Value>>>,
-    /// Optional previous one-shot check-in ID when chaining a follow-up check-in
     #[serde(alias = "parent_loop_id")]
     pub parent_routine_id: Option<String>,
-    /// Maximum follow-up check-ins allowed in a one-shot chain (0..=3)
     pub max_rearms: Option<i64>,
     /// Interval in seconds between runs, at least 900 (15 minutes); pass null to clear on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub interval_secs: Option<Option<i64>>,
     /// 5-field cron expression whose runs are at least 15 minutes apart; pass null to clear on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub cron_expr: Option<Option<String>>,
-    /// Schedule timezone; null clears on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub timezone: Option<Option<TimezoneArg>>,
-    /// Suppress delivery when reply is `[NO_UPDATE]`, `[NO_REPLY]`, `[quiet]`, or empty
     pub quiet_if_empty: Option<bool>,
-    /// Whether the schedule is active
     pub enabled: Option<bool>,
-    /// Model tier for the routine's runs; null clears on update
-    #[serde(default, deserialize_with = "super::deserialize_double_option")]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub model_tier: Option<Option<ModelTierArg>>,
-    /// Maximum run history rows to return (`list_runs`, default 20)
     pub limit: Option<i64>,
 }
 

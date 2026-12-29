@@ -1,4 +1,6 @@
+use crate::file_state::FileStateStore;
 use serde_json::json;
+use std::sync::Arc;
 
 use super::*;
 use crate::tool_contract::Tool;
@@ -206,4 +208,50 @@ async fn allowing_absolute_paths_edits_outside_workspace_when_unfenced_and_block
         .unwrap_err()
         .to_string();
     assert!(fenced_err.contains("invalid path"), "{fenced_err}");
+}
+
+#[tokio::test]
+async fn edit_and_write_warn_before_mutation_and_allow_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let target = root.join("note.txt");
+    std::fs::write(&target, "before").unwrap();
+    let activity = Arc::new(crate::tool_activity::ToolActivityLog::new());
+    let peer = ToolContext {
+        actor_id: "peer".into(),
+        ..Default::default()
+    };
+    let _ticket = activity.started(&peer, "call", "edit", &json!({"path": "note.txt"}));
+    let states = Arc::new(FileStateStore::default());
+    let edit = FileEditTool::new(root.clone(), states.clone()).with_activity(activity.clone());
+    let write = FileWriteTool::new(root.clone(), states.clone()).with_activity(activity);
+    let read = FileReadTool::new(root, states);
+    let ctx = ToolContext {
+        run_id: Some("first".into()),
+        ..Default::default()
+    };
+    read.execute_with_context(&ctx, json!({"path": "note.txt"}))
+        .await
+        .unwrap();
+    let warning = edit
+        .execute_with_context(
+            &ctx,
+            json!({"path": "note.txt", "old_text": "before", "new_text": "after"}),
+        )
+        .await
+        .unwrap();
+    assert!(warning.contains("same file"), "{warning}");
+    let next = ToolContext {
+        run_id: Some("second".into()),
+        ..Default::default()
+    };
+    let args = json!({"path": "note.txt", "content": "after"});
+    let warning = write
+        .execute_with_context(&next, args.clone())
+        .await
+        .unwrap();
+    assert!(warning.contains("same file"), "{warning}");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "before");
+    write.execute_with_context(&ctx, args).await.unwrap();
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "after");
 }

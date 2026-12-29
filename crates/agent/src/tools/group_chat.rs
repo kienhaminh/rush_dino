@@ -31,25 +31,15 @@ enum Action {
 #[derive(Deserialize, JsonSchema)]
 pub struct GroupChatArgs {
     action: Action,
-    /// Required except when creating, listing or working inside the current group.
     group_id: Option<String>,
-    /// Group title.
     title: Option<String>,
-    /// Bot managing membership and group settings. Defaults to the creator.
     lead: Option<String>,
-    /// Initial members, by bot ID or slug.
     members: Option<Vec<String>>,
-    /// Members to invite on update.
     add: Option<Vec<String>>,
-    /// Members to remove on update. Transfer leadership before removing the lead.
     remove: Option<Vec<String>>,
-    /// Shared Space ID. An empty string unlinks it on update.
     space_id: Option<String>,
-    /// Message to send.
     body: Option<String>,
-    /// Message ID when posting a reply.
     parent_id: Option<String>,
-    /// Read messages older than this sequence number.
     before: Option<i64>,
     limit: Option<i64>,
 }

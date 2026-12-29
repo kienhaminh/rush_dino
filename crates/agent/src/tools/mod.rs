@@ -5,6 +5,7 @@ pub mod bash;
 pub mod bot_search;
 pub mod context_map;
 pub mod file_edit;
+mod file_mutation;
 pub mod file_read;
 pub mod file_write;
 pub mod generate_image;
@@ -227,17 +228,6 @@ where
     u64::deserialize(deserializer).map(Some)
 }
 
-/// Deserializes a tri-state patch field (`None` = omitted, `Some(None)` = explicit `null`, `Some(Some(T))` = value).
-fn deserialize_double_option<'de, T, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
 #[test]
 fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
@@ -268,8 +258,7 @@ fn yaml_matches_tool_arguments() {
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();
     check_schema::<file_write::FileWriteTool>();
-    let input = crate::tool_catalog::REQUEST_USER_INPUT
-        .parameters
-        .to_string();
+    let input =
+        crate::tool_catalog::parameters::<request_user_input::RequestUserInputTool>().to_string();
     assert!(!input.contains("\"secret\""), "{input}");
 }

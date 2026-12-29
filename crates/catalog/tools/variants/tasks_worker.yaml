@@ -7,34 +7,15 @@ description: >-
   You review teammate submissions separately. Grouping alone does not wait. Use wait_for with depends_on listing the new child task IDs needed for your answer. Never poll.
   Use ask for a necessary operator decision, wait_until for a known time and pause for a required
   stop. Each wait ends this turn.
-parameters:
-  type: object
-  additionalProperties: false
-  properties:
-    artifacts:
-      type: [array, 'null']
-      items: {type: string}
-      description: Only for child. Assign a subset of your editable sections as path.md#region_id.
-    action: {type: string, enum: [list, child, ask, wait_until, wait_for, pause, read_result]}
-    task_id: {type: [string, 'null']}
-    revision: {type: [integer, 'null'], format: int64}
-    offset: {type: [integer, 'null'], format: int64}
-    depends_on:
-      type: [array, 'null']
-      items: {type: string}
-      description: Required task IDs in this request. Work starts automatically once all results are available.
-    reference_ids:
-      type: [array, 'null']
-      items: {type: string}
-      description: Optional task IDs from this request. Their results never delay this task.
-    acceptance: {type: [string, 'null'], description: 'Give one short, verifiable requirement per line for this assignment.'}
-    objective_key: {type: [string, 'null']}
-    title: {type: [string, 'null'], description: 'Always name the deliverable on child in the operator’s language, one line up to 100 characters.'}
-    files:
-      type: [array, 'null']
-      items: {type: string}
-      description: Pass only an explicit subset of your assigned files.
-    text: {type: [string, 'null'], description: 'Goal, question or reason for pausing.'}
-    bot_id: {type: [string, 'null'], description: 'Bot UUID. Defaults to yourself.'}
-    timestamp: {type: [integer, 'null'], format: int64, description: Unix seconds for wait_until.}
-  required: [action]
+fields:
+  acceptance: Give one short, verifiable requirement per line for this assignment.
+  artifacts: Only for child. Assign a subset of your editable sections as path.md#region_id.
+  bot_id: Bot UUID. Defaults to yourself.
+  depends_on: >-
+    Required task IDs in this request. Work starts automatically once all results are available.
+  files: Pass only an explicit subset of your assigned files.
+  reference_ids: Optional task IDs from this request. Their results never delay this task.
+  text: Goal, question or reason for pausing.
+  timestamp: Unix seconds for wait_until.
+  title: >-
+    Always name the deliverable on child in the operator’s language, one line up to 100 characters.

@@ -1,5 +1,46 @@
 //! Pluggable local tools executed on the operator's machine.
 
+// Keep each wire property next to its Rust field. Requiredness belongs to the
+// advertised schema: Serde may accept omissions for compatibility or better errors.
+macro_rules! local_args {
+    (
+        $(#[$attr:meta])* $vis:vis struct $name:ident {
+            required { $($(#[$ra:meta])* $rv:vis $r:ident: $rt:ty => $rs:tt,)+ }
+            optional { $($(#[$oa:meta])* $ov:vis $o:ident: $ot:ty => $os:tt,)* }
+            $(schema_last: $last:ident,)?
+        }
+    ) => {
+        $(#[$attr])*
+        $vis struct $name {
+            $($(#[$ra])* $rv $r: $rt,)+
+            $($(#[$oa])* $ov $o: $ot,)*
+        }
+
+        impl $name {
+            fn parameters() -> serde_json::Value {
+                let fields = [
+                    $((stringify!($r), serde_json::json!($rs)),)+
+                    $((stringify!($o), serde_json::json!($os)),)*
+                ];
+                $(
+                    let mut fields = fields;
+                    fields.sort_by_key(|(name, _)| *name == stringify!($last));
+                )?
+                let properties: serde_json::Map<_, _> = fields
+                    .into_iter()
+                    .map(|(key, value)| (key.to_owned(), value))
+                    .collect();
+                serde_json::json!({
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [$(stringify!($r)),+],
+                    "properties": properties,
+                })
+            }
+        }
+    };
+}
+
 pub mod bash;
 pub mod edit;
 pub mod glob;

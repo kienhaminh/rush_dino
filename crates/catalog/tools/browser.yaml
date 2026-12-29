@@ -11,151 +11,44 @@ description: >-
   found in it. A screenshot is saved as a file (in your workspace's screenshots folder); show it to
   the operator only when it helps, using a delivery method that accepts the returned path. Close your tab when done; it
   also closes by itself after a while unused.
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      oneOf:
-        - enum:
-            - back
-            - forward
-            - reload
-          type: string
-        - const: open
-          description: Open `url` in your tab (opens your tab first if needed). With `private`,
-            `width` or `height` it opens in a private tab.
-          type: string
-        - const: resize
-          description: Change the screen of your private tab to `width` by `height`.
-          type: string
-        - const: snapshot
-          description: 'The page as text: elements with refs such as `e3` to act on.'
-          type: string
-        - const: click
-          description: Click `target`.
-          type: string
-        - const: fill
-          description: Replace the text of field `target` with `text`.
-          type: string
-        - const: type
-          description: Type `text` into `target` without clearing it.
-          type: string
-        - const: press
-          description: Press `key` (`Enter`, `Tab`, `Control+a`).
-          type: string
-        - const: select
-          description: Choose `values` in the dropdown `target`.
-          type: string
-        - const: check
-          description: Tick checkbox or radio `target`.
-          type: string
-        - const: uncheck
-          description: Untick checkbox `target`.
-          type: string
-        - const: hover
-          description: Hover over `target`.
-          type: string
-        - const: scroll
-          description: Scroll `direction` by `pixels`.
-          type: string
-        - const: wait
-          description: Wait for `text` to appear, or `ms` milliseconds, or the page to load.
-          type: string
-        - const: get_text
-          description: Visible text of `target`, or of the whole page.
-          type: string
-        - const: screenshot
-          description: Save a PNG and inspect it visually on supported models (`full_page` for its whole
-            height).
-          type: string
-        - const: close
-          description: Close your tab when you are done.
-          type: string
-    direction:
-      description: up, down, left or right (scroll)
-      type:
-        - string
-        - 'null'
-    full_page:
-      default: false
-      description: The page's whole height (screenshot)
-      type: boolean
-    height:
-      description: Screen height in CSS pixels (open, resize)
-      format: uint32
-      maximum: 2560
-      minimum: 240
-      type:
-        - integer
-        - 'null'
-    interactive_only:
-      description: Only interactive elements; default true (snapshot)
-      type:
-        - boolean
-        - 'null'
-    key:
-      description: Key to press (press)
-      type:
-        - string
-        - 'null'
-    ms:
-      description: Milliseconds to wait, at most 30000 (wait)
-      format: uint64
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    name:
-      description: Short file name (screenshot)
-      type:
-        - string
-        - 'null'
-    pixels:
-      description: Distance in pixels (scroll)
-      format: uint32
-      minimum: 0
-      type:
-        - integer
-        - 'null'
-    private:
-      default: false
-      description: "Use a private tab: no window, none of the operator's sign-ins (open)"
-      type: boolean
-    target:
-      description: |-
-        Element ref from your latest snapshot, such as `e3` (click, fill, type, select, check,
-        uncheck, hover, get_text)
-      type:
-        - string
-        - 'null'
-    text:
-      description: Text to enter (fill, type) or to wait for (wait)
-      type:
-        - string
-        - 'null'
-    url:
-      description: Web address (open)
-      type:
-        - string
-        - 'null'
-    width:
-      description: Screen width in CSS pixels, such as 375 for a phone or 1440 for a desktop (open,
-        resize)
-      format: uint32
-      maximum: 2560
-      minimum: 240
-      type:
-        - integer
-        - 'null'
-    values:
-      default: []
-      description: Option values or labels (select)
-      items:
-        type: string
-      type: array
-  required:
-    - action
-  type: object
+fields:
+  direction: up, down, left or right (scroll)
+  full_page: The page's whole height (screenshot)
+  height: Screen height in CSS pixels (open, resize)
+  interactive_only: Only interactive elements; default true (snapshot)
+  key: Key to press (press)
+  ms: Milliseconds to wait, at most 30000 (wait)
+  name: Short file name (screenshot)
+  pixels: Distance in pixels (scroll)
+  private: 'Use a private tab: no window, none of the operator''s sign-ins (open)'
+  target: 'Element ref from your latest snapshot, such as `e3` (click, fill, type, select, check,
+
+    uncheck, hover, get_text)'
+  text: Text to enter (fill, type) or to wait for (wait)
+  url: Web address (open)
+  values: Option values or labels (select)
+  width: Screen width in CSS pixels, such as 375 for a phone or 1440 for a desktop (open, resize)
+choices:
+  action:
+    open: >-
+      Open `url` in your tab (opens your tab first if needed). With `private`, `width` or `height` it
+      opens in a private tab.
+    resize: Change the screen of your private tab to `width` by `height`.
+    snapshot: 'The page as text: elements with refs such as `e3` to act on.'
+    click: Click `target`.
+    fill: Replace the text of field `target` with `text`.
+    type: Type `text` into `target` without clearing it.
+    press: Press `key` (`Enter`, `Tab`, `Control+a`).
+    select: Choose `values` in the dropdown `target`.
+    check: Tick checkbox or radio `target`.
+    uncheck: Untick checkbox `target`.
+    hover: Hover over `target`.
+    scroll: Scroll `direction` by `pixels`.
+    wait: Wait for `text` to appear, or `ms` milliseconds, or the page to load.
+    get_text: Visible text of `target`, or of the whole page.
+    screenshot: >-
+      Save a PNG and inspect it visually on supported models (`full_page` for its whole height).
+    close: Close your tab when you are done.
 discovery:
   summary: Interact with websites in a browser tab.
   aliases:

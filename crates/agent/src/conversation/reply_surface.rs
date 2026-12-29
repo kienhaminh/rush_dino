@@ -1,9 +1,9 @@
 //! The system layer that tells the model where an assistant reply is read.
 
-use rushdino_common::{chat_prompt, models::TELEGRAM_DM_SOURCE};
+use rushdino_common::{models::TELEGRAM_DM_SOURCE, prompt};
 
-pub const TELEGRAM_DM_HINT: &str = chat_prompt!(telegram.direct);
-pub const WIDE_CHAT_HINT: &str = chat_prompt!(desktop.delivery);
+pub const TELEGRAM_DM_HINT: &str = prompt!(telegram.direct);
+pub const WIDE_CHAT_HINT: &str = prompt!(desktop.delivery);
 
 /// The hint for a conversation, fixed by its `source` so the cached prompt
 /// prefix stays the same turn to turn.

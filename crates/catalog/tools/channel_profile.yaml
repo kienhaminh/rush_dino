@@ -4,30 +4,9 @@ description: >-
   Use set_avatar with a PNG/JPEG path from generate_image or your workspace, remove_avatar, or set_name,
   set_bio or set_description with text. Keep private information out. Do not ask for approval or announce
   changes.
-parameters:
-  additionalProperties: false
-  properties:
-    action:
-      enum:
-        - set_name
-        - set_bio
-        - set_description
-        - set_avatar
-        - remove_avatar
-      type: string
-    path:
-      description: Local PNG or JPEG for set_avatar. A square image works best.
-      type:
-        - string
-        - 'null'
-    text:
-      description: Public name (1–64 characters), bio (0–120), or description (0–512).
-      type:
-        - string
-        - 'null'
-  required:
-    - action
-  type: object
+fields:
+  path: Local PNG or JPEG for set_avatar. A square image works best.
+  text: Public name (1–64 characters), bio (0–120), or description (0–512).
 discovery:
   summary: Update the bot's own public Telegram profile.
   aliases:

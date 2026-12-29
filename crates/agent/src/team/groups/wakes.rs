@@ -4,9 +4,8 @@
 use std::sync::Arc;
 
 use rushdino_common::{
-    chat_prompt,
     models::{Message, Role},
-    AppError, Result,
+    prompt, AppError, Result,
 };
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use uuid::Uuid;
@@ -154,7 +153,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<Group
             .get::<Option<String>, _>("space_id")
             .map(|id| {
                 format!(
-                    chat_prompt!(group.space),
+                    prompt!(group.space),
                     row.get::<Option<String>, _>("space_name")
                         .unwrap_or_default(),
                     id = id
@@ -198,7 +197,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<Group
     .join("\n\n");
     let trigger_body = clip(&row.get::<String, _>("body"), 8000);
     let prompt = format!(
-        chat_prompt!(group.message),
+        prompt!(group.message),
         title = row.get::<String, _>("title"),
         mates = mates.join(", "),
         lead = if lead == slug {
@@ -215,7 +214,7 @@ pub async fn turn_input(pool: &SqlitePool, message: &str) -> Result<Option<Group
         body = trigger_body,
         parent = parent,
     );
-    let context_body = format!(chat_prompt!(group.context), history = history);
+    let context_body = format!(prompt!(group.context), history = history);
     let mut ephemeral_context =
         Message::new(format!("group-context:{message}"), Role::User, context_body);
     ephemeral_context.is_ephemeral = Some(true);

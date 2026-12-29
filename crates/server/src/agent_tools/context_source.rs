@@ -28,21 +28,14 @@ pub(super) struct ContextSource {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceArgs {
-    /// The 64-character revision ID after rushdino://source/ in the attachment.
     source_id: String,
-    /// First byte to read for text/extracted/raw paging. Use nextOffset for the following page.
     offset: Option<u64>,
-    /// Page length in bytes, from 1 to 32768. Defaults to 8192.
     length: Option<usize>,
-    /// Optional 1-based page number to render a PDF page visually.
     #[schemars(range(min = 1))]
     page: Option<u32>,
-    /// Optional timestamp in seconds to extract a frame from a video attachment.
     frame_sec: Option<f64>,
-    /// Video timestamps in seconds for one contact sheet, in order. Omit frame_sec and raw.
     #[schemars(length(min = 1, max = 12))]
     frame_times: Option<Vec<f64>>,
-    /// When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
     raw: Option<bool>,
 }
 

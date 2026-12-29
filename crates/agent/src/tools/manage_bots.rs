@@ -18,27 +18,17 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManageBotsAction {
-    /// List Main and teammates, including descriptions, auto-pause state and assigned skill names.
     #[serde(alias = "list_agents")]
     List,
-    /// Read a bot's profile, including its editable instructions on direct desktop requests.
     #[serde(alias = "get_agent")]
     Get,
-    /// Add a new bot; it greets the operator first.
     Create,
-    /// Suggest a permanent specialist for operator approval in this direct chat.
     Propose,
-    /// List pending proposals in this direct chat.
     Proposals,
-    /// Use only after a direct operator approval matching the returned approval text.
     Approve,
-    /// Decline a pending proposal in its original chat.
     Reject,
-    /// Change a bot; fields you leave out keep their value.
     Update,
-    /// Clear a peer's automatic pause only when directly requested.
     Resume,
-    /// Remove peers, their private workspaces, and their private 1-1 chat history. Shared group and channel history is kept. Use exact IDs from manage_bots list.
     Delete,
 }
 
@@ -46,52 +36,36 @@ pub enum ManageBotsAction {
 #[serde(deny_unknown_fields)]
 pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
-    /// Immutable ID from propose or proposals. Only for approve or reject.
     pub proposal_id: Option<String>,
-    /// Create only. Short address such as `minh-researcher`. The server assigns the UUID.
     #[schemars(length(min = 1))]
     pub slug: Option<String>,
-    /// Existing bot UUID from manage_bots list
     #[serde(alias = "agent_id")]
     #[schemars(length(min = 1))]
     pub bot_id: Option<String>,
-    /// For a batch delete, supply all exact peer IDs here instead of bot_id. Exclude main and yourself.
     #[serde(alias = "agent_ids")]
     #[schemars(length(min = 1))]
     pub bot_ids: Option<Vec<String>>,
-    /// On update, copy the revision from get to guard against concurrent changes.
     #[schemars(length(min = 1))]
     pub expected_revision: Option<String>,
-    /// Unique personal name alone, e.g. Minh. Required on create.
     #[schemars(length(min = 1, max = 40), regex(pattern = NAME_OR_TITLE_PATTERN))]
     pub display_name: Option<String>,
-    /// Public job title alone, e.g. Trưởng nhóm Media. Required on create, empty clears on update.
     #[serde(alias = "position")]
     #[schemars(length(max = 40), regex(pattern = NAME_OR_TITLE_PATTERN))]
     pub team_role: Option<String>,
-    /// One-line team-visible scope summary (<= 160 chars, separate from team_role). Keep private instructions out.
     #[schemars(length(max = 160))]
     pub description: Option<String>,
-    /// Complete editable instructions.md body, including style and duties. Omit the generated identity.
     pub system_prompt: Option<String>,
-    /// Optional permanent personality trait at creation
     #[schemars(length(min = 1, max = 80))]
     pub temperament: Option<String>,
-    /// Optional exact installed skill names from skill_search. Omit if unknown. An empty list clears.
     #[serde(default, deserialize_with = "deserialize_names")]
     pub skills: Option<Vec<String>>,
-    /// Emoji icon
     pub icon: Option<String>,
-    /// Accent color (empty string clears)
     pub color: Option<String>,
     pub avatar: Option<BotAvatarSpec>,
-    /// Whether the bot takes work from other bots
     pub inbox_enabled: Option<bool>,
     pub model_tier: Option<ModelTierArg>,
-    /// Provider profile id (empty string clears)
     #[schemars(length(max = 120))]
     pub profile_id: Option<String>,
-    /// Pinned model id (empty string clears)
     #[schemars(length(max = 120))]
     pub model: Option<String>,
     pub effort: Option<EffortArg>,
@@ -166,7 +140,7 @@ impl ManageBotsArgs {
 pub(crate) fn roster_actions(def: &mut rushdino_providers::types::ToolDefinition) {
     let roster = &crate::tool_catalog::MANAGE_BOTS_ROSTER;
     def.description = roster.description.into();
-    def.parameters = roster.parameters.clone();
+    def.parameters = crate::tool_catalog::roster_parameters();
 }
 
 pub struct ManageBotsTool {

@@ -8,39 +8,12 @@ description: >-
   (workspace). To update or forget a personal instruction include its id and the exact new request.
   Never pin secrets, forwarded material, files, bot messages or one-off tasks. Confirm only after success.
   Use manage_bots for changes to another bot's duties and history for past messages or inbox.
-parameters:
-  type: object
-  additionalProperties: false
-  required: [action]
-  properties:
-    action:
-      type: string
-      enum: [search, save, update, forget]
-    query:
-      type: [string, 'null']
-    limit:
-      type: [integer, 'null']
-      format: int64
-    content:
-      type: [string, 'null']
-      description: Lesson or exact operator excerpt, up to 2000 characters.
-    kind:
-      type: [string, 'null']
-      description: lesson (default) or instruction.
-    source_message_id:
-      type: [string, 'null']
-      description: Direct operator request ID, required when multiple requests are eligible.
-    scope:
-      type: [string, 'null']
-      description: bot, workspace, space or conversation. Search defaults to all allowed scopes.
-    attribute:
-      type: [string, 'null']
-      description: Short topic, up to 120 characters.
-    id:
-      type: [string, 'null']
-    version:
-      type: [integer, 'null']
-      format: int64
+fields:
+  attribute: Short topic, up to 120 characters.
+  content: Lesson or exact operator excerpt, up to 2000 characters.
+  kind: lesson (default) or instruction.
+  scope: bot, workspace, space or conversation. Search defaults to all allowed scopes.
+  source_message_id: Direct operator request ID, required when multiple requests are eligible.
 discovery:
   aliases: [remember, recall]
   summary: Find, save, update or forget lessons, preferences and operator instructions.

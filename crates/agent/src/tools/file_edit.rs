@@ -1,5 +1,3 @@
-use std::{path::PathBuf, sync::Arc};
-
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -7,133 +5,38 @@ use serde::Deserialize;
 use rushdino_common::{AppError, Result};
 use rushdino_security::validation::validate_path;
 
+use super::file_mutation::{expand_user_path, FileMutation};
 use crate::{
     file_edit_ops::{self, Edit},
-    file_state::{session_key, FileStateStore},
+    file_state::session_key,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
 pub struct EditSpecArg {
-    /// Exact text to replace, including whitespace
     #[serde(alias = "oldText")]
     pub old_text: String,
-    /// Replacement text
     #[serde(alias = "newText")]
     pub new_text: String,
-    /// Replace every match instead of requiring exactly one (default false)
     #[serde(default, alias = "replaceAll")]
     pub replace_all: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct FileEditArgs {
-    /// File to edit, inside the server workspace
     pub path: String,
-    /// Replacements applied in order; if one fails none is written
     pub edits: Option<Vec<EditSpecArg>>,
-    /// Single-edit form: exact text to replace (use `edits` for several)
     #[serde(alias = "oldText")]
     pub old_text: Option<String>,
-    /// Single-edit form: replacement text
     #[serde(alias = "newText")]
     pub new_text: Option<String>,
-    /// Single-edit form: replace every match
     #[serde(alias = "replaceAll")]
     pub replace_all: Option<bool>,
-    /// Optional revision token returned by `read` when editing a local client file
     #[serde(default, alias = "expectedRevision")]
     pub expected_revision: Option<String>,
 }
 
-pub struct FileEditTool {
-    /// The workspace root. All edits are restricted to this directory unless `allow_absolute_paths` is enabled.
-    workspace: PathBuf,
-    states: Arc<FileStateStore>,
-    /// Set in the app so pre-write checks warn when another bot is actively editing the same area.
-    pool: Option<Arc<sqlx::SqlitePool>>,
-    activity: Option<Arc<crate::tool_activity::ToolActivityLog>>,
-    /// Relative paths of a bot without a workspace of its own start in the `work` folder.
-    start_in_work: bool,
-    /// Allow editing absolute / `~/` paths on the host when not workspace-fenced.
-    allow_absolute_paths: bool,
-}
-
-impl FileEditTool {
-    pub fn new(workspace: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self {
-            workspace,
-            states,
-            pool: None,
-            activity: None,
-            start_in_work: false,
-            allow_absolute_paths: false,
-        }
-    }
-
-    /// Resolves relative paths from the workspace's `work` folder when the turn has no
-    /// workspace of its own (`rushdino_common::init::WORK_DIR`).
-    pub fn starting_in_work(mut self) -> Self {
-        self.start_in_work = true;
-        self
-    }
-
-    /// Allows editing absolute / `~/` paths on the local host when the turn is not fenced.
-    pub fn allowing_absolute_paths(mut self) -> Self {
-        self.allow_absolute_paths = true;
-        self
-    }
-
-    /// Where relative paths start and the root they must stay under.
-    fn base_and_root(&self, ctx: &ToolContext) -> (PathBuf, PathBuf) {
-        match &ctx.workspace_override {
-            Some(workspace) => (workspace.clone(), workspace.clone()),
-            None if self.start_in_work => (
-                rushdino_common::init::work_dir(&self.workspace),
-                self.workspace.clone(),
-            ),
-            None => (self.workspace.clone(), self.workspace.clone()),
-        }
-    }
-
-    pub fn with_pool(mut self, pool: Arc<sqlx::SqlitePool>) -> Self {
-        self.pool = Some(pool);
-        self
-    }
-
-    pub fn with_activity(mut self, activity: Arc<crate::tool_activity::ToolActivityLog>) -> Self {
-        self.activity = Some(activity);
-        self
-    }
-
-    async fn check_pre_write_area(
-        &self,
-        ctx: &ToolContext,
-        target: &std::path::Path,
-        workspace_root: &std::path::Path,
-    ) -> Option<String> {
-        let activity = self.activity.as_deref()?;
-        let run_key = ctx
-            .run_id
-            .as_deref()
-            .or(ctx.conversation_id.as_deref())
-            .unwrap_or("default");
-        let conflict =
-            activity.check_pre_write_conflict(run_key, ctx.actor(), target, workspace_root)?;
-        let slug = crate::bot_identity::bot_slug(self.pool.as_deref(), &conflict.bot_id).await;
-        let scope = if conflict.same_file {
-            "same file"
-        } else {
-            "same directory"
-        };
-        Some(format!(
-            "Heads-up (not written yet): @{slug} is actively working on {} ({}, {scope}). \
-             Coordinate via `message_bot` or `group_chat` to avoid overlap, or re-run this call \
-             if you've already agreed to proceed.",
-            conflict.path, conflict.tool
-        ))
-    }
-}
+pub type FileEditTool = FileMutation<FileEditArgs>;
 
 /// Resolves the `edits` list or single top-level `old_text`/`new_text` shape.
 fn resolve_edits(
@@ -205,17 +108,9 @@ impl TypedTool for FileEditTool {
             target
         };
 
-        if let Some(folder) = target.parent() {
-            crate::checkpoint::before_tool_change(ctx, folder).await;
-        }
-        // Check again at write time, after any approval or checkpoint wait.
-        if fenced {
-            crate::space_binding::ensure_live(ctx.mission_id.as_deref())?;
-            crate::space_binding::check_write(&effective_workspace, &target)?;
-        }
         if let Some(warning) = self
-            .check_pre_write_area(ctx, &target, &effective_workspace)
-            .await
+            .before_write(ctx, &target, &effective_workspace)
+            .await?
         {
             return Ok(warning);
         }
@@ -238,22 +133,6 @@ impl TypedTool for FileEditTool {
         );
         Ok(out)
     }
-}
-
-fn expand_user_path(raw: &str) -> String {
-    if raw == "~" || raw.starts_with("~/") {
-        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-            let home_path = PathBuf::from(home);
-            if raw == "~" {
-                return home_path.to_string_lossy().into_owned();
-            }
-            return home_path
-                .join(raw.trim_start_matches("~/"))
-                .to_string_lossy()
-                .into_owned();
-        }
-    }
-    raw.to_owned()
 }
 
 #[cfg(test)]

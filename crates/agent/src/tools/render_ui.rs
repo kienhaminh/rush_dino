@@ -19,12 +19,9 @@ pub struct RenderUiTool;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderUiArgs {
-    /// Short widget header title shown above the interactive canvas.
     #[schemars(length(min = 1, max = MAX_UI_WIDGET_TITLE_CHARS))]
     pub title: String,
-    /// Declarative Rust/GPUI UI specification object.
     pub spec: Map<String, Value>,
-    /// Concise plain-text summary shown in previews and search history.
     #[schemars(length(min = 1, max = MAX_UI_WIDGET_SUMMARY_CHARS))]
     pub summary: String,
 }

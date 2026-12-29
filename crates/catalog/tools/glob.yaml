@@ -2,27 +2,10 @@ name: glob
 description: >-
   Find files by glob pattern. Returns matching file paths sorted by modification time (newest first).
   Supports: `**/*.rs` (recursive), `*.ts` (single dir), `{a,b}` (alternation), `[abc]` (character class).
-parameters:
-  additionalProperties: false
-  properties:
-    limit:
-      description: Maximum number of results to return (default 100)
-      format: uint64
-      minimum: 1
-      type:
-        - integer
-        - 'null'
-    path:
-      description: Directory to search in. Defaults to workspace root. Supports absolute paths.
-      type:
-        - string
-        - 'null'
-    pattern:
-      description: Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
-      type: string
-  required:
-    - pattern
-  type: object
+fields:
+  limit: Maximum number of results to return (default 100)
+  path: Directory to search in. Defaults to workspace root. Supports absolute paths.
+  pattern: Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)
 discovery:
   summary: Find file paths matching a glob pattern.
   aliases:

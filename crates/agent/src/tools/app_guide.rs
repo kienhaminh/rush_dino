@@ -12,7 +12,6 @@ use crate::tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AppGuideArgs {
-    /// A screen's id or name from the list, such as `board`, `Board` or `Settings › Providers`.
     pub screen: Option<String>,
 }
 
