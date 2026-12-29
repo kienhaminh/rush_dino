@@ -1800,3 +1800,153 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
     assert!(!store.renew(&lease).await.unwrap());
     assert!(store.complete(&lease, "stale").await.is_err());
 }
+
+#[tokio::test]
+async fn board_review_learns_only_verified_corrections_for_the_worker() {
+    let practice = "Citations let readers verify factual claims.";
+    let evidence = "Source table A";
+    for (verified, include_lesson, forgotten) in [
+        (true, true, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let store = store().await;
+        let pool = store.pool.as_ref();
+        if verified {
+            sqlx::raw_sql(
+                "INSERT INTO conversations(id,title,source,created_at,updated_at) VALUES('chat','Work','session','now','now');
+                 INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES('inbound','chat','user','Research','now');"
+            ).execute(pool).await.unwrap();
+        }
+        let mut request = input("research");
+        request.origin.requester_id = "local".into();
+        request.assignee_bot_id = "peer".into();
+        let task = store
+            .create_task_with_files(
+                request,
+                media::Files::default(),
+                TaskSpec {
+                    review_mode: Some(ReviewMode::Bot),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let id = &task.task_id;
+        store
+            .complete(&claim(&store, &task).await, "Sales doubled")
+            .await
+            .unwrap();
+        store.claim_review(id, 1).await.unwrap().unwrap();
+        let feedback = format!("The sales claim lacks a source.\nPractice: {practice}");
+        let revised = store
+            .review(id, 1, Some("luna"), Some(&feedback))
+            .await
+            .unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM memory_lessons")
+                .fetch_one(pool)
+                .await
+                .unwrap(),
+            0
+        );
+        store
+            .complete(
+                &claim(&store, &revised).await,
+                "Sales doubled. Source table A",
+            )
+            .await
+            .unwrap();
+        let mut review = store.claim_review(id, 2).await.unwrap().unwrap();
+        let note: ReviewLesson = serde_json::from_value(
+            serde_json::json!({ "practice":practice, "evidence": evidence }),
+        )
+        .unwrap();
+        for (practice, evidence) in [
+            ("The sales claim lacks a source.", evidence),
+            ("Invented guidance never given by the reviewer.", evidence),
+            ("Citations let readers verify", evidence),
+            (practice, "Sales doubled"),
+            (practice, "An invented source"),
+        ] {
+            let invalid: ReviewLesson = serde_json::from_value(
+                serde_json::json!({ "practice":practice, "evidence":evidence }),
+            )
+            .unwrap();
+            assert!(invalid.practice_for(&review).is_none());
+        }
+        for ambiguous in [
+            format!("Missing source.\n{practice}"),
+            format!("Missing source.\nPractice: Something else.\nPractice: {practice}"),
+            format!("Practice: {practice}"),
+        ] {
+            review.reviews[0].feedback = Some(ambiguous);
+            assert!(note.practice_for(&review).is_none());
+        }
+        let run = review.run_id.as_deref().unwrap();
+        assert!(store
+            .review_with_lesson(id, 2, Some("luna"), None, Some(("wrong-run", &note)))
+            .await
+            .is_err());
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,model_id,expires_at)
+             VALUES ('model','peer','bot:peer',?1,'fixture','now','v1',NULL),
+                    ('expired','peer','bot:peer',?1,'fixture','now',NULL,'2000-01-01')",
+        ).bind(practice).execute(pool).await.unwrap();
+        if forgotten {
+            sqlx::query(
+                "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,removed_at)
+                 VALUES ('removed','peer','bot:peer',?1,'fixture','now','now')",
+            ).bind(practice).execute(pool).await.unwrap();
+        }
+        let lesson = include_lesson.then_some((run, &note));
+        store
+            .review_with_lesson(id, 2, Some("luna"), None, lesson)
+            .await
+            .unwrap();
+        assert!(store
+            .review_with_lesson(id, 2, Some("luna"), None, lesson)
+            .await
+            .is_err());
+        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+            "SELECT owner,scope,content,provenance FROM memory_lessons WHERE provenance<>'fixture'",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        if verified && include_lesson && !forgotten {
+            let mut next = input("citations");
+            next.goal = "Use citations to verify factual claims".into();
+            next.assignee_bot_id = "peer".into();
+            next.origin.requester_id = "local".into();
+            let next = store.create_task(next).await.unwrap();
+            let tools = crate::tool_registry::SessionToolContext::new(vec![]);
+            let (message, _) = store
+                .recall(
+                    &claim(&store, &next).await,
+                    "peer",
+                    None,
+                    crate::pinned_instructions::PinnedInstructions::new(store.pool.clone(), 2000),
+                    crate::memory::unified::RecallEnvironment::new("v2", &tools),
+                )
+                .await
+                .unwrap();
+            let recalled = message.unwrap().content;
+            assert!(recalled.contains(practice));
+            assert!(!recalled.contains("sales claim"));
+            assert!(!recalled.contains(evidence));
+            assert_eq!(
+                rows,
+                vec![(
+                    "peer".into(),
+                    "bot:peer".into(),
+                    practice.into(),
+                    format!("board:{id}:2")
+                )]
+            );
+        } else {
+            assert!(rows.is_empty());
+        }
+    }
+}

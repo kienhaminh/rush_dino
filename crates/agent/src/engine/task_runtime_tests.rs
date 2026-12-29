@@ -223,19 +223,25 @@ fn final_delivery_guidance_tracks_the_live_scope() {
 #[test]
 fn review_requires_an_explicit_unambiguous_decision() {
     assert_eq!(
-        review::feedback(&assignment(), r#"{"decision":"accept"}"#).unwrap(),
+        review::decision(&assignment(), r#"{"decision":"accept"}"#)
+            .unwrap()
+            .0,
         None
     );
     assert_eq!(
-        review::feedback(
+        review::decision(
             &assignment(),
             r#"{"decision":"request_changes","feedback":" Cite the table. "}"#
         )
         .unwrap()
+        .0
         .as_deref(),
         Some("Cite the table.")
     );
+    assert!(review::decision(&assignment(), r#"{"decision":"accept","lesson":{"practice":"A general principle.","evidence":"Corrected text"}}"#).unwrap().1.is_some());
     for invalid in [
+        r#"{"decision":"request_changes","feedback":"Fix this.","lesson":{"practice":"A general principle.","evidence":"Corrected text"}}"#,
+        r#"{"decision":"accept","lesson":{"practice":"No evidence."}}"#,
         "looks fine",
         r#"{"decision":"accept","feedback":"Missing evidence"}"#,
         r#"{"decision":"request_changes","feedback":" "}"#,
@@ -243,7 +249,7 @@ fn review_requires_an_explicit_unambiguous_decision() {
         r#"{"decision":"accept"} {"decision":"accept"}"#,
     ] {
         assert!(
-            review::feedback(&assignment(), invalid).is_err(),
+            review::decision(&assignment(), invalid).is_err(),
             "{invalid}"
         );
     }
@@ -275,6 +281,7 @@ fn revision_carries_feedback_and_review_uses_full_submission() {
         .content
         .contains("take precedence over conflicting requirements and prior feedback"));
     let data: Value = serde_json::from_str(reviewer.content.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(reviewer.content.matches(r#""lesson":"#).count(), 1);
     assert_eq!(data["submission"], task.result.unwrap());
     assert_eq!(data["shared_notes"], json!(["Shared guidance"]));
     assert_eq!(data["prior_feedback"], "Include a source");
@@ -353,7 +360,7 @@ fn repeated_bot_rejections_require_operator_review_but_can_still_pass() {
     let mut task = assignment();
     let change = r#"{"decision":"request_changes","feedback":"Cite sources."}"#;
     for revision in 1..=2 {
-        assert!(review::feedback(&task, change).is_ok());
+        assert!(review::decision(&task, change).is_ok());
         task.reviews.push(
             serde_json::from_value(json!({
                 "revision":revision, "result":"draft", "feedback":"Cite sources.", "submittedAt":12,
@@ -362,9 +369,11 @@ fn repeated_bot_rejections_require_operator_review_but_can_still_pass() {
             .unwrap(),
         );
     }
-    assert!(review::feedback(&task, change).is_err());
+    assert!(review::decision(&task, change).is_err());
     assert_eq!(
-        review::feedback(&task, r#"{"decision":"accept"}"#).unwrap(),
+        review::decision(&task, r#"{"decision":"accept"}"#)
+            .unwrap()
+            .0,
         None
     );
 }

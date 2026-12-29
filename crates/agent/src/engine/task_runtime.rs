@@ -527,9 +527,15 @@ impl AgentEngine {
                     .await?;
             }
         } else {
-            let feedback = review::feedback(t, &result.content)?;
+            let (feedback, lesson) = review::decision(t, &result.content)?;
             store
-                .review(&t.task_id, t.revision, Some(actor), feedback.as_deref())
+                .review_with_lesson(
+                    &t.task_id,
+                    t.revision,
+                    Some(actor),
+                    feedback.as_deref(),
+                    lesson.as_ref().map(|lesson| (run, lesson)),
+                )
                 .await?;
         }
         self.runtime.mark_completed(run, &result.content).await?;

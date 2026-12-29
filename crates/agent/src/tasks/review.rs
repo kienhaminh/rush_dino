@@ -24,6 +24,88 @@ pub struct TaskReview {
     pub reviewer_bot_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviewLesson {
+    practice: String,
+    evidence: String,
+}
+
+impl ReviewLesson {
+    // Only a standalone line the same reviewer wrote before seeing the fix
+    // can become a note. Neither the submission nor its evidence is copied.
+    pub(super) fn practice_for(&self, task: &Task) -> Option<&str> {
+        let prior = task.reviews.iter().find(|r| {
+            r.revision.checked_add(1) == Some(task.revision)
+                && r.mode == ReviewMode::Bot
+                && r.reviewer_bot_id == task.reviewer_bot_id
+        })?;
+        let practice = self.practice.trim();
+        let evidence = self.evidence.trim();
+        let result = task.result.as_deref()?;
+        let (defect, line) = prior.feedback.as_deref()?.trim().rsplit_once('\n')?;
+        if defect.trim().is_empty()
+            || defect.contains("Practice:")
+            || line.strip_prefix("Practice: ")?.trim() != practice
+            || defect.contains(practice)
+        {
+            return None;
+        }
+        if !(16..=240).contains(&practice.chars().count())
+            || !(8..=240).contains(&evidence.chars().count())
+            || !result.contains(evidence)
+            || prior.result.contains(evidence)
+            || prior.result.contains(practice)
+            || result.contains(practice)
+            || task.goal.contains(practice)
+            || !practice
+                .chars()
+                .all(|c| c.is_alphabetic() || " .,–-".contains(c))
+            || crate::safety::boundary_review::holds_secret(practice)
+            || rushdino_security::validation::scan_prompt_injection(practice)
+                .matched
+                .is_some()
+        {
+            return None;
+        }
+        Some(practice)
+    }
+
+    async fn save(&self, db: &mut SqliteConnection, task: &Task) -> Result<()> {
+        let Some(practice) = self.practice_for(task) else {
+            return Ok(());
+        };
+        if !TaskStore::verified_desktop(db, task).await? {
+            return Ok(());
+        }
+        let owner = &task.assignee_bot_id;
+        let source = format!("board:{}:{}", task.task_id, task.revision);
+        // Respect explicit forgets. A live conditional note cannot replace
+        // an unconditional practice after a model, tool or date change.
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
+             SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS(
+                SELECT 1 FROM memory_lessons WHERE owner=?2 AND scope=?3
+                AND (provenance=?5 OR (content=?4 AND (
+                    (removed_at IS NULL AND attribute='' AND model_id IS NULL AND tool_name IS NULL AND expires_at IS NULL)
+                    OR (removed_at IS NOT NULL AND NOT EXISTS(
+                        SELECT 1 FROM dream_changes d WHERE d.operation='retire' AND d.undone_at IS NULL
+                        AND json_extract(d.detail_json,'$.lessonId')=memory_lessons.id
+                        AND json_extract(d.detail_json,'$.version')=memory_lessons.version
+                    ))))))",
+        )
+        .bind(id())
+        .bind(owner)
+        .bind(crate::memory::scope::bot_scope(owner))
+        .bind(practice)
+        .bind(source)
+        .bind(chrono::Utc::now().to_rfc3339())
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+}
+
 pub(super) async fn submit(
     db: &mut SqliteConnection,
     task: &Task,
@@ -126,6 +208,18 @@ impl TaskStore {
         reviewer_bot_id: Option<&str>,
         feedback: Option<&str>,
     ) -> Result<Task> {
+        self.review_with_lesson(task_id, revision, reviewer_bot_id, feedback, None)
+            .await
+    }
+
+    pub(crate) async fn review_with_lesson(
+        &self,
+        task_id: &str,
+        revision: i64,
+        reviewer_bot_id: Option<&str>,
+        feedback: Option<&str>,
+        lesson: Option<(&str, &ReviewLesson)>,
+    ) -> Result<Task> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut task = fetch(&mut tx, task_id).await?;
         if task.revision != revision || task.status != TaskStatus::InReview {
@@ -169,6 +263,16 @@ impl TaskStore {
             .fetch_optional(&mut *tx)
             .await?
             .flatten();
+            if let Some((run, note)) = lesson {
+                if task.run_id.as_deref() != Some(run)
+                    || task.reviewer_bot_id.as_ref() == Some(&task.assignee_bot_id)
+                {
+                    return Err(stale());
+                }
+                if feedback.is_none() {
+                    note.save(&mut tx, &task).await?;
+                }
+            }
             let decision = match feedback {
                 Some(text) => serde_json::json!({"decision":"request_changes","feedback":text}),
                 None => serde_json::json!({"decision":"accept"}),

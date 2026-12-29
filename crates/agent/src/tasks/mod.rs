@@ -37,6 +37,7 @@ pub(crate) mod media;
 pub use media::check_task_schema;
 mod result_read;
 mod review;
+pub(crate) use review::ReviewLesson;
 pub use review::{ReviewMode, TaskReview};
 #[cfg(test)]
 mod tests;
