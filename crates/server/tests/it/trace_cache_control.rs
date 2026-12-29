@@ -202,11 +202,11 @@ async fn run(home: &Path) -> Value {
     .await;
     assert_eq!(turn_roots.len(), 2, "{turn_roots:?}");
 
-    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    // Only a standing instruction changes the stable prompt prefix.
     let pool = support::server::open_db(home).await;
     sqlx::query(
-        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
-         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, always_apply, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', 1, datetime('now'), datetime('now'), datetime('now'))",
     )
     .bind("Always keep answers concise.")
     .execute(&pool)

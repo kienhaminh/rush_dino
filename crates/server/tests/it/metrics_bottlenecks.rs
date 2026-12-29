@@ -239,10 +239,10 @@ async fn a_turn_that_reads_a_skill_and_fetches_a_large_page_ranks_both_first() {
     assert_eq!(later_calls, 1, "one answer after the tools");
 
     tokio::time::sleep(Duration::from_millis(300)).await;
-    // Pins come from Main or the Dreamer; a new one changes the live prefix.
+    // Only a standing instruction changes the stable prompt prefix.
     sqlx::query(
-        "INSERT INTO pinned_instructions (id, text, original_text, attribute, created_at, updated_at, instructed_at) \
-         VALUES ('probe-pin', ?1, ?1, 'response tone', datetime('now'), datetime('now'), datetime('now'))",
+        "INSERT INTO pinned_instructions (id, text, original_text, attribute, always_apply, created_at, updated_at, instructed_at) \
+         VALUES ('probe-pin', ?1, ?1, 'response tone', 1, datetime('now'), datetime('now'), datetime('now'))",
     )
     .bind("Always answer concisely in plain text.")
     .execute(&pool)

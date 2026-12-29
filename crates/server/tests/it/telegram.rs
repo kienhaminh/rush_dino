@@ -532,7 +532,9 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
         let saved = provider_request(&tg, FACT, true).await;
         let tools = saved["tools"].to_string();
         assert!(
-            tools.contains("source_message_id") && tools.contains("explicitly requested facts")
+            tools.contains("source_message_id")
+                && tools.contains("always_apply")
+                && tools.contains("requested facts")
         );
         assert!(!saved["messages"][0]
             .to_string()
@@ -555,20 +557,21 @@ async fn paired_dm_pins_explicit_facts_for_the_same_bot_on_home() {
             .unwrap();
         assert_eq!(rows[0].1, bot_id);
         assert!(rows[0].2.starts_with(&format!("telegram-dm:{bot_id}:")));
+        desktop_turn(&api, &state, bot, "explain rainbows").await;
+        let unrelated = provider_request(&tg, "explain rainbows", false).await;
+        assert_request_contains(&unrelated, &[], &[FACT, FORWARD]);
+
         desktop_turn(&api, &state, bot, "check project name").await;
         let request = provider_request(&tg, "check project name", false).await;
-        let system = request["messages"]
-            .as_array()
-            .unwrap()
+        assert_request_contains(&request, &[FACT], &[FORWARD]);
+        // A topical DM fact belongs in transient context, never the stable prefix.
+        let messages = request["messages"].as_array().unwrap();
+        let matches: Vec<_> = messages
             .iter()
-            .filter(|m| matches!(m["role"].as_str(), Some("system" | "developer")))
-            .map(support::text_of)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            system.contains(FACT) && !system.contains(FORWARD),
-            "{bot}: {system}"
-        );
+            .filter(|m| support::text_of(m).contains(FACT))
+            .collect();
+        assert_eq!(matches.len(), 1, "{bot}");
+        assert_eq!(matches[0]["role"], "user", "{bot}");
     }
 }
 
