@@ -359,11 +359,15 @@ if [[ "$1" == watch ]]; then
   while [[ "$1" != -s ]]; do shift; done
   /bin/sh -c "$2"
 else
-  printf '%s\\n' "$@" >> "$LOG"
+  [[ "$1" == run && "$2" == --config && "$3" == *--launch-built-desktop* ]]
+  echo built >> "$LOG"
+  shift 3
+  exec bash ../../scripts/run.sh --launch-built-desktop app "$@"
 fi
 """)
+        self._write_stub('app', 'printf "%s\\n" "$@" >> "$LOG"')
         cleanup = self.root / 'scripts/prune-target.sh'
-        cleanup.write_text('#!/bin/bash\necho "$1:$SCCACHE_CACHE_SIZE" >> "$LOG"\nexit 2\n')
+        cleanup.write_text('#!/bin/bash\necho "$1:$SCCACHE_CACHE_SIZE:$RUSHDINO_PRUNE_WORKSPACE" >> "$LOG"\nexit 2\n')
         cleanup.chmod(0o755)
         args = ['--', 'title with spaces', '$(echo literal)']
         result = subprocess.run(
@@ -372,7 +376,29 @@ fi
             timeout=10,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log.read_text().splitlines(), ['auto:3G', 'auto:3G', 'run', *args])
+        self.assertEqual(self.log.read_text().splitlines(), ['built', 'auto:3G:desktop', *args])
+
+    def test_server_watch_prunes_once_after_success_before_exec(self):
+        self._write_stub('cargo-watch', 'exit 0')
+        self._write_stub('cargo', """
+if [[ "$1" == watch ]]; then
+  while [[ "$1" != -s ]]; do shift; done
+  WATCHING=1 /bin/sh -c "$2"
+elif [[ "${WATCHING:-}" == 1 ]]; then
+  echo build >> "$LOG"
+  exit "${BUILD_STATUS:-0}"
+fi
+""")
+        self._write_stub('../scripts/prune-target.sh', 'echo "$1:$RUSHDINO_PRUNE_WORKSPACE" >> "$LOG"')
+        self._write_stub('../target/debug/rushdino', 'echo start >> "$LOG"')
+        for status, expected in [(0, ['build', 'auto:root', 'start']), (101, ['build'])]:
+            self.log.write_text('')
+            result = subprocess.run(
+                ['bash', str(self.script), '--server'], cwd=self.root,
+                env={**self.env, 'BUILD_STATUS': str(status)}, capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(self.log.read_text().splitlines(), expected)
 
     def test_desktop_watch_skips_clear_screen_without_tty(self):
         dev_env = self.root / 'tmp' / 'rushdino-dev-server.env'

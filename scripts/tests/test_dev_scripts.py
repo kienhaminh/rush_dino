@@ -23,18 +23,8 @@ INSPECT = ROOT / "scripts" / "sanity" / "inspect.sh"
 MIGRATIONS = ROOT / "crates" / "common" / "migrations"
 
 # Logs each build's wrapper; fails as $CARGO_FAILS says while no wrapper is forced off.
-# Metadata lists the workspace crates `used` and `gone`; JSON build probes must not run.
-CARGO = """if [[ "$1" == metadata ]]; then
-  [[ -n "$METADATA_FAIL" ]] && exit 101
-  printf '{"workspace_members":["used","gone"],"packages":[{"id":"used","name":"used","targets":[{"name":"used","src_path":"%s/crates/used/src/lib.rs","kind":["lib"]}]},{"id":"gone","name":"gone","targets":[{"name":"gone","src_path":"%s/crates/gone/src/lib.rs","kind":["lib"]}]}]}\\n' "$PWD" "$PWD"
-  exit 0
-fi
-if [[ " $* " == *" --message-format=json "* ]]; then
-  echo "artifacts wrapper=${RUSTC_WRAPPER-unset}" >> "$LOG"
-  exit 101
-fi
-if [[ "$1" == clean ]]; then
-  echo "clean $*" >> "$LOG"
+CARGO = """if [[ "$1" == clean ]]; then
+  echo "$* build-dir=$CARGO_BUILD_BUILD_DIR" >> "$LOG"
   exit 0
 fi
 echo "build wrapper=${RUSTC_WRAPPER-unset}" >> "$LOG"
@@ -53,7 +43,13 @@ class DevBuildCase(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         self.log = self.dir / "log"
-        self.stub("git", f'echo "{self.dir}"\n')
+        self.stub("git", r"""
+if [[ "$1 $2" == "worktree list" ]]; then
+  printf 'worktree %s\0\0' "$PWD"
+else
+  pwd
+fi
+""")
         self.stub("cargo", CARGO)
         self.stub("uname", 'echo "${UNAME:-Darwin}"\n')
 
@@ -69,7 +65,6 @@ class DevBuildCase(unittest.TestCase):
             "PATH": f"{self.bin}:/usr/bin:/bin",
             "LOG": str(self.log),
             "CARGO_FAILS": "",
-            "METADATA_FAIL": "",
             **env,
         }
         result = subprocess.run(
@@ -97,117 +92,21 @@ class DevBuild(DevBuildCase):
         self.assertEqual(log, ["build wrapper=my-wrapper"])
 
 
-
-USED = "a" * 16
-UNUSED = "b" * 16
-OLD = 4 * 86400
-
-
-class DevBuildPrunesStaleDeps(DevBuildCase):
+class ManagedBuild(DevBuildCase):
     def setUp(self):
         super().setUp()
-        self.deps = self.dir / "target" / "debug" / "deps"
-        self.deps.mkdir(parents=True)
-        self.files = {
-            "old used": self.dep(f"libused-{USED}.rlib", OLD),
-            "old used object": self.dep(f"used-{USED}.used.abc-cgu.0.rcgu.o", OLD),
-            "old unused": self.dep(f"libgone-{UNUSED}.rlib", OLD),
-            "old unused object": self.dep(f"gone-{UNUSED}.gone.abc-cgu.0.rcgu.o", OLD),
-            "recent unused": self.dep(f"libnew-{'c' * 16}.rlib", 2 * 86400),
-            "old without a hash": self.dep("README", OLD),
-            "old third-party": self.dep(f"libserde-{UNUSED}.rlib", OLD),
-        }
-        self.dsym = self.deps / f"gone-{UNUSED}.dSYM"
-        (self.dsym / "Contents").mkdir(parents=True)
-        os.utime(self.dsym / "Contents", (0, os.path.getmtime(self.files["old unused"])))
-        os.utime(self.dsym, (0, os.path.getmtime(self.files["old unused"])))
-        self.fingerprints = self.deps.parent / ".fingerprint"
-        (self.fingerprints / f"used-{USED}").mkdir(parents=True)
-        source = self.dir / "crates/gone/src/lib.rs"
-        source.parent.mkdir(parents=True)
-        source.write_text("// workspace source\n")
-        self.dep(f"gone-{UNUSED}.d", OLD).write_text(
-            f"{self.files['old unused']}: {source}\n"
-        )
-        os.utime(self.deps / f"gone-{UNUSED}.d", (0, 0))
-        source = self.dir / "crates/used/src/lib.rs"
-        source.parent.mkdir(parents=True)
-        source.write_text("// current workspace source\n")
-        info = self.dep(f"used-{USED}.d", OLD)
-        info.write_text(f"{self.files['old used']}: {source}\n")
-        os.utime(info, (0, 0))
-
-    def dep(self, name, age):
-        path = self.deps / name
-        path.write_text("x")
-        stamp = os.path.getmtime(path) - age
-        os.utime(path, (stamp, stamp))
-        return path
-
-    def remaining(self):
-        return {label for label, path in self.files.items() if path.exists()}
-
-    def test_removes_old_artifacts_the_workspace_build_no_longer_uses(self):
-        result, log = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            self.remaining(),
-            {"old used", "old used object", "recent unused", "old without a hash", "old third-party"},
-        )
-        self.assertFalse(self.dsym.exists())
-        self.assertFalse(any(line.startswith("artifacts ") for line in log))
-
-    def test_retains_old_test_and_check_units_with_fingerprints_without_compiling(self):
-        for name, suffix in (("gone", "rmeta"), ("gone", "test")):
-            unit = ("c" if suffix == "rmeta" else "d") * 16
-            path = self.dep(f"{name}-{unit}.{suffix}", OLD)
-            if suffix == "test":
-                path.chmod(0o755)
-            info = self.dep(f"{name}-{unit}.d", OLD)
-            info.write_text(f"{path}: {self.dir}/crates/gone/src/lib.rs\n")
-            os.utime(info, (0, 0))
-            (self.fingerprints / f"gone-{unit}").mkdir()
-            self.files[suffix] = path
-        result, log = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("rmeta", self.remaining())
-        self.assertIn("test", self.remaining())
-        self.assertFalse(any(line.startswith("artifacts ") for line in log))
-
-    def test_dry_run_reports_bytes_without_deleting_or_compiling(self):
-        self.stub("sccache", "exit 0\n")
-        env = {**os.environ, "PATH": f"{self.bin}:/usr/bin:/bin", "LOG": str(self.log)}
-        result = subprocess.run(
-            ["bash", str(ROOT / "scripts/prune-target.sh"), "stale", "--dry-run"],
-            env=env, capture_output=True, text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-        expected_bytes = (self.deps / f"gone-{UNUSED}.d").stat().st_size + 2
-        self.assertIn(f"would remove 1 orphan workspace units, {expected_bytes} bytes", result.stdout)
-        self.assertFalse(self.log.exists())
-
-    def test_never_deletes_unowned_evidence_that_shares_a_unit_name(self):
-        evidence = self.dep(f"gone-{UNUSED}.json", OLD)
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(evidence.exists())
-
-    def test_recent_debug_symbol_content_keeps_the_unit(self):
-        (self.dsym / "Contents/new-symbols").write_text("new")
-        os.utime(self.dsym / "Contents", (0, 0))
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
+        self.prune = ["bash", str(ROOT / "scripts/prune-target.sh")]
+        self.debug = self.dir / "target/debug"
+        self.debug.mkdir(parents=True)
+        (self.debug / "build").mkdir()
+        for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"):
+            (self.debug / name).touch()
+        self.stub("lsof", "echo n/dev/null\n")
 
     def test_cleanup_skips_managed_build_and_test_execution_even_without_cargo_lock(self):
-        self.stub("cargo-base", CARGO)
-        self.stub("cargo", '''if [[ "$1" != metadata ]]; then
-  touch "$READY"
-  while [[ ! -e "$RELEASE" ]]; do sleep 0.02; done
-  exit 37
-fi
-exec cargo-base "$@"
+        self.stub("cargo", '''touch "$READY"
+while [[ ! -e "$RELEASE" ]]; do sleep 0.02; done
+exit 37
 ''')
         commands = (["bash", str(DEV_BUILD)],
                     ["bash", str(ROOT / "scripts/prune-target.sh"), "run", "cargo", "test"])
@@ -233,20 +132,14 @@ exec cargo-base "$@"
                         )
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertIn("managed build/test is running", result.stderr)
-                        self.assertEqual(self.remaining(), set(self.files))
                 finally:
                     release.touch()
                     stdout, stderr = process.communicate(timeout=10)
                 self.assertEqual(process.returncode, 37, stderr)
-                self.assertEqual(self.remaining(), set(self.files))
 
     def test_cargo_children_cannot_inherit_permission_to_bypass_the_execution_lease(self):
-        self.stub("cargo-base", CARGO)
-        self.stub("cargo", '''if [[ "$1" != metadata ]]; then
-  bash "$CLEANUP_SCRIPT" stale >&2
-  exit 29
-fi
-exec cargo-base "$@"
+        self.stub("cargo", '''bash "$CLEANUP_SCRIPT" stale >&2
+exit 29
 ''')
         commands = (["bash", str(DEV_BUILD)],
                     ["bash", str(ROOT / "scripts/prune-target.sh"), "run", "cargo", "test"])
@@ -258,14 +151,9 @@ exec cargo-base "$@"
                 )
                 self.assertEqual(result.returncode, 29, result.stderr)
                 self.assertIn("managed build/test is running", result.stderr)
-                self.assertEqual(self.remaining(), set(self.files))
 
     def test_a_detached_tool_does_not_keep_the_lease_after_its_command_finishes(self):
-        self.stub("cargo-base", CARGO)
-        self.stub("cargo", '''if [[ "$1" == metadata ]]; then
-  exec cargo-base "$@"
-fi
-exec "$PYTHON" "$LAUNCHER"
+        self.stub("cargo", '''exec "$PYTHON" "$LAUNCHER"
 ''')
         launcher = self.dir / "launch-daemon.py"
         launcher.write_text('''import os, pathlib, subprocess, sys, time
@@ -309,7 +197,6 @@ sys.exit(29)
                     )
                     self.assertEqual(following.returncode, 0, following.stderr)
                     self.assertNotIn("managed build/test is running", following.stderr)
-                    self.assertNotIn("old unused", self.remaining())
                 finally:
                     release.touch()
                     deadline = time.monotonic() + 5
@@ -318,112 +205,60 @@ sys.exit(29)
                     if ready.exists():
                         self.assertTrue(stopped.exists(), "test daemon did not finish")
 
-    def test_symlinks_and_hardlinks_keep_the_entire_unit(self):
-        outside = self.dir / "outside"
-        outside.write_text("keep me")
-        link = self.dsym / "Contents/link"
-        link.symlink_to(outside)
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(outside.read_text(), "keep me")
-        self.assertEqual(self.remaining(), set(self.files))
-        link.unlink()
-        os.link(self.files["old unused"], self.dir / "running-dev-copy")
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
+    def test_manual_cleanup_refuses_symlinked_output(self):
+        (self.debug / "deps").symlink_to(self.dir)
+        result, log = self.run_build(command=self.prune)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(log, [])
 
-    def test_symlinked_deps_directory_is_not_traversed(self):
-        outside = self.dir / "outside-deps"
-        self.deps.rename(outside)
-        self.deps.symlink_to(outside, target_is_directory=True)
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("refusing symlinked", result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
+    def test_manual_cleanup_skips_open_test_executables(self):
+        self.stub("lsof", 'echo "n$PWD/target/debug/deps/my-running-test"\n')
+        result, log = self.run_build(command=self.prune)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(log, [])
+
+    def test_manual_cleanup_skips_a_locked_profile(self):
+        with (self.debug / ".cargo-build-lock").open("w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            result, log = self.run_build(command=self.prune)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(log, [])
 
     def test_explicit_full_prune_is_package_scoped_and_cannot_redirect_to_an_external_cache(self):
         (self.dir / "target/release").mkdir()
         result, log = self.run_build(
-            command=["bash", str(ROOT / "scripts/prune-target.sh")],
+            command=self.prune,
             CARGO_TARGET_DIR=str(self.dir / "external-cache"),
+            CARGO_BUILD_BUILD_DIR=str(self.dir / "external-build"),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(log), 2)
         for profile, line in zip(("dev", "release"), log):
             self.assertIn(f"--profile {profile}", line)
-            self.assertIn("-p used -p gone", line)
-            self.assertIn(f"--target-dir {self.dir}/target", line)
+            self.assertIn("--workspace", line)
+            self.assertIn(f"--target-dir {self.dir.resolve()}/target", line)
+            self.assertIn(f"build-dir={self.dir.resolve()}/target", line)
 
     def test_wrapper_retry_does_not_trigger_a_second_build_for_cleanup(self):
         result, log = self.run_build(CARGO_FAILS="sccache: error: Operation not permitted")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("rebuilding without it", result.stderr)
         self.assertEqual(log, ["build wrapper=unset", "build wrapper="])
-        self.assertFalse(any(line.startswith("artifacts ") for line in log))
-
-    def test_keeps_units_without_workspace_dep_info(self):
-        (self.deps / f"gone-{UNUSED}.d").unlink()
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-
-    def test_skips_pruning_while_another_build_holds_the_lock(self):
-        lock = self.dir / "target" / "debug" / ".cargo-lock"
-        with open(lock, "w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX)
-            result, log = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-        self.assertNotIn("artifacts wrapper=unset", log)
-
-    def test_recent_sibling_keeps_the_whole_unit(self):
-        os.utime(self.files["old unused object"], None)
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-
-    def test_keeps_everything_when_listing_workspace_crates_fails(self):
-        result, _ = self.run_build(METADATA_FAIL="1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-        self.assertIn("prune-target", result.stderr)
-
-    def test_holds_cargo_lock_before_metadata_until_cleanup_finishes(self):
-        self.stub("cargo-base", CARGO)
-        self.stub("cargo", '''if [[ "$1" == metadata ]]; then
-  python3 - <<'PY'
-import fcntl
-with open("target/debug/.cargo-lock", "r+") as held:
-    try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        open("locked-during-metadata", "w").close()
-PY
-fi
-exec cargo-base "$@"
-''')
-        result, _ = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.dir / "locked-during-metadata").exists())
-        self.assertNotIn("old unused", self.remaining())
 
     def test_rejects_a_prune_age_that_is_not_a_number(self):
         result, _ = self.run_build(PRUNE_STALE_DAYS="three")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
         self.assertIn("PRUNE_STALE_DAYS", result.stderr)
 
     def test_prune_days_zero_turns_pruning_off(self):
         result, log = self.run_build(PRUNE_STALE_DAYS="0")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.remaining(), set(self.files))
-        self.assertNotIn("artifacts wrapper=unset", log)
+        self.assertEqual(log, ["build wrapper=unset"])
 
     def test_a_failed_build_prunes_nothing(self):
-        result, _ = self.run_build(CARGO_FAILS="error[E0308]: mismatched types")
+        result, _ = self.run_build(CARGO_FAILS="error[E0308]: mismatched types", PRUNE_STALE_DAYS="bad")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(self.remaining(), set(self.files))
+        self.assertNotIn("PRUNE_STALE_DAYS", result.stderr)
 
 
 class WorktreeScope(unittest.TestCase):

@@ -97,6 +97,16 @@ fi
 # Serialize gates in linked worktrees: separate Cargo target directories otherwise allow each
 # check to consume its full CPU and RAM budget. The supervising process holds the lock.
 if [[ "$focus" != scripts && -z "${RUSHDINO_CHECK_LOCKED:-}" ]]; then
+  # Acquire the checkout lease before the repository lock, even for wrapped checks.
+  # Seed first because the lease creates target/ and seeding requires it to be absent.
+  if [[ "${RUSHDINO_ARTIFACT_LEASE:-}" != "$PPID" ]]; then
+    if [[ -f .git && -x .rushdino/hooks/worktree-setup ]]; then
+      source scripts/worktree/lib.sh
+      main_root="$(repo_root)" || exit 2
+      RUSHDINO_WORKTREE_SOURCE="$main_root" RUSHDINO_WORKTREE="$root" .rushdino/hooks/worktree-setup --cache-only || exit 2
+    fi
+    exec "$root/scripts/prune-target.sh" run bash "$root/scripts/check.sh" ${original_args[@]+"${original_args[@]}"}
+  fi
   common_dir="$(git rev-parse --git-common-dir)" || exit 2
   common_dir="$(cd "$common_dir" && pwd -P)" || exit 2
   export RUSHDINO_CHECK_LOCKED=1
@@ -125,7 +135,7 @@ status = child.wait()
 sys.exit(status if status >= 0 else 128 - status)
 ' "$common_dir" "$root/scripts/check.sh" ${original_args[@]+"${original_args[@]}"}
 fi
-unset RUSHDINO_CHECK_LOCKED
+unset RUSHDINO_CHECK_LOCKED RUSHDINO_ARTIFACT_LEASE
 
 # Tests make their own temp homes; this keeps a test that forgets away from the real one.
 check_home="$(mktemp -d "${TMPDIR:-/tmp}/rushdino-check-home.XXXXXX")"
@@ -155,14 +165,7 @@ if [[ "$focus" == scripts ]]; then
   exit $?
 fi
 
-# Also cover plain git worktrees and retry snapshots skipped during a busy main build.
-if [[ -f .git && -x .rushdino/hooks/worktree-setup ]]; then
-  source scripts/worktree/lib.sh
-  main_root="$(repo_root)" || exit 2
-  RUSHDINO_WORKTREE_SOURCE="$main_root" RUSHDINO_WORKTREE="$root" .rushdino/hooks/worktree-setup --cache-only || exit 2
-fi
-
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-5G}"
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
 
 # A machine-local wrapper may be installed but unable to contact its daemon in a sandbox.
 if [[ -z "${RUSTC_WRAPPER+set}" && -z "${CARGO_BUILD_RUSTC_WRAPPER+set}" ]]; then

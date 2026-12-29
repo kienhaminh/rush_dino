@@ -14,7 +14,7 @@
 # Live development with hot-reload is `scripts/run.sh`.
 # Signing for distribution is explicit through `scripts/sign-and-notarize.sh`.
 set -euo pipefail
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-5G}"
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
 
 usage() {
   echo "usage: $0 [--app|--release|--open|--dmg]" >&2

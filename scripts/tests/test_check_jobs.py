@@ -27,6 +27,7 @@ class CheckJobs(unittest.TestCase):
         self.stub(
             "git",
             """case "$1 $2" in
+  'rev-parse --show-toplevel') pwd ;;
   'rev-parse --git-common-dir') echo "$COMMON" ;;
   'rev-parse --path-format=absolute') echo "$COMMON" ;;
   'merge-base HEAD') echo base ;;
@@ -66,6 +67,8 @@ fi
             "RUSTC_WRAPPER",
             "CARGO_BUILD_RUSTC_WRAPPER",
             "RUSHDINO_CHECK_LOCKED",
+            "RUSHDINO_ARTIFACT_LEASE",
+            "PRUNE_STALE_DAYS",
         ):
             self.env.pop(name, None)
 
@@ -82,6 +85,10 @@ fi
             manifest.parent.mkdir(parents=True)
             manifest.write_text(f'[package]\nname = "rushdino-{crate}"\n')
         shutil.copy(CHECK, root / "scripts" / "check.sh")
+        shutil.copy(CHECK.with_name("prune-target.sh"), root / "scripts")
+        (root / "scripts/prune_cargo.py").write_text(
+            'import sys\nwith open("pruned", "a") as log: print(*sys.argv[1:], file=log)\n'
+        )
         shutil.copy(CHECK.with_name("clippy.sh"), root / "scripts" / "clippy.sh")
         return root / "scripts" / "check.sh"
 
@@ -111,10 +118,20 @@ fi
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_clippy_policy(2)
 
+    def test_wrapped_check_reuses_lease_and_prunes_once(self):
+        check = self.checkout("wrapped")
+        result = subprocess.run(
+            ["bash", str(check.with_name("prune-target.sh")), "run", "bash", str(check)],
+            cwd=check.parents[1], env=self.env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((check.parents[1] / "pruned").read_text(), "3 auto\n")
+
     def test_focus_server_builds_cli_before_filtered_nextest(self):
         self.stub("cargo-nextest", "exit 0")
         result = self.run_check("focus", "server", "group_chat", RUN_ID="focus", RUSHDINO_NO_NEXTEST="")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "checkout/pruned").read_text(), "3 auto\n")
         lines = self.log.read_text().splitlines()
         self.assertEqual([line.split()[1] for line in lines], ["fmt", "clippy", "build", "nextest"])
         self.assertIn("-p rushdino-server group_chat", lines[-1])
@@ -126,6 +143,7 @@ fi
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("clippy", self.log.read_text())
         self.assertNotIn("test ", self.log.read_text())
+        self.assertFalse((self.root / "checkout/pruned").exists())
         self.assert_clippy_policy(1)
 
     def test_focus_filter_with_cargo_test(self):
@@ -172,6 +190,31 @@ fi
         self.assertIn("wrapper=custom", self.log.read_text())
         self.assertNotIn("sccache unavailable", result.stderr)
 
+    def test_cancelled_check_forwards_termination_and_releases_the_lease(self):
+        check = self.checkout("cancelled")
+        release = self.root / "release"
+        process = subprocess.Popen(
+            ["bash", str(check)], env={**self.env, "BLOCK_FILE": str(release)},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + 10
+            while not self.log.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(self.log.exists(), "check did not reach Cargo")
+            process.terminate()
+            self.assertEqual(process.wait(timeout=5), 143)
+            self.assertFalse((check.parents[1] / "pruned").exists())
+            cleanup = subprocess.run(
+                ["bash", str(check.with_name("prune-target.sh")), "stale"],
+                cwd=check.parents[1], env=self.env, capture_output=True, text=True, timeout=5,
+            )
+            self.assertEqual(cleanup.returncode, 0, cleanup.stderr)
+            self.assertTrue((check.parents[1] / "pruned").exists())
+        finally:
+            release.touch()
+            process.wait(timeout=5)
+
     def test_linked_worktrees_serialize_and_release_lock(self):
         first, second = self.checkout("one"), self.checkout("two")
         release = self.root / "release"
@@ -195,6 +238,11 @@ fi
         self.addCleanup(lambda: two.poll() is None and two.kill())
         time.sleep(0.3)
         self.assertNotIn("two ", self.log.read_text())
+        cleanup = subprocess.run(
+            ["bash", str(first.with_name("prune-target.sh")), "stale"],
+            cwd=first.parents[1], env=self.env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertIn("managed build/test is running", cleanup.stderr)
         release.touch()
         self.assertEqual(one.wait(timeout=10), 0)
         self.assertEqual(two.wait(timeout=10), 0)
