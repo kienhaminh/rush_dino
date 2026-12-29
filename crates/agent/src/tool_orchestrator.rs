@@ -267,8 +267,7 @@ async fn run_guarded(
         .as_ref()
         .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
         || match invocation.tool_name.as_str() {
-            "message_bot" | "channel_profile" | "send_user" | "render_ui"
-            | "request_user_input" => true,
+            "message_bot" | "channel_profile" | "send_user" | "request_user_input" => true,
             "channel_send" => [
                 "channel_id",
                 "text",
@@ -464,7 +463,7 @@ async fn run_guarded(
     );
     let duration_ms = start.elapsed().as_millis() as i64;
     let mut presented = None;
-    if !is_error && matches!(invocation.tool_name.as_str(), "send_user" | "render_ui") {
+    if !is_error && invocation.tool_name == "send_user" {
         match PresentMessageResult::decode(&output) {
             Ok(Some(envelope)) => {
                 output = envelope.output;

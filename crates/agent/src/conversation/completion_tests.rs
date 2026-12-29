@@ -90,6 +90,46 @@ async fn a_long_transcript_still_finds_its_opening_messages() {
 }
 
 #[tokio::test]
+async fn completion_links_final_image_with_markdown_fallback() {
+    let manager = manager().await;
+    let pool = manager.pool();
+    manager
+        .create_conversation_with_id("image", "Example")
+        .await
+        .unwrap();
+    let text = format!("![poster.png](rushdino://source/{})", "a".repeat(64));
+    let mut content = rushdino_common::RichContent::from_markdown(&text);
+    content.fallback_text.clone_from(&text);
+    let mut message = Message::new("final-image", Role::Assistant, text.clone());
+    message.rich_content = Some(content);
+    manager.save_message("image", &message).await.unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let notification = rushdino_common::user_notifications::publish_progress(
+        &mut connection,
+        "image",
+        "run",
+        &text,
+    )
+    .await
+    .unwrap();
+    rushdino_common::user_notifications::link_progress_final(
+        &mut connection,
+        "image",
+        "run",
+        &message,
+    )
+    .await
+    .unwrap();
+    let linked: Option<String> =
+        sqlx::query_scalar("SELECT final_message_id FROM user_notifications WHERE id=?")
+            .bind(notification)
+            .fetch_one(&mut *connection)
+            .await
+            .unwrap();
+    assert_eq!(linked.as_deref(), Some(message.id.as_str()));
+}
+
+#[tokio::test]
 async fn completion_links_matching_progress_atomically_without_trace() {
     let manager = manager().await;
     let pool = manager.pool();

@@ -86,7 +86,7 @@ pub async fn start(pool: &SqlitePool, req: StartRequest) -> Result<Source> {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part);
     }
-    let id = hex::encode(hash.finalize());
+    let id = format!("{:x}", hash.finalize());
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     // The FK cascade removes abandoned pieces with their unfinished upload.
     sqlx::query("DELETE FROM context_sources WHERE ready = 0 AND updated_at < unixepoch() - 86400")
@@ -208,7 +208,7 @@ pub async fn finish(pool: &SqlitePool, id: &str) -> Result<Source> {
         digest.update(bytes);
     }
     drop(rows);
-    if seen != item.size || hex::encode(digest.finalize()) != item.sha256 {
+    if seen != item.size || format!("{:x}", digest.finalize()) != item.sha256 {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let reset = sqlx::query("UPDATE context_sources SET written = 0, generation = generation + 1, updated_at = unixepoch() WHERE id = ? AND ready = 0 AND generation = ?")
             .bind(id).bind(item.generation).execute(&mut *tx).await?;

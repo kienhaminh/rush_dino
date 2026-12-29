@@ -183,44 +183,23 @@ fn a_turn_offers_only_the_tools_that_fit_it() {
     assert_eq!(session.active_definitions().len(), 2);
 }
 
-struct SendUserShape;
-
-#[async_trait]
-impl Tool for SendUserShape {
-    fn name(&self) -> &str {
-        "send_user"
-    }
-    fn description(&self) -> &str {
-        "send"
-    }
-    fn parameters(&self) -> Value {
-        json!({"type": "object", "properties": {"text": {"type": "string"}, "ui": {"type": "string"}}})
-    }
-    async fn execute_with_context(
-        &self,
-        _: &crate::tool_contract::ToolContext,
-        _: Value,
-    ) -> rushdino_common::Result<String> {
-        Ok(String::new())
-    }
-}
-
-#[test]
-fn a_telegram_turn_gets_no_widgets() {
-    let tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(SendUserShape),
-        Arc::new(crate::tools::render_ui::RenderUiTool),
-    ];
+#[tokio::test]
+async fn telegram_omits_widgets_and_attachments_from_send_user() {
+    let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(crate::tools::send_user::SendUserTool::new(
+        Arc::new(pool),
+    ))];
     let session = SessionToolContext::new(tools);
     let shape = |ctx: &crate::tool_contract::ToolContext| {
         let defs = session.offered_definitions(ctx);
         let send = defs.iter().find(|d| d.name == "send_user").unwrap();
-        let fields: Vec<String> = send.parameters["properties"]
+        let mut fields: Vec<String> = send.parameters["properties"]
             .as_object()
             .unwrap()
             .keys()
             .cloned()
             .collect();
+        fields.sort();
         let names: Vec<String> = defs.into_iter().map(|d| d.name).collect();
         (names, fields)
     };
@@ -231,8 +210,13 @@ fn a_telegram_turn_gets_no_widgets() {
     assert_eq!(
         shape(&desktop),
         (
-            vec!["render_ui".into(), "send_user".into()],
-            vec!["text".into(), "ui".into()]
+            vec!["send_user".into()],
+            vec![
+                "attachments".into(),
+                "final".into(),
+                "text".into(),
+                "ui".into()
+            ]
         )
     );
     let telegram = crate::tool_contract::ToolContext {
@@ -241,7 +225,10 @@ fn a_telegram_turn_gets_no_widgets() {
     };
     assert_eq!(
         shape(&telegram),
-        (vec!["send_user".into()], vec!["text".into()])
+        (
+            vec!["send_user".into()],
+            vec!["final".into(), "text".into()]
+        )
     );
 }
 

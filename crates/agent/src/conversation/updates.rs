@@ -88,7 +88,7 @@ pub fn resync_required() -> AppError {
 
 // Keep the canonical/progress split and rowid tiebreak identical to display_messages.
 const CANONICAL: &str = "SELECT m.id,m.role,m.content,m.tool_calls,m.rich_content,m.rich_content_encoding,m.thinking,m.created_at,NULL AS run_trace_id,0 AS stream,m.rowid AS position FROM messages m WHERE m.conversation_id=";
-const PROGRESS: &str = "SELECT 'notification:'||n.id AS id,'assistant' AS role,n.text AS content,NULL AS tool_calls,NULL AS rich_content,'markdown' AS rich_content_encoding,NULL AS thinking,n.created_at,r.trace_id AS run_trace_id,1 AS stream,n.rowid AS position FROM user_notifications n LEFT JOIN runtime_runs r ON r.id=n.run_id AND r.conversation_id=n.conversation_id WHERE n.kind='progress' AND n.conversation_id=";
+const PROGRESS: &str = "SELECT 'notification:'||n.id AS id,'assistant' AS role,n.text AS content,NULL AS tool_calls,n.rich_content,CASE WHEN n.rich_content IS NULL THEN 'markdown' ELSE 'json' END AS rich_content_encoding,NULL AS thinking,n.created_at,r.trace_id AS run_trace_id,1 AS stream,n.rowid AS position FROM user_notifications n LEFT JOIN runtime_runs r ON r.id=n.run_id AND r.conversation_id=n.conversation_id WHERE n.kind='progress' AND n.conversation_id=";
 const VISIBLE: &str = " AND NOT EXISTS(SELECT 1 FROM user_notifications n WHERE n.conversation_id=m.conversation_id AND n.kind='progress' AND n.final_message_id=m.id)";
 
 pub struct ConversationUpdateReader<'a> {

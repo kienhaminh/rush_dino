@@ -805,3 +805,165 @@ async fn desktop_uploaded_image_reaches_model_without_polluting_context_hub() {
 
     h.stop().await;
 }
+
+#[tokio::test]
+async fn send_user_files_and_widgets_survive_main_and_peer_delivery() {
+    let home = tempfile::tempdir().unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let bot = h
+        .api
+        .post(
+            "/api/bots",
+            json!({
+                "name":"courier","description":"Checks deliveries","greet":false,"create":true,
+                "systemPrompt":"Share saved results.","inboxEnabled":true
+            }),
+        )
+        .await;
+    let peer = bot["id"].as_str().unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2, 2)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let files = std::collections::BTreeMap::from([
+        ("sample.png", png.get_ref().as_slice()),
+        (
+            "clip.mp4",
+            include_bytes!("../fixtures/telegram-video.mp4").as_slice(),
+        ),
+        (
+            "speech.mp3",
+            include_bytes!("../fixtures/send-tone.mp3").as_slice(),
+        ),
+        ("notes.txt", "Gửi bốn tệp".as_bytes()),
+    ]);
+    let mut attachments = Vec::new();
+    for (name, data) in &files {
+        let path = home.path().join("documents").join(name);
+        std::fs::write(&path, data).unwrap();
+        attachments.push(json!({"path":path}));
+    }
+    *h.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(move |req| {
+        let last = req["messages"].as_array()?.last()?;
+        if last["role"] != "user" || !last["content"].as_str()?.contains("deliver-demo") {
+            return None;
+        }
+        let names = req["tools"]
+            .as_array()?
+            .iter()
+            .map(|v| v["function"]["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"send_user"));
+        assert!(!names.contains(&"render_ui"));
+        let send = req["tools"]
+            .as_array()?
+            .iter()
+            .find(|t| t["function"]["name"] == "send_user")?;
+        let batching = "When multiple messages are ready, emit all send_user calls in the same response, in delivery order.";
+        assert_eq!(
+            send["function"]["description"]
+                .as_str()?
+                .matches(batching)
+                .count(),
+            1
+        );
+        assert_eq!(req.to_string().matches(batching).count(), 1);
+        let fields = &send["function"]["parameters"]["properties"];
+        assert!(
+            fields["ui"].is_object()
+                && fields["attachments"]["items"]["properties"]["path"].is_object(),
+            "{send}"
+        );
+        let role = if last["content"].as_str()?.contains("deliver-demo-main") {
+            "main"
+        } else {
+            "peer"
+        };
+        let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("send_user");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{role}.json")), req["tools"].to_string()).unwrap();
+        Some(json!({"tool":"send_user","args":{
+            "attachments":attachments,
+            "ui":{"title":"Delivery","summary":"Four files","blocks":[{"type":"kpi","label":"Files","value":4}]},
+            "final":true
+        }}))
+    }));
+    let answer = h.api.turn("desktop", "deliver-demo-main").await;
+    assert!(
+        answer["content"]
+            .as_str()
+            .unwrap()
+            .contains("![sample.png]"),
+        "{answer}"
+    );
+    let queued = h
+        .api
+        .post(
+            &format!("/api/bots/{peer}/messages"),
+            json!({"message":"deliver-demo-peer"}),
+        )
+        .await;
+    assert_eq!(queued["agentId"], peer);
+    let peer_chat = format!("desktop-peer:{peer}");
+    crate::support::server::wait_until("peer attachment delivery", || async {
+        let result = h
+            .api
+            .get(&format!("/api/team-activity?agent={peer}&limit=50"))
+            .await;
+        result["items"]
+            .as_array()?
+            .iter()
+            .find(|m| {
+                m["from_agent"] == peer
+                    && m["content"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("![sample.png]"))
+            })
+            .cloned()
+    })
+    .await;
+    let pool = h.state.pool();
+    let copies: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT conversation_id,name,id FROM context_sources WHERE ready=1")
+            .fetch_all(pool.as_ref())
+            .await
+            .unwrap();
+    for chat in ["desktop", peer_chat.as_str()] {
+        for &name in files.keys() {
+            assert!(
+                copies.iter().any(|(c, n, _)| c == chat && n == name),
+                "{copies:?}"
+            );
+        }
+    }
+    drop(pool);
+    h.stop().await;
+    for name in files.keys() {
+        std::fs::remove_file(home.path().join("documents").join(name)).unwrap();
+    }
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    for (_, name, id) in copies {
+        assert_eq!(
+            read_piece(&h.api, &id, 0).await,
+            (StatusCode::OK, files[name.as_str()].to_vec())
+        );
+    }
+    let detail = h.api.get("/api/conversations/desktop").await;
+    let replies: Vec<_> = detail["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "assistant" && m["tool_calls"].is_null())
+        .collect();
+    assert_eq!(replies.len(), 1, "{detail}");
+    assert!(replies[0].to_string().contains("ui_widget"), "{detail}");
+    assert_eq!(
+        replies[0]["content"]
+            .as_str()
+            .unwrap()
+            .matches("rushdino://source/")
+            .count(),
+        4
+    );
+    h.stop().await;
+}

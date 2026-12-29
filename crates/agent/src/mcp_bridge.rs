@@ -18,7 +18,7 @@ use axum::{
     Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rushdino_common::{models::Message, rich_content::RichContentBlock, RichContent};
+use rushdino_common::{models::Message, RichContent};
 use rushdino_providers::{
     types::{McpBridgeEndpoint, ToolDefinition},
     Provider,
@@ -43,7 +43,6 @@ use crate::{
 struct BridgeStats {
     timing: Vec<ToolTimingRecord>,
     presented: Option<RichContent>,
-    ui_widgets: Vec<RichContentBlock>,
 }
 
 /// What the CLI did through the bridge in one call.
@@ -51,7 +50,6 @@ struct BridgeStats {
 pub(crate) struct BridgeOutcome {
     pub timing: Vec<ToolTimingRecord>,
     pub presented: Option<RichContent>,
-    pub ui_widgets: Vec<RichContentBlock>,
     /// The user's messages handed to the CLI inside tool results, in the order sent.
     pub steering: Vec<Message>,
 }
@@ -234,7 +232,6 @@ impl McpToolBridge {
         BridgeOutcome {
             timing: std::mem::take(&mut guard.timing),
             presented: guard.presented.take(),
-            ui_widgets: std::mem::take(&mut guard.ui_widgets),
             steering,
         }
     }
@@ -474,21 +471,12 @@ async fn handle_mcp_rpc(
                 let mut guard = state.stats.lock().unwrap_or_else(|e| e.into_inner());
                 if !outcome.is_error && executed_name == "send_user" {
                     if let Some(rich) = outcome.presented {
-                        for block in &rich.blocks {
-                            if matches!(block, RichContentBlock::UiWidget { .. }) {
-                                guard.ui_widgets.push(block.clone());
-                            }
-                        }
+                        crate::react_loop::note_send_user(
+                            &state.sent_reply,
+                            &rich,
+                            crate::react_loop::is_final_send(&executed_args),
+                        );
                         guard.presented = Some(rich);
-                        crate::react_loop::note_send_user(&state.sent_reply, &executed_args);
-                    }
-                } else if !outcome.is_error && executed_name == "render_ui" {
-                    if let Some(rich) = outcome.presented {
-                        for block in rich.blocks {
-                            if matches!(block, RichContentBlock::UiWidget { .. }) {
-                                guard.ui_widgets.push(block);
-                            }
-                        }
                     }
                 }
                 guard.timing.push(ToolTimingRecord {

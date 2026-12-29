@@ -1,5 +1,5 @@
 //! Automatic normalization and verification for file links emitted by bots in chat replies
-//! and native UI cards (`send_user`, `render_ui`, and final assistant text).
+//! and native UI cards (`send_user` and final assistant text).
 //!
 //! - Rewrites easily fixable mistakes silently (bare `/Users/...` or `~/...` paths into
 //!   `file:///...`, paths inside `<runtime_home>/space/` into `rushdino://space/...`, literal
@@ -165,13 +165,22 @@ pub async fn check_links(
     verify_hrefs(hrefs, pool, runtime_home, check_local_disk).await
 }
 
-/// Checks URLs embedded in `render_ui` JSON or `send_user.ui` YAML strings.
+/// Checks URLs embedded in a `send_user.ui` object or YAML string.
 pub async fn check_ui_links(
-    ui_text: &str,
+    ui: &serde_json::Value,
     pool: Option<&SqlitePool>,
     runtime_home: Option<&Path>,
     check_local_disk: bool,
 ) -> Vec<BrokenLink> {
+    let serialized;
+    let ui_text = match ui {
+        serde_json::Value::String(text) => text.as_str(),
+        serde_json::Value::Object(_) => {
+            serialized = ui.to_string();
+            &serialized
+        }
+        _ => return Vec::new(),
+    };
     let mut hrefs = Vec::new();
     for found in UI_LINK_PATTERN.find_iter(ui_text) {
         let href = found.as_str().trim_end_matches(['.', ',', ';', '\\']);
@@ -342,7 +351,7 @@ async fn validate_href(
     None
 }
 
-/// What the bot is told when a tool call (`send_user` / `render_ui`) is held once.
+/// What the bot is told when a tool call (`send_user`) is held once.
 pub fn hold_message(broken: &[BrokenLink]) -> String {
     format!(
         "Not sent yet. These links failed verification: {}. Check the real path or tool output and fix or drop any broken link. If you intentionally need to keep a link as written, send the same call again and it will go through.",

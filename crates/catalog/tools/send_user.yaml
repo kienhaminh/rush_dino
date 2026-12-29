@@ -1,10 +1,13 @@
 name: send_user
 description: >-
-  Send a progress update or blocker in the current chat. Text alongside tool calls stays internal.
-  For a final answer use either closing text or final: true, which ends the turn. Never send both.
+  Send an update or answer here. Text alongside tool calls stays internal.
+  When multiple messages are ready, emit all send_user calls in the same response, in delivery order.
 fields:
-  final: '`true` when this message is your final answer: your turn ends right after it is sent.
-
-    Leave it out for an acknowledgement or progress update and keep working.'
-  text: Progress or answer message sent directly to the user.
-  ui: 'Optional compact YAML for an interactive card, chart, table or diagram in this message. Use a `blocks` array of native nodes with optional `title`, `summary` and `state`. `title: Status\nblocks:\n  - {type: kpi, label: Active, value: 12}`.'
+  final: Set true only on the last message to end the turn.
+  text: Markdown message.
+  ui: >-
+    Desktop widget object or YAML, e.g. {blocks: [{type: kpi, label: Files, value: 4}]}.
+    See interactive-ui. Markdown ui fences also work.
+  attachments: >-
+    By default send text separately, then one file per call without text or ui.
+    Use workspace paths, generated media, this chat's rushdino://source/ or rushdino://space/ links.

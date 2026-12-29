@@ -89,7 +89,13 @@ pub async fn link_progress_final(
             }
         } else {
             let matches = match &message.rich_content {
-                Some(content) => *content == RichContent::from_markdown(&text),
+                Some(content) => {
+                    let parsed = RichContent::from_markdown(&text);
+                    // Attachment mirrors retain the original Markdown link as fallback.
+                    content.blocks == parsed.blocks
+                        && (content.fallback_text == parsed.fallback_text
+                            || (content.fallback_text == text && message.content.trim() == text))
+                }
                 None => text == message.content.trim(),
             };
             if matches {

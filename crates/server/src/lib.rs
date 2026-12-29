@@ -35,7 +35,7 @@ pub(crate) use rushdino_auth::codex as codex_oauth;
 mod config_service;
 mod config_store;
 mod context_admin;
-pub mod context_sources;
+pub use rushdino_agent::context_sources;
 mod conversation_updates;
 mod devices;
 mod dream_schedule;

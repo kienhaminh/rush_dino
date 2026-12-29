@@ -6,7 +6,7 @@ description: >-
   own words, or `{status: skipped}`. Prefer this over plain-text A/B/C lists. For anything the
   user would type (a name, a number, a link), ask in your message and let them reply in the chat.
   Do NOT use for diagrams, charts, calculators, or non-blocking visual explorations (use
-  `render_ui` instead).
+  `send_user` with ui instead).
 fields:
   choices: >-
     2 to 6 choices, each a short label, or `{label, description, recommended}` to add one line under it

@@ -16,10 +16,10 @@ pub mod group_chat;
 pub mod manage_bots;
 pub mod memory;
 pub mod message_bot;
-pub mod render_ui;
 pub mod request_user_input;
 pub mod routines;
 pub mod runtime;
+pub(crate) mod send_attachments;
 pub mod send_user;
 pub mod skill_load;
 pub mod skill_search;
@@ -59,7 +59,6 @@ use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
 use memory::MemoryTool;
 use message_bot::MessageBotTool;
-use render_ui::RenderUiTool;
 use request_user_input::RequestUserInputTool;
 use routines::RoutinesTool;
 use runtime::RuntimeTool;
@@ -149,6 +148,7 @@ impl ToolContributor for BuiltinToolContributor {
             Arc::new(RuntimeTool::new(self.runtimes.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())
+                    .with_home_dir(self.home_dir.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
             Arc::new(
@@ -167,7 +167,6 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
-            Arc::new(RenderUiTool),
             Arc::new(AppGuideTool),
             Arc::new(ManageBotsTool::new(
                 BotAdmin::new(
@@ -248,7 +247,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<tasks::TasksTool>();
     check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();
-    check_schema::<render_ui::RenderUiTool>();
     check_schema::<request_user_input::RequestUserInputTool>();
     check_schema::<routines::RoutinesTool>();
     check_schema::<send_user::SendUserTool>();

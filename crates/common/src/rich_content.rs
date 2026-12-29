@@ -137,9 +137,19 @@ impl RichContent {
     /// The content as Markdown, for a reader that takes it: formatting and file links stay,
     /// which [`Self::fallback_text`] drops.
     pub fn markdown(&self) -> String {
+        self.render_markdown(true)
+    }
+
+    /// Markdown accompanying native widgets, without repeating their preview text.
+    pub fn markdown_without_widgets(&self) -> String {
+        self.render_markdown(false)
+    }
+
+    fn render_markdown(&self, include_widgets: bool) -> String {
         let blocks: Vec<String> = self
             .blocks
             .iter()
+            .filter(|block| include_widgets || !matches!(block, RichContentBlock::UiWidget { .. }))
             .map(|block| match block {
                 RichContentBlock::FormattedText { text, .. } => text.clone(),
                 RichContentBlock::LinkList { items } => items
@@ -516,7 +526,7 @@ pub fn source_link(label: &str, url: &str) -> String {
 
 pub fn has_markdown_link(markdown: &str, url: &str) -> bool {
     markdown.contains(url) && Parser::new(markdown).any(|event| {
-        matches!(event, Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == url)
+        matches!(event, Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) if dest_url.as_ref() == url)
     })
 }
 

@@ -745,10 +745,15 @@ impl SessionToolContext {
             }
         }
         if crate::channel_turn::serves_telegram(ctx) {
-            // Telegram shows plain text; `render_ui` already leaves itself out.
+            // Paired Telegram replies are text only. Native media uses channel_send.
             if let Some(send) = defs.iter_mut().find(|t| t.name == "send_user") {
+                send.parameters["required"] = serde_json::json!(["text"]);
                 if let Some(fields) = send.parameters["properties"].as_object_mut() {
                     fields.remove("ui");
+                    fields.remove("attachments");
+                    if let Some(text) = fields.get_mut("text") {
+                        text["minLength"] = serde_json::json!(1);
+                    }
                 }
             }
         }

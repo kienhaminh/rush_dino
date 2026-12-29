@@ -23,6 +23,12 @@ Dino and teammates reply concisely in their own voices, group related thoughts i
 
 Direct desktop requests use the same permission checks for every bot. A title never grants access to another bot’s schedules or unrestricted chat history. Use Settings to recover a paused bot.
 
+## Messages and attachments
+
+In a direct Desktop chat, Dino and teammates normally send a note separately, followed by one message per attachment. When several messages arrive together, Desktop pauses a little longer after text than after a file. The sidebar follows the message on screen while Desktop prepares the next media preview. Opening a chat shows its history immediately. You can ask for everything in a single message. Small uploaded videos show a still frame and audio files show a waveform before playback. Select Play beside a video or audio attachment to listen or watch in the chat. Pause or drag the timeline to move through it. Starting another clip pauses the first. Select the filename to open it separately. Files sent from a bot’s server workspace are saved as snapshots in the conversation. My Space links open the file on your device.
+
+Bots use `send_user` for these messages. Intelligent UI also works in Markdown with a fenced `ui` block. Telegram uses text replies and its own channel tools for media.
+
 ## Board
 
 Ask any bot in its direct chat or a group to work in the background. For example, “Draft two independent versions of the product announcement and bring each back here.” A bot can work on two tasks at a time while you keep chatting. Quick questions can stay in chat.

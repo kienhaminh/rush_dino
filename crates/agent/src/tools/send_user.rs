@@ -1,26 +1,40 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     engine::present_message::PresentMessageResult,
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
-use rushdino_common::Result;
+use rushdino_common::{
+    rich_content::{
+        RichContentBlock, MAX_UI_WIDGET_SPEC_BYTES, MAX_UI_WIDGET_SUMMARY_CHARS,
+        MAX_UI_WIDGET_TITLE_CHARS,
+    },
+    AppError, RefusalKind, Result, RichContent,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use sqlx::SqlitePool;
+use uuid::Uuid;
 
 pub struct SendUserTool {
     pool: Arc<SqlitePool>,
+    home_dir: Option<PathBuf>,
     commit_notifier: Option<Arc<crate::ConversationCommitNotifier>>,
 }
 impl SendUserTool {
     pub fn new(pool: Arc<SqlitePool>) -> Self {
         Self {
             pool,
+            home_dir: None,
             commit_notifier: None,
         }
+    }
+
+    pub fn with_home_dir(mut self, home_dir: PathBuf) -> Self {
+        self.home_dir = Some(home_dir);
+        self
     }
 
     pub fn with_commit_notifier(
@@ -33,13 +47,22 @@ impl SendUserTool {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum SendUserUi {
+    Spec(Map<String, Value>),
+    Yaml(#[schemars(length(min = 1, max = MAX_UI_WIDGET_SPEC_BYTES))] String),
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendUserArgs {
-    #[schemars(length(min = 1, max = 20000))]
+    #[serde(default)]
+    #[schemars(length(max = 20000))]
     pub text: String,
     #[serde(default)]
-    #[schemars(length(min = 1, max = 65536))]
-    pub ui: Option<String>,
+    pub ui: Option<SendUserUi>,
+    #[serde(default)]
+    pub(crate) attachments: Vec<super::send_attachments::Attachment>,
     #[serde(default, rename = "final")]
     pub is_final: bool,
 }
@@ -71,8 +94,16 @@ impl TypedTool for SendUserTool {
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
         if ctx.trigger == crate::runtime_context::RunTrigger::Heartbeat {
-            return Err(rushdino_common::AppError::Conflict(
+            return Err(AppError::Conflict(
                 "Return the heartbeat result for notification review.".into(),
+            ));
+        }
+        if (args.ui.is_some() || !args.attachments.is_empty())
+            && crate::channel_turn::serves_telegram(ctx)
+        {
+            return Err(AppError::forbidden(
+                "send_user_not_available",
+                "Telegram accepts text only. Omit ui and attachments.",
             ));
         }
         if args.is_final {
@@ -81,23 +112,23 @@ impl TypedTool for SendUserTool {
                     .has_task_reply(run)
                     .await?
                 {
-                    return Err(rushdino_common::AppError::Conflict(
+                    return Err(AppError::Conflict(
                         "The Board will deliver this result. End the turn.".into(),
                     ));
                 }
             }
         }
-        let ui_widget = match args.ui.as_deref() {
-            Some(yaml) => Some(crate::tools::render_ui::build_ui_widget_from_yaml(
-                yaml, &args.text,
-            )?),
-            None => None,
-        };
+        let ui_widget = args
+            .ui
+            .map(|ui| build_ui_widget(ui, &args.text))
+            .transpose()?;
         let sent = crate::bot_messages::send(
             self.pool.as_ref(),
             ctx,
             &args.text,
             ui_widget,
+            &args.attachments,
+            self.home_dir.as_deref(),
             args.is_final,
         )
         .await?;
@@ -113,6 +144,96 @@ impl TypedTool for SendUserTool {
         PresentMessageResult::with_output(output, sent.content).encode()
     }
 }
+
+fn invalid_spec(message: impl Into<String>) -> AppError {
+    AppError::Refused {
+        kind: RefusalKind::Invalid,
+        code: "send_user_invalid_ui",
+        message: format!(
+            "{} (load skill `interactive-ui` for valid widget schemas)",
+            message.into()
+        ),
+    }
+}
+
+fn build_ui_widget(ui: SendUserUi, fallback_summary: &str) -> Result<RichContentBlock> {
+    let spec_value = match ui {
+        SendUserUi::Yaml(yaml) => {
+            RichContent::parse_ui_yaml(&yaml).map_err(|err| invalid_spec(err.to_string()))?
+        }
+        SendUserUi::Spec(fields) => {
+            let spec = Value::Object(fields);
+            if serde_json::to_vec(&spec).map_or(usize::MAX, |bytes| bytes.len())
+                > MAX_UI_WIDGET_SPEC_BYTES
+            {
+                return Err(invalid_spec(format!(
+                    "ui_widget spec exceeds {MAX_UI_WIDGET_SPEC_BYTES} bytes"
+                )));
+            }
+            spec
+        }
+    };
+    validate_ui_spec(&spec_value)?;
+
+    let title = spec_value
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Interactive view");
+    let title = truncate_chars(title, MAX_UI_WIDGET_TITLE_CHARS);
+
+    let summary_src = spec_value
+        .get("summary")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback_summary.trim());
+    let summary_raw = if summary_src.is_empty() {
+        title.as_str()
+    } else {
+        summary_src
+    };
+    let summary = truncate_chars(summary_raw, MAX_UI_WIDGET_SUMMARY_CHARS);
+
+    Ok(RichContentBlock::UiWidget {
+        id: format!("ui:{}", Uuid::new_v4()),
+        title,
+        spec: spec_value,
+        summary,
+    })
+}
+
+fn truncate_chars(raw: &str, max_chars: usize) -> String {
+    if raw.chars().count() <= max_chars {
+        return raw.to_owned();
+    }
+    let mut out: String = raw.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// How many issues a refusal names; the rest are only counted.
+const SHOWN_ISSUES: usize = 5;
+
+/// Refuses a spec with anything the desktop would leave out, so the bot fixes it first.
+fn validate_ui_spec(spec: &Value) -> Result<()> {
+    let issues = rushdino_widgets::check(spec);
+    if issues.is_empty() {
+        return Ok(());
+    }
+    let mut message = issues
+        .iter()
+        .take(SHOWN_ISSUES)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("; ");
+    if issues.len() > SHOWN_ISSUES {
+        message.push_str(&format!("; and {} more", issues.len() - SHOWN_ISSUES));
+    }
+    Err(invalid_spec(message))
+}
+
 #[cfg(test)]
 #[path = "send_user_tests.rs"]
 mod tests;

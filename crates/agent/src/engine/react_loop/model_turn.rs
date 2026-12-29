@@ -5,7 +5,6 @@ use std::{
 
 use rushdino_common::{
     models::{Message, Role},
-    rich_content::{render_blocks_as_plain_text, RichContentBlock},
     AppError, ProviderFailure, Result, RichContent,
 };
 use rushdino_providers::{
@@ -50,18 +49,22 @@ pub(crate) struct SentMessage {
 }
 
 /// Records a `send_user` message that went out.
-pub(crate) fn note_send_user(sent: &SentReply, arguments: &Value) {
-    if let Some(text) = arguments["text"].as_str() {
-        let mut latest = sent.lock().unwrap_or_else(|e| e.into_inner());
-        if latest.as_ref().is_some_and(|s| s.is_final) {
-            return;
-        }
-        *latest = Some(SentMessage {
-            board_owned: false,
-            text: text.trim().to_owned(),
-            is_final: is_final_send(arguments),
-        });
+pub(crate) fn note_send_user(sent: &SentReply, content: &RichContent, is_final: bool) {
+    let markdown = content.markdown_without_widgets();
+    let text = if markdown.trim().is_empty() {
+        content.fallback_text.trim().to_owned()
+    } else {
+        markdown
+    };
+    let mut latest = sent.lock().unwrap_or_else(|e| e.into_inner());
+    if latest.as_ref().is_some_and(|s| s.is_final) {
+        return;
     }
+    *latest = Some(SentMessage {
+        board_owned: false,
+        text,
+        is_final,
+    });
 }
 
 pub(crate) fn suppress_board_draft(sent: &SentReply) {
@@ -170,7 +173,6 @@ impl ModelTurns<'_> {
         &self,
         mut response: ChatResponse,
         presented: Option<RichContent>,
-        ui_widgets: Vec<RichContentBlock>,
         messages: &mut Vec<Message>,
     ) -> Result<ChatResponse> {
         // Closing text is the reply unless it adds nothing; then the sent message stands.
@@ -189,31 +191,6 @@ impl ModelTurns<'_> {
             }
             _ => RichContent::from_markdown(response.content.clone()),
         };
-        let extra_widgets: Vec<RichContentBlock> = ui_widgets
-            .into_iter()
-            .filter(|widget| {
-                let Some(id) = widget_id(widget) else {
-                    return true;
-                };
-                !rich_content
-                    .blocks
-                    .iter()
-                    .any(|existing| widget_id(existing) == Some(id))
-            })
-            .collect();
-        if !extra_widgets.is_empty() {
-            let widget_summary = render_blocks_as_plain_text(&extra_widgets);
-            if rich_content.fallback_text.trim().is_empty() {
-                rich_content.fallback_text = widget_summary;
-                rich_content.blocks = extra_widgets;
-            } else {
-                if !widget_summary.is_empty() {
-                    rich_content.fallback_text.push_str("\n\n");
-                    rich_content.fallback_text.push_str(&widget_summary);
-                }
-                rich_content.blocks.extend(extra_widgets);
-            }
-        }
         if !crate::channel_turn::serves_telegram(self.exec_ctx) {
             self.exec_ctx.source_reads.cite(&mut rich_content);
         }
@@ -411,13 +388,6 @@ async fn collect_and_stream_chunks(
     )))
 }
 
-fn widget_id(block: &RichContentBlock) -> Option<&str> {
-    match block {
-        RichContentBlock::UiWidget { id, .. } => Some(id.as_str()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 #[path = "model_turn_tests.rs"]
 mod tests;
@@ -427,7 +397,7 @@ fn steering_preserves_board_delivery() {
     let sent = SentReply::default();
     suppress_board_draft(&sent);
     forget_sent_reply(&sent);
-    note_send_user(&sent, &serde_json::json!({"text":"progress"}));
+    note_send_user(&sent, &RichContent::from_markdown("progress"), false);
     assert!(may_be_silent(
         current_sent_reply(&sent).as_ref(),
         "competing answer"

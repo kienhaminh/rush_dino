@@ -7,7 +7,6 @@ use std::sync::Arc;
 use futures::future::join_all;
 use rushdino_common::{
     models::{Message, Role, ToolCall, UserAttachment},
-    rich_content::RichContentBlock,
     RichContent,
 };
 use rushdino_providers::Provider;
@@ -78,8 +77,6 @@ pub(crate) struct DispatchOutcome {
     pub messages: Vec<Message>,
     /// The last successful `send_user` payload in this batch.
     pub presented: Option<RichContent>,
-    /// Any `UiWidget` blocks produced by `render_ui` calls in this batch.
-    pub ui_widgets: Vec<RichContentBlock>,
     pub timing: Vec<ToolTimingRecord>,
 }
 
@@ -153,10 +150,10 @@ pub(crate) async fn dispatch_tool_calls(
             } else {
                 Vec::new()
             };
-            if let Some(ui_text) = call.arguments.get("ui").and_then(|v| v.as_str()) {
+            if let Some(ui) = call.arguments.get("ui") {
                 broken.extend(
                     crate::safety::link_check::check_ui_links(
-                        ui_text,
+                        ui,
                         exec_ctx.run_pool.as_deref(),
                         Some(&runtime_home),
                         check_local_disk,
@@ -164,20 +161,6 @@ pub(crate) async fn dispatch_tool_calls(
                     .await,
                 );
             }
-            if let Some(refusal) = guard.hold_broken_links(&call.name, &broken) {
-                refused.push((call, refusal));
-                continue;
-            }
-        } else if call.name == "render_ui" {
-            let runtime_home = rushdino_common::init::default_home_dir();
-            let check_local_disk = exec_ctx.active_runtime().is_none();
-            let broken = crate::safety::link_check::check_ui_links(
-                &call.arguments.to_string(),
-                exec_ctx.run_pool.as_deref(),
-                Some(&runtime_home),
-                check_local_disk,
-            )
-            .await;
             if let Some(refusal) = guard.hold_broken_links(&call.name, &broken) {
                 refused.push((call, refusal));
                 continue;
@@ -261,7 +244,6 @@ pub(crate) async fn dispatch_tool_calls(
     });
 
     let mut presented_content = None;
-    let mut ui_widgets = Vec::new();
     let mut timing_records: Vec<ToolTimingRecord> = Vec::new();
 
     // Append refused tool results first.
@@ -332,20 +314,7 @@ pub(crate) async fn dispatch_tool_calls(
         let kind = outcome.failure_kind.filter(|_| outcome.is_error);
         if !outcome.is_error && tool_name == "send_user" {
             if let Some(rich_content) = outcome.presented {
-                for block in &rich_content.blocks {
-                    if matches!(block, RichContentBlock::UiWidget { .. }) {
-                        ui_widgets.push(block.clone());
-                    }
-                }
                 presented_content = Some(rich_content);
-            }
-        } else if !outcome.is_error && tool_name == "render_ui" {
-            if let Some(rich_content) = outcome.presented {
-                for block in rich_content.blocks {
-                    if matches!(block, RichContentBlock::UiWidget { .. }) {
-                        ui_widgets.push(block);
-                    }
-                }
             }
         }
         let span_id = crate::tracing::hooks::note_tool_call(
@@ -411,7 +380,6 @@ pub(crate) async fn dispatch_tool_calls(
     DispatchOutcome {
         messages,
         presented: presented_content,
-        ui_widgets,
         timing: timing_records,
     }
 }

@@ -21,9 +21,8 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 
 ## Delivery channels
 
-- **Direct chat (`send_user`)**: pass `ui` as a compact YAML string alongside 1–2 short conversational sentences in `text`. Never repeat widget numbers, rows, or labels in prose.
+- **Direct chat (`send_user`)**: pass `ui` as an object or compact YAML. A widget can stand alone, or include short `text`. Give it a title and summary for previews. Never repeat widget numbers, rows, or labels in prose.
 - **Inline fence (` ```ui ` or ` ```rushui `)**: also renders natively inside direct chat or `group_chat` messages and replies.
-- **Standalone tool (`render_ui`)**: accepts an equivalent object `spec` with `title` and a plain-text `summary` for previews.
 
 ## Root YAML schema
 

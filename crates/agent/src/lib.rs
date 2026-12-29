@@ -1,3 +1,4 @@
+pub mod context_sources;
 pub mod memory;
 pub(crate) use memory::channel as channel_memory;
 pub use memory::import as memory_import;

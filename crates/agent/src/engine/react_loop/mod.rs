@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use rushdino_common::{
     models::{Message, Role, ToolCall},
-    rich_content::RichContentBlock,
     AppError, Result, RichContent,
 };
 use rushdino_providers::{
@@ -201,7 +200,6 @@ async fn drive(
         Some(exec_ctx),
     );
     let mut last_sent_user_content: Option<RichContent> = None;
-    let mut turn_ui_widgets: Vec<RichContentBlock> = Vec::new();
     let mut all_timing: Vec<ToolTimingRecord> = Vec::new();
     let mut archived = Vec::new();
     let mut guard = TurnGuard::new(config.repeated_tool_calls);
@@ -528,12 +526,7 @@ async fn drive(
                 continue;
             }
             let response = turns
-                .conclude(
-                    response,
-                    last_sent_user_content.take(),
-                    std::mem::take(&mut turn_ui_widgets),
-                    &mut messages,
-                )
+                .conclude(response, last_sent_user_content.take(), &mut messages)
                 .await?;
             return Ok((
                 response,
@@ -578,11 +571,8 @@ async fn drive(
         .await;
         messages.extend(outcome.messages);
         retain_comparison_images(&mut messages);
-        if let Some(rc) = outcome.presented {
-            last_sent_user_content = Some(rc);
-        }
-        turn_ui_widgets.extend(outcome.ui_widgets);
         let mut final_sent = false;
+        let mut committed_wait = false;
         for record in &outcome.timing {
             if record.tool_name == "tasks"
                 && !record.is_error
@@ -591,12 +581,15 @@ async fn drive(
                     Some("ask" | "pause" | "wait_until" | "wait_for")
                 )
             {
-                final_sent = true;
+                committed_wait = true;
             }
             if record.tool_name == "send_user" && !record.is_error {
-                note_send_user(&turns.sent_reply, &record.arguments);
                 final_sent |= is_final_send(&record.arguments);
             }
+        }
+        if let Some(content) = outcome.presented {
+            note_send_user(&turns.sent_reply, &content, final_sent);
+            last_sent_user_content = Some(content);
         }
         if !board_owns_reply
             && outcome
@@ -620,7 +613,7 @@ async fn drive(
         all_timing.extend(outcome.timing);
 
         // A final answer or a committed wait ends the run without another model call.
-        if final_sent {
+        if final_sent || committed_wait {
             let closing = ChatResponse {
                 content: String::new(),
                 tool_calls: Vec::new(),
@@ -633,12 +626,7 @@ async fn drive(
                 anthropic_content: None,
             };
             let response = turns
-                .conclude(
-                    closing,
-                    last_sent_user_content.take(),
-                    std::mem::take(&mut turn_ui_widgets),
-                    &mut messages,
-                )
+                .conclude(closing, last_sent_user_content.take(), &mut messages)
                 .await?;
             return Ok((
                 response,
@@ -686,7 +674,6 @@ async fn drive_cli_headless(
     let active_tools =
         crate::tool_search::without_search(session_ctx.offered_definitions(exec_ctx));
     let mut all_timing = Vec::new();
-    let mut ui_widgets = Vec::new();
     let mut round = 0;
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
@@ -733,7 +720,6 @@ async fn drive_cli_headless(
             None => Default::default(),
         };
         all_timing.extend(outcome.timing);
-        ui_widgets.extend(outcome.ui_widgets);
         // Handed over in tool results: the CLI's answer already saw them.
         messages.extend(outcome.steering);
         let response = call_result?;
@@ -745,7 +731,7 @@ async fn drive_cli_headless(
         pending.extend(deltas);
         if pending.is_empty() {
             let response = turns
-                .conclude(response, outcome.presented, ui_widgets, &mut messages)
+                .conclude(response, outcome.presented, &mut messages)
                 .await?;
             let messages = completion_transcript(messages, Vec::new());
             return Ok((response, messages, all_timing));

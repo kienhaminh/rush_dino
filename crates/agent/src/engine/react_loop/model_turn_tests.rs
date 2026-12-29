@@ -229,7 +229,7 @@ async fn after_asides(sent: Option<&str>, chunks: Vec<ChatChunk>) -> (String, St
     tx.send(ChatChunk::end()).await.unwrap();
     let sent_reply = SentReply::default();
     if let Some(text) = sent {
-        note_send_user(&sent_reply, &serde_json::json!({"text": text}));
+        note_send_user(&sent_reply, &RichContent::from_markdown(text), false);
     }
     let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
         .await
@@ -276,7 +276,11 @@ async fn stream_after_send_user(sent: serde_json::Value, chunks: &[&str]) -> (St
     tx.send(ChatChunk::end()).await.unwrap();
     drop(tx);
     let sent_reply = SentReply::default();
-    note_send_user(&sent_reply, &sent);
+    note_send_user(
+        &sent_reply,
+        &RichContent::from_markdown(sent["text"].as_str().unwrap()),
+        is_final_send(&sent),
+    );
     let response = collect_and_stream_chunks(rx, Some(&event_tx), &sent_reply)
         .await
         .unwrap();
@@ -360,4 +364,32 @@ async fn no_reply_is_held_and_not_streamed_while_diverging_prefix_flushes() {
         }
     }
     assert_eq!(streamed2, "[Note] ready");
+}
+
+#[test]
+fn sent_reply_tracks_file_markdown_and_widget_only_sends() {
+    let sent = SentReply::default();
+    let widget = rushdino_common::rich_content::RichContentBlock::UiWidget {
+        id: "ui:progress".into(),
+        title: "Results".into(),
+        summary: "Ready".into(),
+        spec: serde_json::json!({"blocks":[{"type":"divider"}]}),
+    };
+    let mut content = RichContent::from_markdown("See [report](rushdino://space/demo/report.pdf)");
+    content.blocks.push(widget.clone());
+    note_send_user(&sent, &content, false);
+    let latest = current_sent_reply(&sent).unwrap();
+    assert_eq!(
+        latest.text,
+        "See [report](rushdino://space/demo/report.pdf)"
+    );
+
+    let only_widget = RichContent {
+        fallback_text: "Ready".into(),
+        blocks: vec![widget],
+    };
+    note_send_user(&sent, &only_widget, true);
+    let latest = current_sent_reply(&sent).unwrap();
+    assert_eq!(latest.text, "Ready");
+    assert!(closing_text_is_silent(Some(&latest), "another answer"));
 }

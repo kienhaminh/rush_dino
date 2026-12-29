@@ -99,13 +99,12 @@ async fn check_links_validates_space_source_and_local_disk() {
 
 #[tokio::test]
 async fn check_ui_links_catches_broken_open_target() {
-    let broken = check_ui_links(
-        r#"{"type":"button","label":"Open","action":{"open":"file:///etc/passwd"}}"#,
-        None,
-        None,
-        false,
-    )
-    .await;
-    assert_eq!(broken.len(), 1);
-    assert_eq!(broken[0].href, "file:///etc/passwd");
+    for ui in [
+        serde_json::json!({"blocks":[{"type":"button","label":"Open","action":{"open":"file:///etc/passwd"}}]}),
+        serde_json::json!("blocks:\n  - type: button\n    label: Open\n    action:\n      open: file:///etc/passwd"),
+    ] {
+        let broken = check_ui_links(&ui, None, None, false).await;
+        assert_eq!(broken.len(), 1);
+        assert_eq!(broken[0].href, "file:///etc/passwd");
+    }
 }

@@ -210,7 +210,7 @@ impl TurnGuard {
         })
     }
 
-    /// Holds a `send_user` / `render_ui` call once for broken or blocked file links (see
+    /// Holds a `send_user` call once for broken or blocked file links (see
     /// [`crate::safety::link_check`]): sending the exact same link again lets it through.
     pub(crate) fn hold_broken_links(
         &mut self,

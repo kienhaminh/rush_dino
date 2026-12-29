@@ -1,5 +1,5 @@
-//! The schema of chat widgets: the interactive views bots send with `send_user(ui: …)`,
-//! ```` ```ui ```` fences and `render_ui`, which the desktop draws natively.
+//! The schema of chat widgets: the interactive views bots send with `send_user(ui: …)`
+//! or ```` ```ui ```` fences, which the desktop draws natively.
 //!
 //! One schema serves both sides. The agent calls [`check`] and refuses a spec with any issue,
 //! so the bot fixes it; the desktop calls [`parse`] and draws what it can, so one bad value

@@ -148,7 +148,8 @@ impl ConversationManager {
              AND m.id NOT IN(SELECT n.final_message_id FROM user_notifications n \
                  WHERE n.conversation_id=?1 AND n.kind='progress' AND n.final_message_id IS NOT NULL) \
              UNION ALL \
-             SELECT 'notification:'||n.id,'assistant',n.text,NULL,NULL,'markdown',NULL,\
+             SELECT 'notification:'||n.id,'assistant',n.text,NULL,n.rich_content,\
+             CASE WHEN n.rich_content IS NULL THEN 'markdown' ELSE 'json' END,NULL,\
              n.created_at,r.trace_id,1,n.rowid FROM user_notifications n \
              LEFT JOIN runtime_runs r ON r.id=n.run_id AND r.conversation_id=n.conversation_id \
              WHERE n.conversation_id=?1 AND n.kind='progress' \
