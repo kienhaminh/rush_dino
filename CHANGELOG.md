@@ -6,6 +6,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Bots: start clear tasks directly and ask about decisions that change the outcome
 
+* Desktop: recheck the connected server before offering Update Both
+
 ## v0.2.0 (2026-12-28)
 
 * Memory: improve local matching and optionally check paraphrases and exceptions with Jev

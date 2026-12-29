@@ -59,7 +59,7 @@ pub struct UpdatesState {
     /// The footer popover is open.
     pub open: bool,
     /// The server's own update status (`/api/version/status`), fetched at launch, after each
-    /// (re)connect and hourly; Settings › Server shows the same value.
+    /// (re)connect, hourly and when opening the popover; Settings › Server shows the same value.
     pub server_status: Option<UpdateStatusSnapshot>,
     /// Where the server runs (for "Server (Railway)").
     pub server_host: Option<ServerHost>,
@@ -79,6 +79,8 @@ pub struct UpdatesState {
     pub server_busy: bool,
     /// Changes when the operator selects a different server.
     pub server_scope_revision: u64,
+    /// Prevent a slower background lookup from restoring a pre-deployment snapshot.
+    pub(crate) status_revision: u64,
     /// A check the operator asked for is running.
     pub checking: bool,
     /// The last note or error from a server action, for Settings › Server.
@@ -125,6 +127,7 @@ impl Default for UpdatesState {
             app: AppPhase::Idle,
             server_busy: false,
             server_scope_revision: 0,
+            status_revision: 0,
             checking: false,
             feedback: None,
             server_fetcher: github_fetcher(),
