@@ -10,6 +10,7 @@ pub mod data;
 pub mod expr;
 mod lenient;
 pub mod links;
+pub mod markdown;
 mod parse;
 mod types;
 

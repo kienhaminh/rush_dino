@@ -3,6 +3,7 @@
 //! each file opens as a page with a team chat.
 
 use rushdino_documents::DocumentKind;
+pub use rushdino_widgets::links::{space_file_link, space_relative_path};
 use serde::{Deserialize, Serialize};
 
 /// My Space uses a stable ID. Only the desktop knows its absolute path.
@@ -1113,19 +1114,6 @@ pub fn is_safe_openable_local_file(path: &std::path::Path) -> bool {
     )
 }
 
-/// A path a Space link may name: relative to the Space folder and staying inside it. A bot
-/// writes these links, so an absolute path (`/Applications/X.app`, `C:\…`, `\\host`), a
-/// `..` step, an empty or `.` step, a backslash or a control character is refused.
-pub fn space_relative_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
-}
-
 /// Maps My Space aliases (`personal`, `my-space`, `my_space`, `default`) to
 /// `FolderSpace::PERSONAL_ID`; returns all other Space IDs unchanged.
 pub fn canonical_space_id(space_id: &str) -> &str {
@@ -1139,20 +1127,6 @@ pub fn canonical_space_id(space_id: &str) -> &str {
     } else {
         space_id
     }
-}
-
-/// The link a file's chip in a message points at.
-pub fn space_file_link(space_id: &str, path: &str) -> String {
-    let encoded: String = path
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("rushdino://space/{space_id}/{encoded}")
 }
 
 /// A sent message as its bubble shows it: each Space file tag the chat box wrote as

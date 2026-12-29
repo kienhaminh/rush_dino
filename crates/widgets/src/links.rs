@@ -19,12 +19,26 @@ impl SpaceFile {
     }
 }
 
+/// Encode a file path as one URL segment, including any directory separators.
+pub fn space_file_link(space_id: &str, path: &str) -> String {
+    let encoded: String = path
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("{SPACE_LINK}{space_id}/{encoded}")
+}
+
 /// The Space file a link names, or `None` when it is not a Space file link or its path would
 /// leave the Space folder (an absolute path, a `..` step, a backslash…).
 pub fn space_file(link: &str) -> Option<SpaceFile> {
     let (space_id, path) = link.trim().strip_prefix(SPACE_LINK)?.split_once('/')?;
     let path = percent_decode(path)?;
-    (!space_id.is_empty() && inside_space(&path)).then(|| SpaceFile {
+    (!space_id.is_empty() && space_relative_path(&path)).then(|| SpaceFile {
         space_id: space_id.to_owned(),
         path,
     })
@@ -51,7 +65,7 @@ pub fn data_file(link: &str) -> Result<SpaceFile, String> {
 }
 
 /// A path relative to the Space folder that stays inside it.
-fn inside_space(path: &str) -> bool {
+pub fn space_relative_path(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
         && !path.contains(['\\', ':'])
@@ -76,4 +90,26 @@ fn percent_decode(text: &str) -> Option<String> {
         }
     }
     String::from_utf8(out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_links_encode_path_bytes_and_keep_validation_separate() {
+        let path = "a-_.~/Việt #100%.txt";
+        let link = space_file_link("s", path);
+        assert_eq!(
+            link,
+            "rushdino://space/s/a-_.~%2FVi%E1%BB%87t%20%23100%25.txt"
+        );
+        assert_eq!(space_file(&link).map(|file| file.path), Some(path.into()));
+        assert_eq!(space_file_link("s", "."), "rushdino://space/s/.");
+        for invalid in [
+            "", ".", "..", "a/../b", "a//b", "/a", "a/", "c:", "a\\b", "a\nb",
+        ] {
+            assert!(space_file(&space_file_link("s", invalid)).is_none());
+        }
+    }
 }

@@ -12,6 +12,8 @@ use std::{
 };
 
 use regex::Regex;
+pub(crate) use rushdino_widgets::links::{space_file_link, space_relative_path};
+use rushdino_widgets::markdown::{scan_links_in_line, FenceTracker};
 use sqlx::SqlitePool;
 
 pub const PERSONAL_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -43,13 +45,6 @@ pub struct BrokenLink {
     pub reason: String,
 }
 
-#[derive(Debug, Clone)]
-struct ParsedLink<'a> {
-    target_start: usize,
-    target_end: usize,
-    target: &'a str,
-}
-
 /// Resolves the operator's home directory from the environment without extra crate deps.
 pub fn env_user_home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -70,18 +65,9 @@ pub fn normalize_links(
     }
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = FenceTracker::default();
     for line in text.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        if let Some((fc, len)) = fence {
-            if is_fence_close(bare, fc, len) {
-                fence = None;
-            }
-            out.push_str(line);
-            continue;
-        }
-        if let Some(open) = parse_fence_open(bare) {
-            fence = Some(open);
+        if fences.is_fenced(line) {
             out.push_str(line);
             continue;
         }
@@ -164,17 +150,9 @@ pub async fn check_links(
         return Vec::new();
     }
     let mut hrefs = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = FenceTracker::default();
     for line in text.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        if let Some((fc, len)) = fence {
-            if is_fence_close(bare, fc, len) {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some(open) = parse_fence_open(bare) {
-            fence = Some(open);
+        if fences.is_fenced(line) {
             continue;
         }
         for link in scan_links_in_line(line) {
@@ -421,29 +399,6 @@ pub(crate) fn links_personal_file(markdown: &str, path: &str) -> bool {
     })
 }
 
-pub(crate) fn space_relative_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.starts_with('/')
-        && !path.contains(['\\', ':'])
-        && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
-}
-
-pub(crate) fn space_file_link(space_id: &str, path: &str) -> String {
-    let encoded: String = path
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect();
-    format!("rushdino://space/{space_id}/{encoded}")
-}
-
 fn path_to_file_uri(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     let without_leading = text.strip_prefix('/')?;
@@ -534,123 +489,6 @@ fn strip_angle_brackets(target: &str) -> &str {
         .strip_prefix('<')
         .and_then(|s| s.strip_suffix('>'))
         .unwrap_or(target)
-}
-
-fn strip_up_to_three_spaces(line: &str) -> Option<&str> {
-    let spaces = line.bytes().take_while(|b| *b == b' ').count();
-    if spaces > 3 || line.as_bytes().get(spaces) == Some(&b'\t') {
-        return None;
-    }
-    Some(&line[spaces..])
-}
-
-fn parse_fence_open(line: &str) -> Option<(char, usize)> {
-    let rest = strip_up_to_three_spaces(line)?;
-    let first = rest.chars().next()?;
-    if first != '`' && first != '~' {
-        return None;
-    }
-    let len = rest.bytes().take_while(|b| *b == first as u8).count();
-    if len < 3 || (first == '`' && rest[len..].contains('`')) {
-        return None;
-    }
-    Some((first, len))
-}
-
-fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
-    let Some(rest) = strip_up_to_three_spaces(line) else {
-        return false;
-    };
-    let len = rest.bytes().take_while(|b| *b == fence_char as u8).count();
-    len >= min_len && rest[len..].trim().is_empty()
-}
-
-fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let len = bytes[i..].iter().take_while(|b| **b == b'`').count();
-            if len == run {
-                return Some(i + len);
-            }
-            i += len;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-/// Scans non-image Markdown links `[label](target)` on a single line, skipping escapes and
-/// inline code spans. Supports balanced parentheses inside `target`.
-fn scan_links_in_line(line: &str) -> Vec<ParsedLink<'_>> {
-    let bytes = line.as_bytes();
-    let mut found = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'`' => {
-                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
-                i = closing_backticks(bytes, i + run, run).unwrap_or(i + run);
-            }
-            b'!' if bytes.get(i + 1) == Some(&b'[') => i += 2,
-            b'[' => {
-                let mut j = i + 1;
-                let mut label_end = None;
-                while j < bytes.len() {
-                    match bytes[j] {
-                        b'\\' => j += 2,
-                        b']' => {
-                            label_end = Some(j);
-                            break;
-                        }
-                        _ => j += 1,
-                    }
-                }
-                let Some(close_bracket) = label_end else {
-                    break;
-                };
-                if bytes.get(close_bracket + 1) != Some(&b'(') {
-                    i = close_bracket + 1;
-                    continue;
-                }
-                let target_start = close_bracket + 2;
-                let mut k = target_start;
-                let mut depth = 0usize;
-                let mut target_end = None;
-                while k < bytes.len() {
-                    match bytes[k] {
-                        b'\\' => k += 2,
-                        b'(' => {
-                            depth += 1;
-                            k += 1;
-                        }
-                        b')' if depth > 0 => {
-                            depth -= 1;
-                            k += 1;
-                        }
-                        b')' => {
-                            target_end = Some(k);
-                            break;
-                        }
-                        _ => k += 1,
-                    }
-                }
-                let Some(close_paren) = target_end else {
-                    break;
-                };
-                found.push(ParsedLink {
-                    target_start,
-                    target_end: close_paren,
-                    target: &line[target_start..close_paren],
-                });
-                i = close_paren + 1;
-            }
-            _ => i += 1,
-        }
-    }
-    found
 }
 
 #[cfg(test)]

@@ -7,6 +7,9 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName as KitIcon;
+use rushdino_widgets::markdown::{
+    Fence, FenceTracker, scan_links_in_line, skip_code_span, strip_up_to_three_spaces,
+};
 
 use crate::theme::{
     ActiveRushTheme as _, RADIUS_SM, RushTheme, TYPE_BODY, TYPE_HEADLINE, TYPE_MICRO,
@@ -61,38 +64,6 @@ enum MarkdownChunk {
     Callout { kind: CalloutKind, body: String },
 }
 
-fn strip_up_to_three_spaces(line: &str) -> Option<&str> {
-    let spaces = line.bytes().take_while(|b| *b == b' ').count();
-    if spaces > 3 || line.as_bytes().get(spaces) == Some(&b'\t') {
-        return None;
-    }
-    Some(&line[spaces..])
-}
-
-fn parse_fence_open(line: &str) -> Option<(char, usize)> {
-    let rest = strip_up_to_three_spaces(line)?;
-    let first = rest.chars().next()?;
-    if first != '`' && first != '~' {
-        return None;
-    }
-    let len = rest.bytes().take_while(|b| *b == first as u8).count();
-    if len < 3 {
-        return None;
-    }
-    if first == '`' && rest[len..].contains('`') {
-        return None;
-    }
-    Some((first, len))
-}
-
-fn is_fence_close(line: &str, fence_char: char, min_len: usize) -> bool {
-    let Some(rest) = strip_up_to_three_spaces(line) else {
-        return false;
-    };
-    let len = rest.bytes().take_while(|b| *b == fence_char as u8).count();
-    len >= min_len && rest[len..].trim().is_empty()
-}
-
 /// The host a web address points at, for labels: `https://me@cdn.x.com:8443/a.png` -> `cdn.x.com`.
 pub(crate) fn web_host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -129,18 +100,9 @@ pub(crate) fn web_images_as_links(source: &str) -> std::borrow::Cow<'_, str> {
     }
     let mut out = String::with_capacity(source.len());
     let mut changed = false;
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = FenceTracker::default();
     for line in source.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        if let Some((fence_char, len)) = fence {
-            if is_fence_close(bare, fence_char, len) {
-                fence = None;
-            }
-            out.push_str(line);
-            continue;
-        }
-        if let Some(open) = parse_fence_open(bare) {
-            fence = Some(open);
+        if fences.is_fenced(line) {
             out.push_str(line);
             continue;
         }
@@ -161,10 +123,7 @@ fn web_images_as_links_in_line(line: &str, out: &mut String) -> bool {
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i += 2,
-            b'`' => {
-                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
-                i = closing_backticks(bytes, i + run, run).unwrap_or(i + run);
-            }
+            b'`' => i = skip_code_span(bytes, i),
             b'!' if bytes.get(i + 1) == Some(&b'[') => {
                 let Some(image) = parse_web_image(line, i) else {
                     i += 1;
@@ -203,23 +162,6 @@ fn web_images_as_links_in_line(line: &str, out: &mut String) -> bool {
     changed
 }
 
-/// The end of the code span that a run of `run` backticks opened at `from`.
-fn closing_backticks(bytes: &[u8], from: usize, run: usize) -> Option<usize> {
-    let mut i = from;
-    while i < bytes.len() {
-        if bytes[i] == b'`' {
-            let len = bytes[i..].iter().take_while(|b| **b == b'`').count();
-            if len == run {
-                return Some(i + len);
-            }
-            i += len;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
 fn with_web_images_as_links(source: String) -> String {
     let source = match web_images_as_links(&source) {
         std::borrow::Cow::Owned(rewritten) => rewritten,
@@ -240,18 +182,9 @@ pub(crate) fn strip_unopenable_links(source: &str) -> std::borrow::Cow<'_, str> 
     }
     let mut out = String::with_capacity(source.len());
     let mut changed = false;
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = FenceTracker::default();
     for line in source.split_inclusive('\n') {
-        let bare = line.trim_end_matches(['\n', '\r']);
-        if let Some((fence_char, len)) = fence {
-            if is_fence_close(bare, fence_char, len) {
-                fence = None;
-            }
-            out.push_str(line);
-            continue;
-        }
-        if let Some(open) = parse_fence_open(bare) {
-            fence = Some(open);
+        if fences.is_fenced(line) {
             out.push_str(line);
             continue;
         }
@@ -283,77 +216,16 @@ fn is_link_openable(href: &str) -> bool {
 }
 
 fn strip_unopenable_links_in_line(line: &str, out: &mut String) -> bool {
-    let bytes = line.as_bytes();
     let mut copied = 0;
-    let mut i = 0;
-    let mut changed = false;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i += 2,
-            b'`' => {
-                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
-                i = closing_backticks(bytes, i + run, run).unwrap_or(i + run);
-            }
-            b'!' if bytes.get(i + 1) == Some(&b'[') => i += 2,
-            b'[' => {
-                let mut j = i + 1;
-                let mut label_end = None;
-                while j < bytes.len() {
-                    match bytes[j] {
-                        b'\\' => j += 2,
-                        b']' => {
-                            label_end = Some(j);
-                            break;
-                        }
-                        _ => j += 1,
-                    }
-                }
-                let Some(close_bracket) = label_end else {
-                    break;
-                };
-                if bytes.get(close_bracket + 1) != Some(&b'(') {
-                    i = close_bracket + 1;
-                    continue;
-                }
-                let target_start = close_bracket + 2;
-                let mut k = target_start;
-                let mut depth = 0usize;
-                let mut target_end = None;
-                while k < bytes.len() {
-                    match bytes[k] {
-                        b'\\' => k += 2,
-                        b'(' => {
-                            depth += 1;
-                            k += 1;
-                        }
-                        b')' if depth > 0 => {
-                            depth -= 1;
-                            k += 1;
-                        }
-                        b')' => {
-                            target_end = Some(k);
-                            break;
-                        }
-                        _ => k += 1,
-                    }
-                }
-                let Some(close_paren) = target_end else {
-                    break;
-                };
-                let href = &line[target_start..close_paren];
-                if !is_link_openable(href) {
-                    out.push_str(&line[copied..i]);
-                    out.push_str(&line[i + 1..close_bracket]);
-                    copied = close_paren + 1;
-                    changed = true;
-                }
-                i = close_paren + 1;
-            }
-            _ => i += 1,
+    for link in scan_links_in_line(line) {
+        if !is_link_openable(link.target) {
+            out.push_str(&line[copied..link.start]);
+            out.push_str(link.label);
+            copied = link.end;
         }
     }
-    out.push_str(&line[copied.min(line.len())..]);
-    changed
+    out.push_str(&line[copied..]);
+    copied != 0
 }
 
 struct WebImage<'a> {
@@ -529,21 +401,12 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
     let lines: Vec<&str> = source.lines().collect();
     let mut chunks = Vec::new();
     let mut prose_lines: Vec<&str> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    let mut fences = FenceTracker::default();
     let mut i = 0;
 
     while i < lines.len() {
         let line = lines[i];
-        if let Some((fc, flen)) = fence {
-            prose_lines.push(line);
-            if is_fence_close(line, fc, flen) {
-                fence = None;
-            }
-            i += 1;
-            continue;
-        }
-        if let Some(opened) = parse_fence_open(line) {
-            fence = Some(opened);
+        if fences.is_fenced(line) {
             prose_lines.push(line);
             i += 1;
             continue;
@@ -562,7 +425,7 @@ fn split_markdown_callouts(source: &str) -> Vec<MarkdownChunk> {
             prose_lines.extend_from_slice(&lines[i..i + 2]);
             i += 2;
             while let Some(row) = lines.get(i)
-                && parse_fence_open(row).is_none()
+                && Fence::open(row).is_none()
                 && parse_pipe_row(row).is_some()
             {
                 prose_lines.push(row);
