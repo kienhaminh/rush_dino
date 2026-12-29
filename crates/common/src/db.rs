@@ -51,25 +51,14 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 }
 
 mod bot_profiles;
+mod legacy;
 
-// SQLx must verify both released histories with their original checksums.
-// Only the initial migration differs. All subsequent releases share one tail.
-static UPGRADE: sqlx::migrate::Migrator = sqlx::migrate!("./upgrade_0110");
-const RELEASE_0110: i64 = 20270121000000;
-
-fn release_chain() -> &'static sqlx::migrate::Migrator {
-    static CHAIN: std::sync::LazyLock<sqlx::migrate::Migrator> = std::sync::LazyLock::new(|| {
-        let migrations = UPGRADE
-            .iter()
-            .chain(MIGRATOR.iter().skip(1))
-            .cloned()
-            .collect::<Vec<_>>();
-        sqlx::migrate::Migrator {
-            migrations: migrations.into(),
-            ..sqlx::migrate::Migrator::DEFAULT
-        }
-    });
-    &CHAIN
+fn migrations(from_0110: bool) -> &'static sqlx::migrate::Migrator {
+    if from_0110 {
+        &legacy::MIGRATOR
+    } else {
+        &MIGRATOR
+    }
 }
 
 const PREVIOUS_CHIEF_OF_STAFF: &str = "## Chief of Staff
@@ -96,30 +85,24 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     // Keep name splitting, Markdown conversion and the schema change atomic.
     // Check under the writer lock so concurrent openers cannot migrate twice.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (has_bots, legacy, tracked): (bool, bool, bool) = sqlx::query_as(
+    let (has_bots, has_rules, tracked): (bool, bool, bool) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots'),
                 EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='rules'),
                 EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='_sqlx_migrations')",
     )
     .fetch_one(&mut *tx)
     .await?;
-    let from_release = tracked
+    let from_0110 = tracked
         && sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=?)",
         )
-        .bind(RELEASE_0110)
+        .bind(legacy::BASELINE)
         .fetch_one(&mut *tx)
         .await?;
-    let migrator = if from_release {
-        // Check the original checksum and add team_role before normalizing profiles.
-        if legacy {
-            UPGRADE.run_direct(&mut *tx).await?;
-        }
-        release_chain()
-    } else {
-        &MIGRATOR
-    };
-    if legacy {
+    if from_0110 && has_rules {
+        legacy::prepare(&mut tx).await?;
+    }
+    if has_rules {
         bot_profiles::upgrade(&mut tx).await?;
     }
     // Early dev builds applied identical SQL before its contract comment was added.
@@ -145,8 +128,8 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             }
         }
     }
-    migrator.run_direct(&mut *tx).await?;
-    if from_release && legacy {
+    migrations(from_0110).run_direct(&mut *tx).await?;
+    if from_0110 && has_rules {
         sqlx::Executor::execute(&mut *tx, include_str!("db/archive_board.sql")).await?;
     }
     // Only replace unedited factory profiles. The older installer
@@ -209,7 +192,7 @@ pub async fn migrate_copy(db_path: &Path) -> Result<()> {
 /// Check the compatibility boundary before opening a home or accepting a state bundle.
 /// SQLx subsequently verifies every applied migration and its checksum.
 pub fn validate_schema_version(version: i64) -> Result<()> {
-    if version != RELEASE_0110
+    if version != legacy::BASELINE
         && version < MIGRATOR.iter().next().expect("initial migration").version
     {
         return Err(crate::AppError::Validation(
@@ -296,12 +279,7 @@ async fn backup_before_pending_migrations(
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")
             .fetch_all(pool)
             .await?;
-    let chain = if applied.contains(&RELEASE_0110) {
-        release_chain()
-    } else {
-        &MIGRATOR
-    };
-    let pending = chain
+    let pending = migrations(applied.contains(&legacy::BASELINE))
         .iter()
         .filter(|migration| !migration.migration_type.is_down_migration())
         .any(|migration| !applied.contains(&migration.version));

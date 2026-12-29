@@ -750,10 +750,17 @@ async fn released_database(path: &Path) -> SqlitePool {
     let pool = init_pool(path).await.unwrap();
     let mut conn = pool.acquire().await.unwrap();
     conn.ensure_migrations_table().await.unwrap();
-    let baseline = UPGRADE.iter().next().unwrap();
-    assert_eq!(baseline.version, RELEASE_0110);
-    assert_eq!(hex::encode(&baseline.checksum), "3e00b3f1f5c091b88745c740c521fb3dde7596e387616ff9fa3c02141adafb108785665876cb5a9b3f6394b3967d10af");
-    conn.apply(baseline).await.unwrap();
+    sqlx::raw_sql(MIGRATOR.migrations[0].sql.as_ref())
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::raw_sql(include_str!("../tests/fixtures/board_0110.sql"))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time)
+        VALUES(20270121000000,'initial',1,X'3e00b3f1f5c091b88745c740c521fb3dde7596e387616ff9fa3c02141adafb108785665876cb5a9b3f6394b3967d10af',0)")
+        .execute(&mut *conn).await.unwrap();
     sqlx::raw_sql("INSERT INTO bots(id,slug,display_name,rules) VALUES ('f128cad5-0110-4ab0-beef-df459facaa03','writer','An – Writer','Keep citations.');
         INSERT INTO bot_tasks(id,title,created_at,updated_at,status) VALUES ('old','Draft','a','b','needs_you');
         INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES ('note','old','system','Check quotes','c');")
@@ -774,6 +781,13 @@ async fn release_upgrade_preserves_profiles_and_history_without_replaying_work()
     pool.close().await;
     migrate_copy(&path).await.unwrap();
     let pool = open_and_migrate(&path).await.unwrap();
+    // Homes already upgraded by 0.2 must still pass SQLx checksum validation.
+    let checksum: Vec<u8> =
+        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version=20270123000000")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(hex::encode(checksum), "c7269dbc4a98fc3e16bf445e2e8c16ad4634d29f4ab8ffbf48e6ac502deeba293ca1930d631d2862e1d6e4d361dc7030");
     let (name, role, body): (String, String, String) =
         sqlx::query_as("SELECT display_name,team_role,system_prompt FROM bots WHERE slug='writer'")
             .fetch_one(&pool)
