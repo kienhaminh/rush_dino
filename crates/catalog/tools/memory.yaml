@@ -1,5 +1,6 @@
 name: memory
 description: >-
+  Remember user preferences and recall decisions from previous conversations.
   Search by topic first. For removal, call forget directly on each matching id. Never save or update
   a removal request as a memory. Update by id. Omit unchanged fields. Null preserves them.
   Write a short goal, context and reason. Use bot scope by default. Space, conversation and intentionally
@@ -20,11 +21,6 @@ fields:
   kind: lesson (default) or instruction.
   scope: bot, workspace, space or conversation. Search defaults to all allowed scopes.
   source_message_id: Direct operator request ID, required when multiple requests are eligible.
-discovery:
-  aliases: [remember, recall, memory_search]
-  summary: Find, save, update or forget lessons, preferences and operator instructions.
-  keywords: remember forget recall preference standing instruction pin note lesson memory
-  examples: [remember a preference for future conversations]
 contexts:
   outside:
     description: >-

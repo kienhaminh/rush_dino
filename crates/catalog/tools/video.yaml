@@ -1,5 +1,6 @@
 name: video
 description: >-
+  Watch clips and movie files, inspect frames on screen, transcribe speech, save audio tracks or retouch facial skin in a My Space video.
   Work with videos on the operator's computer using My Space relative paths (list with space).
   look shows one picture on the next model step, frames read across then down in times order.
   Load the video skill for scene analysis, speech inspection, cuts and export checks.
@@ -88,35 +89,6 @@ choices:
       Decode up to 180 seconds of a video file, including audio if present. Returns coverage, dimensions,
       stream facts and up to 32 black, freeze or silence events. These are leads to inspect. If truncated,
       check shorter windows. No images or speech.
-discovery:
-  summary: Watch, transcribe, cut, retouch or check a video in My Space.
-  aliases:
-    - watch video
-    - video frames
-    - video audio
-    - extract audio
-    - listen_audio
-    - transcribe_words
-    - inspect_audio
-    - review_joins
-    - transcribe video
-    - retouch video
-    - cut video
-    - trim clip
-    - verify video export
-  keywords: >-
-    video clip footage movie mp4 mov rdvideo frames watch scene sound audio speech spoken said
-    hear listen waveform levels clipping retakes stutter transcript transcribe subtitles soundtrack m4a face faces skin beauty retouch smooth portrait
-    edit trim join splice cut montage speed render verify check export black frozen frames silence
-    xem dựng cắt ghép kiểm tra video đứng hình mất tiếng nghe lời thoại nói vấp nói lặp
-  examples:
-    - watch a video and describe what happens
-    - see what a movie file shows on screen at a moment
-    - get the transcript of a clip
-    - take the sound out of a video
-    - smooth the skin of the person in a video project
-    - cut two clips together and speed up the second
-    - check the exported MP4 for black frames and silent gaps
 contexts:
   task:
     description: >-

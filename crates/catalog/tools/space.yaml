@@ -1,6 +1,7 @@
 name: space
 description: >-
-  My Space is the one local folder on the operator's desktop. Omit space_id to target My Space (or the
+  Open a named design project in My Space, list saved files and deliverables, inspect frames or read a PDF contract.
+  Organize video project files here. My Space is the one local folder on the operator's desktop. Omit space_id to target My Space (or the
   current Space file chat's Space). Use relative paths (e.g. notes.md). list and search return the last synced catalog,
   which may be stale if offline or incomplete if truncated. Follow next_cursor for another page. Manage existing files
   and specialized projects. create_folder, create_file, write_file,
@@ -168,18 +169,6 @@ choices:
     create_folder: Make a folder.
     create_file: >-
       Make an empty named file or initialize a canvas, slides, svg_frame, song or doc from its template.
-discovery:
-  summary: Manage Space files and creative documents.
-  aliases:
-    - space files
-    - space documents
-  keywords: >-
-    space files project folders find browse list saved deliverables canvas frames slides deck presentation video timeline editing song text documents
-    import export web page html dashboard app pdf word excel powerpoint
-  examples:
-    - edit a passage of a page and look at it
-    - list files in a Space
-    - search by path or kind
 contexts:
   task:
     description: >-

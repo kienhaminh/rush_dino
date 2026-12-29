@@ -13,7 +13,7 @@ impl Tool for FakeTool {
         self.n
     }
     fn description(&self) -> &str {
-        "fake"
+        crate::tool_catalog::lookup(self.n).map_or("fake", |spec| spec.description)
     }
     fn parameters(&self) -> Value {
         // The channel policy filters the registered memory schema in place.
@@ -528,7 +528,9 @@ async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_fo
     registry.set_disabled(vec![]);
     let menu = context_tools::prepare(&mut workspace, &ctx, &registry, true).await;
     assert_eq!(menu_names(&menu), ["read", "tool_search"]);
-    assert!(!menu.definitions()[1].description.contains("video"));
+    assert!(menu.definitions()[1]
+        .description
+        .ends_with("Deferred: space video"));
     let search = registry.get("tool_search").unwrap();
     let found = search
         .execute(json!({"query": "watch a video"}))
@@ -552,7 +554,9 @@ async fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
         .definitions();
     let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["read", "tool_search"]);
-    assert!(!defs[1].description.contains("context_map"));
+    assert!(defs[1]
+        .description
+        .ends_with("Deferred: context_map group_chat"));
     let search = fresh_registry.get("tool_search").unwrap();
     let listing = search.execute(json!({"query": "*"})).await.unwrap();
     let listing: Value = serde_json::from_str(&listing).unwrap();

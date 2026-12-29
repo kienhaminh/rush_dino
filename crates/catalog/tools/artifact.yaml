@@ -1,17 +1,9 @@
 name: artifact
 description: >-
-  Create a new document in My Space in one call, including missing folders. Never overwrites.
+  Save a draft or report as a new text or Markdown document in a Space project.
+  Creates missing folders in My Space. Never overwrites.
   Use a relative path (.md for text, .html for a page, .csv for a table, .docx from Markdown or .xlsx from CSV).
   Share the returned link only on completion. If pending, report that and do not poll.
-discovery:
-  summary: Create a new document in My Space and return its link.
-  aliases:
-    - create document
-    - save draft
-  keywords: new document artifact draft project markdown text html csv report
-  examples:
-    - prepare a text document in a project
-    - create a Markdown report
 contexts:
   coordinator:
     description: >-

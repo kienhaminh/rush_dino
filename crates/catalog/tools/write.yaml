@@ -1,5 +1,6 @@
 name: write
 description: >-
+  Create a new workspace file or overwrite a complete text document.
   Create a file, or replace a whole text file after reading it with `read`; what `bash` printed does
   not count. Prefer edit for partial changes.
   Server paths must be inside the workspace. Server overwrites reject stale reads, preserve line
@@ -8,12 +9,3 @@ fields:
   content: The whole new content of the file
   expected_revision: Optional revision token returned by read when overwriting an existing local client file
   path: File to create or overwrite (workspace-relative, or absolute / ~/ path on local)
-discovery:
-  summary: Create or replace a workspace text file.
-  aliases:
-    - write file
-    - create file
-  keywords: create write overwrite save whole text content workspace file
-  examples:
-    - create a new file with this content
-    - write the complete text to a file

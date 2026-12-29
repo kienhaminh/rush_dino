@@ -1,5 +1,6 @@
 name: browser
 description: >-
+  Open signed-in sites, click interactive controls, fill forms and capture screenshots in a web browser session.
   Use a real web browser in a tab of your own (by default in the operator's Chrome, signed in to their
   sites), for a site that needs their sign-in or a page that must run (use web_fetch to just read a
   public page). Work in a loop: open a url, take a snapshot, act on an element by its ref (e3), snapshot
@@ -49,13 +50,3 @@ choices:
     screenshot: >-
       Save a PNG and inspect it visually on supported models (`full_page` for its whole height).
     close: Close your tab when you are done.
-discovery:
-  summary: Interact with websites in a browser tab.
-  aliases:
-    - web browser
-    - browser automation
-  keywords: >-
-    interactive session site form field screenshot logged login website navigate click fill snapshot
-  examples:
-    - open and interact with a website
-    - fill out a form on a site

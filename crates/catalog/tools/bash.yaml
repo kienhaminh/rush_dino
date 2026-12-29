@@ -1,5 +1,6 @@
 name: bash
 description: >-
+  Run shell commands for builds, tests, background jobs and process logs in a terminal.
   Work directly on server files. Inspect before editing and verify changes. Never run coding CLIs
   on the server, even through scripts. Use git_remote for network Git and github for gh. For long
   jobs use async_after_ms or process: {action: 'start'}, then list, status, logs, wait or stop.
@@ -26,17 +27,6 @@ fields:
   widen/anyOf/0/properties/reason: Why the operator's task needs them.
   widen: >-
     After a blocked server command, request only the access the task needs. Grants persist for this bot.
-discovery:
-  summary: Run shell commands, tests, builds and supervised processes.
-  aliases:
-    - shell
-    - terminal
-    - run command
-    - background_process
-  keywords: shell terminal command script execute run test build process background logs stop
-  examples:
-    - run the test suite in the terminal
-    - start a background process and check its logs
 contexts:
   file_chat:
     description: >-

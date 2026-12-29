@@ -1,7 +1,6 @@
 name: send_user
 description: >-
-  Reply here. Text alongside tool calls stays internal.
-  When multiple messages are ready, emit all send_user calls in the same response, in delivery order.
+  Reply here. Text alongside calls stays internal. Batch ready messages in delivery order.
 fields:
   final: True ends the turn. Last message only.
   text: Markdown.

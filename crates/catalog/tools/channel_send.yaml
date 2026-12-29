@@ -1,5 +1,6 @@
 name: channel_send
 description: >-
+  Post messages, announcements, images or buttons to a paired Telegram chat or group.
   Send a message, a card of buttons, one native media item, or a reaction from your own Telegram
   account, into a channel where you hold a speaking seat or into your operator's paired DM, or set
   final-reply delivery choices (`next_bot_id`, `reply_to_message_id` alone) for the current group or
@@ -46,12 +47,3 @@ fields:
   text: Message text. When sent with media, this also works as its caption.
   unpin_message_id: >-
     Unpin a specific visible message in the current group or topic when the paired operator requests it.
-discovery:
-  summary: Send Telegram messages, buttons, or media to an eligible channel or paired DM.
-  aliases:
-    - send telegram
-    - channel message
-  keywords: telegram message photo media buttons poll post group chat paired dm send react emoji delivery handoff
-  examples:
-    - send a photo to the Telegram channel
-    - post a poll to a group

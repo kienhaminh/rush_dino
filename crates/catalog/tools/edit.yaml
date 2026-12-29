@@ -1,5 +1,6 @@
 name: edit
 description: >-
+  Replace an exact passage or change a line in an existing source file.
   Read the file with `read` before replacing text; what `bash` printed does not count. Edits apply in
   order, all or nothing. Each old_text must match exactly once unless replace_all is set. Add
   surrounding lines to disambiguate. Work inside the workspace. Server edits preserve line endings and
@@ -14,12 +15,3 @@ fields:
   old_text: 'Single-edit form: exact text to replace (use `edits` for several)'
   path: File to edit (workspace-relative, or absolute / ~/ path on local)
   replace_all: 'Single-edit form: replace every match'
-discovery:
-  summary: Replace exact text in a workspace file.
-  aliases:
-    - edit file
-    - replace text
-  keywords: edit modify change replace exact text existing file patch
-  examples:
-    - replace a passage in an existing file
-    - edit specific lines of a file

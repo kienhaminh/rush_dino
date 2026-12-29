@@ -1,18 +1,10 @@
 name: web_search
 description: >-
-  Search the web. Returns structured results with titles, URLs, and snippets. Allowed once per turn:
+  Search the internet for recent articles, news and official documentation and return web titles, links and snippets.
+  Allowed once per turn:
   put every topic you need in `queries` in that one call. If results are insufficient, use web_fetch
   to read specific URLs rather than searching again.
 fields:
   max_results: Results per query (default 5)
   queries: Several search queries run in one call, one per topic
   query: Search query string
-discovery:
-  summary: Search the web for pages and snippets.
-  aliases:
-    - search web
-    - internet search
-  keywords: internet research news recent articles sources headlines links online
-  examples:
-    - search the web for documentation
-    - find current articles and official sources

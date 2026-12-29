@@ -43,13 +43,6 @@ impl ToolSpec {
     }
 }
 
-pub struct Discovery {
-    pub summary: &'static str,
-    pub aliases: &'static [&'static str],
-    pub keywords: &'static str,
-    pub examples: &'static [&'static str],
-}
-
 include!(concat!(env!("OUT_DIR"), "/tool_catalog.rs"));
 
 #[test]

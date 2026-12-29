@@ -12,14 +12,3 @@ fields:
   limit: Maximum result seeds for `find` (1..=20, default 8).
   mode: Traversal direction for `expand` (`causes`, `effects`, or `neighbors`).
   query: Search terms for `find`.
-discovery:
-  summary: Inspect, expand, or search linked nodes on the Context Map.
-  aliases:
-    - inspect context map
-    - expand context graph
-    - map inspect
-  keywords: context map knowledge graph inspect expand find causal chain blocker dependencies
-  examples:
-    - inspect nodes on the context map
-    - expand causal blockers around a task
-    - search linked context across tasks and memory

@@ -1,8 +1,9 @@
 name: tasks
 description: >-
-  Create related tasks in one turn with title, text, acceptance and a distinct stable objective_key per part.
-  Include brief on first Desktop delegation. You review delegated results before dependent work starts. The user reviews final work.
-  List to get the current revision before changing an existing task.
+  Delegate a Board assignment to a bot with scope and deliverables, then review the results and evidence from its checks.
+  Create related tasks in one turn with title, text, acceptance and distinct stable objective_key.
+  Include brief on first Desktop delegation. Review before dependent work. User reviews final work.
+  List for current revision before changes.
 fields:
   acceptance: Give one short, verifiable requirement per line for this assignment.
   artifacts: >-
@@ -24,14 +25,6 @@ fields:
   user_delivery: >-
     Omit for automatic delivery. Use 'chat' only if the user requires chat only, or a new relative .md
     path for a required document. For self alone, 'auto' with brief enables synthesis.
-discovery:
-  summary: Track background work and coordinate independent deliverables on the Board.
-  aliases: [assign work, delegate task, parallel work, giao việc, công việc]
-  keywords: background task delegate assignment direct work scope deliverable schedule cancel handoff
-  examples:
-    - delegate a review and return evidence
-    - assign a bot to run checks and send back results
-    - run two independent tasks in parallel
 contexts:
   worker:
     description: >-

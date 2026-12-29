@@ -480,7 +480,7 @@ async fn discovery_abstains_before_loading_an_explicit_choice_and_traces_misses(
             .find(|t| t["function"]["name"] == "tool_search")
             .unwrap();
         let description = discovery["function"]["description"].as_str().unwrap();
-        assert!(!description.contains("message_bot"));
+        assert!(description.split_whitespace().any(|s| s == "message_bot"));
         assert!(!description.contains("manage_bots"));
         assert_eq!(menus.len(), 5);
         assert_eq!(menus[0], menus[1]);

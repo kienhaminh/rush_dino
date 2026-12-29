@@ -1,5 +1,6 @@
 name: context_source
 description: >-
+  Read an exact revision or byte range of an uploaded file attached to this conversation.
   Read a file attached as rushdino://source/<id> in this conversation. Call this with the revision ID
   to inspect its contents: images attach pixels for vision, PDFs and Office docs (DOCX/XLSX/PPTX)
   extract text (pass page to render a PDF page visually), audio probes metadata and transcribes via
@@ -15,17 +16,3 @@ fields:
   page: Optional 1-based page number to render a PDF page visually.
   raw: When true, return raw UTF-8/base64 bytes instead of smart media/document extraction.
   source_id: The 64-character revision ID after rushdino://source/ in the attachment.
-discovery:
-  summary: Read an attached conversation image, PDF, document, audio, video, or text source by revision ID.
-  aliases:
-    - read attached source
-    - conversation attachment
-    - inspect attached image
-    - read attached pdf
-    - inspect attached video
-  keywords: source attachment file revision rushdino upload attached document image pdf photo docx xlsx pptx audio video media
-  examples:
-    - read the attached source file
-    - inspect a chat attachment
-    - look at an attached image
-    - read an attached pdf

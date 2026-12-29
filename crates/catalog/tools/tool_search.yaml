@@ -1,4 +1,5 @@
 name: tool_search
 description: >-
-  Discover and load tools by task keywords or up to 3 exact names. Use * to list available tools. Select
-  ambiguous matches by exact name. Loaded tools remain available for this turn.
+  Load tools for this turn. Retry candidates by exact name. Deferred:
+fields:
+  query: Up to 3 comma-separated names, tool.action, English keywords or * to list.

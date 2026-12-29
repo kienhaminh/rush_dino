@@ -498,7 +498,7 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
             &matches[0]["function"]
         };
         let hint = definition("tool_search")["description"].as_str().unwrap();
-        assert!(!hint.contains("video"), "{hint}");
+        assert!(hint.split_whitespace().any(|s| s == "video"), "{hint}");
         let wait = definition("space")["parameters"]["properties"]["wait_ms"]["description"]
             .as_str()
             .unwrap();

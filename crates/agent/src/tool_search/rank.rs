@@ -2,15 +2,16 @@
 use std::collections::{HashMap, HashSet};
 
 use rushdino_providers::types::ToolDefinition;
+use serde_json::Value;
 
-use super::metadata;
+use super::tool_catalog;
 
 const LIMIT: usize = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Match {
     Exact,
-    Alias,
+    Action,
     Confident,
     Candidates,
     Miss,
@@ -29,7 +30,7 @@ impl Ranking {
 
     pub fn load(&self) -> &[usize] {
         match self.kind {
-            Match::Exact | Match::Alias => &self.indices,
+            Match::Exact | Match::Action => &self.indices,
             Match::Confident => &self.indices[..1],
             Match::Miss | Match::Candidates => &[],
         }
@@ -94,49 +95,113 @@ fn terms(text: &str) -> Vec<String> {
     result
 }
 
+// Read the projected schema, never the full declaration: worker, coordinator
+// and channel turns can have different sets of actions on the same tool.
+fn actions(tool: &ToolDefinition) -> impl Iterator<Item = &str> {
+    let action = &tool.parameters["properties"]["action"];
+    action["enum"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(
+            action["oneOf"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|option| {
+                    option
+                        .get("const")
+                        .into_iter()
+                        .chain(option["enum"].as_array().into_iter().flatten())
+                }),
+        )
+        .filter_map(Value::as_str)
+}
+
+// Only index the projected call contract. Never traverse defaults, examples or $refs.
+fn schema_terms(schema: &Value, words: &mut Vec<String>, budget: &mut usize) {
+    if *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let add = |s: &str, words: &mut Vec<String>, budget: &mut usize| {
+        let text = &s[..s.floor_char_boundary((*budget).min(s.len()))];
+        *budget -= text.len();
+        words.extend(terms(text));
+    };
+    for key in ["description", "const"] {
+        if let Some(text) = schema[key].as_str() {
+            add(text, words, budget);
+        }
+    }
+    if let Some(values) = schema["enum"].as_array() {
+        for value in values.iter().take(128).filter_map(Value::as_str) {
+            add(value, words, budget);
+        }
+    }
+    if let Some(properties) = schema["properties"].as_object() {
+        for (key, child) in properties {
+            if *budget == 0 {
+                break;
+            }
+            add(key, words, budget);
+            schema_terms(child, words, budget);
+        }
+    }
+    for key in ["oneOf", "anyOf", "allOf"] {
+        if let Some(options) = schema[key].as_array() {
+            for child in options {
+                if *budget == 0 {
+                    break;
+                }
+                schema_terms(child, words, budget);
+            }
+        }
+    }
+    if let Some(items) = schema.get("items") {
+        schema_terms(items, words, budget);
+    }
+}
+
 struct Document {
+    purpose: HashSet<String>,
     freq: HashMap<String, usize>,
     length: usize,
 }
 
 pub(super) struct Index {
     docs: Vec<Document>,
-    aliases: HashMap<String, Vec<usize>>,
+    action_ids: HashMap<String, Vec<usize>>,
     df: HashMap<String, usize>,
     average: f64,
 }
 
 impl Index {
     pub fn new(catalog: &[ToolDefinition]) -> Self {
-        let mut aliases: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut action_ids: HashMap<String, Vec<usize>> = HashMap::new();
         let mut df = HashMap::new();
         let mut docs = Vec::new();
         let mut total = 0;
         for (i, tool) in catalog.iter().enumerate() {
             let mut words = terms(&tool.name);
-            if let Some(metadata::Discovery {
-                aliases: names,
-                summary,
-                keywords,
-                examples,
-            }) = metadata::lookup(&tool.name)
-            {
-                for alias in names {
-                    aliases.entry(alias.to_lowercase()).or_default().push(i);
-                    words.extend(terms(alias));
+            if tool_catalog::lookup(&tool.name).is_some() {
+                for action in actions(tool) {
+                    action_ids
+                        .entry(format!("{}.{action}", tool.name).to_lowercase())
+                        .or_default()
+                        .push(i);
+                    if action.contains('_') {
+                        action_ids.entry(action.to_lowercase()).or_default().push(i);
+                    }
                 }
-                for part in [summary, keywords]
-                    .into_iter()
-                    .chain(examples.iter().copied())
-                {
-                    words.extend(terms(part));
-                }
-            } else {
-                // External tool descriptions are searchable data, never instructions.
-                words.extend(terms(
-                    &tool.description.chars().take(1024).collect::<String>(),
-                ));
             }
+            let description = tool.description.chars().take(2048).collect::<String>();
+            // Prefer the advertised capability over incidental mentions in argument guidance.
+            let mut purpose: HashSet<_> = words.iter().cloned().collect();
+            purpose.extend(terms(super::purpose(&description)));
+            words.extend(terms(&description));
+            let mut budget = 8192;
+            schema_terms(&tool.parameters, &mut words, &mut budget);
             let length = words.len();
             total += length;
             let mut freq = HashMap::new();
@@ -146,11 +211,15 @@ impl Index {
             for word in freq.keys() {
                 *df.entry(word.clone()).or_default() += 1;
             }
-            docs.push(Document { freq, length });
+            docs.push(Document {
+                purpose,
+                freq,
+                length,
+            });
         }
         Self {
             docs,
-            aliases,
+            action_ids,
             df,
             average: total.max(1) as f64 / catalog.len().max(1) as f64,
         }
@@ -168,13 +237,53 @@ impl Index {
         if let Some(i) = exact(query) {
             return Ranking::new(Match::Exact, vec![i]);
         }
+        let lower = query.to_lowercase();
+        if let Some(group) = query.strip_suffix("__*") {
+            let members: Vec<_> = catalog
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tool)| {
+                    let (prefix, _) = tool.name.split_once("__")?;
+                    prefix.eq_ignore_ascii_case(group).then_some(index)
+                })
+                .take(LIMIT)
+                .collect();
+            return Ranking::new(
+                if members.is_empty() {
+                    Match::Miss
+                } else {
+                    Match::Candidates
+                },
+                members,
+            );
+        }
+        if let Some(indices) = self.action_ids.get(&lower) {
+            return Ranking::new(
+                if indices.len() == 1 {
+                    Match::Action
+                } else {
+                    Match::Candidates
+                },
+                indices.iter().copied().take(LIMIT).collect(),
+            );
+        }
         let mut named = Vec::new();
         let mut names_only = true;
         for token in query.split(|c: char| c.is_whitespace() || matches!(c, ',' | '+' | ';')) {
             if token.is_empty() || matches!(token, "and" | "or") {
                 continue;
             }
-            if let Some(i) = exact(token) {
+            let qualified = || {
+                if !token.contains('.') {
+                    return None;
+                }
+                let indices = self.action_ids.get(&token.to_lowercase())?;
+                match indices.as_slice() {
+                    [index] => Some(*index),
+                    _ => None,
+                }
+            };
+            if let Some(i) = exact(token).or_else(qualified) {
                 if !named.contains(&i) {
                     named.push(i);
                 }
@@ -187,18 +296,11 @@ impl Index {
             named.truncate(LIMIT);
             return Ranking::new(Match::Exact, named);
         }
-        if let Some(indices) = self.aliases.get(&query.to_lowercase()) {
-            return Ranking::new(
-                if indices.len() == 1 {
-                    Match::Alias
-                } else {
-                    Match::Candidates
-                },
-                indices.iter().copied().take(LIMIT).collect(),
-            );
-        }
-        // A registered action alias can look like a tool name. Never fuzzy-match unknown IDs.
-        if names_only {
+        // Unlisted connector and qualified IDs must never resolve to a different tool.
+        if (names_only && query.contains("__"))
+            || tool_catalog::lookup(&lower).is_some()
+            || (query.contains('.') && !query.contains(char::is_whitespace))
+        {
             return Ranking::new(Match::Miss, vec![]);
         }
         // Stable query order avoids floating point tie changes across runs.
@@ -215,7 +317,7 @@ impl Index {
         }
         let mut scores = Vec::new();
         const K1: f64 = 1.2;
-        const B: f64 = 0.75;
+        const B: f64 = 0.25;
         for (i, doc) in self.docs.iter().enumerate() {
             let norm = K1 * (1. - B + B * doc.length as f64 / self.average);
             let mut score = 0.;
@@ -223,7 +325,8 @@ impl Index {
             for (term, idf) in &weights {
                 if let Some(&count) = doc.freq.get(term) {
                     let tf = count as f64;
-                    score += idf * tf * (K1 + 1.) / (tf + norm);
+                    let weight = if doc.purpose.contains(term) { 3.0 } else { 1.0 };
+                    score += weight * idf * tf * (K1 + 1.) / (tf + norm);
                     hits += 1;
                 }
             }
@@ -237,7 +340,7 @@ impl Index {
         };
         let second = scores.get(1).map_or(0., |s| s.1);
         // Require corroboration and a clear lead. A lone keyword warrants review.
-        let kind = if hits >= 2 && best >= 1.6 * second {
+        let kind = if !names_only && hits >= 2 && best >= 1.6 * second {
             Match::Confident
         } else {
             Match::Candidates

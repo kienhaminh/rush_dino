@@ -1,6 +1,7 @@
 name: routines
 description: >-
-  In this bot’s current chat, list, inspect, create, update, or delete recurring routines, scheduled playbooks (bound to an
+  Schedule recurring runs and inspect, pause or update a routine in this chat.
+  Also supports deletion, scheduled playbooks (bound to an
   installed skill via `skill_name` + optional `playbook_settings`), and one-shot check-ins
   (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
   `quiet_if_empty: true`). Check run history with `list_runs`. In outside channels, only bounded
@@ -36,17 +37,3 @@ choices:
     deep: 'Deep reasoning or complex coding: the most capable model.'
   timezone/anyOf/0:
     local: The computer's local time
-discovery:
-  summary: Manage recurring routines, playbooks, and one-shot check-ins.
-  aliases:
-    - recurring routine
-    - scheduled routine
-    - scheduled playbook
-    - check-in
-  keywords: >-
-    schedule recurring periodic automation cron every weekday weekly daily morning history loops runs
-    playbook skill check-in once follow-up watch mode
-  examples:
-    - create a recurring routine
-    - schedule a playbook skill every morning
-    - set a one-shot check-in in 15 minutes

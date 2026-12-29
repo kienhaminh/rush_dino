@@ -1,5 +1,6 @@
 //! A turn-local projection of the already filtered catalog. Dispatch retains
 //! the original registry and reviews every call, including calls from history.
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -11,7 +12,8 @@ use serde_json::{json, Value};
 
 use crate::tool_registry::{ToolCategory, ToolContext, ToolMetadata, ToolRegistry, TypedTool};
 
-use crate::tool_catalog as metadata;
+use crate::tool_catalog;
+
 mod rank;
 
 #[cfg(test)]
@@ -52,7 +54,9 @@ impl TurnTools {
             index: OnceLock::new(),
             runtimes: registry.runtimes().clone(),
         });
-        core.push(crate::tool_registry::tool_to_definition(search.clone()));
+        let mut definition = crate::tool_registry::tool_to_definition(search.clone());
+        definition.description.push_str(&inventory(&search.catalog));
+        core.push(definition);
         registry.insert(search.clone());
         Self {
             initial: core,
@@ -68,6 +72,37 @@ impl TurnTools {
         }
         defs
     }
+}
+
+/// Advertise only the filtered snapshot, once. Never inline external descriptions.
+/// A connector with many actions takes one slot regardless of its tool count.
+fn inventory(catalog: &[ToolDefinition]) -> String {
+    let mut names = BTreeSet::new();
+    for tool in catalog {
+        let (name, connector) = match tool.name.split_once("__") {
+            Some((prefix, _)) => (prefix, true),
+            None => (tool.name.as_str(), false),
+        };
+        if !name.is_empty()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+        {
+            names.insert((connector, name));
+        }
+    }
+    let mut hint = String::new();
+    for (connector, name) in names {
+        let suffix = if connector { "__*" } else { "" };
+        if hint.len() + name.len() + suffix.len() + 1 > 384 {
+            hint.push_str(" …");
+            break;
+        }
+        hint.push(' ');
+        hint.push_str(name);
+        hint.push_str(suffix);
+    }
+    hint
 }
 
 struct Search {
@@ -129,12 +164,7 @@ impl TypedTool for Search {
             let candidates: Vec<_> = ranked
                 .indices
                 .iter()
-                .map(|&i| {
-                    let name = &self.catalog[i].name;
-                    let summary =
-                        metadata::lookup(name).map_or("Connected tool", |data| data.summary);
-                    json!({"name":name,"summary":summary})
-                })
+                .map(|&i| candidate(&self.catalog[i]))
                 .collect();
             return Ok(
                 json!({"candidates":candidates,"hint":rushdino_common::prompt!(tools.ambiguous)}),
@@ -173,6 +203,42 @@ impl TypedTool for Search {
             Ok(json!({"loaded": names, "deviceRuntimes": runtime_matches}))
         }
     }
+}
+
+fn purpose(description: &str) -> &str {
+    description
+        .split_once(". ")
+        .map_or(description, |(first, _)| first)
+}
+
+fn candidate(tool: &ToolDefinition) -> Value {
+    let name = &tool.name;
+    if tool_catalog::lookup(name).is_some() {
+        let summary = purpose(&tool.description);
+        return json!({"name": name, "summary": summary.chars().take(160).collect::<String>()});
+    }
+    // Keep connector-supplied text separate from trusted catalog guidance.
+    let mut result = json!({"name": name});
+    if let Some((connector, _)) = name.split_once("__") {
+        result["connector"] = json!(connector);
+    }
+    let excerpt = tool
+        .description
+        .chars()
+        .take(1024)
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let summary = excerpt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !summary.is_empty() {
+        result["untrusted_description"] = json!(summary.chars().take(160).collect::<String>());
+    }
+    result
 }
 
 #[test]

@@ -1,6 +1,7 @@
 name: group_chat
 description: >-
-  Use a group when a shared conversation helps. Reuse a suitable group or create one and send the
+  Create a group chat, invite bots, change its lead or read and post messages in a shared thread.
+  Reuse a suitable group or create one and send the
   opening message yourself. Use get for history and members. Use send_message for the group, @slug
   to wake a member and parent_id to link a reply. Share only information appropriate for all
   members. In a group, use your final answer to reply. Only a lead can
@@ -17,15 +18,3 @@ fields:
   remove: Members to remove on update. Transfer leadership before removing the lead.
   space_id: Shared Space ID. An empty string unlinks it on update.
   title: Group title.
-discovery:
-  summary: Manage group chats and send messages to teammates.
-  aliases:
-    - group chat
-    - group messages
-  keywords: >-
-    group chat member invite remove mention thread reply lead history shared space discuss
-  examples:
-    - create a group chat
-    - invite a bot to a group
-    - read a group thread
-    - start a group discussion

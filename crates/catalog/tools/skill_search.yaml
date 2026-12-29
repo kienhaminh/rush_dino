@@ -1,16 +1,6 @@
 name: skill_search
 description: >-
-  Find enabled skills by name, description or server tags. Search by task keywords.
-  Returns summaries. Use skill_load for matching instructions.
+  Find installed skills by searching enabled skill names, descriptions and tags for a task. Use skill_load for instructions.
 fields:
-  limit: Most skills to return (default 5).
-  query: Words describing the skill, such as `release notes` or `code review`.
-discovery:
-  summary: Find installed and enabled skills by name or description.
-  aliases:
-    - find skill
-    - search skills
-  keywords: installed enabled skill discovery list lookup description available matching
-  examples:
-    - find a skill for this task
-    - list matching installed skills
+  limit: Maximum results (default 5).
+  query: Task keywords.

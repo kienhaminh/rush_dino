@@ -4,8 +4,3 @@ fields:
   before: Cursor containing createdAt, messageId and optional rank.
   conversation_id: Conversation to read.
   message_id: Message to get.
-discovery:
-  summary: Read conversation history and check your unread inbox.
-  aliases: [inbox]
-  keywords: prior conversation message earlier chat transcript inbox
-  examples: [find a message from an earlier conversation]

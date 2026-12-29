@@ -1,15 +1,9 @@
 name: message_bot
 description: >-
-  Send a question or information to one teammate. Use tasks for work requiring a separate
+  Send a quick question or report blocked work to one teammate.
+  Use tasks for work requiring a separate
   deliverable or continued tracking. Do not send the same request through both tools.
 fields:
   artifact_refs: Optional artifact paths or shared record IDs relevant to this message
   content: Question or information to share
   to: Teammate's bot_id from bot_search. The address 'main' also selects Main.
-discovery:
-  summary: Send a message to a teammate and wake them.
-  aliases:
-    - message teammate
-  keywords: teammate inbox send message reply question tell blocked
-  examples:
-    - ask a teammate a quick question

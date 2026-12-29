@@ -1,6 +1,7 @@
 name: manage_bots
 description: >-
-  Inspect the roster and manage bots on direct desktop requests. Before creating or editing bots,
+  Inspect the team roster, create, resume or remove a teammate, or update a bot’s role, profile description, instructions, responsibilities and model tier.
+  Manage bots on direct desktop requests. Before creating or editing bots,
   load the `manage-bots` skill with skill_load unless already provided. Roles cannot grant admin
   rights. Clarify ambiguous targets. Delete clearly requested peers in one call without reconfirming.
 fields:
@@ -48,21 +49,6 @@ choices:
     fast: 'Simple, high-volume work: the cheapest capable model.'
     balanced: Ordinary work.
     deep: 'Deep reasoning or complex coding: the most capable model.'
-discovery:
-  summary: Inspect the roster, manage bots, change titles or update what a teammate does on future tasks.
-  aliases:
-    - manage bots
-    - create bot
-    - list bots
-    - team roster
-  keywords: >-
-    roster teammates list create update delete remove team bot definition description model
-    instructions configure rename main resume role title responsibilities duties inspect
-  examples:
-    - list the team roster
-    - add or delete teammates
-    - resume a bot or inspect and edit its role instructions
-    - read and update this bot's instructions
 contexts:
   roster:
     description: >-

@@ -1,16 +1,6 @@
 name: bot_search
 description: >-
-  Find up to five eligible teammates by name, role or skill. Use a returned bot_id to assign work.
+  Find up to five eligible teammates by name, role or skill. Assign by bot_id.
 fields:
-  offset: Use next_offset from the previous result for the same query.
-  query: Optional keywords such as "video editor".
-discovery:
-  summary: Find available teammates and their bot IDs by role or skill.
-  aliases:
-    - find teammate
-    - search bots
-    - find bot
-  keywords: specialist teammate bot roster directory lookup role expertise available id
-  examples:
-    - find a specialist to review my work
-    - look up a teammate by name
+  offset: Prior next_offset for this query.
+  query: Optional keywords.

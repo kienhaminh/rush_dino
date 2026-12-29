@@ -18,7 +18,6 @@ struct Declaration {
     fields: BTreeMap<String, String>,
     #[serde(default)]
     choices: BTreeMap<String, BTreeMap<String, String>>,
-    discovery: Option<Discovery>,
     #[serde(default)]
     contexts: BTreeMap<String, ContextWording>,
 }
@@ -31,15 +30,6 @@ struct ContextWording {
     fields: BTreeMap<String, String>,
     #[serde(default)]
     actions: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Discovery {
-    summary: String,
-    aliases: Vec<String>,
-    keywords: String,
-    examples: Vec<String>,
 }
 
 /// One desktop screen in `guide/screens.yaml`.
@@ -134,7 +124,6 @@ fn compile_tool_catalog(out: &Path) {
             description,
             fields,
             choices,
-            discovery,
             contexts,
         } = serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let id = path.file_stem().unwrap().to_str().unwrap();
@@ -187,19 +176,11 @@ fn compile_tool_catalog(out: &Path) {
                     "pub static {key}: ToolSpec = ToolSpec::new({name:?}, {description:?}, &{fields:?}, &[{}]);",
                     choices.join(",")
                 ).unwrap();
-        if let Some(Discovery {
-            summary,
-            aliases,
-            keywords,
-            examples,
-        }) = discovery
-        {
-            writeln!(lookup, "{name:?} => Some(Discovery {{summary: {summary:?}, aliases: &{aliases:?}, keywords: {keywords:?}, examples: &{examples:?}}}),").unwrap();
-        }
+        writeln!(lookup, "{name:?} => Some(&{key}),").unwrap();
     }
     writeln!(
         code,
-        "pub fn lookup(name: &str) -> Option<Discovery> {{
+        "pub fn lookup(name: &str) -> Option<&'static ToolSpec> {{
         match name {{ {lookup} _ => None }}
     }}"
     )

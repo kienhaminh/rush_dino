@@ -1,19 +1,10 @@
 name: github
 description: >-
-  Run a GitHub CLI (`gh`) command with the operator's sign-in, which `bash` does not hold: pull requests,
-  issues, workflow runs, `repo view`, releases, searches and GET `gh api` calls. Push the branch with
+  Use GitHub CLI to inspect issues, pull requests, PR comments and Actions workflow runs.
+  Uses the operator's sign-in. Also supports `repo view`, releases, searches and GET `gh api` calls. Push the branch with
   `git_remote` before `pr create`.
 fields:
   args: The `gh` arguments, without `gh` (`["pr", "create", "--fill"]`).
   repo: 'The repository folder to run in, relative to the workspace or absolute; the workspace
 
     when omitted.'
-discovery:
-  summary: Use GitHub for pull requests, issues and workflow runs.
-  aliases:
-    - gh
-    - github cli
-  keywords: github gh pull request pr issue review release workflow actions checks
-  examples:
-    - create a GitHub pull request
-    - view GitHub workflow runs

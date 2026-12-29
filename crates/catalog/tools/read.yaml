@@ -1,10 +1,7 @@
 name: read
 description: >-
-  Read numbered lines from a local text file or extracted text from PDF, DOCX, XLSX, and PPTX
-  documents on the server. Relative paths start in the workspace, then the runtime home.
+  Read numbered server text lines or extract PDF, DOCX, XLSX or PPTX text.
 fields:
-  limit: Maximum number of lines to return (default 2000)
-  offset: Line number to start reading from (0-indexed, default 0)
-  path: 'Absolute or relative path. Relative reads check the current workspace (default work
-
-    folder) first and fall back to the RushDino home for paths such as `documents/notes.txt`.'
+  limit: Lines (default 2000).
+  offset: Zero-based start line (default 0).
+  path: Absolute or relative. Check workspace first, then RushDino home.
