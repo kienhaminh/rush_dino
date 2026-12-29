@@ -13,7 +13,7 @@ The exported board records the parallel start at 10:06:37. Review posts cover th
 ## Project references
 
 - `README.md` describes Dino, teammate review, hosting, Desktop releases and quick start.
-- `docs/features/team.md` describes team roles. `landing/content/docs/guides/spaces.md` covers linked folders and file chats.
+- `landing/content/docs/guides/bots.md` describes team roles. `landing/content/docs/guides/spaces.md` covers linked folders and file chats.
 - `crates/server/src/agent_tools/spaces.rs` implements the Space tool. `crates/server/src/spaces/store.rs` persists Space data.
 - `LICENSE` covers RushDino. The desktop installation and Windows links follow the repository's guides.
 

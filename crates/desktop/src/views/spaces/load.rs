@@ -59,16 +59,6 @@ fn message(err: ApiError) -> String {
     err.message
 }
 
-/// Converts a space sync error message and relink flag into the `(message, needs_relink)` tuple
-/// consumed by `SpacesView::sync_recovery_banner`.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn sync_banner_state(needs_relink: bool, message: Option<&str>) -> Option<(&str, bool)> {
-    message
-        .map(str::trim)
-        .filter(|m| !m.is_empty())
-        .map(|m| (m, needs_relink))
-}
-
 fn finish_tree_read(load: &mut Load<SpaceTree, TreeError>, result: Result<SpaceTree, ApiError>) {
     match result {
         Ok(tree) => *load = Load::Ready(tree),
@@ -668,19 +658,5 @@ mod tests {
             Some("notes/plan.md".to_owned())
         );
         assert_eq!(renamed_path("docs-archive/plan.md", "docs", "notes"), None);
-    }
-
-    #[test]
-    fn sync_banner_state_drops_empty_messages_and_preserves_relink_flag() {
-        assert_eq!(sync_banner_state(true, None), None);
-        assert_eq!(sync_banner_state(true, Some("   ")), None);
-        assert_eq!(
-            sync_banner_state(true, Some("My Space is linked to another device.")),
-            Some(("My Space is linked to another device.", true))
-        );
-        assert_eq!(
-            sync_banner_state(false, Some("Sync failed.")),
-            Some(("Sync failed.", false))
-        );
     }
 }
