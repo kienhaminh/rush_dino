@@ -22,9 +22,9 @@ Each [tool file](tools/) owns the name and wording sent to the model. Rust deriv
 
 - `fields` maps parameter names to descriptions. Nested keys use JSON Pointer paths relative to `properties/`, such as `buttons/items/items/properties/text`.
 - `choices` maps a field path to descriptions keyed by the serialized enum values. Named choices retain their Rust declaration order. Undocumented choices share a single enum.
-- [Variants](tools/variants/) supply wording for a narrower set of fields and actions. The Rust projections define those limits.
+- `contexts` holds only the wording that changes for a particular audience. Unchanged field and action descriptions come from the base declaration.
 
-Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [registry](../agent/src/tool_registry.rs) filters tools for each turn, selects the [roster](tools/variants/manage_bots_roster.yaml) and [outside chat](tools/variants/memory_outside.yaml) variants, and removes unavailable channel fields. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [Context Manager](../agent/src/engine/context/tools.rs) selects visible tools and narrows each turn's schemas before building the initial menu and searchable catalog. The CLI receives a fixed menu. Keep handler validation and action review in place for stale or manually constructed calls. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
 
 The [tool directory](tools/) is the index. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations. For example, [artifact](tools/artifact.yaml) is registered by the server and implemented by [ArtifactTool](../server/src/agent_tools/artifact.rs).
 

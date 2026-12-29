@@ -995,16 +995,19 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
             )
             .await
             .unwrap();
-            let defs = tools.offered_definitions(&crate::tool_contract::ToolContext {
-                mission_id: mission.map(str::to_owned),
-                space_binding: space.clone(),
-                actor_is_main: actor == "main",
-                ..Default::default()
-            });
+            let defs = crate::engine::context::tools::preview(
+                &tools,
+                &crate::tool_contract::ToolContext {
+                    mission_id: mission.map(str::to_owned),
+                    space_binding: space.clone(),
+                    actor_is_main: actor == "main",
+                    ..Default::default()
+                },
+            );
             assert_eq!(defs.len(), 1);
-            let checks = rushdino_common::prompt!(tools.bash_file_chat);
+            let checks = crate::tool_catalog::BASH_FILE_CHAT.description;
             assert_eq!(defs[0].description == checks, mission.is_some());
-            for name in super::NOT_IN_FILE_CHATS {
+            for name in ["process", "async_after_ms", "widen"] {
                 let offered = defs[0].parameters["properties"].get(name).is_some();
                 assert_eq!(offered, mission.is_none(), "{name}");
             }

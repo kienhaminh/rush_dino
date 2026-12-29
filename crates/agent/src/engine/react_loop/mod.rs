@@ -189,9 +189,11 @@ async fn drive(
     mut turns: ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
     let trace = turns.trace;
-    let (registry, session_ctx) = session_ctx.for_turn(&registry);
+    let (registry, mut session_ctx) = session_ctx.for_turn(&registry);
     let registry = Arc::new(registry);
-    let session_ctx = Arc::new(session_ctx.for_audience(exec_ctx).await);
+    let cli = provider.is_cli_headless();
+    let tools =
+        crate::engine::context::tools::prepare(&mut session_ctx, exec_ctx, &registry, !cli).await;
     let mut tool_observer = session_ctx.tool_observer(
         &tool_assessment_task(&messages),
         provider,
@@ -210,11 +212,11 @@ async fn drive(
         config.context_window_lookup.as_ref(),
     );
 
-    if provider.is_cli_headless() {
+    if cli {
         return drive_cli_headless(
             provider,
             registry,
-            session_ctx,
+            tools.initial(),
             exec_ctx,
             messages,
             config,
@@ -225,7 +227,6 @@ async fn drive(
         .await;
     }
 
-    let tools = session_ctx.turn_tools(exec_ctx, &registry);
     // A compaction whose summary call failed is not retried this turn.
     let mut compaction_stuck = false;
     let mut output_continuations = 0;
@@ -663,7 +664,7 @@ async fn drive(
 async fn drive_cli_headless(
     provider: &Arc<Provider>,
     registry: Arc<ToolRegistry>,
-    session_ctx: Arc<SessionToolContext>,
+    active_tools: &[rushdino_providers::types::ToolDefinition],
     exec_ctx: &ToolExecutionContext,
     mut messages: Vec<Message>,
     config: &AgentConfig,
@@ -671,13 +672,11 @@ async fn drive_cli_headless(
     tool_observer: Option<&crate::tool_call_metrics::ToolCallObserver>,
     turns: &mut ModelTurns<'_>,
 ) -> Result<(ChatResponse, Vec<Message>, Vec<ToolTimingRecord>)> {
-    let active_tools =
-        crate::tool_search::without_search(session_ctx.offered_definitions(exec_ctx));
     let mut all_timing = Vec::new();
     let mut round = 0;
     loop {
         let prepare = rushdino_common::timing::Stage::new("provider", "prepare");
-        let mut request = build_chat_request(messages.clone(), &active_tools, config, exec_ctx);
+        let mut request = build_chat_request(messages.clone(), active_tools, config, exec_ctx);
         let allowed_tools = request.tools.take().unwrap_or_default();
         let bridge = if allowed_tools.is_empty() {
             None

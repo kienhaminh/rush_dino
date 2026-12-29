@@ -786,7 +786,10 @@ async fn coordinator_keeps_cancelled_dependency_visible_after_stale_report_or_ex
 
 #[test]
 fn operator_and_worker_task_actions_share_only_list() {
-    use crate::{tool_catalog::TASKS, tools::tasks::operator_actions};
+    use crate::{
+        engine::context::tools::narrow_schema, runtime_context::RunTrigger, tool_catalog::TASKS,
+        tool_contract::ToolContext,
+    };
     use rushdino_providers::types::ToolDefinition;
     use serde_json::json;
 
@@ -796,8 +799,16 @@ fn operator_and_worker_task_actions_share_only_list() {
         parameters: crate::tool_catalog::parameters::<crate::tools::tasks::TasksTool>(),
     };
     let mut worker = operator.clone();
-    operator_actions(&mut operator);
-    media::narrow(&mut worker, false);
+    narrow_schema(&mut operator, &ToolContext::default(), false, false);
+    narrow_schema(
+        &mut worker,
+        &ToolContext {
+            trigger: RunTrigger::Task,
+            ..Default::default()
+        },
+        false,
+        false,
+    );
     assert_eq!(
         operator.parameters["properties"]["action"]["enum"],
         json!(["create", "list", "cancel", "revise", "reassign", "resume"])

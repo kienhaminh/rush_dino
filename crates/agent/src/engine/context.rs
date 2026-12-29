@@ -1,5 +1,7 @@
 //! Turn context shared by Main and inbox deliveries. The bot definition is stable;
 //! the harness adds only instructions and session data applicable to this request.
+pub(crate) mod tools;
+
 use rushdino_common::{
     models::{Message, Role},
     prompt, Result,

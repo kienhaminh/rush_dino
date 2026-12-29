@@ -17,43 +17,34 @@ mod rank;
 #[cfg(test)]
 mod eval;
 
-/// Tools no turn starts with, not even one that cannot search: a bot has to look for them.
-const ON_DEMAND: &[&str] = &["video"];
-
-/// What a turn that cannot search for tools is offered.
-pub(crate) fn without_search(mut tools: Vec<ToolDefinition>) -> Vec<ToolDefinition> {
-    tools.retain(|def| !ON_DEMAND.contains(&def.name.as_str()));
-    tools
-}
-
 pub(crate) struct TurnTools {
     initial: Vec<ToolDefinition>,
     search: Option<Arc<Search>>,
 }
 
 impl TurnTools {
+    pub fn fixed(initial: Vec<ToolDefinition>) -> Self {
+        Self {
+            initial,
+            search: None,
+        }
+    }
+
+    pub fn initial(&self) -> &[ToolDefinition] {
+        &self.initial
+    }
+
     /// Split the permitted tools into the initial menu and a searchable catalog.
     pub fn new(
         offered: Vec<ToolDefinition>,
         registry: &ToolRegistry,
-        discover: bool,
         initially_visible: impl Fn(&str) -> bool,
     ) -> Self {
-        let name = crate::tool_catalog::TOOL_SEARCH.name;
-        if !discover || registry.is_disabled(name) || registry.get(name).is_some() {
-            return Self {
-                initial: without_search(offered),
-                search: None,
-            };
-        }
         let (mut core, catalog): (Vec<_>, Vec<_>) = offered
             .into_iter()
             .partition(|def| initially_visible(&def.name));
         if catalog.is_empty() {
-            return Self {
-                initial: core,
-                search: None,
-            };
+            return Self::fixed(core);
         }
         let search = Arc::new(Search {
             catalog,

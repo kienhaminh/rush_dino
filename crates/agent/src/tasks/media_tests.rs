@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::context::tools as context_tools;
 use crate::{
     caller::TurnAuthority,
     tool_contract::{ToolCategory, ToolMetadata},
@@ -283,8 +284,8 @@ async fn scoped_discovery_offers_only_assigned_read_actions_without_other_device
         registry.register(Fake(name));
     }
     let session = base.for_task(task_tools(&store.pool, &task).await.unwrap());
-    let (registry, turn) = session.for_turn(&registry);
-    let menu = turn.turn_tools(&ctx, &registry);
+    let (registry, mut turn) = session.for_turn(&registry);
+    let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
     assert_eq!(
         menu.definitions()
             .iter()
@@ -420,8 +421,8 @@ async fn coordinator_can_create_only_its_reserved_output_without_tool_search() {
     for name in ["artifact", "space", "tasks", "web_search", "bot_search"] {
         registry.register(Fake(name));
     }
-    let (registry, turn) = base.for_task(allowed).for_turn(&registry);
-    let menu = turn.turn_tools(&call.context, &registry);
+    let (registry, mut turn) = base.for_task(allowed).for_turn(&registry);
+    let menu = context_tools::prepare(&mut turn, &call.context, &registry, true).await;
     let defs = menu.definitions();
     let artifact = defs.iter().find(|d| d.name == "artifact").unwrap();
     assert!(artifact.description.contains(".md") && !artifact.description.contains(".html"));

@@ -63,3 +63,12 @@ discovery:
     - add or delete teammates
     - resume a bot or inspect and edit its role instructions
     - read and update this bot's instructions
+contexts:
+  roster:
+    description: >-
+      Inspect the team roster (Main and teammates, their descriptions, auto-pause state, and assigned
+      skills).
+    fields:
+      bot_id: Bot UUID or slug for `get`
+    actions:
+      get: Look up a bot by id, including its assigned skill names.

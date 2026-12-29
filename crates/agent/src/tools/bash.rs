@@ -83,19 +83,6 @@ impl ShellExecTool {
     }
 }
 
-/// What only commands outside the chat of a My Space file can use.
-const NOT_IN_FILE_CHATS: [&str; 3] = ["process", "async_after_ms", "widen"];
-
-/// Describes bash for the chat of a My Space file, where it runs checks and nothing else.
-pub(crate) fn for_file_chat(bash: &mut rushdino_providers::types::ToolDefinition) {
-    bash.description = rushdino_common::prompt!(tools.bash_file_chat).into();
-    if let Some(fields) = bash.parameters["properties"].as_object_mut() {
-        for name in NOT_IN_FILE_CHATS {
-            fields.remove(name);
-        }
-    }
-}
-
 /// How long the check folder of a file chat is kept after its last new file.
 const CHECKS_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 

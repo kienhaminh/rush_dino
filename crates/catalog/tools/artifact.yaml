@@ -12,3 +12,8 @@ discovery:
   examples:
     - prepare a text document in a project
     - create a Markdown report
+contexts:
+  coordinator:
+    description: >-
+      Create a new My Space .md document including missing folders. Never overwrites. Only a
+      completed save confirms a link.

@@ -19,6 +19,18 @@ struct Declaration {
     #[serde(default)]
     choices: BTreeMap<String, BTreeMap<String, String>>,
     discovery: Option<Discovery>,
+    #[serde(default)]
+    contexts: BTreeMap<String, ContextWording>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContextWording {
+    description: String,
+    #[serde(default)]
+    fields: BTreeMap<String, String>,
+    #[serde(default)]
+    actions: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -107,62 +119,82 @@ fn compile_tool_catalog(out: &Path) {
     println!("cargo:rerun-if-changed={}", root.display());
     let mut code = String::new();
     let mut lookup = String::new();
-    for dir in [&root, &root.join("variants")] {
-        let mut paths: Vec<_> = fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        paths.sort();
-        for path in paths {
-            if path.extension().is_none_or(|ext| ext != "yaml") {
-                continue;
-            }
-            let yaml = fs::read_to_string(&path).unwrap();
-            let Declaration {
-                name,
-                description,
-                fields,
-                choices,
-                discovery,
-            } = serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let id = path.file_stem().unwrap().to_str().unwrap();
+    let mut paths: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    paths.sort();
+    for path in paths {
+        if path.extension().is_none_or(|ext| ext != "yaml") {
+            continue;
+        }
+        let yaml = fs::read_to_string(&path).unwrap();
+        let Declaration {
+            name,
+            description,
+            fields,
+            choices,
+            discovery,
+            contexts,
+        } = serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let id = path.file_stem().unwrap().to_str().unwrap();
+        assert!(
+            id.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+            "invalid tool id {id}"
+        );
+        assert!(!description.trim().is_empty(), "empty description in {id}");
+        let key = id.to_ascii_uppercase();
+        assert_eq!(name, id, "tool name must match its filename");
+        for (context, wording) in contexts {
             assert!(
-                id.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
-                "invalid tool id {id}"
+                !context.is_empty() && context.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "invalid context {id}.{context}"
             );
-            assert!(!description.trim().is_empty(), "empty description in {id}");
-            let key = id.to_ascii_uppercase();
-            if dir == &root {
-                assert_eq!(name, id, "tool name must match its filename");
-            } else {
+            assert!(
+                !wording.description.trim().is_empty(),
+                "empty description in {id}.{context}"
+            );
+            for (field, text) in &wording.fields {
                 assert!(
-                    id.starts_with(&format!("{name}_"))
-                        && discovery.is_none()
-                        && root.join(format!("{name}.yaml")).is_file(),
-                    "invalid variant {id}"
+                    fields.contains_key(field) && !text.trim().is_empty(),
+                    "invalid field override {id}.{context}.{field}"
                 );
             }
-            let fields: Vec<_> = fields.iter().collect();
-            let choices: Vec<_> = choices
-                .iter()
-                .map(|(path, labels)| {
-                    let labels: Vec<_> = labels.iter().collect();
-                    format!("({path:?}, &{labels:?})")
-                })
-                .collect();
-            writeln!(code,
+            for (action, text) in &wording.actions {
+                assert!(
+                    choices
+                        .get("action")
+                        .is_some_and(|labels| labels.contains_key(action))
+                        && !text.trim().is_empty(),
+                    "invalid action override {id}.{context}.{action}"
+                );
+            }
+            let symbol = format!("{key}_{}", context.to_ascii_uppercase());
+            let description = wording.description;
+            let fields: Vec<_> = wording.fields.iter().collect();
+            let actions: Vec<_> = wording.actions.iter().collect();
+            writeln!(code, "pub const {symbol}: ContextWording = ContextWording {{ description: {description:?}, fields: &{fields:?}, actions: &{actions:?} }};").unwrap();
+        }
+        let fields: Vec<_> = fields.iter().collect();
+        let choices: Vec<_> = choices
+            .iter()
+            .map(|(path, labels)| {
+                let labels: Vec<_> = labels.iter().collect();
+                format!("({path:?}, &{labels:?})")
+            })
+            .collect();
+        writeln!(code,
                     "pub static {key}: ToolSpec = ToolSpec::new({name:?}, {description:?}, &{fields:?}, &[{}]);",
                     choices.join(",")
                 ).unwrap();
-            if let Some(Discovery {
-                summary,
-                aliases,
-                keywords,
-                examples,
-            }) = discovery
-            {
-                writeln!(lookup, "{name:?} => Some(Discovery {{summary: {summary:?}, aliases: &{aliases:?}, keywords: {keywords:?}, examples: &{examples:?}}}),").unwrap();
-            }
+        if let Some(Discovery {
+            summary,
+            aliases,
+            keywords,
+            examples,
+        }) = discovery
+        {
+            writeln!(lookup, "{name:?} => Some(Discovery {{summary: {summary:?}, aliases: &{aliases:?}, keywords: {keywords:?}, examples: &{examples:?}}}),").unwrap();
         }
     }
     writeln!(

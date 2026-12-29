@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::context::tools as context_tools;
 use crate::{
     tasks::{NewTask, TaskOrigin},
     tool_contract::Tool,
@@ -54,8 +55,10 @@ async fn direct_chat_initially_offers_the_directory_without_management_tools() {
         )),
     };
     let session = SessionToolContext::new(vec![Arc::new(tool), Arc::new(tasks)]).workspace();
-    let (registry, turn) = session.for_turn(&ToolRegistry::new());
-    let initial = turn.turn_tools(&ctx, &registry).definitions();
+    let (registry, mut turn) = session.for_turn(&ToolRegistry::new());
+    let initial = context_tools::prepare(&mut turn, &ctx, &registry, true)
+        .await
+        .definitions();
     assert_eq!(
         initial
             .iter()
@@ -64,7 +67,10 @@ async fn direct_chat_initially_offers_the_directory_without_management_tools() {
         ["bot_search", "tasks"]
     );
     ctx.loop_id = Some("routine".into());
-    assert!(turn.turn_tools(&ctx, &registry).definitions().is_empty());
+    assert!(context_tools::prepare(&mut turn, &ctx, &registry, true)
+        .await
+        .definitions()
+        .is_empty());
     assert!(registry.get("manage_bots").is_none());
 }
 

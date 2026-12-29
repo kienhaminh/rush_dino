@@ -8,7 +8,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use rushdino_common::{AppError, Result};
-use rushdino_providers::types::ToolDefinition;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,21 +17,6 @@ use std::sync::Arc;
 pub struct TasksTool {
     pub pool: Arc<SqlitePool>,
     pub bots: Arc<AgentManager>,
-}
-
-/// The catalog covers both callers. Only a running task can add children or wait.
-pub(crate) fn operator_actions(def: &mut ToolDefinition) {
-    if let Some(fields) = def.parameters["properties"].as_object_mut() {
-        fields.remove("offset");
-    }
-    if let Some(actions) = def.parameters["properties"]["action"]["enum"].as_array_mut() {
-        actions.retain(|action| {
-            matches!(
-                action.as_str(),
-                Some("create" | "list" | "cancel" | "revise" | "reassign" | "resume")
-            )
-        });
-    }
 }
 
 #[derive(Deserialize, JsonSchema)]

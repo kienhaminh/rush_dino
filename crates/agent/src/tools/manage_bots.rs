@@ -136,13 +136,6 @@ impl ManageBotsArgs {
     }
 }
 
-/// Non-operator internal turns get read-only roster lookup only.
-pub(crate) fn roster_actions(def: &mut rushdino_providers::types::ToolDefinition) {
-    let roster = &crate::tool_catalog::MANAGE_BOTS_ROSTER;
-    def.description = roster.description.into();
-    def.parameters = crate::tool_catalog::roster_parameters();
-}
-
 pub struct ManageBotsTool {
     admin: BotAdmin,
 }

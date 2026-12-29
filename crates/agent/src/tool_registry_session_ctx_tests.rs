@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::context::tools as context_tools;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -15,6 +16,10 @@ impl Tool for FakeTool {
         "fake"
     }
     fn parameters(&self) -> Value {
+        // The channel policy filters the registered memory schema in place.
+        if self.n == "memory" {
+            return crate::tool_catalog::parameters::<crate::tools::memory::MemoryTool>();
+        }
         json!({})
     }
     async fn execute_with_context(
@@ -40,6 +45,9 @@ impl Tool for GuidedTool {
         "guided"
     }
     fn parameters(&self) -> Value {
+        if self.n == "bash" {
+            return crate::tool_catalog::parameters::<crate::tools::bash::ShellExecTool>();
+        }
         json!({})
     }
     fn prompt_guide(&self) -> Option<&str> {
@@ -76,8 +84,7 @@ fn prompt_guides_follow_their_own_offered_schema_once() {
     ];
     let session = SessionToolContext::new(tools);
     let descriptions = |session: &SessionToolContext| {
-        session
-            .offered_definitions(&ToolContext::default())
+        context_tools::preview(session, &ToolContext::default())
             .into_iter()
             .map(|def| def.description)
             .collect::<Vec<_>>()
@@ -167,8 +174,7 @@ fn a_turn_offers_only_the_tools_that_fit_it() {
         vec![Arc::new(FakeTool { n: "read" }), Arc::new(ChannelOnlyTool)];
     let session = SessionToolContext::new(tools);
     let names = |ctx: &crate::tool_contract::ToolContext| {
-        session
-            .offered_definitions(ctx)
+        context_tools::preview(&session, ctx)
             .into_iter()
             .map(|d| d.name)
             .collect::<Vec<_>>()
@@ -191,7 +197,7 @@ async fn telegram_omits_widgets_and_attachments_from_send_user() {
     ))];
     let session = SessionToolContext::new(tools);
     let shape = |ctx: &crate::tool_contract::ToolContext| {
-        let defs = session.offered_definitions(ctx);
+        let defs = context_tools::preview(&session, ctx);
         let send = defs.iter().find(|d| d.name == "send_user").unwrap();
         let mut fields: Vec<String> = send.parameters["properties"]
             .as_object()
@@ -254,8 +260,18 @@ async fn workspace_defers_git_guidance_until_bash_is_loaded_and_omits_it_in_file
             space_binding,
             ..Default::default()
         };
-        let (registry, turn) = session.for_turn(&ToolRegistry::new());
-        let menu = turn.turn_tools(&ctx, &registry);
+        let (cli_registry, mut cli_turn) = session.for_turn(&ToolRegistry::new());
+        let cli = context_tools::prepare(&mut cli_turn, &ctx, &cli_registry, false).await;
+        assert_eq!(menu_names(&cli), ["bash", "write"]);
+        assert!(cli_registry.get("tool_search").is_none());
+        let bash = &cli.initial()[0];
+        assert_eq!(
+            bash.parameters["properties"].get("widen").is_none(),
+            file_chat
+        );
+
+        let (registry, mut turn) = session.for_turn(&ToolRegistry::new());
+        let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
         let initial = menu.definitions();
         assert_eq!(initial.len(), 1);
         assert_eq!(initial[0].name, "tool_search");
@@ -270,6 +286,8 @@ async fn workspace_defers_git_guidance_until_bash_is_loaded_and_omits_it_in_file
             assert_eq!(loaded.len(), 3);
             assert_eq!(loaded[0].description, initial[0].description);
             assert_eq!(loaded[1].name, "bash");
+            assert_eq!(loaded[1].parameters, bash.parameters);
+            assert_eq!(loaded[1].description, bash.description);
             assert_eq!(
                 loaded[1].description.matches("Bash guide.").count(),
                 usize::from(!file_chat)
@@ -302,12 +320,12 @@ fn menu_names(menu: &crate::tool_search::TurnTools) -> Vec<String> {
     menu.definitions().into_iter().map(|def| def.name).collect()
 }
 
-#[test]
-fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
+#[tokio::test]
+async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
     let session = workspace_menu();
-    let initial = |ctx: ToolContext| {
-        let (registry, turn) = session.for_turn(&ToolRegistry::new());
-        let menu = turn.turn_tools(&ctx, &registry);
+    let initial = async |ctx: ToolContext| {
+        let (registry, mut turn) = session.for_turn(&ToolRegistry::new());
+        let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
         let defs = menu.definitions();
         let search = defs.last().unwrap();
         assert_eq!(search.name, "tool_search");
@@ -323,7 +341,7 @@ fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
             ..Default::default()
         };
         assert_eq!(
-            initial(desktop),
+            initial(desktop).await,
             [
                 "read",
                 "send_user",
@@ -345,7 +363,7 @@ fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
             ..Default::default()
         };
         assert_eq!(
-            initial(paired),
+            initial(paired).await,
             [
                 "memory",
                 "read",
@@ -362,7 +380,7 @@ fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
         ..Default::default()
     };
     assert_eq!(
-        initial(group_file),
+        initial(group_file).await,
         [
             "group_chat",
             "read",
@@ -378,7 +396,7 @@ fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation() {
             ..Default::default()
         };
         assert_eq!(
-            initial(ctx),
+            initial(ctx).await,
             ["read", "skill_load", "skill_search", "tool_search"]
         );
     }
@@ -389,12 +407,12 @@ async fn workspace_search_lists_only_deferred_enabled_tools_and_appends_them_in_
     let registry = ToolRegistry::new();
     registry.set_disabled(vec!["skill_search".into(), "space".into()]);
     assert!(registry.is_disabled("artifact"));
-    let (registry, turn) = workspace_menu().for_turn(&registry);
+    let (registry, mut turn) = workspace_menu().for_turn(&registry);
     let ctx = ToolContext {
         desktop_turn: true,
         ..Default::default()
     };
-    let menu = turn.turn_tools(&ctx, &registry);
+    let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
     let search = registry.get("tool_search").unwrap();
     let listing: Value =
         serde_json::from_str(&search.execute(json!({"query": "*"})).await.unwrap()).unwrap();
@@ -436,9 +454,8 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
             ..Default::default()
         },
     ] {
-        let (registry, turn) = workspace_menu().for_turn(&ToolRegistry::new());
-        let turn = turn.for_audience(&ctx).await;
-        let menu = turn.turn_tools(&ctx, &registry);
+        let (registry, mut turn) = workspace_menu().for_turn(&ToolRegistry::new());
+        let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
         if ctx.telegram_card_dm_id.is_some() {
             assert!(menu_names(&menu).is_empty());
             continue;
@@ -475,15 +492,14 @@ fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
             space_binding: crate::space_binding::SpaceBinding::desktop("space-file-x"),
             ..Default::default()
         };
-        let names = session
-            .offered_definitions(&ctx)
+        let names = context_tools::preview(&session, &ctx)
             .into_iter()
             .map(|t| t.name)
             .collect::<Vec<_>>();
         assert_eq!(names, ["bash", "edit", "read", "space", "write"]);
     }
     assert_eq!(
-        session.offered_definitions(&ToolContext::default()).len(),
+        context_tools::preview(&session, &ToolContext::default()).len(),
         8
     );
 }
@@ -495,22 +511,22 @@ async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_fo
         .into_iter()
         .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
         .collect();
-    let session = SessionToolContext::new(tools);
+    let mut session = SessionToolContext::new(tools);
     let ctx = crate::tool_contract::ToolContext::default();
     // A turn that cannot search does not get it in any other way.
     assert_eq!(
-        menu_names(&session.turn_tools(&ctx, &registry)),
+        menu_names(&context_tools::prepare(&mut session, &ctx, &registry, true).await),
         ["read", "space"]
     );
 
-    let workspace = session.workspace();
+    let mut workspace = session.workspace();
     registry.set_disabled(vec!["tool_search".into()]);
     assert_eq!(
-        menu_names(&workspace.turn_tools(&ctx, &registry)),
+        menu_names(&context_tools::prepare(&mut workspace, &ctx, &registry, true).await),
         ["read", "space"]
     );
     registry.set_disabled(vec![]);
-    let menu = workspace.turn_tools(&ctx, &registry);
+    let menu = context_tools::prepare(&mut workspace, &ctx, &registry, true).await;
     assert_eq!(menu_names(&menu), ["read", "tool_search"]);
     assert!(!menu.definitions()[1].description.contains("video"));
     let search = registry.get("tool_search").unwrap();
@@ -528,10 +544,12 @@ async fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
         .into_iter()
         .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
         .collect();
-    let session = SessionToolContext::new(tools).workspace();
+    let mut session = SessionToolContext::new(tools).workspace();
     let ctx = crate::tool_contract::ToolContext::default();
     let fresh_registry = ToolRegistry::new();
-    let defs = session.turn_tools(&ctx, &fresh_registry).definitions();
+    let defs = context_tools::prepare(&mut session, &ctx, &fresh_registry, true)
+        .await
+        .definitions();
     let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["read", "tool_search"]);
     assert!(!defs[1].description.contains("context_map"));

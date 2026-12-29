@@ -387,19 +387,12 @@ pub(crate) fn tool_to_definition(tool: Arc<dyn Tool>) -> ToolDefinition {
     }
 }
 
-fn paired_operator_dm(ctx: &ToolContext) -> bool {
-    ctx.operator_chat_id
-        .as_deref()
-        .is_some_and(|id| crate::operator_chat::is_dm(&ctx.actor_id, id))
-}
-
 pub struct SessionToolContext {
     tools: Vec<Arc<dyn Tool>>,
     external: Option<Arc<ToolRegistry>>,
     tool_metrics: Option<Arc<crate::tool_call_metrics::ToolCallMetricsStore>>,
     cached_base_defs: OnceLock<Vec<ToolDefinition>>,
     workspace_catalog: bool,
-    group_operator: bool,
 }
 
 impl SessionToolContext {
@@ -410,7 +403,6 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
-            group_operator: false,
         }
     }
 
@@ -422,7 +414,6 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
-            group_operator: false,
         }
     }
 
@@ -438,7 +429,6 @@ impl SessionToolContext {
             tool_metrics: self.tool_metrics.clone(),
             cached_base_defs: OnceLock::new(),
             workspace_catalog: true,
-            group_operator: false,
         }
     }
 
@@ -456,7 +446,6 @@ impl SessionToolContext {
             tool_metrics: None,
             cached_base_defs: OnceLock::new(),
             workspace_catalog: false,
-            group_operator: false,
         }
     }
 
@@ -530,7 +519,7 @@ impl SessionToolContext {
         observer.tools = self.tool_sources();
     }
 
-    fn visible_tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
+    pub(crate) fn visible_tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {
         self.tools.iter()
     }
 
@@ -583,30 +572,19 @@ impl SessionToolContext {
                 tool_metrics: self.tool_metrics.clone(),
                 cached_base_defs: OnceLock::new(),
                 workspace_catalog: self.workspace_catalog,
-                group_operator: false,
             },
         )
     }
 
-    /// Snapshot visibility once per run. Keep dispatch independent of the prompt:
-    /// stale calls, even from an earlier turn, must still pass live action review.
-    pub(crate) async fn for_audience(mut self, ctx: &ToolContext) -> Self {
-        let channel = crate::channel_turn::channel_of_context(ctx);
-        let card = ctx.telegram_card_dm_id.is_some();
-        if channel.is_some() || card {
-            let operator = match channel.as_deref() {
-                Some(id) if !card && ctx.channel_group => {
-                    crate::action_origin::channel_request_is_from_operator(ctx, id).await
-                }
-                _ => false,
-            };
-            self.group_operator = operator;
-            self.tools
-                .retain(|t| crate::action_review::visible_outside(t.as_ref(), operator, card));
-            self.external = None;
-            self.cached_base_defs.take();
-        }
-        self
+    pub(crate) fn is_workspace_catalog(&self) -> bool {
+        self.workspace_catalog
+    }
+
+    /// Narrow a turn snapshot without changing the dispatch registry.
+    pub(crate) fn retain_tools(&mut self, keep: impl Fn(&dyn Tool) -> bool) {
+        self.tools.retain(|tool| keep(tool.as_ref()));
+        self.external = None;
+        self.cached_base_defs.take();
     }
 
     /// Avoid cloning entire tool schemas merely to check memory dependencies.
@@ -648,136 +626,6 @@ impl SessionToolContext {
             }
         }
         defs.sort_by(|a, b| a.name.cmp(&b.name));
-        defs
-    }
-
-    /// Interactive workspace chats can fetch more schemas between model calls.
-    /// Outside chats and fixed review scopes keep their tailored menus.
-    pub(crate) fn turn_tools(
-        &self,
-        ctx: &ToolContext,
-        registry: &ToolRegistry,
-    ) -> crate::tool_search::TurnTools {
-        let discover = self.workspace_catalog
-            && ctx.telegram_card_dm_id.is_none()
-            && crate::channel_turn::channel_of_context(ctx).is_none();
-        let group = ctx
-            .conversation_id
-            .as_deref()
-            .is_some_and(|id| crate::groups::wakes::group_of_conversation(id).is_some());
-        let paired_dm = ctx.delegation_depth == 0 && paired_operator_dm(ctx);
-        crate::tool_search::TurnTools::new(
-            self.offered_definitions(ctx),
-            registry,
-            discover,
-            |name| match name {
-                // Skill instructions may reference additional files read by path.
-                "read" | "skill_load" | "skill_search" => true,
-                "send_user" => ctx.desktop_turn || paired_dm,
-                "group_chat" => group,
-                "tasks" | "bot_search" => true,
-                "space" => ctx.is_desktop_space(),
-                "artifact" => ctx.trigger == crate::runtime_context::RunTrigger::TaskCoordinator,
-                // The Telegram memory receipt check can retry a skipped write immediately.
-                "memory" => paired_dm,
-                _ => false,
-            },
-        )
-    }
-
-    /// The definitions a turn with `ctx` offers the model: [`Self::active_definitions`] without
-    /// the tools that leave themselves out of such a turn ([`Tool::offered`]).
-    pub fn offered_definitions(&self, ctx: &ToolContext) -> Vec<ToolDefinition> {
-        let outside = ctx.telegram_card_dm_id.is_some()
-            || crate::channel_turn::channel_of_context(ctx).is_some();
-        let mut by_name = HashMap::new();
-        for tool in self.visible_tools() {
-            by_name.entry(tool.name()).or_insert(tool.as_ref());
-        }
-        let mut defs = self.active_definitions();
-        defs.retain_mut(|def| {
-            let Some(&tool) = by_name.get(def.name.as_str()) else {
-                return true;
-            };
-            if !tool.offered(ctx) || unavailable_in_space(&ctx.space_binding, tool.name()) {
-                return false;
-            }
-            // Outside chats omit private guides except Git safeguards for an operator's shell.
-            let show_guide = !outside || (self.group_operator && tool.name() == "bash");
-            if show_guide && !(self.workspace_catalog && is_workspace_work_tool(tool)) {
-                if let Some(guide) = tool.prompt_guide() {
-                    def.description.push('\n');
-                    def.description.push_str(guide);
-                }
-            }
-            true
-        });
-        if ctx.is_task() {
-            for def in &mut defs {
-                crate::tasks::media::narrow(
-                    def,
-                    ctx.trigger == crate::runtime_context::RunTrigger::TaskCoordinator,
-                );
-            }
-        } else if let Some(def) = defs.iter_mut().find(|d| d.name == "tasks") {
-            crate::tools::tasks::operator_actions(def);
-        }
-        if !crate::team_ops::is_operator_turn(ctx) {
-            if let Some(bots) = defs.iter_mut().find(|d| d.name == "manage_bots") {
-                crate::tools::manage_bots::roster_actions(bots);
-            }
-        }
-        if ctx.is_desktop_space() {
-            if let Some(shell) = defs.iter_mut().find(|t| t.name == "bash") {
-                crate::tools::bash::for_file_chat(shell);
-            }
-        }
-        if let Some(send) = defs.iter_mut().find(|t| t.name == "channel_send") {
-            let direct = ctx.telegram_card_dm_id.is_none() && ctx.delegation_depth == 0;
-            let paired_dm = paired_operator_dm(ctx);
-            if let Some(fields) = send.parameters["properties"].as_object_mut() {
-                if outside {
-                    fields.remove("list_channels");
-                    fields.remove("channel_id");
-                }
-                if !self.group_operator {
-                    fields.remove("pin_message_id");
-                    fields.remove("unpin_message_id");
-                }
-                if !direct || !ctx.channel_group || ctx.channel_receipt_id.is_none() {
-                    fields.remove("poll_options");
-                    fields.remove("react_emoji");
-                }
-                if !direct || !outside || ctx.channel_receipt_id.is_none() {
-                    fields.remove("next_bot_id");
-                }
-                if !direct || !(outside || paired_dm) {
-                    fields.remove("deliver_now");
-                    fields.remove("reply_to_message_id");
-                    fields.remove("edit_message_id");
-                }
-            }
-        }
-        if crate::channel_turn::serves_telegram(ctx) {
-            // Paired Telegram replies are text only. Native media uses channel_send.
-            if let Some(send) = defs.iter_mut().find(|t| t.name == "send_user") {
-                send.parameters["required"] = serde_json::json!(["text"]);
-                if let Some(fields) = send.parameters["properties"].as_object_mut() {
-                    fields.remove("ui");
-                    fields.remove("attachments");
-                    if let Some(text) = fields.get_mut("text") {
-                        text["minLength"] = serde_json::json!(1);
-                    }
-                }
-            }
-        }
-        if outside {
-            if let Some(memory) = defs.iter_mut().find(|t| t.name == "memory") {
-                let outside = &crate::tool_catalog::MEMORY_OUTSIDE;
-                memory.description = outside.description.into();
-                memory.parameters = crate::tool_catalog::outside_memory_parameters();
-            }
-        }
         defs
     }
 }

@@ -3,6 +3,13 @@ use std::sync::OnceLock;
 
 type Labels = &'static [(&'static str, &'static str)];
 
+/// Only the wording that differs from the base tool. Access is decided by the agent.
+pub struct ContextWording {
+    pub description: &'static str,
+    pub fields: Labels,
+    pub actions: Labels,
+}
+
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
@@ -27,7 +34,7 @@ impl ToolSpec {
         }
     }
 
-    /// Each declaration belongs to one handler or one role-specific projection.
+    /// Cache the full schema only. Each turn narrows its own copy.
     pub fn cached_parameters(
         &self,
         generate: impl FnOnce() -> serde_json::Value,

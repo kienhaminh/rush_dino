@@ -59,9 +59,7 @@ impl super::AgentEngine {
             operator_chat_id: Some(home),
             ..Default::default()
         };
-        self.session_ctx()
-            .workspace()
-            .offered_definitions(&ctx)
+        super::context::tools::preview(&self.session_ctx().workspace(), &ctx)
             .into_iter()
             .map(|tool| (tool.name, tool.description))
             .collect()
