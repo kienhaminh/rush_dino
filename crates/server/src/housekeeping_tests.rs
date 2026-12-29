@@ -9,6 +9,65 @@ fn write_file(path: &Path, bytes: &[u8]) {
 }
 
 #[tokio::test]
+async fn housekeeping_leaves_retired_layouts_and_rollback_data_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let db_path = dir.path().join("external/custom.db");
+    let paths = [
+        "upload-staging/old/file.bin",
+        "tmp/telegram-media/old.bin",
+        "service/before-release-20261216/credentials.toml",
+        "service/before-release-20261216/data.db",
+        ".workflow-dispatcher.lock",
+        "data.db.workflow-dispatcher.lock",
+        ".rushdino-state.json",
+        ".shared-agent-definitions-v1",
+        ".locks/temp-write.lock",
+        "MEMORY.md.imported",
+        "memory/daily/2026-01-01.md.imported",
+        "agents/scout/MEMORY.md.imported-2",
+        "data.db.pre-release-20261216",
+        "data.db.release-20261216",
+        "data.db.migration-archive-20261216",
+        "data-before-folder-spaces-20261207T100304Z-abc.db",
+        "command-journal/legacy.json",
+        "state-transfer/staging/leftover",
+    ];
+    for rel in paths {
+        write_file(&home.join(rel), rel.as_bytes());
+    }
+    let external_backup = db_path.with_extension("db.pre-baseline-20261216");
+    write_file(&external_backup, b"keep");
+    let report = run_once_with_now(
+        &home,
+        &db_path,
+        &UploadRegistry::default(),
+        &TransferJobs::default(),
+        SystemTime::now() + Duration::from_secs(31 * 24 * 60 * 60),
+        MAX_LOG_BYTES,
+    )
+    .await;
+    assert_eq!(report.total_cleaned(), 0);
+    for rel in paths {
+        assert_eq!(fs::read_to_string(home.join(rel)).unwrap(), rel);
+    }
+    assert_eq!(fs::read(external_backup).unwrap(), b"keep");
+}
+
+#[test]
+fn skipped_version_migration_preserves_both_files_on_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let source = home.join("skipped_versions.json");
+    let target = rushdino_common::updates::skipped_versions_path(home);
+    write_file(&source, br#"["0.1.0"]"#);
+    write_file(&target, br#"["0.2.0"]"#);
+    assert!(!migrate_legacy_skipped_versions(home));
+    assert_eq!(fs::read(source).unwrap(), br#"["0.1.0"]"#);
+    assert_eq!(fs::read(target).unwrap(), br#"["0.2.0"]"#);
+}
+
+#[tokio::test]
 async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
@@ -48,48 +107,27 @@ async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data
     let orphan_upload = home.join("tmp/uploads/upl_orphan");
     write_file(&orphan_upload.join("stale.bin"), b"old");
 
-    // 2. Legacy retired directories, service backup, dead lock/state files, OS junk, old .imported.
-    write_file(&home.join("upload-staging/old/file.bin"), b"old");
-    write_file(&home.join("tmp/telegram-media/old.bin"), b"old");
-    write_file(&home.join("service/before-release-20261216/bin"), b"old");
-    write_file(&home.join(".workflow-dispatcher.lock"), b"");
-    write_file(&home.join("data.db.workflow-dispatcher.lock"), b"");
-    write_file(&home.join(".rushdino-state.json"), b"{}");
-    write_file(&home.join(".shared-agent-definitions-v1"), b"1");
-    write_file(&home.join(".locks/temp-write.lock"), b"");
+    // 2. OS junk, skipped-version migration and temporary configuration.
     write_file(&home.join(".DS_Store"), b"ds");
     write_file(&home.join("logs/.DS_Store"), b"ds");
-    write_file(&home.join("MEMORY.md.imported"), b"old");
-    write_file(&home.join("memory/daily/2026-01-01.md.imported"), b"old");
-    write_file(&home.join("agents/scout/MEMORY.md.imported-2"), b"old");
     write_file(
         &home.join("skipped_versions.json"),
         r#"["0.1.0"]"#.as_bytes(),
     );
     write_file(&home.join("config.tmp"), b"orphan");
 
-    // 3. Expired DB backups (backups/db/ and legacy root copies).
+    // 3. Expired migration backup.
     write_file(
         &home.join("backups/db/data.db.pre-migrate-20200101000000"),
         b"old",
     );
-    write_file(&home.join("data.db.pre-release-20261216"), b"old");
-    write_file(&home.join("data.db.release-20261216"), b"old");
-    write_file(&home.join("data.db.migration-archive-20261216"), b"old");
-    write_file(
-        &home.join("data-before-folder-spaces-20261207T100304Z-abc.db"),
-        b"old",
-    );
-
-    // 4. Stale transfer export, scratch dirs, empty legacy staging dir, and expired backups.
+    // 4. Stale transfer export, scratch dirs, and expired backups.
     let stale_export = home.join("state-transfer/exports/exp_old.rdstate");
     write_file(&stale_export, b"bundle");
     let export_scratch = home.join("state-transfer/export-orphan");
     write_file(&export_scratch.join("data.db"), b"db");
     let incoming_scratch = home.join("state-transfer/pending/incoming-orphan");
     write_file(&incoming_scratch.join("part"), b"part");
-    let legacy_staging = home.join("state-transfer/staging");
-    write_file(&legacy_staging.join("leftover"), b"x");
     write_file(&home.join("state-transfer/orphan.partial"), b"p");
     write_file(
         &home.join("state-transfer/backups/20260101-done/journal.json"),
@@ -114,10 +152,9 @@ async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data
     write_file(&prev_bin, b"old-bin");
     write_file(&orphan_bin, b"orphan-bin");
 
-    // 6. Command journal (new and legacy) & stale model catalog cache.
+    // 6. Command journal & stale model catalog cache.
     write_file(&home.join("tmp/command-journal/req1.json"), b"{}");
     write_file(&home.join("tmp/command-journal/req2.tmp"), b"{}");
-    write_file(&home.join("command-journal/legacy.json"), b"{}");
     write_file(&home.join("model-catalogs/openrouter-abc.json"), b"{}");
     write_file(&home.join("model-catalogs/openrouter-abc.tmp"), b"{}");
 
@@ -138,33 +175,22 @@ async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data
     let report = run_once_with_now(home, &db_path, &uploads, &transfers, future, 8).await;
 
     assert_eq!(report.uploads_removed, 1);
-    assert_eq!(report.db_backups_removed, 5);
+    assert_eq!(report.db_backups_removed, 1);
     assert_eq!(report.update_backups_removed, 3);
     assert_eq!(report.update_temps_removed, 3);
-    assert_eq!(report.transfer_scratch_removed, 4);
+    assert_eq!(report.transfer_scratch_removed, 3);
     assert_eq!(report.transfer_backups_removed, 2);
-    assert_eq!(report.journal_entries_removed, 3);
+    assert_eq!(report.journal_entries_removed, 2);
     assert_eq!(report.catalog_caches_removed, 2);
-    assert_eq!(report.temp_files_removed, 1);
+    assert_eq!(report.temp_files_removed, 3);
     assert_eq!(report.screenshots_removed, 1);
-    assert!(report.legacy_removed >= 12);
+    assert!(report.skipped_versions_migrated);
     assert!(report.log_rotated);
 
     // Cleaned paths are gone.
     assert!(!orphan_upload.exists());
-    assert!(!home.join("upload-staging").exists());
-    assert!(!home.join("tmp/telegram-media").exists());
-    assert!(!home.join("service/before-release-20261216").exists());
-    assert!(!home.join(".workflow-dispatcher.lock").exists());
-    assert!(!home.join("data.db.workflow-dispatcher.lock").exists());
-    assert!(!home.join(".rushdino-state.json").exists());
-    assert!(!home.join(".shared-agent-definitions-v1").exists());
-    assert!(!home.join(".locks").exists());
     assert!(!home.join(".DS_Store").exists());
     assert!(!home.join("logs/.DS_Store").exists());
-    assert!(!home.join("MEMORY.md.imported").exists());
-    assert!(!home.join("memory").exists());
-    assert!(!home.join("agents/scout/MEMORY.md.imported-2").exists());
     assert!(!home.join("skipped_versions.json").exists());
     assert_eq!(
         fs::read_to_string(home.join("updates/skipped-versions.json")).unwrap(),
@@ -174,15 +200,8 @@ async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data
     assert!(!home
         .join("backups/db/data.db.pre-migrate-20200101000000")
         .exists());
-    assert!(!home.join("data.db.pre-release-20261216").exists());
-    assert!(!home.join("data.db.release-20261216").exists());
-    assert!(!home.join("data.db.migration-archive-20261216").exists());
-    assert!(!home
-        .join("data-before-folder-spaces-20261207T100304Z-abc.db")
-        .exists());
     assert!(!export_scratch.exists());
     assert!(!incoming_scratch.exists());
-    assert!(!legacy_staging.exists());
     assert!(!home.join("state-transfer/orphan.partial").exists());
     assert!(!home.join("state-transfer/backups/20260101-done").exists());
     assert!(!home.join("state-transfer/backups/20260102-broken").exists());
@@ -192,7 +211,7 @@ async fn housekeeping_cleans_stale_artifacts_and_preserves_live_and_durable_data
     assert!(!rollback.exists());
     assert!(!prev_bin.exists());
     assert!(!orphan_bin.exists());
-    assert!(!home.join("command-journal").exists());
+    assert!(!home.join("tmp/command-journal/req1.json").exists());
     assert!(!home.join("model-catalogs/openrouter-abc.json").exists());
     assert!(!old_shot.exists());
 
@@ -296,9 +315,14 @@ fn db_backups_cap_keeps_three_newest_even_when_fresh() {
             b"db",
         );
     }
-    let removed = sweep_db_backups(home, &db_path, SystemTime::now());
-    assert_eq!(removed, 6);
-    for gone in ["9", "10", "11", "12", "20261201000000", "20261202000000"] {
+    let removed = rushdino_common::db::prune_migration_backups(&db_path, None);
+    assert_eq!(removed, 2);
+    for kept in ["9", "10", "11", "12"] {
+        assert!(home
+            .join(format!("backups/db/data.db.pre-migrate-{kept}"))
+            .is_file());
+    }
+    for gone in ["20261201000000", "20261202000000"] {
         assert!(!home
             .join(format!("backups/db/data.db.pre-migrate-{gone}"))
             .exists());
@@ -432,13 +456,14 @@ fn copy_truncate_rotation_preserves_inode_and_skips_symlinks() {
 
 #[cfg(unix)]
 #[test]
-fn housekeeping_skips_symlinks_for_legacy_and_screenshots() {
+fn housekeeping_skips_symlinks_for_updates_and_screenshots() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
     let outside = home.join("outside");
     write_file(&outside.join("keep.txt"), b"keep");
     fs::create_dir_all(home.join("documents/screenshots")).unwrap();
-    std::os::unix::fs::symlink(&outside, home.join("upload-staging")).unwrap();
+    std::os::unix::fs::symlink(outside.join("keep.txt"), home.join("skipped_versions.json"))
+        .unwrap();
     std::os::unix::fs::symlink(
         outside.join("keep.txt"),
         home.join("documents/screenshots/link.png"),
@@ -446,7 +471,8 @@ fn housekeeping_skips_symlinks_for_legacy_and_screenshots() {
     .unwrap();
 
     let future = SystemTime::now() + SCREENSHOT_TTL + Duration::from_secs(60);
-    assert_eq!(remove_legacy_dirs(home, future), (0, 0));
+    assert!(!migrate_legacy_skipped_versions(home));
+    assert!(home.join("skipped_versions.json").is_symlink());
     assert_eq!(sweep_screenshots(home, future), 0);
     assert!(outside.join("keep.txt").is_file());
 }

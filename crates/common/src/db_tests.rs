@@ -485,7 +485,7 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
         b"old",
     )
     .unwrap();
-    for stamp in ["20200102000000", "20200103000000"] {
+    for stamp in ["20200102000000", "20200103000000", "20200104000000"] {
         std::fs::write(
             backups_dir.join(format!("data.db.pre-migrate-{stamp}")),
             b"old",
@@ -512,11 +512,10 @@ async fn pending_migrations_are_copied_aside_and_old_copies_pruned() {
     assert!(tables > 0, "the copy holds the schema");
 
     assert!(
-        !home
-            .path()
+        home.path()
             .join("data.db.pre-migrate-20200101000000")
             .exists(),
-        "oldest legacy root copy must be pruned"
+        "legacy root copies are not managed backups"
     );
     let mut left: Vec<String> = std::fs::read_dir(&backups_dir)
         .unwrap()
@@ -896,4 +895,57 @@ async fn released_020_keeps_its_own_history() {
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn expiry_only_removes_managed_copies_of_the_current_database() {
+    let home = tempfile::tempdir().unwrap();
+    let db = home.path().join("custom.db");
+    let dir = migration_backups_dir(&db).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let protected = [
+        "notes.txt",
+        "other.db.pre-migrate-20260101000000",
+        "custom.db.pre-migrate-20261301000000",
+        "custom.db.pre-migrate-20260101000000.manual",
+        "custom.db.pre-migrate-20260102000000",
+        "custom.db.pre-migrate-20260102000000-wal",
+        "custom.db.pre-migrate-20260103000000",
+        "custom.db.pre-migrate-20260103000000-shm",
+        "custom.db.pre-migrate-20260104000000",
+        "custom.db.pre-migrate-20260104000000-journal",
+    ];
+    for name in protected {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    let managed = dir.join("custom.db.pre-migrate-20260101000000");
+    std::fs::write(&managed, b"automatic").unwrap();
+    let cutoff = SystemTime::now() + Duration::from_secs(60);
+    assert_eq!(prune_migration_backups(&db, Some(cutoff)), 1);
+    assert!(!managed.exists());
+    for name in protected {
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn backup_pruning_never_follows_redirected_folders() {
+    use std::os::unix::fs::symlink;
+
+    for link in ["backups", "backups/db"] {
+        let home = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let db = home.path().join("data.db");
+        let link = home.path().join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(external.path(), link).unwrap();
+        let dir = migration_backups_dir(&db).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("data.db.pre-migrate-20260101000000");
+        std::fs::write(&copy, b"manual").unwrap();
+        let cutoff = SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(prune_migration_backups(&db, Some(cutoff)), 0);
+        assert_eq!(std::fs::read(copy).unwrap(), b"manual");
+    }
 }

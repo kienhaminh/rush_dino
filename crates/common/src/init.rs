@@ -54,27 +54,6 @@ pub fn ensure_rushdino_dir_at(home: &Path) -> Result<()> {
     for dir in ["documents", "logs", "skills", "agents", WORK_DIR] {
         fs::create_dir_all(home.join(dir))?;
     }
-    // Folders of removed features (ADR 0102) or retired runtime layouts; nothing reads them any more.
-    for retired in [
-        "trials",
-        "studios",
-        "projects",
-        "plugins",
-        "workspaces",
-        ".supervisor",
-        "upload-staging",
-    ] {
-        remove_retired_dir(&home.join(retired))?;
-    }
-    remove_retired_dir(&home.join("tmp/telegram-media"))?;
-    for dead_file in [
-        ".workflow-dispatcher.lock",
-        "data.db.workflow-dispatcher.lock",
-        ".rushdino-state.json",
-        ".shared-agent-definitions-v1",
-    ] {
-        remove_retired_file(&home.join(dead_file))?;
-    }
 
     #[cfg(not(any(test, feature = "test-support")))]
     crate::asset_sync::ensure_bundled_core_skills(home)?;
@@ -161,39 +140,6 @@ fn secure_directory_if_unix(path: &Path) -> Result<()> {
             Ok(())
         }
         result => Ok(result?),
-    }
-}
-
-fn remove_retired_dir(path: &Path) -> Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if meta.file_type().is_symlink() {
-        return Ok(());
-    }
-    if meta.is_dir() {
-        match fs::remove_dir_all(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn remove_retired_file(path: &Path) -> Result<()> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Ok(());
-    }
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
     }
 }
 

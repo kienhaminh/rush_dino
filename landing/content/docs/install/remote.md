@@ -47,6 +47,10 @@ docker compose -f deploy/docker/compose.yml exec rushdino rushdino connect-code
 
 Desktop connects over HTTPS on port `28843` and signs requests with its own device key. To store media uploads and generated images in S3-compatible object storage (Railway Bucket, Cloudflare R2, AWS S3, GCS S3 interop, or MinIO), set `RUSHDINO_STORAGE__BACKEND=s3`, `RUSHDINO_STORAGE__BUCKET`, `RUSHDINO_STORAGE__ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. You can also set `LITESTREAM_REPLICA_URL` for continuous SQLite backups to the same bucket.
 
+## Database backups
+
+With `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`, RushDino keeps up to three automatic pre-migration copies in `backups/db/` beside the database. The server expires these copies after 14 days. Keep manual backups outside this folder. Startup and scheduled cleanup leave older data folders and backups beside the original database intact.
+
 ## Railway
 
 When you open the updates panel, Desktop checks the running server again. If Railway already installed the latest release, you can update Desktop separately.

@@ -35,7 +35,7 @@ Then in the service settings:
 | `LITESTREAM_REPLICA_URL` | Optional | S3 / Railway Bucket URL (e.g. `s3://my-bucket/rushdino/data.db`) for continuous SQLite backup |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_ENDPOINT_URL_S3` | With S3 / Litestream | Credentials shared by Litestream and `RUSHDINO_STORAGE__BACKEND=s3` (or override storage creds with `RUSHDINO_STORAGE__ACCESS_KEY_ID` / `RUSHDINO_STORAGE__SECRET_ACCESS_KEY`) |
 
-The image already sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`: before a new version migrates the database, the server copies it to `/data/rushdino/backups/db/data.db.pre-migrate-<time>` and keeps the newest three copies (older copies at `/data/rushdino/data.db.pre-migrate-<time>` count toward the three).
+The image sets `RUSHDINO_HOME=/data/rushdino`, `HOME=/data/home` and `RUSHDINO_BACKUP_BEFORE_MIGRATIONS=1`. Before a migration, the server copies the database to `/data/rushdino/backups/db/data.db.pre-migrate-<time>`. It keeps up to three managed copies and expires them after 14 days. Older copies beside the database are left alone and do not count toward this limit.
 
 ## 3. Connect RushDino Desktop
 

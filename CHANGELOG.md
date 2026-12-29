@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
+
 * Desktop: removed the pointer above the macOS menu bar panel.
 
 * Memory: bots recall preferences by topic and learn from verified Board corrections.

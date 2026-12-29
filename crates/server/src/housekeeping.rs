@@ -1,5 +1,5 @@
 //! Periodic housekeeping for ephemeral files, expired backups, stale caches, orphaned atomic
-//! temps, OS junk, retired legacy leftovers, rotated logs, and old browser screenshots under the
+//! temps, OS junk, rotated logs, and old browser screenshots under the
 //! runtime home (`~/.rushdino/`).
 //!
 //! Active databases, active lockfiles, configuration, credentials, TLS keys, and durable user
@@ -8,7 +8,7 @@
 
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, SystemTime},
 };
 
@@ -25,14 +25,12 @@ const UPDATE_BACKUP_TTL: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const SCREENSHOT_TTL: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const STATE_BACKUP_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const CATALOG_CACHE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const IMPORTED_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const DB_MIGRATION_BACKUPS_KEPT: usize = 3;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct HousekeepingReport {
     pub uploads_removed: usize,
     pub telegram_media_removed: usize,
-    pub legacy_removed: usize,
+    pub skipped_versions_migrated: bool,
     pub db_backups_removed: usize,
     pub update_backups_removed: usize,
     pub update_temps_removed: usize,
@@ -50,7 +48,7 @@ impl HousekeepingReport {
     pub(crate) fn total_cleaned(&self) -> usize {
         self.uploads_removed
             + self.telegram_media_removed
-            + self.legacy_removed
+            + usize::from(self.skipped_versions_migrated)
             + self.db_backups_removed
             + self.update_backups_removed
             + self.update_temps_removed
@@ -96,36 +94,29 @@ async fn run_once_with_now(
     let import_running = transfers.has_running_kind("import");
     let transfer_exports_removed = transfers.sweep_stale_exports(&home);
 
-    let mut report = tokio::task::spawn_blocking(move || {
-        let (legacy_dirs, legacy_service) = remove_legacy_dirs(&home, now);
-        let migrated_skipped = usize::from(migrate_legacy_skipped_versions(&home));
-        let (root_legacy, temp_files_removed) = sweep_root_temps_and_junk(&home, now);
-        let imported_removed = sweep_old_imported_memory_files(&home, now);
-        HousekeepingReport {
-            uploads_removed: 0,
-            telegram_media_removed: crate::telegram::media_cache::prune_home(&home),
-            legacy_removed: legacy_dirs
-                + legacy_service
-                + migrated_skipped
-                + root_legacy
-                + imported_removed,
-            db_backups_removed: sweep_db_backups(&home, &db_path, now),
-            update_backups_removed: sweep_update_backups(&home, now),
-            update_temps_removed: sweep_update_temps(&home, now),
-            transfer_exports_removed: 0,
-            transfer_scratch_removed: sweep_transfer_scratch(
-                &home,
-                now,
-                export_running,
-                import_running,
-            ),
-            transfer_backups_removed: sweep_transfer_backups(&home, now, import_running),
-            journal_entries_removed: sweep_command_journal(&home, now),
-            catalog_caches_removed: sweep_model_catalogs(&home, now),
-            temp_files_removed,
-            screenshots_removed: sweep_screenshots(&home, now),
-            log_rotated: rotate_server_log(&home, max_log_bytes),
-        }
+    let mut report = tokio::task::spawn_blocking(move || HousekeepingReport {
+        uploads_removed: 0,
+        telegram_media_removed: crate::telegram::media_cache::prune_home(&home),
+        skipped_versions_migrated: migrate_legacy_skipped_versions(&home),
+        db_backups_removed: rushdino_common::db::prune_migration_backups(
+            &db_path,
+            now.checked_sub(DB_BACKUP_TTL),
+        ),
+        update_backups_removed: sweep_update_backups(&home, now),
+        update_temps_removed: sweep_update_temps(&home, now),
+        transfer_exports_removed: 0,
+        transfer_scratch_removed: sweep_transfer_scratch(
+            &home,
+            now,
+            export_running,
+            import_running,
+        ),
+        transfer_backups_removed: sweep_transfer_backups(&home, now, import_running),
+        journal_entries_removed: sweep_command_journal(&home, now),
+        catalog_caches_removed: sweep_model_catalogs(&home, now),
+        temp_files_removed: sweep_root_temps_and_junk(&home, now),
+        screenshots_removed: sweep_screenshots(&home, now),
+        log_rotated: rotate_server_log(&home, max_log_bytes),
     })
     .await
     .unwrap_or_default();
@@ -137,7 +128,7 @@ async fn run_once_with_now(
         tracing::info!(
             uploads_removed = report.uploads_removed,
             telegram_media_removed = report.telegram_media_removed,
-            legacy_removed = report.legacy_removed,
+            skipped_versions_migrated = report.skipped_versions_migrated,
             db_backups_removed = report.db_backups_removed,
             update_backups_removed = report.update_backups_removed,
             update_temps_removed = report.update_temps_removed,
@@ -172,28 +163,6 @@ fn remove_regular_file(path: &Path) -> bool {
     fs::remove_file(path).is_ok()
 }
 
-fn remove_regular_dir(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return false;
-    }
-    fs::remove_dir_all(path).is_ok()
-}
-
-fn remove_legacy_dirs(home: &Path, now: SystemTime) -> (usize, usize) {
-    let mut removed = 0usize;
-    for rel in ["upload-staging", "tmp/telegram-media"] {
-        if remove_regular_dir(&home.join(rel)) {
-            removed += 1;
-        }
-    }
-    let service_removed =
-        sweep_prefixed_dirs(&home.join("service"), "before-release-", now, DB_BACKUP_TTL);
-    (removed, service_removed)
-}
-
 /// Moves legacy root `skipped_versions.json` into `updates/skipped-versions.json`.
 fn migrate_legacy_skipped_versions(home: &Path) -> bool {
     let legacy = home.join("skipped_versions.json");
@@ -205,7 +174,7 @@ fn migrate_legacy_skipped_versions(home: &Path) -> bool {
     }
     let target = rushdino_common::updates::skipped_versions_path(home);
     if target.exists() {
-        return fs::remove_file(&legacy).is_ok();
+        return false;
     }
     let Ok(bytes) = fs::read(&legacy) else {
         return false;
@@ -230,27 +199,6 @@ fn migrate_legacy_skipped_versions(home: &Path) -> bool {
     }
     drop(opts);
     fs::remove_file(&legacy).is_ok()
-}
-
-fn is_legacy_root_db_backup(name: &str, active_db_name: &str) -> bool {
-    let base = name
-        .strip_suffix("-wal")
-        .or_else(|| name.strip_suffix("-shm"))
-        .unwrap_or(name);
-    if base == active_db_name || base == "data.db" {
-        return false;
-    }
-    let db_prefix = |suffix: &str| {
-        base.strip_prefix(active_db_name)
-            .or_else(|| base.strip_prefix("data.db"))
-            .is_some_and(|rest| rest.starts_with(suffix))
-    };
-    db_prefix(".pre-migrate-")
-        || db_prefix(".pre-baseline-")
-        || db_prefix(".pre-release-")
-        || db_prefix(".release-")
-        || db_prefix(".migration-archive-")
-        || (base.starts_with("data-before-folder-spaces-") && base.ends_with(".db"))
 }
 
 /// Expires abandoned `waiting_for_device` / `running` jobs whose deadline has passed,
@@ -289,100 +237,6 @@ pub(crate) async fn prune_stale_local_jobs(
     .execute(pool)
     .await?;
     Ok(result.rows_affected())
-}
-
-fn sweep_db_backups(home: &Path, db_path: &Path, now: SystemTime) -> usize {
-    let mut removed = 0usize;
-    let active_db_name = db_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("data.db");
-
-    // 1. Collect candidate directories (home and db_path parent if distinct).
-    let mut roots = vec![home.to_path_buf()];
-    if let Some(parent) = db_path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty() && *p != home)
-    {
-        roots.push(parent.to_path_buf());
-    }
-
-    // 2. Clean `backups/db/`: remove entries older than TTL, then cap remaining migration copies.
-    let mut live_migration_copies: Vec<(u64, PathBuf)> = Vec::new();
-    let migration_prefix = format!("{active_db_name}.pre-migrate-");
-    for root in &roots {
-        let backups_dir = root.join("backups/db");
-        let Ok(entries) = fs::read_dir(&backups_dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
-            if is_older_than(&meta, now, DB_BACKUP_TTL) {
-                if fs::remove_file(&path).is_ok() {
-                    removed += 1;
-                }
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(stamp) = name
-                .strip_prefix(&migration_prefix)
-                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                .and_then(|s| s.parse::<u64>().ok())
-            {
-                live_migration_copies.push((stamp, path));
-            }
-        }
-    }
-    live_migration_copies.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let excess = live_migration_copies
-        .len()
-        .saturating_sub(DB_MIGRATION_BACKUPS_KEPT);
-    for (_, old) in &live_migration_copies[..excess] {
-        if remove_regular_file(old) {
-            removed += 1;
-        }
-        for sidecar in ["-wal", "-shm"] {
-            let mut side = old.as_os_str().to_os_string();
-            side.push(sidecar);
-            if remove_regular_file(&PathBuf::from(side)) {
-                removed += 1;
-            }
-        }
-    }
-
-    // 3. Clean legacy/obsolete DB backups scattered at root older than TTL.
-    for root in &roots {
-        let Ok(entries) = fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if !is_legacy_root_db_backup(name, active_db_name) {
-                continue;
-            }
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
-            if is_older_than(&meta, now, DB_BACKUP_TTL) && fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
-        }
-    }
-
-    removed
 }
 
 fn sweep_update_backups(home: &Path, now: SystemTime) -> usize {
@@ -491,17 +345,6 @@ fn sweep_transfer_scratch(
             now,
             SCRATCH_TTL,
         );
-        let legacy = transfer_root.join("staging");
-        if let Ok(meta) = fs::symlink_metadata(&legacy) {
-            if meta.is_dir()
-                && !meta.file_type().is_symlink()
-                && !legacy.join("ready/pending.json").is_file()
-                && !legacy.join("undo.json").is_file()
-                && fs::remove_dir_all(&legacy).is_ok()
-            {
-                removed += 1;
-            }
-        }
     }
 
     if !export_running && !import_running {
@@ -590,53 +433,15 @@ fn sweep_transfer_backups(home: &Path, now: SystemTime, import_running: bool) ->
 }
 
 fn sweep_command_journal(home: &Path, now: SystemTime) -> usize {
-    let mut removed = 0usize;
-    let current = home.join("tmp/command-journal");
-    let legacy = home.join("command-journal");
-    for dir in [&current, &legacy] {
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            let ttl = if name.ends_with(".tmp") {
-                TEMP_TTL
-            } else if name.ends_with(".json") {
-                JOURNAL_TTL
-            } else {
-                continue;
-            };
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_file() {
-                continue;
-            }
-            if is_older_than(&meta, now, ttl) && fs::remove_file(&path).is_ok() {
-                removed += 1;
-            }
-        }
-    }
-    if let Ok(meta) = fs::symlink_metadata(&legacy) {
-        if meta.is_dir()
-            && !meta.file_type().is_symlink()
-            && fs::read_dir(&legacy)
-                .ok()
-                .is_some_and(|mut it| it.next().is_none())
-        {
-            let _ = fs::remove_dir(&legacy);
-        }
-    }
-    removed
+    sweep_json_cache(&home.join("tmp/command-journal"), now, JOURNAL_TTL)
 }
 
 fn sweep_model_catalogs(home: &Path, now: SystemTime) -> usize {
-    let dir = home.join("model-catalogs");
-    let Ok(entries) = fs::read_dir(&dir) else {
+    sweep_json_cache(&home.join("model-catalogs"), now, CATALOG_CACHE_TTL)
+}
+
+fn sweep_json_cache(dir: &Path, now: SystemTime, json_ttl: Duration) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
     let mut removed = 0usize;
@@ -648,7 +453,7 @@ fn sweep_model_catalogs(home: &Path, now: SystemTime) -> usize {
         let ttl = if name.ends_with(".tmp") {
             TEMP_TTL
         } else if name.ends_with(".json") {
-            CATALOG_CACHE_TTL
+            json_ttl
         } else {
             continue;
         };
@@ -666,42 +471,10 @@ fn sweep_model_catalogs(home: &Path, now: SystemTime) -> usize {
     removed
 }
 
-fn sweep_root_temps_and_junk(home: &Path, now: SystemTime) -> (usize, usize) {
-    let mut legacy_removed = 0usize;
+fn sweep_root_temps_and_junk(home: &Path, now: SystemTime) -> usize {
     let mut temp_removed = 0usize;
 
-    // 1. Dead retired marker/lock files at root (zero active readers/writers).
-    for dead_file in [
-        ".workflow-dispatcher.lock",
-        "data.db.workflow-dispatcher.lock",
-        ".rushdino-state.json",
-        ".shared-agent-definitions-v1",
-    ] {
-        if remove_regular_file(&home.join(dead_file)) {
-            legacy_removed += 1;
-        }
-    }
-
-    // 2. Retired `.locks/` directory (only if regular dir with no symlinks and nothing recent).
-    let locks_dir = home.join(".locks");
-    if let Ok(meta) = fs::symlink_metadata(&locks_dir) {
-        if meta.is_dir() && !meta.file_type().is_symlink() {
-            let safe_to_remove = fs::read_dir(&locks_dir).ok().is_some_and(|entries| {
-                entries.flatten().all(|entry| {
-                    fs::symlink_metadata(entry.path()).ok().is_some_and(|m| {
-                        !m.file_type().is_symlink()
-                            && m.is_file()
-                            && is_older_than(&m, now, TEMP_TTL)
-                    })
-                })
-            });
-            if safe_to_remove && fs::remove_dir_all(&locks_dir).is_ok() {
-                legacy_removed += 1;
-            }
-        }
-    }
-
-    // 3. Orphaned root atomic temp files (`config.tmp`, `config.toml.*.tmp`, `credentials.toml.*.tmp`).
+    // Orphaned root atomic temp files (`config.tmp`, `config.toml.*.tmp`, `credentials.toml.*.tmp`).
     if let Ok(entries) = fs::read_dir(home) {
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -727,7 +500,7 @@ fn sweep_root_temps_and_junk(home: &Path, now: SystemTime) -> (usize, usize) {
         }
     }
 
-    // 4. macOS `.DS_Store` files in root and server-managed subdirectories.
+    // macOS `.DS_Store` files in root and server-managed subdirectories.
     for rel in [
         ".DS_Store",
         "logs/.DS_Store",
@@ -739,134 +512,11 @@ fn sweep_root_temps_and_junk(home: &Path, now: SystemTime) -> (usize, usize) {
         "service/.DS_Store",
     ] {
         if remove_regular_file(&home.join(rel)) {
-            legacy_removed += 1;
+            temp_removed += 1;
         }
     }
 
-    (legacy_removed, temp_removed)
-}
-
-fn is_imported_filename(name: &str) -> bool {
-    name.ends_with(".imported")
-        || name
-            .rsplit_once(".imported-")
-            .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn sweep_old_imported_memory_files(home: &Path, now: SystemTime) -> usize {
-    let mut removed = 0usize;
-
-    // 1. Root `MEMORY.md.imported*`.
-    if let Ok(entries) = fs::read_dir(home) {
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                continue;
-            };
-            if !name.starts_with("MEMORY.md.imported") || !is_imported_filename(name) {
-                continue;
-            }
-            let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if !meta.file_type().is_symlink()
-                && meta.is_file()
-                && is_older_than(&meta, now, IMPORTED_TTL)
-                && fs::remove_file(&path).is_ok()
-            {
-                removed += 1;
-            }
-        }
-    }
-
-    // 2. `agents/*/MEMORY.md.imported*`.
-    if let Ok(agents) = fs::read_dir(home.join("agents")) {
-        for agent in agents.flatten() {
-            let dir = agent.path();
-            let Ok(meta) = fs::symlink_metadata(&dir) else {
-                continue;
-            };
-            if meta.file_type().is_symlink() || !meta.is_dir() {
-                continue;
-            }
-            let Ok(files) = fs::read_dir(&dir) else {
-                continue;
-            };
-            for file in files.flatten() {
-                let name = file.file_name();
-                let Some(name) = name.to_str() else {
-                    continue;
-                };
-                if !name.starts_with("MEMORY.md.imported") || !is_imported_filename(name) {
-                    continue;
-                }
-                let path = file.path();
-                let Ok(fmeta) = fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if !fmeta.file_type().is_symlink()
-                    && fmeta.is_file()
-                    && is_older_than(&fmeta, now, IMPORTED_TTL)
-                    && fs::remove_file(&path).is_ok()
-                {
-                    removed += 1;
-                }
-            }
-        }
-    }
-
-    // 3. `memory/**/*.imported*` and prune empty `memory/` folders bottom-up.
-    let memory_dir = home.join("memory");
-    removed += sweep_imported_dir_recursive(&memory_dir, now);
-    if let Ok(meta) = fs::symlink_metadata(&memory_dir) {
-        if meta.is_dir() && !meta.file_type().is_symlink() && is_dir_empty(&memory_dir) {
-            let _ = fs::remove_dir(&memory_dir);
-        }
-    }
-
-    removed
-}
-
-fn sweep_imported_dir_recursive(dir: &Path, now: SystemTime) -> usize {
-    let Ok(meta) = fs::symlink_metadata(dir) else {
-        return 0;
-    };
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return 0;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(emeta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        if emeta.file_type().is_symlink() {
-            continue;
-        }
-        if emeta.is_dir() {
-            removed += sweep_imported_dir_recursive(&path, now);
-            if is_dir_empty(&path) {
-                let _ = fs::remove_dir(&path);
-            }
-        } else if emeta.is_file()
-            && entry.file_name().to_str().is_some_and(is_imported_filename)
-            && is_older_than(&emeta, now, IMPORTED_TTL)
-            && fs::remove_file(&path).is_ok()
-        {
-            removed += 1;
-        }
-    }
-    removed
-}
-
-fn is_dir_empty(dir: &Path) -> bool {
-    fs::read_dir(dir)
-        .ok()
-        .is_some_and(|mut it| it.next().is_none())
+    temp_removed
 }
 
 fn sweep_prefixed_dirs(root: &Path, prefix: &str, now: SystemTime, ttl: Duration) -> usize {

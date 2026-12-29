@@ -1,6 +1,6 @@
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use sqlx::{
@@ -284,8 +284,7 @@ pub fn migration_backups_dir(db_path: &Path) -> Option<PathBuf> {
 
 /// Copies the database to `<db_dir>/backups/db/<db_name>.pre-migrate-<timestamp>` when a
 /// migration is about to run on it, and keeps only the newest [`MIGRATION_BACKUPS_KEPT`] copies
-/// across both `backups/db/` and legacy root-level copies beside `db_path`. A new database has
-/// nothing to keep.
+/// in that directory. A new database has nothing to keep.
 async fn backup_before_pending_migrations(
     pool: &SqlitePool,
     db_path: &Path,
@@ -334,44 +333,64 @@ async fn backup_before_pending_migrations(
             .await?;
     }
     tracing::info!(backup = %backup.display(), "copied the database before migrating it");
-    prune_migration_backups(db_path)?;
+    prune_migration_backups(db_path, None);
     Ok(Some(backup))
 }
 
-fn prune_migration_backups(db_path: &Path) -> Result<()> {
-    let (Some(folder), Some(name)) = (db_path.parent(), db_path.file_name()) else {
-        return Ok(());
+/// Cap managed copies after migration. Housekeeping also expires copies older than its cutoff.
+/// Root-level backups, other databases and copies opened by SQLite are outside this policy.
+pub fn prune_migration_backups(db_path: &Path, cutoff: Option<SystemTime>) -> usize {
+    let (Some(dir), Some(name)) = (
+        migration_backups_dir(db_path),
+        db_path.file_name().and_then(|n| n.to_str()),
+    ) else {
+        return 0;
     };
-    let prefix = format!("{}.pre-migrate-", name.to_string_lossy());
-    let mut backups: Vec<(String, PathBuf)> = Vec::new();
-    for dir in [migration_backups_dir(db_path), Some(folder.to_path_buf())]
-        .into_iter()
-        .flatten()
-    {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    if dir.is_symlink() || dir.parent().is_some_and(Path::is_symlink) {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let prefix = format!("{name}.pre-migrate-");
+    let mut backups = Vec::new();
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(stamp) = file_name.to_str().and_then(|s| s.strip_prefix(&prefix)) else {
             continue;
         };
-        for entry in entries.flatten() {
-            // Only the copies themselves, not a `-wal` or `-shm` left by someone opening one.
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            if let Some(stamp) = file_name
-                .strip_prefix(&prefix)
-                .filter(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
-            {
-                backups.push((stamp.to_owned(), entry.path()));
-            }
+        if stamp.len() != 14
+            || !stamp.bytes().all(|b| b.is_ascii_digit())
+            || chrono::NaiveDateTime::parse_from_str(stamp, "%Y%m%d%H%M%S").is_err()
+        {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file()
+            || ["-wal", "-shm", "-journal"]
+                .iter()
+                .any(|suffix| suffixed(&path, suffix).try_exists().unwrap_or(true))
+        {
+            continue;
+        }
+        let expired = cutoff.is_some_and(|limit| meta.modified().is_ok_and(|time| time < limit));
+        backups.push((expired, path));
+    }
+    // Fixed-width UTC timestamps sort chronologically. Expired copies do not count toward the cap.
+    backups.sort_unstable();
+    let excess = backups
+        .partition_point(|(expired, _)| !expired)
+        .saturating_sub(MIGRATION_BACKUPS_KEPT);
+    let mut removed = 0;
+    for (index, (expired, path)) in backups.iter().enumerate() {
+        if (*expired || index < excess) && std::fs::remove_file(path).is_ok() {
+            removed += 1;
         }
     }
-    // The timestamp in the name sorts oldest first.
-    backups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let excess = backups.len().saturating_sub(MIGRATION_BACKUPS_KEPT);
-    for (_, old) in &backups[..excess] {
-        let _ = std::fs::remove_file(old);
-        for sidecar in ["-wal", "-shm"] {
-            let _ = std::fs::remove_file(suffixed(old, sidecar));
-        }
-    }
-    Ok(())
+    removed
 }
 
 fn suffixed(db_path: &Path, suffix: &str) -> PathBuf {
