@@ -8,6 +8,8 @@ Dreaming tidies existing [Memory](memory.md) on the server. Bots can save a pref
 ## What happens during maintenance
 
 - Duplicate notes are checked within their permitted scope. Two clients can have identical preferences without sharing a memory.
+- An explicit deadline stops recall immediately. The next cleanup can archive the expired note. Undoing that archive restores it without the expired deadline.
+- Lesson duplicates must share the owner, scope, topic, model, tool and deadline. Cleanup tolerates differences in outer spaces and line endings. The original versions remain available. Changing or forgetting the retained copy blocks undo of the duplicate.
 - A long note containing a repeated copy can be shortened. Different wording alone is insufficient evidence to discard a note.
 - Conflicting records can be flagged for review. Explicit instructions remain under operator control.
 - The server also maintains links in the Context Map.

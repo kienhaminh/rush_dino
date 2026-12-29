@@ -6,15 +6,19 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Desktop: removed the pointer above the macOS menu bar panel.
 
+* Memory: bots recall preferences by topic and learn from verified Board corrections.
+
 * Desktop: bot replies appear one at a time with matching sidebar previews
 
 * Chat: bots send files separately by default, with video previews and audio waveforms
 
 * Video: adapt review checks to the picture and sound available to each model
 
+* Desktop: recheck the connected server before offering Update Both
+
 * Bots: check assumptions and results without a separate verify-work skill
 
-* Desktop: recheck the connected server before offering Update Both
+* Server: upgrade from 0.1.10 while preserving bot instructions and archiving previous Board records
 
 ## v0.2.0 (2026-12-28)
 

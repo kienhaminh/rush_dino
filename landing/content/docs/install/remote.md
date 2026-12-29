@@ -51,7 +51,9 @@ Desktop connects over HTTPS on port `28843` and signs requests with its own devi
 
 When you open the updates panel, Desktop checks the running server again. If Railway already installed the latest release, you can update Desktop separately.
 
-For automatic upgrades, use the `haminhkien98/dinobot:latest` image with **Image Auto Updates** enabled. On Linux x86-64, set `RUSHDINO_INSTALL_CLIS=1` to download Codex, Claude Code, Antigravity and OpenCode outside the volume at startup. Set `RUSHDINO_DAILY_BACKUP=1` to keep three daily SQLite copies on the volume. Use separate storage for recovery if the volume is lost.
+Before upgrading from 0.1.10, back up the entire volume and test the upgrade on a copy. The original 0.2.0 image cannot open a 0.1.10 database. Use a build with the 0.1.10 migration and pin its tested image digest until the next upgrade is verified. Bot duties move into instructions. Older Board tasks, notes, reviews and evidence remain in SQLite in `board_history`. They do not appear on the new Board or restart automatically. Recreate any work you still need. To roll back, restore the matching volume backup and previous image together.
+
+For automatic upgrades on compatible versions, use the `haminhkien98/dinobot:latest` image with **Image Auto Updates** enabled. On Linux x86-64, set `RUSHDINO_INSTALL_CLIS=1` to download Codex, Claude Code, Antigravity and OpenCode outside the volume at startup. Set `RUSHDINO_DAILY_BACKUP=1` to keep three daily SQLite copies on the volume. Use separate storage for recovery if the volume is lost.
 
 1. Deploy from the repository's [Railway guide](https://github.com/kienhaminh/rush_dino/blob/main/deploy/railway/README.md).
 2. Mount a persistent volume at `/data`.
