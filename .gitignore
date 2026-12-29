@@ -49,6 +49,7 @@ yarn-error.log*
 /.worktrees/
 
 # Agent and tool state
+/.rushdino/qa-evidence/
 /plans/
 /tasks/
 .claude
