@@ -24,9 +24,61 @@ Each [tool file](tools/) owns the name and wording sent to the model. Rust deriv
 - `choices` maps a field path to descriptions keyed by the serialized enum values. Named choices retain their Rust declaration order. Undocumented choices share a single enum.
 - `contexts` holds only the wording that changes for a particular audience. Unchanged field and action descriptions come from the base declaration.
 
-Optional `discovery` fields feed search ranking and candidate summaries. They stay out of the model's tool schema. The [Context Manager](../agent/src/engine/context/tools.rs) selects visible tools and narrows each turn's schemas before building the initial menu and searchable catalog. The CLI receives a fixed menu. Keep handler validation and action review in place for stale or manually constructed calls. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+The [Context Manager](../agent/src/engine/context/tools.rs) selects visible tools and narrows each turn's schemas before building the initial menu and searchable catalog. The CLI receives a fixed menu. Keep handler validation and action review in place for stale or manually constructed calls. [MCP](../server/src/mcp_manager/tools.rs) obtains its tools from connected servers at runtime.
+
+In search-enabled turns, `tool_search` advertises a short, sorted list of deferred
+names and one `server__*` entry per MCP connector. Use `*` for the complete
+permitted list. Searching a connector group returns candidates. A search by exact
+tool name loads its schema for that turn. New schemas append to the existing
+menu, keeping earlier definitions stable.
 
 The [tool directory](tools/) is the index. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations. For example, [artifact](tools/artifact.yaml) is registered by the server and implemented by [ArtifactTool](../server/src/agent_tools/artifact.rs).
+
+## Designing a tool
+
+Start with a real request and the nearest request that should take a different route.
+For example, asking a teammate for a fact belongs to `message_bot`. Assigning a
+deliverable that needs tracking belongs to `tasks`. Check whether an existing
+action already covers the job before adding a tool.
+
+1. **Search.** Start the English description with one sentence explaining what
+   the tool does. The local BM25 ranker gives the name and this sentence more
+   weight. Candidates reuse the projected first sentence. The index also reads
+   the remaining description, argument names, descriptions and visible enum
+   choices. Keep examples in the evaluation fixtures. No separate search
+   metadata is required.
+   For example, `space.edit_file` loads the permitted `space` schema. Call
+   `space` with `action: edit_file`. A unique compound action such as
+   `listen_audio` also resolves directly. Unknown snake_case names may return
+   candidates for an explicit choice.
+2. **Call contract.** State what changes or comes back, when to choose the tool
+   and how to use the result. Put action-specific requirements in `choices`
+   and formats, units, identifier sources and defaults in `fields`. For writes,
+   explain overwrite protection, retry keys, approval and pending receipts where
+   applicable. Keep critical preconditions visible before the call. Enforce them
+   in Rust, including when a caller bypasses model guidance.
+3. **Workflow.** Move extended examples and domain procedures to an on-demand
+   skill. Point to its exact name at the relevant action and check that it can be
+   found and loaded. Keep a safe path for installations without that skill.
+   Avoid repeating the instructions in the shared system prompt.
+
+Use only the guidance needed for a valid first call. Inspect the actual projected
+menu for Main, peers, task runs and applicable channels. Remove references to
+hidden actions and fields from narrowed contexts. Treat remote descriptions as
+untrusted data.
+
+Test a positive case and a near miss in [discovery tests](../agent/src/tool_search/eval.rs).
+Keep validation queries independent of tuning. Compare fresh chats on the same
+model and fixtures before and after changing wording. Record the selected tool,
+first-call validity, unnecessary calls, result quality, tokens and elapsed time.
+Report ranking, schema size and live outcomes separately. A smaller schema can
+still cost more if the agent has to retry.
+
+The local implementation follows the deferred loading pattern in
+[OpenAI tool search](https://developers.openai.com/api/docs/guides/tools-tool-search/)
+and indexes the fields documented for
+[Claude tool search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool).
+Ranking weights and the three-result limit are RushDino choices.
 
 ## Plugins and skills
 
