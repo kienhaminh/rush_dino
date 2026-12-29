@@ -1,6 +1,7 @@
 //! Bidirectional WSS/RPC wire protocol shared between the Cloud Server's
 //! `ClientGateway` and the Local Client's `ConnectionManager`.
 
+pub mod connect_code;
 pub mod server_address;
 
 use serde::{Deserialize, Serialize};

@@ -3,7 +3,6 @@ pub mod app_cache;
 pub mod backend;
 pub mod brain;
 pub mod computer;
-pub mod connect_code;
 pub mod credential;
 pub mod dictation;
 pub mod feed;
@@ -42,6 +41,7 @@ pub use page_files::PageFiles;
 pub use page_host::PageHost;
 pub use pairing::{ActivePairing, PairingPollResult};
 pub use profiles::{SavedServers, ServerKind, ServerProfile};
+pub use rushdino_client_rpc::connect_code;
 pub use signer::Signer;
 
 pub mod context_sources;

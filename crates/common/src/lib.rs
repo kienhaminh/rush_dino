@@ -6,12 +6,12 @@ pub use rushdino_catalog::plugins;
 pub use rushdino_catalog::prompt;
 #[doc(hidden)]
 pub use rushdino_catalog::prompt as chat_prompt;
+pub use rushdino_client_rpc::connect_code;
 
 pub mod asset_sync;
 pub mod bot_identity;
 pub mod bot_service_identity;
 pub mod config;
-pub mod connect_code;
 pub mod db;
 pub mod digest;
 pub mod error;

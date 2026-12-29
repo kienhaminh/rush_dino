@@ -1,21 +1,23 @@
-//! One-time connect codes: `rdc1-<base64url JSON>` carrying the server address (`u`, missing
-//! for a bare token such as a Railway `RUSHDINO_SETUP_CODE`), the token (`t`) and, for a server
-//! that serves a certificate it made itself, that certificate's pin (`f`, see `client::tls`). The server's
-//! copy is crates/common/src/connect_code.rs; the vector in the tests pins both.
+//! One-time device registration codes shared by the server, CLI and Desktop.
+//! The `rdc1-` prefix marks base64url-encoded JSON containing a token and,
+//! when available, the server address and certificate pin.
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 
 pub const PREFIX: &str = "rdc1-";
 
+/// What a connect code carries. `url` is missing when only the token is known (a Railway
+/// `RUSHDINO_SETUP_CODE`), so the desktop asks for the address.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectCode {
     #[serde(rename = "u", default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(rename = "t")]
     pub token: String,
-    /// The pin of the certificate the server made itself; this desktop reaches `url` only over
-    /// that certificate.
+    /// The SHA-256 of the server certificate's public key (base64url): the desktop connects to
+    /// `url` only when the certificate it is served matches it, before it sends anything. Missing
+    /// for a certificate a public CA signed (such as a Railway or custom domain).
     #[serde(rename = "f", default, skip_serializing_if = "Option::is_none")]
     pub cert_sha256: Option<String>,
 }
@@ -51,7 +53,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_the_server_format() {
+    fn codes_round_trip_and_bare_tokens_parse() {
         let code = ConnectCode {
             url: Some("https://rushdino.example.com".to_owned()),
             token: "abcdefghijklmnopqrstuvwxyz".to_owned(),
@@ -77,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_code_matches_the_server_format() {
+    fn a_pinned_code_carries_the_certificate_pin() {
         let code = ConnectCode {
             url: Some("https://203.0.113.7:28843".to_owned()),
             token: "abcdefghijklmnopqrstuvwxyz".to_owned(),
