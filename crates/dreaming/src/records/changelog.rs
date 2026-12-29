@@ -47,6 +47,11 @@ const UNDOABLE: &str = "(status='applied' AND undone_at IS NULL AND
      CASE json_extract(detail_json,'$.maintenance')
        WHEN 'lesson' THEN EXISTS(SELECT 1 FROM memory_lessons WHERE id=json_extract(detail_json,'$.lessonId')
             AND version=json_extract(detail_json,'$.version'))
+            AND (json_extract(detail_json,'$.kept') IS NULL OR EXISTS (
+                SELECT 1 FROM memory_lessons WHERE id=json_extract(detail_json,'$.kept')
+                AND version=json_extract(detail_json,'$.keptVersion') AND removed_at IS NULL
+                AND (expires_at IS NULL OR julianday(expires_at)>julianday('now'))
+            ))
        WHEN 'chat' THEN EXISTS(SELECT 1 FROM channel_memory_items WHERE id=json_extract(detail_json,'$.kept')
             AND channel_id=json_extract(detail_json,'$.channelId') AND updated_at=json_extract(detail_json,'$.stamp')
             AND kind<>'instruction' AND (SELECT count(*) FROM channel_memory_items WHERE channel_id=json_extract(detail_json,'$.channelId'))<30)

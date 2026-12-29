@@ -38,6 +38,10 @@ pub async fn undo(pool: &SqlitePool, id: &str, reason: &str) -> Result<DreamChan
 
 async fn undo_in(tx: &mut Transaction<'_, Sqlite>, id: &str, reason: &str) -> Result<()> {
     let change = change_in(tx, id).await?;
+    // A retried maintenance undo is a no-op, even after subsequent user edits.
+    if change.undone_at.is_some() && change.detail.get("maintenance").is_some() {
+        return Ok(());
+    }
     if !matches!(change.status.as_str(), "applied" | "approved") {
         return Err(AppError::Conflict(format!(
             "this change is {}, not an applied change",

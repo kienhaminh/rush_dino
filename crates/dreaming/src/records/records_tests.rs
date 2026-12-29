@@ -210,3 +210,194 @@ async fn lesson_cleanup_respects_owner_and_rejects_stale_undo() {
         "skipped"
     );
 }
+
+#[tokio::test]
+async fn expiry_is_explicit_reversible_and_respects_instructions() {
+    let (_home, pool) = with_pin().await;
+    sqlx::query(
+        "INSERT INTO memory_lessons(id,scope,owner,content,provenance,updated_at,expires_at) VALUES
+        ('stale','general','bot','private deadline','source','2000','2001-01-01T01:00:00+01:00'),
+        ('old','general','bot','evergreen','source','2000',NULL),
+        ('future','general','bot','temporary','source','2000','2999-01-01T00:00:00Z'),
+        ('group','conversation:group:g','bot','instruction','operator:group:g','2000','2001-01-01T00:00:00Z')",
+    ).execute(&pool).await.unwrap();
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
+    let change = super::journal(&pool, 1).await.unwrap().remove(0);
+    assert_eq!(change.detail["lessonId"], "stale");
+    assert_eq!(change.detail["expired"], true);
+    assert!(!serde_json::to_string(&change).unwrap().contains("private"));
+    let before: String = sqlx::query_scalar(
+        "SELECT expires_at FROM memory_lesson_versions WHERE id='stale' AND version=1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(before, "2001-01-01T01:00:00+01:00");
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
+    for _ in 0..2 {
+        let undone = super::undo(&pool, &change.id, "wrong").await.unwrap();
+        assert_eq!(undone.status, "undone");
+    }
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
+    let restored: i64 = sqlx::query_scalar(
+        "SELECT version FROM memory_lessons WHERE id='stale' AND removed_at IS NULL
+           AND expires_at IS NULL AND content='private deadline' AND provenance='source'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(restored, 3);
+}
+
+#[tokio::test]
+async fn dedup_keeps_source_history_and_distinct_conditions() {
+    let (_home, pool) = with_pin().await;
+    for (id, content, model, tool, expiry) in [
+        ("a", "Use Foo\nnow", None, None, None),
+        ("b", "  Use Foo\r\nnow ", None, None, None),
+        ("c", "Use Foo\nnow", Some("m"), None, None),
+        ("d", "Use Foo\nnow", None, Some("t"), None),
+        (
+            "e",
+            "Use Foo\nnow",
+            None,
+            None,
+            Some("2999-01-01T00:00:00Z"),
+        ),
+        ("f", "Use foo\nnow", None, None, None),
+        ("g", "Never use Foo\nnow", None, None, None),
+        ("h", "Use  Foo\nnow", None, None, None),
+    ] {
+        sqlx::query(
+            "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at,model_id,tool_name,expires_at)
+             VALUES(?1,'writer','general',?2,'source:'||?1,'now',?3,?4,?5)",
+        ).bind(id).bind(content).bind(model).bind(tool).bind(expiry).execute(&pool).await.unwrap();
+    }
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
+    let change = super::journal(&pool, 1).await.unwrap().remove(0);
+    assert_eq!(change.detail["kept"], "a");
+    assert_eq!(change.detail["lessonId"], "b");
+    let source: String = sqlx::query_scalar(
+        "SELECT provenance FROM memory_lesson_versions WHERE id='b' AND version=1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(source, "source:b");
+    super::undo(&pool, &change.id, "wrong").await.unwrap();
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn compact_only_whole_repeated_notes() {
+    let (_home, pool) = with_pin().await;
+    let body = "Gửi bản tóm tắt mỗi sáng. ".repeat(10);
+    let tripled = format!("{body}\n\n{body}\n\n{body}");
+    sqlx::query(
+        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES
+         ('a','writer','general',?1,'one','now'),
+         ('b','writer','general',?1||'Except on weekends.','two','now')",
+    )
+    .bind(&tripled)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 1);
+    let compacted: String = sqlx::query_scalar("SELECT content FROM memory_lessons WHERE id='a'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(compacted, body);
+    let change = super::journal(&pool, 1).await.unwrap().remove(0);
+    super::undo(&pool, &change.id, "wrong").await.unwrap();
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn duplicate_undo_never_revives_a_changed_or_forgotten_lesson() {
+    let (_home, pool) = with_pin().await;
+    sqlx::query(
+        "INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at) VALUES
+         ('a','writer','general','first','one','now'), ('b','writer','general','first','two','now'),
+         ('c','writer','general','second','one','now'), ('d','writer','general','second','two','now')",
+    ).execute(&pool).await.unwrap();
+    assert_eq!(super::tidy(&pool, "dream", 10).await.unwrap(), 2);
+    assert_eq!(
+        super::changelog(&pool, 10)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|c| c.undoable)
+            .count(),
+        2
+    );
+    sqlx::query(
+        "UPDATE memory_lessons SET version=version+1,
+         content=CASE WHEN id='a' THEN 'edited' ELSE content END,
+         removed_at=CASE WHEN id='c' THEN 'later' END WHERE id IN ('a','c')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for change in super::journal(&pool, 10).await.unwrap() {
+        assert!(matches!(
+            super::undo(&pool, &change.id, "wrong").await,
+            Err(rushdino_common::AppError::Conflict(_))
+        ));
+    }
+    assert!(super::changelog(&pool, 10)
+        .await
+        .unwrap()
+        .iter()
+        .all(|c| !c.undoable));
+    let active: Vec<String> =
+        sqlx::query_scalar("SELECT content FROM memory_lessons WHERE removed_at IS NULL")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(active, ["edited"]);
+}
+
+#[tokio::test]
+#[ignore = "local maintenance timing with up to 11,000 persisted lessons"]
+async fn long_term_maintenance_benchmark() {
+    use std::time::Instant;
+    for unique in [100_i64, 1_000, 10_000] {
+        let (_home, pool) = with_pin().await;
+        // Distinct sources repeat the first preference, as repeated feedback would.
+        sqlx::query(
+            "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<?1+1000)
+             INSERT INTO memory_lessons(id,owner,scope,content,provenance,updated_at)
+             SELECT printf('%05d',n),'writer','general',
+                 'Preferred delivery time for project '||CASE WHEN n>?1 THEN 1 ELSE n END,
+                 'feedback:'||n,'2026-01-01T00:00:00Z' FROM ids",
+        )
+        .bind(unique)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let start = Instant::now();
+        let mut archived = 0;
+        for _ in 0..10 {
+            archived += super::tidy(&pool, "dream", 100).await.unwrap();
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(archived, 1000);
+        let idle = Instant::now();
+        for _ in 0..3 {
+            assert_eq!(super::tidy(&pool, "dream", 100).await.unwrap(), 0);
+        }
+        let idle_mean = idle.elapsed() / 3;
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*),count(DISTINCT content),(SELECT count(*) FROM dream_changes)
+             FROM memory_lessons WHERE removed_at IS NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (unique, unique, 1000));
+        eprintln!(
+            "active={unique} archived={archived} cleanup={elapsed:?} idle_mean={idle_mean:?}"
+        );
+    }
+}
