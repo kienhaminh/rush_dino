@@ -112,7 +112,9 @@ RUN --mount=type=cache,id=rushdino-cargo-registry,target=/usr/local/cargo/regist
     mkdir -p /out; \
     cp "/src/target/${rust_target}/release/rushdino" /out/rushdino
 
-FROM debian:bookworm-slim AS base
+# Daily backups must parse the same schema as the server. Ordered JSON
+# aggregates in task_state require SQLite 3.44 or newer.
+FROM debian:trixie-slim AS base
 
 # ffmpeg (video frames, audio for transcription) and poppler-utils (PDF text and page images)
 # let the server read attachments a model cannot take natively.
@@ -128,6 +130,7 @@ RUN apt-get update \
         sqlite3 \
         tini \
         util-linux \
+    && sqlite3 -bail :memory: 'SELECT json_group_array(x ORDER BY x) FROM (SELECT 1 AS x);' \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /data/home --no-create-home \
         --shell /bin/bash rushdino
