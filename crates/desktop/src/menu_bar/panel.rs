@@ -106,7 +106,7 @@ pub struct PanelView {
     height: Pixels,
     fits: Pixels,
     /// The middle of the icon, from the sheet's left edge.
-    arrow: Pixels,
+    anchor: Pixels,
     open: bool,
     outline: Outline,
     /// What the glass under it has been told, on its way to the outline.
@@ -169,7 +169,7 @@ impl PanelView {
             room: MAX_HEIGHT,
             height: FIRST_HEIGHT,
             fits: FIRST_HEIGHT,
-            arrow: PANEL_WIDTH / 2.0,
+            anchor: PANEL_WIDTH / 2.0,
             open: false,
             outline: folded,
             glass: folded,
@@ -211,10 +211,10 @@ impl PanelView {
         cx.notify();
     }
 
-    /// The arrow points here, counted from the sheet's left edge.
+    /// The sheet unfolds from here, counted from the sheet's left edge.
     pub fn point_at(&mut self, icon: Pixels, cx: &mut Context<Self>) {
-        if self.arrow != icon {
-            self.arrow = icon;
+        if self.anchor != icon {
+            self.anchor = icon;
             cx.notify();
         }
     }
@@ -305,9 +305,9 @@ impl PanelView {
             px(theme::follow_value(id, target, self.open, window, cx))
         };
         let height = follow("menu-bar-height", self.height, window, cx);
-        let arrow = follow("menu-bar-arrow", self.arrow, window, cx);
+        let anchor = follow("menu-bar-anchor", self.anchor, window, cx);
         let open = theme::unfold_shares(self.open, window, cx);
-        self.outline = Outline::new(open, height, arrow);
+        self.outline = Outline::new(open, height, anchor);
         self.glass = self.trail.follow(self.outline);
         super::shape(&self.glass, cx);
         if self.glass != self.outline {
@@ -927,7 +927,6 @@ impl Render for PanelView {
                 panel.child(ground(
                     outline,
                     clear(rush.canvas),
-                    clear(rush.float_ring()),
                     rush.shadow_float()
                         .into_iter()
                         .map(|shadow| gpui::BoxShadow {

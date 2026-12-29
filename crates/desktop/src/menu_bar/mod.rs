@@ -226,7 +226,7 @@ struct Panel {
 /// The panel while it shows.
 struct Open {
     spot: Spot,
-    /// The panel's left edge, which stays when the icon moves: only the arrow follows.
+    /// The panel's left edge, which stays when the icon moves: only the animation anchor follows.
     left: f64,
     /// The icon as it stands on the main display.
     icon: Option<Rect>,
@@ -235,7 +235,7 @@ struct Open {
 
 impl Open {
     /// The middle of the icon, from the panel's left edge.
-    fn arrow(&self) -> Pixels {
+    fn anchor(&self) -> Pixels {
         px((self.spot.middle() - self.left) as f32)
     }
 }
@@ -507,10 +507,10 @@ fn answer(event: Event, cx: &mut AsyncApp) {
                 open.spot.icon.width = now.width;
             }
             open.icon = now;
-            let arrow = open.arrow();
+            let anchor = open.anchor();
             let view = bar.panel.as_ref().map(|panel| panel.view.clone());
             if let Some(view) = view {
-                view.update(cx, |view, cx| view.point_at(arrow, cx));
+                view.update(cx, |view, cx| view.point_at(anchor, cx));
             }
         }),
         Event::Chosen(choice) => cx.update(|cx| match choice {
@@ -583,7 +583,7 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
         icon: bar.icon.as_ref().and_then(StatusItem::frame),
         _click_away: ClickAway::watch(events),
     };
-    let arrow = open.arrow();
+    let anchor = open.anchor();
     bar.open = Some(open);
     let unread = bar.unread.get();
     let panel = bar.panel.as_ref()?;
@@ -591,7 +591,7 @@ fn ready_panel(at: Option<Spot>, cx: &mut App) -> Option<(Place, AnyWindowHandle
     refresh_look(cx);
     view.update(cx, |view, cx| {
         view.opens(px(spot.height_left() as f32), unread, cx);
-        view.point_at(arrow, cx);
+        view.point_at(anchor, cx);
     });
     // The first time says how tall it is, and the second draws it so.
     for _ in 0..2 {

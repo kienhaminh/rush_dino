@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Desktop: removed the pointer above the macOS menu bar panel.
+
 * Desktop: bot replies appear one at a time with matching sidebar previews
 
 * Chat: bots send files separately by default, with video previews and audio waveforms

@@ -76,7 +76,6 @@ impl Render for Desktop {
                 desktop.bg(glass::desktop(&rush)).child(ground(
                     outline,
                     glass::veil(&rush),
-                    rush.canvas.alpha(0.0),
                     Vec::new(),
                 ))
             })

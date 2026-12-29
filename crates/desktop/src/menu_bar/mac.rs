@@ -21,11 +21,11 @@ use objc2_app_kit::{
     NSAccessibility as _, NSAppearanceCustomization as _, NSApplication,
     NSApplicationDidBecomeActiveNotification, NSApplicationDidUnhideNotification,
     NSAutoresizingMaskOptions, NSBitmapImageRep, NSCellImagePosition, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSGlassEffectContainerView,
-    NSGlassEffectView, NSGlassEffectViewStyle, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar,
-    NSStatusBarButton, NSStatusItem, NSVariableStatusItemLength, NSView, NSWindow,
-    NSWindowDidExitFullScreenNotification, NSWindowDidMoveNotification,
-    NSWindowDidResizeNotification, NSWindowOrderingMode, NSWindowStyleMask,
+    NSEventModifierFlags, NSEventType, NSFont, NSFontWeightMedium, NSGlassEffectView,
+    NSGlassEffectViewStyle, NSImage, NSMenu, NSMenuItem, NSScreen, NSStatusBar, NSStatusBarButton,
+    NSStatusItem, NSVariableStatusItemLength, NSWindow, NSWindowDidExitFullScreenNotification,
+    NSWindowDidMoveNotification, NSWindowDidResizeNotification, NSWindowOrderingMode,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSData, NSNotification, NSNotificationCenter, NSNotificationName, NSObject,
@@ -36,7 +36,6 @@ use raw_window_handle::HasWindowHandle;
 
 use crate::glass::native_window;
 
-use super::shape::ARROW;
 use super::{Event, Face, Glyph, Look, MENU, Outline, Rect, Spot, points};
 
 type Events = UnboundedSender<Event>;
@@ -486,110 +485,46 @@ impl NativeWindow {
     }
 }
 
-/// The system's Liquid Glass under a window's content, once it has been laid there: a sheet, and a
-/// drop that stands out of it as an arrow. The system lets glass that close flow together. It
-/// follows the system by itself: opaque with Reduce transparency, edged with Increase contrast.
+/// A single sheet of system glass under the panel content.
 #[derive(Clone)]
-pub struct Glass(Rc<OnceCell<Pane>>);
-
-struct Pane {
-    group: Retained<NSGlassEffectContainerView>,
-    sheet: Retained<NSGlassEffectView>,
-    drop: Retained<NSGlassEffectView>,
-}
-
-/// The drop that becomes the arrow: narrow enough to end in a point, wide enough for glass inside
-/// its light edge, with a soft foot where it flows into the sheet. One drop and no more: the system
-/// blends three pieces of glass a little differently each time.
-const DROP: NSSize = NSSize::new(4.0, 32.0);
-/// How near glass comes to other glass before the two flow together. Much more, and the point
-/// stands on a shoulder.
-const FLOWS: f64 = 28.0;
+pub struct Glass(Rc<OnceCell<Retained<NSGlassEffectView>>>);
 
 impl Glass {
     /// macOS has it since version 26.
     pub fn offered() -> Option<Self> {
-        AnyClass::get(c"NSGlassEffectContainerView").map(|_| Self(Rc::default()))
+        AnyClass::get(c"NSGlassEffectView").map(|_| Self(Rc::default()))
     }
 
     /// Lies under everything in the window, which has to be transparent, light or dark as the app
     /// is: the system may be the other.
     pub fn lie_under(&self, window: &NativeWindow, dark: bool) {
-        self.0
-            .get_or_init(|| Pane::lay(&window.0))
-            .group
-            .setAppearance(crate::web_page::appearance(dark).as_deref());
+        let sheet = self.0.get_or_init(|| {
+            let sheet = NSGlassEffectView::new(window.0.mtm());
+            sheet.setStyle(NSGlassEffectViewStyle::Regular);
+            sheet.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
+            if let Some(content) = window.0.contentView() {
+                content.addSubview_positioned_relativeTo(&sheet, NSWindowOrderingMode::Below, None);
+            }
+            sheet
+        });
+        sheet.setAppearance(crate::web_page::appearance(dark).as_deref());
     }
 
     pub fn take_shape(&self, outline: &Outline) {
-        if let Some(pane) = self.0.get() {
-            pane.take_shape(outline);
-        }
-    }
-}
-
-impl Pane {
-    fn lay(window: &NSWindow) -> Self {
-        let mtm = window.mtm();
-        let glass = || {
-            let glass = NSGlassEffectView::new(mtm);
-            glass.setStyle(NSGlassEffectViewStyle::Regular);
-            // The window grows and shrinks at its lower edge, and the glass keeps its place.
-            glass.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
-            glass
-        };
-        let pane = Self {
-            group: NSGlassEffectContainerView::new(mtm),
-            sheet: glass(),
-            drop: glass(),
-        };
-        let fills = NSAutoresizingMaskOptions::ViewWidthSizable
-            | NSAutoresizingMaskOptions::ViewHeightSizable;
-        if let Some(content) = window.contentView() {
-            let holder = NSView::new(mtm);
-            for view in [&holder, &**pane.group] {
-                view.setFrame(content.bounds());
-                view.setAutoresizingMask(fills);
-            }
-            holder.addSubview(&pane.sheet);
-            holder.addSubview(&pane.drop);
-            pane.group.setSpacing(FLOWS);
-            pane.group.setContentView(Some(&holder));
-            content.addSubview_positioned_relativeTo(
-                &pane.group,
-                NSWindowOrderingMode::Below,
-                None,
-            );
-        }
-        pane
-    }
-
-    fn take_shape(&self, outline: &Outline) {
-        let Some(holder) = self.group.contentView() else {
+        let Some(glass) = self.0.get() else { return };
+        let Some(content) = glass.window().and_then(|window| window.contentView()) else {
             return;
-        };
-        // AppKit counts up from the bottom.
-        let top = holder.bounds().size.height - points(outline.sheet.top());
-        let put = |glass: &NSGlassEffectView, x: f64, above: f64, width: f64, height: f64| {
-            glass.setFrame(NSRect::new(
-                NSPoint::new(x, top + above - height),
-                NSSize::new(width, height),
-            ));
-            glass.setCornerRadius(points(outline.corners).min(width / 2.0).min(height / 2.0));
         };
         let sheet = outline.sheet;
         let (width, height) = (points(sheet.size.width), points(sheet.size.height));
-        put(&self.sheet, points(sheet.left()), 0.0, width, height);
-        let out = f64::from(ARROW);
-        let x = points(outline.arrow) - DROP.width / 2.0;
-        put(
-            &self.drop,
-            x,
-            out,
-            DROP.width,
-            DROP.height.min(out + height),
-        );
-        self.group.setAlphaValue(f64::from(outline.solid));
+        // AppKit counts up from the bottom.
+        let y = content.bounds().size.height - points(sheet.bottom());
+        glass.setFrame(NSRect::new(
+            NSPoint::new(points(sheet.left()), y),
+            NSSize::new(width, height),
+        ));
+        glass.setCornerRadius(points(outline.corners).min(width / 2.0).min(height / 2.0));
+        glass.setAlphaValue(f64::from(outline.solid));
     }
 }
 
