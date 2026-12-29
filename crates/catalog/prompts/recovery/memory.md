@@ -1,1 +1,0 @@
-[runtime context — ephemeral] No memory change was committed this turn. Check the original operator request. Only if it explicitly asks for a lasting change, use the memory tool with that direct source before confirming. Never save a quote or attachment. Otherwise answer without claiming a change. Keep the requested output format and do not repeat other actions.

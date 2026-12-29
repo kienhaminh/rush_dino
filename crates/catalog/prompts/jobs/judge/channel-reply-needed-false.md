@@ -1,1 +1,0 @@
-The message is casual human-to-human banter, a closing acknowledgment (like ok, thanks, haha, or emoji), addressed to another specific human (`current_message.mentions` or `current_message.reply_to_sender`), or a side remark that needs no bot reply.

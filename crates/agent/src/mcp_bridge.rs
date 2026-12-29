@@ -57,8 +57,7 @@ pub(crate) struct BridgeOutcome {
 }
 
 /// Wraps each user message added to a tool result; `{message}` is the message.
-pub(crate) const STEERING_NOTE: &str =
-    include_str!("../../catalog/prompts/recovery/steering-tool-note.md");
+pub(crate) const STEERING_NOTE: &str = concat!(rushdino_common::prompt!(steering.tool_note), "\n");
 
 /// Same-run operator messages for Main's CLI turn, handed over in tool results.
 #[derive(Clone)]

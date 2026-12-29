@@ -23,7 +23,7 @@ pub(crate) const STOP_HERE: &str = "stop";
 
 /// What the run is asked, with tools off, to judge how it is going.
 pub(crate) const CHECK_PROMPT: &str =
-    include_str!("../../../catalog/prompts/recovery/pause-check.md");
+    concat!(rushdino_common::prompt!(execution.pause_check), "\n");
 
 const SUMMARY_MAX_CHARS: usize = 240;
 const DETAIL_MAX_CHARS: usize = 600;

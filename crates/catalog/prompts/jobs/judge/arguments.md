@@ -1,1 +1,0 @@
-Do `arguments` match the user's intended task and the described tool capability? Technical execution failure alone does not mean arguments were wrong.

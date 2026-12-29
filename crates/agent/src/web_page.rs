@@ -376,10 +376,10 @@ async fn extract_with_llm(
         text
     };
 
-    let system_instructions = include_str!("../../catalog/prompts/jobs/web-page-system.md");
+    let system_instructions = rushdino_common::prompt!(web_page.system);
 
     let user_prompt = format!(
-        include_str!("../../catalog/prompts/jobs/web-page-user.md"),
+        rushdino_common::prompt!(web_page.user),
         url = url,
         truncated_text = truncated_text
     );

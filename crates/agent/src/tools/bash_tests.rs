@@ -1002,7 +1002,7 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                 ..Default::default()
             });
             assert_eq!(defs.len(), 1);
-            let checks = include_str!("../../../catalog/prompts/tools/bash-file-chat.md");
+            let checks = rushdino_common::prompt!(tools.bash_file_chat);
             assert_eq!(defs[0].description == checks, mission.is_some());
             for name in super::NOT_IN_FILE_CHATS {
                 let offered = defs[0].parameters["properties"].get(name).is_some();
@@ -1020,7 +1020,7 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                     .count(),
                 1
             );
-            let guide = include_str!("../../../catalog/prompts/tools/git.md").trim();
+            let guide = rushdino_common::prompt!(tools.git).trim();
             assert!(!system.content.contains(guide));
             assert_eq!(
                 defs[0].description.matches(guide).count(),

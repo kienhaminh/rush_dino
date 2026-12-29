@@ -1,1 +1,0 @@
-The capability is unrelated or an unnecessary repetition with no new purpose.

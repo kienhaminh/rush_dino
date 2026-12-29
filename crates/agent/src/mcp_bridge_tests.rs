@@ -543,7 +543,7 @@ async fn a_message_sent_while_the_cli_works_reaches_it_in_its_next_tool_result()
          or change course:\nUse Korean.\n</system-reminder>"
     );
     let system = read(temp.path(), "system-1");
-    let explained = include_str!("../../catalog/prompts/recovery/steering-cli.md");
+    let explained = rushdino_common::prompt!(steering.cli);
     assert!(system.starts_with("RushDino system prompt"), "{system}");
     assert!(system.ends_with(explained), "{system}");
     // The trace keeps what the tool returned.
@@ -589,7 +589,7 @@ async fn a_message_the_cli_never_saw_gets_one_more_call_before_the_run_ends() {
     assert_eq!(response.content, "answer-2");
     assert!(read(temp.path(), "prompt-3").is_empty());
     let second = read(temp.path(), "prompt-2");
-    let follow_up = include_str!("../../catalog/prompts/recovery/steering-follow-up.md");
+    let follow_up = rushdino_common::prompt!(steering.follow_up);
     assert!(
         second.contains("request u]\nWrite the release note.\n\nAssistant: answer-1\n\nUser: ")
             && second.contains("request s1]\nUse Korean.\n\n[Current user message]\n")

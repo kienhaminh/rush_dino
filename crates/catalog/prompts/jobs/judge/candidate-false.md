@@ -1,1 +1,0 @@
-The candidate is unrelated, only shares a broad topic, or adds no useful information.
