@@ -13,6 +13,13 @@ use tokio::sync::mpsc;
 use rushdino_common::Result;
 use types::{ChatChunk, ChatRequest, ChatResponse, ProviderConfig};
 
+/// A reviewed, short-lived observation of one desktop window. Never serialized
+/// into a request, propagated to a reviewer, or pooled with the socket.
+#[async_trait::async_trait]
+pub trait WindowFeed: Send {
+    async fn poll(&mut self) -> Result<Option<(String, rushdino_common::models::ToolImage)>>;
+}
+
 pub use anthropic::AnthropicProvider;
 pub use cli_headless::CliHeadlessProvider;
 pub use openai::codex_responses::{chatgpt_models_request, CHATGPT_MODELS_URL};
@@ -218,8 +225,16 @@ impl ProviderService {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
+        self.stream_with_window(request, None).await
+    }
+
+    pub async fn stream_with_window(
+        &self,
+        request: ChatRequest,
+        window: Option<Box<dyn crate::WindowFeed>>,
+    ) -> Result<mpsc::Receiver<ChatChunk>> {
         match self {
-            Self::OpenAI(p) => p.stream_chat(request).await,
+            Self::OpenAI(p) => p.stream_with_window(request, window).await,
             Self::OpenRouter(p) | Self::Vercel(p) => {
                 let reasoning_effort = request
                     .thinking_level

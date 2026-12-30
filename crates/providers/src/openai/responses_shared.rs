@@ -115,7 +115,7 @@ pub struct ConvertResponsesMessagesOptions {
     pub include_system_prompt: bool,
 }
 
-fn input_image(image: &ToolImage) -> Value {
+pub(super) fn input_image(image: &ToolImage) -> Value {
     json!({
         "type": "input_image",
         "image_url": format!("data:{};base64,{}", image.mime_type, STANDARD.encode(&image.data))
@@ -378,19 +378,11 @@ pub async fn process_responses_stream(
     tx: mpsc::Sender<ChatChunk>,
     call_start: Instant,
 ) {
-    let mut watchdog = crate::http::StreamWatchdog::new(call_start);
-    let mut ttft_ms = None;
+    let mut decoder = ResponsesDecoder::new(call_start);
     let mut stream = response.bytes_stream();
     let mut buffer = crate::http::SseLineBuffer::default();
 
-    let mut pending_calls: HashMap<String, (String, String)> = HashMap::new();
-    // Argument deltas are keyed by item_id rather than call_id.
-    let mut item_to_call: HashMap<String, String> = HashMap::new();
-    // Text deltas identify their message by item_id and output_index, while the
-    // phase is announced on the output item itself.
-    let mut text_state = ResponseTextState::default();
-
-    while let Some(item) = watchdog.next(&mut stream).await {
+    while let Some(item) = decoder.watchdog.next(&mut stream).await {
         let chunk = match item {
             Ok(chunk) => chunk,
             Err(e) => {
@@ -408,11 +400,14 @@ pub async fn process_responses_stream(
             }
             let data = line.trim_start_matches("data:").trim();
             if data == "[DONE]" {
-                text_state.flush(&tx, &mut ttft_ms, true).await;
+                decoder
+                    .text_state
+                    .flush(&tx, &mut decoder.ttft_ms, true)
+                    .await;
                 let _ = tx
                     .send(ChatChunk {
                         finish_reason: Some("unknown".to_owned()),
-                        ttft_ms,
+                        ttft_ms: decoder.ttft_ms,
                         total_ms: Some(call_start.elapsed().as_millis() as i64),
                         ..ChatChunk::end()
                     })
@@ -423,277 +418,8 @@ pub async fn process_responses_stream(
             let Ok(event) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
-            let event_type = event
-                .get("type")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-
-            if (matches!(
-                event_type,
-                "response.output_text.delta"
-                    | "response.refusal.delta"
-                    | "response.function_call_arguments.delta"
-                    | "response.reasoning_summary_text.delta"
-                    | "response.reasoning_text.delta"
-            ) && event
-                .get("delta")
-                .and_then(Value::as_str)
-                .is_some_and(|text| !text.is_empty()))
-                || (matches!(
-                    event_type,
-                    "response.output_item.added" | "response.output_item.done"
-                ) && event.pointer("/item/type").and_then(Value::as_str)
-                    == Some("function_call"))
-            {
-                watchdog.progress();
-            }
-
-            match event_type {
-                "response.output_item.added" => {
-                    if let Some(item_obj) = event.get("item") {
-                        let item_type = item_obj
-                            .get("type")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-
-                        if item_type == "message" {
-                            text_state.note_item(item_obj, event["output_index"].as_u64(), false);
-                        } else if item_type == "function_call" {
-                            let item_id = item_obj
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            let call_id = item_obj
-                                .get("call_id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            let name = item_obj
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            if !item_id.is_empty() && !call_id.is_empty() {
-                                item_to_call.insert(item_id, call_id.clone());
-                            }
-                            pending_calls
-                                .entry(call_id)
-                                .or_insert((name, String::new()));
-                        }
-                    }
-                }
-
-                "response.output_text.delta" | "response.refusal.delta" => {
-                    let delta = event
-                        .get("delta")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    if !delta.is_empty() {
-                        let item_id = event.get("item_id").and_then(Value::as_str);
-                        let index = event.get("output_index").and_then(Value::as_u64);
-                        let received_ms = call_start.elapsed().as_millis() as i64;
-                        if let Some(slot) = text_state.slot(item_id, index) {
-                            let item = &mut text_state.items[slot];
-                            if item.phase.as_deref() == Some("commentary") {
-                                continue;
-                            }
-                            item.pending.push_str(delta);
-                            item.first_ms.get_or_insert(received_ms);
-                            text_state.flush(&tx, &mut ttft_ms, false).await;
-                        } else {
-                            // Legacy streams contain only ordinary answer deltas.
-                            text_state.emitted = true;
-                            ttft_ms.get_or_insert(received_ms);
-                            let _ = tx.send(ChatChunk::text(delta)).await;
-                        }
-                    }
-                }
-
-                "response.function_call_arguments.delta" => {
-                    let direct_call_id = event
-                        .get("call_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let item_id = event
-                        .get("item_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let delta = event
-                        .get("delta")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default();
-                    let resolved_call_id = if !direct_call_id.is_empty() {
-                        direct_call_id
-                    } else {
-                        item_to_call
-                            .get(item_id)
-                            .map(String::as_str)
-                            .unwrap_or_default()
-                    };
-                    if let Some(entry) = pending_calls.get_mut(resolved_call_id) {
-                        entry.1.push_str(delta);
-                    }
-                }
-
-                "response.output_item.done" => {
-                    if let Some(item_obj) = event.get("item") {
-                        let item_type = item_obj
-                            .get("type")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-
-                        if item_type == "message" {
-                            text_state.note_item(item_obj, event["output_index"].as_u64(), true);
-                            text_state.flush(&tx, &mut ttft_ms, false).await;
-                        } else if item_type == "function_call" {
-                            let item_arguments = item_obj
-                                .get("arguments")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            let call_id = item_obj
-                                .get("call_id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            let item_obj_id = item_obj
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned();
-                            if !item_obj_id.is_empty() {
-                                item_to_call.remove(&item_obj_id);
-                            }
-
-                            if let Some((name, args_str)) = pending_calls.remove(&call_id) {
-                                let final_args = if args_str.is_empty() {
-                                    item_arguments.as_str()
-                                } else {
-                                    args_str.as_str()
-                                };
-                                let arguments =
-                                    serde_json::from_str(final_args).unwrap_or_else(|_| json!({}));
-                                // Preserve both IDs for downstream Responses/Completions ID normalization.
-                                let id = if item_obj_id.is_empty() {
-                                    call_id.clone()
-                                } else {
-                                    format!("{}|{}", call_id, item_obj_id)
-                                };
-                                let _ = tx
-                                    .send(ChatChunk::calls(vec![ToolCall {
-                                        id,
-                                        name,
-                                        arguments,
-                                    }]))
-                                    .await;
-                            }
-                        }
-                    }
-                }
-
-                "response.completed" | "response.done" | "response.incomplete" => {
-                    if event.pointer("/response/status").and_then(Value::as_str) == Some("failed") {
-                        let message = event
-                            .pointer("/response/error/message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("response failed");
-                        let _ = tx
-                            .send(ChatChunk::failed(ProviderFailure::stream(format!(
-                                "stream error: {message}"
-                            ))))
-                            .await;
-                        return;
-                    }
-                    if let Some(items) = event.pointer("/response/output").and_then(Value::as_array)
-                    {
-                        for (index, item) in items.iter().enumerate() {
-                            if item.get("type").and_then(Value::as_str) == Some("message") {
-                                text_state.note_item(item, Some(index as u64), true);
-                            }
-                        }
-                    }
-                    text_state.flush(&tx, &mut ttft_ms, true).await;
-                    let finish_reason = if event_type == "response.incomplete"
-                        || event.pointer("/response/status").and_then(Value::as_str)
-                            == Some("incomplete")
-                    {
-                        Some(
-                            match event
-                                .pointer("/response/incomplete_details/reason")
-                                .and_then(Value::as_str)
-                            {
-                                Some("max_output_tokens") => "length",
-                                Some(reason) => reason,
-                                None => "incomplete",
-                            }
-                            .to_owned(),
-                        )
-                    } else {
-                        None
-                    };
-                    let usage = event.pointer("/response/usage").and_then(|u| {
-                        let input =
-                            u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                        let output =
-                            u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
-                        if input == 0 && output == 0 {
-                            return None;
-                        }
-                        Some(Usage {
-                            prompt_tokens: input,
-                            completion_tokens: output,
-                            total_tokens: input + output,
-                            cache_read_tokens: u
-                                .pointer("/input_tokens_details/cached_tokens")
-                                .and_then(Value::as_u64)
-                                .map(|v| v as u32),
-                            ..Usage::default()
-                        })
-                    });
-                    let _ = tx
-                        .send(ChatChunk {
-                            usage,
-                            finish_reason,
-                            ttft_ms,
-                            total_ms: Some(call_start.elapsed().as_millis() as i64),
-                            ..ChatChunk::end()
-                        })
-                        .await;
-                    return;
-                }
-
-                "error" => {
-                    let code = event
-                        .get("code")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown");
-                    let msg = event
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Unknown error");
-                    let failure = ProviderFailure::stream(format!("stream error {code}: {msg}"));
-                    let _ = tx.send(ChatChunk::failed(failure)).await;
-                    return;
-                }
-
-                "response.failed" => {
-                    let message = event
-                        .pointer("/response/error/message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("response failed");
-                    let failure = ProviderFailure::stream(format!("stream error: {message}"));
-                    let _ = tx.send(ChatChunk::failed(failure)).await;
-                    return;
-                }
-
-                "response.reasoning_summary_text.delta" => {
-                    if let Some(text) = event.get("delta").and_then(Value::as_str) {
-                        let _ = tx.send(ChatChunk::thinking(text.to_owned())).await;
-                    }
-                }
-
-                _ => {}
+            if !matches!(decoder.event(event, &tx).await, Decode::More) {
+                return;
             }
         }
         buffer.compact();
@@ -701,6 +427,324 @@ pub async fn process_responses_stream(
 
     let failure = ProviderFailure::stream("stream ended before the response completed");
     let _ = tx.send(ChatChunk::failed(failure)).await;
+}
+
+pub(super) enum Decode {
+    More,
+    Complete,
+    Failed,
+}
+
+/// One response, regardless of whether events arrive as SSE lines or WebSocket frames.
+pub(super) struct ResponsesDecoder {
+    pub(super) watchdog: crate::http::StreamWatchdog,
+    call_start: Instant,
+    ttft_ms: Option<i64>,
+    pending_calls: HashMap<String, (String, String)>,
+    // Argument deltas are keyed by item_id rather than call_id.
+    item_to_call: HashMap<String, String>,
+    text_state: ResponseTextState,
+}
+
+impl ResponsesDecoder {
+    pub(super) fn new(call_start: Instant) -> Self {
+        Self {
+            watchdog: crate::http::StreamWatchdog::new(call_start),
+            call_start,
+            ttft_ms: None,
+            pending_calls: HashMap::new(),
+            item_to_call: HashMap::new(),
+            text_state: ResponseTextState::default(),
+        }
+    }
+
+    pub(super) async fn event(&mut self, event: Value, tx: &mpsc::Sender<ChatChunk>) -> Decode {
+        let Self {
+            watchdog,
+            call_start,
+            ttft_ms,
+            pending_calls,
+            item_to_call,
+            text_state,
+        } = self;
+        let event_type = event
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+
+        if (matches!(
+            event_type,
+            "response.output_text.delta"
+                | "response.refusal.delta"
+                | "response.function_call_arguments.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.reasoning_text.delta"
+        ) && event
+            .get("delta")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty()))
+            || (matches!(
+                event_type,
+                "response.output_item.added" | "response.output_item.done"
+            ) && event.pointer("/item/type").and_then(Value::as_str) == Some("function_call"))
+        {
+            watchdog.progress();
+        }
+
+        match event_type {
+            "response.output_item.added" => {
+                if let Some(item_obj) = event.get("item") {
+                    let item_type = item_obj
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+
+                    if item_type == "message" {
+                        text_state.note_item(item_obj, event["output_index"].as_u64(), false);
+                    } else if item_type == "function_call" {
+                        let item_id = item_obj
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let call_id = item_obj
+                            .get("call_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let name = item_obj
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        if !item_id.is_empty() && !call_id.is_empty() {
+                            item_to_call.insert(item_id, call_id.clone());
+                        }
+                        pending_calls
+                            .entry(call_id)
+                            .or_insert((name, String::new()));
+                    }
+                }
+            }
+
+            "response.output_text.delta" | "response.refusal.delta" => {
+                let delta = event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if !delta.is_empty() {
+                    let item_id = event.get("item_id").and_then(Value::as_str);
+                    let index = event.get("output_index").and_then(Value::as_u64);
+                    let received_ms = call_start.elapsed().as_millis() as i64;
+                    if let Some(slot) = text_state.slot(item_id, index) {
+                        let item = &mut text_state.items[slot];
+                        if item.phase.as_deref() == Some("commentary") {
+                            return Decode::More;
+                        }
+                        item.pending.push_str(delta);
+                        item.first_ms.get_or_insert(received_ms);
+                        text_state.flush(tx, ttft_ms, false).await;
+                    } else {
+                        // Legacy streams contain only ordinary answer deltas.
+                        text_state.emitted = true;
+                        ttft_ms.get_or_insert(received_ms);
+                        let _ = tx.send(ChatChunk::text(delta)).await;
+                    }
+                }
+            }
+
+            "response.function_call_arguments.delta" => {
+                let direct_call_id = event
+                    .get("call_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let item_id = event
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let delta = event
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let resolved_call_id = if !direct_call_id.is_empty() {
+                    direct_call_id
+                } else {
+                    item_to_call
+                        .get(item_id)
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                };
+                if let Some(entry) = pending_calls.get_mut(resolved_call_id) {
+                    entry.1.push_str(delta);
+                }
+            }
+
+            "response.output_item.done" => {
+                if let Some(item_obj) = event.get("item") {
+                    let item_type = item_obj
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+
+                    if item_type == "message" {
+                        text_state.note_item(item_obj, event["output_index"].as_u64(), true);
+                        text_state.flush(tx, ttft_ms, false).await;
+                    } else if item_type == "function_call" {
+                        let item_arguments = item_obj
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let call_id = item_obj
+                            .get("call_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let item_obj_id = item_obj
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        if !item_obj_id.is_empty() {
+                            item_to_call.remove(&item_obj_id);
+                        }
+
+                        if let Some((name, args_str)) = pending_calls.remove(&call_id) {
+                            let final_args = if args_str.is_empty() {
+                                item_arguments.as_str()
+                            } else {
+                                args_str.as_str()
+                            };
+                            let arguments =
+                                serde_json::from_str(final_args).unwrap_or_else(|_| json!({}));
+                            // Preserve both IDs for downstream Responses/Completions ID normalization.
+                            let id = if item_obj_id.is_empty() {
+                                call_id.clone()
+                            } else {
+                                format!("{}|{}", call_id, item_obj_id)
+                            };
+                            let _ = tx
+                                .send(ChatChunk::calls(vec![ToolCall {
+                                    id,
+                                    name,
+                                    arguments,
+                                }]))
+                                .await;
+                        }
+                    }
+                }
+            }
+
+            "response.completed" | "response.done" | "response.incomplete" => {
+                tracing::debug!(
+                    reported_tier = event
+                        .pointer("/response/service_tier")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unreported"),
+                    "Responses completion"
+                );
+                if event.pointer("/response/status").and_then(Value::as_str) == Some("failed") {
+                    let message = event
+                        .pointer("/response/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("response failed");
+                    let _ = tx
+                        .send(ChatChunk::failed(ProviderFailure::stream(format!(
+                            "stream error: {message}"
+                        ))))
+                        .await;
+                    return Decode::Failed;
+                }
+                if let Some(items) = event.pointer("/response/output").and_then(Value::as_array) {
+                    for (index, item) in items.iter().enumerate() {
+                        if item.get("type").and_then(Value::as_str) == Some("message") {
+                            text_state.note_item(item, Some(index as u64), true);
+                        }
+                    }
+                }
+                text_state.flush(tx, ttft_ms, true).await;
+                let finish_reason = if event_type == "response.incomplete"
+                    || event.pointer("/response/status").and_then(Value::as_str)
+                        == Some("incomplete")
+                {
+                    Some(
+                        match event
+                            .pointer("/response/incomplete_details/reason")
+                            .and_then(Value::as_str)
+                        {
+                            Some("max_output_tokens") => "length",
+                            Some(reason) => reason,
+                            None => "incomplete",
+                        }
+                        .to_owned(),
+                    )
+                } else {
+                    None
+                };
+                let usage = event.pointer("/response/usage").and_then(|u| {
+                    let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                    let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0) as u32;
+                    if input == 0 && output == 0 {
+                        return None;
+                    }
+                    Some(Usage {
+                        prompt_tokens: input,
+                        completion_tokens: output,
+                        total_tokens: input + output,
+                        cache_read_tokens: u
+                            .pointer("/input_tokens_details/cached_tokens")
+                            .and_then(Value::as_u64)
+                            .map(|v| v as u32),
+                        ..Usage::default()
+                    })
+                });
+                let _ = tx
+                    .send(ChatChunk {
+                        usage,
+                        finish_reason,
+                        ttft_ms: *ttft_ms,
+                        total_ms: Some(call_start.elapsed().as_millis() as i64),
+                        ..ChatChunk::end()
+                    })
+                    .await;
+                return Decode::Complete;
+            }
+
+            "error" => {
+                let event = event.get("error").unwrap_or(&event);
+                let code = event
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let msg = event
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Unknown error");
+                let failure = ProviderFailure::stream(format!("stream error {code}: {msg}"));
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return Decode::Failed;
+            }
+
+            "response.failed" => {
+                let message = event
+                    .pointer("/response/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("response failed");
+                let failure = ProviderFailure::stream(format!("stream error: {message}"));
+                let _ = tx.send(ChatChunk::failed(failure)).await;
+                return Decode::Failed;
+            }
+
+            "response.reasoning_summary_text.delta" => {
+                if let Some(text) = event.get("delta").and_then(Value::as_str) {
+                    let _ = tx.send(ChatChunk::thinking(text.to_owned())).await;
+                }
+            }
+
+            _ => {}
+        }
+        Decode::More
+    }
 }
 
 #[cfg(test)]

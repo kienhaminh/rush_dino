@@ -11,12 +11,15 @@ use tokio::sync::mpsc;
 
 use rushdino_common::{AppError, Result};
 
-use crate::types::{ChatChunk, ChatRequest, ChatResponse, OpenAIAuth};
+use crate::types::{ChatChunk, ChatRequest, ChatResponse, OpenAIAuth, ThinkingLevel};
 
 use super::responses_shared::{
     convert_responses_messages, convert_responses_tools, extract_system_prompt,
     process_responses_stream, ConvertResponsesMessagesOptions,
 };
+
+#[path = "codex_websocket.rs"]
+mod websocket;
 
 const CODEX_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 const JWT_AUTH_CLAIM: &str = "https://api.openai.com/auth";
@@ -97,6 +100,41 @@ pub struct CodexResponsesProvider {
     auth: OpenAIAuth,
 }
 
+const ROUTING_HINT: &str = "x-codex-routing-hint";
+
+// Codex sends this advisory hint before the backend sees the request body.
+// Derive it from each payload so a Standard retry cannot retain Fast routing.
+fn routing_hint(body: &Value) -> Option<String> {
+    let model = body.get("model")?.as_str()?;
+    if model.is_empty()
+        || !model
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    {
+        return None;
+    }
+    let tier = if body.get("service_tier").and_then(Value::as_str) == Some("priority") {
+        ";tier=priority"
+    } else {
+        ""
+    };
+    Some(format!("model={model}{tier}"))
+}
+
+fn computer_session(key: &str) -> bool {
+    key.strip_prefix("computer-use:")
+        .is_some_and(|id| !id.is_empty())
+}
+
+fn retry_standard(body: &mut Value, failure: &rushdino_common::ProviderFailure) -> bool {
+    if failure.http_status != Some(400) || !failure.message.contains("service_tier") {
+        return false;
+    }
+    body.as_object_mut()
+        .and_then(|fields| fields.remove("service_tier"))
+        .is_some()
+}
+
 impl CodexResponsesProvider {
     #[cfg(test)]
     pub fn new(model: String, access_token: String) -> Self {
@@ -155,12 +193,6 @@ impl CodexResponsesProvider {
             &opts,
         );
 
-        let is_reasoning = request
-            .thinking_level
-            .as_ref()
-            .and_then(|l| l.openai_reasoning_effort())
-            .is_some();
-
         // Guard: OpenAI Responses API rejects empty `input` arrays with
         // "missing_required_parameter". Ensure at least one user input exists.
         let messages = if messages.is_empty() {
@@ -193,15 +225,29 @@ impl CodexResponsesProvider {
             }
         }
 
-        if is_reasoning {
-            let effort = request
-                .thinking_level
-                .as_ref()
-                .and_then(|l| l.openai_reasoning_effort())
-                .unwrap_or("medium");
+        if let Some(effort) = request
+            .thinking_level
+            .as_ref()
+            .and_then(ThinkingLevel::openai_reasoning_effort)
+        {
             body["reasoning"] = json!({ "effort": effort, "summary": "auto" });
+        } else if matches!(request.thinking_level, Some(ThinkingLevel::Off))
+            && request
+                .tools
+                .as_ref()
+                .is_some_and(|tools| !tools.is_empty())
+            && cache_key.as_deref().is_some_and(computer_session)
+            && matches!(model_id.as_str(), "gpt-6-luna" | "gpt-5.6-luna")
+        {
+            // Luna has no off setting. Keep its default for tool-free safety reviews.
+            body["reasoning"] = json!({ "effort": "low" });
         }
 
+        // Fast consumes more quota. Only desktop decisions and their dedicated
+        // reviews use it, and only on the Codex model that advertises Fast.
+        if model_id == "gpt-6-luna" && cache_key.as_deref().is_some_and(computer_session) {
+            body["service_tier"] = json!("priority");
+        }
         if let Some(key) = cache_key {
             body["prompt_cache_key"] = json!(key);
         }
@@ -209,30 +255,77 @@ impl CodexResponsesProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
+        self.stream_with_window(request, None).await
+    }
+
+    pub async fn stream_with_window(
+        &self,
+        request: ChatRequest,
+        window: Option<Box<dyn crate::WindowFeed>>,
+    ) -> Result<mpsc::Receiver<ChatChunk>> {
         let access_token = self.auth.oauth_token().await?;
         let account_id = extract_account_id(&access_token)?;
         let (tx, rx) = mpsc::channel(128);
 
         let cache_key = request.prompt_cache_key.clone();
-        let body = self.request_body(request);
+        let mut body = self.request_body(request);
         let client = self.client.clone();
         let url = self.url.clone();
 
         let call_start = tokio::time::Instant::now();
         crate::spawn_stream(tx.clone(), async move {
-            let request = client
-                .post(url)
-                .bearer_auth(&access_token)
-                .header("chatgpt-account-id", &account_id)
-                .header("OpenAI-Beta", "responses=experimental")
-                .header("originator", "pi")
-                .header("accept", "text/event-stream");
-            // The ChatGPT backend routes a session to the machine holding its prompt cache.
-            let request = match &cache_key {
-                Some(key) => request.header("session_id", key),
-                None => request,
+            if let Some(session) = cache_key.as_deref().filter(|key| computer_session(key)) {
+                // The Codex backend can report "default" even for a Fast request.
+                // Record the selection independently of response metadata.
+                tracing::debug!(
+                    requested_tier = body
+                        .get("service_tier")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("standard"),
+                    "Codex computer request"
+                );
+                if websocket::stream(
+                    &url,
+                    (&access_token, &account_id),
+                    session,
+                    window,
+                    &mut body,
+                    &tx,
+                    call_start,
+                )
+                .await
+                {
+                    return;
+                }
+                tracing::debug!("Using HTTP for Codex computer request");
+            }
+            let send = |payload: &Value| {
+                let mut request = client
+                    .post(&url)
+                    .bearer_auth(&access_token)
+                    .header("chatgpt-account-id", &account_id)
+                    .header("OpenAI-Beta", "responses=experimental")
+                    .header("originator", "pi")
+                    .header("accept", "text/event-stream");
+                if let Some(key) = &cache_key {
+                    request = request.header("session_id", key);
+                }
+                if let Some(hint) = routing_hint(payload) {
+                    request = request.header(ROUTING_HINT, hint);
+                }
+                crate::http::send_stream(request.json(payload), call_start)
             };
-            let response = match crate::http::send_stream(request.json(&body), call_start).await {
+            let mut response = send(&body).await;
+            // Only retry a rejected parameter before the stream starts. Never
+            // replay partial output or turn quota failures into extra requests.
+            if response
+                .as_ref()
+                .is_err_and(|error| retry_standard(&mut body, error))
+            {
+                tracing::debug!("Codex rejected Fast, retrying at standard speed");
+                response = send(&body).await;
+            }
+            let response = match response {
                 Ok(r) => r,
                 Err(e) => {
                     let _ = tx.send(ChatChunk::failed(e)).await;

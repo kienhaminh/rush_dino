@@ -30,6 +30,16 @@ impl StreamWatchdog {
         self.deadline = Instant::now() + STREAM_IDLE_TIMEOUT;
     }
 
+    pub(crate) async fn wait<T>(
+        &self,
+        next: impl std::future::Future<Output = T>,
+    ) -> Result<T, ProviderFailure> {
+        match timeout_at(self.deadline, next).await {
+            Ok(item) if Instant::now() < self.deadline => Ok(item),
+            _ => Err(self.failure()),
+        }
+    }
+
     fn failure(&self) -> ProviderFailure {
         ProviderFailure::stalled(
             self.started,
@@ -48,8 +58,8 @@ impl StreamWatchdog {
     where
         S: Stream<Item = reqwest::Result<T>> + Unpin,
     {
-        match timeout_at(self.deadline, stream.next()).await {
-            Ok(Some(Ok(chunk))) if Instant::now() < self.deadline => Some(Ok(chunk)),
+        match self.wait(stream.next()).await {
+            Ok(Some(Ok(chunk))) => Some(Ok(chunk)),
             Ok(Some(Err(error))) if !error.is_timeout() => Some(Err(ProviderFailure::stream(
                 format!("stream dropped: {error}"),
             ))),

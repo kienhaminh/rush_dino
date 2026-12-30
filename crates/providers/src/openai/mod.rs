@@ -130,8 +130,16 @@ impl OpenAIHybridProvider {
     }
 
     pub async fn stream_chat(&self, request: ChatRequest) -> Result<mpsc::Receiver<ChatChunk>> {
+        self.stream_with_window(request, None).await
+    }
+
+    pub async fn stream_with_window(
+        &self,
+        request: ChatRequest,
+        window: Option<Box<dyn crate::WindowFeed>>,
+    ) -> Result<mpsc::Receiver<ChatChunk>> {
         match &self.backend {
-            OpenAIBackend::Codex(p) => p.stream_chat(request).await,
+            OpenAIBackend::Codex(p) => p.stream_with_window(request, window).await,
             #[cfg(feature = "test-support")]
             OpenAIBackend::TestMock {
                 base_url,
