@@ -474,7 +474,7 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
 
 #[test]
 fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
-    let tools = [
+    let available = [
         "bash",
         "runtime",
         "build",
@@ -482,10 +482,11 @@ fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
         "read",
         "generate_image",
         "view_image",
-    ]
-    .into_iter()
-    .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
-    .collect();
+    ];
+    let tools = available
+        .into_iter()
+        .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
+        .collect();
     let session = SessionToolContext::new(tools);
     for actor_is_main in [true, false] {
         let ctx = ToolContext {
@@ -502,7 +503,7 @@ fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
     }
     assert_eq!(
         context_tools::preview(&session, &ToolContext::default()).len(),
-        8
+        available.len()
     );
 }
 

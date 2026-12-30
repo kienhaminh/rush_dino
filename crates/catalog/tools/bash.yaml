@@ -3,8 +3,8 @@ description: >-
   Run shell builds and tests, create new workspace files, save complete documents in the workspace,
   edit or overwrite exact text, search source lines by regex,
   list files by pattern or extension, and render responsive HTML pages.
-  Write and run shell commands here, including `git` for clone, fetch, pull and push
-  and `gh` for GitHub issues, pull requests, PR comments and workflow runs.
+  Run `git` to push local Git branches, clone, fetch or pull from origin.
+  Run `gh` for GitHub issues, pull requests, PR comments and workflow runs.
   Inspect before edits. Check output and exit status. Use the returned ID for background process logs or wait.
   Never run coding CLIs on the server, even via scripts.
 fields:
