@@ -1,7 +1,5 @@
 //! The dual-era client against mock servers of each Streamable HTTP era: a stateless
-//! 2026-07-28 server and a 2025-06-18 server with sessions. The deprecated HTTP+SSE era is
-//! covered end to end by the server's `mcp_rediscovery` and `mcp_tool_failures` tests, which
-//! now reach it through the same fallback.
+//! 2026-07-28 server and a 2025-06-18 server with sessions.
 
 use std::{
     convert::Infallible,
@@ -11,7 +9,7 @@ use std::{
 
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{
         sse::{Event, Sse},
         IntoResponse, Response,
@@ -25,11 +23,10 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
 use super::{
-    call_once, connect, relist_after, tool_call_text, CallOutcome, ChangeWatch, Era, McpClient,
+    call_once, connect, relist_after, tool_call_text, CallOutcome, ChangeWatch, Era,
+    SessionCallError,
 };
-use crate::mcp_manager::{
-    auth::McpAuth, elicitation::Retry, legacy_sse::SessionCallError, streamable::RpcError,
-};
+use crate::mcp_manager::{auth::McpAuth, elicitation::Retry, streamable::RpcError};
 
 /// The text of a finished call.
 fn done(outcome: CallOutcome) -> String {
@@ -458,9 +455,6 @@ async fn falls_back_to_a_session_on_a_2025_server() {
 
     // The server forgets the session: the call reports it, and a fresh call starts a new one.
     *mock.session.lock().unwrap() = Some("restarted".into());
-    let McpClient::Streamable(_) = &client else {
-        panic!("a Streamable HTTP client");
-    };
     assert!(matches!(
         client.call_tool("lookup", &[], json!({}), None).await,
         Err(SessionCallError::SessionClosed)
@@ -484,6 +478,26 @@ async fn falls_back_to_a_session_on_a_2025_server() {
 
 // --- Era signals ------------------------------------------------------------------------
 
+#[tokio::test]
+async fn rejected_initialization_does_not_trigger_a_get() {
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&methods);
+    let url = serve(Router::new().route(
+        "/mcp",
+        axum::routing::any(move |method: Method| {
+            seen.lock().unwrap().push(method);
+            async { StatusCode::METHOD_NOT_ALLOWED }
+        }),
+    ))
+    .await;
+    assert!(
+        connect(&reqwest::Client::new(), &config(&url), &auth(), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(*methods.lock().unwrap(), [Method::POST, Method::POST]);
+}
+
 #[test]
 fn tells_modern_errors_from_legacy_answers() {
     let rpc = |status: u16, code: i64| RpcError::Rpc {
@@ -506,9 +520,9 @@ fn tells_modern_errors_from_legacy_answers() {
     assert!(rpc(400, -32000).means_legacy_server(), "missing session");
     assert!(rpc(200, -32601).means_legacy_server(), "no server/discover");
     assert!(http(405).means_legacy_server());
-    assert!(http(404).means_no_streamable_endpoint());
+    assert!(http(404).means_legacy_server());
     assert!(!http(401).means_legacy_server(), "auth is not an era");
-    assert!(!http(500).means_no_streamable_endpoint());
+    assert!(!http(500).means_legacy_server());
 }
 
 #[test]

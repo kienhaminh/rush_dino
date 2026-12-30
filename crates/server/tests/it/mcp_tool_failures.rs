@@ -1,8 +1,7 @@
-//! MCP tool calls that fail, against a mock MCP server (SSE + JSON-RPC).
+//! MCP tool calls that fail, against a mock Streamable HTTP MCP server.
 //!
 //! - HTTP 429 on `tools/call` reaches the model as `rate_limited` with a
-//!   `Next:` line, and the tool is refused for the rest of the turn without
-//!   reaching the server.
+//!   `Next:` line and allows another call in the same turn.
 //! - A `tools/call` result with `isError: true` reaches the model as a tool
 //!   error, not as a successful result.
 //! - A good call in a later turn returns the server's text.
@@ -14,23 +13,19 @@
 //!
 //! Writes `mcp_tool_failures.json` to `$CARGO_TARGET_TMPDIR`.
 use std::{
-    collections::HashMap,
-    convert::Infallible,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::StatusCode,
-    response::sse::{Event, Sse},
-    routing::{get, post},
+    response::{IntoResponse, Response},
+    routing::post,
     Json, Router,
 };
-use futures::{Stream, StreamExt};
 use rushdino_common::McpServerConfig;
 use serde_json::{json, Value};
-use tokio::sync::mpsc;
 
 use crate::support::{
     server::write_artifact,
@@ -42,69 +37,39 @@ const TOOL: &str = "probe__lookup";
 
 #[derive(Clone, Default)]
 struct McpMock {
-    sessions: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
+    discoveries: Arc<Mutex<usize>>,
     /// The `query` of every `tools/call`, in order.
     calls: Arc<Mutex<Vec<String>>>,
 }
 
-async fn mcp_sse(
-    State(mock): State<McpMock>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let session = uuid::Uuid::new_v4().simple().to_string();
-    let (tx, rx) = mpsc::unbounded_channel();
-    mock.sessions.lock().unwrap().insert(session.clone(), tx);
-    let endpoint = futures::stream::once(async move {
-        Ok(Event::default()
-            .event("endpoint")
-            .data(format!("/messages?sessionId={session}")))
-    });
-    let replies = futures::stream::unfold(rx, |mut rx| async move {
-        let reply: Value = rx.recv().await?;
-        Some((
-            Ok(Event::default().event("message").data(reply.to_string())),
-            rx,
-        ))
-    });
-    Sse::new(endpoint.chain(replies))
-}
-
-async fn mcp_message(
-    State(mock): State<McpMock>,
-    Query(query): Query<HashMap<String, String>>,
-    Json(request): Json<Value>,
-) -> StatusCode {
+async fn mcp_message(State(mock): State<McpMock>, Json(request): Json<Value>) -> Response {
     let result = match request["method"].as_str() {
-        Some("initialize") => json!({
-            "protocolVersion": "2024-11-05",
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "probe", "version": "1"},
-        }),
+        Some("server/discover") => {
+            *mock.discoveries.lock().unwrap() += 1;
+            json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}})
+        }
         Some("tools/list") => json!({"tools": [{
             "name": "lookup",
             "description": "Look up a probe record.",
             "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
-                    "annotations": {"readOnlyHint": true},
+            "annotations": {"readOnlyHint": true},
         }]}),
-        Some("notifications/initialized") => return StatusCode::ACCEPTED,
-        _ => {
+        Some("tools/call") => {
             let asked = request["params"]["arguments"]["query"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
             mock.calls.lock().unwrap().push(asked.clone());
             match asked.as_str() {
-                "busy" => return StatusCode::TOO_MANY_REQUESTS,
+                "busy" => return StatusCode::TOO_MANY_REQUESTS.into_response(),
                 "broken" => json!({"isError": true,
                     "content": [{"type": "text", "text": "lookup failed: record locked"}]}),
                 _ => json!({"content": [{"type": "text", "text": "probe record 7"}]}),
             }
         }
+        _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    let sessions = mock.sessions.lock().unwrap();
-    if let Some(tx) = query.get("sessionId").and_then(|id| sessions.get(id)) {
-        let _ = tx.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
-    }
-    StatusCode::ACCEPTED
+    Json(json!({"jsonrpc":"2.0","id":request["id"],"result":result})).into_response()
 }
 
 fn lookup(query: &str) -> (&'static str, Value) {
@@ -121,15 +86,14 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
     let mcp = McpMock::default();
     let base = serve(
         Router::new()
-            .route("/sse", get(mcp_sse))
-            .route("/messages", post(mcp_message))
+            .route("/mcp", post(mcp_message))
             .with_state(mcp.clone()),
     )
     .await;
     let h = ToolHarness::start(home.path(), |config| {
         config.mcp_servers = vec![McpServerConfig {
             name: "probe".to_owned(),
-            url: format!("{base}/sse"),
+            url: format!("{base}/mcp"),
             auth_header: None,
             ..Default::default()
         }];
@@ -174,9 +138,9 @@ async fn mcp_failures_reach_the_model_with_their_kind() {
     // A connector's result is written outside the workspace; a failure is the server's own.
     assert_eq!(outside_body(&good), "probe record 7");
     assert_eq!(
-        mcp.sessions.lock().unwrap().len(),
+        *mcp.discoveries.lock().unwrap(),
         1,
-        "tool calls should reuse the persistent MCP SSE session"
+        "tool calls should reuse the existing MCP client"
     );
 
     write_artifact(

@@ -92,15 +92,6 @@ impl RpcError {
         }
     }
 
-    /// 400, 404 or 405: what an HTTP+SSE server answers to a POST on its stream URL.
-    pub(super) fn means_no_streamable_endpoint(&self) -> bool {
-        match self {
-            _ if self.is_modern() => false,
-            Self::Rpc { status, .. } | Self::Http { status, .. } => is_fallback_status(*status),
-            Self::SessionExpired | Self::SignInRequired(_) | Self::Other(_) => false,
-        }
-    }
-
     /// The versions an `UnsupportedProtocolVersionError` says the server supports.
     pub(super) fn supported_versions(&self) -> Option<Vec<String>> {
         let Self::Rpc {
@@ -339,7 +330,7 @@ impl StreamableClient {
         let mut sse = SseReader::new(response.bytes_stream());
         let acknowledged = tokio::time::timeout(MCP_POST_TIMEOUT, async {
             loop {
-                let Some((_, data)) = sse.next_event().await? else {
+                let Some(data) = sse.next_event().await? else {
                     return Ok::<_, anyhow::Error>(None);
                 };
                 let Ok(message) = serde_json::from_str::<Value>(&data) else {
@@ -396,7 +387,7 @@ impl StreamableClient {
         stream: &mut ChangeStream,
     ) -> anyhow::Result<()> {
         loop {
-            let Some((_, data)) = stream.sse.next_event().await? else {
+            let Some(data) = stream.sse.next_event().await? else {
                 return Err(anyhow::anyhow!("MCP change stream closed"));
             };
             let Ok(message) = serde_json::from_str::<Value>(&data) else {
@@ -468,7 +459,7 @@ impl StreamableClient {
         }
         let mut sse = SseReader::new(response.bytes_stream());
         loop {
-            let Some((_, data)) = sse.next_event().await.map_err(RpcError::Other)? else {
+            let Some(data) = sse.next_event().await.map_err(RpcError::Other)? else {
                 return Err(RpcError::other(anyhow::anyhow!(
                     "the MCP server closed the response stream before answering"
                 )));

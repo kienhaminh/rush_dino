@@ -1,10 +1,5 @@
-use std::time::Duration;
-
 use bytes::Bytes;
 use futures::StreamExt;
-use serde_json::Value;
-
-const SSE_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Wraps a streaming reqwest response and parses Server-Sent Events.
 pub(super) struct SseReader {
@@ -27,8 +22,8 @@ impl SseReader {
     }
 
     /// Read bytes until a complete SSE event (terminated by `\n\n` or `\r\n\r\n`) is found.
-    /// Returns `(event_type, data)` or `None` on stream end.
-    pub(super) async fn next_event(&mut self) -> anyhow::Result<Option<(String, String)>> {
+    /// Returns event data or `None` on stream end.
+    pub(super) async fn next_event(&mut self) -> anyhow::Result<Option<String>> {
         loop {
             if let Some((pos, delim_len)) = find_event_boundary(&self.buffer) {
                 let raw_bytes: Vec<u8> = self.buffer.drain(..pos).collect();
@@ -36,13 +31,10 @@ impl SseReader {
                 let raw = std::str::from_utf8(&raw_bytes)
                     .map_err(|e| anyhow::anyhow!("SSE non-UTF8 event: {e}"))?;
 
-                let mut event_type = String::from("message");
                 let mut data = String::new();
 
                 for line in raw.lines() {
-                    if let Some(val) = line.strip_prefix("event:") {
-                        event_type = val.trim().to_owned();
-                    } else if let Some(val) = line
+                    if let Some(val) = line
                         .strip_prefix("data: ")
                         .or_else(|| line.strip_prefix("data:"))
                     {
@@ -54,7 +46,7 @@ impl SseReader {
                 }
 
                 if !data.is_empty() {
-                    return Ok(Some((event_type, data)));
+                    return Ok(Some(data));
                 }
                 continue;
             }
@@ -67,33 +59,6 @@ impl SseReader {
                 }
             }
         }
-    }
-
-    /// Block until an SSE event whose JSON payload contains `"id": <id>` arrives or times out.
-    /// Returns the full parsed JSON value of the event data.
-    pub(super) async fn wait_for_id(&mut self, id: u64) -> anyhow::Result<Value> {
-        tokio::time::timeout(SSE_WAIT_TIMEOUT, async {
-            loop {
-                match self.next_event().await? {
-                    None => {
-                        return Err(anyhow::anyhow!(
-                            "SSE stream closed before receiving id={id}"
-                        ));
-                    }
-                    Some((_evt, data)) => {
-                        let v = match serde_json::from_str::<Value>(&data) {
-                            Ok(v) => v,
-                            Err(_) => continue,
-                        };
-                        if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
-                            return Ok(v);
-                        }
-                    }
-                }
-            }
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!("timed out waiting for SSE response id={id}"))?
     }
 }
 
@@ -127,12 +92,10 @@ mod tests {
         let mut reader = SseReader::new(futures::stream::iter(chunks));
 
         let first = reader.next_event().await.unwrap().unwrap();
-        assert_eq!(first.0, "message");
-        assert_eq!(first.1, "{\"txt\":\"café\"}");
+        assert_eq!(first, "{\"txt\":\"café\"}");
 
         let second = reader.next_event().await.unwrap().unwrap();
-        assert_eq!(second.0, "message");
-        assert_eq!(second.1, "second");
+        assert_eq!(second, "second");
 
         assert!(reader.next_event().await.unwrap().is_none());
     }

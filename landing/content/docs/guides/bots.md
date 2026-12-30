@@ -121,6 +121,8 @@ A bot starts with the current conversation and a small set of tools for that env
 
 Open **Settings → Connectors**. Choose **Apps** to add a listed service such as Gmail or GitHub, or **MCP servers** to add a server by address. Each tab remembers its own search while you switch between them.
 
+For MCP, enter the server’s Streamable HTTP endpoint (usually `/mcp`). If a connection uses the older HTTP+SSE transport, switch it to the Streamable HTTP endpoint provided by the service.
+
 Connected tools are available to every bot. Use the menu beside a connection to manage it or remove it.
 
 ## Peer coordination & live awareness

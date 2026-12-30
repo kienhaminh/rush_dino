@@ -1,5 +1,5 @@
 //! MCP tool-set changes are picked up without a config change or restart.
-//! A mock MCP server (SSE + JSON-RPC) keeps its sessions open and can send
+//! A Streamable HTTP mock keeps a subscription open and can send
 //! `notifications/tools/list_changed` or go down; a mock provider records turns:
 //! - added tools can be discovered and loaded live;
 //! - a notification with an unchanged set keeps the loaded `tools` bytes;
@@ -17,7 +17,6 @@ use crate::support::text_of;
 use crate::support::{signed, signed::serve};
 
 use std::{
-    collections::HashMap,
     convert::Infallible,
     path::Path,
     sync::{
@@ -28,16 +27,15 @@ use std::{
 };
 
 use axum::{
-    extract::{Query, State},
+    extract::State,
     http::StatusCode,
     response::{
         sse::{Event, Sse},
         IntoResponse, Response,
     },
-    routing::{get, post},
+    routing::post,
     Json, Router,
 };
-use futures::StreamExt;
 use rushdino_common::{
     config::{AuthMethod, ProfileSecrets, Provider, ProviderProfile},
     AppConfig, CredentialsConfig, McpServerConfig,
@@ -50,7 +48,7 @@ const SECRET: &str = "mcp-rediscovery-operator-secret";
 #[derive(Clone, Default)]
 struct McpMock {
     tools: Arc<Mutex<Vec<Value>>>,
-    sessions: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>,
+    listener: Arc<Mutex<Option<mpsc::UnboundedSender<Value>>>>,
     lists: Arc<AtomicUsize>,
     down: Arc<AtomicBool>,
 }
@@ -71,65 +69,57 @@ impl McpMock {
     }
 
     fn notify_list_changed(&self) {
-        for tx in self.sessions.lock().unwrap().values() {
-            let _ =
-                tx.send(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}));
-        }
+        self.listener
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("active subscription")
+            .send(json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}))
+            .unwrap();
     }
 
     fn go_down(&self) {
         self.down.store(true, Ordering::SeqCst);
-        self.sessions.lock().unwrap().clear();
+        *self.listener.lock().unwrap() = None;
     }
 }
 
-async fn mcp_sse(State(mock): State<McpMock>) -> Response {
-    if mock.down.load(Ordering::SeqCst) {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    let session = uuid::Uuid::new_v4().simple().to_string();
+fn subscribe(mock: &McpMock, id: &Value) -> Response {
     let (tx, rx) = mpsc::unbounded_channel();
-    mock.sessions.lock().unwrap().insert(session.clone(), tx);
-    let endpoint = futures::stream::once(async move {
-        Ok::<_, Infallible>(
-            Event::default()
-                .event("endpoint")
-                .data(format!("/messages?sessionId={session}")),
-        )
-    });
+    tx.send(
+        json!({"jsonrpc": "2.0", "method": "notifications/subscriptions/acknowledged",
+        "params": {"_meta": {"io.modelcontextprotocol/subscriptionId": id},
+                   "notifications": {"toolsListChanged": true}}}),
+    )
+    .unwrap();
+    *mock.listener.lock().unwrap() = Some(tx);
     let messages = futures::stream::unfold(rx, |mut rx| async move {
         let message: Value = rx.recv().await?;
         Some((
-            Ok(Event::default().event("message").data(message.to_string())),
+            Ok::<_, Infallible>(Event::default().event("message").data(message.to_string())),
             rx,
         ))
     });
-    Sse::new(endpoint.chain(messages)).into_response()
+    Sse::new(messages).into_response()
 }
 
-async fn mcp_message(
-    State(mock): State<McpMock>,
-    Query(query): Query<HashMap<String, String>>,
-    Json(request): Json<Value>,
-) -> StatusCode {
+async fn mcp_message(State(mock): State<McpMock>, Json(request): Json<Value>) -> Response {
+    if mock.down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let result = match request["method"].as_str() {
-        Some("initialize") => json!({
-            "protocolVersion": "2024-11-05",
+        Some("server/discover") => json!({
+            "supportedVersions": ["2026-07-28"],
             "capabilities": {"tools": {"listChanged": true}},
-            "serverInfo": {"name": "probe", "version": "1"},
         }),
+        Some("subscriptions/listen") => return subscribe(&mock, &request["id"]),
         Some("tools/list") => {
             mock.lists.fetch_add(1, Ordering::SeqCst);
             json!({"tools": mock.tools.lock().unwrap().clone()})
         }
-        Some("notifications/initialized") => return StatusCode::ACCEPTED,
         _ => json!({"content": [{"type": "text", "text": "ok"}]}),
     };
-    let sessions = mock.sessions.lock().unwrap();
-    if let Some(tx) = query.get("sessionId").and_then(|id| sessions.get(id)) {
-        let _ = tx.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
-    }
-    StatusCode::ACCEPTED
+    Json(json!({"jsonrpc":"2.0","id":request["id"],"result":result})).into_response()
 }
 
 #[derive(Clone, Default)]
@@ -268,8 +258,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     mcp.set_tools(&["lookup"]);
     let mcp_base = serve(
         Router::new()
-            .route("/sse", get(mcp_sse))
-            .route("/messages", post(mcp_message))
+            .route("/mcp", post(mcp_message))
             .with_state(mcp.clone()),
     )
     .await;
@@ -297,7 +286,7 @@ async fn mcp_tool_set_changes_are_picked_up_live() {
     });
     config.mcp_servers = vec![McpServerConfig {
         name: "probe".to_owned(),
-        url: format!("{mcp_base}/sse"),
+        url: format!("{mcp_base}/mcp"),
         auth_header: None,
         ..Default::default()
     }];

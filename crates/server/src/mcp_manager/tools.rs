@@ -17,11 +17,10 @@ use rushdino_common::{models::DESKTOP_CONVERSATION_ID, AppError, ProviderFailure
 
 use super::{
     auth::SignInRequired,
-    client::{call_once, CallOutcome, McpDiscoveredTool},
+    client::{call_once, CallOutcome, McpDiscoveredTool, SessionCallError},
     elicitation::{
         form_for, Asker, InputRequired, Outcome, Reading, Retry, MAX_ASKS_PER_QUESTION, MAX_ROUNDS,
     },
-    legacy_sse::SessionCallError,
     tool_headers::HeaderParam,
     McpConnectionStatus, McpServerState,
 };

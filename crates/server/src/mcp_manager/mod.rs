@@ -1,13 +1,12 @@
 //! McpManager: connects to external MCP servers, discovers their tools, and registers them
 //! into the agent ToolRegistry as callable tools.
 //!
-//! A server URL may speak any MCP revision (see [`client`]): stateless Streamable HTTP
-//! (2026-07-28), Streamable HTTP with sessions (2025-03-26 to 2025-11-25), or the deprecated
-//! HTTP+SSE transport (2024-11-05). Per server, a watcher:
-//!   1. finds the transport, starting from the one that answered last time;
+//! Streamable HTTP supports stateless servers (2026-07-28) and sessions (2025-03-26 to
+//! 2025-11-25). Per server, a watcher:
+//!   1. negotiates the protocol, starting with the last successful handshake;
 //!   2. lists the tools (every page) and publishes them as `{server}__{tool}`;
 //!   3. waits for `notifications/tools/list_changed` on `subscriptions/listen`, the legacy
-//!      GET stream or the HTTP+SSE stream, or for the server's `ttlMs` when it sends none,
+//!      GET stream, or a timer when the server sends no notifications,
 //!      then lists again; a lost or failed server keeps its last tool set and is retried
 //!      with backoff.
 //!
@@ -20,7 +19,6 @@ mod auth;
 mod client;
 pub(crate) mod connectors;
 mod elicitation;
-mod legacy_sse;
 pub(crate) mod oauth;
 mod pins;
 mod sse;
@@ -106,7 +104,7 @@ struct McpServerState {
     tools: Vec<McpDiscoveredTool>,
     last_seen_at: Option<Instant>,
     client: Option<McpClient>,
-    /// The transport that answered last, so reconnects and one-off calls start there.
+    /// The protocol family that answered last, so reconnects and one-off calls start there.
     era: Option<Era>,
     protocol_version: Option<String>,
     auth: McpAuth,
@@ -605,8 +603,7 @@ async fn watch_server(
     }
 }
 
-/// Takes a connection out of the server's state when its watcher moves on, and fails the
-/// calls still waiting on it.
+/// Takes a connection out of the server's state when its watcher moves on.
 struct ClientGuard {
     state: Arc<RwLock<HashMap<String, McpServerState>>>,
     name: String,
@@ -626,6 +623,5 @@ impl Drop for ClientGuard {
                 }
             }
         }
-        self.client.close();
     }
 }

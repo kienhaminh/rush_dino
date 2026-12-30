@@ -12,6 +12,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 * Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
 * Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
 
+* Connectors: MCP servers now require Streamable HTTP instead of legacy HTTP+SSE.
+
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
 
 * Desktop: removed the pointer above the macOS menu bar panel.

@@ -1,6 +1,5 @@
-//! One MCP server, whatever revision it speaks. [`connect`] finds the transport the way the
-//! 2026-07-28 spec asks a dual-era client to: a stateless `server/discover` first, then a
-//! legacy Streamable HTTP `initialize`, then the deprecated HTTP+SSE stream.
+//! Streamable HTTP negotiation starts with stateless `server/discover`, then tries
+//! `initialize` for servers that use sessions.
 
 use std::{sync::Arc, time::Duration};
 
@@ -10,16 +9,14 @@ use tracing::{debug, warn};
 use rushdino_common::{AppError, McpServerConfig, ProviderFailure};
 
 use super::{
-    auth::{AuthError, McpAuth},
+    auth::McpAuth,
     elicitation::{InputRequired, Retry},
-    legacy_sse::{self, McpSession, SessionCallError},
-    sse::SseReader,
     streamable::{best_legacy_version, ChangeStream, RpcError, StreamableClient, MODERN_VERSION},
     tool_headers::{header_params, HeaderParam},
 };
 
 pub(super) const CLIENT_NAME: &str = "rushdino";
-pub(super) const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(60);
+const MCP_CALL_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) const MCP_POST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Upper bound on `tools/list` pages, so a server that keeps returning a cursor cannot loop.
 pub(super) const MAX_LIST_PAGES: usize = 50;
@@ -43,45 +40,31 @@ pub(super) struct McpDiscoveredTool {
     pub(super) headers: Vec<HeaderParam>,
 }
 
-/// The transport a server answered on, remembered so a reconnect starts there.
+/// The protocol family a server answered with, remembered so a reconnect starts there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Era {
     /// Stateless Streamable HTTP, 2026-07-28.
     Modern,
     /// Streamable HTTP with `initialize` and sessions, 2025-03-26 to 2025-11-25.
     LegacyHttp,
-    /// The deprecated HTTP+SSE transport, 2024-11-05.
-    LegacySse,
+}
+
+pub(super) enum SessionCallError {
+    SessionClosed,
+    Other(anyhow::Error),
 }
 
 /// A live connection that can call tools.
 #[derive(Clone)]
-pub(super) enum McpClient {
-    Streamable(Arc<StreamableClient>),
-    LegacySse(Arc<McpSession>),
-}
+pub(super) struct McpClient(Arc<StreamableClient>);
 
 impl McpClient {
     pub(super) fn protocol_version(&self) -> String {
-        match self {
-            Self::Streamable(client) => client.protocol_version(),
-            Self::LegacySse(_) => "2024-11-05".to_owned(),
-        }
+        self.0.protocol_version()
     }
 
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Streamable(a), Self::Streamable(b)) => Arc::ptr_eq(a, b),
-            (Self::LegacySse(a), Self::LegacySse(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-
-    /// Fails the calls still waiting on a connection that is going away.
-    pub(super) fn close(&self) {
-        if let Self::LegacySse(session) = self {
-            session.fail_all_pending("MCP session closed");
-        }
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// `tools/call`; `retry` answers what the server asked on the previous try.
@@ -92,21 +75,14 @@ impl McpClient {
         arguments: Value,
         retry: Option<&Retry>,
     ) -> Result<CallOutcome, SessionCallError> {
-        match self {
-            Self::LegacySse(session) => session
-                .call_tool(tool_name, arguments)
-                .await
-                .map(CallOutcome::Done),
-            Self::Streamable(client) => {
-                match client
-                    .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
-                    .await
-                {
-                    Ok(result) => call_outcome(&result).map_err(SessionCallError::Other),
-                    Err(RpcError::SessionExpired) => Err(SessionCallError::SessionClosed),
-                    Err(err) => Err(SessionCallError::Other(into_anyhow(err))),
-                }
-            }
+        match self
+            .0
+            .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
+            .await
+        {
+            Ok(result) => call_outcome(&result).map_err(SessionCallError::Other),
+            Err(RpcError::SessionExpired) => Err(SessionCallError::SessionClosed),
+            Err(err) => Err(SessionCallError::Other(into_anyhow(err))),
         }
     }
 }
@@ -121,11 +97,6 @@ pub(super) struct Connected {
 
 /// How the watcher learns that a server's tool set changed.
 pub(super) enum ChangeWatch {
-    /// The HTTP+SSE stream, which also carries every response of the session.
-    LegacySse {
-        sse: SseReader,
-        session: Arc<McpSession>,
-    },
     /// `subscriptions/listen` (2026-07-28) or a legacy session's GET stream.
     Stream {
         stream: ChangeStream,
@@ -140,7 +111,6 @@ impl ChangeWatch {
     /// is lost.
     pub(super) async fn changed(&mut self) -> anyhow::Result<()> {
         match self {
-            Self::LegacySse { sse, session } => drive_legacy_sse(session, sse).await,
             Self::Stream { stream, client } => client.wait_for_tool_change(stream).await,
             Self::Relist(after) => {
                 tokio::time::sleep(*after).await;
@@ -150,38 +120,14 @@ impl ChangeWatch {
     }
 }
 
-/// Dispatches responses on an HTTP+SSE session and returns when the server reports a
-/// tool-set change; errors when the stream ends.
-async fn drive_legacy_sse(session: &McpSession, sse: &mut SseReader) -> anyhow::Result<()> {
-    loop {
-        let Some((_, data)) = sse.next_event().await? else {
-            return Err(anyhow::anyhow!("MCP session closed"));
-        };
-        let Ok(message) = serde_json::from_str::<Value>(&data) else {
-            continue;
-        };
-        if let Some(id) = message.get("id").and_then(Value::as_u64) {
-            session.resolve_pending(id, message);
-            continue;
-        }
-        if message["method"] == "notifications/tools/list_changed" {
-            return Ok(());
-        }
-    }
+struct Opened {
+    client: Arc<StreamableClient>,
+    era: Era,
+    /// The `server/discover` or `initialize` result.
+    handshake: Value,
 }
 
-/// What era detection found.
-enum Opened {
-    Streamable {
-        client: Arc<StreamableClient>,
-        era: Era,
-        /// The `server/discover` or `initialize` result.
-        handshake: Value,
-    },
-    LegacySse,
-}
-
-/// Finds the server's transport, starting from `hint` when a past connection found it.
+/// Negotiates the protocol, starting from the last successful handshake when known.
 async fn open(
     http: &reqwest::Client,
     config: &McpServerConfig,
@@ -195,7 +141,7 @@ async fn open(
             Ok((client, handshake)) => {
                 let versions = string_list(&handshake, "supportedVersions");
                 if versions.is_empty() || versions.iter().any(|v| v == MODERN_VERSION) {
-                    return Ok(Opened::Streamable {
+                    return Ok(Opened {
                         client,
                         era: Era::Modern,
                         handshake,
@@ -221,22 +167,14 @@ async fn open(
             Err(err) => return Err(into_anyhow(err)),
         }
     }
-    if hint != Some(Era::LegacySse) {
-        match StreamableClient::initialize(http, url, auth, legacy_version).await {
-            Ok((client, handshake)) => {
-                return Ok(Opened::Streamable {
-                    client,
-                    era: Era::LegacyHttp,
-                    handshake,
-                });
-            }
-            Err(err) if legacy_version.is_none() && err.means_no_streamable_endpoint() => {
-                debug!(server = %config.name, error = ?err, "mcp: no Streamable HTTP endpoint");
-            }
-            Err(err) => return Err(into_anyhow(err)),
-        }
-    }
-    Ok(Opened::LegacySse)
+    let (client, handshake) = StreamableClient::initialize(http, url, auth, legacy_version)
+        .await
+        .map_err(into_anyhow)?;
+    Ok(Opened {
+        client,
+        era: Era::LegacyHttp,
+        handshake,
+    })
 }
 
 /// Connects to a server, lists its tools and opens its change notifications.
@@ -246,23 +184,11 @@ pub(super) async fn connect(
     auth: &McpAuth,
     hint: Option<Era>,
 ) -> anyhow::Result<Connected> {
-    let (client, era, handshake) = match open(http, config, auth, hint).await? {
-        Opened::LegacySse => {
-            let header = legacy_header(auth).await?;
-            let (tools, sse, session) = legacy_sse::discover_tools(http, config, header).await?;
-            return Ok(Connected {
-                client: McpClient::LegacySse(Arc::clone(&session)),
-                era: Era::LegacySse,
-                tools,
-                watch: ChangeWatch::LegacySse { sse, session },
-            });
-        }
-        Opened::Streamable {
-            client,
-            era,
-            handshake,
-        } => (client, era, handshake),
-    };
+    let Opened {
+        client,
+        era,
+        handshake,
+    } = open(http, config, auth, hint).await?;
     let (listed, ttl_ms) = client.list_tools().await.map_err(into_anyhow)?;
     let tools = parse_tools(&config.name, &listed, client.is_modern());
     let announces_changes =
@@ -283,7 +209,7 @@ pub(super) async fn connect(
         None => ChangeWatch::Relist(relist_after(ttl_ms)),
     };
     Ok(Connected {
-        client: McpClient::Streamable(client),
+        client: McpClient(client),
         era,
         tools,
         watch,
@@ -302,21 +228,12 @@ pub(super) async fn call_once(
     arguments: Value,
     retry: Option<&Retry>,
 ) -> anyhow::Result<CallOutcome> {
-    match open(http, config, auth, hint).await? {
-        Opened::Streamable { client, .. } => {
-            let result = client
-                .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
-                .await
-                .map_err(into_anyhow)?;
-            call_outcome(&result)
-        }
-        Opened::LegacySse => {
-            let header = legacy_header(auth).await?;
-            legacy_sse::call_mcp_tool(http, &config.url, header.as_deref(), tool_name, arguments)
-                .await
-                .map(CallOutcome::Done)
-        }
-    }
+    let Opened { client, .. } = open(http, config, auth, hint).await?;
+    let result = client
+        .call_tool(tool_name, headers, arguments, retry, MCP_CALL_TIMEOUT)
+        .await
+        .map_err(into_anyhow)?;
+    call_outcome(&result)
 }
 
 /// What a `tools/call` came back with.
@@ -329,20 +246,11 @@ pub(super) enum CallOutcome {
 }
 
 /// A `tools/call` result as an outcome; `isError` is an error.
-pub(super) fn call_outcome(result: &Value) -> anyhow::Result<CallOutcome> {
+fn call_outcome(result: &Value) -> anyhow::Result<CallOutcome> {
     match InputRequired::from_result(result) {
         Some(needed) => needed.map(CallOutcome::NeedsInput),
         None => tool_call_text(result).map(CallOutcome::Done),
     }
-}
-
-/// The header of an HTTP+SSE session, fixed for its life: an expired token fails the session
-/// and the reconnect brings a fresh one.
-async fn legacy_header(auth: &McpAuth) -> anyhow::Result<Option<String>> {
-    auth.header().await.map_err(|err| match err {
-        AuthError::SignInRequired(reason) => anyhow::Error::new(reason),
-        AuthError::Other(err) => err,
-    })
 }
 
 fn relist_after(ttl_ms: Option<u64>) -> Duration {
@@ -373,11 +281,7 @@ fn no_common_version(server: &str, supported: &[String]) -> anyhow::Error {
 
 /// The tools of a `tools/list` result. On 2026-07-28 Streamable HTTP a tool with an invalid
 /// `x-mcp-header` annotation is left out, as the spec requires.
-pub(super) fn parse_tools(
-    server: &str,
-    tools: &[Value],
-    check_headers: bool,
-) -> Vec<McpDiscoveredTool> {
+fn parse_tools(server: &str, tools: &[Value], check_headers: bool) -> Vec<McpDiscoveredTool> {
     tools
         .iter()
         .filter_map(|tool| {
@@ -416,7 +320,7 @@ pub(super) fn parse_tools(
 
 /// The text a `tools/call` result hands the model: its text content, or its structured
 /// content when it has no text. `isError` and an unanswered request for input are errors.
-pub(super) fn tool_call_text(result: &Value) -> anyhow::Result<String> {
+fn tool_call_text(result: &Value) -> anyhow::Result<String> {
     if result.get("resultType").and_then(Value::as_str) == Some("input_required") {
         return Err(anyhow::anyhow!(
             "the MCP server needs the operator's input (such as an approval) before it runs \
@@ -445,7 +349,7 @@ pub(super) fn tool_call_text(result: &Value) -> anyhow::Result<String> {
 }
 
 /// A failed request as a tool error: HTTP failures keep their kind (a 429 is rate limiting).
-pub(super) fn into_anyhow(err: RpcError) -> anyhow::Error {
+fn into_anyhow(err: RpcError) -> anyhow::Error {
     match err {
         RpcError::Rpc {
             status,
@@ -470,22 +374,6 @@ pub(super) fn into_anyhow(err: RpcError) -> anyhow::Error {
         RpcError::SignInRequired(reason) => anyhow::Error::new(reason),
         RpcError::Other(err) => err,
     }
-}
-
-/// A non-success MCP response as a typed failure, so tool errors carry its kind.
-pub(super) async fn http_failure(resp: reqwest::Response) -> anyhow::Error {
-    let status = resp.status();
-    let body: String = tokio::time::timeout(Duration::from_secs(10), resp.text())
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default()
-        .chars()
-        .take(300)
-        .collect();
-    anyhow::Error::new(AppError::ProviderFailed(ProviderFailure::http(
-        status, &body,
-    )))
 }
 
 #[cfg(test)]
