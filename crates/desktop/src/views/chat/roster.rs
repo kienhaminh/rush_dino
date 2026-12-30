@@ -517,7 +517,7 @@ pub fn render(view: &ChatView, window: &mut Window, cx: &mut Context<ChatView>) 
                         let status = if presence.needs_you() {
                             Some(presence.status_line(None))
                         } else if presence.is_busy() {
-                            Some(presence.status_line_with_work(step, work, agent))
+                            presence.chat_status(step, work, agent)
                         } else {
                             last_preview
                         };

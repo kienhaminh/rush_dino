@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -170,11 +170,25 @@ impl BotPresence {
         self.status_line(step)
     }
 
+    /// Let the animated avatar indicate activity until the bot reports a step.
+    pub(super) fn chat_status(
+        self,
+        step: Option<&str>,
+        work: Work<'_>,
+        agent: Option<&AgentSummary>,
+    ) -> Option<String> {
+        if self == Self::Idle
+            || (self == Self::Thinking && step.is_none_or(|s| s.trim().is_empty()))
+        {
+            return None;
+        }
+        Some(self.status_line_with_work(step, work, agent))
+    }
+
     /// One line for the hover: what the bot is doing right now.
     pub fn describe(self, bot_name: &str, active_tool: Option<&str>) -> String {
         match self {
-            Self::Idle => bot_name.to_owned(),
-            Self::Thinking => format!("{bot_name} is thinking"),
+            Self::Idle | Self::Thinking => bot_name.to_owned(),
             Self::Working => match active_tool.map(str::trim).filter(|t| !t.is_empty()) {
                 Some(tool) => format!("{bot_name} is using {}", humanize_tool(tool)),
                 None => format!("{bot_name} is working"),
@@ -410,16 +424,18 @@ pub fn render_presence_row(
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
-    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
+    let status = presence.chat_status(step, work, agent);
     let avatar = static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx);
-    let line = div()
-        .type_size(TYPE_SECONDARY)
-        .text_color(if presence.needs_you() {
-            rush.attention
-        } else {
-            rush.text_subtle
-        })
-        .child(status);
+    let line = status.map(|status| {
+        div()
+            .type_size(TYPE_SECONDARY)
+            .text_color(if presence.needs_you() {
+                rush.attention
+            } else {
+                rush.text_subtle
+            })
+            .child(status)
+    });
     div()
         .w_full()
         .px_2p5()
@@ -432,7 +448,7 @@ pub fn render_presence_row(
                 .cursor_default()
                 .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
                 .child(avatar)
-                .when(presence != BotPresence::Idle, |this| this.child(line)),
+                .children(line),
         )
         .into_any_element()
 }
@@ -456,7 +472,7 @@ pub fn render_pinned_status_bar(
     let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
     let (presence, _) = settle_presence(&element_id, presence);
     let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
-    let status = SharedString::from(presence.status_line_with_work(step, work, agent));
+    let status = presence.chat_status(step, work, agent);
     let avatar = if presence.is_busy() {
         render_presence_avatar(
             "chat-status-face",
@@ -470,20 +486,22 @@ pub fn render_pinned_status_bar(
     } else {
         static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx)
     };
-    let line = if presence.is_busy() {
-        crate::theme::live_label(status, &rush)
-    } else {
-        div()
-            .min_w_0()
-            .truncate()
-            .type_size(TYPE_SECONDARY)
-            .text_color(if presence.needs_you() {
-                rush.attention
-            } else {
-                rush.text_muted
-            })
-            .child(status)
-    };
+    let line = status.map(|status| {
+        if presence.is_busy() {
+            crate::theme::live_label(status, &rush)
+        } else {
+            div()
+                .min_w_0()
+                .truncate()
+                .type_size(TYPE_SECONDARY)
+                .text_color(if presence.needs_you() {
+                    rush.attention
+                } else {
+                    rush.text_muted
+                })
+                .child(status)
+        }
+    });
     gpui_component::h_flex()
         .id(element_id)
         .w_full()
@@ -495,7 +513,7 @@ pub fn render_pinned_status_bar(
         .cursor_default()
         .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
         .child(avatar)
-        .child(gpui_component::h_flex().flex_1().min_w_0().child(line))
+        .child(gpui_component::h_flex().flex_1().min_w_0().children(line))
         .children(trailing)
         .into_any_element()
 }
@@ -622,10 +640,7 @@ mod tests {
             BotPresence::Working.describe("Dino", Some("  ")),
             "Dino is working"
         );
-        assert_eq!(
-            BotPresence::Thinking.describe("Dino", None),
-            "Dino is thinking"
-        );
+        assert_eq!(BotPresence::Thinking.describe("Dino", None), "Dino");
     }
 
     #[test]
@@ -887,6 +902,28 @@ mod tests {
         assert_eq!(
             memory.settle("a", BotPresence::Thinking, t0).0,
             BotPresence::Thinking
+        );
+    }
+
+    #[test]
+    fn chat_waits_for_a_real_step_before_showing_status_text() {
+        for step in [None, Some("  ")] {
+            assert_eq!(
+                BotPresence::Thinking.chat_status(step, Work::default(), None),
+                None
+            );
+        }
+        assert_eq!(
+            BotPresence::Thinking
+                .chat_status(Some("Đang đọc tài liệu"), Work::default(), None)
+                .as_deref(),
+            Some("Đang đọc tài liệu")
+        );
+        assert_eq!(
+            BotPresence::Working
+                .chat_status(None, Work::new(None, true), None)
+                .as_deref(),
+            Some("Writing reply")
         );
     }
 
