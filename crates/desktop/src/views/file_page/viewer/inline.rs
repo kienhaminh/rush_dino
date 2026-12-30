@@ -13,8 +13,8 @@ use crate::{
         spaces::{MessageLink, canonical_space_id, file_name, file_stem, message_link},
     },
     theme::{
-        ActiveRushTheme as _, KeyboardStop as _, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY,
-        TypeScale as _, action_icon, playback_track, round_icon, skeleton_text,
+        ActiveRushTheme as _, KeyboardStop as _, RADIUS_LG, RADIUS_PILL, RushTheme, TYPE_MICRO,
+        TYPE_SECONDARY, TypeScale as _, action_icon, playback_track, round_icon, skeleton_text,
     },
     views::{
         composer::{AttachmentCategory, attachment_category},
@@ -168,6 +168,7 @@ struct Row {
     download: Option<Download>,
     progress: Entity<SliderState>,
     dragging: Option<f64>,
+    hovered: bool,
 }
 impl Row {
     fn new(item: InlineMedia, preload: bool, cx: &mut Context<Self>) -> Self {
@@ -217,6 +218,7 @@ impl Row {
             download: None,
             progress,
             dragging: None,
+            hovered: false,
         }
     }
     fn clear(&mut self, cx: &mut App) {
@@ -368,38 +370,11 @@ impl Render for Row {
             _ if self.item.video => video_layout(16. / 9.),
             _ => (352., 1.),
         };
-        let mut body = v_flex().w_full().max_w(px(width)).min_w_0().gap_2().py_2();
-        // Reserve the preview before decoding so controls below it stay under the pointer.
+        let body = v_flex().w_full().max_w(px(width)).min_w_0().gap_1().py_2();
         let loading = matches!(self.media, Media::PreviewPending | Media::Loading);
-        let frame = || {
-            div()
-                .w_full()
-                .aspect_ratio(ratio)
-                .relative()
-                .rounded(RADIUS_LG)
-                .overflow_hidden()
-                .bg(rush.sunken)
-        };
-        if self.item.video && loading {
-            body = body.child(frame());
-        }
         let (at, len, ticking, failed) = match &mut self.media {
             Media::Video(v) => {
                 let ticking = v.tick(cx);
-                body = body.child(
-                    frame()
-                        .id("picture")
-                        .keyboard_stop()
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .size_full()
-                                .children(v.player.rounded_image(RADIUS_LG)),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
-                );
                 (
                     v.player.position() as f64 / FPS,
                     v.player.frames() as f64 / FPS,
@@ -456,6 +431,113 @@ impl Render for Row {
         } else {
             "Audio".into()
         };
+        if ready {
+            let value = (pos * 1000.) as f32;
+            if self.dragging.is_none() && self.progress.read(cx).value().end() != value {
+                self.progress
+                    .update(cx, |s, cx| s.set_value(value, window, cx));
+            }
+        }
+        let open_file = action_icon("open-file", KitIcon::ExternalLink, "Open file")
+            .on_click(move |_, _, cx| links::open_message_link(&open, cx));
+        if self.item.video {
+            let image = match &self.media {
+                Media::Video(v) => v.player.rounded_image(RADIUS_LG),
+                _ => None,
+            };
+            let header = h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .child(title)
+                .child(open_file);
+            let playing = self.playing();
+            let show_track = ready
+                && (playing
+                    || self.hovered
+                    || self.dragging.is_some()
+                    || window.last_input_was_keyboard());
+            // Use a consistent high-contrast surface over both light and dark footage.
+            let mut overlay = RushTheme::dark();
+            overlay.fill = gpui::black().opacity(0.66);
+            overlay.selection = gpui::black().opacity(0.84);
+            overlay.border = gpui::white().opacity(0.4);
+            overlay.accent = gpui::white();
+            let mut picture = div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .id("picture")
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(cx)));
+            if !playing && !loading {
+                picture = picture.flex().items_center().justify_center().child(
+                    round_icon("play", icon, format!("{tip} {}", self.item.name), &overlay)
+                        .size(px(48.))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle(cx);
+                        })),
+                );
+            }
+            let mut bar = h_flex()
+                .occlude()
+                .absolute()
+                .bottom_2()
+                .left_2()
+                .items_center()
+                .rounded(RADIUS_PILL)
+                .bg(overlay.fill)
+                .px_2()
+                .py_1()
+                .gap_2();
+            if playing {
+                bar = bar.child(
+                    round_icon("pause", icon, format!("{tip} {}", self.item.name), &overlay)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
+                );
+            }
+            bar = bar.child(
+                div()
+                    .flex_shrink_0()
+                    .type_size(TYPE_MICRO)
+                    .tabular_nums()
+                    .text_color(overlay.text)
+                    .child(if ready && !show_track {
+                        moment(len)
+                    } else {
+                        clock
+                    }),
+            );
+            if show_track {
+                bar = bar
+                    .right_2()
+                    .pr_3()
+                    .child(div().flex_1().min_w_0().child(playback_track(
+                        format!("Seek in {}", self.item.name),
+                        &self.progress,
+                        &[],
+                        &overlay,
+                    )));
+            }
+            return body.child(header).child(
+                div()
+                    .id("video")
+                    .w_full()
+                    .aspect_ratio(ratio)
+                    .relative()
+                    .rounded(RADIUS_LG)
+                    .overflow_hidden()
+                    .bg(rush.sunken)
+                    .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                        this.hovered = *over;
+                        cx.notify();
+                    }))
+                    .child(div().absolute().inset_0().size_full().children(image))
+                    .child(picture)
+                    .child(bar),
+            );
+        }
         let head = h_flex().w_full().min_w_0().gap_2().child(title).child(
             div()
                 .flex_shrink_0()
@@ -466,11 +548,6 @@ impl Render for Row {
         );
         let mut detail = v_flex().flex_1().min_w_0().gap_1().child(head);
         if ready {
-            let value = (pos * 1000.) as f32;
-            if self.dragging.is_none() && self.progress.read(cx).value().end() != value {
-                self.progress
-                    .update(cx, |s, cx| s.set_value(value, window, cx));
-            }
             let peaks = match &self.media {
                 Media::Audio(a) => a.waveform(),
                 _ => &[],
@@ -501,15 +578,8 @@ impl Render for Row {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
             )
             .child(detail)
-            .child(
-                action_icon("open-file", KitIcon::ExternalLink, "Open file")
-                    .on_click(move |_, _, cx| links::open_message_link(&open, cx)),
-            );
-        if self.item.video {
-            body.child(controls)
-        } else {
-            body.child(controls.p_3().rounded(RADIUS_LG).bg(rush.inset()))
-        }
+            .child(open_file);
+        body.child(controls.p_3().rounded(RADIUS_LG).bg(rush.inset()))
     }
 }
 

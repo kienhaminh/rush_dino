@@ -8,7 +8,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Chat: Bots describe their current step in your language during longer tasks.
 
-* Desktop: Preview documents and tables, play media in chat, and open files beside their thread.
+* Desktop: Preview files, play videos with overlay controls, and open artifacts alongside chat.
 * Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
 * Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
 
