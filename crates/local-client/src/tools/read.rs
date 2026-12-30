@@ -39,7 +39,7 @@ impl LocalTool for ReadTool {
     fn spec(&self) -> RemoteToolSpec {
         RemoteToolSpec {
             name: "read".into(),
-            description: "Read a text file directly on the operator's local computer (supports absolute or ~/ paths). Returns a revision token needed by edit and overwriting write.".into(),
+            description: "Read a text file directly on the operator's local computer (supports absolute or ~/ paths). Returns numbered lines and a revision token.".into(),
             parameters: Args::parameters(),
             category: Some("files".into()),
             concurrency_safe: true,

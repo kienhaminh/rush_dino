@@ -12,50 +12,55 @@ use rushdino_security::validation::validate_path;
 
 use crate::{
     file_edit_ops,
-    file_state::{session_key, FileStateStore},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 /// Default maximum number of lines returned per read.
 const DEFAULT_LIMIT: u64 = 2000;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Default, Deserialize, JsonSchema)]
 pub struct FileReadArgs {
     pub path: String,
     pub offset: Option<u64>,
     #[schemars(range(min = 1))]
     pub limit: Option<u64>,
+    pub length: Option<usize>,
+    #[schemars(range(min = 1))]
+    pub page: Option<u32>,
+    pub frame_sec: Option<f64>,
+    #[schemars(length(min = 1, max = 12))]
+    pub frame_times: Option<Vec<f64>>,
+    pub raw: Option<bool>,
 }
 
 pub struct FileReadTool {
+    reads: Option<Arc<dyn crate::tool_registry::ConversationReads>>,
     /// Home directory (~/.rushdino). Relative paths are resolved here so that
     /// sub-paths like `memory/daily/YYYY-MM-DD.md` or `documents/foo.txt` work
     /// without requiring the caller to supply an absolute path.
     home_dir: PathBuf,
-    states: Arc<FileStateStore>,
 }
 
 impl FileReadTool {
-    pub fn new(home_dir: PathBuf, states: Arc<FileStateStore>) -> Self {
-        Self { home_dir, states }
+    pub fn new(home_dir: PathBuf) -> Self {
+        Self {
+            home_dir,
+            reads: None,
+        }
     }
 
-    async fn read(
-        &self,
-        ctx: &ToolContext,
-        path: &Path,
-        offset: usize,
-        limit: usize,
-    ) -> Result<String> {
-        let session = session_key(Some(ctx));
-        file_edit_ops::read_file(&self.states, &session, path, offset, limit).await
+    pub fn with_reads(
+        mut self,
+        reads: Option<Arc<dyn crate::tool_registry::ConversationReads>>,
+    ) -> Self {
+        self.reads = reads;
+        self
     }
 }
 
-/// The root a relative `read` path resolves from: where `edit` and `write` start (the agent's
-/// workspace, or the home's `work` folder without one) when the file exists there, so it reads
-/// what they would change, else the home, so memory and Documents paths do not shift with it.
-pub(crate) fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathBuf {
+/// Resolve relative paths against the workspace or its default work folder first.
+/// Fall back to the runtime home for memory and document paths.
+fn read_root(ctx: &ToolContext, home: &Path, relative: &str) -> PathBuf {
     let start = ctx
         .workspace_override
         .clone()
@@ -108,7 +113,32 @@ impl TypedTool for FileReadTool {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Files).with_concurrency_safe(true)
     }
 
+    fn action_scope(&self, args: &serde_json::Value) -> crate::ActionScope {
+        if args["path"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("rushdino://source/"))
+        {
+            crate::ActionScope::Conversation
+        } else {
+            crate::ActionScope::Workspace
+        }
+    }
+
+    fn returns_outside_content(&self, args: &serde_json::Value) -> bool {
+        args["path"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("rushdino://"))
+    }
+
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if args.path.starts_with("rushdino://") {
+            return self
+                .reads
+                .as_ref()
+                .ok_or_else(|| AppError::Validation("Conversation reads are unavailable".into()))?
+                .read(ctx, args)
+                .await;
+        }
         let offset = args.offset.unwrap_or(0);
         let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
         let (offset, limit) = (offset as usize, limit as usize);
@@ -155,7 +185,7 @@ impl TypedTool for FileReadTool {
                         .to_owned(),
                 ));
             }
-            return self.read(ctx, &canonical, offset, limit).await;
+            return file_edit_ops::read_file(&canonical, offset, limit).await;
         }
 
         // INTENTIONAL: Absolute paths bypass all root validation by design.
@@ -170,7 +200,7 @@ impl TypedTool for FileReadTool {
                 ));
             }
             let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            self.read(ctx, &resolved, offset, limit).await
+            file_edit_ops::read_file(&resolved, offset, limit).await
         } else {
             let root = read_root(ctx, &self.home_dir, &args.path);
             let target = root.join(&args.path);
@@ -193,7 +223,7 @@ impl TypedTool for FileReadTool {
                         .to_owned(),
                 ));
             }
-            self.read(ctx, &canonical, offset, limit).await
+            file_edit_ops::read_file(&canonical, offset, limit).await
         }
     }
 }
@@ -219,7 +249,7 @@ mod fenced_tests {
         std::fs::write(&outside, "outside").unwrap();
         std::fs::write(space.join("inside.txt"), "inside").unwrap();
 
-        let tool = FileReadTool::new(home, Arc::default());
+        let tool = FileReadTool::new(home);
         let ctx = ToolContext {
             workspace_override: Some(space.canonicalize().unwrap()),
             space_binding: crate::space_binding::SpaceBinding::legacy_pinned(
@@ -234,7 +264,7 @@ mod fenced_tests {
                 FileReadArgs {
                     path: "inside.txt".into(),
                     offset: None,
-                    limit: None,
+                    ..Default::default()
                 },
             )
             .await
@@ -252,7 +282,7 @@ mod fenced_tests {
                     FileReadArgs {
                         path: escaping.clone(),
                         offset: None,
-                        limit: None,
+                        ..Default::default()
                     },
                 )
                 .await

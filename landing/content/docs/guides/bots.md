@@ -35,11 +35,15 @@ Bots use `send_user` for these messages. Intelligent UI also works in Markdown w
 
 ## Board
 
+To remember a personal task without starting work, say “Put review the budget in my backlog. I’ll handle it.” The **Backlog** column appears when you have open personal items. A due date on a tracked item does not start a bot.
+
+In the same conversation, ask to see your list, mark the item done or assign it to a bot. Assigning the item starts work on the existing card. Bots list only tasks visible in that conversation. You can keep tracking work in chat with Board turned off.
+
 Ask any bot in its direct chat or a group to work in the background. For example, “Draft two independent versions of the product announcement and bring each back here.” A bot can work on two tasks at a time while you keep chatting. Quick questions can stay in chat.
 
 Bots can find available specialists by role and ask them to check a proposal or take on part of the work. In a group, they can only assign work to members. A bot working on an assignment can check its own progress and its direct assignments. The bot handling your request weighs conflicting recommendations and explains significant trade-offs.
 
-Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Each card shows one assignment and the bot handling it. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
+Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Assigned cards show the bot handling the work. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
 
 Select a card to open **Task Details** in a drawer over the right side of the board. The columns keep their width and position. Review the result, waiting reason and related assignments without leaving the board. Select another visible card to switch tasks, or close the panel to see the full board. Use the original chat to change the brief, reassign work or cancel it. Revising instructions keeps the task title unless you rename it. If multiple questions are pending, use the question controls or specify which task you mean. A group’s Stop button only stops the discussion.
 
@@ -118,6 +122,8 @@ RushDino supplies the current name under `# Identity`. Leave out the generated n
 The bot's instructions come first, followed by shared operating instructions and guidance for the current chat. The title and description stay out of the bot's system prompt. Pinned instructions, active policies and explicitly selected skills still apply.
 
 A bot starts with the current conversation and a small set of tools for that environment. It can discover additional permitted tools and [skills](skills.md) as needed. Team rosters, Context Map results and excerpts from other private chats are no longer added to every new chat. Mention the task or conversation you want the bot to look up.
+
+For help with RushDino, bots consult [the online documentation](https://docs.rushdino.app/) using `web_fetch`. This requires internet access.
 
 ## Connecting tools
 

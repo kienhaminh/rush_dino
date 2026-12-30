@@ -1,9 +1,0 @@
-name: glob
-description: >-
-  Find source files by matching a filename pattern or extension.
-  Returns matching file paths sorted by modification time (newest first).
-  Supports: `**/*.rs` (recursive), `*.ts` (single dir), `{a,b}` (alternation), `[abc]` (character class).
-fields:
-  limit: Maximum number of results to return (default 100)
-  path: Directory to search in. Defaults to workspace root. Supports absolute paths.
-  pattern: Glob pattern to match files (e.g., `**/*.rs`, `src/**/*.ts`, `*.{js,jsx}`)

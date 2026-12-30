@@ -22,4 +22,4 @@ This is a reply to your earlier message. Your final answer closes this exchange 
 
 # Reply
 
-Your final answer is delivered back to {} automatically. Do not send a duplicate reply with `message_bot`. Use the Board for assigning work.
+Your final answer is delivered back to {} automatically. Do not send a duplicate reply with `message_bot`. Use `tasks` for assigning work.

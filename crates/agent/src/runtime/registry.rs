@@ -48,7 +48,7 @@ impl RuntimeDescriptor {
             arch: std::env::consts::ARCH.to_owned(),
             capabilities: vec![
                 "sandbox".into(),
-                "browser".into(),
+                "browser_user".into(),
                 "files".into(),
                 "mcp".into(),
             ],

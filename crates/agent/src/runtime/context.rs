@@ -136,8 +136,6 @@ pub struct ToolExecutionContext {
     pub loop_id: Option<String>,
     /// Read-only playbooks also check each action at dispatch.
     pub read_only: bool,
-    /// Event key for telemetry on explicit Context Map queries.
-    pub context_map_event_key: Option<String>,
 }
 
 impl ToolExecutionContext {

@@ -23,6 +23,7 @@ use crate::{
 
 /// All inputs required to build a set of agent engine dependencies.
 pub struct EngineBuildInput {
+    pub skills: SkillManager,
     pub provider: Arc<Provider>,
     pub pool: Arc<SqlitePool>,
     pub home_dir: PathBuf,
@@ -78,6 +79,7 @@ pub fn build_engine_deps(
     trace_identity: ModelIdentity,
 ) -> Result<EngineDeps> {
     let EngineBuildInput {
+        skills,
         provider,
         pool,
         home_dir,
@@ -119,9 +121,7 @@ pub fn build_engine_deps(
         tracing_config.channel_capacity,
     );
     let spans = SpanOpener::new(tracer.clone(), trace_identity);
-    let skills = Arc::new(
-        SkillManager::new(home_dir.join("skills")).with_disabled(capabilities.disabled_skills),
-    );
+    let skills = Arc::new(skills.with_disabled(capabilities.disabled_skills));
     let message_notify = runtime.inbox_notify();
     let message_store = Arc::new(AgentMessageStore::with_notify(
         pool.clone(),
@@ -156,13 +156,15 @@ pub fn build_engine_deps(
         tracer: Some(tracer.clone()),
     });
 
-    let file_states = Arc::new(crate::file_state::FileStateStore::with_pool(
-        crate::file_state::StalePolicy::default(),
-        pool.clone(),
-    ));
-    let registry = Arc::new(ToolRegistry::new());
+    let mut registry = ToolRegistry::new();
+    registry.plugins = crate::tool_registry::PluginSelection::live(skills.enabled_plugins.clone());
+    let registry = Arc::new(registry);
     registry.repo_context().set_runtime_home(home_dir.clone());
     registry.register_contributor(&BuiltinToolContributor {
+        reads: tool_contributors
+            .iter()
+            .filter(|c| c.source() == crate::tool_registry::ToolSource::ServerCore)
+            .find_map(|c| c.conversation_reads()),
         channel_memory: tool_contributors
             .iter()
             .filter(|c| c.source() == crate::tool_registry::ToolSource::ServerCore)
@@ -175,7 +177,6 @@ pub fn build_engine_deps(
         message_store: message_store.clone(),
         skills: skills.clone(),
         safety: Some(safety.clone()),
-        file_states,
         images: images.clone(),
         process_launcher: process_launcher.clone(),
         usage_store,

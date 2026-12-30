@@ -1010,13 +1010,11 @@ async fn runtime_view_reports_full_deduped_tools() {
         "read",
         "web_search",
         "web_fetch",
-        "request_user_input",
         "send_user",
         "channel_send",
-        "write",
-        "edit",
-        "glob",
-        "grep",
+        "history",
+        "skills",
+        "update_plan",
         "manage_bots",
     ] {
         assert!(
@@ -1024,15 +1022,25 @@ async fn runtime_view_reports_full_deduped_tools() {
             "peer runtime missing enabled tool `{expected}`: {enabled_peer_tools:?}"
         );
     }
-    assert!(
-        all_peer_tools.iter().any(|id| id == "channel_history"),
-        "channel_history missing from inventory"
-    );
-    assert!(
-        !enabled_peer_tools.iter().any(|id| id == "channel_history"),
-        "channel_history enabled in a peer desktop chat"
-    );
-    assert!(!all_peer_tools.iter().any(|id| id == "message"));
+    for retired in [
+        "message",
+        "channel_history",
+        "bot_search",
+        "request_user_input",
+        "write",
+        "edit",
+        "grep",
+        "glob",
+        "skill_load",
+        "skill_search",
+        "artifact",
+        "context_map",
+    ] {
+        assert!(
+            !all_peer_tools.iter().any(|id| id == retired),
+            "obsolete entry {retired}"
+        );
+    }
 
     // All bots have the same tools in direct operator chats.
     let (status, main_runtime) =
@@ -1089,6 +1097,13 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
         if user + 1 == messages.len() {
             return Some(json!({"tool":"tool_search","args":{"query":"create bot"}}));
         }
+        // Keyword searches may return candidates. Select the named tool once.
+        if messages.last().is_some_and(|m| {
+            let result = text_of(m);
+            m["role"] == "tool" && result.contains("candidates") && result.contains("manage_bots")
+        }) {
+            return Some(json!({"tool":"tool_search","args":{"query":"manage_bots"}}));
+        }
         let tool = tools
             .iter()
             .find(|t| t["function"]["name"] == "manage_bots")?;
@@ -1112,6 +1127,7 @@ async fn a_direct_peer_can_create_a_new_role_only_when_the_operator_requests_it(
                 "propose",
                 "reject",
                 "resume",
+                "search",
                 "update"
             ]
         );

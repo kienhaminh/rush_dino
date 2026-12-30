@@ -17,16 +17,11 @@ use rushdino_agent::{snake_case_keys, ToolCategory, ToolContext, ToolMetadata, T
 use rushdino_common::{AppError, Result};
 use rushdino_video::Retouch;
 
-use super::{
-    require_non_empty,
-    spaces::{attach_space_link, reaches_spaces, spotlight_read_result},
-};
+use super::require_non_empty;
+use crate::linked_files::{attach_space_link, reaches_spaces, spotlight_read_result};
 use crate::{
     audio_transcribe::AudioTranscriptionService,
-    spaces::{
-        local_jobs::{self, Content, Creation, CutAspect, Segment, MAX_FRAMES},
-        SpaceStore,
-    },
+    spaces::local_jobs::{self, Content, Creation, CutAspect, Segment, MAX_FRAMES},
 };
 
 /// Frames one look shows when the call does not say.
@@ -48,6 +43,7 @@ pub enum VideoAction {
     ExtractAudio,
     Retouch,
     Cut,
+    Render,
     Verify,
 }
 
@@ -130,17 +126,17 @@ pub struct VideoArgs {
 }
 
 pub struct VideoTool {
-    store: SpaceStore,
+    pool: Arc<sqlx::SqlitePool>,
     audio_transcriber: Option<Arc<AudioTranscriptionService>>,
 }
 
 impl VideoTool {
     pub(crate) fn new(
-        store: SpaceStore,
+        pool: Arc<sqlx::SqlitePool>,
         audio_transcriber: Option<Arc<AudioTranscriptionService>>,
     ) -> Self {
         Self {
-            store,
+            pool,
             audio_transcriber,
         }
     }
@@ -216,7 +212,7 @@ fn duration_clock(seconds: f64) -> String {
 
 impl VideoTool {
     async fn run(&self, ctx: &ToolContext, args: VideoArgs) -> Result<Value> {
-        let space = self.store.space_for_turn(ctx, None).await?;
+        let space = crate::linked_files::space_for_turn(ctx, None)?;
         match args.action {
             VideoAction::Look
             | VideoAction::Transcribe
@@ -225,10 +221,13 @@ impl VideoTool {
             | VideoAction::TranscribeWords
             | VideoAction::InspectAudio
             | VideoAction::ReviewJoins => {
-                self.store.check_turn_may_read(ctx, &space).await?;
+                crate::linked_files::check_turn_may_read(ctx, &space)?;
             }
-            VideoAction::ExtractAudio | VideoAction::Retouch | VideoAction::Cut => {
-                self.store.check_turn_may_change(ctx, &space).await?;
+            VideoAction::Render
+            | VideoAction::ExtractAudio
+            | VideoAction::Retouch
+            | VideoAction::Cut => {
+                crate::linked_files::check_turn_may_change(ctx, &space)?;
             }
         }
         let bot = ctx.actor();
@@ -250,12 +249,18 @@ impl VideoTool {
                 "language only applies to transcribe_words".into(),
             ));
         }
-        let path = require_non_empty(Some(args.path.clone()), "path")?;
+        let path = match rushdino_widgets::links::space_file(&args.path) {
+            Some(file) => {
+                crate::spaces::require_personal(&file.space_id)?;
+                file.path
+            }
+            None => require_non_empty(Some(args.path.clone()), "path")?,
+        };
         let operation = args
             .operation_id
             .clone()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let pool = self.store.pool();
+        let pool = self.pool.as_ref();
         if args.action != VideoAction::Cut
             && (args.segments.is_some()
                 || args.aspect.is_some()
@@ -267,6 +272,7 @@ impl VideoTool {
             ));
         }
         let content = match args.action {
+            VideoAction::Render => Content::Render,
             VideoAction::ListenAudio
             | VideoAction::TranscribeWords
             | VideoAction::InspectAudio
@@ -348,7 +354,7 @@ impl VideoTool {
     }
 
     async fn wait(&self, ctx: &ToolContext, space: &str, operation: &str) -> Result<Value> {
-        let pool = self.store.pool();
+        let pool = self.pool.as_ref();
         let started = Instant::now();
         loop {
             let job = local_jobs::wait_for_job_completion(
@@ -394,7 +400,7 @@ impl VideoTool {
         operation: &str,
         job: &mut Value,
     ) -> Result<()> {
-        let picture = local_jobs::brought_file(self.store.pool(), space, operation).await?;
+        let picture = local_jobs::brought_file(self.pool.as_ref(), space, operation).await?;
         job["picture"] = match picture {
             Some(picture) if ctx.tool_image.is_some() => {
                 super::vision::attach(ctx, move || Ok(picture)).await?
@@ -408,7 +414,7 @@ impl VideoTool {
 
     /// Turns the sound into text, once however often the call is repeated.
     async fn write_down(&self, space: &str, operation: &str, job: &mut Value) -> Result<()> {
-        let pool = self.store.pool();
+        let pool = self.pool.as_ref();
         let Some(audio) = local_jobs::brought_file(pool, space, operation).await? else {
             return Ok(());
         };

@@ -4,6 +4,12 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Tools: File, team, and Space actions now share fewer tools.
+
+* Help: Bots consult the online RushDino documentation for app instructions.
+
+* Space: Bots load document and page authoring guidance on demand.
+
 * Plugins: Enable built-in tools, skills and views together across your workspace.
 
 * Board: Track personal work in Backlog and assign it later from chat.

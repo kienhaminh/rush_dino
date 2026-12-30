@@ -556,6 +556,7 @@ impl TypedTool for MemoryTool {
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HistoryAction {
+    Channel,
     Search,
     Read,
     Get,
@@ -566,6 +567,7 @@ pub enum HistoryAction {
 #[serde(deny_unknown_fields)]
 pub struct HistoryArgs {
     pub action: HistoryAction,
+    pub before_message_id: Option<String>,
     pub query: Option<String>,
     pub limit: Option<i64>,
     pub conversation_id: Option<String>,
@@ -576,12 +578,20 @@ pub struct HistoryArgs {
 }
 
 pub struct HistoryTool {
+    reads: Option<Arc<dyn crate::tool_registry::ConversationReads>>,
     pool: Arc<SqlitePool>,
     message_store: Arc<AgentMessageStore>,
     agent_manager: Arc<AgentManager>,
 }
 
 impl HistoryTool {
+    pub fn with_reads(
+        mut self,
+        reads: Option<Arc<dyn crate::tool_registry::ConversationReads>>,
+    ) -> Self {
+        self.reads = reads;
+        self
+    }
     pub fn new(
         pool: Arc<SqlitePool>,
         message_store: Arc<AgentMessageStore>,
@@ -589,6 +599,7 @@ impl HistoryTool {
     ) -> Self {
         Self {
             pool,
+            reads: None,
             message_store,
             agent_manager,
         }
@@ -606,7 +617,46 @@ impl TypedTool for HistoryTool {
     fn concurrency_safe_for_args(&self, _: &Value) -> bool {
         true
     }
+    fn action_scope(&self, args: &Value) -> crate::ActionScope {
+        if args["action"] == "channel" {
+            crate::ActionScope::Conversation
+        } else {
+            crate::ActionScope::Workspace
+        }
+    }
+    fn returns_outside_content(&self, args: &Value) -> bool {
+        args["action"] == "channel"
+    }
+    fn offered(&self, ctx: &ToolContext) -> bool {
+        if crate::channel_turn::channel_of_context(ctx).is_some() {
+            ctx.channel_group
+                && ctx.turn != crate::caller::TurnAuthority::Background
+                && self.reads.is_some()
+        } else {
+            ctx.telegram_card_dm_id.is_none()
+        }
+    }
     async fn call(&self, ctx: &ToolContext, args: HistoryArgs) -> Result<String> {
+        if matches!(args.action, HistoryAction::Channel) {
+            if !ctx.channel_group
+                || ctx.turn == crate::caller::TurnAuthority::Background
+                || crate::channel_turn::channel_of_context(ctx).is_none()
+                || args.conversation_id.is_some()
+            {
+                return Err(inaccessible());
+            }
+            return self
+                .reads
+                .as_ref()
+                .ok_or_else(inaccessible)?
+                .history(ctx, args.query, args.message_id, args.before_message_id)
+                .await;
+        }
+        if crate::channel_turn::channel_of_context(ctx).is_some()
+            || ctx.telegram_card_dm_id.is_some()
+        {
+            return Err(inaccessible());
+        }
         if !workspace_context(ctx)
             || ctx
                 .conversation_id

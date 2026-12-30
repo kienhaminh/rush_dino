@@ -22,21 +22,20 @@ async fn broker(home: &Path) -> (Arc<sqlx::SqlitePool>, LocalSystemBroker) {
 }
 
 #[tokio::test]
-async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
+async fn broker_questions_follow_root_chat_and_resolve_only_their_request() {
     use rushdino_agent::{
         runtime_context::{RootChat, ToolExecutionContext},
-        tool_contract::Tool,
-        tools::request_user_input::RequestUserInputTool,
-        InputRequestResult,
+        user_input::{input_request_for, prepare_spec},
+        InputRequestResult, UserInputBroker,
     };
     use serde_json::json;
 
     let home = tempfile::tempdir().unwrap();
     let (_, broker) = broker(home.path()).await;
     let gate = broker.input_request_gate.clone();
-    let tool = Arc::new(RequestUserInputTool::new(Arc::new(broker)));
+    let broker = Arc::new(broker);
     let ask = |actor: &'static str, conversation: &'static str, run: &'static str| {
-        let tool = tool.clone();
+        let broker = broker.clone();
         tokio::spawn(async move {
             let ctx = ToolExecutionContext {
                 actor_id: actor.into(),
@@ -49,12 +48,11 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
                 }),
                 ..Default::default()
             };
-            tool.execute_with_context(
-                &ctx,
-                json!({"prompt": "Continue?", "choices": ["Yes", "No"]}),
-            )
-            .await
-            .unwrap()
+            let question =
+                serde_json::from_value(json!({"prompt":"Continue?","choices":["Yes","No"]}))
+                    .unwrap();
+            let request = input_request_for(&ctx, prepare_spec(question).unwrap()).unwrap();
+            broker.request_user_input(request).await.unwrap()
         })
     };
     let first = ask("builder", "chat-1", "run-1");
@@ -75,13 +73,14 @@ async fn teammate_questions_follow_root_chat_and_resolve_only_their_request() {
         InputRequestResult::submitted(json!({"answer": "Yes"})),
     )
     .unwrap();
-    let first_result: serde_json::Value = serde_json::from_str(&first.await.unwrap()).unwrap();
-    assert_eq!(first_result, json!({"status": "answered", "choice": "Yes"}));
+    assert_eq!(
+        first.await.unwrap(),
+        InputRequestResult::submitted(json!({"answer":"Yes"}))
+    );
     assert!(gate.has_pending(&b[0].request_id));
     gate.resolve(&b[0].request_id, InputRequestResult::cancelled())
         .unwrap();
-    let second_result: serde_json::Value = serde_json::from_str(&second.await.unwrap()).unwrap();
-    assert_eq!(second_result, json!({"status": "skipped"}));
+    assert_eq!(second.await.unwrap(), InputRequestResult::cancelled());
 }
 
 fn request(

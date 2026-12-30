@@ -61,6 +61,10 @@ pub async fn refresh_runtime_from_disk(
     let _refresh = runtime.refresh_lock.lock().await;
     let guard = runtime.config_store().lock_write().await?;
     let config = Arc::new(guard.load_config()?);
+    rushdino_agent::SkillManager::prepare_builtin_plugins(&config.data_dir)?;
+    runtime
+        .skills
+        .set_enabled_plugins(crate::workspace_services::enabled_plugin_ids(&runtime.pool()).await?);
     let credentials = guard.load_credentials_with_env()?;
     drop(guard);
     runtime.update_redactor(&credentials);
@@ -160,6 +164,7 @@ pub async fn refresh_runtime_from_disk(
                 })];
             let engine_inner = AgentEngine::new(
                 EngineBuildInput {
+                    skills: runtime.skills.clone(),
                     provider,
                     pool: pool.clone(),
                     home_dir: config.data_dir.clone(),

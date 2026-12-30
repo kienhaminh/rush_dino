@@ -1,6 +1,0 @@
-name: skill_load
-description: >-
-  Load full instructions for an installed, enabled skill by name. Resolve references with read
-  relative to the returned SKILL.md path. Includes file hash.
-fields:
-  name: Installed skill name.

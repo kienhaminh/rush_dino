@@ -202,21 +202,12 @@ async fn recorded_reply(llm: Llm, body: Value) -> String {
         );
     }
     let last = messages.last().cloned().unwrap_or_default();
-    let content = last["content"].as_str().unwrap_or_default();
-    let checkpoint_request = last["role"] == "user" && content.contains("PM_CHECKPOINT_MULTI_TOOL");
-    let call: Option<Value> = if checkpoint_request {
-        Some(json!({"calls": [
-            {"id": "call_checkpoint_write", "tool": "write", "args": {"path": "checkpoint-effect.txt", "content": "written-before-input"}},
-            {"id": "call_checkpoint_input", "tool": "request_user_input", "args": {"prompt": "Confirm the change", "choices": ["Yes", "No"]}}
-        ]}))
-    } else {
-        next_step(&messages).or_else(|| {
-            (last["role"] == "user")
-                .then(|| json_in(&last))
-                .flatten()
-                .filter(|request| request.get("steps").is_none())
-        })
-    };
+    let call = next_step(&messages).or_else(|| {
+        (last["role"] == "user")
+            .then(|| json_in(&last))
+            .flatten()
+            .filter(|request| request.get("steps").is_none())
+    });
     let fixed_id = llm.call_id.lock().unwrap().clone();
     let chunk = match call {
         Some(call) => {

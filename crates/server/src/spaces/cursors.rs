@@ -163,11 +163,11 @@ fn step(call: &ToolActivity, folder: &Path, space_id: &str) -> CursorStep {
         "web_search" | "web_fetch" => (CursorAction::Research, None),
         "send_user" => (CursorAction::Reply, None),
         "request_user_input" => (CursorAction::Ask, None),
-        "space" => space_step(call, space_id),
+        "space" | "documents" | "canvas" | "music" => space_step(call, space_id),
         "video" => (
             match call.arg("action") {
                 Some("retouch" | "cut") => CursorAction::Edit,
-                Some("extract_audio") => CursorAction::Run,
+                Some("extract_audio" | "render") => CursorAction::Run,
                 _ => CursorAction::View,
             },
             call.arg("path")
@@ -206,10 +206,10 @@ fn space_step(call: &ToolActivity, space_id: &str) -> (CursorAction, Option<Stri
         "read_file" | "view_page" | "enqueue_local_check" => {
             (CursorAction::View, path(call.arg("path")))
         }
-        "enqueue_local_render" => (CursorAction::Run, path(call.arg("path"))),
         "write_file" | "edit_file" | "move_file" | "delete_file" => {
             (CursorAction::Edit, path(call.arg("path")))
         }
+        "create_artifact" => (CursorAction::Create, path(call.arg("path"))),
         "copy_file" => (CursorAction::Create, path(call.arg("to"))),
         "create_folder" => (CursorAction::Create, path(created(call, None).as_deref())),
         "create_file" => {

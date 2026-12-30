@@ -7,9 +7,7 @@ use crate::{
     tasks::media,
     tool_catalog as catalog,
     tool_contract::ToolContext,
-    tool_registry::{
-        is_workspace_work_tool, unavailable_in_space, SessionToolContext, ToolRegistry,
-    },
+    tool_registry::{unavailable_in_space, SessionToolContext, ToolRegistry},
     tool_search::TurnTools,
 };
 use rushdino_providers::types::ToolDefinition;
@@ -61,12 +59,11 @@ pub(crate) async fn prepare(
     let paired_dm = ctx.delegation_depth == 0 && paired_operator_dm(ctx);
     TurnTools::new(offered, registry, |name| match name {
         // Skill instructions may reference additional files read by path.
-        "read" | "skill_load" | "skill_search" => true,
+        "read" | "bash" | "update_plan" | "skills" => true,
         "send_user" => ctx.desktop_turn || paired_dm,
         "group_chat" => group,
-        "tasks" | "bot_search" => true,
-        "space" => ctx.is_desktop_space(),
-        "artifact" => ctx.trigger == RunTrigger::TaskCoordinator,
+        "tasks" | "manage_bots" => ctx.is_task(),
+        "space" => ctx.is_desktop_space() || ctx.trigger == RunTrigger::TaskCoordinator,
         // The Telegram memory receipt check can retry a skipped write immediately.
         "memory" => paired_dm,
         _ => false,
@@ -98,7 +95,7 @@ fn definitions(
             }
             // Outside chats omit private guides except Git safeguards for an operator's shell.
             let show_guide = !outside || (group_operator && tool.name() == "bash");
-            if show_guide && !(session.is_workspace_catalog() && is_workspace_work_tool(tool)) {
+            if show_guide {
                 if let Some(guide) = tool.prompt_guide() {
                     def.description.push('\n');
                     def.description.push_str(guide);
@@ -119,8 +116,20 @@ pub(crate) fn narrow_schema(
 ) {
     match def.name.as_str() {
         "tasks" => tasks(def, ctx.trigger),
+        "manage_bots" if !crate::tools::manage_bots::offers_roster(ctx) => {
+            restrict(def, &["action", "query", "offset"], &["search"]);
+            describe(def, catalog::MANAGE_BOTS_SEARCH);
+        }
         "manage_bots" if !crate::team_ops::is_operator_turn(ctx) => {
-            restrict(def, &["action", "bot_id"], &["list", "get"]);
+            if crate::tools::manage_bots::offers_search(ctx) {
+                restrict(
+                    def,
+                    &["action", "bot_id", "query", "offset"],
+                    &["list", "get", "search"],
+                );
+            } else {
+                restrict(def, &["action", "bot_id"], &["list", "get"]);
+            }
             if let Some(id) = def
                 .parameters
                 .pointer_mut("/properties/bot_id")
@@ -129,6 +138,35 @@ pub(crate) fn narrow_schema(
                 id.remove("minLength");
             }
             describe(def, catalog::MANAGE_BOTS_ROSTER);
+        }
+        "read" if outside && !group_operator => {
+            retain_fields(
+                def,
+                &[
+                    "path",
+                    "offset",
+                    "length",
+                    "page",
+                    "frame_sec",
+                    "frame_times",
+                    "raw",
+                ],
+            );
+            describe(def, catalog::READ_CHANNEL);
+        }
+        "history" if outside => {
+            restrict(
+                def,
+                &["action", "query", "before_message_id", "message_id"],
+                &["channel"],
+            );
+            describe(def, catalog::HISTORY_CHANNEL);
+        }
+        "history" => {
+            retain_actions(def, &["search", "get", "read", "inbox"]);
+            if let Some(fields) = def.parameters["properties"].as_object_mut() {
+                fields.remove("before_message_id");
+            }
         }
         "memory" if outside => channel_memory(def),
         "bash" if ctx.is_desktop_space() => {
@@ -153,6 +191,28 @@ pub(crate) fn narrow_schema(
             );
             describe(def, catalog::VIDEO_TASK);
         }
+        "space" if ctx.trigger == RunTrigger::TaskCoordinator => {
+            restrict(def, &["action", "path", "content"], &["create_artifact"]);
+            def.parameters["required"] = json!(["action", "path", "content"]);
+            describe(def, catalog::SPACE_COORDINATOR);
+        }
+        "documents" | "canvas" | "music" if ctx.is_task() => {
+            restrict(
+                def,
+                &[
+                    "action",
+                    "path",
+                    "offset",
+                    "limit",
+                    "page",
+                    "operation_id",
+                    "wait_ms",
+                ],
+                media::REFERENCE,
+            );
+            def.description =
+                "Read an assigned file or check its read job by exact path.".to_owned();
+        }
         "space" if ctx.is_task() => {
             restrict(
                 def,
@@ -174,9 +234,6 @@ pub(crate) fn narrow_schema(
                 media::SPACE,
             );
             describe(def, catalog::SPACE_TASK);
-        }
-        "artifact" if ctx.trigger == RunTrigger::TaskCoordinator => {
-            describe(def, catalog::ARTIFACT_COORDINATOR)
         }
         "send_user"
             if !crate::channel_turn::serves_telegram(ctx)
@@ -241,12 +298,18 @@ fn tasks(def: &mut ToolDefinition, trigger: RunTrigger) {
             describe(def, catalog::TASKS_WORKER);
         }
         _ => {
-            if let Some(fields) = def.parameters["properties"].as_object_mut() {
-                fields.remove("offset");
-            }
             retain_actions(
                 def,
-                &["create", "list", "cancel", "revise", "reassign", "resume"],
+                &[
+                    "create",
+                    "list",
+                    "cancel",
+                    "revise",
+                    "reassign",
+                    "resume",
+                    "activate",
+                    "mark_done",
+                ],
             );
         }
     }
@@ -436,8 +499,8 @@ mod tests {
         );
         assert_eq!(coordinator["properties"].as_object().unwrap().len(), 4);
         assert_eq!(
-            coordinator["properties"]["offset"],
-            original["properties"]["offset"]
+            coordinator["properties"]["offset"]["description"],
+            "Character offset for read_result."
         );
         let worker = projected::<TasksTool>(RunTrigger::Task, false);
         assert_eq!(

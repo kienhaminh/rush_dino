@@ -18,43 +18,36 @@ fn make_executor(home: &std::path::Path, rd_home: &std::path::Path) -> LocalTool
 }
 
 #[tokio::test]
-async fn read_edit_write_glob_grep_and_bash_work_end_to_end() {
+async fn default_tools_read_files_and_run_commands_in_the_specified_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().canonicalize().unwrap();
     let rd_home = home.join(".rushdino");
     fs::create_dir_all(&rd_home).unwrap();
     let exec = make_executor(&home, &rd_home);
 
-    assert_eq!(exec.specs().len(), 7);
-    assert!(exec.specs().iter().any(|s| s.name == "view_image"));
+    let names: Vec<_> = exec.specs().into_iter().map(|tool| tool.name).collect();
+    assert_eq!(names, ["bash", "read", "view_image"]);
+    for retired in ["glob", "grep", "write", "edit"] {
+        let RpcMessage::ToolResult { ok, error, .. } =
+            exec.invoke(retired.into(), retired, json!({}), None).await
+        else {
+            panic!("expected ToolResult");
+        };
+        assert!(!ok);
+        assert_eq!(error.unwrap(), format!("Unknown local tool: {retired}"));
+    }
 
-    // 1. Write new file
-    let RpcMessage::ToolResult {
-        ok, output, error, ..
-    } = exec
-        .invoke(
-            "r1".into(),
-            "write",
-            json!({
-                "path": "~/Code/demo/main.rs",
-                "content": "fn main() {\n    println!(\"hi\");\n}\n"
-            }),
-            None,
-        )
-        .await
-    else {
-        panic!("expected ToolResult");
-    };
-    assert!(ok, "write failed: {error:?}");
-    assert!(output.unwrap().as_str().unwrap().contains("Created"));
+    let project = home.join("Code/demo");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(
+        project.join("main.rs"),
+        "fn main() {\n    println!(\"hi\");\n}\n",
+    )
+    .unwrap();
 
-    fs::write(home.join("Code/demo/.env"), "API_KEY=secret").unwrap();
-    fs::write(home.join("Code/demo/bin.dat"), b"abc\0def").unwrap();
-
-    // 2. Read file
     let RpcMessage::ToolResult { ok, output, .. } = exec
         .invoke(
-            "r2".into(),
+            "read-file".into(),
             "read",
             json!({"path": "~/Code/demo/main.rs", "offset": 0, "limit": 10}),
             None,
@@ -67,95 +60,13 @@ async fn read_edit_write_glob_grep_and_bash_work_end_to_end() {
     let read_text = output.unwrap().as_str().unwrap().to_owned();
     assert!(read_text.contains("2\t    println!(\"hi\");"));
 
-    let revision = read_text
-        .lines()
-        .next()
-        .unwrap()
-        .strip_prefix("[revision: ")
-        .unwrap()
-        .strip_suffix(']')
-        .unwrap()
-        .to_owned();
+    assert!(read_text.starts_with("[revision: "));
 
-    // 3. Edit with wrong text fails cleanly without mutating
-    let RpcMessage::ToolResult { ok, error, .. } = exec
-        .invoke(
-            "r3".into(),
-            "edit",
-            json!({
-                "path": "~/Code/demo/main.rs",
-                "expected_revision": revision,
-                "edits": [
-                    {"old_text": "hi", "new_text": "hello"},
-                    {"old_text": "missing", "new_text": "x"}
-                ]
-            }),
-            None,
-        )
-        .await
-    else {
-        panic!("expected ToolResult");
-    };
-    assert!(!ok);
-    assert!(error.unwrap().contains("old_text not found"));
-
-    // 4. Valid edit succeeds
-    let RpcMessage::ToolResult { ok, output, .. } = exec
-        .invoke(
-            "r4".into(),
-            "edit",
-            json!({
-                "path": "~/Code/demo/main.rs",
-                "expected_revision": revision,
-                "old_text": "hi",
-                "new_text": "hello"
-            }),
-            None,
-        )
-        .await
-    else {
-        panic!("expected ToolResult");
-    };
-    assert!(ok);
-    assert!(output.unwrap().as_str().unwrap().contains("1 replacement"));
-
-    // 5. Glob & Grep skip sensitive .env and binary files
-    let RpcMessage::ToolResult { ok, output, .. } = exec
-        .invoke(
-            "r5".into(),
-            "glob",
-            json!({"pattern": "**/*.rs", "path": "~/Code/demo"}),
-            None,
-        )
-        .await
-    else {
-        panic!("expected ToolResult");
-    };
-    assert!(ok);
-    assert_eq!(output.unwrap()["total"], 1);
-
-    let RpcMessage::ToolResult { ok, output, .. } = exec
-        .invoke(
-            "r6".into(),
-            "grep",
-            json!({"pattern": "hello|API_KEY|abc", "path": "~/Code/demo", "output_mode": "files"}),
-            None,
-        )
-        .await
-    else {
-        panic!("expected ToolResult");
-    };
-    assert!(ok);
-    let grep_out = output.unwrap();
-    assert_eq!(grep_out["count"], 1);
-    assert!(grep_out["files"][0].as_str().unwrap().ends_with("main.rs"));
-
-    // 6. Local bash executes inside specified cwd
     let RpcMessage::ToolResult {
         ok, output, error, ..
     } = exec
         .invoke(
-            "r7".into(),
+            "run-command".into(),
             "bash",
             json!({"command": "cat main.rs", "cwd": "~/Code/demo"}),
             None,
@@ -166,7 +77,7 @@ async fn read_edit_write_glob_grep_and_bash_work_end_to_end() {
     };
     assert!(ok, "bash failed: {error:?}");
     let bash_out: Value = output.unwrap();
-    assert!(bash_out.as_str().unwrap().contains("hello"));
+    assert!(bash_out.as_str().unwrap().contains("println!(\"hi\")"));
 }
 
 #[tokio::test]

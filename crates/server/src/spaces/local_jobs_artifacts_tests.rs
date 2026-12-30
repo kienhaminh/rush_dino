@@ -211,6 +211,7 @@ async fn only_live_ancestors_of_an_absent_task_output_can_be_created() {
             "chat",
             EditScope {
                 expected_grant: Some(ArtifactGrant {
+                    owner: "space",
                     device: grant.clone(),
                     parent: path.contains('/').then(|| folder_id.clone()),
                 }),
@@ -266,6 +267,7 @@ async fn artifact_retries_join_a_pending_write_and_never_follow_a_relink() {
             "chat",
             EditScope {
                 expected_grant: Some(ArtifactGrant {
+                    owner: "space",
                     device: rushdino_common::digest::sha256_hex("device-token"),
                     parent: None,
                 }),

@@ -180,7 +180,7 @@ pub fn guarded_shell(
     let _ = guard;
     if workspace.is_some() {
         return Err(AppError::Agent(
-            "This host cannot enforce the Space write fence. Use the space tool for file changes."
+            "This host cannot enforce the Space write fence. Use a connected file tool for this format."
                 .into(),
         ));
     }

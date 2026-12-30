@@ -31,11 +31,11 @@ impl AgentActivity {
         match tool {
             Some("glob" | "grep" | "web_search" | "skill_search") => Self::Searching,
             Some(
-                "read" | "web_fetch" | "skill_load" | "view_image" | "context_source"
-                | "channel_history" | "video",
+                "read" | "web_fetch" | "skills" | "history" | "skill_load" | "view_image"
+                | "context_source" | "channel_history" | "video",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
-            Some("bash") => Self::Running,
+            Some("bash" | "browser_user") => Self::Running,
             Some("message_bot" | "agent_inbox" | "send_user" | "channel_send" | "group_chat") => {
                 Self::Talking
             }

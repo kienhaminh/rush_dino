@@ -1,4 +1,5 @@
 //! My Space indexes a desktop catalog and owns file chats.
+pub(crate) mod access;
 mod artifact;
 mod bot_access;
 pub(crate) mod browse;

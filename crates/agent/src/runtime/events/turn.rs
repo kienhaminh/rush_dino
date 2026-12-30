@@ -613,7 +613,6 @@ impl BotEvents {
                 .then(|| self.turn.operator.clone())
                 .flatten(),
             loop_id: message.loop_id.clone(),
-            context_map_event_key: Some(delivery_key.clone()),
             ..Default::default()
         };
         child_ctx.channel_group = crate::channel_turn::serves_channel_group(

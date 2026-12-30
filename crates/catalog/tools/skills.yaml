@@ -1,0 +1,11 @@
+name: skills
+description: >-
+  Find enabled and installed skills or load skill instructions and reference paths by name. Resolve references with read relative to SKILL.md.
+fields:
+  name: Exact skill name for load.
+  limit: Search results (1–10, default 5).
+  query: Search keywords.
+choices:
+  action:
+    search: Return matching names and summaries.
+    load: Name only. Returns instructions, hash and path.

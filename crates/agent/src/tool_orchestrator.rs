@@ -30,7 +30,10 @@ pub(crate) struct ExecutionOutcome {
 // Keep the live model exchange intact. Observers and conversation history
 // receive metadata only, including when the tool returns a prior read on retry.
 pub(crate) fn strip_space_content(name: &str, args: &mut serde_json::Value) {
-    if matches!(name, "space" | "artifact") {
+    if matches!(
+        name,
+        "space" | "artifact" | "documents" | "music" | "canvas"
+    ) {
         strip_document_fields(args);
     }
 }
@@ -39,6 +42,7 @@ fn strip_document_fields(args: &mut serde_json::Value) {
     if let Some(fields) = args.as_object_mut() {
         fields.remove("content");
         fields.remove("edits");
+        fields.remove("cells");
     }
 }
 fn observable_args(call: &ToolInvocation) -> serde_json::Value {
@@ -50,7 +54,7 @@ fn may_read(name: &str, args: &serde_json::Value) -> bool {
     matches!(
         (name, args.get("action").and_then(|a| a.as_str())),
         (
-            "space",
+            "space" | "documents" | "canvas" | "music",
             Some("local_job_status" | "read_file" | "enqueue_local_read")
         ) | ("video", Some("transcribe"))
     )
@@ -140,7 +144,10 @@ pub(crate) fn strip_space_history(messages: &mut [rushdino_common::models::Messa
         }
         for block in m.anthropic_content.iter_mut().flatten() {
             if block["type"] == "tool_use"
-                && matches!(block["name"].as_str(), Some("space" | "artifact"))
+                && matches!(
+                    block["name"].as_str(),
+                    Some("space" | "artifact" | "documents" | "music" | "canvas")
+                )
             {
                 strip_document_fields(&mut block["input"]);
             }
@@ -267,7 +274,7 @@ async fn run_guarded(
         .as_ref()
         .is_some_and(|t| t.blocks_provisional_routine(&invocation.arguments))
         || match invocation.tool_name.as_str() {
-            "message_bot" | "channel_profile" | "send_user" | "request_user_input" => true,
+            "message_bot" | "channel_profile" | "send_user" => true,
             "channel_send" => [
                 "channel_id",
                 "text",
@@ -323,7 +330,10 @@ async fn run_guarded(
         );
     }
     let visible;
-    let args_str = if matches!(invocation.tool_name.as_str(), "space" | "artifact") {
+    let args_str = if matches!(
+        invocation.tool_name.as_str(),
+        "space" | "artifact" | "documents" | "music" | "canvas"
+    ) {
         visible = observable_args(invocation).to_string();
         visible.as_str()
     } else {
@@ -437,6 +447,18 @@ async fn run_guarded(
     .await;
 
     let start = Instant::now();
+    // Permission checks can await operator input while a plugin is being disabled.
+    if registry.is_disabled(&invocation.tool_name) {
+        let reason = "The tool was disabled before execution.";
+        emit_tool_end(event_tx, invocation, reason, true).await;
+        return (
+            reason.into(),
+            true,
+            0,
+            Some(ToolFailure::new("disabled_tool", true)),
+            None,
+        );
+    }
     let exec_result = match tool.metadata().source.execution_target() {
         crate::tool_contract::ExecutionTarget::Cloud => {
             crate::cloud_executor::execute_cloud_tool(

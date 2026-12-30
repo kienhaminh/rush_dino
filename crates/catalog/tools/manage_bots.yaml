@@ -1,10 +1,13 @@
 name: manage_bots
 description: >-
   Inspect the team roster, create, resume or remove a teammate, or update a bot’s role, profile description, instructions, responsibilities and model tier.
-  Manage bots on direct desktop requests. Before creating or editing bots,
-  load the `manage-bots` skill with skill_load unless already provided. Roles cannot grant admin
-  rights. Clarify ambiguous targets. Delete clearly requested peers in one call without reconfirming.
+  Use search for eligible teammates, list or get for roster details.
+  Manage bots on direct Desktop requests. Before creating or editing bots, load the manage-bots
+  skill with skills (action load) unless already provided. Roles cannot grant admin rights.
+  Clarify ambiguous targets. Delete clearly requested peers in one call without reconfirming.
 fields:
+  query: Optional search keywords such as "video editor".
+  offset: Use next_offset from the previous search for the same query.
   avatar/anyOf/0: The bot's portrait.
   bot_id: Exact UUID from list for get, update, resume or single delete.
   bot_ids: Batch delete only. Supply distinct peer UUIDs from list instead of bot_id.
@@ -19,8 +22,8 @@ fields:
   model_tier/anyOf/0: Model capability tier.
   profile_id: Provider profile id (empty string clears)
   proposal_id: Immutable proposal ID. Only for approve or reject after an exact operator decision.
-  skills: Replace all assigned skills with exact names from skill_search. An empty list clears.
-  slug: Required on create only. Lowercase ASCII address such as minh-researcher.
+  skills: Replace all assigned skills with exact names from skills (action search). An empty list clears.
+  slug: Required on create or propose. Lowercase ASCII address such as minh-researcher.
   system_prompt: >-
     Complete editable instructions.md body, including style and duties. Omit the generated identity.
     Empty string clears.
@@ -29,6 +32,7 @@ fields:
   temperament: Create only. Permanent personality trait on one line.
 choices:
   action:
+    search: Choose a suitable bot_id from items or alternatives for tasks or message_bot.
     list: >-
       List Main and teammates, including descriptions, auto-pause state and assigned skill names.
     get: Read the profile, system_prompt, temperament and revision.
@@ -50,6 +54,8 @@ choices:
     balanced: Ordinary work.
     deep: 'Deep reasoning or complex coding: the most capable model.'
 contexts:
+  search:
+    description: Find eligible teammates by name, role or skill. Choose a suitable bot_id from items or alternatives.
   roster:
     description: >-
       Inspect the team roster (Main and teammates, their descriptions, auto-pause state, and assigned

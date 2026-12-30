@@ -35,11 +35,23 @@ impl ExecutionRouter {
     ) -> std::result::Result<ResolvedRoute, RouteError> {
         let name = invocation.tool_name.as_str();
         let cloud = registry.get_cloud(name);
+        if name == "read"
+            && invocation.arguments["path"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("rushdino://space/"))
+            && registry.get_cloud("space").is_none()
+        {
+            return Err(RouteError::NotFound);
+        }
 
         // Pinned Space missions never escape to a client device; Desktop Space file chats
         // follow `SpaceBinding::allows_client_tool` (further restricted to user-supplied
         // paths in `action_review::check_scope`).
-        let cloud_only = !invocation.context.space_binding.allows_client_tool(name);
+        let cloud_only = !invocation.context.space_binding.allows_client_tool(name)
+            || (name == "read"
+                && invocation.arguments["path"]
+                    .as_str()
+                    .is_some_and(|p| p.starts_with("rushdino://")));
         if cloud_only {
             return cloud
                 .map(|tool| ResolvedRoute {

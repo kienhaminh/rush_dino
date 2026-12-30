@@ -50,6 +50,7 @@ impl TurnTools {
         }
         let search = Arc::new(Search {
             catalog,
+            plugins: registry.plugins.clone(),
             loaded: Mutex::default(),
             index: OnceLock::new(),
             runtimes: registry.runtimes().clone(),
@@ -69,6 +70,7 @@ impl TurnTools {
         if let Some(search) = &self.search {
             let loaded = search.loaded.lock().unwrap_or_else(|e| e.into_inner());
             defs.extend(loaded.iter().map(|&i| search.catalog[i].clone()));
+            defs.retain(|d| search.plugins.allows(&d.name));
         }
         defs
     }
@@ -106,6 +108,7 @@ fn inventory(catalog: &[ToolDefinition]) -> String {
 }
 
 struct Search {
+    plugins: crate::tool_registry::PluginSelection,
     catalog: Vec<ToolDefinition>,
     index: OnceLock<rank::Index>,
     // Append once, so a second lookup preserves the existing schema prefix.
@@ -146,11 +149,11 @@ impl TypedTool for Search {
         if query == "*" {
             if task {
                 return Ok(
-                    json!({"available": self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>() }),
+                    json!({"available": self.catalog.iter().filter(|d|self.plugins.allows(&d.name)).map(|d| &d.name).collect::<Vec<_>>() }),
                 );
             }
             return Ok(json!({
-                "available": self.catalog.iter().map(|d| &d.name).collect::<Vec<_>>(),
+                "available": self.catalog.iter().filter(|d|self.plugins.allows(&d.name)).map(|d| &d.name).collect::<Vec<_>>(),
                 "runtimes": self.runtimes.list().into_iter().map(|r| json!({
                     "id": r.runtime_id,
                     "name": r.name,
@@ -164,18 +167,24 @@ impl TypedTool for Search {
             let candidates: Vec<_> = ranked
                 .indices
                 .iter()
+                .filter(|&&i| self.plugins.allows(&self.catalog[i].name))
                 .map(|&i| candidate(&self.catalog[i]))
                 .collect();
             return Ok(
                 json!({"candidates":candidates,"hint":rushdino_common::prompt!(tools.ambiguous)}),
             );
         }
-        let indices = ranked.load();
+        let indices: Vec<_> = ranked
+            .load()
+            .iter()
+            .copied()
+            .filter(|&i| self.plugins.allows(&self.catalog[i].name))
+            .collect();
         if indices.is_empty() {
             return Ok(json!({"loaded":[], "hint":rushdino_common::prompt!(tools.miss)}));
         }
         let mut loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
-        for &i in indices {
+        for &i in &indices {
             if !loaded.contains(&i) {
                 loaded.push(i);
             }

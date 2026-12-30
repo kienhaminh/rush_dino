@@ -280,10 +280,19 @@ async fn paired_dm_cannot_discover_or_call_management_tools() {
                 .flatten()
                 .filter_map(|t| t["function"]["name"].as_str())
                 .collect();
-            assert!(
-                !names.contains(&"manage_bots") && !names.contains(&"channel_roles"),
-                "{bot}: {names:?}"
-            );
+            assert!(!names.contains(&"channel_roles"), "{bot}: {names:?}");
+            for tool in request["tools"].as_array().into_iter().flatten() {
+                let fields = &tool["function"]["parameters"]["properties"];
+                match tool["function"]["name"].as_str() {
+                    Some("manage_bots") => {
+                        assert_eq!(fields["action"]["oneOf"].as_array().unwrap().len(), 1);
+                        assert_eq!(fields["action"]["oneOf"][0]["const"], "search");
+                        assert!(fields.get("system_prompt").is_none());
+                    }
+                    Some("send_user") => assert!(fields.get("choices").is_none()),
+                    _ => {}
+                }
+            }
         }
         assert!(
             requests.iter().any(

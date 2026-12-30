@@ -85,6 +85,7 @@ impl SpaceStore {
         id: &str,
         path: Option<&str>,
         mode: Browse<'_>,
+        plugin: &str,
         cursor: Option<&str>,
         limit: Option<u64>,
     ) -> Result<Value> {
@@ -178,7 +179,10 @@ impl SpaceStore {
         let mut next = Value::Null;
         let mut path_bytes = 0;
         while let Some((path, kind)) = rows.try_next().await? {
-            if filter.is_some_and(|k| !k.matches(&path, &kind))
+            if (plugin != "space"
+                && super::access::file_plugin(&path) != Some(plugin)
+                && !(plugin == "documents" && super::access::is_table(&path)))
+                || filter.is_some_and(|k| !k.matches(&path, &kind))
                 || (!query.is_empty() && !search_key(&path).contains(&query))
                 || is_sensitive_path(&path)
             {

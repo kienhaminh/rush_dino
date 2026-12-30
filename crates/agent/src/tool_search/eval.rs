@@ -83,12 +83,12 @@ fn evaluate(label: &str, cases: &str, expected_count: usize, expected_tools: usi
 
 #[test]
 fn english_discovery_regression() {
-    evaluate("development", include_str!("cases.tsv"), 104, 30);
+    evaluate("development", include_str!("cases.tsv"), 106, 24);
 }
 
 #[test]
 fn independent_validation() {
-    evaluate("validation", include_str!("validation.tsv"), 36, 30);
+    evaluate("validation", include_str!("validation.tsv"), 36, 21);
 }
 
 #[test]
@@ -152,7 +152,10 @@ fn mixed_catalog_handles_absent_and_ambiguous_names() {
     assert_eq!(index.search(&catalog, "supplier invoices").load(), [3]);
     assert_eq!(index.search(&catalog, "InTeRnEt SeArCh").load(), [0]);
     assert_eq!(index.search(&catalog, "web").kind, Match::Candidates);
-    assert_eq!(index.search(&catalog, "space video editing").load(), [2]);
+    assert!(index
+        .search(&catalog, "space video editing")
+        .load()
+        .is_empty());
 }
 
 #[test]
@@ -241,4 +244,29 @@ fn connector_inventory_is_stable_bounded_and_excludes_remote_instructions() {
     let hint = super::inventory(&many);
     assert!(hint.ends_with(" …"));
     assert!(hint.len() <= 388);
+}
+
+#[tokio::test]
+async fn disabled_plugin_disappears_from_loaded_tools_and_live_search() {
+    use super::{SearchArgs, ToolContext, ToolRegistry, TurnTools, TypedTool};
+    let skills = crate::SkillManager::new("unused".into());
+    skills.set_enabled_plugins(vec!["video".into()]);
+    let mut registry = ToolRegistry::new();
+    registry.plugins = crate::tool_registry::PluginSelection::live(skills.enabled_plugins.clone());
+    let menu = TurnTools::new(vec![tool("video"), tool("read")], &registry, |_| false);
+    let search = menu.search.as_ref().unwrap();
+    let ctx = ToolContext::default();
+    let query = |name: &str| SearchArgs { query: name.into() };
+    search.call(&ctx, query("video")).await.unwrap();
+    assert!(menu.definitions().iter().any(|d| d.name == "video"));
+    skills.set_enabled_plugins(vec![]);
+    assert!(!menu.definitions().iter().any(|d| d.name == "video"));
+    assert_eq!(
+        search.call(&ctx, query("*")).await.unwrap()["available"],
+        serde_json::json!(["read"])
+    );
+    assert_eq!(
+        search.call(&ctx, query("video")).await.unwrap()["loaded"],
+        serde_json::json!([])
+    );
 }

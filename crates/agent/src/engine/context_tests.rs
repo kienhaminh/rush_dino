@@ -124,6 +124,7 @@ async fn main_and_peer_share_stable_decision_and_reply_guidance() {
                 "Verify current claims against public sources",
                 "Evidence and decisions",
                 "Scripts and shot lists",
+                "space` with action create_artifact",
                 "Ask for confirmation and wait",
                 "Reconfirm changed plans",
                 "Search and load relevant skills for specialist work",
@@ -190,7 +191,10 @@ async fn freshly_initialized_home_discovers_embedded_skills() {
         .any(|skill| { skill.name == "manage-bots" && skill.description.contains("teammates") }));
     let loaded = skill_manager.load("manage-bots").unwrap();
     assert!(loaded.instructions.contains("display_name"));
-    let skill = skill_manager.snapshot("video").unwrap();
+    crate::skill_manager::SkillManager::prepare_builtin_plugins(home.path()).unwrap();
+    assert!(skill_manager.snapshot("video-script").is_err());
+    skill_manager.set_enabled_plugins(vec!["video".into()]);
+    let skill = skill_manager.snapshot("video-script").unwrap();
     let selected = selected_skills_prompt(&[skill]).unwrap();
     assert_eq!(selected.matches("Scripts and shot lists").count(), 1);
     assert!(!SYSTEM_PROMPT.contains("Scripts and shot lists"));
@@ -475,8 +479,8 @@ async fn channel_relay_receives_channel_memory_without_receipt() {
         mem.content
     );
     assert!(
-        !history.iter().any(|m| m.id.starts_with("context-map:")),
-        "outside channel turns must not inject context-map when context_map tool is withheld"
+        !history.iter().any(|m| m.id.starts_with("memory:")),
+        "outside channel turns must not receive private recall"
     );
 }
 

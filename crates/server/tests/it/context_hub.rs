@@ -226,17 +226,13 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         .call(Method::POST, &format!("{ROOT}/{id}/finish"), None)
         .await;
     assert!(status.is_success(), "{body}");
-    let results = h
-        .steps(
+    let (result, request) = h
+        .tool_request(
             "desktop",
-            vec![
-                vec![("tool_search", json!({"query":"context_source"}))],
-                vec![("context_source", json!({"source_id":id}))],
-            ],
+            "read",
+            json!({"path":format!("rushdino://source/{id}")}),
         )
         .await;
-    let result = results[1]["content"].as_str().unwrap();
-    let request = h.requests.lock().unwrap().last().unwrap().clone();
     assert!(result.contains("37 blue widgets"), "{result}");
     assert!(
         result.contains(&id),
@@ -246,7 +242,7 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         .as_array()
         .unwrap()
         .iter()
-        .any(|t| t["function"]["name"] == "context_source"));
+        .any(|t| t["function"]["name"] == "read"));
     let detail = h.api.get("/api/conversations/desktop").await;
     let answer = detail["messages"]
         .as_array()
@@ -267,7 +263,11 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         .await;
     let second_id = second["id"].as_str().expect("second conversation id");
     let other = h
-        .tool(second_id, "context_source", json!({"source_id": id}))
+        .tool(
+            second_id,
+            "read",
+            json!({"path": format!("rushdino://source/{id}")}),
+        )
         .await;
     assert!(
         !other.contains("37 blue widgets"),
@@ -285,7 +285,11 @@ async fn source_tool_delivers_content_only_in_its_conversation_and_survives_rest
         "answer and source link missing after restart: {detail}"
     );
     let result = h
-        .tool("desktop", "context_source", json!({"source_id": id}))
+        .tool(
+            "desktop",
+            "read",
+            json!({"path": format!("rushdino://source/{id}")}),
+        )
         .await;
     assert!(result.contains("37 blue widgets"), "{result}");
     h.stop().await;
@@ -370,7 +374,9 @@ async fn attachment_turn_final_send_contains_one_persistent_source_link() {
                 .as_str()?
                 .contains(&format!("rushdino://source/{scripted_id}"))
         {
-            Some(json!({"tool": "context_source", "args": {"source_id": scripted_id}}))
+            Some(
+                json!({"tool": "read", "args": {"path": format!("rushdino://source/{scripted_id}")}}),
+            )
         } else if last["role"] == "tool" && last["content"].as_str()?.contains("37 blue widgets") {
             Some(
                 json!({"tool": "send_user", "args": {"text": "There are 37 blue widgets.", "final": true}}),
@@ -461,7 +467,7 @@ async fn file_chat_reads_only_the_source_attached_to_its_own_conversation() {
             && last["content"]
                 .as_str()?
                 .contains(&format!("rushdino://source/{source_id}")))
-        .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
+        .then(|| json!({"tool":"read", "args":{"path": format!("rushdino://source/{source_id}")}}))
     }));
     for (index, path) in ["first.txt", "second.txt"].iter().enumerate() {
         let before = h.requests.lock().unwrap().len();
@@ -541,7 +547,7 @@ async fn direct_peer_assignment_reads_and_links_its_attached_source() {
             && last["content"]
                 .as_str()?
                 .contains(&format!("rushdino://source/{source_id}")))
-        .then(|| json!({"tool":"context_source", "args":{"source_id":source_id}}))
+        .then(|| json!({"tool":"read", "args":{"path": format!("rushdino://source/{source_id}")}}))
     }));
     let assigned = h.api.post(&format!("/api/bots/{bot}/messages"), json!({
         "message":format!("Read this reference.\n\nAttached:\nevidence.txt\nrushdino://source/{id}")
@@ -749,12 +755,22 @@ async fn context_source_attaches_image_pixels_and_extracts_pdf_text() {
         "expected direct Role::User PDF file on turn 1 without tool calls: {pdf_req}"
     );
 
-    // 3. On-demand context_source still extracts PDF text when requested explicitly.
-    let pdf_tool_text = h
-        .tool("desktop", "context_source", json!({"source_id": pdf_id}))
-        .await;
-    let pdf_meta: Value = serde_json::from_str(&pdf_tool_text)
-        .unwrap_or_else(|e| panic!("expected JSON tool text, got {pdf_tool_text}: {e}"));
+    // 3. On-demand read still extracts PDF text when requested explicitly.
+    // Keep the URI in the model call. Putting it in the user message would
+    // trigger another automatic PDF attachment before the explicit read.
+    let prompt = "Extract the text from the previous PDF.";
+    *h.llm.tool_responder.lock().unwrap() = Some(std::sync::Arc::new(move |request| {
+        let last = request["messages"].as_array()?.last()?;
+        (last["role"] == "user" && last["content"].as_str()?.contains(prompt))
+            .then(|| json!({"tool":"read","args":{"path":format!("rushdino://source/{pdf_id}")}}))
+    }));
+    let request = h.text_turn("desktop", prompt).await;
+    let pdf_tool_text = request["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .expect("explicit PDF read result");
+    let pdf_meta: Value =
+        serde_json::from_str(crate::support::tool_llm::outside_body(pdf_tool_text))
+            .unwrap_or_else(|e| panic!("expected JSON tool text, got {pdf_tool_text}: {e}"));
     assert_eq!(pdf_meta["mediaKind"], "pdf", "{pdf_meta}");
     assert!(
         pdf_meta["content"]

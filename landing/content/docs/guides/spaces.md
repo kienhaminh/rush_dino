@@ -7,6 +7,8 @@ A **Space** is a workspace folder for collaborating with your bot team on real f
 
 ## My Space
 
+Desktop keeps the linked folder and existing files when you turn off the Space plugin. Turn on Space to browse the full folder tree or manage general files and pages. With the browser off, you can still open direct links and use enabled editors for specific projects. If Desktop needs to reconnect, check **Plugins**.
+
 **My Space** is your single workspace folder owned by the RushDino desktop app. Add files locally on your desktop or ask bots to create and update documents directly while keeping paths scoped inside the Space.
 
 Ask a bot to browse a folder or find files by name. It can show one folder at a time and narrow a search by file type. If you know the path, give it directly.

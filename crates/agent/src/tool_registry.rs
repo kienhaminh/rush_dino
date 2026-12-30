@@ -19,17 +19,38 @@ pub trait ChannelMemory: Send + Sync {
     ) -> rushdino_common::Result<String>;
 }
 
+/// Server-owned reads keep conversation membership and Space grants at the data boundary.
+#[async_trait::async_trait]
+pub trait ConversationReads: Send + Sync {
+    async fn read(
+        &self,
+        ctx: &ToolContext,
+        args: crate::tools::file_read::FileReadArgs,
+    ) -> rushdino_common::Result<String>;
+    async fn history(
+        &self,
+        ctx: &ToolContext,
+        query: Option<String>,
+        message_id: Option<String>,
+        before_message_id: Option<String>,
+    ) -> rushdino_common::Result<String>;
+}
+
 /// Registers a cohesive set of tools belonging to one [`ToolSource`] (built-ins, server core,
 /// or an external MCP server).
 pub trait ToolContributor: Send + Sync {
     fn source(&self) -> ToolSource;
     fn contribute(&self) -> Vec<Arc<dyn Tool>>;
+    fn conversation_reads(&self) -> Option<Arc<dyn ConversationReads>> {
+        None
+    }
     fn channel_memory(&self) -> Option<Arc<dyn ChannelMemory>> {
         None
     }
 }
 
 pub struct ToolRegistry {
+    pub(crate) plugins: PluginSelection,
     /// Registered tools grouped by [`ToolSource`]. `BTreeMap` iteration guarantees deterministic
     /// precedence: `BuiltIn` < `ServerCore` < `Mcp(_)`.
     entries: RwLock<BTreeMap<ToolSource, Vec<Arc<dyn Tool>>>>,
@@ -49,10 +70,35 @@ pub struct ToolRegistry {
     runtimes: Arc<crate::runtime_registry::RuntimeRegistry>,
 }
 
+/// Every turn, including an in-flight search, shares the workspace selection.
+/// Standalone registries used without a workspace expose the tools they register.
+#[derive(Clone, Default)]
+pub(crate) struct PluginSelection(Option<Arc<RwLock<Vec<String>>>>);
+
+impl PluginSelection {
+    pub fn live(ids: Arc<RwLock<Vec<String>>>) -> Self {
+        Self(Some(ids))
+    }
+
+    fn enabled(&self, id: &str) -> bool {
+        self.0.as_ref().is_none_or(|ids| {
+            ids.read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|item| item == id)
+        })
+    }
+
+    pub fn allows(&self, name: &str) -> bool {
+        rushdino_common::plugins::tool_plugin(name).is_none_or(|id| self.enabled(id))
+    }
+}
+
 impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             entries: RwLock::new(BTreeMap::new()),
+            plugins: PluginSelection::default(),
             background_process_available: false,
             disabled: Arc::new(RwLock::new(Vec::new())),
             cached_defs: RwLock::new(None),
@@ -97,7 +143,14 @@ impl ToolRegistry {
         self.invalidate_caches();
     }
 
+    pub fn plugin_enabled(&self, id: &str) -> bool {
+        self.plugins.enabled(id)
+    }
+
     pub fn is_disabled(&self, name: &str) -> bool {
+        if !self.plugins.allows(name) {
+            return true;
+        }
         // A specialized entry point must respect the underlying tool’s disabled setting.
         self.disabled
             .read()
@@ -107,7 +160,7 @@ impl ToolRegistry {
                 disabled == name
                     || matches!(
                         (name, disabled.as_str()),
-                        ("background_process", "bash") | ("artifact", "space")
+                        ("background_process", "bash") | ("browser_user", "browser")
                     )
             })
     }
@@ -363,14 +416,10 @@ pub(crate) fn unavailable_in_space(space: &crate::space_binding::SpaceBinding, n
         crate::space_binding::SpaceBinding::DesktopSpace { .. } => matches!(
             name,
             "background_process"
-                | "glob"
-                | "grep"
-                | "github"
                 | "build"
                 | "codex_request_guide"
                 | "generate_image"
                 | "view_image"
-                | "preview_html"
                 | "runtime"
         ),
         crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. }
@@ -543,6 +592,7 @@ impl SessionToolContext {
     /// The turn's registry: this context's tools the live configuration still offers.
     pub fn for_turn(&self, registry: &ToolRegistry) -> (ToolRegistry, Self) {
         let mut scoped = ToolRegistry::new();
+        scoped.plugins = registry.plugins.clone();
         scoped.disabled = registry.disabled.clone();
         scoped.activity = registry.activity.clone();
         scoped.repo_context = registry.repo_context.clone();

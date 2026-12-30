@@ -63,8 +63,6 @@ pub(crate) use engine::run_recovery;
 pub(crate) use engine::steering;
 pub use engine::system_prompt;
 mod file_edit_ops;
-mod file_search;
-pub mod file_state;
 pub mod harness;
 pub mod jev;
 pub(crate) mod mcp_bridge;

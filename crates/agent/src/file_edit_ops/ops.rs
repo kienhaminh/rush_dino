@@ -1,38 +1,27 @@
 use std::path::Path;
 
-use tokio::{fs, io::AsyncWriteExt};
+use tokio::fs;
 
 use rushdino_client_rpc::file_page;
 use rushdino_common::{AppError, Result};
 
-use crate::file_state::{FileStateStore, Purpose};
+const BINARY_PROBE_BYTES: usize = 8192;
 
-use super::{
-    edits::{apply, prepare_write, unified_diff, Changed, Edit},
-    guards::is_credentials_file,
-    text::TextFile,
-};
-
-const WITHHELD: &str = "(diff withheld: the file holds credentials)\n";
+fn decode(bytes: &[u8]) -> std::result::Result<&str, String> {
+    if bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0) {
+        return Err(format!("is a binary file ({} bytes)", bytes.len()));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| format!("is not UTF-8 text ({} bytes)", bytes.len()))?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
+}
 
 fn refusal(path: &Path, reason: &str, advice: &str) -> AppError {
     AppError::Validation(format!("{} {reason}; {advice}", path.display()))
 }
 
-async fn modified(path: &Path) -> Option<std::time::SystemTime> {
-    fs::metadata(path).await.ok()?.modified().ok()
-}
-
-/// Reads a page of a text file with line numbers (`offset` 0-based, `limit`
-/// lines) and records the whole file's state for `session`'s later `edit` or
-/// `write`.
-pub async fn read_file(
-    states: &FileStateStore,
-    session: &str,
-    path: &Path,
-    offset: usize,
-    limit: usize,
-) -> Result<String> {
+/// Reads a page of a file with line numbers (`offset` 0-based, `limit` lines).
+pub async fn read_file(path: &Path, offset: usize, limit: usize) -> Result<String> {
     let bytes = fs::read(path).await?;
     let name = path.file_name().and_then(|s| s.to_str()).map(str::to_owned);
     if let Some(kind) = crate::media::documents::detect_document(&bytes, name.as_deref()) {
@@ -73,8 +62,8 @@ pub async fn read_file(
         }
         return Ok(page);
     }
-    let file = match TextFile::decode(&bytes) {
-        Ok(file) => file,
+    let text = match decode(&bytes) {
+        Ok(text) => text,
         Err(reason) => {
             if is_visual_media(&bytes, name.as_deref()) {
                 return Err(refusal(
@@ -90,11 +79,7 @@ pub async fn read_file(
             ));
         }
     };
-    let canonical = fs::canonicalize(path).await?;
-    states
-        .record_async(session, &canonical, &bytes, modified(&canonical).await)
-        .await;
-    Ok(file_page(&file.text, offset, limit))
+    Ok(file_page(text, offset, limit))
 }
 
 fn is_visual_media(bytes: &[u8], name: Option<&str>) -> bool {
@@ -109,134 +94,4 @@ fn is_visual_media(bytes: &[u8], name: Option<&str>) -> bool {
     name.and_then(|n| n.rsplit_once('.'))
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .is_some_and(|ext| matches!(ext.as_str(), "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v"))
-}
-
-/// Applies `edits` to the text file at `path` after checking `session` read its
-/// current content; writes once, keeping line endings, BOM and permissions.
-pub async fn edit_file(
-    states: &FileStateStore,
-    session: &str,
-    path: &Path,
-    label: &str,
-    edits: &[Edit],
-) -> Result<Changed> {
-    let _write = states.lock_writes().await;
-    let bytes = match fs::read(path).await {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(refusal(path, "does not exist", "create it with write"));
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let canonical = fs::canonicalize(path).await?;
-    let file = TextFile::decode(&bytes)
-        .map_err(|reason| refusal(path, &reason, "edit changes text files only"))?;
-    let secret = is_credentials_file(&canonical);
-    if !secret {
-        states
-            .check_async(session, &canonical, &bytes, Purpose::Edit)
-            .await
-            .map_err(AppError::Conflict)?;
-    }
-    let edits: Vec<Edit> = edits
-        .iter()
-        .map(|edit| Edit {
-            old_text: file.normalize(&edit.old_text),
-            new_text: file.normalize(&edit.new_text),
-            replace_all: edit.replace_all,
-        })
-        .collect();
-    let applied = apply(&file.text, &edits, !secret).map_err(AppError::Validation)?;
-    let out = file.encode(&applied.text);
-    fs::write(&canonical, &out).await?;
-    states
-        .record_async(session, &canonical, &out, modified(&canonical).await)
-        .await;
-    Ok(Changed {
-        diff: if secret {
-            WITHHELD.to_owned()
-        } else {
-            unified_diff(label, &file.text, &applied.text)
-        },
-        path: canonical,
-        created: false,
-        replacements: applied.replacements,
-    })
-}
-
-/// Creates or overwrites the file at `path`. Overwriting needs `session` to have
-/// read the current content and keeps its line ending, BOM, final newline and
-/// permissions; a binary file is never overwritten.
-pub async fn write_file(
-    states: &FileStateStore,
-    session: &str,
-    path: &Path,
-    label: &str,
-    content: &str,
-) -> Result<Changed> {
-    let _write = states.lock_writes().await;
-    let existing = match fs::read(path).await {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    let Some(bytes) = existing else {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).await?;
-        }
-        // Another process may have created the destination since the read.
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(path)
-            .await?;
-        file.write_all(content.as_bytes()).await?;
-        file.flush().await?;
-        let canonical = fs::canonicalize(path).await?;
-        states
-            .record_async(
-                session,
-                &canonical,
-                content.as_bytes(),
-                modified(&canonical).await,
-            )
-            .await;
-        return Ok(Changed {
-            path: canonical,
-            created: true,
-            replacements: 0,
-            diff: String::new(),
-        });
-    };
-    let canonical = fs::canonicalize(path).await?;
-    let file = TextFile::decode(&bytes).map_err(|reason| {
-        refusal(
-            path,
-            &reason,
-            "write replaces text files only; remove it with bash first if you mean to replace it",
-        )
-    })?;
-    let secret = is_credentials_file(&canonical);
-    if !secret {
-        states
-            .check_async(session, &canonical, &bytes, Purpose::Overwrite)
-            .await
-            .map_err(AppError::Conflict)?;
-    }
-    let out = prepare_write(Some(&file), content);
-    fs::write(&canonical, &out).await?;
-    states
-        .record_async(session, &canonical, &out, modified(&canonical).await)
-        .await;
-    let new_text = TextFile::decode(&out).map(|f| f.text).unwrap_or_default();
-    Ok(Changed {
-        diff: if secret {
-            WITHHELD.to_owned()
-        } else {
-            unified_diff(label, &file.text, &new_text)
-        },
-        path: canonical,
-        created: false,
-        replacements: 0,
-    })
 }

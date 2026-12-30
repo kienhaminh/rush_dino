@@ -8,7 +8,7 @@ use super::*;
 use crate::tool_contract::Tool;
 
 fn make_tool(home_dir: PathBuf) -> FileReadTool {
-    FileReadTool::new(home_dir, Arc::default())
+    FileReadTool::new(home_dir)
 }
 
 #[tokio::test]
@@ -90,7 +90,7 @@ async fn missing_project_file_reports_not_found() {
 #[tokio::test]
 async fn relative_traversal_is_rejected() {
     let home = tempfile::tempdir().unwrap();
-    let tool = FileReadTool::new(home.path().to_path_buf(), Arc::default());
+    let tool = FileReadTool::new(home.path().to_path_buf());
 
     let result = tool
         .execute(serde_json::json!({ "path": "../../../etc/passwd" }))

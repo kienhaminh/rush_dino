@@ -294,6 +294,67 @@ fn notes_key(id: &str) -> String {
     format!("read:{id}:notes")
 }
 
+/// The desktop only sees job arguments. The server also records the product
+/// that admitted a table job, since a later toggle can change the default.
+fn stored_request(path: &str, owner: &str, request: &str) -> String {
+    if !super::access::is_table(path) {
+        return request.to_owned();
+    }
+    let mut value = serde_json::from_str::<Value>(request).unwrap_or_else(|_| json!({}));
+    if value.get("owner").is_none() {
+        value["owner"] = json!(owner);
+    }
+    value.to_string()
+}
+
+fn device_request(request: &str) -> Option<Value> {
+    let mut value = serde_json::from_str::<Value>(request).ok()?;
+    if let Some(fields) = value.as_object_mut() {
+        fields.remove("owner");
+        if fields.is_empty() {
+            return None;
+        }
+    }
+    Some(value)
+}
+
+/// Older jobs predate specialist table tools. Their owner was determined
+/// by the file type alone, independent of today's plugin selection.
+fn recorded_owner(kind: &str, path: &str, metadata: &Value) -> &'static str {
+    match metadata["owner"].as_str() {
+        Some("documents") => "documents",
+        Some("space") => "space",
+        _ if is_video_job(kind) => "video",
+        _ => super::access::owner(path, metadata["into"].as_str()),
+    }
+}
+
+fn is_video_job(kind: &str) -> bool {
+    matches!(kind, "render" | "frames" | "sound" | "verify" | "extract")
+}
+
+/// Only the original tool may resume an existing operation. The queue still
+/// compares its full arguments, actor, conversation, task and grant.
+pub(crate) async fn operation_owner(
+    pool: &SqlitePool,
+    space: &str,
+    path: &str,
+    destination: Option<&str>,
+    operation: Option<&str>,
+) -> Result<&'static str> {
+    if let Some(operation) = operation.filter(|_| {
+        super::access::is_table(path) && destination.is_none_or(super::access::is_table)
+    }) {
+        let row=sqlx::query_as::<_,(String,String)>("SELECT kind,request FROM space_local_jobs WHERE space_id=? AND operation_id=? AND path=?")
+            .bind(space).bind(operation).bind(path).fetch_optional(pool).await?;
+        if let Some((kind, request)) = row {
+            let metadata = serde_json::from_str::<Value>(&request).unwrap_or_default();
+            return Ok(recorded_owner(&kind, path, &metadata));
+        }
+    }
+    super::access::selected_owner(pool, path, destination).await
+}
+
 /// Where a move or a copy goes, from the job's `request`.
 fn into_of(request: &str) -> Option<String> {
     let request: Value = serde_json::from_str(request).ok()?;
@@ -894,13 +955,17 @@ fn check_arrange(path: &str, into: &str, is_move: bool) -> Result<()> {
             FileKind::Text | FileKind::Doc | FileKind::Other
         ) && !super::kinds::is_document_name(leaf)
     };
-    if from == to || is_text(path) && is_text(into) {
+    let same_product = super::access::file_plugin(path) == super::access::file_plugin(into)
+        && super::access::is_table(path) == super::access::is_table(into);
+    if same_product && (from == to || is_text(path) && is_text(into)) {
         return Ok(());
     }
     let is_made = |(sources, copies): &&(&[&str], &[&str])| {
         sources.contains(&from.as_str()) && copies.contains(&to.as_str())
     };
-    if MAKES.iter().any(|makes| is_made(&makes)) {
+    if (same_product || super::kinds::canvas_root(into).is_none())
+        && MAKES.iter().any(|makes| is_made(&makes))
+    {
         return match is_move {
             true => refuse("a move keeps what a file is: copy_file makes another kind of it"),
             false => Ok(()),
@@ -995,6 +1060,7 @@ pub(crate) async fn enqueue_create(
 }
 
 pub(crate) struct ArtifactGrant {
+    pub owner: &'static str,
     pub device: String,
     pub parent: Option<String>,
 }
@@ -1023,6 +1089,17 @@ pub(crate) async fn save_file(
     conversation: &str,
     scope: EditScope,
 ) -> Result<Value> {
+    let destination = creation.goes_to();
+    let owner = match &scope.expected_grant {
+        Some(grant) => grant.owner,
+        None => operation_owner(pool, space, path, destination, Some(operation)).await?,
+    };
+    super::access::require(
+        pool,
+        owner,
+        destination.and_then(super::access::file_plugin),
+    )
+    .await?;
     let markdown = matches!(
         path.rsplit('.')
             .next()
@@ -1220,9 +1297,13 @@ pub(crate) async fn save_file(
     if let Some(into) = &into {
         check_arrange(path, into, template == "move")?;
     }
-    let request = into
-        .as_ref()
-        .map_or_else(String::new, |into| json!({ "into": into }).to_string());
+    // An intermediate folder has no extension identifying the creating product.
+    let request = match into.as_ref() {
+        Some(into) => json!({"into":into}).to_string(),
+        None if parent_folder && owner != "space" => json!({"owner":owner}).to_string(),
+        None => String::new(),
+    };
+    let request = stored_request(path, owner, &request);
     let is_write = body.is_some();
     let parent = path.rsplit_once('/').map_or("", |(p, _)| p);
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -1271,7 +1352,7 @@ pub(crate) async fn save_file(
             "SELECT operation_id FROM space_local_jobs
              WHERE space_id=? AND grant_hash=? AND actor=? AND conversation=? AND task_run_id IS ?
                AND kind='create' AND path=? AND state IN ('waiting_for_device','running')
-               AND expires_at>datetime('now') AND local_id=?",
+               AND expires_at>datetime('now') AND local_id=? AND request=?",
         )
         .bind(space)
         .bind(&grant_hash)
@@ -1280,6 +1361,7 @@ pub(crate) async fn save_file(
         .bind(&scope.run)
         .bind(path)
         .bind(template)
+        .bind(&request)
         .fetch_optional(&mut *tx)
         .await?
     } else {
@@ -1305,7 +1387,7 @@ pub(crate) async fn save_file(
             && row.try_get::<String, _>("path")? == path
             && row.try_get::<String, _>("grant_hash")? == grant_hash
             && row.try_get::<String, _>("kind")? == "create"
-            && row.try_get::<String, _>("request")? == request
+            && stored_request(path, owner, &row.try_get::<String, _>("request")?) == request
             && row.try_get::<String, _>("actor")? == actor
             && row.try_get::<String, _>("conversation")? == conversation;
         if !matches {
@@ -1448,6 +1530,39 @@ pub(crate) async fn save_file(
     status_inner(pool, space, operation, "content", actor, conversation, None).await
 }
 
+/// Scope status and cancellation to the original product. The regular job
+/// checks still enforce the actor, chat, mission and grant.
+pub(crate) async fn check_job_owner(
+    pool: &SqlitePool,
+    space: &str,
+    operation: &str,
+    plugin: &str,
+    ctx: &rushdino_agent::ToolContext,
+    path: Option<&str>,
+) -> Result<()> {
+    let row = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT kind,path,request FROM space_local_jobs j WHERE space_id=? AND operation_id=?
+         AND (NOT ? OR (j.task_run_id=? AND j.path=? AND j.actor=? AND j.conversation=?
+             AND EXISTS(SELECT 1 FROM live_task_jobs live WHERE live.id=j.id)))",
+    )
+    .bind(space)
+    .bind(operation)
+    .bind(ctx.is_task())
+    .bind(&ctx.run_id)
+    .bind(path)
+    .bind(ctx.actor())
+    .bind(&ctx.conversation_id)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((kind, path, request)) = row {
+        let metadata = serde_json::from_str::<Value>(&request).unwrap_or_default();
+        if recorded_owner(&kind, &path, &metadata) == plugin {
+            return Ok(());
+        }
+    }
+    Err(AppError::NotFound("local job".into()))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn enqueue_inner(
     pool: &SqlitePool,
@@ -1468,6 +1583,31 @@ async fn enqueue_inner(
             "operation_id is required (maximum 200 characters)".into(),
         ));
     }
+    let owner = if is_video_job(kind) {
+        "video"
+    } else {
+        operation_owner(pool, space, path, None, Some(operation)).await?
+    };
+    let request = stored_request(path, owner, request);
+    if owner == "video" {
+        use super::kinds::{kind_of, FileKind};
+        let allowed = match kind {
+            "render" => kind_of(path) == FileKind::Video,
+            "verify" | "extract" => kind_of(path) == FileKind::Footage,
+            "sound" => matches!(
+                kind_of(path),
+                FileKind::Footage | FileKind::Video | FileKind::Audio
+            ),
+            "frames" => matches!(kind_of(path), FileKind::Footage | FileKind::Video),
+            _ => false,
+        };
+        if !allowed {
+            return Err(AppError::Validation(
+                "Choose footage or a compatible video project for this action.".into(),
+            ));
+        }
+    }
+    super::access::require(pool, owner, super::access::file_plugin(path)).await?;
     let scope = if kind == "check" { "check" } else { "content" };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
@@ -1502,7 +1642,7 @@ async fn enqueue_inner(
             || row.try_get::<Option<String>, _>("task_run_id")?.as_deref() != task_run
             || !grant_ok
             || row_kind != kind
-            || row.try_get::<String, _>("request")? != request
+            || stored_request(path, owner, &row.try_get::<String, _>("request")?) != request
             || row_actor != actor
             || row_conv != conversation
             || row_path != path
@@ -2210,7 +2350,7 @@ async fn execute(pool: &SqlitePool, space: &str, req: Request) -> Result<Json<Va
                         "modifiedAt": row.try_get::<String, _>("modified_at")?,
                         "leaseId": lease,
                         "kind": row.try_get::<String, _>("kind")?,
-                        "request": serde_json::from_str::<Value>(&request).ok(),
+                        "request": device_request(&request),
                         "actor": row.try_get::<String, _>("actor")?,
                     }))
                 })
@@ -2676,6 +2816,24 @@ mod tests {
             .await
             .unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn disabled_plugins_block_new_jobs_but_preserve_pending_receipts() {
+        let temp = tempfile::tempdir().unwrap();
+        let pool = space_with_device_grant(&temp).await;
+        sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES ('s','file','notes.md','doc',5,'rev'),('s','pdf','notes.pdf','pdf',5,'rev')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO installed_plugins (id,name,version,enabled,manifest_json) VALUES ('documents','Documents','1',0,'{}')").execute(&pool).await.unwrap();
+        assert!(enqueue(&pool, "s", "notes.pdf", "pdf").await.is_err());
+        enqueue(&pool, "s", "notes.md", "approved").await.unwrap();
+        let job = execute(&pool, "s", request("claim", None)).await.unwrap().0["job"].clone();
+        sqlx::query("INSERT INTO installed_plugins (id,name,version,enabled,manifest_json) VALUES ('space','Space','1',0,'{}')").execute(&pool).await.unwrap();
+        assert!(enqueue(&pool, "s", "notes.md", "blocked").await.is_err());
+        let receipt = execute(&pool, "s", request("complete", Some(&job)))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(receipt["ok"], true);
     }
 
     #[tokio::test]

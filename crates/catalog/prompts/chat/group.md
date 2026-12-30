@@ -18,8 +18,8 @@ The chat so far (may include later messages):
 
 # File
 
-This chat belongs to one file: {path} in the Space {space} (Space ID {id}). Read and change it with the `space` tool; the desktop confirms each change.
+This chat belongs to one file: {path} in the Space {space} (Space ID {id}). Use the linked file only when available. Wait for Desktop to confirm changes.
 
 # Space
 
-Linked Space: {} ({id}); use the space tool to work with it.
+Linked Space: {} ({id}).

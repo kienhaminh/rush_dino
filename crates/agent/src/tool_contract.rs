@@ -19,18 +19,7 @@ use rushdino_common::{AppError, Result};
 /// Explicit execution context handed to every tool invocation without relying on `task_local!`.
 pub type ToolContext = crate::runtime_context::ToolExecutionContext;
 
-pub(crate) const READ_ONLY_TOOLS: &[&str] = &[
-    "read",
-    "glob",
-    "grep",
-    "space",
-    "web_search",
-    "web_fetch",
-    "context_map",
-    "skill_search",
-    "skill_load",
-    "app_guide",
-];
+pub(crate) const READ_ONLY_TOOLS: &[&str] = &["read", "space", "web_search", "web_fetch", "skills"];
 
 /// Where a tool executes.
 #[derive(Debug, Clone, PartialEq, Eq)]

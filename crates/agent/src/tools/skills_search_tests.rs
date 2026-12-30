@@ -6,7 +6,7 @@ use tempfile::tempdir;
 
 use crate::{
     runtime_registry::RuntimeRegistry, skill_manager::SkillManager, tool_contract::ToolContext,
-    tool_registry::Tool, tools::skill_search::SkillSearchTool,
+    tool_registry::Tool, tools::skills::SkillsTool,
 };
 
 fn write_skill(skills_dir: &std::path::Path, description: &str, body: &str) {
@@ -27,14 +27,17 @@ fn skills_from_result(result: &str) -> Value {
 async fn search_tool_reads_install_and_edit_from_disk_without_returning_instructions() {
     let home = tempdir().unwrap();
     let skills_dir = home.path().join("skills");
-    let tool = SkillSearchTool::new(Arc::new(SkillManager::new(skills_dir.clone())));
+    let tool = SkillsTool::new(Arc::new(SkillManager::new(skills_dir.clone())));
 
     write_skill(
         &skills_dir,
         "Fresh searchable skill",
         "Secret instruction text",
     );
-    let first = tool.execute(json!({"query":"fresh"})).await.unwrap();
+    let first = tool
+        .execute(json!({"action":"search","query":"fresh"}))
+        .await
+        .unwrap();
     let first_json = skills_from_result(&first);
     assert_eq!(first_json["skills"][0]["name"], "dynamic-skill");
     assert_eq!(
@@ -48,13 +51,19 @@ async fn search_tool_reads_install_and_edit_from_disk_without_returning_instruct
         "Edited searchable skill",
         "Updated private instructions",
     );
-    let edited = tool.execute(json!({"query":"edited"})).await.unwrap();
+    let edited = tool
+        .execute(json!({"action":"search","query":"edited"}))
+        .await
+        .unwrap();
     let edited_json = skills_from_result(&edited);
     assert_eq!(
         edited_json["skills"][0]["description"],
         "Edited searchable skill"
     );
-    let no_longer_fresh = tool.execute(json!({"query":"fresh"})).await.unwrap();
+    let no_longer_fresh = tool
+        .execute(json!({"action":"search","query":"fresh"}))
+        .await
+        .unwrap();
     assert!(skills_from_result(&no_longer_fresh)["skills"]
         .as_array()
         .unwrap()
@@ -86,14 +95,16 @@ async fn substring_matches_cannot_crowd_out_device_skills() {
         ],
         connected_at_unix: 1,
     });
-    let tool =
-        SkillSearchTool::new(Arc::new(SkillManager::new(skills_dir))).with_runtimes(runtimes);
+    let tool = SkillsTool::new(Arc::new(SkillManager::new(skills_dir))).with_runtimes(runtimes);
     let ctx = ToolContext {
         desktop_turn: true,
         ..Default::default()
     };
     let response = tool
-        .execute_with_context(&ctx, json!({"query":"em Em notes", "limit":1}))
+        .execute_with_context(
+            &ctx,
+            json!({"action":"search","query":"em Em notes", "limit":1}),
+        )
         .await
         .unwrap();
     let result = skills_from_result(&response);
@@ -103,11 +114,27 @@ async fn substring_matches_cannot_crowd_out_device_skills() {
 
 #[tokio::test]
 async fn search_tool_rejects_out_of_range_limits() {
-    let tool = SkillSearchTool::new(Arc::new(SkillManager::new(
+    let tool = SkillsTool::new(Arc::new(SkillManager::new(
         tempdir().unwrap().path().join("skills"),
     )));
     assert!(tool
-        .execute(json!({"query":"skill","limit":11}))
+        .execute(json!({"action":"search","query":"skill","limit":11}))
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn actions_require_their_own_arguments() {
+    let dir = tempdir().unwrap();
+    let tool = SkillsTool::new(Arc::new(SkillManager::new(dir.path().to_owned())));
+    write_skill(dir.path(), "Test", "Instructions");
+    for input in [
+        json!({"action":"load"}),
+        json!({"action":"search"}),
+        json!({"action":"load","name":"dynamic-skill","limit":1}),
+        json!({"action":"search","query":"dynamic","name":"dynamic-skill"}),
+        json!({"action":"search","query":"dynamic","limit":null}),
+    ] {
+        assert!(tool.execute(input.clone()).await.is_err(), "{input}");
+    }
 }

@@ -66,7 +66,7 @@ impl BotSummary {
 }
 
 pub struct BotAdmin {
-    pool: Arc<SqlitePool>,
+    pub(crate) pool: Arc<SqlitePool>,
     manager: Arc<AgentManager>,
     messages: Arc<AgentMessageStore>,
     skills: Option<Arc<SkillManager>>,

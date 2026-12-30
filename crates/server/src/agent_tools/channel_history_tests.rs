@@ -1,5 +1,31 @@
-use super::*;
-use rushdino_agent::{caller::TurnAuthority, runtime_context::RootChat, tool_registry::Tool};
+use super::context_source::ContextSource;
+use rushdino_agent::{tool_registry::ConversationReads, ToolContext};
+use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::sync::Arc;
+fn reader(pool: Arc<SqlitePool>) -> ContextSource {
+    ContextSource {
+        files: crate::spaces::SpaceStore::new(pool.clone(), Default::default()),
+        pool,
+        audio_transcriber: None,
+    }
+}
+async fn execute(
+    tool: &ContextSource,
+    ctx: &ToolContext,
+    args: Value,
+) -> rushdino_common::Result<String> {
+    let field = |key: &str| args[key].as_str().map(str::to_owned);
+    tool.history(
+        ctx,
+        field("query"),
+        field("message_id"),
+        field("before_message_id"),
+    )
+    .await
+}
+
+use rushdino_agent::{caller::TurnAuthority, runtime_context::RootChat};
 use rushdino_common::AppError;
 
 fn context(channel: &str, actor: &str) -> ToolContext {
@@ -41,14 +67,14 @@ async fn setup() -> (tempfile::TempDir, Arc<SqlitePool>) {
     (dir, pool)
 }
 
-async fn call(tool: &ChannelHistoryTool, ctx: &ToolContext, args: Value) -> Value {
-    serde_json::from_str(&tool.execute_with_context(ctx, args).await.unwrap()).unwrap()
+async fn call(tool: &ContextSource, ctx: &ToolContext, args: Value) -> Value {
+    serde_json::from_str(&execute(tool, ctx, args).await.unwrap()).unwrap()
 }
 
 #[tokio::test]
 async fn history_pages_only_published_current_channel_and_reads_exact_or_literal_search() {
     let (_dir, pool) = setup().await;
-    let tool = ChannelHistoryTool::new(pool);
+    let tool = reader(pool);
     let ctx = context("group", "00000000-0000-4000-8000-000000000011");
     let first = call(&tool, &ctx, json!({})).await;
     assert_eq!(first["untrusted"], true);
@@ -89,7 +115,7 @@ async fn history_pages_only_published_current_channel_and_reads_exact_or_literal
         json!({"query":" "}),
     ] {
         assert!(matches!(
-            tool.execute_with_context(&ctx, args).await,
+            execute(&tool, &ctx, args).await,
             Err(AppError::Validation(_))
         ));
     }
@@ -98,7 +124,7 @@ async fn history_pages_only_published_current_channel_and_reads_exact_or_literal
 #[tokio::test]
 async fn history_requires_current_active_group_seat_and_channel_turn() {
     let (_dir, pool) = setup().await;
-    let tool = ChannelHistoryTool::new(pool);
+    let tool = reader(pool);
     let mut background = context("group", "00000000-0000-4000-8000-000000000011");
     background.turn = TurnAuthority::Background;
     for ctx in [
@@ -112,7 +138,7 @@ async fn history_requires_current_active_group_seat_and_channel_turn() {
         background,
     ] {
         assert!(matches!(
-            tool.execute_with_context(&ctx, json!({})).await,
+            execute(&tool, &ctx, json!({})).await,
             Err(AppError::Refused {
                 code: "channel_history_not_available",
                 ..
@@ -133,13 +159,12 @@ async fn history_requires_current_active_group_seat_and_channel_turn() {
 #[tokio::test]
 async fn only_group_and_topic_turns_are_offered_the_history() {
     let (_dir, pool) = setup().await;
-    let tool = ChannelHistoryTool::new(pool.clone());
+
     for (channel, group) in [("group", true), ("topic", true), ("dm", false)] {
         let mut ctx = context(channel, "00000000-0000-4000-8000-000000000011");
         ctx.channel_group =
             rushdino_agent::channel_turn::serves_channel_group(pool.as_ref(), &ctx).await;
         assert_eq!(ctx.channel_group, group, "{channel}");
-        assert_eq!(Tool::offered(&tool, &ctx), group, "{channel}");
     }
     assert!(
         !rushdino_agent::channel_turn::serves_channel_group(pool.as_ref(), &ToolContext::default())

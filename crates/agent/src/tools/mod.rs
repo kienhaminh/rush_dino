@@ -1,27 +1,17 @@
-pub mod app_guide;
 mod arg_types;
 pub mod background_process;
 pub mod bash;
-pub mod bot_search;
-pub mod context_map;
-pub mod file_edit;
-mod file_mutation;
 pub mod file_read;
-pub mod file_write;
 pub mod generate_image;
-pub mod glob_search;
-pub mod grep_search;
 pub mod group_chat;
 pub mod manage_bots;
 pub mod memory;
 pub mod message_bot;
-pub mod request_user_input;
 pub mod routines;
 pub mod runtime;
 pub(crate) mod send_attachments;
 pub mod send_user;
-pub mod skill_load;
-pub mod skill_search;
+pub mod skills;
 pub mod tasks;
 pub mod update_plan;
 pub mod web_fetch;
@@ -38,37 +28,28 @@ use crate::{
     agent_manager::AgentManager,
     agent_message_store::AgentMessageStore,
     engine::background_processes::ProcessLauncher,
-    file_state::FileStateStore,
     skill_manager::SkillManager,
     system_broker::SharedSystemBroker,
     team_ops::BotAdmin,
     tool_registry::{Tool, ToolContributor, ToolSource},
 };
 
-use app_guide::AppGuideTool;
 use bash::ShellExecTool;
-use context_map::ContextMapTool;
-use file_edit::FileEditTool;
 use file_read::FileReadTool;
-use file_write::FileWriteTool;
 use generate_image::GenerateImageTool;
-use glob_search::GlobSearchTool;
-use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
 use memory::MemoryTool;
 use message_bot::MessageBotTool;
-use request_user_input::RequestUserInputTool;
 use routines::RoutinesTool;
 use runtime::RuntimeTool;
 use send_user::SendUserTool;
-use skill_load::SkillLoadTool;
-use skill_search::SkillSearchTool;
 use update_plan::UpdatePlanTool;
 use web_fetch::WebFetchTool;
 use web_search::WebSearchTool;
 
 /// Declares and constructs all built-in tools owned by `rushdino-agent`.
 pub struct BuiltinToolContributor {
+    pub reads: Option<Arc<dyn crate::tool_registry::ConversationReads>>,
     pub channel_memory: Option<Arc<dyn crate::tool_registry::ChannelMemory>>,
     pub home_dir: PathBuf,
     pub pool: Arc<SqlitePool>,
@@ -78,7 +59,6 @@ pub struct BuiltinToolContributor {
     pub message_store: Arc<AgentMessageStore>,
     pub skills: Arc<SkillManager>,
     pub safety: Option<Arc<crate::safety::Safety>>,
-    pub file_states: Arc<FileStateStore>,
     pub images: Arc<crate::images::ImageGenerator>,
     pub(crate) process_launcher: Arc<ProcessLauncher>,
     pub usage_store: Arc<ServiceUsageStore>,
@@ -112,26 +92,7 @@ impl ToolContributor for BuiltinToolContributor {
                     .with_provider(self.provider.clone())
                     .with_allowed_hosts(self.allowed_external_hosts.clone()),
             ),
-            Arc::new(FileReadTool::new(
-                self.home_dir.clone(),
-                self.file_states.clone(),
-            )),
-            Arc::new(
-                FileWriteTool::new(self.home_dir.clone(), self.file_states.clone())
-                    .starting_in_work()
-                    .allowing_absolute_paths()
-                    .with_pool(self.pool.clone())
-                    .with_activity(self.activity.clone()),
-            ),
-            Arc::new(
-                FileEditTool::new(self.home_dir.clone(), self.file_states.clone())
-                    .starting_in_work()
-                    .allowing_absolute_paths()
-                    .with_pool(self.pool.clone())
-                    .with_activity(self.activity.clone()),
-            ),
-            Arc::new(GlobSearchTool::new(self.home_dir.clone()).starting_in_work()),
-            Arc::new(GrepSearchTool::new(self.home_dir.clone()).starting_in_work()),
+            Arc::new(FileReadTool::new(self.home_dir.clone()).with_reads(self.reads.clone())),
             Arc::new(
                 ShellExecTool::new(
                     self.tool_timeout_secs,
@@ -140,7 +101,6 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_process_launcher(self.process_launcher.clone()),
             ),
-            Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(RuntimeTool::new(self.runtimes.clone())),
             Arc::new(
                 SendUserTool::new(self.pool.clone())
@@ -151,10 +111,6 @@ impl ToolContributor for BuiltinToolContributor {
                 UpdatePlanTool::new(self.pool.clone())
                     .with_commit_notifier(self.commit_notifier.clone()),
             ),
-            Arc::new(ContextMapTool::new(self.pool.clone())),
-            Arc::new(bot_search::BotSearchTool {
-                pool: self.pool.clone(),
-            }),
             Arc::new(tasks::TasksTool {
                 pool: self.pool.clone(),
                 bots: self.agent_manager.clone(),
@@ -163,7 +119,6 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
-            Arc::new(AppGuideTool),
             Arc::new(ManageBotsTool::new(
                 BotAdmin::new(
                     self.pool.clone(),
@@ -176,11 +131,14 @@ impl ToolContributor for BuiltinToolContributor {
                 self.message_store.clone(),
                 self.agent_manager.clone(),
             )),
-            Arc::new(memory::HistoryTool::new(
-                self.pool.clone(),
-                self.message_store.clone(),
-                self.agent_manager.clone(),
-            )),
+            Arc::new(
+                memory::HistoryTool::new(
+                    self.pool.clone(),
+                    self.message_store.clone(),
+                    self.agent_manager.clone(),
+                )
+                .with_reads(self.reads.clone()),
+            ),
             Arc::new(
                 MemoryTool::new(self.pool.clone())
                     .with_channel(self.channel_memory.clone())
@@ -197,10 +155,7 @@ impl ToolContributor for BuiltinToolContributor {
             }),
             Arc::new(GenerateImageTool::new(self.images.clone())),
             Arc::new(
-                SkillSearchTool::new(self.skills.clone()).with_runtimes(self.runtimes.clone()),
-            ),
-            Arc::new(
-                SkillLoadTool::new(self.skills.clone())
+                skills::SkillsTool::new(self.skills.clone())
                     .with_pool(self.pool.clone())
                     .with_runtimes(self.runtimes.clone()),
             ),
@@ -226,14 +181,8 @@ where
 #[test]
 fn yaml_matches_tool_arguments() {
     use crate::tool_catalog::check_schema;
-    check_schema::<app_guide::AppGuideTool>();
     check_schema::<bash::ShellExecTool>();
-    check_schema::<bot_search::BotSearchTool>();
-    check_schema::<context_map::ContextMapTool>();
-    check_schema::<file_edit::FileEditTool>();
     check_schema::<generate_image::GenerateImageTool>();
-    check_schema::<glob_search::GlobSearchTool>();
-    check_schema::<grep_search::GrepSearchTool>();
     check_schema::<group_chat::GroupChatTool>();
     check_schema::<manage_bots::ManageBotsTool>();
     check_schema::<memory::MemoryTool>();
@@ -241,16 +190,10 @@ fn yaml_matches_tool_arguments() {
     check_schema::<tasks::TasksTool>();
     check_schema::<message_bot::MessageBotTool>();
     check_schema::<file_read::FileReadTool>();
-    check_schema::<request_user_input::RequestUserInputTool>();
     check_schema::<routines::RoutinesTool>();
     check_schema::<send_user::SendUserTool>();
-    check_schema::<skill_load::SkillLoadTool>();
-    check_schema::<skill_search::SkillSearchTool>();
     check_schema::<update_plan::UpdatePlanTool>();
     check_schema::<web_fetch::WebFetchTool>();
     check_schema::<web_search::WebSearchTool>();
-    check_schema::<file_write::FileWriteTool>();
-    let input =
-        crate::tool_catalog::parameters::<request_user_input::RequestUserInputTool>().to_string();
-    assert!(!input.contains("\"secret\""), "{input}");
+    check_schema::<skills::SkillsTool>();
 }

@@ -81,7 +81,7 @@ impl TypedTool for BrowserTool {
     type Output = Value;
 
     const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::BROWSER;
+        &rushdino_agent::tool_catalog::BROWSER_USER;
 
     /// Returns web pages.
     fn returns_outside_content(&self, _args: &serde_json::Value) -> bool {

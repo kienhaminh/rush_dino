@@ -435,7 +435,7 @@ async fn hydrate_bytes(
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
     let source_hint = source_id
-        .map(|id| format!(" (use context_source with source_id \"{id}\" for more)"))
+        .map(|id| format!(" (use read with path \"rushdino://source/{id}\" for more)"))
         .unwrap_or_default();
 
     match kind {

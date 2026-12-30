@@ -1,9 +1,10 @@
 name: message_bot
 description: >-
   Send a quick question or report blocked work to one teammate.
-  Use tasks for work requiring a separate
-  deliverable or continued tracking. Do not send the same request through both tools.
+  Check status and blocked_reason.
+  The receipt contains a message_id. Use tasks for tracked deliverables. Never send the same
+  request through both tools.
 fields:
   artifact_refs: Optional artifact paths or shared record IDs relevant to this message
   content: Question or information to share
-  to: Teammate's bot_id from bot_search. The address 'main' also selects Main.
+  to: Teammate's bot_id from manage_bots action search. The address 'main' also selects Main.

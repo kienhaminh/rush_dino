@@ -235,9 +235,9 @@ mod tests {
             ..Default::default()
         };
         assert!(new_peer_message(&ctx));
-        assert!(crate::tools::skill_search::allows_device_skills(&ctx));
+        assert!(crate::tools::skills::allows_device_skills(&ctx));
         ctx.internal_peer_message = Some(PeerMessage::FollowUp);
         assert!(!new_peer_message(&ctx));
-        assert!(!crate::tools::skill_search::allows_device_skills(&ctx));
+        assert!(!crate::tools::skills::allows_device_skills(&ctx));
     }
 }

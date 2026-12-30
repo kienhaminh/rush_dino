@@ -1,15 +1,12 @@
 name: channel_send
 description: >-
   Post messages, announcements, images or buttons to a paired Telegram chat or group.
-  Send a message, a card of buttons, one native media item, or a reaction from your own Telegram
-  account, into a channel where you hold a speaking seat or into your operator's paired DM, or set
-  final-reply delivery choices (`next_bot_id`, `reply_to_message_id` alone) for the current group or
-  topic turn. When you need someone to choose, state a preference or review a proposal, offer
-  concrete options as one clearly labeled button each in the same post, with a short reason for your
-  recommendation when useful; each choice comes back to you as a new message, while link buttons only
-  open their URL. Keep conversation, explanations and open questions in plain text. A turn from an
-  outside channel posts only into that channel. Use only the operations present in this turn’s
-  parameters.
+  Post from your Telegram account to a speaking seat or paired operator DM. Outside turns can
+  post only here. Use only fields offered this turn. Check sent or queued before reporting delivery.
+  Use plain text for conversation and open questions. For decisions or proposal review, present options as
+  one clearly labeled button each with a short recommendation when useful. Choices return as new
+  messages. Links only open URLs. With no post fields, next_bot_id or reply_to_message_id
+  configures final delivery without sending a separate message.
 fields:
   buttons: >-
     Rows of buttons, for example [[{"text":"Yes","value":"yes"},{"text":"No","value":"no"}]] or
@@ -22,7 +19,7 @@ fields:
     Channel ID, or paired_dm for your operator's linked Telegram DM. Defaults to the current Telegram
     chat.
   deliver_now: Deliver one text message immediately and return its Telegram message ID for later edits.
-  edit_message_id: Edit a text message previously delivered by this bot in the current chat or topic.
+  edit_message_id: Provide replacement text for a message this bot delivered in the current chat or topic.
   list_channels: Set alone to list the channels you can post into.
   media/anyOf/0/properties/file_id: >-
     Existing Telegram file ID; reusing one from an outside channel requires the paired operator.
@@ -38,12 +35,12 @@ fields:
     Bot ID to invite to speak next after your final reply in this Telegram group or topic (set without
     posting fields to configure final-reply delivery).
   pin_message_id: >-
-    Pin a visible message in the current group or topic when the paired operator requests it.
-  poll_options: Native anonymous Telegram poll options (2 to 10); use text for the question.
+    Use alone to pin a visible message in the current group or topic when the paired operator requests it.
+  poll_options: Send 2–10 distinct options with only the question in text for an anonymous poll.
   react_emoji: >-
     Set alone with one standard Telegram emoji (such as 👍, ❤, 🎉, 🤔 or 👏) to react to the human message
     that triggered this group or topic turn.
   reply_to_message_id: Reply to a visible message in the current Telegram chat or topic.
   text: Message text. When sent with media, this also works as its caption.
   unpin_message_id: >-
-    Unpin a specific visible message in the current group or topic when the paired operator requests it.
+    Use alone to unpin a visible message in the current group or topic when the paired operator requests it.

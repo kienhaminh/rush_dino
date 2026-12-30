@@ -2,6 +2,8 @@ use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
+use std::sync::Arc;
 
 use rushdino_common::{bot_identity::NAME_OR_TITLE_PATTERN, AppError, Result};
 
@@ -11,13 +13,18 @@ use super::{
 };
 use crate::{
     agent_manager::BotAvatarSpec,
-    team_ops::{is_operator_turn, BotAdmin, PersistTeammateInput},
+    agent_message_store::origin_of_conversation,
+    caller::TurnAuthority,
+    groups::wakes::group_of_conversation,
+    tasks::{access::denied, TaskStore},
+    team_ops::{is_operator_turn, search_teammates, BotAdmin, PersistTeammateInput},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ManageBotsAction {
+    Search,
     #[serde(alias = "list_agents")]
     List,
     #[serde(alias = "get_agent")]
@@ -36,6 +43,8 @@ pub enum ManageBotsAction {
 #[serde(deny_unknown_fields)]
 pub struct ManageBotsArgs {
     pub action: ManageBotsAction,
+    pub query: Option<String>,
+    pub offset: Option<usize>,
     pub proposal_id: Option<String>,
     #[schemars(length(min = 1))]
     pub slug: Option<String>,
@@ -73,6 +82,18 @@ pub struct ManageBotsArgs {
 
 impl ManageBotsArgs {
     fn validate_action(&self, ctx: &ToolContext) -> Result<()> {
+        if !matches!(self.action, ManageBotsAction::Search)
+            && (self.query.is_some() || self.offset.is_some())
+        {
+            return Err(AppError::Validation(
+                "query and offset are only for search".into(),
+            ));
+        }
+        if matches!(self.action, ManageBotsAction::Search) && self.bot_id.is_some() {
+            return Err(AppError::Validation(
+                "Use query to search by name, role or skill".into(),
+            ));
+        }
         let edits = self.display_name.is_some()
             || self.team_role.is_some()
             || self.description.is_some()
@@ -160,25 +181,21 @@ impl TypedTool for ManageBotsTool {
     fn concurrency_safe_for_args(&self, args: &Value) -> bool {
         matches!(
             args.get("action").and_then(Value::as_str),
-            Some("list" | "list_agents" | "get" | "get_agent")
+            Some("search" | "list" | "list_agents" | "get" | "get_agent")
         )
     }
 
     fn offered(&self, ctx: &ToolContext) -> bool {
-        crate::channel_turn::channel_of_context(ctx).is_none()
-            && ctx.telegram_card_dm_id.is_none()
-            && !ctx
-                .conversation_id
-                .as_deref()
-                .is_some_and(|id| id.starts_with("telegram-dm:"))
-            && !ctx
-                .operator_chat_id
-                .as_deref()
-                .is_some_and(|id| id.starts_with("telegram-dm:"))
-            && ctx.turn != crate::caller::TurnAuthority::Background
+        offers_roster(ctx) || offers_search(ctx)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
+        if !matches!(args.action, ManageBotsAction::Search) && !offers_roster(ctx) {
+            return Err(AppError::forbidden(
+                "roster_unavailable",
+                "The roster is unavailable here.",
+            ));
+        }
         args.validate_action(ctx)?;
         if args.slug.is_some()
             && (!matches!(
@@ -206,6 +223,9 @@ impl TypedTool for ManageBotsTool {
             ));
         }
         match args.action {
+            ManageBotsAction::Search => {
+                search(ctx, &self.admin.pool, args.query.as_deref(), args.offset).await
+            }
             ManageBotsAction::Propose => {
                 if args.bot_id.is_some()
                     || args.temperament.is_some()
@@ -313,6 +333,94 @@ impl TypedTool for ManageBotsTool {
         }
     }
 }
+
+pub(crate) fn offers_roster(ctx: &ToolContext) -> bool {
+    !crate::channel_turn::serves_telegram(ctx)
+        && !ctx.is_task()
+        && !ctx
+            .operator_chat_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("telegram-dm:"))
+        && ctx.turn != crate::caller::TurnAuthority::Background
+}
+
+pub(crate) fn offers_search(ctx: &ToolContext) -> bool {
+    let task = ctx.is_task();
+    ctx.delegation_depth == 0
+        && ctx.loop_id.is_none()
+        && !ctx.actor_id.is_empty()
+        && ctx.telegram_card_dm_id.is_none()
+        && ((!crate::channel_turn::serves_telegram(ctx)
+            && !ctx
+                .operator_chat_id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("telegram-dm:")))
+            || ctx.channel_receipt_id.is_some()
+            || ctx.operator_chat_id.as_deref().is_some_and(|id| {
+                crate::operator_chat::is_dm(ctx.actor(), id)
+                    && ctx.conversation_id.as_deref() == Some(id)
+            }))
+        && (ctx.turn == TurnAuthority::Background) == task
+}
+
+pub(crate) async fn search(
+    ctx: &ToolContext,
+    pool: &Arc<SqlitePool>,
+    query: Option<&str>,
+    offset: Option<usize>,
+) -> Result<Value> {
+    if !offers_search(ctx) {
+        return Err(denied());
+    }
+    let mut channel = crate::channel_turn::channel_of_context(ctx);
+    let lease;
+    let group = if ctx.is_task() {
+        lease = TaskStore::new(pool.clone()).current_lease(ctx).await?;
+        if !crate::tasks::media::task_tools(pool, &lease.task)
+            .await?
+            .contains(&crate::tool_catalog::MANAGE_BOTS.name)
+        {
+            return Err(denied());
+        }
+        let origin = &lease.task.origin;
+        if matches!(origin.channel.as_str(), "channel" | "telegram_dm") {
+            crate::tasks::access::ensure_member(pool, origin, ctx.actor()).await?;
+            channel = (origin.channel == "channel").then(|| origin.conversation_id.clone());
+        }
+        (origin.channel == "group").then_some(origin.conversation_id.as_str())
+    } else if crate::channel_turn::serves_telegram(ctx) {
+        if let Some(id) = &channel {
+            if !crate::action_origin::channel_request_is_from_operator(ctx, id).await {
+                return Err(denied());
+            }
+        }
+        crate::tasks::access::external_origin(
+            pool,
+            ctx,
+            ctx.actor(),
+            ctx.conversation_id.as_deref().ok_or_else(denied)?,
+        )
+        .await?;
+        None
+    } else {
+        origin_of_conversation(ctx.conversation_id.as_deref())
+            .and_then(group_of_conversation)
+            .or_else(|| group_of_conversation(&ctx.root_chat.as_ref()?.conversation_id))
+    };
+    search_teammates(
+        pool,
+        &ctx.actor_id,
+        group,
+        channel.as_deref(),
+        query.unwrap_or_default(),
+        offset.unwrap_or_default(),
+    )
+    .await
+}
+
+#[cfg(test)]
+#[path = "manage_bots_search_tests.rs"]
+mod search_tests;
 
 #[cfg(test)]
 #[path = "manage_bots_tests.rs"]

@@ -4,23 +4,23 @@ bash	Check the logs of a background process I started earlier.
 memory	Remember my preference for short answers in future chats.
 memory	Find the decision from our previous conversation.
 update_plan	Mark the first milestone complete and update the remaining steps.
-space	List the files in my named design project and open the selected canvas frame.
-artifact	Save this draft as a text document in the named project.
-space	List the files in my design project and open the selected frame.
-artifact	Save the draft as a document in my project.
-space	Read the PDF contract in my project folder and tell me when it ends.
-request_user_input	Ask me which of these three deployment regions I prefer, then continue after I answer.
-request_user_input	Pause and let me pick which of the two branches to merge before going on.
-request_user_input	Ask me to choose one of three deployment regions and continue after my answer.
-request_user_input	Stop and ask me to confirm yes or no before you delete the old builds.
+canvas	List the files in my named design project and open the selected canvas frame.
+space	Save this draft as a text document in the named project.
+canvas	List the files in my design project and open the selected frame.
+space	Save the draft as a document in my project.
+documents	Read the PDF contract in my project folder and tell me when it ends.
+send_user	Ask me which of these three deployment regions I prefer, then continue after I answer.
+send_user	Pause and let me pick which of the two branches to merge before going on.
+send_user	Ask me to choose one of three deployment regions and continue after my answer.
+send_user	Stop and ask me to confirm yes or no before you delete the old builds.
 group_chat	Create a persistent group chat and invite our project bots.
 group_chat	Read the group messages and post a note in the group thread.
 tasks	Delegate a migration task directly to the engineer.
 message_bot	Ask a teammate a quick question about the latest diff.
-browser	Open the signed-in dashboard, click the settings tab and take a screenshot.
-browser	Using an interactive web session, fill the search field on the site and inspect the resulting page.
-browser	Open the signed-in dashboard, click settings, and capture the screen.
-browser	Use an interactive web session to fill in the site’s search field and inspect the results.
+browser_user	Open the signed-in dashboard, click the settings tab and take a screenshot.
+browser_user	Using an interactive web session, fill the search field on the site and inspect the resulting page.
+browser_user	Open the signed-in dashboard, click settings, and capture the screen.
+browser_user	Use an interactive web session to fill in the site’s search field and inspect the results.
 channel_send	Post this announcement with two choice buttons in our Telegram group.
 channel_send	Send the generated image to my paired Telegram chat.
 channel_send	Post this announcement with two choices as buttons in the Telegram group.
@@ -45,10 +45,10 @@ tasks	Ask the security teammate to review the patch and send back evidence of an
 tasks	Send the designer a direct assignment with its scope and expected deliverable.
 tasks	Ask the security teammate to review the patch and return evidence for any issues found.
 tasks	Assign the design bot directly with the scope and expected deliverable.
-context_source	Read the exact revision of the file attached to this chat and cite its source link.
-context_source	Retrieve the next byte range of the uploaded attachment using its revision ID.
-context_source	Read the exact revision of the file attached to this conversation and cite its source link.
-context_source	Retrieve the next byte range of an uploaded attachment by its revision ID.
+read	Read the exact revision of the file attached to this chat and cite its source link.
+read	Retrieve the next byte range of the uploaded attachment using its revision ID.
+read	Read the exact revision of the file attached to this conversation and cite its source link.
+read	Retrieve the next byte range of an uploaded attachment by its revision ID.
 web_search	Find recent articles about battery recycling and return titles and links.
 web_search	Search the internet for the official documentation on PostgreSQL indexing.
 web_search	Find recent articles on battery recycling and return their titles and links.
@@ -57,14 +57,14 @@ web_fetch	Extract the readable article from this exact public URL.
 web_fetch	Read the contents of the documentation link I supplied without using a browser session.
 web_fetch	Extract the readable article content from this public link.
 web_fetch	Read the documentation at the link I provided without a browser session.
-skill_load	Read the full instructions for the installed git-worktrees skill.
-skill_load	Load the enabled video-editing skill's procedure and referenced file path.
-skill_load	Read all instructions for the installed git-worktrees skill.
-skill_load	Load the enabled video-editing skill’s procedure and the path to its reference material.
-skill_search	Find enabled skills that can help edit a video.
-skill_search	Which installed skills mention managing git worktrees?
-skill_search	Find enabled skills that can assist with editing videos.
-skill_search	Which installed skills describe how to manage git worktrees?
+skills	Read the full instructions for the installed git-worktrees skill.
+skills	Load the enabled video-editing skill's procedure and referenced file path.
+skills	Read all instructions for the installed git-worktrees skill.
+skills	Load the enabled video-editing skill’s procedure and the path to its reference material.
+skills	Find enabled skills that can help edit a video.
+skills	Which installed skills mention managing git worktrees?
+skills	Find enabled skills that can assist with editing videos.
+skills	Which installed skills describe how to manage git worktrees?
 channel_profile	Update my bot's own Telegram bio to describe its research role.
 channel_profile	Set the connected bot's public Telegram avatar from this local PNG.
 channel_profile	Update the bot’s own public Telegram bio to describe its research role.
@@ -73,18 +73,18 @@ bash	Push our local branch to the upstream remote.
 bash	Clone the repository into a new directory.
 bash	Fetch new branches from origin.
 bash	Pull the latest changes from the Git remote.
-github	Start a pull request for this branch.
-github	List open GitHub issues.
-github	View the last failed workflow run on GitHub.
-github	Read the comments on a PR with gh.
-write	Create a new workspace file with this content.
-write	Overwrite the whole text file I read.
-edit	Replace an exact passage in an existing file.
-edit	Edit a specific line in the source file.
-glob	Find files matching a filename pattern.
-glob	List source files with a given extension.
-grep	Search the code for a matching line.
-grep	Find text inside files using a regex.
+bash	Start a pull request for this branch.
+bash	List open GitHub issues.
+bash	View the last failed workflow run on GitHub.
+bash	Read the comments on a PR with gh.
+bash	Create a new workspace file with this content.
+bash	Overwrite the whole text file I read.
+bash	Replace an exact passage in an existing file.
+bash	Edit a specific line in the source file.
+bash	Find files matching a filename pattern.
+bash	List source files with a given extension.
+bash	Search the code for a matching line.
+bash	Find text inside files using a regex.
 manage_bots	Delete a teammate from the team.
 manage_bots	Remove several teammates from my team.
 manage_bots	Remove the team of bots.
@@ -93,13 +93,15 @@ manage_bots	Inspect a bot's role responsibilities and instructions.
 manage_bots	Edit the bot instructions and responsibilities.
 view_image	Examine a local PNG screenshot and describe its colors.
 view_image	Look at this JPEG photograph to identify what is visible.
-preview_html	Preview the local HTML layout at a phone viewport.
-preview_html	Render the responsive design from index.html for review.
-app_guide	Explain how to connect Gmail from the desktop app settings.
-app_guide	Where in the app do I change which model a bot uses?
-app_guide	Walk the user through the Board page and what its columns mean.
+bash	Preview the local HTML layout at a phone viewport.
+bash	Render the responsive design from index.html for review.
+web_fetch	Explain how to connect Gmail from the desktop app settings.
+web_fetch	Where in the app do I change which model a bot uses?
+web_fetch	Walk the user through the Board page and what its columns mean.
 video	Watch the clip in My Space and describe what happens in it.
 video	Write down what the speaker says in this video.
 video	Save the audio track of a recording as a separate file.
 video	Smooth the skin of the person in my video project.
 video	Show me the frames around the tenth second of the footage.
+music	Compose a song project with drums.
+documents	Create an Excel spreadsheet to track revenue.

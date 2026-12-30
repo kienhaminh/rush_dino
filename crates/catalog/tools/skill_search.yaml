@@ -1,6 +1,0 @@
-name: skill_search
-description: >-
-  Find installed and enabled skills by task, name, description or tags. Use skill_load for instructions.
-fields:
-  limit: Maximum results (default 5).
-  query: Task keywords.

@@ -593,15 +593,10 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
     )));
     let store = Arc::new(AgentMessageStore::new(pool.clone()));
     let registry = Arc::new(ToolRegistry::new());
-    let states = Arc::new(crate::file_state::FileStateStore::default());
     registry.insert(Arc::new(crate::tools::file_read::FileReadTool::new(
         temp_dir.clone(),
-        states.clone(),
     )));
-    registry.insert(Arc::new(crate::tools::file_write::FileWriteTool::new(
-        temp_dir.clone(),
-        states,
-    )));
+    registry.register(crate::tools::web_fetch::WebFetchTool::new());
     let session_ctx = Arc::new(SessionToolContext::with_external(
         registry.enabled_tools(),
         registry.clone(),
@@ -672,7 +667,9 @@ async fn poll_once_retains_multi_turn_history_across_inbox_messages() {
                 .filter_map(|tool| tool["function"]["name"].as_str())
                 .collect();
             assert!(
-                names.contains(&"read") && !names.contains(&"write"),
+                names.contains(&"read")
+                    && !names.contains(&"web_fetch")
+                    && names.contains(&"tool_search"),
                 "{names:?}"
             );
         }

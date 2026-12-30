@@ -112,6 +112,13 @@ impl AxumClientGateway {
     }
 
     fn register_device(self: &Arc<Self>, registry: &ToolRegistry, descriptor: DeviceDescriptor) {
+        let mut descriptor = descriptor;
+        descriptor.tools.retain(|t| {
+            !matches!(
+                t.name.as_str(),
+                "edit" | "write" | "glob" | "grep" | "preview_html"
+            )
+        });
         let device_id = descriptor.device_id.clone();
         let tools = build_client_tools(&device_id, descriptor.tools.clone(), self.clone());
         registry.runtimes().register_device(descriptor);
@@ -687,7 +694,7 @@ mod tests {
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].runtime_id, "desktop-test");
         assert_eq!(devices[0].name, "Test Desktop");
-        assert_eq!(devices[0].tools.len(), 7);
+        assert_eq!(devices[0].tools.len(), 3);
         assert!(devices[0].tools.iter().any(|t| t.name == "view_image"));
         assert_eq!(devices[0].skills.len(), 1);
         assert_eq!(devices[0].skills[0].name, "device-skill");
@@ -720,15 +727,10 @@ mod tests {
             "from-cloud"
         );
 
-        let write_tool = registry.get_client("write", Some("desktop-test")).unwrap();
-        let write_out = write_tool
-            .execute_with_context(
-                &ToolContext::default(),
-                json!({"path": "~/hello.txt", "content": "hello from rpc\n"}),
-            )
-            .await
-            .unwrap();
-        assert!(write_out.contains("Created"));
+        for name in ["write", "edit", "glob", "grep"] {
+            assert!(registry.get_client(name, Some("desktop-test")).is_none());
+        }
+        std::fs::write(home.join("hello.txt"), "hello from rpc\n").unwrap();
 
         let client_inv = ToolInvocation {
             call_id: "2".into(),

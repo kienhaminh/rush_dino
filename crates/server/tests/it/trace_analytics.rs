@@ -199,7 +199,7 @@ async fn start(home: &Path, mock: Mock, configure: impl FnOnce(&mut AppConfig)) 
     let mut config = AppConfig::load_from_path(&home.join("config.toml")).expect("config");
     config.security.allowed_external_hosts = vec!["localhost".to_owned(), "127.0.0.1".to_owned()];
     // Exercise static-index accounting for sessions without skill discovery.
-    config.capabilities.disabled_tools = vec!["skill_search".into(), "skill_load".into()];
+    config.capabilities.disabled_tools = vec!["skills".into()];
     config.profiles = vec![ProviderProfile {
         id: "analytics-mock".to_owned(),
         name: "analytics-mock".to_owned(),

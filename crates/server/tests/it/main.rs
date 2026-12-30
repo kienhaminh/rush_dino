@@ -54,6 +54,7 @@ mod pairing;
 mod per_run_models;
 mod personal_space;
 mod pinned_instructions;
+mod plugins;
 mod prompt_cache_metrics;
 mod prompt_caching_e2e;
 mod provider_connections;

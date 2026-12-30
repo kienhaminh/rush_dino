@@ -1,16 +1,16 @@
 name: routines
 description: >-
-  Schedule recurring runs and inspect, pause or update a routine in this chat.
-  Also supports deletion, scheduled playbooks (bound to an
-  installed skill via `skill_name` + optional `playbook_settings`), and one-shot check-ins
-  (`schedule_kind: once` with `after_seconds` or `run_at`, defaulting to `same_thread` and
-  `quiet_if_empty: true`). Check run history with `list_runs`. In outside channels, only bounded
-  one-shot check-ins for the current channel and bot are permitted.
+  Schedule recurring runs and inspect, pause or update a routine.
+  Schedule future runs for this bot in this chat. Create with name and either prompt or an
+  installed skill_name. For recurring runs choose interval_secs or cron_expr, at least 15 minutes
+  apart. For a one-shot check-in use schedule_kind once with after_seconds or run_at. It defaults
+  to same_thread and quiet_if_empty=true. One-shot delays range from 1 minute to 30 days.
+  Outside channels allow only one active check-in here, 5 minutes to 24 hours ahead. List for IDs and use list_runs for execution history.
 fields:
   action: Routine operation to execute
   after_seconds: >-
     Relative delay in seconds for a one-shot check-in (`create`, mutually exclusive with `run_at`)
-  bot_id: Target bot id (`list`, `create`; peer bots are scoped to themselves)
+  bot_id: Your own bot ID for list or create. Omit to use self.
   cron_expr: 5-field cron expression; pass null to clear on update
   delivery_mode: Delivery mode (`new_thread` default for recurring, `same_thread` default for once)
   enabled: Whether the schedule is active

@@ -185,7 +185,6 @@ impl AgentEngine {
             memory_tools: std::sync::Arc::downgrade(&session_ctx),
             run_pool: Some(self.pool.clone()),
             cancellation_token: Some(cancellation_token),
-            context_map_event_key: Some(format!("run:{run_id}")),
             ..Default::default()
         };
         tool_context.channel_group =

@@ -6,22 +6,6 @@ use rushdino_common::{
 };
 use sqlx::SqlitePool;
 
-/// Resolves a bot's display slug from SQLite, falling back to `bot_id`.
-pub(crate) async fn bot_slug(pool: Option<&SqlitePool>, bot_id: &str) -> String {
-    if let Some(pool) = pool {
-        if let Ok(Some(slug)) = sqlx::query_scalar::<_, String>(
-            "SELECT slug FROM bots WHERE id = ?1 AND COALESCE(slug, '') <> '' LIMIT 1",
-        )
-        .bind(bot_id)
-        .fetch_optional(pool)
-        .await
-        {
-            return slug;
-        }
-    }
-    bot_id.to_owned()
-}
-
 /// The service through which this turn arrived, supplied by the runtime.
 pub(crate) enum TurnService<'a> {
     Desktop,

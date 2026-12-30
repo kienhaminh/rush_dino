@@ -1,14 +1,14 @@
 name: group_chat
 description: >-
   Create a group chat, invite bots, change its lead or read and post messages in a shared thread.
-  Reuse a suitable group or create one and send the
-  opening message yourself. Use get for history and members. Use send_message for the group, @slug
-  to wake a member and parent_id to link a reply. Share only information appropriate for all
-  members. In a group, use your final answer to reply. Only a lead can
-  update the group. Group messages natively render ```ui compact YAML cards, ```mermaid diagrams,
-  and structured data fences (`csv`/`json`/`yaml`/`toml`).
+  List groups and get members and history before creating one.
+  Create with title, then send_message with body to open the discussion. Mention @slug to wake a
+  member. Only the lead can update settings or membership. Share only information suitable for all
+  members. In a group turn, stay in that group and reply with your final answer.
+  Group messages render compact ```ui YAML cards, ```mermaid diagrams and csv/json/yaml/toml fences.
 fields:
   add: Members to invite on update.
+  limit: Messages to return on get, 1–50 (default 20).
   before: Read messages older than this sequence number.
   body: Message to send to the group.
   group_id: Required except when creating, listing or working inside the current group.

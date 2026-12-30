@@ -100,7 +100,7 @@ impl VideoTool {
             from: Some(page.from),
             to: Some(page.to),
         };
-        local_jobs::enqueue_for_turn(self.store.pool(), space, path, operation, content, ctx)
+        local_jobs::enqueue_for_turn(self.pool.as_ref(), space, path, operation, content, ctx)
             .await?;
         let mut job = self.wait(ctx, space, operation).await?;
         if path.to_ascii_lowercase().ends_with(".rdvideo") {
@@ -128,7 +128,7 @@ impl VideoTool {
                 return Ok(Self::describe(ctx, space, job, until));
             }
         }
-        let mp3 = local_jobs::brought_file(self.store.pool(), space, operation)
+        let mp3 = local_jobs::brought_file(self.pool.as_ref(), space, operation)
             .await?
             .ok_or_else(|| {
                 AppError::Validation(
@@ -217,7 +217,7 @@ impl VideoTool {
             to: None,
         };
         local_jobs::enqueue_for_turn(
-            self.store.pool(),
+            self.pool.as_ref(),
             space,
             job["path"].as_str().unwrap_or_default(),
             &id,

@@ -240,11 +240,11 @@ async fn telegram_omits_widgets_and_attachments_from_send_user() {
 }
 
 #[tokio::test]
-async fn workspace_defers_git_guidance_until_bash_is_loaded_and_omits_it_in_file_chats() {
+async fn workspace_keeps_bash_stable_and_omits_its_guide_in_file_chats() {
     let tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(GuidedTool {
-            n: "write",
-            guide: Some("Write guide."),
+            n: "web_fetch",
+            guide: None,
         }),
         Arc::new(GuidedTool {
             n: "bash",
@@ -263,7 +263,7 @@ async fn workspace_defers_git_guidance_until_bash_is_loaded_and_omits_it_in_file
         };
         let (cli_registry, mut cli_turn) = session.for_turn(&ToolRegistry::new());
         let cli = context_tools::prepare(&mut cli_turn, &ctx, &cli_registry, false).await;
-        assert_eq!(menu_names(&cli), ["bash", "write"]);
+        assert_eq!(menu_names(&cli), ["bash", "web_fetch"]);
         assert!(cli_registry.get("tool_search").is_none());
         let bash = &cli.initial()[0];
         assert_eq!(
@@ -274,26 +274,24 @@ async fn workspace_defers_git_guidance_until_bash_is_loaded_and_omits_it_in_file
         let (registry, mut turn) = session.for_turn(&ToolRegistry::new());
         let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
         let initial = menu.definitions();
-        assert_eq!(initial.len(), 1);
-        assert_eq!(initial[0].name, "tool_search");
-        assert!(!initial[0].description.contains("Bash guide."));
+        assert_eq!(initial.len(), 2);
+        assert_eq!(initial[0].name, "bash");
+        assert_eq!(initial[1].name, "tool_search");
+        assert!(!initial[1].description.contains("Bash guide."));
         let search = registry.get("tool_search").unwrap();
         for _ in 0..2 {
-            search
-                .execute(json!({"query": "bash, write"}))
-                .await
-                .unwrap();
+            search.execute(json!({"query": "web_fetch"})).await.unwrap();
             let loaded = menu.definitions();
             assert_eq!(loaded.len(), 3);
             assert_eq!(loaded[0].description, initial[0].description);
-            assert_eq!(loaded[1].name, "bash");
-            assert_eq!(loaded[1].parameters, bash.parameters);
-            assert_eq!(loaded[1].description, bash.description);
+            assert_eq!(loaded[0].name, "bash");
+            assert_eq!(loaded[0].parameters, bash.parameters);
+            assert_eq!(loaded[0].description, bash.description);
             assert_eq!(
-                loaded[1].description.matches("Bash guide.").count(),
+                loaded[0].description.matches("Bash guide.").count(),
                 usize::from(!file_chat)
             );
-            assert_eq!(loaded[2].name, "write");
+            assert_eq!(loaded[2].name, "web_fetch");
             assert_eq!(loaded[2].description, "guided");
         }
     }
@@ -306,8 +304,7 @@ fn workspace_menu() -> SessionToolContext {
         "memory",
         "read",
         "send_user",
-        "skill_load",
-        "skill_search",
+        "skills",
         "space",
         "update_plan",
     ]
@@ -330,8 +327,7 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
         let defs = menu.definitions();
         let search = defs.last().unwrap();
         assert_eq!(search.name, "tool_search");
-        assert!(!search.description.contains("skill_load"));
-        assert!(!search.description.contains("skill_search"));
+        assert!(!search.description.contains("skills"));
         menu_names(&menu)
     };
     for (actor, main) in [("main", true), ("writer", false)] {
@@ -344,10 +340,11 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
         assert_eq!(
             initial(desktop).await,
             [
+                "bash",
                 "read",
                 "send_user",
-                "skill_load",
-                "skill_search",
+                "skills",
+                "update_plan",
                 "tool_search"
             ]
         );
@@ -366,11 +363,12 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
         assert_eq!(
             initial(paired).await,
             [
+                "bash",
                 "memory",
                 "read",
                 "send_user",
-                "skill_load",
-                "skill_search",
+                "skills",
+                "update_plan",
                 "tool_search"
             ]
         );
@@ -383,11 +381,12 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
     assert_eq!(
         initial(group_file).await,
         [
+            "bash",
             "group_chat",
             "read",
-            "skill_load",
-            "skill_search",
+            "skills",
             "space",
+            "update_plan",
             "tool_search"
         ]
     );
@@ -398,7 +397,7 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
         };
         assert_eq!(
             initial(ctx).await,
-            ["read", "skill_load", "skill_search", "tool_search"]
+            ["bash", "read", "skills", "update_plan", "tool_search"]
         );
     }
 }
@@ -406,8 +405,7 @@ async fn workspace_starts_with_skills_and_only_the_tools_for_this_conversation()
 #[tokio::test]
 async fn workspace_search_lists_only_deferred_enabled_tools_and_appends_them_in_order() {
     let registry = ToolRegistry::new();
-    registry.set_disabled(vec!["skill_search".into(), "space".into()]);
-    assert!(registry.is_disabled("artifact"));
+    registry.set_disabled(vec!["skills".into(), "space".into()]);
     let (registry, mut turn) = workspace_menu().for_turn(&registry);
     let ctx = ToolContext {
         desktop_turn: true,
@@ -416,29 +414,33 @@ async fn workspace_search_lists_only_deferred_enabled_tools_and_appends_them_in_
     let menu = context_tools::prepare(&mut turn, &ctx, &registry, true).await;
     let search = registry.get("tool_search").unwrap();
     let listing: Value =
-        serde_json::from_str(&search.execute(json!({"query": "*"})).await.unwrap()).unwrap();
-    assert_eq!(
-        listing["available"],
-        json!(["bash", "group_chat", "memory", "update_plan"])
-    );
+        serde_json::from_str(&search.execute(json!({"query":"*"})).await.unwrap()).unwrap();
+    assert_eq!(listing["available"], json!(["group_chat", "memory"]));
+    let initial = menu.definitions();
+    assert!(initial
+        .last()
+        .unwrap()
+        .description
+        .ends_with("Deferred: group_chat memory"));
     assert_eq!(
         menu_names(&menu),
-        ["read", "send_user", "skill_load", "tool_search"]
+        ["bash", "read", "send_user", "update_plan", "tool_search"]
     );
     search
-        .execute(json!({"query": "memory, bash, update_plan"}))
+        .execute(json!({"query":"memory, group_chat"}))
         .await
         .unwrap();
+    assert_eq!(menu.definitions()[4].description, initial[4].description);
     assert_eq!(
         menu_names(&menu),
         [
+            "bash",
             "read",
             "send_user",
-            "skill_load",
+            "update_plan",
             "tool_search",
             "memory",
-            "bash",
-            "update_plan"
+            "group_chat"
         ]
     );
 }
@@ -461,7 +463,7 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
             assert!(menu_names(&menu).is_empty());
             continue;
         }
-        assert_eq!(menu_names(&menu), ["memory"]);
+        assert_eq!(menu_names(&menu), ["memory", "read"]);
         assert_eq!(
             menu.definitions()[0].parameters["properties"]["action"]["enum"],
             json!(["search", "save", "update", "forget"])
@@ -474,11 +476,12 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
 fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
     let tools = [
         "bash",
+        "runtime",
         "build",
         "space",
         "read",
-        "edit",
-        "write",
+        "generate_image",
+        "view_image",
     ]
     .into_iter()
     .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
@@ -495,7 +498,7 @@ fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
             .into_iter()
             .map(|t| t.name)
             .collect::<Vec<_>>();
-        assert_eq!(names, ["bash", "edit", "read", "space", "write"]);
+        assert_eq!(names, ["bash", "read", "space"]);
     }
     assert_eq!(
         context_tools::preview(&session, &ToolContext::default()).len(),
@@ -540,8 +543,8 @@ async fn a_tool_kept_on_demand_is_in_no_starting_menu_and_comes_when_searched_fo
 }
 
 #[tokio::test]
-async fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
-    let tools: Vec<Arc<dyn Tool>> = ["read", "context_map", "group_chat"]
+async fn turn_tools_keeps_history_in_search_for_stable_prefix() {
+    let tools: Vec<Arc<dyn Tool>> = ["read", "history", "group_chat"]
         .into_iter()
         .map(|n| Arc::new(FakeTool { n }) as Arc<dyn Tool>)
         .collect();
@@ -555,9 +558,9 @@ async fn turn_tools_keeps_context_map_in_search_for_stable_prefix() {
     assert_eq!(names, ["read", "tool_search"]);
     assert!(defs[1]
         .description
-        .ends_with("Deferred: context_map group_chat"));
+        .ends_with("Deferred: group_chat history"));
     let search = fresh_registry.get("tool_search").unwrap();
     let listing = search.execute(json!({"query": "*"})).await.unwrap();
     let listing: Value = serde_json::from_str(&listing).unwrap();
-    assert_eq!(listing["available"], json!(["context_map", "group_chat"]));
+    assert_eq!(listing["available"], json!(["group_chat", "history"]));
 }

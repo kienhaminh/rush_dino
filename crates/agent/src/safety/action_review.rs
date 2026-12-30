@@ -164,7 +164,8 @@ pub(crate) fn visible_outside(tool: &dyn Tool, operator: bool, card: bool) -> bo
     }
     match tool.name() {
         "memory" => !card, // the channel adapter verifies writes
-        "bash" | "read" | "tasks" | "bot_search" => operator && !card,
+        "read" | "history" => !card,
+        "bash" | "tasks" | "manage_bots" => operator && !card,
         _ => match tool.action_scope(&Value::Null) {
             PublicOrCurrentChat => true,
             Conversation => !card,
@@ -312,20 +313,24 @@ pub(crate) async fn check_scope(
     }
     match &call.context.space_binding {
         crate::space_binding::SpaceBinding::DesktopSpace { .. } => {
-            if matches!(tool.name(), "read" | "write" | "edit") {
+            if matches!(tool.name(), "read" | "write" | "edit")
+                && !(tool.name() == "read"
+                    && tool.metadata().source.is_core()
+                    && call.arguments["path"]
+                        .as_str()
+                        .is_some_and(|p| p.starts_with("rushdino://")))
+            {
                 if !tool.metadata().source.is_client() {
-                    return Err(
-                        "Use artifact for new documents. Cloud file operations are disabled in a Space chat.",
-                    );
+                    return Err("Cloud file operations are disabled in a Space chat.");
                 }
                 if tool.name() != "read" {
-                    return Err("Use artifact for new documents and space for edits.");
+                    return Err("Use the available file tool for this format and destination.");
                 }
                 if !call.arguments["path"]
                     .as_str()
                     .is_some_and(|path| supplied_file(&call.context, path))
                 {
-                    return Err("Use artifact for new documents. Local desktop files require the exact non-sensitive path supplied by the user.");
+                    return Err("Local desktop files require the exact non-sensitive path supplied by the user.");
                 }
             }
         }
@@ -361,7 +366,7 @@ pub(crate) async fn check_scope(
         crate::space_binding::SpaceBinding::None => {}
     }
     if crate::tool_registry::unavailable_in_space(&call.context.space_binding, tool.name()) {
-        return Err("Use the space tool for files on the desktop. Backend file operations are disabled in a Space chat.");
+        return Err("Use a connected file tool for this format. Backend file operations are disabled in a Space chat.");
     }
     if matches!(tool.name(), "send_user" | "channel_send") {
         for field in ["text", "caption"] {

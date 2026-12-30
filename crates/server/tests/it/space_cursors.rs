@@ -3,7 +3,7 @@
 //!
 //! Failure modes this guards:
 //! - a teammate's turn logs its calls in a registry the cursors route never reads;
-//! - a frame queued through Space is not placed on the canvas;
+//! - a frame queued through Canvas is not placed on the canvas;
 //! - a bot that finished vanishes at once instead of lingering so its cursor can fade;
 //! - a bot at work on a part has no place to rest until its first change lands.
 use std::sync::Arc;
@@ -53,7 +53,8 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
             "Peer"
         };
         let steps = [
-            json!({"tool":"space", "args":{"action":"create_file", "parent":CANVAS, "kind":"svg_frame", "name":name}}),
+            json!({"tool":"tool_search","args":{"query":"canvas"}}),
+            json!({"tool":"canvas", "args":{"action":"create_file", "parent":CANVAS, "kind":"svg_frame", "name":name}}),
         ];
         let taken = messages[turn..]
             .iter()
@@ -98,10 +99,10 @@ async fn cursors_follow_main_and_a_teammate_on_a_canvas() {
     let list = cursors.as_array().unwrap();
     let main = list.iter().find(|c| c["botId"] == main_id).unwrap();
     assert_eq!(main["at"]["path"], frame, "{cursors}");
-    assert_eq!(main["at"]["tool"], "space", "{cursors}");
+    assert_eq!(main["at"]["tool"], "canvas", "{cursors}");
     let pixel = list.iter().find(|c| c["botId"] == pixel_id).unwrap();
     assert_eq!(pixel["at"]["path"], peer_frame, "{cursors}");
-    assert_eq!(pixel["at"]["tool"], "space", "{cursors}");
+    assert_eq!(pixel["at"]["tool"], "canvas", "{cursors}");
     let queued: Vec<String> = sqlx::query_scalar("SELECT path FROM space_local_jobs WHERE space_id=? AND state='waiting_for_device' ORDER BY path")
         .bind(&space_id).fetch_all(h.state.pool().as_ref()).await.unwrap();
     assert_eq!(queued, vec![frame, peer_frame]);

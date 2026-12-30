@@ -25,9 +25,12 @@ const MAX_TOOL_AUDIO_CLIPS: usize = 4;
 /// Whether a call may put a picture in the model's view.
 pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
     match tool {
-        "view_image" | "preview_html" | "context_source" => true,
-        "browser" => arguments["action"] == "screenshot",
-        "space" => arguments["action"] == "view_page",
+        "view_image" => true,
+        "read" => arguments["path"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("rushdino://source/")),
+        "browser_user" => arguments["action"] == "screenshot",
+        "space" | "documents" | "canvas" => arguments["action"] == "view_page",
         "video" => matches!(arguments["action"].as_str(), Some("look" | "review_joins")),
         _ => false,
     }
@@ -103,7 +106,7 @@ pub(crate) async fn dispatch_tool_calls(
     // A final sent before a sibling create cannot be recalled after the batch commits.
     let creates_work = calls
         .iter()
-        .any(|c| c.name == "tasks" && c.arguments["action"] == "create");
+        .any(|c| crate::tools::tasks::starts_work(&c.name, &c.arguments));
     for mut call in calls {
         if creates_work && call.name == "send_user" && call.arguments["final"] == true {
             refused.push((

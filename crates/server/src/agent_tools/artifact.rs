@@ -1,20 +1,16 @@
 //! A single create-only save. The linked Desktop owns every filesystem operation.
 
-use async_trait::async_trait;
-use rushdino_agent::{ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::ToolContext;
 use rushdino_common::{AppError, Result};
-use schemars::JsonSchema;
-use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::spaces::{attach_space_link, direct_save_run, reaches_spaces};
+use super::file_ops::direct_save_run;
+use crate::linked_files::attach_space_link;
 use crate::spaces::{kinds, local_jobs, SpaceStore};
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct ArtifactArgs {
-    path: String,
-    content: String,
+    pub(super) path: String,
+    pub(super) content: String,
 }
 
 impl ArtifactArgs {
@@ -91,36 +87,18 @@ impl ArtifactTool {
     }
 }
 
-#[async_trait]
-impl TypedTool for ArtifactTool {
-    type Args = ArtifactArgs;
-    type Output = Value;
-    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::ARTIFACT;
-
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
-    }
-
-    fn offered(&self, ctx: &ToolContext) -> bool {
-        reaches_spaces(ctx)
-    }
-
-    fn blocks_provisional_routine(&self, _: &Value) -> bool {
-        true
-    }
-
-    async fn call(&self, ctx: &ToolContext, args: ArtifactArgs) -> Result<Value> {
-        let space = self.store.space_for_turn(ctx, None).await?;
+impl ArtifactTool {
+    pub(super) async fn call(&self, ctx: &ToolContext, args: ArtifactArgs) -> Result<Value> {
+        let space = crate::linked_files::space_for_turn(ctx, None)?;
         let run = if ctx.is_task() {
-            self.store.check_turn_may_read(ctx, &space).await?;
+            crate::linked_files::check_turn_may_read(ctx, &space)?;
             Some(
                 ctx.run_id
                     .clone()
                     .ok_or_else(|| AppError::Conflict("Missing task run".into()))?,
             )
         } else {
-            self.store.check_turn_may_change(ctx, &space).await?;
+            crate::linked_files::check_turn_may_change(ctx, &space)?;
             None
         };
         args.validate(ctx.is_task())?;

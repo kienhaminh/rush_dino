@@ -31,8 +31,8 @@ fn validates_the_entire_request_before_creating_any_folders() {
         assert!(args(path).validate(true).is_err());
     }
     assert!(args("d/a.md").validate(true).is_ok());
-    assert!(serde_json::from_value::<ArtifactArgs>(
-        json!({"path":"file.md","content":"x","overwrite":true})
+    assert!(serde_json::from_value::<super::super::spaces::SpaceArgs>(
+        json!({"action":"create_artifact","path":"file.md","content":"x","overwrite":true})
     )
     .is_err());
 }

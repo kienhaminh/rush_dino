@@ -50,6 +50,7 @@ mod input_guard;
 pub mod input_request_gate;
 #[cfg(not(feature = "test-support"))]
 mod input_request_gate;
+mod linked_files;
 mod local_cli;
 mod mcp_manager;
 pub(crate) mod media_extract;

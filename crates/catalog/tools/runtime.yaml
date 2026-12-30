@@ -1,9 +1,6 @@
 name: runtime
 description: >-
-  Inspect or switch the active execution runtime for this turn (Cloud Sandbox vs a connected
-  local device such as MacBook, Windows, or Mac Mini). Use `list` to see online runtimes and
-  their tools, `select` to pin subsequent tool calls to a specific runtime, or `clear` to return
-  to automatic path-based routing.
+  Choose where subsequent tools run this turn. List returns the active runtime, available devices
+  and their tools. Select pins a runtime. Clear restores automatic path-based routing.
 fields:
-  action: Operation to perform (`list`, `select`, or `clear`).
-  runtime: Target runtime id or device name (e.g., `cloud`, `MacBook`, `Mac Mini`) for `select`.
+  runtime: Required for select only. Use an ID or device name from list, such as cloud or MacBook.

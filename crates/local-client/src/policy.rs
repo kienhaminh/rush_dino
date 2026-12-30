@@ -4,8 +4,6 @@
 use std::path::{Component, Path, PathBuf};
 
 pub const DEFAULT_MAX_READ_BYTES: u64 = 1024 * 1024;
-pub const DEFAULT_MAX_WRITE_BYTES: usize = 8 * 1024 * 1024;
-pub const DEFAULT_MAX_GREP_FILE_BYTES: u64 = 1024 * 1024;
 pub const DEFAULT_MAX_SHELL_OUTPUT_BYTES: usize = 64 * 1024;
 pub const DEFAULT_SHELL_TIMEOUT_SECS: u64 = 120;
 pub const MAX_SHELL_TIMEOUT_SECS: u64 = 3600;
@@ -59,22 +57,11 @@ const USER_CREDENTIAL_STORES: [&str; 29] = [
     ".var/app/org.chromium.Chromium",
 ];
 
-const SKIP_SEARCH_DIRS: [&str; 6] = [
-    ".git",
-    "node_modules",
-    "target",
-    ".venv",
-    "venv",
-    "__pycache__",
-];
-
 #[derive(Debug, Clone)]
 pub struct LocalPolicy {
     pub home_dir: Option<PathBuf>,
     pub rushdino_home: Option<PathBuf>,
     pub max_read_bytes: u64,
-    pub max_write_bytes: usize,
-    pub max_grep_file_bytes: u64,
     pub max_shell_output_bytes: usize,
     pub default_shell_timeout_secs: u64,
     pub max_shell_timeout_secs: u64,
@@ -88,8 +75,6 @@ impl Default for LocalPolicy {
             home_dir,
             rushdino_home,
             max_read_bytes: DEFAULT_MAX_READ_BYTES,
-            max_write_bytes: DEFAULT_MAX_WRITE_BYTES,
-            max_grep_file_bytes: DEFAULT_MAX_GREP_FILE_BYTES,
             max_shell_output_bytes: DEFAULT_MAX_SHELL_OUTPUT_BYTES,
             default_shell_timeout_secs: DEFAULT_SHELL_TIMEOUT_SECS,
             max_shell_timeout_secs: MAX_SHELL_TIMEOUT_SECS,
@@ -150,13 +135,6 @@ impl LocalPolicy {
             );
         }
         Ok(())
-    }
-
-    pub fn should_skip_search_dir(&self, entry_path: &Path) -> bool {
-        entry_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| SKIP_SEARCH_DIRS.contains(&name))
     }
 
     pub fn check_shell_command(

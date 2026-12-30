@@ -7,7 +7,7 @@ use std::sync::{
 use axum::{extract::State, routing::post, Json, Router};
 use rushdino_agent::{
     react_loop::run_react_loop,
-    tool_registry::{SessionToolContext, ToolRegistry},
+    tool_registry::{SessionToolContext, Tool, ToolRegistry},
     AgentConfig,
 };
 use rushdino_common::models::{Message, Role};
@@ -16,6 +16,34 @@ use rushdino_providers::{
     Provider, ProviderService,
 };
 use serde_json::{json, Value};
+
+/// Record each effect separately so even a repeated identical call is observable.
+#[derive(Default, Clone)]
+struct RecordedShell(Arc<Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl Tool for RecordedShell {
+    fn name(&self) -> &str {
+        "bash"
+    }
+    fn description(&self) -> &str {
+        "Record a command."
+    }
+    fn parameters(&self) -> Value {
+        json!({"type":"object","properties":{"command":{"type":"string"}},"required":["command"]})
+    }
+    async fn execute_with_context(
+        &self,
+        _: &rushdino_agent::ToolContext,
+        args: Value,
+    ) -> rushdino_common::Result<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(args["command"].as_str().unwrap().to_owned());
+        Ok("ok".to_owned())
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Wire {
@@ -315,11 +343,9 @@ async fn truncated_text_continues_without_spending_tool_rounds_on_every_wire() {
 #[tokio::test]
 async fn an_interrupted_tool_batch_never_executes_until_regenerated_in_full() {
     for wire in [Wire::Completions, Wire::Responses, Wire::Anthropic] {
-        let home = tempfile::tempdir().unwrap();
-        let discarded =
-            json!({"name":"write","arguments":{"path":"interrupted.txt","content":"never"}});
-        let regenerated =
-            json!({"name":"write","arguments":{"path":"complete.txt","content":"whole"}});
+        let shell = RecordedShell::default();
+        let discarded = json!({"name":"bash","arguments":{"command":"echo never"}});
+        let regenerated = json!({"name":"bash","arguments":{"command":"echo whole"}});
         let fixture = Fixture::new(
             wire,
             vec![
@@ -330,10 +356,7 @@ async fn an_interrupted_tool_batch_never_executes_until_regenerated_in_full() {
         )
         .await;
         let registry = Arc::new(ToolRegistry::new());
-        registry.register(rushdino_agent::tools::file_write::FileWriteTool::new(
-            home.path().to_owned(),
-            Arc::new(rushdino_agent::file_state::FileStateStore::default()),
-        ));
+        registry.register(shell.clone());
         let (_, _, timing) = fixture
             .run(
                 registry,
@@ -342,11 +365,7 @@ async fn an_interrupted_tool_batch_never_executes_until_regenerated_in_full() {
             )
             .await
             .unwrap();
-        assert!(!home.path().join("interrupted.txt").exists(), "{wire:?}");
-        assert_eq!(
-            std::fs::read_to_string(home.path().join("complete.txt")).unwrap(),
-            "whole"
-        );
+        assert_eq!(*shell.0.lock().unwrap(), ["echo whole"]);
         assert_eq!(timing.len(), 1);
         assert!(!timing[0].is_error, "{:?}", timing[0]);
     }
@@ -430,24 +449,24 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
         caller::TurnAuthority, runtime_context::ToolExecutionContext,
         tools::send_user::SendUserTool,
     };
-    for repeated_tool in [None, Some("send_user"), Some("write")] {
-        let home = tempfile::tempdir().unwrap();
+    for repeated_tool in [None, Some("send_user"), Some("bash")] {
+        let shell = RecordedShell::default();
         let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
         sqlx::query("INSERT INTO runtime_runs(id,kind,state,conversation_id,title,provider,model,created_at,updated_at) VALUES('run','assistant','running','desktop','test','p','m','now','now')")
             .execute(pool.as_ref()).await.unwrap();
         let progress = json!({"name":"send_user","arguments":{"text":"Checking files."}});
-        let write = json!({"name":"write","arguments":{"path":"effect.txt","content":"once"}});
+        let effect = json!({"name":"bash","arguments":{"command":"echo once"}});
         let final_call = match repeated_tool {
             Some("send_user") => {
                 json!({"name":"send_user","arguments":{"text":"  Checking files.\n"}})
             }
-            Some(_) => write.clone(),
+            Some(_) => effect.clone(),
             None => json!({"name":"send_user","arguments":{"text":"All checks finished."}}),
         };
         let fixture = Fixture::new(
             Wire::Completions,
             vec![
-                json!({"calls":[progress, write]}),
+                json!({"calls":[progress, effect]}),
                 json!({"limited":true}),
                 json!({"calls":[final_call]}),
                 json!({"text":""}),
@@ -456,10 +475,7 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
         .await;
         let registry = Arc::new(ToolRegistry::new());
         registry.register(SendUserTool::new(pool.clone()));
-        registry.register(rushdino_agent::tools::file_write::FileWriteTool::new(
-            home.path().to_owned(),
-            Arc::new(rushdino_agent::file_state::FileStateStore::default()),
-        ));
+        registry.register(shell.clone());
         let context = ToolExecutionContext {
             actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
             actor_is_main: true,
@@ -495,27 +511,20 @@ async fn continuation_keeps_sent_progress_but_refuses_to_send_it_again() {
                 vec!["Checking files.", "All checks finished."]
             }
         );
-        assert_eq!(
-            std::fs::read_to_string(home.path().join("effect.txt")).unwrap(),
-            "once"
-        );
+        assert_eq!(*shell.0.lock().unwrap(), ["echo once"]);
     }
 }
 
 #[tokio::test]
 async fn anthropic_continuation_keeps_signed_thinking_before_text_and_tool_results_paired() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("complete.txt");
+    let shell = RecordedShell::default();
     let fixture = Fixture::new(Wire::Anthropic,vec![
         json!({"text":"Before ","limited":true}),
-        json!({"text":"writing.","signed":true,"calls":[{"name":"write","arguments":{"path":path,"content":"whole"}}]}),
+        json!({"text":"writing.","signed":true,"calls":[{"name":"bash","arguments":{"command":"echo whole"}}]}),
         json!({"text":"Finished."})
     ]).await;
     let registry = Arc::new(ToolRegistry::new());
-    registry.register(rushdino_agent::tools::file_write::FileWriteTool::new(
-        home.path().to_owned(),
-        Arc::new(rushdino_agent::file_state::FileStateStore::default()),
-    ));
+    registry.register(shell.clone());
     let (_, _, timing) = fixture
         .run(
             registry,
@@ -524,7 +533,7 @@ async fn anthropic_continuation_keeps_signed_thinking_before_text_and_tool_resul
         )
         .await
         .unwrap();
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "whole");
+    assert_eq!(*shell.0.lock().unwrap(), ["echo whole"]);
     assert_eq!(timing.len(), 1);
     let requests = fixture.script.requests.lock().unwrap();
     let history = requests[2]["messages"].as_array().unwrap();

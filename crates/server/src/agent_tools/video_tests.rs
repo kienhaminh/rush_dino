@@ -17,7 +17,7 @@ impl Desk {
                 .await
                 .unwrap(),
         );
-        let store = SpaceStore::new(pool.clone(), home.path().to_owned());
+        let store = crate::spaces::SpaceStore::new(pool.clone(), home.path().to_owned());
         let space = store.personal().await.unwrap().id;
         sqlx::query("INSERT INTO space_local_grants(space_id,token_hash) VALUES (?,?)")
             .bind(&space)
@@ -34,14 +34,14 @@ impl Desk {
         .await
         .unwrap();
         Self {
-            tool: VideoTool::new(store, None),
+            tool: VideoTool::new(pool, None),
             space,
             home,
         }
     }
 
     async fn device(&self, body: Value) -> Value {
-        local_jobs::handle_for_test(self.tool.store.pool(), &self.space, body)
+        local_jobs::handle_for_test(self.tool.pool.as_ref(), &self.space, body)
             .await
             .unwrap()
     }
@@ -63,6 +63,11 @@ impl Desk {
         })
         .await
         .expect("no video job became available to the device");
+        let result = if result == "rendered" {
+            format!("Render-{}.mp4", job["id"].as_str().unwrap())
+        } else {
+            result.to_owned()
+        };
         let mut done = json!({
             "action":"complete","token":"device-token","jobId":job["id"],
             "leaseId":job["leaseId"],"result":result
@@ -516,4 +521,56 @@ async fn review_joins_attaches_both_sides_and_sound_without_logging_bytes() {
     );
     assert!(levels.unwrap()["analysis"]["waveform_peak_dbfs"].is_array());
     assert!(ctx.tool_audio.as_ref().unwrap().get().is_none());
+}
+
+#[tokio::test]
+async fn video_render_uses_the_linked_device_when_space_browser_is_disabled() {
+    let desk = Desk::new().await;
+    sqlx::query("INSERT INTO installed_plugins (id,name,version,enabled,manifest_json) VALUES ('space','Space','1',0,'{}')").execute(desk.tool.pool.as_ref()).await.unwrap();
+    let ctx = chat();
+    let args = json!({"action":"render","path":"cut.rdvideo"});
+    let (saved, job) = tokio::join!(desk.call(&ctx, args), desk.answer("rendered", json!({})));
+    let saved = saved.unwrap();
+    assert_eq!(
+        saved["result"],
+        format!("Render-{}.mp4", job["id"].as_str().unwrap())
+    );
+    assert!(saved["result_link"].is_string());
+}
+
+#[tokio::test]
+async fn standalone_video_links_respect_the_device_and_media_type() {
+    use rushdino_widgets::links::space_file_link;
+    let desk = Desk::new().await;
+    let pool = desk.tool.pool.as_ref();
+    sqlx::query("INSERT INTO installed_plugins (id,name,version,enabled,manifest_json) VALUES ('space','Space','1',0,'{}')").execute(pool).await.unwrap();
+    for (id, path) in [
+        ("other", "talk.mp4"),
+        (&desk.space, "brief.pdf"),
+        (&desk.space, "Draft.md"),
+        (&desk.space, "Board.canvas/clip.mp4"),
+        (&desk.space, "song.song"),
+    ] {
+        if id == desk.space {
+            sqlx::query("INSERT INTO space_local_entries(space_id,local_id,path,kind,size,modified_at) VALUES (?,?,?,'other',10,'rev')")
+              .bind(id).bind(path).bind(path).execute(pool).await.unwrap();
+        }
+        let link = space_file_link(id, path);
+        assert!(
+            desk.call(&chat(), json!({"action":"look","path":link}))
+                .await
+                .is_err(),
+            "{link}"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM space_local_jobs")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    let args = json!({"action":"render","path":space_file_link(&desk.space,"cut.rdvideo")});
+    let ctx = chat();
+    let (saved, job) = tokio::join!(desk.call(&ctx, args), desk.answer("rendered", json!({})));
+    assert_eq!(job["path"], "cut.rdvideo");
+    assert!(saved.unwrap()["result_link"].is_string());
 }

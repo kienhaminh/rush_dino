@@ -524,6 +524,7 @@ mod authority {
         )));
         let engine = AgentEngine::new(
             EngineBuildInput {
+                skills: crate::SkillManager::new(home.join("skills")),
                 provider,
                 pool,
                 home_dir: home.to_path_buf(),

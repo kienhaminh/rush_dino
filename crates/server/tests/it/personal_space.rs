@@ -82,3 +82,68 @@ async fn one_metadata_only_space_refuses_backend_storage() {
     }
     assert!(!home.path().join("space-files").exists());
 }
+
+#[tokio::test]
+async fn direct_links_keep_the_same_file_and_chat_when_products_are_toggled() {
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let h = ToolHarness::start(home.path(), |_| {}).await;
+    let toggle = async |id: &str, enabled: bool| {
+        let (status, body) = h
+            .api
+            .call(
+                Method::PATCH,
+                &format!("/api/plugins/{id}"),
+                Some(json!({"enabled":enabled})),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    };
+    toggle("space", false).await;
+    let id = local_space(
+        &h.api,
+        &[
+            ("Draft.md", "doc"),
+            ("Render.mp4", "footage"),
+            ("Board.canvas", "canvas"),
+            ("Deck.slides", "canvas"),
+            ("Track.song", "song"),
+            ("Edit.rdvideo", "video"),
+            ("Brief.PDF", "pdf"),
+            ("Table.xlsx", "other"),
+        ],
+    )
+    .await;
+    let root = format!("/api/spaces/{id}");
+    let (status, _) = h.api.call(Method::GET, &format!("{root}/tree"), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (path, plugin) in [
+        ("Draft.md", None),
+        ("Render.mp4", None),
+        ("Board.canvas", Some("design-studio")),
+        ("Deck.slides", Some("documents")),
+        ("Track.song", Some("music")),
+        ("Edit.rdvideo", Some("video")),
+        ("Brief.PDF", Some("documents")),
+        ("Table.xlsx", Some("documents")),
+    ] {
+        let url = format!("{root}/files/open");
+        let input = json!({"path":path});
+        let original = h.api.post(&url, input.clone()).await;
+        assert_eq!(original["file"]["path"], path);
+        if let Some(plugin) = plugin {
+            toggle(plugin, false).await;
+            let (status, body) = h.api.call(Method::POST, &url, Some(input.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path} {body}");
+            toggle(plugin, true).await;
+        }
+        let reopened = h.api.post(&url, input).await;
+        for field in ["id", "missionId", "conversationId"] {
+            assert!(original["file"][field].is_string());
+            assert_eq!(
+                original["file"][field], reopened["file"][field],
+                "{path} {field}"
+            );
+        }
+    }
+    h.stop().await;
+}

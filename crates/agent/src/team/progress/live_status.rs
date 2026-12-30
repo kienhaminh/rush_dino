@@ -460,7 +460,15 @@ fn derive_mood(
 fn is_research_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "web_search" | "web_fetch" | "read" | "glob" | "grep" | "skill_search" | "skill_load"
+        "web_search"
+            | "web_fetch"
+            | "read"
+            | "glob"
+            | "grep"
+            | "skills"
+            | "history"
+            | "skill_search"
+            | "skill_load"
     )
 }
 

@@ -860,7 +860,8 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
     for tools in &offered {
         for expected in [
             "channel_send",
-            "channel_history",
+            "read",
+            "history",
             "memory",
             "web_search",
             "generate_image",
@@ -872,17 +873,13 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
         }
         for hidden in [
             "bash",
-            "read",
+            "skills",
             "routines",
-            "knowledge",
+            "space",
             "channel_profile",
             "channel_roles",
             "manage_bots",
-            "write",
-            "edit",
-            "glob",
-            "grep",
-            "grep",
+            "browser_user",
         ] {
             assert!(
                 !tools.iter().any(|tool| tool == hidden),
@@ -1131,11 +1128,27 @@ async fn a_teammate_answers_a_channel_on_its_own_lane() {
     for tools in &offered {
         assert!(
             tools.iter().any(|tool| tool == "channel_send")
+                && tools.iter().any(|tool| tool == "read")
                 && !tools
                     .iter()
-                    .any(|tool| matches!(tool.as_str(), "bash" | "read")),
+                    .any(|tool| matches!(tool.as_str(), "bash" | "manage_bots" | "space")),
             "unexpected teammate catalog: {tools:?}"
         );
+    }
+    {
+        let requests = tg.requests.lock().unwrap();
+        let read = requests
+            .iter()
+            .filter(|r| r["messages"].to_string().contains(QUESTION))
+            .flat_map(|r| r["tools"].as_array().into_iter().flatten())
+            .find(|t| t["function"]["name"] == "read")
+            .expect("attachment reader");
+        let fields = &read["function"]["parameters"]["properties"];
+        assert!(fields["path"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("rushdino://source/"));
+        assert!(fields.get("limit").is_none());
     }
     let lane: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = ?1)")
         .bind(format!(
@@ -2068,9 +2081,11 @@ async fn group_discussion_context_crosses_bot_seats_and_quiet_turns_stay_silent(
             "group participation instructions missing for {bot}"
         );
         assert!(
-            turn["tools"].as_array().unwrap().iter().any(|tool| {
-                tool["function"]["name"] == "channel_history" || tool["name"] == "channel_history"
-            }),
+            turn["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| { tool["function"]["name"] == "history" || tool["name"] == "history" }),
             "group history tool missing for {bot}"
         );
     }
@@ -3001,7 +3016,7 @@ async fn regular_group_sends_photo_and_video_with_or_without_caption() {
                 "group missing {expected}: {names:?}"
             );
         }
-        assert!(!names.contains(&"write"));
+        assert!(!names.contains(&"space"));
         let last = result["messages"].as_array().unwrap().last().unwrap();
         let outcome = support::text_of(last);
         if prompt == "send outside photo" {
@@ -3454,7 +3469,8 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
         let catalogs = tools_offered(&tg, "workspace action probe");
         assert!(!catalogs.is_empty());
         for names in catalogs {
-            for private in ["bash", "read"] {
+            assert!(names.iter().any(|n| n == "read"));
+            for private in ["bash", "manage_bots"] {
                 assert_eq!(
                     names.iter().any(|n| n == private),
                     should_execute,
@@ -3463,7 +3479,7 @@ async fn group_member_cannot_run_workspace_command_but_paired_owner_can() {
             }
             assert!(!names.iter().any(|n| matches!(
                 n.as_str(),
-                "routines" | "channel_roles" | "manage_bots" | "browser"
+                "routines" | "channel_roles" | "space" | "browser_user"
             )));
         }
         let requests = tg.requests.lock().unwrap().clone();

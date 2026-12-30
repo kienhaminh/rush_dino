@@ -7,12 +7,13 @@ use rushdino_common::{AppError, Result};
 
 mod artifact;
 pub mod browser;
-pub mod channel_history;
+#[cfg(test)]
+mod channel_history_tests;
 mod channel_profile;
 mod channel_send;
 pub mod channels;
 mod context_source;
-mod preview_render;
+mod file_ops;
 pub mod spaces;
 pub mod video;
 mod vision;
@@ -35,6 +36,16 @@ impl ToolContributor for ServerCoreToolContributor {
         ToolSource::ServerCore
     }
 
+    fn conversation_reads(
+        &self,
+    ) -> Option<Arc<dyn rushdino_agent::tool_registry::ConversationReads>> {
+        Some(Arc::new(context_source::ContextSource {
+            pool: self.pool.clone(),
+            audio_transcriber: self.audio_transcriber.clone(),
+            files: crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
+        }))
+    }
+
     fn channel_memory(&self) -> Option<Arc<dyn rushdino_agent::tool_registry::ChannelMemory>> {
         Some(Arc::new(channels::ChatMemory::new(
             self.pool.clone(),
@@ -43,26 +54,17 @@ impl ToolContributor for ServerCoreToolContributor {
     }
 
     fn contribute(&self) -> Vec<Arc<dyn Tool>> {
+        let files = crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone());
         let mut tools: Vec<Arc<dyn Tool>> = vec![
-            Arc::new(context_source::ContextSource {
-                pool: self.pool.clone(),
-                audio_transcriber: self.audio_transcriber.clone(),
-            }),
-            Arc::new(artifact::ArtifactTool::new(crate::spaces::SpaceStore::new(
-                self.pool.clone(),
-                self.data_dir.clone(),
-            ))),
-            Arc::new(spaces::SpaceTool::new(crate::spaces::SpaceStore::new(
-                self.pool.clone(),
-                self.data_dir.clone(),
-            ))),
+            Arc::new(spaces::SpaceTool::new(files.clone())),
+            Arc::new(spaces::DocumentsTool::new(files.clone())),
+            Arc::new(spaces::CanvasTool::new(files.clone())),
+            Arc::new(spaces::MusicTool::new(files)),
             Arc::new(video::VideoTool::new(
-                crate::spaces::SpaceStore::new(self.pool.clone(), self.data_dir.clone()),
+                self.pool.clone(),
                 self.audio_transcriber.clone(),
             )),
             Arc::new(vision::ViewImage(self.data_dir.clone())),
-            Arc::new(vision::RenderPreview(self.data_dir.clone())),
-            Arc::new(channel_history::ChannelHistoryTool::new(self.pool.clone())),
             Arc::new(channel_send::ChannelSendTool::new(
                 self.pool.clone(),
                 self.data_dir.clone(),
@@ -97,15 +99,14 @@ pub(crate) fn require_non_empty(value: Option<String>, key: &str) -> Result<Stri
 fn yaml_matches_tool_arguments() {
     use rushdino_agent::tool_catalog::check_schema;
     check_schema::<browser::BrowserTool>();
-    check_schema::<channel_history::ChannelHistoryTool>();
 
     check_schema::<channel_profile::ChannelProfileTool>();
     check_schema::<channels::ChannelRolesTool>();
     check_schema::<channel_send::ChannelSendTool>();
-    check_schema::<context_source::ContextSource>();
-    check_schema::<vision::RenderPreview>();
-    check_schema::<artifact::ArtifactTool>();
     check_schema::<spaces::SpaceTool>();
+    check_schema::<spaces::DocumentsTool>();
+    check_schema::<spaces::CanvasTool>();
+    check_schema::<spaces::MusicTool>();
     check_schema::<video::VideoTool>();
     check_schema::<vision::ViewImage>();
 }
@@ -113,13 +114,19 @@ fn yaml_matches_tool_arguments() {
 #[test]
 fn task_projections_use_real_server_schemas() {
     fn check<T: rushdino_agent::TypedTool>() {
-        rushdino_agent::tasks::check_task_schema(rushdino_providers::types::ToolDefinition {
+        let def = rushdino_providers::types::ToolDefinition {
             name: T::SPEC.name.into(),
             description: T::SPEC.description.into(),
             parameters: rushdino_agent::tool_catalog::parameters::<T>(),
-        });
+        };
+        if def.name == "space" {
+            rushdino_agent::tasks::check_task_schema(def.clone(), true);
+        }
+        rushdino_agent::tasks::check_task_schema(def, false);
     }
     check::<video::VideoTool>();
     check::<spaces::SpaceTool>();
-    check::<artifact::ArtifactTool>();
+    check::<spaces::DocumentsTool>();
+    check::<spaces::CanvasTool>();
+    check::<spaces::MusicTool>();
 }

@@ -65,7 +65,7 @@ async fn anthropic(State(captured): State<Captured>, Json(body): Json<Value>) ->
         return Json(json!({"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": usage})).into_response();
     }
     if !after_tool_result(&body) {
-        let args = json!({"query": "glob"});
+        let args = json!({"query": "web_fetch"});
         if streaming {
             return sse(&[
                 json!({"type": "message_start", "message": {"usage": {"input_tokens": 10}}}),
@@ -242,7 +242,7 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|tool| tool["name"] == "Glob"));
+                .any(|tool| tool["name"] == "web_fetch"));
         }
     }
 
@@ -260,6 +260,6 @@ async fn blocking_and_http_admitted_turns_persist_the_same_reasoning() {
         .fetch_one(&pool)
         .await
         .expect("persisted tool call");
-        assert!(calls.contains("glob"), "tool arguments lost: {calls}");
+        assert!(calls.contains("web_fetch"), "tool arguments lost: {calls}");
     }
 }

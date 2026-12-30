@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rushdino_agent::{ActionScope, ToolCategory, ToolContext, ToolMetadata, TypedTool};
+use rushdino_agent::{tool_registry::ConversationReads, ToolContext};
 use rushdino_common::{AppError, Result};
-use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::SqlitePool;
@@ -22,19 +21,18 @@ const MAX_EXTRACTED_OFFICE_BYTES: usize = 512 * 1024;
 
 pub(super) struct ContextSource {
     pub pool: Arc<SqlitePool>,
+    pub files: crate::spaces::SpaceStore,
     pub audio_transcriber: Option<Arc<crate::audio_transcribe::AudioTranscriptionService>>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceArgs {
     source_id: String,
     offset: Option<u64>,
     length: Option<usize>,
-    #[schemars(range(min = 1))]
     page: Option<u32>,
     frame_sec: Option<f64>,
-    #[schemars(length(min = 1, max = 12))]
     frame_times: Option<Vec<f64>>,
     raw: Option<bool>,
 }
@@ -75,21 +73,74 @@ impl ContextSource {
 }
 
 #[async_trait]
-impl TypedTool for ContextSource {
-    type Args = SourceArgs;
-    type Output = Value;
-
-    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::CONTEXT_SOURCE;
-
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Registered)
+impl ConversationReads for ContextSource {
+    async fn read(
+        &self,
+        ctx: &ToolContext,
+        args: rushdino_agent::tools::file_read::FileReadArgs,
+    ) -> Result<String> {
+        if let Some(file) = rushdino_widgets::links::space_file(&args.path) {
+            if !crate::linked_files::reaches_spaces(ctx) || ctx.is_task() || ctx.read_only {
+                return Err(AppError::Validation("Space unavailable here".into()));
+            }
+            use super::file_ops::{Action, FileOps, FileOptions};
+            let plugin =
+                crate::spaces::access::selected_owner(&self.pool, &file.path, None).await?;
+            let options = FileOptions {
+                space_id: Some(file.space_id),
+                path: Some(file.path),
+                offset: args.offset,
+                limit: args.limit,
+                page: args.page,
+                ..Default::default()
+            };
+            return FileOps {
+                store: &self.files,
+                plugin,
+            }
+            .execute(ctx, Action::ReadFile, options)
+            .await
+            .map(|v| v.to_string());
+        }
+        let id = args
+            .path
+            .strip_prefix("rushdino://source/")
+            .ok_or_else(|| AppError::Validation("Unknown attachment URI".into()))?;
+        let input = SourceArgs {
+            source_id: id.into(),
+            offset: args.offset,
+            length: args.length,
+            page: args.page,
+            frame_sec: args.frame_sec,
+            frame_times: args.frame_times,
+            raw: args.raw,
+        };
+        self.call(ctx, input).await.map(|v| v.to_string())
     }
 
-    fn action_scope(&self, _args: &Value) -> ActionScope {
-        ActionScope::Conversation
+    async fn history(
+        &self,
+        ctx: &ToolContext,
+        query: Option<String>,
+        message_id: Option<String>,
+        before_message_id: Option<String>,
+    ) -> Result<String> {
+        use crate::channels::history::{read_history, HistoryQuery};
+        let page = read_history(
+            &self.pool,
+            ctx,
+            HistoryQuery {
+                query,
+                message_id,
+                before_message_id,
+            },
+        )
+        .await?;
+        Ok(json!(page).to_string())
     }
+}
 
+impl ContextSource {
     async fn call(&self, ctx: &ToolContext, args: SourceArgs) -> Result<Value> {
         let source = context_sources::metadata(&self.pool, &args.source_id).await?;
         if !source.ready || !self.can_read(ctx, &source.conversation_id).await? {
@@ -421,6 +472,7 @@ mod tests {
             .unwrap();
         context_sources::finish(&pool, &source.id).await.unwrap();
         let tool = ContextSource {
+            files: crate::spaces::SpaceStore::new(pool.clone(), Default::default()),
             pool,
             audio_transcriber: None,
         };

@@ -7006,11 +7006,9 @@ dependencies = [
  "base64 0.22.1",
  "dirs 5.0.1",
  "futures",
- "globset",
  "hex",
  "image",
  "libc",
- "regex",
  "rushdino-client-rpc",
  "serde",
  "serde_json",
@@ -7021,7 +7019,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
- "walkdir",
 ]
 
 [[package]]

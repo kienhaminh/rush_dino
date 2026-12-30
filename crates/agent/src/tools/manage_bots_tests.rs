@@ -378,10 +378,10 @@ async fn administration_refuses_peer_channel_and_background_callers() {
 }
 
 #[tokio::test]
-async fn only_direct_operator_chats_are_offered_the_tool() {
+async fn roster_is_only_available_in_internal_chats() {
     let (_dir, _manager, tool) = setup().await;
     assert!(Tool::offered(&tool, &operator_turn()));
-    // External channels and background turns never see `manage_bots`.
+    // External channels and background turns never see the roster.
     for ctx in [
         ToolExecutionContext {
             actor_id: "main".to_owned(),
@@ -397,7 +397,7 @@ async fn only_direct_operator_chats_are_offered_the_tool() {
             ..Default::default()
         },
     ] {
-        assert!(!Tool::offered(&tool, &ctx), "{ctx:?}");
+        assert!(!offers_roster(&ctx), "{ctx:?}");
     }
     // Non-operator internal turns receive only the read-only roster variant (never mutations).
     for ctx in [

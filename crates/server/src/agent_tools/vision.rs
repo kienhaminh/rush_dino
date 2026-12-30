@@ -40,7 +40,6 @@ fn check_slot(ctx: &ToolContext) -> Result<()> {
 }
 
 pub(super) struct ViewImage(pub PathBuf);
-pub(super) struct RenderPreview(pub PathBuf);
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -51,16 +50,6 @@ pub(super) struct ImageArgs {
     frame_sec: Option<f64>,
     #[schemars(length(min = 1, max = 12))]
     frame_times: Option<Vec<f64>>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PreviewArgs {
-    path: String,
-    #[schemars(range(min = 240, max = 2560))]
-    width: Option<u32>,
-    #[schemars(range(min = 240, max = 2560))]
-    height: Option<u32>,
 }
 
 #[async_trait]
@@ -155,51 +144,6 @@ impl TypedTool for ViewImage {
                 "Expected PNG, JPEG, WebP, GIF, PDF, or video file".into(),
             )),
         }
-    }
-}
-
-#[async_trait]
-impl TypedTool for RenderPreview {
-    type Args = PreviewArgs;
-    type Output = Value;
-
-    const SPEC: &'static rushdino_agent::tool_catalog::ToolSpec =
-        &rushdino_agent::tool_catalog::PREVIEW_HTML;
-    fn metadata(&self) -> ToolMetadata {
-        ToolMetadata::server_core(Self::SPEC.name, ToolCategory::Web)
-    }
-    fn offered(&self, ctx: &ToolContext) -> bool {
-        can_view(ctx)
-    }
-    fn returns_outside_content(&self, _: &Value) -> bool {
-        true
-    }
-
-    async fn call(&self, ctx: &ToolContext, args: PreviewArgs) -> Result<Value> {
-        check_slot(ctx)?;
-        let path = visual_input_path(ctx, &self.0, &args.path)?;
-        let width = args.width.unwrap_or(1440);
-        let height = args.height.unwrap_or(950);
-        if ![width, height].iter().all(|v| (240..=2560).contains(v)) {
-            return Err(AppError::Validation(
-                "Viewport sides must be 240–2560 pixels".into(),
-            ));
-        }
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if !(ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
-            || path.metadata()?.len() > MAX_IMAGE_FILE as u64
-        {
-            return Err(AppError::Validation(
-                "Expected a local HTML file up to 16 MiB".into(),
-            ));
-        }
-        let png = super::preview_render::render(&path, width, height).await?;
-        let mut result = attach(ctx, move || Ok(png)).await?;
-        result["viewport"] = json!({"width":width, "height":height, "scripts":false});
-        Ok(result)
     }
 }
 
@@ -378,7 +322,6 @@ mod tests {
         assert!(ctx.tool_image.as_ref().unwrap().get().is_none());
         ctx.turn = TurnAuthority::Background;
         assert!(!tool.offered(&ctx));
-        assert!(!RenderPreview(home.path().to_owned()).offered(&ctx));
         ctx.turn = TurnAuthority::Operator;
         ctx.turn_provider = None;
         assert!(!tool.offered(&ctx));

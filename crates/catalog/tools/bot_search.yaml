@@ -1,6 +1,0 @@
-name: bot_search
-description: >-
-  Find up to five eligible teammates by name, role or skill. Assign by bot_id.
-fields:
-  offset: Prior next_offset for this query.
-  query: Optional keywords.

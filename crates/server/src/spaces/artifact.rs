@@ -25,6 +25,8 @@ impl SpaceStore {
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| AppError::Validation("Local content requires a chat".into()))?;
         let pool = self.pool();
+        let owner = super::access::selected_owner(pool, &path, None).await?;
+        super::access::require(pool, owner, None).await?;
         let grant: String =
             sqlx::query_scalar("SELECT token_hash FROM space_local_grants WHERE space_id=?")
                 .bind(&space)
@@ -72,6 +74,7 @@ impl SpaceStore {
             }
             let scope = EditScope {
                 expected_grant: Some(ArtifactGrant {
+                    owner,
                     device: grant.clone(),
                     parent,
                 }),

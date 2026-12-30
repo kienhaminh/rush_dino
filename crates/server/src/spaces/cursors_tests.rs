@@ -192,8 +192,8 @@ fn a_call_still_running_keeps_its_bot_active() {
             "pixel",
             vec![call(
                 1,
-                "space",
-                &[("action", "enqueue_local_render"), ("path", "Film.rdvideo")],
+                "video",
+                &[("action", "render"), ("path", "Film.rdvideo")],
                 now,
                 false,
             )],
@@ -238,6 +238,7 @@ fn a_bot_on_a_video_rests_on_the_file_it_works_on() {
         ("look", CursorAction::View),
         ("transcribe", CursorAction::View),
         ("extract_audio", CursorAction::Run),
+        ("render", CursorAction::Run),
         ("retouch", CursorAction::Edit),
         ("cut", CursorAction::Edit),
         ("verify", CursorAction::View),

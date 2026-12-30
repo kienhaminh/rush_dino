@@ -57,7 +57,7 @@ mod tests {
         let bytes = b"---\nname: writing\ndescription: Writing helper\n---\nWrite well.\n";
         std::fs::write(skills_dir.join("writing/SKILL.md"), bytes).unwrap();
         let skills = Arc::new(crate::skill_manager::SkillManager::new(skills_dir));
-        let loader = crate::tools::skill_load::SkillLoadTool::new(skills).with_pool(pool.clone());
+        let loader = crate::tools::skills::SkillsTool::new(skills).with_pool(pool.clone());
         let context = crate::runtime_context::ToolExecutionContext {
             actor_id: rushdino_common::bot_identity::main_id(&pool).await.unwrap(),
             ..Default::default()
@@ -72,12 +72,31 @@ mod tests {
                 .unwrap();
             let value: serde_json::Value = serde_json::from_str(&result).unwrap();
             assert_eq!(value["guidance"].as_array().unwrap().len(), 1);
+            loader
+                .execute_with_context(
+                    &context,
+                    serde_json::json!({"action":"search","query":"writing"}),
+                )
+                .await
+                .unwrap();
+            let exposed: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM dream_exposures WHERE kind='skill'")
+                    .fetch_one(pool.as_ref())
+                    .await
+                    .unwrap();
+            assert_eq!(exposed, 0, "search returns summaries only");
             assert!(loader
-                .execute_with_context(&context, serde_json::json!({"name":"missing"}))
+                .execute_with_context(
+                    &context,
+                    serde_json::json!({"action":"load","name":"missing"})
+                )
                 .await
                 .is_err());
             loader
-                .execute_with_context(&context, serde_json::json!({"name":"writing"}))
+                .execute_with_context(
+                    &context,
+                    serde_json::json!({"action":"load","name":"writing"}),
+                )
                 .await
                 .unwrap();
         })

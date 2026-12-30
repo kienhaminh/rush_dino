@@ -1,32 +1,83 @@
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use async_trait::async_trait;
 use rushdino_common::{skill_format, AppError, Result};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::{
-    runtime_registry::RuntimeRegistry,
-    skill_manager::SkillManager,
+    caller::TurnAuthority,
+    runtime_registry::{RuntimeKind, RuntimeRegistry, CLOUD_RUNTIME_ID},
+    skill_manager::{SkillManager, SkillQuery},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 
-const MAX_REMOTE_SKILL_BYTES: usize = 128 * 1024;
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillsAction {
+    Search,
+    Load,
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SkillLoadArgs {
-    pub name: String,
+pub struct SkillsArgs {
+    pub action: SkillsAction,
+    pub name: Option<String>,
+    pub query: Option<String>,
+    #[serde(default, deserialize_with = "super::deserialize_present_u64")]
+    #[schemars(range(min = 1, max = 10))]
+    pub limit: Option<u64>,
 }
 
-pub struct SkillLoadTool {
+pub(crate) fn allows_device_skills(ctx: &ToolContext) -> bool {
+    let trusted_turn = ctx.turn == TurnAuthority::Operator
+        || ctx.desktop_turn
+        || ctx.internal_peer_message == Some(crate::runtime_context::PeerMessage::New);
+    trusted_turn
+        && ctx.source_reads.outside().is_empty()
+        && crate::channel_turn::channel_of_context(ctx).is_none()
+        && ctx.telegram_card_dm_id.is_none()
+        && ctx.channel_receipt_id.is_none()
+        && ctx.loop_id.is_none()
+        && ctx.pause_operator.is_none()
+        && !ctx.channel_group
+        && ctx.turn != TurnAuthority::Background
+        && !ctx.space_binding.is_space()
+}
+
+/// Resolves the device runtime scope for skill discovery/loading under the fail-closed
+/// pinning invariant: returns `None` when pinned to `"cloud"` or a disconnected runtime,
+/// `Some(None)` when unpinned (all online devices), or `Some(Some(runtime_id))` when
+/// pinned to a connected device.
+pub(crate) fn scoped_device_runtime(
+    ctx: &ToolContext,
+    runtimes: &RuntimeRegistry,
+) -> Option<Option<String>> {
+    let Some(pref) = ctx.active_runtime() else {
+        return Some(None);
+    };
+    if pref.eq_ignore_ascii_case(CLOUD_RUNTIME_ID) {
+        return None;
+    }
+    let matched = runtimes.find(&pref)?;
+    if matched.kind == RuntimeKind::Device {
+        Some(Some(matched.runtime_id))
+    } else {
+        None
+    }
+}
+
+const MAX_REMOTE_SKILL_BYTES: usize = 128 * 1024;
+
+pub struct SkillsTool {
     skills: Arc<SkillManager>,
     pool: Option<Arc<sqlx::SqlitePool>>,
     runtimes: Option<Arc<RuntimeRegistry>>,
 }
 
-impl SkillLoadTool {
+impl SkillsTool {
     pub fn new(skills: Arc<SkillManager>) -> Self {
         Self {
             skills,
@@ -45,12 +96,82 @@ impl SkillLoadTool {
         self
     }
 
+    fn search(&self, ctx: &ToolContext, query: &str, limit: Option<u64>) -> Result<String> {
+        let limit = match limit {
+            None => 5,
+            Some(limit) if (1..=10).contains(&limit) => limit as usize,
+            Some(_) => {
+                return Err(AppError::Validation(
+                    "limit must be an integer from 1 to 10".to_owned(),
+                ));
+            }
+        };
+        let query = SkillQuery::parse(query)?;
+        let server_skills = self.skills.search_query(&query, limit)?;
+        let mut results: Vec<Value> = server_skills
+            .into_iter()
+            .map(|skill| json!(skill))
+            .collect();
+        if results.len() < limit && allows_device_skills(ctx) {
+            if let Some(runtimes) = &self.runtimes {
+                if let Some(runtime_scope) = scoped_device_runtime(ctx, runtimes) {
+                    let mut seen: HashSet<String> = results
+                        .iter()
+                        .filter_map(|v| v["name"].as_str().map(str::to_owned))
+                        .collect();
+                    let mut device_matches = query.ranker();
+                    for (device_name, skill) in runtimes.device_skills(runtime_scope.as_deref()) {
+                        if self.skills.is_disabled(&skill.name) || seen.contains(&skill.name) {
+                            continue;
+                        }
+                        seen.insert(skill.name.clone());
+                        device_matches.add(
+                            &skill.name,
+                            &skill.description,
+                            None,
+                            (device_name, skill.clone()),
+                        );
+                    }
+                    for (device_name, skill) in device_matches.finish(limit - results.len()) {
+                        results.push(json!({
+                            "name": skill.name,
+                            "description": skill.description,
+                            "source": format!("device:{device_name}"),
+                        }));
+                    }
+                }
+            }
+        }
+        Ok(json!({"skills": results}).to_string())
+    }
+
+    async fn load(&self, ctx: &ToolContext, name: &str) -> Result<String> {
+        let (skill, device) = if let Some(skill) = self.skills.snapshot_if_installed(name)? {
+            (skill, None)
+        } else if let Some((skill, device)) = self.load_from_device(ctx, name).await? {
+            (skill, Some(device))
+        } else {
+            return Err(AppError::Validation(format!(
+                "skill {name} is not installed"
+            )));
+        };
+        if let Some(pool) = &self.pool {
+            crate::memory::exposure::record(pool, ctx.actor(), "skill", &skill.name, &skill.hash)
+                .await;
+        }
+        let mut value = json!(skill);
+        if let Some(device) = device {
+            value["source"] = json!(format!("device:{device}"));
+        }
+        Ok(value.to_string())
+    }
+
     async fn load_from_device(
         &self,
         ctx: &ToolContext,
         name: &str,
     ) -> Result<Option<(crate::skill_manager::LoadedSkill, String)>> {
-        if !super::skill_search::allows_device_skills(ctx) {
+        if !allows_device_skills(ctx) {
             return Ok(None);
         }
         let Some(runtimes) = &self.runtimes else {
@@ -59,7 +180,7 @@ impl SkillLoadTool {
         let Some(gateway) = runtimes.client_gateway() else {
             return Ok(None);
         };
-        let Some(runtime_scope) = super::skill_search::scoped_device_runtime(ctx, runtimes) else {
+        let Some(runtime_scope) = scoped_device_runtime(ctx, runtimes) else {
             return Ok(None);
         };
         let candidates: Vec<(String, String)> = runtimes
@@ -123,51 +244,37 @@ impl SkillLoadTool {
 }
 
 #[async_trait]
-impl TypedTool for SkillLoadTool {
-    type Args = SkillLoadArgs;
+impl TypedTool for SkillsTool {
+    type Args = SkillsArgs;
     type Output = String;
 
-    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::SKILL_LOAD;
+    const SPEC: &'static crate::tool_catalog::ToolSpec = &crate::tool_catalog::SKILLS;
 
     fn metadata(&self) -> ToolMetadata {
         ToolMetadata::builtin(Self::SPEC.name, ToolCategory::Skills).with_concurrency_safe(true)
     }
 
     async fn call(&self, ctx: &ToolContext, args: Self::Args) -> Result<Self::Output> {
-        if let Some(skill) = self.skills.snapshot_if_installed(&args.name)? {
-            if let Some(pool) = &self.pool {
-                crate::memory::exposure::record(
-                    pool,
-                    ctx.actor(),
-                    "skill",
-                    &skill.name,
-                    &skill.hash,
-                )
-                .await;
+        match args.action {
+            SkillsAction::Search if args.name.is_none() => self.search(
+                ctx,
+                &super::require_non_empty(args.query, "query")?,
+                args.limit,
+            ),
+            SkillsAction::Load if args.query.is_none() && args.limit.is_none() => {
+                self.load(ctx, &super::require_non_empty(args.name, "name")?)
+                    .await
             }
-            return Ok(json!(skill).to_string());
+            _ => Err(AppError::Validation(
+                "Use query and optional limit for search, or name for load".into(),
+            )),
         }
-        if let Some((skill, device_name)) = self.load_from_device(ctx, &args.name).await? {
-            if let Some(pool) = &self.pool {
-                crate::memory::exposure::record(
-                    pool,
-                    ctx.actor(),
-                    "skill",
-                    &skill.name,
-                    &skill.hash,
-                )
-                .await;
-            }
-            let mut value = json!(skill);
-            value["source"] = json!(format!("device:{device_name}"));
-            return Ok(value.to_string());
-        }
-        Err(AppError::Validation(format!(
-            "skill {} is not installed",
-            args.name
-        )))
     }
 }
+
+#[cfg(test)]
+#[path = "skills_search_tests.rs"]
+mod search_tests;
 
 #[cfg(test)]
 mod tests {
@@ -209,7 +316,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn skill_search_and_load_discover_device_skills_and_gate_outside_turns() {
+    async fn both_actions_discover_device_skills_and_gate_outside_turns() {
         let dir = tempfile::tempdir().unwrap();
         let manager = Arc::new(SkillManager::new(dir.path().join("skills")));
         let runtimes = Arc::new(RuntimeRegistry::new());
@@ -233,17 +340,15 @@ mod tests {
             connected_at_unix: 1,
         });
 
-        let search = super::super::skill_search::SkillSearchTool::new(manager.clone())
-            .with_runtimes(runtimes.clone());
-        let load = SkillLoadTool::new(manager).with_runtimes(runtimes);
+        let tool = SkillsTool::new(manager).with_runtimes(runtimes);
 
         let ctx = ToolContext {
             desktop_turn: true,
             ..Default::default()
         };
         let found: serde_json::Value = serde_json::from_str(
-            &search
-                .execute_with_context(&ctx, json!({"query": "mac workflow"}))
+            &tool
+                .execute_with_context(&ctx, json!({"action":"search","query": "mac workflow"}))
                 .await
                 .unwrap(),
         )
@@ -252,8 +357,8 @@ mod tests {
         assert_eq!(found["skills"][0]["source"], "device:MacBook");
 
         let loaded: serde_json::Value = serde_json::from_str(
-            &load
-                .execute_with_context(&ctx, json!({"name": "mac-skill"}))
+            &tool
+                .execute_with_context(&ctx, json!({"action":"load","name": "mac-skill"}))
                 .await
                 .unwrap(),
         )
@@ -297,15 +402,15 @@ mod tests {
             },
         ] {
             let empty: serde_json::Value = serde_json::from_str(
-                &search
-                    .execute_with_context(&blocked, json!({"query": "mac"}))
+                &tool
+                    .execute_with_context(&blocked, json!({"action":"search","query": "mac"}))
                     .await
                     .unwrap(),
             )
             .unwrap();
             assert!(empty["skills"].as_array().unwrap().is_empty());
-            assert!(load
-                .execute_with_context(&blocked, json!({"name": "mac-skill"}))
+            assert!(tool
+                .execute_with_context(&blocked, json!({"action":"load","name": "mac-skill"}))
                 .await
                 .is_err());
         }
@@ -377,9 +482,7 @@ mod tests {
             });
         }
 
-        let search = super::super::skill_search::SkillSearchTool::new(manager.clone())
-            .with_runtimes(runtimes.clone());
-        let load = SkillLoadTool::new(manager).with_runtimes(runtimes);
+        let tool = SkillsTool::new(manager).with_runtimes(runtimes);
 
         let ctx = ToolContext {
             desktop_turn: true,
@@ -387,8 +490,8 @@ mod tests {
         };
         // Unpinned falls back from failing dev-a to healthy dev-b.
         let loaded: serde_json::Value = serde_json::from_str(
-            &load
-                .execute_with_context(&ctx, json!({"name": "shared-skill"}))
+            &tool
+                .execute_with_context(&ctx, json!({"action":"load","name": "shared-skill"}))
                 .await
                 .unwrap(),
         )
@@ -397,15 +500,15 @@ mod tests {
 
         // Disabled skill stays blocked in both search and load.
         let disabled_search: serde_json::Value = serde_json::from_str(
-            &search
-                .execute_with_context(&ctx, json!({"query": "disabled"}))
+            &tool
+                .execute_with_context(&ctx, json!({"action":"search","query": "disabled"}))
                 .await
                 .unwrap(),
         )
         .unwrap();
         assert!(disabled_search["skills"].as_array().unwrap().is_empty());
-        assert!(load
-            .execute_with_context(&ctx, json!({"name": "disabled-skill"}))
+        assert!(tool
+            .execute_with_context(&ctx, json!({"action":"load","name": "disabled-skill"}))
             .await
             .unwrap_err()
             .to_string()
@@ -419,15 +522,15 @@ mod tests {
                 ..Default::default()
             };
             assert!(
-                load.execute_with_context(&pinned, json!({"name": "shared-skill"}))
+                tool.execute_with_context(&pinned, json!({"action":"load","name": "shared-skill"}))
                     .await
                     .is_err(),
                 "expected fail-closed for pin={pin}"
             );
             if pin != "dev-a" {
                 let empty: serde_json::Value = serde_json::from_str(
-                    &search
-                        .execute_with_context(&pinned, json!({"query": "shared"}))
+                    &tool
+                        .execute_with_context(&pinned, json!({"action":"search","query": "shared"}))
                         .await
                         .unwrap(),
                 )

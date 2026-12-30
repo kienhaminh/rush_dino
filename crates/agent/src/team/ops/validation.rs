@@ -31,7 +31,7 @@ pub fn validate_capabilities(
         }
         if skills.is_disabled(name) || skills.load(name).is_err() {
             return Err(AppError::Validation(format!(
-                "skill is unavailable: {name}. Use an exact installed name from skill_search or omit skills and describe the work in system_prompt."
+                "skill is unavailable: {name}. Use an exact installed name from skills action search or omit skills and describe the work in system_prompt."
             )));
         }
     }
