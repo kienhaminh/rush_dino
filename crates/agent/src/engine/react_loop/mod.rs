@@ -12,6 +12,7 @@ use rushdino_providers::{
 };
 use tokio::sync::mpsc;
 
+mod live_frame;
 mod model_turn;
 
 use model_turn::forget_sent_reply;
@@ -376,6 +377,7 @@ async fn drive(
                 Err(err) => return Err(err),
             };
             crate::runtime::check_active_execution(Some(exec_ctx)).await?;
+            exec_ctx.live_window.apply(&mut messages);
             // A provider may discard malformed arguments but still signal a tool turn.
             // Nothing in this batch was dispatched. Never infer a call from free text.
             if matches!(response.finish_reason.as_str(), "tool_calls" | "tool_use")
@@ -541,6 +543,7 @@ async fn drive(
             break;
         }
 
+        live_frame::bind(&messages, &mut response.tool_calls);
         messages.push(Message {
             tool_calls: Some(response.tool_calls.clone()),
             thinking: response.thinking.clone(),

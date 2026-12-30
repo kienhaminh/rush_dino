@@ -880,6 +880,7 @@ async fn a_group_waits_for_review_then_the_lead_bot_answers_it_with_its_own_acco
             "channel_roles",
             "manage_bots",
             "browser_user",
+            "computer_use",
         ] {
             assert!(
                 !tools.iter().any(|tool| tool == hidden),

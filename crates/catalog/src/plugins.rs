@@ -44,6 +44,7 @@ pub fn default_enabled(id: &str) -> bool {
             | "software-factory"
             | "documents"
             | "browser"
+            | "computer-use"
             | "music"
             | "telegram"
     )

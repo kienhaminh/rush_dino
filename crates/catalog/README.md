@@ -32,7 +32,7 @@ permitted list. Searching a connector group returns candidates. A search by exac
 tool name loads its schema for that turn. New schemas append to the existing
 menu, keeping earlier definitions stable.
 
-Core declarations live in [tools](tools/). Plugin declarations live in `plugins/<id>/tools/`. The build compiles both into one lookup and rejects duplicate names. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations.
+Core declarations live in [tools](tools/). Plugin declarations live in `plugins/<id>/tools/`. The build compiles both into one lookup and rejects duplicate names. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations. The device-only computer_use tool is registered when a compatible client connects.
 
 ## Designing a tool
 

@@ -476,6 +476,7 @@ async fn outside_channels_and_telegram_cards_keep_their_restricted_fixed_menus()
 fn artifact_chat_keeps_only_a_shell_for_checks_for_main_and_peers() {
     let available = [
         "bash",
+        "computer_use",
         "runtime",
         "build",
         "space",

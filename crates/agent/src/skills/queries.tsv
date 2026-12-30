@@ -22,10 +22,10 @@ browser-workflows	browser navigation
 browser-workflows	complete a web form
 browser-workflows	test signed in website
 browser-workflows	browse interactive site
-testing	write regression tests
-code-review	review source code
-browser-workflows	browser workflows
-diagnosing-bugs	diagnosing bugs
+computer-use	native Mac window
+computer-use	control desktop application
+computer-use	macOS application control
+computer-use	operate computer
 modern-web-guidance	HTML CSS compatibility
 modern-web-guidance	browser JavaScript
 modern-web-guidance	web platform behavior

@@ -74,6 +74,7 @@ fn workspace_catalog_has_one_entry_for_each_supported_tool() {
         "channel_roles",
         "channel_send",
         "documents",
+        "computer_use",
         "generate_image",
         "group_chat",
         "history",

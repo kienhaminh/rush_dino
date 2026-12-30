@@ -71,6 +71,7 @@ pub struct ToolExecutionContext {
     /// One slot per native invocation. The dispatcher never parses attachments
     /// from text, including output controlled by external tools.
     pub tool_image: Option<Arc<OnceLock<ToolImage>>>,
+    pub live_window: crate::sandbox::client_gateway::LiveWindow,
     /// A single bounded `UserAttachment::Audio` for this call's result only.
     pub tool_audio: Option<Arc<OnceLock<UserAttachment>>>,
     /// Current request as presented to this turn, captured before any model output. It is

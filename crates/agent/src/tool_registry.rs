@@ -420,6 +420,7 @@ pub(crate) fn unavailable_in_space(space: &crate::space_binding::SpaceBinding, n
                 | "codex_request_guide"
                 | "generate_image"
                 | "view_image"
+                | "computer_use"
                 | "runtime"
         ),
         crate::space_binding::SpaceBinding::LegacyPinnedFolder { .. }

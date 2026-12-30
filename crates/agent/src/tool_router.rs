@@ -30,6 +30,12 @@ pub(crate) fn shows_picture(tool: &str, arguments: &serde_json::Value) -> bool {
             .as_str()
             .is_some_and(|p| p.starts_with("rushdino://source/")),
         "browser_user" => arguments["action"] == "screenshot",
+        "computer_use" => {
+            matches!(arguments["action"].as_str(), Some("screenshot" | "execute"))
+                || (arguments["action"] == "background_windows" && arguments["app"].is_string())
+                || (arguments["action"] == "background"
+                    && (arguments["operation"] == "screenshot" || arguments["live"] == true))
+        }
         "space" | "documents" | "canvas" => arguments["action"] == "view_page",
         "video" => matches!(arguments["action"].as_str(), Some("look" | "review_joins")),
         _ => false,

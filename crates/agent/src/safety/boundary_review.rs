@@ -10,7 +10,7 @@
 //! too, by its own rule (`crate::engine::page_requests`).
 use std::time::Duration;
 
-use rushdino_common::models::{Message, Role};
+use rushdino_common::models::{Message, Role, ToolImage, UserAttachment};
 use rushdino_providers::{
     types::{ChatRequest, CliSandbox, ThinkingLevel},
     Provider,
@@ -39,25 +39,71 @@ const MAX_REASON: usize = 300;
 /// `ctx`'s turn, under `system`, the reviewer's instructions for this kind of boundary.
 /// `max_tokens` bounds the answer: a bare verdict needs few, a reason more.
 pub async fn review(ctx: &ToolContext, system: &str, action: Value, max_tokens: u32) -> Review {
+    parse(&review_answer(ctx, system, action, max_tokens, None).await)
+}
+
+pub(crate) async fn review_computer(
+    ctx: &ToolContext,
+    system: &str,
+    action: Value,
+    max_tokens: u32,
+) -> Review {
+    parse(&computer_answer(ctx, system, action, max_tokens).await)
+}
+
+// Keep speculative tree reviews on a separate connection from desktop decisions.
+pub(crate) async fn computer_answer(
+    ctx: &ToolContext,
+    system: &str,
+    action: Value,
+    max_tokens: u32,
+) -> String {
+    let key = crate::prompt_cache::computer_session(ctx).map(|key| format!("{key}:review"));
+    review_answer(ctx, system, action, max_tokens, key).await
+}
+
+async fn review_answer(
+    ctx: &ToolContext,
+    system: &str,
+    action: Value,
+    max_tokens: u32,
+    key: Option<String>,
+) -> String {
     let Some(request) = ctx
         .action_request
         .as_deref()
         .filter(|request| !request.trim().is_empty())
     else {
-        return Review::Uncertain;
+        return String::new();
     };
     let Some(provider) = ctx.turn_provider.as_ref() else {
-        return Review::Uncertain;
+        return String::new();
     };
     // CLI agents may invoke their own tools even when no tools are supplied.
     if matches!(provider.as_ref(), Provider::CliHeadless(_)) || holds_secret(request) {
-        return Review::Uncertain;
+        return String::new();
     }
-    let input = serde_json::json!({ "human_request": request, "action": action }).to_string();
+    let evidence = key
+        .as_ref()
+        .and_then(|_| ctx.live_window.review_image(ctx, &action));
+    let mut payload = serde_json::json!({ "human_request":request, "action":action });
+    if matches!(evidence, Some((_, true))) {
+        payload["previous_completed_on_same_window"] = serde_json::json!("Live accessibility tree read completed for the exact attached frame before these actions.");
+    }
+    let input = payload.to_string();
     if input.len() > MAX_INPUT || holds_secret(&input) {
-        return Review::Uncertain;
+        return String::new();
     }
-    judge(provider, None, system, input, max_tokens).await
+    judge_with_cache(
+        provider,
+        None,
+        system,
+        input,
+        max_tokens,
+        key,
+        evidence.map(|(image, _)| image),
+    )
+    .await
 }
 
 /// One reviewer call to `provider`: `system` are its instructions, `input` the request and the
@@ -69,7 +115,24 @@ pub(crate) async fn judge(
     input: String,
     max_tokens: u32,
 ) -> Review {
+    parse(&judge_with_cache(provider, model, system, input, max_tokens, None, None).await)
+}
+
+async fn judge_with_cache(
+    provider: &Provider,
+    model: Option<String>,
+    system: &str,
+    input: String,
+    max_tokens: u32,
+    prompt_cache_key: Option<String>,
+    frame: Option<ToolImage>,
+) -> String {
+    let mut user = Message::new(uuid::Uuid::new_v4().to_string(), Role::User, input);
+    if let Some(frame) = frame {
+        user.attachments.push(UserAttachment::Image(frame));
+    }
     let review = ChatRequest {
+        prompt_cache_key,
         model,
         messages: vec![
             Message::new(
@@ -77,7 +140,7 @@ pub(crate) async fn judge(
                 Role::System,
                 system.to_owned(),
             ),
-            Message::new(uuid::Uuid::new_v4().to_string(), Role::User, input),
+            user,
         ],
         tools: None,
         temperature: Some(0.0),
@@ -87,8 +150,8 @@ pub(crate) async fn judge(
         ..Default::default()
     };
     match tokio::time::timeout(TIMEOUT, provider.chat(review)).await {
-        Ok(Ok(response)) if response.tool_calls.is_empty() => parse(&response.content),
-        _ => Review::Uncertain,
+        Ok(Ok(response)) if response.tool_calls.is_empty() => response.content,
+        _ => String::new(),
     }
 }
 

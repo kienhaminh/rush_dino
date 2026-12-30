@@ -35,7 +35,7 @@ impl AgentActivity {
                 | "context_source" | "channel_history" | "video",
             ) => Self::Reading,
             Some("write" | "edit") => Self::Writing,
-            Some("bash" | "browser_user") => Self::Running,
+            Some("bash" | "computer_use" | "browser_user") => Self::Running,
             Some("message_bot" | "agent_inbox" | "send_user" | "channel_send" | "group_chat") => {
                 Self::Talking
             }

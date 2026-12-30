@@ -143,7 +143,11 @@ impl ModelTurns<'_> {
                         .record_bot_service(&format!("provider:{}", self.provider.label()))
                         .await;
                 }
-                let stream = self.provider.stream_chat(request).await?;
+                let window = self
+                    .exec_ctx
+                    .live_window
+                    .take(self.exec_ctx, &request, self.provider);
+                let stream = self.provider.stream_with_window(request, window).await?;
                 collect_and_stream_chunks(stream, event_tx, &sent_reply).await
             }),
         )
