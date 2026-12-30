@@ -115,6 +115,7 @@ async fn main_and_peer_share_stable_decision_and_reply_guidance() {
                 "Check the result against the request as the recipient will use it",
                 "Involve specialists when",
                 "Pin only explicit standing requests",
+                "call `update_plan`",
                 "After a confirmed save",
             ] {
                 assert_eq!(sys.content.matches(rule).count(), 1, "{rule}");
