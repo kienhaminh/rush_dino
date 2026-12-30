@@ -125,6 +125,38 @@ A bot starts with the current conversation and a small set of tools for that env
 
 For help with RushDino, bots consult [the online documentation](https://docs.rushdino.app/) using `web_fetch`. This requires internet access.
 
+## Computer control on Mac
+
+In a direct desktop chat, ask the bot to work in an app on a connected Mac running macOS 14 or later. Use a model that can see screenshots. The bot can select a window, inspect controls, take a screenshot, click, drag, scroll, type or press a shortcut. Screenshots can reach your model provider. Close sensitive windows before starting.
+
+**Fast mode.** With a ChatGPT sign-in and GPT-6 Luna, RushDino requests Fast for computer control reviews and follow-up decisions after a computer action. Fast can use more of your subscription allowance. The initial chat request and new messages use normal speed.
+
+**Work in the background.** Leave the target window open and switch to a different app. Ask the bot to work in that window while you keep typing. It can inspect controls, insert text at the current selection, press named buttons, scroll and capture just that window. A separate pointer with the bot’s initials glides between visible buttons. A ring marks each confirmed click. It ignores your clicks and hides behind other windows. Reduce Motion replaces the glide and ripple with a stationary marker.
+
+**Finding a window.** Name the app in your request. If exactly one background window matches, the bot can find it and read its controls and image in one reviewed step. With multiple matches, the bot must select a window separately.
+
+**Live observation.** On a supported desktop, the bot can watch one background window while deciding what to do next. The Mac keeps the newest frame locally and can return an updated picture after a click, text insertion or scroll. Pictures can reach your model provider. If the view changes while the bot decides, RushDino skips the outdated action. When the same window is still available, the bot gets a fresh picture and can decide again. RushDino never replays the skipped action automatically. During computer control, the plates on Dino’s menu bar icon move in sequence. Reduce Motion keeps the indicator still. Use **Stop RushDino** to end capture.
+
+**Updates during a decision.** With GPT-6 on a supported ChatGPT WebSocket connection, RushDino checks the same background window about every 200 ms while waiting for model output. It can send up to three changed views and control lists per decision. These updates use subscription quota. A new view can replace a pending action before it runs. The safety reviewer can check the matching image. An update cannot undo an action that already started. If the connection falls back to HTTP, the bot gets images at tool boundaries only.
+
+**Button sequences.** For predictable steps like a calculation, RushDino can review two to eight button presses together. The Mac checks each button against the same window and stops if a control moves, becomes ambiguous or loses its original identity. Intermediate frames stay on the Mac. The bot gets the final view and a count of confirmed presses. If the sequence stops early, check the result before continuing. Dialogs, decisions and actions with external effects need separate steps.
+
+On compatible desktops, RushDino can review a likely window inspection while the bot decides what to do. This review alone never captures a window. If you request typing followed by a short scroll, a single review can cover both steps. The Mac checks the target and frame again before scrolling. A different direction, distance or window requires a new review.
+
+Background actions use macOS Accessibility. Some apps lack support or bring themselves forward when a button is pressed. RushDino checks for focus changes and stops the action if it detects one. Check the result before retrying. If you switch to the target app, the bot can’t keep operating it in the background.
+
+**Foreground control.** Give explicit permission for tasks that require the shared mouse or keyboard, such as dragging or using shortcuts. For example, ask the bot to fill a search field in the current window and show the results. The bot can read accessible controls and press a named button. Button IDs expire after 30 seconds, a new inspection or a press attempt. Apps that expose few controls may need a screenshot instead.
+
+The bot can group up to eight predictable steps in one window. RushDino checks the whole sequence before it starts, then checks the target on the Mac before each step. An interrupted sequence may already have made changes. Check the app before repeating it.
+
+During a sequence the Mac temporarily captures the selected display. Intermediate frames stay on the Mac. By default it sends a final screenshot only if pixels changed. The bot can also request a final screenshot every time. Visible labels and screenshots can reach the model provider.
+
+In **System Settings → Privacy & Security**, allow RushDino to use Accessibility and Screen Recording. Allow Input Monitoring if macOS requests it for the stop shortcut. Reopen RushDino after changing permissions.
+
+Only one run can control the Mac at a time. Moving the mouse or typing pauses foreground control only. Use **Resume RushDino** in the menu bar to continue. Press **Escape** or click **Stop RushDino** to stop. A stopped controller stays off until you click **Enable RushDino Control**. An idle session releases control after one minute.
+
+For a website, the bot can use `browser_user` instead. In the workspace it uses `bash` for shell commands, Git and GitHub, and `read` for files or chat attachments. `space` creates new documents and manages existing files. In Telegram, `history` reads only the current group or topic.
+
 ## Connecting tools
 
 Open **Settings → Connectors**. Choose **Apps** to add a listed service such as Gmail or GitHub, or **MCP servers** to add a server by address. Each tab remembers its own search while you switch between them.

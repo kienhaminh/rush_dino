@@ -1,7 +1,7 @@
 //! Local Client Gateway bridge for the connected RushDino server.
 //!
 //! Spawns `rushdino_local_client::ConnectionManager` over `/api/ws/client-gateway`
-//! with the default local tools (`read`, `edit`, `write`, `glob`, `grep`, `bash`).
+//! with the default local tools and, on supported Macs, computer control.
 
 use std::sync::Arc;
 
@@ -12,12 +12,17 @@ use rushdino_local_client::{
 
 use super::ApiClient;
 
+#[cfg(target_os = "macos")]
+mod computer_use;
+
 pub fn spawn_gateway(
     runtime: &tokio::runtime::Handle,
     api: Arc<ApiClient>,
 ) -> tokio::task::JoinHandle<()> {
     let registry = Arc::new(LocalToolRegistry::new());
     register_default_tools(&registry);
+    #[cfg(target_os = "macos")]
+    computer_use::register(&registry);
     let policy = Arc::new(LocalPolicy::default());
     let task_manager = Arc::new(TaskManager::new());
     let executor = Arc::new(LocalToolExecutor::new(registry, policy, task_manager));
