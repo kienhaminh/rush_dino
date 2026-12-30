@@ -67,7 +67,7 @@ A failed check leaves the other component's verified update available. Use **Ret
 
 ## Railway
 
-Before upgrading from 0.1.10, back up the entire volume and test the upgrade on a copy. The original 0.2.0 image cannot open a 0.1.10 database. Use a build with the 0.1.10 migration and pin its tested image digest until the next upgrade is verified. Bot duties move into instructions. Older Board tasks, notes, reviews and evidence remain in SQLite in `board_history`. They do not appear on the new Board or restart automatically. Recreate any work you still need. To roll back, restore the matching volume backup and previous image together.
+This server opens databases from 0.2 onward. If you still run 0.1.10, back up the entire volume and upgrade a copy first using the intermediate build from commit `9d872bccd`. Verify the copy before switching to this release. Previously archived Board tasks stay in `board_history` and do not restart. To roll back, restore the matching volume backup and previous image together.
 
 For automatic upgrades on compatible versions, use the `haminhkien98/dinobot:latest` image with **Image Auto Updates** enabled. On Linux x86-64, set `RUSHDINO_INSTALL_CLIS=1` to download Codex, Claude Code, Antigravity and OpenCode outside the volume at startup. Set `RUSHDINO_DAILY_BACKUP=1` to keep three daily SQLite copies on the volume. Use separate storage for recovery if the volume is lost.
 

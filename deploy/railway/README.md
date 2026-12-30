@@ -96,7 +96,7 @@ and enable the runtime options above on a release that supports them.
 
 Releases (`vX.Y.Z` tags, [`release-cli.yml`](../../.github/workflows/release-cli.yml)) push `haminhkien98/dinobot:X.Y.Z` and move `haminhkien98/dinobot:latest`. A service on `latest` with Image Auto Updates on deploys each release by itself. On SIGTERM the old server stops taking new turns and waits up to 100 seconds for running ones before it stops, so set `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` to `120`. For controlled upgrades, pin the tested image digest. Railway can advance numbered tags when automatic patch updates are enabled. To roll back after a schema upgrade, restore the matching pre-upgrade backup together with the previous image.
 
-The original 0.2.0 image rejects the 0.1.10 database. Use a build containing the 0.1.10 bridge and rehearse it on an isolated copy first. Earlier Board records, including outstanding tasks, are archived in `board_history` and never scheduled automatically.
+This build requires a 0.2 database or later. For 0.1.10, first run the intermediate build from commit `9d872bccd` on a volume copy. Verify the upgrade before switching images. Keep the matching volume backup and previous image together for rollback.
 
 RushDino Desktop checks the server's API level when it connects. A server older than the app shows no data in it until it updates, with the image tag to deploy; with auto updates on there is nothing to do but wait for the deploy.
 

@@ -253,7 +253,7 @@ async fn fresh_database_migrates_and_reopens() {
 
 #[tokio::test]
 async fn unsupported_databases_are_never_reset_or_imported() {
-    for tracked in [false, true] {
+    for version in [None, Some(20261215100800_i64), Some(20270121000000)] {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("data.db");
         let pool = init_pool(&path).await.unwrap();
@@ -261,9 +261,16 @@ async fn unsupported_databases_are_never_reset_or_imported() {
             .execute(&pool)
             .await
             .unwrap();
-        if tracked {
-            sqlx::raw_sql("CREATE TABLE _sqlx_migrations(version BIGINT PRIMARY KEY); INSERT INTO _sqlx_migrations VALUES (20261215100800);")
-                .execute(&pool).await.unwrap();
+        if let Some(version) = version {
+            sqlx::query("CREATE TABLE _sqlx_migrations(version BIGINT PRIMARY KEY)")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO _sqlx_migrations VALUES (?)")
+                .bind(version)
+                .execute(&pool)
+                .await
+                .unwrap();
         }
         pool.close().await;
         assert!(open_and_migrate_with(&path, true).await.is_err());
@@ -274,7 +281,7 @@ async fn unsupported_databases_are_never_reset_or_imported() {
             .await
             .unwrap();
         assert_eq!(value, "keep");
-        assert_eq!(migrations_tracked(&pool).await.unwrap(), tracked);
+        assert_eq!(migrations_tracked(&pool).await.unwrap(), version.is_some());
     }
 }
 
@@ -745,142 +752,45 @@ async fn artifact_view_accepts_only_the_uncommented_dev_migration() {
     assert!(run_migrations(&pool).await.is_err());
 }
 
-async fn released_database(path: &Path) -> SqlitePool {
-    use sqlx::migrate::Migrate;
-    let pool = init_pool(path).await.unwrap();
-    let mut conn = pool.acquire().await.unwrap();
-    conn.ensure_migrations_table().await.unwrap();
-    sqlx::raw_sql(MIGRATOR.migrations[0].sql.as_ref())
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    sqlx::raw_sql(include_str!("../tests/fixtures/board_0110.sql"))
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-    sqlx::query("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time)
-        VALUES(20270121000000,'initial',1,X'3e00b3f1f5c091b88745c740c521fb3dde7596e387616ff9fa3c02141adafb108785665876cb5a9b3f6394b3967d10af',0)")
-        .execute(&mut *conn).await.unwrap();
-    sqlx::raw_sql("INSERT INTO bots(id,slug,display_name,rules) VALUES ('f128cad5-0110-4ab0-beef-df459facaa03','writer','An – Writer','Keep citations.');
-        INSERT INTO bot_tasks(id,title,created_at,updated_at,status) VALUES ('old','Draft','a','b','needs_you');
-        INSERT INTO bot_task_notes(id,task_id,author,body,created_at) VALUES ('note','old','system','Check quotes','c');")
-        .execute(&mut *conn).await.unwrap();
-    pool
-}
-
 #[tokio::test]
-async fn release_upgrade_preserves_profiles_and_history_without_replaying_work() {
+async fn completed_upgrades_converge_without_replaying_board_work() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("data.db");
-    released_database(&path).await.close().await;
-    let pool = open_and_migrate_with(&path, true).await.unwrap();
-    assert!(backup_before_pending_migrations(&pool, &path)
-        .await
-        .unwrap()
-        .is_none());
+    let pool = open_and_migrate(&path).await.unwrap();
+    sqlx::raw_sql("INSERT INTO board_history VALUES ('bot_tasks',1,'{}');
+        UPDATE _sqlx_migrations SET version=20270121000000, checksum=X'3e00b3f1f5c091b88745c740c521fb3dde7596e387616ff9fa3c02141adafb108785665876cb5a9b3f6394b3967d10af' WHERE version=20270124000000;
+        INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time)
+        VALUES(20270123000000,'bridge',1,X'00',0)")
+        .execute(&pool).await.unwrap();
+    assert!(run_migrations(&pool).await.is_err());
+    sqlx::query("UPDATE _sqlx_migrations SET checksum=X'c7269dbc4a98fc3e16bf445e2e8c16ad4634d29f4ab8ffbf48e6ac502deeba293ca1930d631d2862e1d6e4d361dc7030' WHERE version=20270123000000")
+        .execute(&pool).await.unwrap();
     pool.close().await;
     migrate_copy(&path).await.unwrap();
     let pool = open_and_migrate(&path).await.unwrap();
-    // Homes already upgraded by 0.2 must still pass SQLx checksum validation.
-    let checksum: Vec<u8> =
-        sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version=20270123000000")
-            .fetch_one(&pool)
+    let versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(hex::encode(checksum), "c7269dbc4a98fc3e16bf445e2e8c16ad4634d29f4ab8ffbf48e6ac502deeba293ca1930d631d2862e1d6e4d361dc7030");
-    let (name, role, body): (String, String, String) =
-        sqlx::query_as("SELECT display_name,team_role,system_prompt FROM bots WHERE slug='writer'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!((name.as_str(), role.as_str()), ("An", "Writer"));
-    assert_eq!(body.matches("Keep citations.").count(), 1);
-    for (query, expected) in [
-        ("SELECT count(*) FROM tasks", 0),
-        (
-            "SELECT count(*) FROM board_history WHERE record->>'status'='needs_you'",
-            1,
-        ),
-        (
-            "SELECT count(*) FROM board_history WHERE record->>'body'='Check quotes'",
-            1,
-        ),
-        ("SELECT count(*) FROM pragma_foreign_key_check", 0),
-        (
-            "SELECT count(*) FROM _sqlx_migrations WHERE version=20270121000000",
-            1,
-        ),
-    ] {
-        assert_eq!(
-            sqlx::query_scalar::<_, i64>(query)
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            expected,
-            "{query}"
-        );
-    }
-    let fresh = open_and_migrate(&home.path().join("new.db")).await.unwrap();
-    let schema =
-        "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name";
-    let columns = "SELECT s.name, p.name FROM sqlite_schema s JOIN pragma_table_info(s.name) p
-        WHERE s.type='table' AND s.name NOT LIKE 'sqlite_%' ORDER BY s.name,p.name";
-    for schema in [schema, columns] {
-        let objects = sqlx::query_as::<_, (String, String)>(schema)
-            .fetch_all(&fresh)
-            .await
-            .unwrap();
-        assert_eq!(
-            sqlx::query_as::<_, (String, String)>(schema)
-                .fetch_all(&pool)
-                .await
-                .unwrap(),
-            objects
-        );
-    }
-}
-
-#[tokio::test]
-async fn release_upgrade_rejects_unknown_checksum_and_rolls_back_late_failures() {
-    for fault in [
-        "UPDATE _sqlx_migrations SET checksum=X'00'",
-        "DROP TRIGGER task_unarchive",
-    ] {
-        let home = tempfile::tempdir().unwrap();
-        let pool = released_database(&home.path().join("data.db")).await;
-        sqlx::query(fault).execute(&pool).await.unwrap();
-        assert!(run_migrations(&pool).await.is_err());
-        assert_eq!(
-            sqlx::query_scalar::<_, String>("SELECT rules FROM bots WHERE slug='writer'")
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            "Keep citations."
-        );
-        assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM _sqlx_migrations")
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM bot_tasks")
-                .fetch_one(&pool)
-                .await
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT count(*) FROM pragma_table_info('bots') WHERE name='team_role'"
-            )
+    assert_eq!(
+        versions,
+        MIGRATOR.iter().map(|m| m.version).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM board_history")
             .fetch_one(&pool)
             .await
             .unwrap(),
-            0
-        );
-    }
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM tasks")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]

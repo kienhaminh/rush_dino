@@ -30,7 +30,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Bots: check assumptions and results without a separate verify-work skill
 
-* Server: upgrade from 0.1.10 while preserving bot instructions and archiving previous Board records
+* Server: opening a database now requires a completed upgrade to 0.2 or later.
 
 ## v0.2.0 (2026-12-28)
 

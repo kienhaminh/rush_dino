@@ -51,15 +51,6 @@ pub async fn init_pool(db_path: &Path) -> Result<SqlitePool> {
 }
 
 mod bot_profiles;
-mod legacy;
-
-fn migrations(from_0110: bool) -> &'static sqlx::migrate::Migrator {
-    if from_0110 {
-        &legacy::MIGRATOR
-    } else {
-        &MIGRATOR
-    }
-}
 
 const PREVIOUS_CHIEF_OF_STAFF: &str = "## Chief of Staff
 
@@ -92,23 +83,37 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
     )
     .fetch_one(&mut *tx)
     .await?;
-    let from_0110 = tracked
-        && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=?)",
-        )
-        .bind(legacy::BASELINE)
-        .fetch_one(&mut *tx)
-        .await?;
-    if from_0110 && has_rules {
-        legacy::prepare(&mut tx).await?;
-    }
     if has_rules {
         bot_profiles::upgrade(&mut tx).await?;
     }
-    // Early dev builds applied identical SQL before its contract comment was added.
-    // Accept only the exact uncommented SQL. SQLx still rejects any other mismatch.
     if tracked {
         use sha2::{Digest, Sha384};
+
+        // Some 0.2 homes recorded two steps for the same baseline. Fold only
+        // the verified pair after Board archival. SQLx validates the remaining
+        // history in this transaction, so a mismatch rolls back both changes.
+        let baseline = &MIGRATOR.migrations[0];
+        let folded = sqlx::query(
+            "UPDATE _sqlx_migrations SET version=?, checksum=?
+             WHERE version=20270121000000 AND success=1
+             AND checksum=X'3e00b3f1f5c091b88745c740c521fb3dde7596e387616ff9fa3c02141adafb108785665876cb5a9b3f6394b3967d10af'
+             AND EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version=20270123000000 AND success=1
+                         AND checksum=X'c7269dbc4a98fc3e16bf445e2e8c16ad4634d29f4ab8ffbf48e6ac502deeba293ca1930d631d2862e1d6e4d361dc7030')
+             AND EXISTS (SELECT 1 FROM _sqlx_migrations WHERE version=20270126000027 AND success=1)
+             AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='bot_tasks')",
+        )
+        .bind(baseline.version)
+        .bind(baseline.checksum.as_ref())
+        .execute(&mut *tx)
+        .await?;
+        if folded.rows_affected() == 1 {
+            sqlx::query("DELETE FROM _sqlx_migrations WHERE version=20270123000000")
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        // Early dev builds applied identical SQL before its contract comment was added.
+        // Accept only the exact uncommented SQL. SQLx still rejects any other mismatch.
         for (version, sql) in [
             (
                 20270126000020_i64,
@@ -128,10 +133,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<()> {
             }
         }
     }
-    migrations(from_0110).run_direct(&mut *tx).await?;
-    if from_0110 && has_rules {
-        sqlx::Executor::execute(&mut *tx, include_str!("db/archive_board.sql")).await?;
-    }
+    MIGRATOR.run_direct(&mut *tx).await?;
     // Only replace unedited factory profiles. The older installer
     // omitted the personality heading. Keep custom text and renamed bots.
     let profile =
@@ -192,11 +194,9 @@ pub async fn migrate_copy(db_path: &Path) -> Result<()> {
 /// Check the compatibility boundary before opening a home or accepting a state bundle.
 /// SQLx subsequently verifies every applied migration and its checksum.
 pub fn validate_schema_version(version: i64) -> Result<()> {
-    if version != legacy::BASELINE
-        && version < MIGRATOR.iter().next().expect("initial migration").version
-    {
+    if version < MIGRATOR.iter().next().expect("initial migration").version {
         return Err(crate::AppError::Validation(
-            "Unsupported pre-release database. Keep the original home with its previous build and use a new RUSHDINO_HOME for this release.".into(),
+            "Unsupported database from before 0.2. Keep the original home with its previous build and use a new RUSHDINO_HOME for this release.".into(),
         ));
     }
     if version > latest_schema_version() {
@@ -279,7 +279,7 @@ async fn backup_before_pending_migrations(
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success = 1")
             .fetch_all(pool)
             .await?;
-    let pending = migrations(applied.contains(&legacy::BASELINE))
+    let pending = MIGRATOR
         .iter()
         .filter(|migration| !migration.migration_type.is_down_migration())
         .any(|migration| !applied.contains(&migration.version));
