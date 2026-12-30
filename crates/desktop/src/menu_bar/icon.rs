@@ -27,7 +27,7 @@ const ASLEEP: &str = r##"<g fill="none" stroke="#000" stroke-width="1.1" stroke-
 const DOT: (f32, f32, f32) = (14.9, 14.9, 2.7);
 const DOT_RING: f32 = 1.2;
 
-fn svg(face: Face, unread: bool) -> String {
+fn svg(face: Face, unread: bool, phase: u8) -> String {
     let holes = match face {
         Face::Awake => AWAKE,
         Face::Asleep | Face::Away => ASLEEP,
@@ -42,7 +42,14 @@ fn svg(face: Face, unread: bool) -> String {
         Default::default()
     };
     let mut plates = String::new();
-    for (x, y, r) in PLATES {
+    // One full-size plate travels along the crest. Keep the face, badge
+    // and canvas fixed so the count and click target never shift.
+    for (i, (x, y, r)) in PLATES.into_iter().enumerate() {
+        let r = if phase == 0 || usize::from(phase) == i + 1 {
+            r
+        } else {
+            r * 0.48
+        };
         let _ = write!(plates, r##"<circle cx="{x}" cy="{y}" r="{r}"/>"##);
     }
     let mask = |id: &str, cut: &str| {
@@ -68,8 +75,20 @@ fn svg(face: Face, unread: bool) -> String {
 
 /// The glyph `scale` pixels to a point, as a PNG in black on clear.
 pub fn png(face: Face, unread: bool, scale: u32, renderer: &SvgRenderer) -> Option<Vec<u8>> {
+    frame(face, unread, 0, scale, renderer)
+}
+
+pub(super) fn frame(
+    face: Face,
+    unread: bool,
+    phase: u8,
+    scale: u32,
+    renderer: &SvgRenderer,
+) -> Option<Vec<u8>> {
     let side = SIDE * scale;
-    let drawing = renderer.parse_svg(svg(face, unread).as_bytes()).ok()?;
+    let drawing = renderer
+        .parse_svg(svg(face, unread, phase).as_bytes())
+        .ok()?;
     let device = DevicePixels(side as i32);
     let drawn = renderer
         .render_parsed(&drawing, SvgSize::ExactSize(size(device, device)))
@@ -98,6 +117,22 @@ mod tests {
         let renderer = SvgRenderer::new(Arc::new(()));
         let png = png(face, unread, scale, &renderer).expect("the glyph draws");
         image::load_from_memory(&png).unwrap().to_rgba8()
+    }
+
+    #[test]
+    fn control_wave_keeps_the_unread_dot_and_template_size() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        for scale in [1, 2] {
+            let mut seen = Vec::new();
+            for phase in 0..=3 {
+                let png = frame(Face::Awake, true, phase, scale, &renderer).unwrap();
+                let image = image::load_from_memory(&png).unwrap().to_rgba8();
+                assert_eq!(image.dimensions(), (SIDE * scale, SIDE * scale));
+                assert!(image.get_pixel(15 * scale, 15 * scale).0[3] > 245);
+                assert!(!seen.contains(&png));
+                seen.push(png);
+            }
+        }
     }
 
     // Failure cases: a colour the system cannot tint, a glyph cut at an edge or lost, or two

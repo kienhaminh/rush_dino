@@ -76,6 +76,8 @@ enum Event {
     CameToFront,
     /// The icon got wider or narrower, or others beside it did.
     IconMoved,
+    #[cfg(target_os = "macos")]
+    ControlChanged,
 }
 
 /// The icon's menu, under a right click.
@@ -100,6 +102,7 @@ const MENU: [Option<(Choice, &str)>; 5] = [
 /// A picture of the icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Glyph {
+    phase: u8,
     awake: bool,
     unread: bool,
 }
@@ -108,6 +111,7 @@ impl Glyph {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn of(look: &Look) -> Self {
         Self {
+            phase: 0,
             awake: look.face == Face::Awake,
             unread: look.unread,
         }
@@ -199,6 +203,8 @@ struct MenuBar {
     main_hidden: bool,
     events: UnboundedSender<Event>,
     icon: Option<StatusItem>,
+    #[cfg(target_os = "macos")]
+    wave: Option<gpui::Task<()>>,
     hot_key: Option<HotKey>,
     look: Option<Look>,
     unread: Unread,
@@ -254,6 +260,8 @@ pub fn init(app_state: Entity<AppState>, main: AnyWindowHandle, cx: &mut App) {
         main_hidden: false,
         events,
         icon: None,
+        #[cfg(target_os = "macos")]
+        wave: None,
         hot_key: None,
         look: None,
         unread: Unread::default(),
@@ -285,6 +293,10 @@ fn apply(cx: &mut App) {
     }
     if !prefs.icon {
         bar.icon = None;
+        #[cfg(target_os = "macos")]
+        {
+            bar.wave = None;
+        }
         bar.open = None;
     }
     if prefs.icon && prefs.shortcut {
@@ -312,10 +324,20 @@ fn glyphs(cx: &App) -> Vec<(Glyph, [Vec<u8>; 2])> {
     let renderer = cx.svg_renderer();
     [(false, false), (false, true), (true, false), (true, true)]
         .into_iter()
-        .filter_map(|(awake, unread)| {
+        .flat_map(|(awake, unread)| {
+            (0..=if awake { 3 } else { 0 }).map(move |phase| (awake, unread, phase))
+        })
+        .filter_map(|(awake, unread, phase)| {
             let face = if awake { Face::Awake } else { Face::Asleep };
-            let png = |scale| icon::png(face, unread, scale, &renderer);
-            Some((Glyph { awake, unread }, [png(1)?, png(2)?]))
+            let png = |scale| icon::frame(face, unread, phase, scale, &renderer);
+            Some((
+                Glyph {
+                    awake,
+                    unread,
+                    phase,
+                },
+                [png(1)?, png(2)?],
+            ))
         })
         .collect()
 }
@@ -453,8 +475,35 @@ fn in_app(action: &dyn Action, cx: &mut App) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn control_changed(cx: &mut App) {
+    let active = native::controlling();
+    theme::sync_reduce_motion(cx);
+    let animate = active && theme::motion_allowed(cx);
+    let bar = cx.global_mut::<MenuBar>();
+    bar.wave = None;
+    let Some(icon) = &bar.icon else { return };
+    icon.set_phase(if active { 1 } else { 0 });
+    if animate {
+        let task = cx.spawn(async move |cx| {
+            for phase in [2, 3, 2, 1].into_iter().cycle() {
+                cx.background_executor().timer(theme::MOTION_PANEL).await;
+                cx.update(|cx| {
+                    if let Some(icon) = cx.try_global::<MenuBar>().and_then(|bar| bar.icon.as_ref())
+                    {
+                        icon.set_phase(phase);
+                    }
+                });
+            }
+        });
+        cx.global_mut::<MenuBar>().wave = Some(task);
+    }
+}
+
 fn answer(event: Event, cx: &mut AsyncApp) {
     match event {
+        #[cfg(target_os = "macos")]
+        Event::ControlChanged => cx.update(control_changed),
         Event::Pressed(at) => {
             let (open, closed_it) = cx.update(|cx| {
                 let bar = cx.global_mut::<MenuBar>();

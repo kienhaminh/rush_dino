@@ -168,6 +168,14 @@ impl Target {
     }
 }
 
+pub(super) fn controlling() -> bool {
+    unsafe extern "C" {
+        fn rd_computer_controlling() -> bool;
+    }
+    // SAFETY: queried only from the AppKit main thread that owns the lease.
+    unsafe { rd_computer_controlling() }
+}
+
 /// The icon in the menu bar. Dropping it takes the icon away.
 pub struct StatusItem {
     item: Retained<NSStatusItem>,
@@ -175,6 +183,8 @@ pub struct StatusItem {
     target: Retained<Target>,
     /// The picture for how things stand.
     glyph: Cell<Option<Glyph>>,
+    phase: Cell<u8>,
+    _activity: Watch,
     open: Cell<bool>,
     _front: [Watch; 2],
     _moves: Option<[Watch; 2]>,
@@ -211,6 +221,15 @@ impl StatusItem {
                 })
             })
         });
+        let activity = {
+            let events = events.clone();
+            Watch::on(ns_string!("RushDinoControlChanged"), None, move || {
+                let _ = events.unbounded_send(Event::ControlChanged);
+            })
+        };
+        if controlling() {
+            let _ = events.unbounded_send(Event::ControlChanged);
+        }
         let target = Target::new(events, mtm);
         let _ = target.ivars().item.set(item.clone());
         button.setImagePosition(NSCellImagePosition::ImageLeft);
@@ -237,6 +256,8 @@ impl StatusItem {
                 .collect(),
             target,
             glyph: Cell::new(None),
+            phase: Cell::new(0),
+            _activity: activity,
             open: Cell::new(false),
             _front: front,
             _moves: moves,
@@ -268,12 +289,20 @@ impl StatusItem {
         ))));
     }
 
+    pub fn set_phase(&self, phase: u8) {
+        self.phase.set(phase);
+        if let Some(button) = self.button() {
+            self.draw(&button);
+        }
+    }
+
     fn draw(&self, button: &NSStatusBarButton) {
         let Some(glyph) = self.glyph.get() else {
             return;
         };
         let wanted = Glyph {
-            awake: glyph.awake || self.open.get(),
+            phase: self.phase.get(),
+            awake: glyph.awake || self.open.get() || self.phase.get() != 0,
             ..glyph
         };
         let image = self

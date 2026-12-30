@@ -10,16 +10,31 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Desktop: Preview files, play videos with overlay controls, and open artifacts alongside chat.
 * Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
+* Desktop: Navigate a shared Mac window in realtime by goal or ordered buttons.
+* Desktop: Realtime navigation tolerates subtle brightness shifts and switches between unrelated apps.
+
+* Desktop: GPT-6 can revise a pending action when the background window changes.
+
+* Desktop: Follow the bot’s pointer and see each confirmed background click.
+
+* Desktop: Bots can find and inspect a named background app in one step.
+
+* Desktop: Bots can press up to eight background buttons with one review.
+
 * Files: Open linked documents, designs, songs and videos with the Space browser off.
 * Board: Track personal work in Backlog and assign it later from chat.
 * Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
 * Skills: Search recognizes English word variants and prioritizes more specific matches.
 
+* Desktop: GPT-6 Luna requests Fast for computer control and its safety reviews.
+
 * Plugins: Enable built-in tools, skills and views together across your workspace.
 * Chat: Review task submissions even with Board hidden.
 
+* Desktop: Dino’s menu bar icon animates during computer control.
 * Space: Bots load document and page authoring guidance on demand.
 * Help: Bots consult the online RushDino documentation for app instructions.
+* Desktop: Bots review background actions earlier and get fresh views after skipped actions.
 * Chat: Answer optional choices whenever you like without blocking the bot.
 * Tools: Bots run Git and GitHub CLI commands directly in Bash.
 * Tools: File, team, and Space actions now share fewer tools.
