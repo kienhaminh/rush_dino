@@ -11,10 +11,10 @@ const LOGO_RASTER_SCALE: u32 = 2;
 
 use crate::theme::ActiveRushTheme as _;
 
-const OPENAI_SVG: &str = include_str!("../assets/providers/openai.svg");
-const CLAUDE_SVG: &str = include_str!("../assets/providers/claude-color.svg");
-const ANTIGRAVITY_SVG: &str = include_str!("../assets/providers/antigravity-color.svg");
-const OPENCODE_SVG: &str = include_str!("../assets/providers/opencode.svg");
+const OPENAI_SVG: &str = include_str!("../../../landing/public/logos/openai.svg");
+const CLAUDE_SVG: &str = include_str!("../../../landing/public/logos/claude-color.svg");
+const ANTIGRAVITY_SVG: &str = include_str!("../../../landing/public/logos/antigravity-color.svg");
+const OPENCODE_SVG: &str = include_str!("../../../landing/public/logos/opencode.svg");
 const OPENROUTER_SVG: &str = include_str!("../assets/providers/openrouter.svg");
 const VERCEL_SVG: &str = include_str!("../assets/providers/vercel.svg");
 const GEMINI_SVG: &str = include_str!("../assets/providers/gemini-color.svg");
@@ -22,7 +22,7 @@ const GMAIL_SVG: &str = include_str!("../assets/providers/gmail-color.svg");
 const GOOGLE_DRIVE_SVG: &str = include_str!("../assets/providers/google-drive-color.svg");
 const RAILWAY_SVG: &str = include_str!("../assets/providers/railway.svg");
 const SUPABASE_SVG: &str = include_str!("../assets/providers/supabase-color.svg");
-const TELEGRAM_SVG: &str = include_str!("../assets/providers/telegram-color.svg");
+const TELEGRAM_SVG: &str = include_str!("../../../landing/public/logos/telegram-color.svg");
 const GITHUB_SVG: &str = include_str!("../assets/providers/github.svg");
 const TYPESAFE_PNG: &[u8] = include_bytes!("../assets/providers/typesafe.png");
 const TINYFISH_PNG: &[u8] = include_bytes!("../assets/providers/tinyfish.png");
@@ -32,7 +32,7 @@ enum BrandLogoAsset {
     Png(&'static [u8]),
 }
 
-/// Official provider, coding-agent CLI and connector brand marks bundled in `assets/providers/`.
+/// Official provider, coding-agent CLI and connector brand marks embedded in Desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BrandLogoKind {
     OpenAI,

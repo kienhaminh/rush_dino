@@ -187,7 +187,7 @@ run_desktop() {
     return 0
   fi
 
-  echo "[run] Desktop watch: crates/desktop/{src,native,dino,assets,build.rs,Cargo.toml}"
+  echo "[run] Desktop watch: crates/desktop/{src,native,dino,assets,build.rs,Cargo.toml} and shared landing assets"
   local run_cmd='exec cargo' arg quoted
   for arg in "${args[@]}"; do
     printf -v quoted '%q' "$arg"
@@ -205,6 +205,8 @@ run_desktop() {
     -w native \
     -w dino \
     -w assets \
+    -w ../../landing/public/logos \
+    -w ../../landing/public/app-icon.png \
     -w build.rs \
     -w Cargo.toml \
     -s "$run_cmd"

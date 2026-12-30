@@ -428,6 +428,8 @@ fi
         watch_calls = [line for line in events if line.startswith('cargo:watch ')]
         self.assertEqual(len(watch_calls), 1, events)
         self.assertNotIn(' -c ', f'{watch_calls[0]} ')
+        self.assertIn('-w ../../landing/public/logos ', watch_calls[0])
+        self.assertIn('-w ../../landing/public/app-icon.png ', watch_calls[0])
 
 
 if __name__ == '__main__':

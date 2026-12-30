@@ -45,7 +45,7 @@ pub const APP_ICON: &str = "app-icon.png";
 
 const RUSH_IMAGES: &[(&str, &[u8])] = &[(
     APP_ICON,
-    include_bytes!("../assets/macos/AppIcon.appiconset/icon_256x256.png"),
+    include_bytes!("../../../landing/public/app-icon.png"),
 )];
 
 pub struct RushAssets;

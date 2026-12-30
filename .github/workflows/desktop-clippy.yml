@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - "crates/desktop/**"
+      - "landing/public/logos/**"
+      - "landing/public/app-icon.png"
+      - "landing/app/icon.png"
       - "crates/client-rpc/**"
       - "crates/documents/**"
       - "crates/local-client/**"

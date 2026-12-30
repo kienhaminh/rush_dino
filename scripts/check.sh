@@ -265,7 +265,7 @@ else
   while IFS= read -r path; do
     case "$path" in
       Cargo.toml | Cargo.lock | rust-toolchain.toml | clippy.toml) all_workspace=1 ;;
-      crates/desktop/* | DESIGN_RULES.md) desktop=1 ;;
+      crates/desktop/* | DESIGN_RULES.md | landing/public/logos/* | landing/public/app-icon.png | landing/app/icon.png) desktop=1 ;;
       scripts/clippy.sh) desktop=1 scripts=1 ;;
       crates/catalog/*)
         for dir in agent dreaming server providers common; do
