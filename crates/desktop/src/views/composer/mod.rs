@@ -580,8 +580,6 @@ pub struct Composer {
     selection: Option<Picked>,
     /// The team works on the turn: an empty box offers Stop.
     working: bool,
-    /// The line above the box while the team works ("Designer is editing App.canvas").
-    working_label: Option<String>,
     mention: Option<Mention>,
     group_members: Vec<String>,
     /// The host clears the box itself once the server took the message (`finish_send_for`), so a
@@ -687,7 +685,6 @@ impl Composer {
             attachments: Vec::new(),
             selection: None,
             working: false,
-            working_label: None,
             mention: None,
             group_members: Vec::new(),
             hold_until_sent: false,
@@ -1151,10 +1148,9 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn set_working(&mut self, working: bool, label: Option<String>, cx: &mut Context<Self>) {
-        if self.working != working || self.working_label != label {
+    pub fn set_working(&mut self, working: bool, cx: &mut Context<Self>) {
+        if self.working != working {
             self.working = working;
-            self.working_label = label;
             cx.notify();
         }
     }
@@ -2536,21 +2532,6 @@ impl Render for Composer {
                         ),
                 )
             })
-            .when_some(
-                self.working_label.clone().filter(|_| self.working),
-                |this, label| {
-                    this.child(
-                        h_flex()
-                            .px_1()
-                            .gap_1p5()
-                            .items_center()
-                            .type_size(TYPE_MICRO)
-                            .text_color(rush.text_subtle)
-                            .child(div().size(px(6.0)).rounded(RADIUS_PILL).bg(rush.accent))
-                            .child(label),
-                    )
-                },
-            )
             .when_some(self.selection.clone(), |this, selection| {
                 this.child(
                     h_flex().child(

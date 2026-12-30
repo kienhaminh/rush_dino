@@ -27,6 +27,8 @@ To update a group, click its name above the conversation and choose **Edit group
 
 ## Controls
 
+Active bots share one row above the message box in groups and file chats. One bot shows its name. When several are active, up to three portraits appear beside the total. Hover for names and available progress details. The row disappears when all turns finish.
+
 - **Write while they work.** Each new message you send queues a separate turn.
 - **Stop** cancels pending and running group turns. Independent tasks continue. Send a new request to start another discussion.
 - **Long results.** Results over 32,000 characters appear as a preview. Open Board to read the full task result.

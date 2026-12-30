@@ -20,7 +20,9 @@ use crate::{
         ActiveRushTheme as _, RADIUS_LG, RushTheme, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _,
         ghost_button, portrait_aura, section_heading,
     },
-    views::chat::avatar::{bot_accent, render_bot_avatar},
+    views::chat::avatar::{
+        STACK_OVERLAP_SHARE, bot_accent, render_bot_avatar, render_stacked_bot_avatar,
+    },
     views::chat::message_row::{
         MESSAGE_GROUP_GAP, MessageAuthor, SlackMessageRow, bot_message_avatar, copy_action_button,
         message_clock_time, operator_avatar, should_group_consecutive,
@@ -30,7 +32,18 @@ use crate::{
     },
 };
 
-use super::round::GroupRound;
+use super::round::{GroupRound, GroupTurn};
+
+fn activity_label(
+    turns: &[&GroupTurn],
+    name: impl FnOnce(&str) -> String,
+) -> Option<(String, &'static str)> {
+    match turns {
+        [] => None,
+        [bot] => Some((name(&bot.bot_id), "is working")),
+        many => Some((format!("{} bots", many.len()), "are working")),
+    }
+}
 
 /// Lines the group writes itself, about what no bot can say.
 const GROUP_AUTHOR: &str = "system:group";
@@ -498,10 +511,10 @@ impl GroupFeed {
             self.group = Some(detail.group);
             self.round = detail.round;
             self.stopping &= self.working();
-            let (working, label) = (self.working(), self.working_label(cx));
+            let working = self.working();
             self.composer.update(cx, |composer, cx| {
                 composer.set_group_members(members, cx);
-                composer.set_working(working, label, cx);
+                composer.set_working(working, cx);
             });
         }
         for message in detail.messages {
@@ -734,17 +747,73 @@ impl GroupFeed {
             })
             .unwrap_or_else(|| crate::models::fallback_bot_label(id).to_owned())
     }
-    /// Who is at work, for the chat box's Stop.
-    fn working_label(&self, cx: &App) -> Option<String> {
-        let round = self.round.as_ref().filter(|round| round.live())?;
-        let mut bots: Vec<_> = round.working.iter().map(|turn| &turn.bot_id).collect();
-        bots.sort();
-        bots.dedup();
-        Some(match bots.as_slice() {
-            [] => "Reading your message".into(),
-            [bot] => format!("{} is working", self.name(bot, cx)),
-            more => format!("{} bots are working", more.len()),
-        })
+    /// A single status above the composer, including in the file chat column.
+    fn activity(&self, rush: RushTheme, cx: &App) -> Option<AnyElement> {
+        let turns = self.round.as_ref()?.speaking();
+        let (label, status) = activity_label(&turns, |id| self.name(id, cx))?;
+        let agents = &self.app_state.read(cx).agents;
+        let agent = |id: &str| agents.iter().find(|a| a.matches_id(id));
+        let mut details = turns
+            .iter()
+            .take(8)
+            .map(|turn| {
+                let name = self.name(&turn.bot_id, cx);
+                let step = agent(&turn.bot_id)
+                    .and_then(|a| a.current_step.as_deref())
+                    .map(str::trim)
+                    .filter(|step| !step.is_empty());
+                match (turn.state.as_str(), step) {
+                    ("processing", Some(step)) => format!("{name} ({step})"),
+                    ("retrying", _) => format!("{name} is retrying"),
+                    ("pending" | "queued", _) => format!("{name} is waiting"),
+                    _ => name,
+                }
+            })
+            .collect::<Vec<_>>();
+        if turns.len() > 8 {
+            details.push(format!("{} more", turns.len() - 8));
+        }
+        let details = SharedString::from(details.join("\n"));
+        let size = 20.0;
+        let faces =
+            h_flex()
+                .items_center()
+                .flex_shrink_0()
+                .children(turns.iter().take(3).enumerate().map(|(i, turn)| {
+                    div()
+                        .flex()
+                        .when(i > 0, |v| v.ml(px(-size * STACK_OVERLAP_SHARE)))
+                        .child(render_stacked_bot_avatar(
+                            agent(&turn.bot_id),
+                            &turn.bot_id,
+                            size,
+                            rush.canvas,
+                            cx,
+                        ))
+                }));
+        Some(
+            h_flex()
+                .id("group-activity")
+                .w_full()
+                .min_w_0()
+                .px_1()
+                .gap_2()
+                .items_center()
+                .type_size(TYPE_MICRO)
+                .text_color(rush.text_muted)
+                .child(faces)
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .gap_1()
+                        .child(div().min_w_0().truncate().child(label))
+                        .child(div().flex_shrink_0().child(status)),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(details.clone()).build(window, cx)
+                })
+                .into_any_element(),
+        )
     }
 
     /// A chat nobody has written in: who leads it and what can be asked.
@@ -1020,28 +1089,6 @@ impl Render for GroupFeed {
             prev_author = Some(message.author.as_str());
             prev_created_at = Some(&message.created_at);
         }
-        // Bots at work show once.
-        let agents = &self.app_state.read(cx).agents;
-        if let Some(round) = &self.round {
-            use crate::views::chat::presence::{BotPresence, render_presence_row};
-            for turn in round.speaking() {
-                let bot = agents.iter().find(|a| a.matches_id(&turn.bot_id));
-                let presence = if turn.state == "processing" {
-                    BotPresence::Working
-                } else {
-                    BotPresence::Thinking
-                };
-                rows.push(render_presence_row(
-                    format!("group-presence-{}-{}", self.id, turn.bot_id),
-                    bot,
-                    &turn.bot_id,
-                    presence,
-                    bot.and_then(|a| a.current_step.as_deref()),
-                    Default::default(),
-                    cx,
-                ));
-            }
-        }
         let quiet = self.messages.is_empty() && (self.loaded || self.file.is_some());
         let quiet = (quiet && !self.working()).then(|| self.render_quiet(rush, cx));
         let reply_label = self.reply.as_ref().map(|id| {
@@ -1185,6 +1232,7 @@ impl Render for GroupFeed {
                                 )),
                         )
                     })
+                    .children(self.activity(rush, cx))
                     .flex_shrink_0()
                     .child(self.composer.clone()),
             )
@@ -1211,7 +1259,23 @@ impl Render for GroupFeed {
 
 #[cfg(test)]
 mod tests {
-    use super::Detail;
+    use super::{Detail, GroupRound, activity_label};
+
+    #[test]
+    fn activity_tracks_distinct_bots_and_disappears_when_done() {
+        let mut round: GroupRound = serde_json::from_value(serde_json::json!({"working":[
+            {"botId":"a","state":"processing"}, {"botId":"a","state":"pending"},
+            {"botId":"b","state":"processing"}, {"botId":"c","state":"processing"},
+            {"botId":"d","state":"processing"}
+        ]}))
+        .unwrap();
+        let label = |r: &GroupRound| activity_label(&r.speaking(), |_| "Linh Nguyễn".into());
+        assert_eq!(label(&round), Some(("4 bots".into(), "are working")));
+        round.working.truncate(2);
+        assert_eq!(label(&round), Some(("Linh Nguyễn".into(), "is working")));
+        round.working.clear();
+        assert_eq!(label(&round), None);
+    }
 
     #[test]
     fn detail_accepts_server_messages() {

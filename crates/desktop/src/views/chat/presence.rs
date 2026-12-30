@@ -411,50 +411,6 @@ impl BotPresence {
     }
 }
 
-/// The current step stays visible while the bot works, with tool details on hover.
-pub fn render_presence_row(
-    element_id: impl Into<SharedString>,
-    agent: Option<&AgentSummary>,
-    id_hint: &str,
-    presence: BotPresence,
-    step: Option<&str>,
-    work: Work<'_>,
-    cx: &App,
-) -> AnyElement {
-    let rush = *cx.rush_theme();
-    let element_id: SharedString = element_id.into();
-    let bot_name = agent.map_or("Bot", |a| a.name.as_str()).to_owned();
-    let (presence, _) = settle_presence(&element_id, presence);
-    let hover_line = SharedString::from(presence.describe(&bot_name, work.tool));
-    let status = presence.chat_status(step, work, agent);
-    let avatar = static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx);
-    let line = status.map(|status| {
-        div()
-            .type_size(TYPE_SECONDARY)
-            .text_color(if presence.needs_you() {
-                rush.attention
-            } else {
-                rush.text_subtle
-            })
-            .child(status)
-    });
-    div()
-        .w_full()
-        .px_2p5()
-        .child(
-            gpui_component::h_flex()
-                .id(element_id)
-                .h(px(44.0))
-                .items_center()
-                .gap(px(MESSAGE_GUTTER_GAP))
-                .cursor_default()
-                .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
-                .child(avatar)
-                .children(line),
-        )
-        .into_any_element()
-}
-
 /// A single line in the same gutter as the bot's replies.
 pub(super) const STATUS_HEIGHT: gpui::Pixels = px(MESSAGE_AVATAR_SIZE + 12.0);
 
