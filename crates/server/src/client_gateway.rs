@@ -624,19 +624,17 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn end_to_end_wss_rpc_registers_invokes_and_cleans_up_local_tools() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
-        let rd_home = home.join(".rushdino");
-        let skill_dir = rd_home.join("skills").join("device-skill");
-        std::fs::create_dir_all(&skill_dir).unwrap();
-        std::fs::write(
-            skill_dir.join("SKILL.md"),
-            "---\nname: device-skill\ndescription: Local device procedure\n---\n\nFollow steps.\n",
-        )
-        .unwrap();
+    struct Loopback {
+        registry: Arc<ToolRegistry>,
+        gateway: Arc<AxumClientGateway>,
+        client_task: tokio::task::JoinHandle<()>,
+        server_task: tokio::task::JoinHandle<()>,
+    }
 
+    async fn connect_loopback(
+        home: &std::path::Path,
+        control: rushdino_local_client::tools::computer_use::ComputerUseTool,
+    ) -> Loopback {
         let registry = Arc::new(ToolRegistry::new());
         registry.register(DummyCloudRead);
         let gateway = Arc::new(AxumClientGateway::new());
@@ -662,7 +660,11 @@ mod tests {
 
         let local_registry = Arc::new(LocalToolRegistry::new());
         register_default_tools(&local_registry);
-        let policy = Arc::new(LocalPolicy::with_homes(Some(home.clone()), Some(rd_home)));
+        local_registry.register(control);
+        let policy = Arc::new(LocalPolicy::with_homes(
+            Some(home.to_owned()),
+            Some(home.join(".rushdino")),
+        ));
         let executor = Arc::new(LocalToolExecutor::new(
             local_registry,
             policy,
@@ -690,11 +692,51 @@ mod tests {
         .await
         .expect("client handshake timed out");
 
+        Loopback {
+            registry,
+            gateway,
+            client_task,
+            server_task,
+        }
+    }
+
+    #[tokio::test]
+    async fn end_to_end_wss_rpc_registers_invokes_and_cleans_up_local_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let rd_home = home.join(".rushdino");
+        let skill_dir = rd_home.join("skills").join("device-skill");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: device-skill\ndescription: Local device procedure\n---\n\nFollow steps.\n",
+        )
+        .unwrap();
+
+        // Exercise the complete RPC path without sending input to the test machine.
+        let Loopback {
+            registry,
+            gateway,
+            client_task,
+            server_task,
+        } = connect_loopback(
+            &home,
+            rushdino_local_client::tools::computer_use::ComputerUseTool(|session, _, action, _| {
+                assert_eq!(session, "test-control-run");
+                assert!(matches!(
+                    action,
+                    rushdino_client_rpc::computer_use::Action::CursorPosition {}
+                ));
+                Ok(json!({"x":31,"y":41}))
+            }),
+        )
+        .await;
+
         let devices = registry.runtimes().devices();
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].runtime_id, "desktop-test");
         assert_eq!(devices[0].name, "Test Desktop");
-        assert_eq!(devices[0].tools.len(), 3);
+        assert_eq!(devices[0].tools.len(), 4);
         assert!(devices[0].tools.iter().any(|t| t.name == "view_image"));
         assert_eq!(devices[0].skills.len(), 1);
         assert_eq!(devices[0].skills[0].name, "device-skill");
@@ -799,6 +841,28 @@ mod tests {
         let loaded = image::load_from_memory(&attached.data).unwrap().to_rgb8();
         assert_eq!(loaded.get_pixel(5, 5).0, [20, 120, 220]);
 
+        let control = ToolInvocation {
+            call_id: "4".into(),
+            tool_name: "computer_use".into(),
+            arguments: json!({"action":"cursor_position"}),
+            context: ToolContext {
+                desktop_turn: true,
+                run_id: Some("test-control-run".into()),
+                turn: rushdino_agent::caller::TurnAuthority::Operator,
+                ..vision_ctx
+            },
+        };
+        let local = ExecutionRouter::resolve(&registry, &control).unwrap().tool;
+        assert!(local.metadata().source.is_client());
+        let reply = local
+            .execute_with_context(&control.context, control.arguments)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap(),
+            json!({"x":31,"y":41})
+        );
+
         // Disconnect client and verify RuntimeRegistry + ToolRegistry cleanup.
         client_task.abort();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -806,6 +870,9 @@ mod tests {
                 if gateway.device_status("desktop-test").is_none()
                     && registry.runtimes().devices().is_empty()
                     && registry.get_client("read", Some("desktop-test")).is_none()
+                    && registry
+                        .get_client("computer_use", Some("desktop-test"))
+                        .is_none()
                 {
                     break;
                 }
@@ -816,6 +883,129 @@ mod tests {
         .expect("client disconnect cleanup timed out");
 
         server_task.abort();
+    }
+
+    // cargo test -p rushdino-server --lib benchmark_computer_use_rpc -- --ignored --nocapture
+    // Time only the connected gateway -> local tool -> gateway path. No model,
+    // review, native input, screenshot capture, artificial delay or TLS.
+    #[tokio::test]
+    #[ignore = "opt-in loopback WebSocket latency benchmark"]
+    async fn benchmark_computer_use_rpc() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use rushdino_client_rpc::{
+            computer_use::{Action, Observe},
+            TOOL_IMAGE_FIELD,
+        };
+        use rushdino_local_client::tools::computer_use::ComputerUseTool;
+        use std::{sync::LazyLock, time::Instant};
+
+        static SCREEN: LazyLock<Value> = LazyLock::new(|| {
+            let image = image::RgbImage::from_pixel(1280, 720, image::Rgb([20, 120, 220]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            json!({TOOL_IMAGE_FIELD: {
+                "mime_type": "image/png", "data_base64": STANDARD.encode(png.into_inner()),
+                "width": 1280, "height": 720
+            }})
+        });
+        static CALLS: Mutex<Vec<Action>> = Mutex::new(Vec::new());
+        let tmp = tempfile::tempdir().unwrap();
+        let fixture = connect_loopback(
+            &tmp.path().canonicalize().unwrap(),
+            ComputerUseTool(|session, _, action, _| {
+                assert_eq!(session, "benchmark");
+                let screenshot = matches!(
+                    &action,
+                    Action::Screenshot { .. }
+                        | Action::Execute {
+                            observe: Observe::Always,
+                            ..
+                        }
+                );
+                CALLS.lock().unwrap().push(action);
+                Ok(if screenshot {
+                    SCREEN.clone()
+                } else {
+                    json!({"ok":true})
+                })
+            }),
+        )
+        .await;
+        assert!(fixture
+            .registry
+            .get_client("computer_use", Some("desktop-test"))
+            .is_some());
+
+        let mut singles = vec![
+            json!({"action":"move","x":31,"y":41}),
+            json!({"action":"click","x":31,"y":41}),
+            json!({"action":"type","text":"hello"}),
+            json!({"action":"key","key":"enter"}),
+        ];
+        let batch = vec![json!({"action":"execute","actions":singles,"observe":"always"})];
+        singles.push(json!({"action":"screenshot"}));
+        let mut expected = singles.clone();
+        expected[1]["button"] = json!("left");
+        expected[1]["count"] = json!(1);
+        let mut cases = [singles, batch];
+        for args in cases.iter_mut().flatten() {
+            args["_session_id"] = json!("benchmark");
+        }
+
+        const WARMUP: usize = 10;
+        const SAMPLES: usize = 100;
+        let mut timings = [Vec::new(), Vec::new()];
+        for round in 0..WARMUP + SAMPLES {
+            // Alternate the first case to distribute scheduling and warm-cache effects.
+            for i in [round % 2, 1 - round % 2] {
+                let requests = cases[i].clone();
+                let mut reply = Value::Null;
+                let start = Instant::now();
+                for request in requests {
+                    reply = fixture
+                        .gateway
+                        .invoke_tool("desktop-test", "computer_use", request, None)
+                        .await
+                        .unwrap();
+                }
+                let elapsed = start.elapsed();
+                assert_eq!(reply, *SCREEN);
+                let mut calls = CALLS.lock().unwrap();
+                assert_eq!(calls.len(), cases[i].len());
+                let normalized = match calls.as_slice() {
+                    [Action::Execute {
+                        actions,
+                        observe: Observe::Always,
+                        ..
+                    }] => {
+                        let mut inputs = serde_json::to_value(actions).unwrap();
+                        inputs
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"action":"screenshot"}));
+                        inputs
+                    }
+                    singles => serde_json::to_value(singles).unwrap(),
+                };
+                assert_eq!(normalized.as_array().unwrap(), &expected);
+                calls.clear();
+                if round >= WARMUP {
+                    timings[i].push(elapsed);
+                }
+            }
+        }
+        fixture.client_task.abort();
+        fixture.server_task.abort();
+        eprintln!("loopback ws, synthetic PNG base64 bytes={}, warmup={WARMUP}, samples={SAMPLES} per case", SCREEN[TOOL_IMAGE_FIELD]["data_base64"].as_str().unwrap().len());
+        for (i, times) in timings.iter_mut().enumerate() {
+            times.sort_unstable();
+            let median = (times[SAMPLES / 2 - 1] + times[SAMPLES / 2]) / 2;
+            let p95 = times[(SAMPLES * 95).div_ceil(100) - 1];
+            eprintln!(
+                "{} RPCs/sequence: median={median:?}, p95={p95:?}",
+                cases[i].len()
+            );
+        }
     }
 
     #[test]

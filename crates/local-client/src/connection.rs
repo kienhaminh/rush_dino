@@ -45,14 +45,22 @@ impl ConnectionManager {
     {
         let (mut sink, mut source) = ws_stream.split();
 
+        let tools = self.executor.specs();
+        let mut capabilities = vec!["fs".into(), "shell".into(), "vision".into()];
+        if tools
+            .iter()
+            .any(|tool| tool.name == rushdino_client_rpc::computer_use::NAME)
+        {
+            capabilities.push(rushdino_client_rpc::computer_use::NAME.into());
+        }
         let hello = RpcMessage::Hello(ClientHello {
             protocol_version: PROTOCOL_VERSION,
             device_id: self.device_id.clone(),
             device_name: self.device_name.clone(),
             platform: std::env::consts::OS.to_owned(),
             arch: std::env::consts::ARCH.to_owned(),
-            capabilities: vec!["fs".into(), "shell".into(), "vision".into()],
-            tools: self.executor.specs(),
+            capabilities,
+            tools,
             skills: self.executor.skills(),
         });
         let hello_text =

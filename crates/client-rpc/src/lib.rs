@@ -1,6 +1,7 @@
 //! Bidirectional WSS/RPC wire protocol shared between the Cloud Server's
 //! `ClientGateway` and the Local Client's `ConnectionManager`.
 
+pub mod computer_use;
 pub mod connect_code;
 pub mod server_address;
 

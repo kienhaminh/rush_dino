@@ -37,6 +37,7 @@ macro_rules! local_args {
 }
 
 pub mod bash;
+pub mod computer_use;
 pub mod edit;
 pub mod read;
 pub mod view_image;
