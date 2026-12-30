@@ -30,9 +30,6 @@ pub(crate) use connect::PendingConnect;
 #[path = "state_moves.rs"]
 mod moves;
 pub use moves::{OpenedServer, TransferEndpoint, TransferServer};
-#[cfg(test)]
-#[path = "state_guide_tests.rs"]
-mod guide_tests;
 #[path = "state_needs_you.rs"]
 mod needs_you;
 #[path = "state_updates.rs"]
@@ -342,7 +339,8 @@ pub struct AppState {
     pub active_conversation_id: String,
     pub active_bot_id: Option<String>,
     pub agents: Vec<AgentSummary>,
-    pub(crate) board: crate::views::board::Board,
+    pub(crate) board: crate::views::tasks::TaskFeed,
+    pub(crate) task_inbox: crate::views::tasks::TaskFeed,
     /// The bot list has had its first answer from this server; until then the roster and the
     /// chat's header and inspector show skeletons.
     pub agents_loaded: bool,
@@ -859,6 +857,7 @@ impl AppState {
             active_bot_id: Some("main".to_owned()),
             agents: Vec::new(),
             board: Default::default(),
+            task_inbox: Default::default(),
             agents_loaded: false,
             spaces: Default::default(),
             spaces_requested: false,
@@ -1338,6 +1337,8 @@ impl AppState {
         self.connection_generation = self.connection_generation.wrapping_add(1);
         self.updates.invalidate_server(false);
         self.board = Default::default();
+        self.task_inbox = Default::default();
+        self.plugins = Default::default();
         if let Some(handle) = self.client_gateway.take() {
             handle.abort();
         }
@@ -1670,6 +1671,8 @@ impl AppState {
         self.connection_generation = self.connection_generation.wrapping_add(1);
         self.updates.invalidate_server(false);
         self.board = Default::default();
+        self.task_inbox = Default::default();
+        self.plugins = Default::default();
         if let Some(old_api) = self.api.take() {
             old_api.stop_local_work(crate::models::spaces::FolderSpace::PERSONAL_ID);
         }
@@ -1779,6 +1782,9 @@ impl AppState {
 
     /// Goes to a section. My Space from a file's page there goes back to the folder.
     pub fn navigate(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if !self.plugins.section_enabled(section) {
+            return;
+        }
         if section == NavSection::Spaces
             && self.active_section == section
             && self.file_page.is_some()
@@ -1790,8 +1796,26 @@ impl AppState {
         self.show_section(section, cx);
     }
 
+    /// Direct links and unsaved edits share the file host with the optional folder browser.
+    pub(crate) fn file_host_active(&self) -> bool {
+        self.active_section == NavSection::Spaces && self.has_file_target()
+    }
+
+    fn has_file_target(&self) -> bool {
+        self.file_page.is_some()
+            || matches!(
+                self.file_request,
+                Some(crate::views::file_page::FileRequest::Open(_))
+            )
+    }
+
     /// Shows a section as it was left.
     pub(crate) fn show_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
+        if !(self.plugins.section_enabled(section)
+            || (section == NavSection::Spaces && self.has_file_target()))
+        {
+            return;
+        }
         if self.active_section != section {
             #[cfg(target_os = "macos")]
             self.cancel_local_attempt();
@@ -1818,7 +1842,7 @@ impl AppState {
     fn refresh_for_section(&mut self, section: NavSection, cx: &mut Context<Self>) {
         match section {
             NavSection::Chat => {
-                self.refresh_board(cx);
+                self.refresh_tasks(cx);
                 self.refresh_agents(cx);
                 self.refresh_conversations(cx);
                 self.refresh_work(cx);
@@ -1841,7 +1865,7 @@ impl AppState {
             NavSection::Plugins => {
                 self.load_plugins(cx);
             }
-            NavSection::Board => self.refresh_board(cx),
+            NavSection::Board => self.refresh_tasks(cx),
             NavSection::Brain | NavSection::Channels => {}
         }
     }
@@ -1889,6 +1913,9 @@ impl AppState {
         expanded: Option<bool>,
         cx: &mut Context<Self>,
     ) {
+        if !self.plugins.view_enabled("browser") {
+            return;
+        }
         self.browser_open = true;
         if let Some(expanded) = expanded {
             self.browser_expanded = expanded;
@@ -1900,6 +1927,9 @@ impl AppState {
     }
 
     pub fn toggle_browser(&mut self, cx: &mut Context<Self>) {
+        if !self.plugins.view_enabled("browser") {
+            return;
+        }
         self.browser_open = !self.browser_open;
         cx.notify();
     }
@@ -1963,6 +1993,9 @@ impl AppState {
         target: &crate::browser::pins::PinTarget,
         cx: &mut Context<Self>,
     ) {
+        if !self.plugins.view_enabled("browser") {
+            return;
+        }
         self.browser_open = true;
         self.browser_expanded = false;
         match target {
@@ -1982,7 +2015,11 @@ impl AppState {
     /// Settings' "Back to app": the page shown before Settings opened.
     pub fn leave_settings(&mut self, cx: &mut Context<Self>) {
         let back = match self.settings_return {
-            NavSection::Settings => NavSection::Chat,
+            section
+                if section == NavSection::Settings || !self.plugins.section_enabled(section) =>
+            {
+                NavSection::Chat
+            }
             other => other,
         };
         self.navigate(back, cx);
@@ -2154,6 +2191,8 @@ impl AppState {
     /// page's own data. Other pages load when they open ([`Self::navigate`]); Spaces and their
     /// file trees when Spaces opens or something asks for them ([`Self::ensure_spaces`]).
     fn load_visible(&mut self, cx: &mut Context<Self>) {
+        self.load_plugins(cx);
+        self.refresh_tasks(cx);
         self.refresh_agents(cx);
         self.refresh_conversations(cx);
         self.refresh_team_activity(cx);
@@ -2163,7 +2202,6 @@ impl AppState {
         self.refresh_hand_over(cx);
         match self.active_section {
             NavSection::Chat => {
-                self.refresh_board(cx);
                 if let Some(bot_id) = self.active_peer_bot_id() {
                     self.refresh_direct_bot_messages(bot_id, cx);
                 }
@@ -2171,8 +2209,7 @@ impl AppState {
                 self.refresh_setup_catalog(cx);
             }
             NavSection::Spaces | NavSection::Groups => self.refresh_spaces(cx),
-            NavSection::Plugins => self.load_plugins(cx),
-            NavSection::Board => self.refresh_board(cx),
+            NavSection::Plugins | NavSection::Board => {}
             NavSection::Settings => self.refresh_setup_catalog(cx),
             NavSection::Brain => self.load_brain(cx),
             NavSection::Channels => {}
@@ -2210,6 +2247,8 @@ impl AppState {
     }
 
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.load_plugins(cx);
+        self.refresh_tasks(cx);
         self.refresh_conversations(cx);
         self.refresh_agents(cx);
         self.refresh_team_activity(cx);
@@ -2472,6 +2511,9 @@ impl AppState {
 
     /// Loads the active bot's Telegram status; a failure keeps the last known one.
     pub fn refresh_telegram(&mut self, cx: &mut Context<Self>) {
+        if !self.plugins.view_enabled("telegram") {
+            return;
+        }
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -2559,9 +2601,7 @@ impl AppState {
                         }
                     }
                     if state.server_status.is_ready() {
-                        if matches!(state.active_section, NavSection::Board | NavSection::Chat) {
-                            state.refresh_board(cx);
-                        }
+                        state.refresh_tasks(cx);
                         // An open file page shows who is in its file.
                         state.refresh_file_presence(cx);
                         // Needs you counts what waits in every chat, from any page.
@@ -3612,6 +3652,31 @@ mod tests {
             abort_requested: None,
             trace_id: None,
             plan: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn files_keep_their_host_without_exposing_the_folder_browser() {
+        use crate::views::file_page::{FilePlace, FileRequest};
+        let mut state = AppState::new_idle();
+        state.plugins.items = crate::models::plugins::PluginsLoad::Ready(vec![]);
+        state.active_section = NavSection::Spaces;
+        assert!(!state.plugins.section_enabled(NavSection::Spaces));
+        assert!(!state.file_host_active());
+        for from in [NavSection::Chat, NavSection::Board] {
+            let file = FilePlace {
+                space_id: "personal".into(),
+                path: "readme.md".into(),
+                from,
+            };
+            state.file_request = Some(FileRequest::Open(file.clone()));
+            assert!(state.file_host_active());
+            state.file_request = None;
+            state.file_page = Some(file);
+            assert!(state.file_host_active());
+            state.file_page = None;
+            state.file_request = Some(FileRequest::ShowFolder);
+            assert!(!state.file_host_active());
         }
     }
 

@@ -33,8 +33,17 @@ impl AppState {
             return;
         }
         let space_id = canonical_space_id(space_id);
-        if !self.file_kind(space_id, path).opens_as_page() {
-            self.reveal_file(space_id, path, cx);
+        let kind = self.file_kind(space_id, path);
+        if !self.plugins.file_enabled(kind) || !kind.opens_as_page() {
+            if self.plugins.view_enabled("space") {
+                self.reveal_file(space_id, path, cx);
+            } else {
+                self.last_error = Some(
+                    "This file has no active viewer. Enable its editor or My Space in Plugins."
+                        .into(),
+                );
+                cx.notify();
+            }
             return;
         }
         let open = self.file_page.as_ref();
@@ -71,11 +80,13 @@ impl AppState {
 
     /// A path's kind as its Space's tree lists it, else by its extension.
     pub(crate) fn file_kind(&self, space_id: &str, path: &str) -> FileKind {
-        self.spaces
+        let kind = self
+            .spaces
             .trees
             .get(space_id)
             .and_then(|tree| tree.ready())
             .and_then(|tree| tree.entries.iter().find(|e| e.path == path))
-            .map_or_else(|| FileKind::from_name(path), |e| e.kind)
+            .map_or_else(|| FileKind::from_name(path), |e| e.kind);
+        self.plugins.editor_kind(kind)
     }
 }

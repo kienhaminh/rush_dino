@@ -368,7 +368,9 @@ impl Render for Editor {
                         |v| v.child(theme::error_line(LEAD_REQUIRED, &rush)),
                     ),
             )
-            .child(theme::form_field("Space (optional)", space, &rush))
+            .when(state.plugins.view_enabled("space"), |col| {
+                col.child(theme::form_field("Space (optional)", space, &rush))
+            })
             .when_some(
                 self.error
                     .as_deref()

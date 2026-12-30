@@ -314,6 +314,22 @@ impl SpacesView {
 
     fn render_new_menu(&self, cx: &Context<Self>) -> AnyElement {
         let entity = cx.entity().downgrade();
+        let plugins = &self.app_state.read(cx).plugins;
+        let editors = [
+            (NewFileKind::Canvas, "Canvas", KitIcon::PanelsTopLeft),
+            (NewFileKind::Slides, "Slides", KitIcon::Presentation),
+            (NewFileKind::Video, "Video", KitIcon::Play),
+            (NewFileKind::Song, "Song", KitIcon::Music),
+            (NewFileKind::Doc, "Markdown Document", KitIcon::FileText),
+            (NewFileKind::Table, "Table", KitIcon::Table),
+        ]
+        .into_iter()
+        .filter(|(kind, _, _)| {
+            plugins.file_enabled(crate::models::spaces::FileKind::from_name(
+                kind.default_name(),
+            ))
+        })
+        .collect::<Vec<_>>();
         let header = format!("New in {}", display_local_path(&self.target_folder));
         let item = |label: &'static str, icon: KitIcon, keys: &'static str| {
             MenuItem::new(label).icon(icon).keys(keys)
@@ -340,30 +356,12 @@ impl SpacesView {
                         })),
                     )
                     .separator()
-                    .item(
-                        item("Canvas", KitIcon::PanelsTopLeft, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Canvas, cx))),
-                    )
-                    .item(
-                        item("Slides", KitIcon::Presentation, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Slides, cx))),
-                    )
-                    .item(
-                        item("Video", KitIcon::Play, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Video, cx))),
-                    )
-                    .item(
-                        item("Song", KitIcon::Music, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Song, cx))),
-                    )
-                    .item(
-                        item("Markdown Document", KitIcon::FileText, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Doc, cx))),
-                    )
-                    .item(
-                        item("Table", KitIcon::Table, "")
-                            .on_click(on(|this, _, cx| this.new_file(NewFileKind::Table, cx))),
-                    )
+                    .items(editors.iter().map(|&(kind, label, icon)| {
+                        let entity = entity.clone();
+                        item(label, icon, "").on_click(move |_, _, cx| {
+                            let _ = entity.update(cx, |this, cx| this.new_file(kind, cx));
+                        })
+                    }))
                     .separator()
                     .item(
                         item("Copy Files Here…", KitIcon::Upload, "⌘O")
@@ -408,44 +406,6 @@ impl SpacesView {
                     })
             })
             .into_any_element()
-    }
-
-    /// Recovery banner for space list or background sync errors.
-    fn sync_recovery_banner(
-        &self,
-        sync_issue: Option<(&str, bool)>,
-        padding: gpui::Pixels,
-        rush: &RushTheme,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Div> {
-        let (message, needs_relink) = sync_issue?;
-        let row = h_flex()
-            .w_full()
-            .gap_2()
-            .items_center()
-            .child(div().flex_1().min_w_0().child(crate::theme::error_line(
-                &crate::theme::plain_reason(message),
-                rush,
-            )))
-            .when(needs_relink, |row| {
-                row.child(
-                    secondary_button("spaces-list-relink")
-                        .label("Reconnect My Space")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.app_state
-                                .update(cx, |state, cx| state.relink_personal_space(cx));
-                        })),
-                )
-            })
-            .child(
-                crate::theme::retry_button("spaces-list-retry").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.app_state
-                            .update(cx, |state, cx| state.refresh_spaces(cx));
-                    },
-                )),
-            );
-        Some(div().flex_shrink_0().px(padding).pt_2().child(row))
     }
 
     fn unavailable(&self, reason: &str, rush: &RushTheme, cx: &Context<Self>) -> gpui::Div {
@@ -750,9 +710,10 @@ impl Render for SpacesView {
         }
         let padding = crate::theme::page_content_padding(window);
         let state = self.app_state.read(cx);
+        if !state.plugins.view_enabled("space") {
+            return div().into_any_element();
+        }
         let space = self.selected(cx);
-        let stale_list_error = space.as_ref().and_then(|_| state.spaces.list_error.clone());
-        let sync_status = state.spaces.sync_status.clone();
         let search_available = space
             .as_ref()
             .is_some_and(|s| self.target_available(&s.id, cx));
@@ -851,15 +812,10 @@ impl Render for SpacesView {
                 .flatten(),
                 &rush,
             ));
-        let sync_issue = match &sync_status {
-            SyncStatus::NeedsRelink { reason } => Some((reason.as_str(), true)),
-            SyncStatus::Error { message } => Some((message.as_str(), false)),
-            _ => stale_list_error.as_deref().map(|err| (err, true)),
-        };
         let content = v_flex()
             .size_full()
             .child(header)
-            .children(self.sync_recovery_banner(sync_issue, padding, &rush, cx))
+            .children(sync_recovery_banner(&self.app_state, padding, &rush, cx))
             .child(div().flex_1().min_h_0().child(body))
             .into_any_element();
         div()
@@ -870,6 +826,46 @@ impl Render for SpacesView {
             .child(crate::shell::work_area(content, rush))
             .into_any_element()
     }
+}
+
+/// Recovery banner for space list or background sync errors.
+pub(crate) fn sync_recovery_banner<V: 'static>(
+    app: &Entity<AppState>,
+    padding: gpui::Pixels,
+    rush: &RushTheme,
+    cx: &Context<V>,
+) -> Option<gpui::Div> {
+    let spaces = &app.read(cx).spaces;
+    let (message, needs_relink) = match &spaces.sync_status {
+        SyncStatus::NeedsRelink { reason } => (reason.as_str(), true),
+        SyncStatus::Error { message } => (message.as_str(), false),
+        _ => (spaces.list_error.as_deref()?, true),
+    };
+    let relink = app.clone();
+    let retry = app.clone();
+    let row = h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(div().flex_1().min_w_0().child(crate::theme::error_line(
+            &crate::theme::plain_reason(message),
+            rush,
+        )))
+        .when(needs_relink, |row| {
+            row.child(
+                secondary_button("spaces-list-relink")
+                    .label("Reconnect My Space")
+                    .on_click(move |_, _, cx| {
+                        relink.update(cx, |state, cx| state.relink_personal_space(cx));
+                    }),
+            )
+        })
+        .child(
+            crate::theme::retry_button("spaces-list-retry").on_click(move |_, _, cx| {
+                retry.update(cx, |state, cx| state.refresh_spaces(cx));
+            }),
+        );
+    Some(div().flex_shrink_0().px(padding).pt_2().child(row))
 }
 
 #[cfg(test)]

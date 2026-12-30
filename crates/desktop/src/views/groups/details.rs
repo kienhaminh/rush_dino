@@ -151,7 +151,9 @@ impl GroupsView {
                 .into_any_element(),
         );
         let mut links: Vec<AnyElement> = Vec::new();
-        if group.space_id.as_deref() == Some(crate::models::spaces::FolderSpace::PERSONAL_ID) {
+        if self.app_state.read(cx).plugins.view_enabled("space")
+            && group.space_id.as_deref() == Some(crate::models::spaces::FolderSpace::PERSONAL_ID)
+        {
             let label = "My Space";
             links.push(
                 h_flex()

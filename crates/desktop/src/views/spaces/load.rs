@@ -290,6 +290,9 @@ impl AppState {
     }
 
     pub fn load_space_tree(&mut self, space_id: &str, cx: &mut Context<Self>) {
+        if !self.plugins.view_enabled("space") {
+            return;
+        }
         let Some(api) = self.api.clone() else {
             return;
         };
@@ -330,6 +333,9 @@ impl AppState {
 
     /// Refreshes the active bots in the open Space; failures keep what was shown.
     pub fn refresh_space_activity(&mut self, cx: &mut Context<Self>) {
+        if !self.plugins.view_enabled("space") {
+            return;
+        }
         let (Some(api), Some(id)) = (
             self.api.clone(),
             self.spaces.current_folder().map(|s| s.id.clone()),
@@ -378,6 +384,9 @@ impl AppState {
         if self.spaces.sync_status != sync_status {
             self.spaces.sync_status = sync_status;
             cx.notify();
+        }
+        if !self.plugins.view_enabled("space") {
+            return;
         }
         let shown = (self.active_section == crate::state::NavSection::Spaces)
             .then(|| self.spaces.current_folder().map(|s| s.id.clone()))
@@ -468,6 +477,14 @@ impl AppState {
         kind: NewFileKind,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .plugins
+            .file_enabled(crate::models::spaces::FileKind::from_name(
+                kind.default_name(),
+            ))
+        {
+            return;
+        }
         let entries = self
             .spaces
             .trees

@@ -442,7 +442,7 @@ impl RenderOnce for SlackMessageRow {
             Some(menu) => row
                 .context_menu(move |m, window, cx| {
                     let m = if let Some(href) = crate::views::links::hovered_web_link(cx) {
-                        crate::views::links::web_link_context_menu(m, href).separator()
+                        crate::views::links::web_link_context_menu(m, href, cx).separator()
                     } else {
                         m
                     };
@@ -452,7 +452,7 @@ impl RenderOnce for SlackMessageRow {
             None => row
                 .context_menu(move |m, _, cx| {
                     if let Some(href) = crate::views::links::hovered_web_link(cx) {
-                        crate::views::links::web_link_context_menu(m, href)
+                        crate::views::links::web_link_context_menu(m, href, cx)
                     } else {
                         m
                     }

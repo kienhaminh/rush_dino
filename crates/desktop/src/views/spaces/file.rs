@@ -68,7 +68,11 @@ impl SpacesView {
             state.cover_sidebar(cx);
             // The folder may have changed while the file covered it.
             if state.active_section == NavSection::Spaces && state.file_page.is_none() {
-                state.refresh_spaces(cx);
+                if state.plugins.view_enabled("space") {
+                    state.refresh_spaces(cx);
+                } else {
+                    state.show_section(NavSection::Chat, cx);
+                }
             }
             cx.notify();
         });
@@ -80,6 +84,9 @@ impl SpacesView {
             .app_state
             .read(cx)
             .file_kind(&place.space_id, &place.path);
+        if !self.app_state.read(cx).plugins.file_enabled(kind) {
+            return;
+        }
         let (app_state, space_id, path) = (
             self.app_state.clone(),
             place.space_id.clone(),

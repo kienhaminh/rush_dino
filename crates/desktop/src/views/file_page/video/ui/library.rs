@@ -10,7 +10,8 @@ impl FilePage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let v = &self.video;
-        let entries = v.library.as_deref().unwrap_or_default();
+        let browse = self.app_state.read(cx).plugins.view_enabled("space");
+        let entries = v.library.as_deref().filter(|_| browse).unwrap_or_default();
         let clip_tab = compact && !p.clips.is_empty() && v.clip_tab;
         let mut panes = vec![(0, "Media"), (1, "Text")];
         if compact && !p.clips.is_empty() {
@@ -60,7 +61,7 @@ impl FilePage {
                         .child(div().flex_1())
                         .child(
                             action_icon("video-refresh", KitIcon::RefreshCw, "Refresh Space files")
-                                .disabled(v.refreshing)
+                                .disabled(v.refreshing || !browse)
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.refresh_video_library(cx)),
                                 ),

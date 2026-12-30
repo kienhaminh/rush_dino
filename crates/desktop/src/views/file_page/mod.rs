@@ -435,6 +435,10 @@ pub struct FilePage {
 }
 
 impl FilePage {
+    pub(crate) fn editor_kind(&self) -> FileKind {
+        self.kind
+    }
+
     pub fn new(
         app_state: Entity<AppState>,
         space_id: String,

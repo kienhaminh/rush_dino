@@ -178,7 +178,13 @@ fn render(
     v_flex()
         .id("app-sidebar")
         .size_full()
-        .child(header(app_state, chat_view, window, cx.rush_theme()))
+        .child(header(
+            app_state,
+            chat_view,
+            window,
+            cx.rush_theme(),
+            app_state.read(cx).plugins.view_enabled("browser"),
+        ))
         .child(navigation(app_state, cx))
         .children(
             super::needs_you::nav_row(app_state, cx)
@@ -198,6 +204,7 @@ fn header(
     chat_view: &Entity<ChatView>,
     window: &Window,
     rush: &crate::theme::RushTheme,
+    browser: bool,
 ) -> AnyElement {
     let chat_view = chat_view.clone();
     let app_state = app_state.clone();
@@ -219,12 +226,14 @@ fn header(
                 .items_center()
                 .gap(px(2.0))
                 .child(hide_sidebar_button("sidebar-hide"))
-                .child(
-                    header_icon_button("sidebar-browser", KitIcon::AppWindow, "Open Browser")
-                        .on_click(move |_, _, cx| {
-                            app_state.update(cx, |s, cx| s.toggle_browser(cx));
-                        }),
-                )
+                .when(browser, |row| {
+                    row.child(
+                        header_icon_button("sidebar-browser", KitIcon::AppWindow, "Open Browser")
+                            .on_click(move |_, _, cx| {
+                                app_state.update(cx, |s, cx| s.toggle_browser(cx));
+                            }),
+                    )
+                })
                 .child(
                     header_icon_button("sidebar-search", KitIcon::Search, "Search bots and chats")
                         .on_click(move |_, window, cx| {
@@ -270,6 +279,11 @@ fn settings_header(window: &Window, rush: &crate::theme::RushTheme) -> AnyElemen
 fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
     let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
+    // Keep a directly opened document reachable when there is no folder browser.
+    let direct = state
+        .file_page
+        .as_ref()
+        .filter(|_| !state.plugins.view_enabled("space"));
     let chat_dot = state.conversation_state.as_ref().and_then(|conv| {
         if !conv.pending_input_requests.is_empty() {
             Some(DotTone::Attention)
@@ -288,27 +302,50 @@ fn navigation(app_state: &Entity<AppState>, cx: &App) -> AnyElement {
         .flex_shrink_0()
         .px_2()
         .gap(px(2.0))
-        .children(NAV_ITEMS.iter().map(|item| {
-            let selected = state.active_section == item.section;
-            let section = item.section;
+        .children(
+            NAV_ITEMS
+                .iter()
+                .filter(|item| state.plugins.section_enabled(item.section))
+                .map(|item| {
+                    let selected = state.active_section == item.section;
+                    let section = item.section;
+                    let app_state = app_state.clone();
+                    // On Home the open bot or group further down holds the selection fill, so the sidebar
+                    // marks one place at a time; Home itself keeps a strong label.
+                    let is_home = section == NavSection::Chat;
+                    let dot = is_home.then_some(chat_dot).flatten();
+                    crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
+                        .when(selected && is_home, |row| {
+                            row.text_color(rush.text)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                        })
+                        .on_click(move |_, _, cx| {
+                            app_state.update(cx, |s, cx| s.navigate(section, cx));
+                        })
+                        .child(sidebar_icon(Icon::new(item.icon), &rush))
+                        .child(div().flex_1().min_w_0().truncate().child(section.label()))
+                        .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
+                        .into_any_element()
+                }),
+        )
+        .when_some(direct, |column, file| {
             let app_state = app_state.clone();
-            // On Home the open bot or group further down holds the selection fill, so the sidebar
-            // marks one place at a time; Home itself keeps a strong label.
-            let is_home = section == NavSection::Chat;
-            let dot = is_home.then_some(chat_dot).flatten();
-            crate::theme::sidebar_row(item.id, selected && !is_home, &rush)
-                .when(selected && is_home, |row| {
-                    row.text_color(rush.text)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                })
-                .on_click(move |_, _, cx| {
-                    app_state.update(cx, |s, cx| s.navigate(section, cx));
-                })
-                .child(sidebar_icon(Icon::new(item.icon), &rush))
-                .child(div().flex_1().min_w_0().truncate().child(section.label()))
-                .when_some(dot, |row, tone| row.child(status_dot(tone, &rush)))
-                .into_any_element()
-        }))
+            let icon =
+                crate::views::composer::kind_icon(state.file_kind(&file.space_id, &file.path));
+            let name = crate::models::spaces::file_name(&file.path).to_owned();
+            column.child(
+                crate::theme::sidebar_row("nav-open-file", state.file_host_active(), &rush)
+                    .on_click(move |_, _, cx| {
+                        app_state.update(cx, |state, cx| {
+                            if state.file_page.is_some() {
+                                state.show_section(NavSection::Spaces, cx);
+                            }
+                        });
+                    })
+                    .child(sidebar_icon(Icon::new(icon), &rush))
+                    .child(div().flex_1().min_w_0().truncate().child(name)),
+            )
+        })
         .into_any_element()
 }
 

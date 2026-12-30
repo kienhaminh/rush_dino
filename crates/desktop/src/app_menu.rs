@@ -56,7 +56,7 @@ pub fn key_bindings() -> Vec<KeyBinding> {
     ]
 }
 
-pub fn app_menus() -> Vec<Menu> {
+pub fn app_menus(plugins: &crate::models::plugins::PluginsData) -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
             MenuItem::action(format!("About {APP_NAME}"), About),
@@ -86,18 +86,34 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
-        Menu::new("View").items([
-            MenuItem::action("Toggle Sidebar", ToggleSidebar),
-            MenuItem::action("Toggle Browser", ToggleBrowser),
-        ]),
-        Menu::new("Go").items([
-            MenuItem::action("Home", GoHome),
-            MenuItem::action("Brain", GoBrain),
-            MenuItem::action("Channels", GoChannels),
-            MenuItem::action("My Space", GoSpaces),
-            MenuItem::action("Plugins", GoPlugins),
-            MenuItem::action("Board", GoBoard),
-        ]),
+        Menu::new("View").items(
+            [
+                Some(MenuItem::action("Toggle Sidebar", ToggleSidebar)),
+                plugins
+                    .view_enabled("browser")
+                    .then(|| MenuItem::action("Toggle Browser", ToggleBrowser)),
+            ]
+            .into_iter()
+            .flatten(),
+        ),
+        Menu::new("Go").items(
+            [
+                Some(MenuItem::action("Home", GoHome)),
+                Some(MenuItem::action("Brain", GoBrain)),
+                plugins
+                    .view_enabled("telegram")
+                    .then(|| MenuItem::action("Channels", GoChannels)),
+                plugins
+                    .view_enabled("space")
+                    .then(|| MenuItem::action("My Space", GoSpaces)),
+                Some(MenuItem::action("Plugins", GoPlugins)),
+                plugins
+                    .view_enabled("board")
+                    .then(|| MenuItem::action("Board", GoBoard)),
+            ]
+            .into_iter()
+            .flatten(),
+        ),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Zoom", Zoom),
@@ -128,7 +144,7 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
-    cx.set_menus(app_menus());
+    cx.set_menus(app_menus(&Default::default()));
 }
 
 #[cfg(test)]
@@ -174,8 +190,53 @@ mod tests {
     }
 
     #[test]
+    fn disabled_views_leave_their_menu_without_removing_plugins() {
+        use crate::models::plugins::{PluginRecord, PluginsData, PluginsLoad};
+        let mut plugins = PluginsData::default();
+        plugins.items = PluginsLoad::Ready(vec![PluginRecord {
+            built_in: true,
+            source: "catalog".into(),
+            installed: true,
+            enabled: false,
+            views: vec![
+                "board".into(),
+                "space".into(),
+                "telegram".into(),
+                "browser".into(),
+            ],
+            ..Default::default()
+        }]);
+        let mut actions = Vec::new();
+        for menu in app_menus(&plugins) {
+            menu_actions(&menu.items, &mut actions);
+        }
+        assert!(actions.contains(&GoPlugins.name()));
+        assert!(actions.contains(&GoHome.name()));
+        for hidden in [
+            GoBoard.name(),
+            GoSpaces.name(),
+            GoChannels.name(),
+            ToggleBrowser.name(),
+        ] {
+            assert!(!actions.contains(&hidden));
+        }
+    }
+
+    #[test]
     fn every_shortcut_is_reachable_from_a_menu() {
-        let menus = app_menus();
+        use crate::models::plugins::{PluginRecord, PluginsData, PluginsLoad};
+        let mut plugins = PluginsData::default();
+        plugins.items = PluginsLoad::Ready(vec![PluginRecord {
+            built_in: true,
+            source: "catalog".into(),
+            installed: true,
+            enabled: true,
+            views: ["board", "space", "telegram", "browser"]
+                .map(String::from)
+                .into(),
+            ..Default::default()
+        }]);
+        let menus = app_menus(&plugins);
         let names: Vec<_> = menus.iter().map(|m| m.name.as_ref()).collect();
         assert_eq!(names, [APP_NAME, "File", "Edit", "View", "Go", "Window"]);
         assert!(matches!(

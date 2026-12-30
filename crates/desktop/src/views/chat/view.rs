@@ -753,7 +753,7 @@ impl ChatView {
                 message,
                 move |state, ok, cx| {
                     if ok {
-                        state.refresh_board(cx);
+                        state.refresh_tasks(cx);
                     }
                     cx.defer(move |cx| {
                         let _ = handle.update(cx, |_, window, cx| {
@@ -1149,7 +1149,7 @@ impl Render for ChatView {
                             });
                         })
                         .children(pinned_status)
-                        .children(crate::views::board::question_menu(
+                        .children(crate::views::tasks::question_menu(
                             &self.app_state,
                             &self.composer,
                             cx,

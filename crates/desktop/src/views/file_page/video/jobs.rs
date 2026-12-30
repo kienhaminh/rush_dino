@@ -523,7 +523,7 @@ impl FilePage {
 
     pub(super) fn refresh_video_library(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api(cx) else { return };
-        if self.video.refreshing {
+        if self.video.refreshing || !self.app_state.read(cx).plugins.view_enabled("space") {
             return;
         }
         self.video.refreshing = true;

@@ -51,8 +51,16 @@ pub fn hovered_web_link(cx: &App) -> Option<String> {
     cx.try_global::<HoveredWebLink>().and_then(|s| s.0.clone())
 }
 
+fn browser_enabled(cx: &App) -> bool {
+    crate::browser::AVAILABLE
+        && cx
+            .try_global::<LinkTarget>()
+            .and_then(|target| target.0.upgrade())
+            .is_some_and(|state| state.read(cx).plugins.view_enabled("browser"))
+}
+
 pub fn open_in_built_in_browser(href: &str, cx: &mut App) {
-    if !crate::browser::AVAILABLE {
+    if !browser_enabled(cx) {
         let _ = open::that(href);
         return;
     }
@@ -73,23 +81,29 @@ pub fn open_external_link(href: &str) {
 pub fn web_link_context_menu(
     menu: crate::theme::menu::Menu,
     href: String,
+    cx: &App,
 ) -> crate::theme::menu::Menu {
     use crate::theme::menu::{Menu, MenuItem};
     let built_in_url = href.clone();
     let external_url = href.clone();
     let copy_url = href;
-    let open_in = Menu::default()
-        .item(
-            MenuItem::new("Built-in Browser")
-                .on_click(move |_, _, cx| open_in_built_in_browser(&built_in_url, cx)),
-        )
-        .item(MenuItem::new("External Browser").on_click(move |_, _, _| {
-            open_external_link(&external_url);
-        }));
-    menu.submenu("Open in", open_in)
-        .item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_url.clone()));
-        }))
+    let external = MenuItem::new("External Browser").on_click(move |_, _, _| {
+        open_external_link(&external_url);
+    });
+    let menu = if browser_enabled(cx) {
+        let open_in = Menu::default()
+            .item(
+                MenuItem::new("Built-in Browser")
+                    .on_click(move |_, _, cx| open_in_built_in_browser(&built_in_url, cx)),
+            )
+            .item(external);
+        menu.submenu("Open in", open_in)
+    } else {
+        menu.item(external)
+    };
+    menu.item(MenuItem::new("Copy Link").on_click(move |_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_url.clone()));
+    }))
 }
 
 #[derive(Clone)]

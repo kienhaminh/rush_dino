@@ -624,7 +624,11 @@ pub struct Composer {
 }
 
 /// How far Spaces have loaded for the @ menu: the list, and how many Spaces and file trees.
-fn mention_spaces_key(spaces: &crate::models::spaces::SpacesData) -> (bool, usize, usize) {
+fn mention_spaces_key(state: &AppState) -> (bool, usize, usize) {
+    if !state.plugins.view_enabled("space") {
+        return (false, 0, 0);
+    }
+    let spaces = &state.spaces;
     let trees = spaces
         .trees
         .values()
@@ -671,9 +675,7 @@ impl Composer {
             },
         );
         let spaces_sub = cx.observe(&app_state, |this: &mut Self, state, cx| {
-            if this.mention.is_some()
-                && mention_spaces_key(&state.read(cx).spaces) != this.mention_spaces
-            {
+            if this.mention.is_some() && mention_spaces_key(state.read(cx)) != this.mention_spaces {
                 this.refresh_mention(cx);
                 cx.notify();
             }
@@ -1402,12 +1404,16 @@ impl Composer {
         if query.is_some() {
             self.app_state
                 .update(cx, |state, cx| state.ensure_spaces(cx));
-            self.mention_spaces = mention_spaces_key(&self.app_state.read(cx).spaces);
+            self.mention_spaces = mention_spaces_key(self.app_state.read(cx));
         }
         self.mention = query.map(|(at, query)| {
             let state = self.app_state.read(cx);
             let list = mention::with_members(
-                mention_items(&state.spaces, query),
+                if state.plugins.view_enabled("space") {
+                    mention_items(&state.spaces, query)
+                } else {
+                    Default::default()
+                },
                 &self.group_members,
                 &state.agents,
                 query,

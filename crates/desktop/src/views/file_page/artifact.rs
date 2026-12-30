@@ -84,7 +84,7 @@ pub(crate) fn open_artifact(
     let space = canonical_space_id(space);
     let app = state.read(cx);
     let kind = app.file_kind(space, path);
-    if !space_relative_path(path) || !kind.opens_as_page() {
+    if !space_relative_path(path) || !app.plugins.file_enabled(kind) || !kind.opens_as_page() {
         return false;
     }
     let direct = app.active_section == NavSection::Chat;

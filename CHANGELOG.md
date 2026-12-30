@@ -4,31 +4,27 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
-* Tools: File, team, and Space actions now share fewer tools.
-
-* Help: Bots consult the online RushDino documentation for app instructions.
-
-* Space: Bots load document and page authoring guidance on demand.
-
-* Plugins: Enable built-in tools, skills and views together across your workspace.
-
-* Board: Track personal work in Backlog and assign it later from chat.
-
-* Tools: Bots run Git and GitHub CLI commands directly in Bash.
-
 * Chat: An animated avatar replaces the default Thinking label.
 
 * Chat: Bots describe their current step in your language during longer tasks.
 
 * Desktop: Preview files, play videos with overlay controls, and open artifacts alongside chat.
 * Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
+* Files: Open linked documents, designs, songs and videos with the Space browser off.
+* Board: Track personal work in Backlog and assign it later from chat.
 * Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
+* Skills: Search recognizes English word variants and prioritizes more specific matches.
+
+* Plugins: Enable built-in tools, skills and views together across your workspace.
+* Chat: Review task submissions even with Board hidden.
+
+* Space: Bots load document and page authoring guidance on demand.
+* Help: Bots consult the online RushDino documentation for app instructions.
+* Chat: Answer optional choices whenever you like without blocking the bot.
+* Tools: Bots run Git and GitHub CLI commands directly in Bash.
+* Tools: File, team, and Space actions now share fewer tools.
 
 * Connectors: MCP servers now require Streamable HTTP instead of legacy HTTP+SSE.
-
-* Chat: Answer optional choices whenever you like without blocking the bot.
-
-* Skills: Search recognizes English word variants and prioritizes more specific matches.
 
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
 

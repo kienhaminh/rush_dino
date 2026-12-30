@@ -114,7 +114,7 @@ impl FilePage {
                         .child(line)
                 }))
                 .into_any_element()
-        } else {
+        } else if self.app_state.read(cx).plugins.view_enabled("space") {
             trail(
                 &folder,
                 title,
@@ -126,6 +126,8 @@ impl FilePage {
                 },
             )
             .into_any_element()
+        } else {
+            title
         };
         let KindActions { tools, named } = self.kind_actions(rush, cx);
         window_drag(h_flex().id("file-header"))
@@ -221,6 +223,7 @@ impl FilePage {
     /// The bots at work in the file now.
     fn faces(&self, cx: &App) -> Option<AnyElement> {
         let state = self.app_state.read(cx);
+        state.plugins.view_enabled("space").then_some(())?;
         let here = state.spaces.presence.get(&self.space_id)?;
         let mut faces = here
             .iter()

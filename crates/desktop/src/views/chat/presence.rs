@@ -203,9 +203,10 @@ impl BotPresence {
 fn tool_status_label(tool: &str) -> String {
     match tool.trim() {
         "web_search" => "Searching the web".to_owned(),
-        "web_fetch" | "browser" => "Checking a web page".to_owned(),
-        "read" | "glob" | "grep" | "view_image" | "skill_load" | "context_source"
-        | "channel_history" => "Reading files".to_owned(),
+        "web_fetch" | "browser_user" | "browser" => "Checking a web page".to_owned(),
+        "history" | "channel_history" => "Reading messages".to_owned(),
+        "skills" | "skill_load" => "Checking skills".to_owned(),
+        "read" | "glob" | "grep" | "view_image" | "context_source" => "Reading files".to_owned(),
         "edit" | "write" => "Editing files".to_owned(),
         "video" => "Working on a video".to_owned(),
         "bash" => "Running a command".to_owned(),

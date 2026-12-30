@@ -270,9 +270,14 @@ impl RootShell {
     ) -> AnyElement {
         let app_state = self.app_state.clone();
         match section {
-            NavSection::Chat => self.ensure_chat_view(window, cx).into_any_element(),
+            NavSection::Chat => crate::views::tasks::chat_with_review(
+                self.ensure_chat_view(window, cx).into_any_element(),
+                &app_state,
+                window,
+                cx,
+            ),
             NavSection::Groups => self.ensure_groups_view(window, cx).into_any_element(),
-            NavSection::Board => crate::views::board::render(&app_state, window, cx),
+            NavSection::Board => crate::views::tasks::render_board(&app_state, window, cx),
             NavSection::Brain => self
                 .brain_view
                 .get_or_insert_with(|| cx.new(|cx| BrainView::new(app_state, window, cx)))

@@ -35,7 +35,7 @@ const SHEET_INSET: gpui::Pixels = px(8.0);
 pub fn nav_row(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     let rush = cx.rush_theme().on_frame();
     let state = app_state.read(cx);
-    let count = state.needs_you.len();
+    let count = state.needs_you_count();
     if count == 0 {
         return None;
     }
@@ -98,7 +98,7 @@ fn row_text(request: &InputRequest) -> (String, Option<String>) {
 pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement> {
     let rush = *cx.rush_theme();
     let state = app_state.read(cx);
-    if !state.needs_you_open || state.needs_you.is_empty() {
+    if !state.needs_you_open || state.needs_you_count() == 0 {
         return None;
     }
     let now = chrono::Utc::now();
@@ -109,6 +109,7 @@ pub fn render_sheet(app_state: &Entity<AppState>, cx: &App) -> Option<AnyElement
         .map(|(index, request)| {
             render_row(app_state, state, request, index, (20.0, 8.0), now, rush, cx)
         })
+        .chain(crate::views::tasks::inbox_rows(app_state, cx))
         .collect();
     let count = rows.len();
     let close = app_state.clone();

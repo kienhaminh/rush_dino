@@ -832,12 +832,12 @@ fn code_actions(language: Option<&str>, code: &str) -> PartActions {
 fn image_actions(source: &str) -> PartActions {
     let openable = is_openable_message_link(source);
     let link = source.to_owned();
-    PartActions::new("Image", move |menu, _, _| {
+    PartActions::new("Image", move |menu, _, cx| {
         let link_copy = link.clone();
         let link_open = link.clone();
         if openable {
             if crate::views::links::is_web_url(&link_open) {
-                crate::views::links::web_link_context_menu(menu, link_open)
+                crate::views::links::web_link_context_menu(menu, link_open, cx)
             } else {
                 menu.item(MenuItem::new("Open Link").on_click(move |_, _, cx| {
                     crate::views::links::open_message_link(&link_open, cx);
@@ -1436,8 +1436,8 @@ fn render_link_attachment_bubble(
                     )
                     .child(text);
                 if is_web {
-                    row.context_menu(move |menu, _, _| {
-                        crate::views::links::web_link_context_menu(menu, menu_href.clone())
+                    row.context_menu(move |menu, _, cx| {
+                        crate::views::links::web_link_context_menu(menu, menu_href.clone(), cx)
                     })
                     .into_any_element()
                 } else {

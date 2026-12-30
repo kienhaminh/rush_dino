@@ -294,8 +294,8 @@ fn render_operator_file_chip(
                 .hover_bg(rush.fill)
                 .on_click(move |_, _, cx| crate::views::links::open_message_link(&href, cx));
             if is_web {
-                chip.context_menu(move |menu, _, _| {
-                    crate::views::links::web_link_context_menu(menu, menu_href.clone())
+                chip.context_menu(move |menu, _, cx| {
+                    crate::views::links::web_link_context_menu(menu, menu_href.clone(), cx)
                 })
                 .into_any_element()
             } else {

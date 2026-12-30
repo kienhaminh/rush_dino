@@ -84,7 +84,7 @@ pub fn render_inspector(view: &ChatView, cx: &mut Context<ChatView>) -> AnyEleme
                 .into_any_element(),
         );
     }
-    {
+    if app_state.plugins.view_enabled("telegram") {
         let bot_id = active_bot_id.clone();
         let bot_name = bot_name.clone();
         settings.push(

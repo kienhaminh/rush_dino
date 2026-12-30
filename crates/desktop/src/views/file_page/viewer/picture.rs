@@ -99,6 +99,7 @@ impl FilePage {
     /// The pictures of this one's folder in the list's order, and which one this is.
     fn neighbours(&self, cx: &gpui::App) -> Option<(Vec<String>, usize)> {
         let state = self.app_state.read(cx);
+        state.plugins.view_enabled("space").then_some(())?;
         let tree = state.spaces.trees.get(&self.space_id)?.ready()?;
         let folder = parent_path(&self.path);
         let mut paths: Vec<String> = tree

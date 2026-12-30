@@ -1,4 +1,3 @@
-pub(crate) mod board;
 pub mod brain;
 pub mod browser;
 pub mod channels;
@@ -13,6 +12,7 @@ pub mod links;
 pub mod plugins;
 pub mod settings;
 pub mod spaces;
+pub(crate) mod tasks;
 
 pub use brain::BrainView;
 pub use browser::BrowserPane;

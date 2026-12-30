@@ -84,7 +84,7 @@ impl AppState {
                     let items = sorted_needs_you(items);
                     if state.needs_you != items {
                         state.needs_you = items;
-                        if state.needs_you.is_empty() {
+                        if state.needs_you_count() == 0 {
                             state.needs_you_open = false;
                         }
                         changed = true;
@@ -112,7 +112,7 @@ impl AppState {
     }
 
     pub(crate) fn toggle_needs_you(&mut self, cx: &mut Context<Self>) {
-        self.needs_you_open = !self.needs_you_open && !self.needs_you.is_empty();
+        self.needs_you_open = !self.needs_you_open && self.needs_you_count() > 0;
         if self.needs_you_open {
             self.refresh_needs_you(cx);
         }
@@ -134,7 +134,7 @@ impl AppState {
     ) {
         self.needs_you
             .retain(|request| request.request_id != request_id);
-        if self.needs_you.is_empty() {
+        if self.needs_you_count() == 0 {
             self.needs_you_open = false;
         }
         self.resolve_input_request(request_id, values, cx);

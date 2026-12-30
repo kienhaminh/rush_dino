@@ -173,14 +173,7 @@ pub(super) fn capture(
             FileCursor {
                 bot_id: "build-lead".to_owned(),
                 active: true,
-                doing: Some(step(
-                    16,
-                    CursorAction::Run,
-                    "enqueue_local_render",
-                    None,
-                    None,
-                    true,
-                )),
+                doing: Some(step(16, CursorAction::Run, "video", None, None, true)),
                 at: None,
                 area: None,
             },

@@ -1,4 +1,4 @@
-//! Kanban projection with revision-bound operator review.
+//! Shared task details and review. The inbox and the optional Board poll independently.
 
 mod model;
 mod review;
@@ -26,15 +26,13 @@ use crate::{
 use self::model::{Origin, Status, Task, delivery_label, file_label, lane, preview, same_request};
 
 #[derive(Default)]
-pub(crate) struct Board {
+pub(crate) struct TaskFeed {
     tasks: Option<Vec<Task>>,
-    questions: Vec<Task>,
-    loading_questions: bool,
     loading: bool,
     error: Option<String>,
     selected: Option<String>,
     show_brief: bool,
-    columns: [Column; 6],
+    columns: [Column; 7],
     review_epoch: u64,
     show_history: bool,
     show_cancelled: bool,
@@ -46,7 +44,7 @@ struct Column {
     extra_cards: usize,
 }
 
-impl Board {
+impl TaskFeed {
     fn selected_task(&self) -> Option<&Task> {
         let id = self.selected.as_ref()?;
         self.tasks.as_ref()?.iter().find(|t| &t.task_id == id)
@@ -69,6 +67,7 @@ impl Board {
             && let Some(old) = self.tasks.iter_mut().flatten().find(|t| &t.task_id == id)
             && old.revision == next.revision
             && old.status == next.status
+            && old.mode == next.mode
             && old.review_mode == next.review_mode
             && old.reviewer_bot_id == next.reviewer_bot_id
         {
@@ -86,45 +85,64 @@ impl Board {
 }
 
 impl AppState {
-    pub(crate) fn refresh_board(&mut self, cx: &mut Context<Self>) {
-        let Some(api) = self.api.clone() else {
-            return;
-        };
+    fn task_feed(&self) -> &TaskFeed {
+        if self.active_section == NavSection::Board {
+            &self.board
+        } else {
+            &self.task_inbox
+        }
+    }
+
+    fn task_feed_mut(&mut self, board: bool) -> &mut TaskFeed {
+        if board {
+            &mut self.board
+        } else {
+            &mut self.task_inbox
+        }
+    }
+
+    fn active_tasks_mut(&mut self) -> &mut TaskFeed {
+        self.task_feed_mut(self.active_section == NavSection::Board)
+    }
+
+    pub(crate) fn needs_you_count(&self) -> usize {
+        self.needs_you.len() + self.inbox_tasks().count()
+    }
+
+    fn inbox_tasks(&self) -> impl Iterator<Item = &Task> {
+        self.task_inbox.tasks.iter().flatten().filter(|task| {
+            task.user_review()
+                || (task.status == Status::Waiting
+                    && task
+                        .question_id
+                        .as_ref()
+                        .is_some_and(|id| !self.needs_you.iter().any(|req| &req.request_id == id)))
+        })
+    }
+
+    pub(crate) fn refresh_tasks(&mut self, cx: &mut Context<Self>) {
+        self.poll_tasks(false, cx);
+        if self.active_section == NavSection::Board && self.plugins.view_enabled("board") {
+            self.poll_tasks(true, cx);
+        }
+    }
+
+    fn poll_tasks(&mut self, board: bool, cx: &mut Context<Self>) {
+        let Some(api) = self.api.clone() else { return };
         let generation = self.connection_generation;
-        // Chat and Board requests can overlap when navigating between them.
-        if self.active_section == NavSection::Chat {
-            if self.board.loading_questions {
-                return;
-            }
-            self.board.loading_questions = true;
-            self.spawn_tokio(
-                cx,
-                async move { api.get::<Vec<Task>>("/api/tasks?view=questions").await },
-                move |state, result, _| {
-                    if state.connection_generation != generation {
-                        return;
-                    }
-                    state.board.loading_questions = false;
-                    if let Ok(questions) = result {
-                        state.board.questions = questions;
-                    }
-                },
-            );
+        let feed = self.task_feed_mut(board);
+        if feed.loading {
             return;
         }
-        if self.active_section != NavSection::Board || self.board.loading {
-            return;
+        feed.loading = true;
+        let epoch = feed.review_epoch;
+        let detail = feed.missing_detail().map(str::to_owned);
+        let view = if board { "board" } else { "questions" };
+        let mut path = format!("/api/tasks?view={view}");
+        if let Some(id) = &detail {
+            path.push_str("&detail=");
+            path.push_str(&crate::client::ApiClient::path_segment(id));
         }
-        self.board.loading = true;
-        let epoch = self.board.review_epoch;
-        let detail = self.board.missing_detail().map(str::to_owned);
-        let path = match detail.as_deref() {
-            Some(id) => format!(
-                "/api/tasks?view=board&detail={}",
-                crate::client::ApiClient::path_segment(id)
-            ),
-            None => "/api/tasks?view=board".to_owned(),
-        };
         self.spawn_tokio(
             cx,
             async move { api.get::<Vec<Task>>(&path).await },
@@ -132,9 +150,10 @@ impl AppState {
                 if state.connection_generation != generation {
                     return;
                 }
-                state.board.loading = false;
-                if epoch != state.board.review_epoch {
-                    state.refresh_board(cx);
+                let feed = state.task_feed_mut(board);
+                feed.loading = false;
+                if epoch != feed.review_epoch {
+                    state.refresh_tasks(cx);
                     return;
                 }
                 match result {
@@ -145,17 +164,19 @@ impl AppState {
                         {
                             task.detailed = true;
                         }
-                        state.board.replace_tasks(tasks);
+                        feed.replace_tasks(tasks);
+                        if feed.selected_task().is_none() {
+                            feed.selected = None;
+                        }
                         // Selection may have changed or completed while the poll was in flight.
-                        if state
-                            .board
+                        if feed
                             .missing_detail()
                             .is_some_and(|id| Some(id) != detail.as_deref())
                         {
-                            state.refresh_board(cx);
+                            state.refresh_tasks(cx);
                         }
                     }
-                    Err(error) => state.board.error = Some(error.message),
+                    Err(error) => feed.error = Some(error.message),
                 }
             },
         );
@@ -186,9 +207,10 @@ pub(crate) fn question_menu(
     let state = app.read(cx);
     let scope = state.reply_scope();
     let mut options = state
-        .board
-        .questions
+        .task_inbox
+        .tasks
         .iter()
+        .flatten()
         .filter_map(|task| {
             let origin = task.origin.as_ref()?;
             if origin.channel != "desktop"
@@ -317,7 +339,14 @@ fn source_label(origin: &Origin, state: &AppState) -> String {
     }
 }
 
-fn task_row(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
+pub(crate) fn inbox_rows(app: &Entity<AppState>, cx: &App) -> Vec<AnyElement> {
+    app.read(cx)
+        .inbox_tasks()
+        .map(|task| task_row(app, task, true, cx))
+        .collect()
+}
+
+fn task_row(app: &Entity<AppState>, task: &Task, inbox: bool, cx: &App) -> AnyElement {
     let rush = *cx.rush_theme();
     let state = app.read(cx);
     let agent = state
@@ -346,7 +375,7 @@ fn task_row(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
                 .flex_wrap()
                 .type_size(TYPE_SECONDARY)
                 .text_color(rush.text_muted)
-                .child(name.to_owned())
+                .when(!task.tracking(), |row| row.child(name.to_owned()))
                 .when_some(task.delivery_status.as_deref(), |row, status| {
                     row.child(delivery_label(status))
                 })
@@ -359,7 +388,9 @@ fn task_row(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
         .border_1()
         .border_color(gpui::transparent_black())
         .focus_visible(move |s| s.border_color(rush.focus_edge()))
-        .child(render_bot_avatar(agent, &task.assignee_bot_id, 30., cx))
+        .when(!task.tracking(), |row| {
+            row.child(render_bot_avatar(agent, &task.assignee_bot_id, 30., cx))
+        })
         .child(summary)
         .child(state_label(task, &rush))
         .child(
@@ -367,17 +398,25 @@ fn task_row(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
                 .size(theme::ICON_MD)
                 .text_color(rush.icon),
         )
-        .on_click(move |_, _, cx| open_task(&app, &id, cx))
+        .on_click(move |_, _, cx| {
+            if inbox {
+                app.update(cx, |state, cx| {
+                    state.close_needs_you(cx);
+                    state.navigate(NavSection::Chat, cx);
+                });
+            }
+            open_task(&app, &id, cx)
+        })
         .into_any_element()
 }
 
 fn open_task(app: &Entity<AppState>, id: &str, cx: &mut App) {
     app.update(cx, |state, cx| {
-        state.board.selected = Some(id.to_owned());
-        state.board.show_brief = false;
-        state.board.show_history = false;
-        if state.board.missing_detail().is_some() {
-            state.refresh_board(cx);
+        state.active_tasks_mut().selected = Some(id.to_owned());
+        state.active_tasks_mut().show_brief = false;
+        state.active_tasks_mut().show_history = false;
+        if state.task_feed().missing_detail().is_some() {
+            state.refresh_tasks(cx);
         }
         cx.notify();
     })
@@ -417,22 +456,24 @@ fn task_card(app: &Entity<AppState>, task: &Task, cx: &App) -> AnyElement {
                 .text_color(rush.text)
                 .child(task.headline_for(name)),
         )
-        .child(
-            h_flex()
-                .w_full()
-                .gap_1p5()
-                .type_size(TYPE_SECONDARY)
-                .text_color(rush.text_muted)
-                .child(render_bot_avatar(agent, &task.assignee_bot_id, 22., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(name.unwrap_or("Unavailable bot").to_owned()),
-                ),
-        )
-        .when(task.state().0 != task.status.heading().0, |card| {
+        .when(!task.tracking(), |card| {
+            card.child(
+                h_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .type_size(TYPE_SECONDARY)
+                    .text_color(rush.text_muted)
+                    .child(render_bot_avatar(agent, &task.assignee_bot_id, 22., cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(name.unwrap_or("Unavailable bot").to_owned()),
+                    ),
+            )
+        })
+        .when(task.state().0 != task.column().heading().0, |card| {
             card.child(state_label(task, &rush))
         })
         .when_some(
@@ -484,12 +525,18 @@ fn kanban(app: &Entity<AppState>, tasks: &[Task], cx: &App) -> impl IntoElement 
         .overflow_x_scroll()
         .children(
             [
+                Status::Backlog,
                 Status::Todo,
                 Status::InProgress,
                 Status::Waiting,
                 Status::InReview,
                 last,
             ]
+            .into_iter()
+            .filter(|status| {
+                *status != Status::Backlog
+                    || tasks.iter().any(|task| task.column() == Status::Backlog)
+            })
             .map(|status| {
                 let index = status as usize;
                 let column = &board.columns[index];
@@ -620,8 +667,10 @@ fn task_detail(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(render_bot_avatar(agent, &task.assignee_bot_id, 26., cx))
-                    .child(div().min_w_0().type_size(TYPE_BODY).child(name.to_owned()))
+                    .when(!task.tracking(), |row| {
+                        row.child(render_bot_avatar(agent, &task.assignee_bot_id, 26., cx))
+                            .child(div().min_w_0().type_size(TYPE_BODY).child(name.to_owned()))
+                    })
                     .child(state_label(task, &rush)),
             )
             .child(facts),
@@ -655,7 +704,7 @@ fn task_detail(
             TextViewStyle::default(),
         )
     };
-    if state.board.loading && state.board.missing_detail().is_some() {
+    if state.task_feed().loading && state.task_feed().missing_detail().is_some() {
         body = body.child(loading_line("Loading result…", &rush));
     }
     let waiting = if task.question_id.is_some() {
@@ -760,7 +809,7 @@ fn task_detail(
         );
     }
     if task.reviews.iter().any(|r| r.revision < task.revision) {
-        let open = state.board.show_history;
+        let open = state.task_feed().show_history;
         let target = app.clone();
         body = body.child(
             theme::disclosure_row("board-history", "Review History", div(), open, &rush)
@@ -768,7 +817,7 @@ fn task_detail(
                 .focus_visible(move |s| s.bg(rush.selection))
                 .on_click(move |_, _, cx| {
                     target.update(cx, |state, cx| {
-                        state.board.show_history = !state.board.show_history;
+                        state.active_tasks_mut().show_history = !state.task_feed().show_history;
                         cx.notify();
                     })
                 }),
@@ -792,7 +841,7 @@ fn task_detail(
         }
     }
     if title != task.goal.trim() || !task.files.is_empty() {
-        let open = state.board.show_brief;
+        let open = state.task_feed().show_brief;
         let show = app.clone();
         let mut brief = v_flex().w_full().gap_2().child(
             theme::disclosure_row("board-brief", "Task Brief", div(), open, &rush)
@@ -800,7 +849,7 @@ fn task_detail(
                 .focus_visible(move |s| s.bg(rush.selection))
                 .on_click(move |_, _, cx| {
                     show.update(cx, |state, cx| {
-                        state.board.show_brief = !state.board.show_brief;
+                        state.active_tasks_mut().show_brief = !state.task_feed().show_brief;
                         cx.notify();
                     })
                 }),
@@ -847,7 +896,7 @@ fn task_detail(
                 v_flex()
                     .w_full()
                     .child(theme::detail_heading(heading, &rush))
-                    .children(related.map(|other| task_row(app, other, cx))),
+                    .children(related.map(|other| task_row(app, other, false, cx))),
             );
         }
     }
@@ -893,6 +942,7 @@ fn task_drawer(
                 .label(if group { "Open Group" } else { "Open Chat" })
                 .on_click(move |_, _, cx| {
                     app.update(cx, |state, cx| {
+                        state.active_tasks_mut().selected = None;
                         if group {
                             state.open_group_chat(conversation.clone(), cx);
                         } else if let Some(bot) = conversation.strip_prefix("desktop-peer:") {
@@ -914,7 +964,7 @@ fn task_drawer(
         "Close",
         move |_, cx| {
             close.update(cx, |state, cx| {
-                state.board.selected = None;
+                state.active_tasks_mut().selected = None;
                 cx.notify();
             });
         },
@@ -944,7 +994,40 @@ fn task_drawer(
         )
 }
 
-pub(crate) fn render(app: &Entity<AppState>, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn chat_with_review(
+    chat: AnyElement,
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let form = review::form(app, window, cx);
+    let state = app.read(cx);
+    let feed = &state.task_inbox;
+    let Some((task, tasks)) = feed.selected_task().zip(feed.tasks.as_deref()) else {
+        return chat;
+    };
+    div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .child(chat)
+        .child(
+            div()
+                .absolute()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .w(drawer_width(crate::shell::page_width(state, window)))
+                .child(task_drawer(app, task, tasks, form, cx)),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn render_board(
+    app: &Entity<AppState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let rush = *cx.rush_theme();
     let open = app.read(cx).board.selected_task().is_some();
     let share = theme::side_panel_share("board-inspector", open, window, cx);
@@ -991,7 +1074,7 @@ pub(crate) fn render(app: &Entity<AppState>, window: &mut Window, cx: &mut App) 
                 "board-retry",
                 "Couldn’t load tasks",
                 board.error.as_deref().unwrap_or_default(),
-                move |_, _, cx| app.update(cx, |s, cx| s.refresh_board(cx)),
+                move |_, _, cx| app.update(cx, |s, cx| s.refresh_tasks(cx)),
                 &rush,
             )
             .into_any_element()
@@ -1067,9 +1150,9 @@ mod tests {
 
     #[test]
     fn revision_change_invalidates_review_and_draft() {
-        let mut board = Board {
+        let mut board = TaskFeed {
             selected: Some("a".into()),
-            ..Board::default()
+            ..TaskFeed::default()
         };
         let mut draft = row("a", Some("old"));
         draft.status = Status::InReview;
@@ -1086,11 +1169,10 @@ mod tests {
     }
 
     #[test]
-    fn polling_keeps_only_the_open_result_and_leaves_chat_questions_alone() {
-        let mut board = Board {
+    fn polling_keeps_only_the_open_result() {
+        let mut board = TaskFeed {
             selected: Some("a".into()),
-            questions: vec![row("question", None)],
-            ..Board::default()
+            ..TaskFeed::default()
         };
         board.replace_tasks(vec![row("a", None)]);
         assert_eq!(board.missing_detail(), Some("a"));
@@ -1104,6 +1186,5 @@ mod tests {
         board.selected = Some("b".into());
         board.replace_tasks(vec![row("a", None), row("b", None)]);
         assert_eq!(board.missing_detail(), Some("b"));
-        assert_eq!(board.questions[0].task_id, "question");
     }
 }
