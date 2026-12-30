@@ -146,6 +146,23 @@ fn storage_config_defaults_to_local_and_round_trips_s3() {
 }
 
 #[test]
+fn invalid_setting_names_the_file_and_how_to_recover() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let input = "[agent]\nmax_iterations = 'invalid'\n";
+    std::fs::write(&path, input).unwrap();
+    let error = AppConfig::load_from_path(&path).unwrap_err().to_string();
+    for hint in [
+        "max_iterations",
+        &path.display().to_string(),
+        "rushdino init",
+    ] {
+        assert!(error.contains(hint), "{error}");
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), input);
+}
+
+#[test]
 fn a_saved_profile_of_a_removed_provider_is_named_and_left_in_place() {
     let home = tempfile::tempdir().expect("home");
     let path = home.path().join("config.toml");
