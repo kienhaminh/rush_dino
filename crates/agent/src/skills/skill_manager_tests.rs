@@ -204,13 +204,13 @@ fn discovers_enabled_plugin_skills_skips_disabled_and_prefers_local() {
     let plugins_dir = home.path().join("plugins");
     fs::create_dir_all(&skills_dir).unwrap();
     write_skill(
-        &plugins_dir.join("software-factory/skills"),
+        &plugins_dir.join("test-pack/skills"),
         "git-worktrees",
         "Plugin worktrees",
         "Use worktrees.",
     );
     write_skill(
-        &plugins_dir.join("software-factory/skills"),
+        &plugins_dir.join("test-pack/skills"),
         "shared-skill",
         "From plugin",
         "Plugin body.",
@@ -222,12 +222,12 @@ fn discovers_enabled_plugin_skills_skips_disabled_and_prefers_local() {
         "Hidden",
         "Hidden body.",
     );
-    fs::write(plugins_dir.join("disabled-pack/.disabled"), b"").unwrap();
 
     let manager = SkillManager::new(skills_dir);
+    manager.set_enabled_plugins(vec!["test-pack".into()]);
     let listed = manager.list().unwrap();
     let worktrees = listed.iter().find(|s| s.name == "git-worktrees").unwrap();
-    assert_eq!(worktrees.plugin_id.as_deref(), Some("software-factory"));
+    assert_eq!(worktrees.plugin_id.as_deref(), Some("test-pack"));
 
     let shared = listed.iter().find(|s| s.name == "shared-skill").unwrap();
     assert_eq!(shared.plugin_id, None);
@@ -238,6 +238,76 @@ fn discovers_enabled_plugin_skills_skips_disabled_and_prefers_local() {
     assert!(manager.search("hidden", 5).unwrap().is_empty());
     assert_eq!(
         manager.load("git-worktrees").unwrap().plugin_id.as_deref(),
-        Some("software-factory")
+        Some("test-pack")
     );
+}
+
+#[test]
+fn builtin_selection_follows_live_toggles_and_ignores_retired_cache_entries() {
+    let home = tempdir().unwrap();
+    let skills = SkillManager::new(home.path().join("skills"));
+    SkillManager::prepare_builtin_plugins(home.path()).unwrap();
+    write_skill(
+        &home.path().join("builtin-plugins/video/skills"),
+        "obsolete",
+        "Obsolete",
+        "old",
+    );
+    let peer = skills.clone();
+    let mut registry = crate::tool_registry::ToolRegistry::new();
+    registry.plugins = crate::tool_registry::PluginSelection::live(skills.enabled_plugins.clone());
+    skills.set_enabled_plugins(vec!["video".into()]);
+    let (turn, _) = crate::tool_registry::SessionToolContext::new(vec![]).for_turn(&registry);
+    assert!(!turn.is_disabled("video"));
+    assert!(peer.snapshot("video-editing").is_ok());
+    assert!(peer.snapshot("obsolete").is_err());
+    assert!(!peer.list().unwrap().iter().any(|s| s.name == "obsolete"));
+    skills.set_enabled_plugins(vec![]);
+    assert!(turn.is_disabled("video"));
+    assert!(!turn.is_disabled("tasks"));
+    assert!(peer.snapshot("video").is_err());
+    assert!(peer.search("video", 3).unwrap().is_empty());
+    assert!(peer.list().unwrap().is_empty());
+}
+
+#[test]
+fn english_skill_retrieval() {
+    let home = tempdir().unwrap();
+    rushdino_common::init::ensure_rushdino_dir_at(home.path()).unwrap();
+    SkillManager::prepare_builtin_plugins(home.path()).unwrap();
+    let skills = SkillManager::new(home.path().join("skills"));
+    skills.set_enabled_plugins(
+        rushdino_catalog::plugins::PLUGINS
+            .iter()
+            .map(|p| p.id.to_owned())
+            .collect(),
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut first, mut three, mut empty) = (0, 0, 0);
+    let start = std::time::Instant::now();
+    for line in include_str!("queries.tsv").lines() {
+        let (expected, query) = line.split_once('\t').unwrap();
+        assert!(seen.insert(query));
+        let rows = skills.search(query, 3).unwrap();
+        if rows.first().is_some_and(|s| s.name == expected) {
+            first += 1;
+        } else {
+            eprintln!(
+                "miss {query} -> {:?}",
+                rows.iter().map(|v| &v.name).collect::<Vec<_>>()
+            );
+        }
+        if rows.iter().any(|s| s.name == expected) {
+            three += 1;
+        }
+        if rows.is_empty() {
+            empty += 1;
+        }
+    }
+    eprintln!(
+        "skill search top1={first} top3={three} empty={empty} elapsed={:?}",
+        start.elapsed()
+    );
+    assert_eq!(seen.len(), 100);
+    assert!(first >= 78 && three >= 92 && empty <= 2);
 }

@@ -82,6 +82,7 @@ pub(super) struct StoredConnectionRow {
 }
 
 pub struct TelegramManager {
+    enabled: std::sync::atomic::AtomicBool,
     credentials_path: PathBuf,
     redactor: Arc<rushdino_security::SecretRedactor>,
     tokens: std::sync::RwLock<Option<HashMap<String, String>>>,
@@ -101,6 +102,7 @@ impl TelegramManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
+            enabled: std::sync::atomic::AtomicBool::new(true),
             credentials_path,
             redactor,
             tokens: std::sync::RwLock::new(None),
@@ -116,7 +118,38 @@ impl TelegramManager {
             Some(credentials.telegram_bot_tokens.clone());
     }
 
+    pub(crate) async fn set_plugin_enabled(&self, state: &AppState, enabled: bool) -> Result<()> {
+        if self
+            .enabled
+            .swap(enabled, std::sync::atomic::Ordering::AcqRel)
+            != enabled
+        {
+            if enabled {
+                if state
+                    .runtime
+                    .engine_background_enabled
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    self.start_all_workers(state).await?;
+                }
+            } else {
+                self.shutdown().await;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_enabled(&self) -> Result<()> {
+        if !self.enabled.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(rushdino_common::AppError::Validation(
+                "Telegram plugin is disabled".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn get_bot_token(&self, bot_id: &str) -> Result<Option<String>> {
+        self.require_enabled()?;
         if let Some(map) = self
             .tokens
             .read()
@@ -365,6 +398,17 @@ impl TelegramManager {
     }
 
     pub async fn start_all_workers(&self, state: &AppState) -> Result<()> {
+        if !crate::workspace_services::enabled_plugin_ids(&state.pool())
+            .await?
+            .iter()
+            .any(|id| id == "telegram")
+        {
+            self.enabled
+                .store(false, std::sync::atomic::Ordering::Release);
+            return Ok(());
+        }
+        self.enabled
+            .store(true, std::sync::atomic::Ordering::Release);
         let credentials = state.config_store().load_credentials()?;
         self.reload_tokens(&credentials);
         let rows: Vec<String> =

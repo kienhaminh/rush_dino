@@ -1,0 +1,10 @@
+{
+  "id": "video",
+  "name": "Video",
+  "version": "1.0.0",
+  "description": "Review footage, plan scripts, edit timelines and verify exports.",
+  "category": "media",
+  "skills": ["video", "video-script", "video-editing"],
+  "tools": ["video"],
+  "views": ["video"]
+}

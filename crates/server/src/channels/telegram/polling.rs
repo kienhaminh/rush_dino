@@ -114,6 +114,9 @@ impl TelegramManager {
 
     pub(super) async fn spawn_worker(&self, state: &AppState, agent_id: String) {
         let mut workers = self.workers.lock().await;
+        if self.require_enabled().is_err() {
+            return;
+        }
         if let Some(existing) = workers.remove(&agent_id) {
             existing.abort();
         }

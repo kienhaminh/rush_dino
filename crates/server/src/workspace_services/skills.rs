@@ -214,7 +214,13 @@ fn map_skill(config: &AppConfig, skill: Skill, used_by: Vec<SkillUser>) -> Skill
     let path = match skill.plugin_id.as_deref() {
         Some(plugin_id) => config
             .data_dir
-            .join("plugins")
+            .join(
+                if rushdino_common::plugins::find_plugin(plugin_id).is_some() {
+                    "builtin-plugins"
+                } else {
+                    "plugins"
+                },
+            )
             .join(plugin_id)
             .join("skills")
             .join(&skill.name)

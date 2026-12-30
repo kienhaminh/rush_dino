@@ -1,0 +1,10 @@
+{
+  "id": "board",
+  "name": "Board",
+  "version": "1.0.0",
+  "description": "Track tasks and inspect submissions in a Kanban view.",
+  "category": "productivity",
+  "skills": [],
+  "tools": [],
+  "views": ["board"]
+}

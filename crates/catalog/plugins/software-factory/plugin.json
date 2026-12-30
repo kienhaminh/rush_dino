@@ -2,9 +2,10 @@
   "id": "software-factory",
   "name": "Software Factory",
   "version": "1.0.0",
-  "description": "Coding agent delegation and isolated git worktree workflows.",
+  "description": "Debug software, design tests, review changes and isolate parallel coding work.",
   "category": "coding",
-  "skills": ["cli-delegation", "git-worktrees"],
+  "skills": ["software-development", "cli-delegation", "git-worktrees", "diagnosing-bugs", "testing", "code-review"],
   "connectors": [],
-  "botTemplates": []
+  "tools": [],
+  "views": []
 }

@@ -381,13 +381,15 @@ fn compile_plugins(out: &Path) {
 
         writeln!(
             code,
-            "    CatalogPlugin {{\n        id: {:?},\n        name: {:?},\n        version: {:?},\n        description: {:?},\n        category: {:?},\n        skills: &{:?},\n        manifest_json: {:?},\n        files: &[",
+            "    CatalogPlugin {{\n        id: {:?},\n        name: {:?},\n        version: {:?},\n        description: {:?},\n        category: {:?},\n        skills: &{:?},\n        tools: &{:?},\n        views: &{:?},\n        manifest_json: {:?},\n        files: &[",
             manifest.id,
             manifest.name,
             manifest.version,
             manifest.description,
             manifest.category,
             manifest.skills,
+            manifest.tools,
+            manifest.views,
             manifest_raw,
         )
         .unwrap();

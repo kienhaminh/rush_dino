@@ -19,7 +19,9 @@ pub(crate) use bots::{
     optional_bot_filter, persist_agent, resume_agent, send_direct_message, update_agent,
 };
 pub use bots::{AgentListItem, AgentRuntimeResponse};
-pub(crate) use plugins::{install_plugin, list_plugins, uninstall_plugin, update_plugin};
+pub(crate) use plugins::{
+    enabled_plugin_ids, install_plugin, list_plugins, uninstall_plugin, update_plugin,
+};
 pub use plugins::{InstallPluginRequest, PluginRecord, PluginsListResponse, UpdatePluginRequest};
 pub(crate) use routines::{
     create_loop, delete_loop, get_loop, list_loop_runs, list_loops, update_loop,
@@ -48,7 +50,10 @@ pub(crate) async fn offline_agent_manager(runtime: &RuntimeState) -> Result<Agen
 
 pub(crate) fn offline_skill_manager(state: &AppState) -> SkillManager {
     let config = state.config();
-    SkillManager::new(config.data_dir.join("skills"))
+    state
+        .runtime
+        .skills
+        .clone()
         .with_disabled(config.capabilities.disabled_skills.clone())
 }
 

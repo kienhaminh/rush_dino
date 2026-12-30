@@ -3,23 +3,15 @@
   "files": [
     {
       "path": "interactive-ui/SKILL.md",
-      "sha256": "7bda57ce09442194c49a38eb5e190946c9dbc85f96ccd1cbeb88edc09c0dabc6"
+      "sha256": "aebe35cbfb52487a02f628ba437f44885f05ead6e7404e2bb3a22bf0f1f8349c"
     },
     {
       "path": "manage-bots/SKILL.md",
-      "sha256": "bb875cbd38c28a195a160166cad002ae7a0eb0a0bf3d5dd665cdbd3d435bb7c5"
+      "sha256": "e34078844616d58b0b615aeddfeb56c6b0799083cc81c3b8920514fc407644be"
     },
     {
       "path": "skill-creator/SKILL.md",
-      "sha256": "25b658f11586443f34d7d33b2bc91b21b3b1e2acd2506e9b13b8dca1e153983b"
-    },
-    {
-      "path": "video/SKILL.md",
-      "sha256": "69c6b22613c4086fc57f73ba8054fed439194fdd59db2949c1b6632e795d73c1"
-    },
-    {
-      "path": "video/references/editing.md",
-      "sha256": "80ee93530be8879a358e16ac3ac8a36c48bb30cbdde04f6dca821c1cd9ef6d83"
+      "sha256": "c9656bc024dc4ba08678bec7776c51ce26f35c4b07fee216d262e3cc6e9fb402"
     }
   ]
 }

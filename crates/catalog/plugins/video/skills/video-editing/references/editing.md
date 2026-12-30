@@ -32,7 +32,7 @@ Take a position. Recommend what to keep and what to remove. If a meaningful chan
    Use measured changes of scale at a turn in the story, e.g. `"zoom":1.10` on one segment if the face stays clear. Keep a natural speaking rhythm. Keep the original speed if you cannot judge the resulting pace. Avoid arbitrary cuts and constant zooms.
 2. When frames are available, call `look` on the project to check framing, order, and clip boundaries. For `retouch`, compare the same moments before and after and change only requested settings.
 3. **Review before exporting:** check the full spoken draft in output time with `listen_audio` if supported, otherwise use available transcripts and measurements. Compare against your source notes, fix all defects together in a fresh project, and recheck changed passages. Aim for one MP4 export.
-4. Render via `space` → `enqueue_local_render` with a fresh `operation_id`, and poll `local_job_status` in the same chat until it returns the completed `result` path.
+4. Use `video` → `render` with a fresh `operation_id`. Resume pending calls with unchanged arguments in the same chat until the completed `result` path arrives.
 
 ## 3. Verify the saved MP4
 

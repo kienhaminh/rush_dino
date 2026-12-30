@@ -29,5 +29,5 @@ Each skill lives in its own folder under `~/.rushdino/skills/<name>/`:
 ## Test before finishing
 
 1. Save the skill cleanly (do not overwrite built-in or plugin-managed skills; create a user skill instead).
-2. Run `skill_search` with a realistic request and confirm the skill surfaces near the top.
-3. Run `skill_load` with the exact skill name and verify the frontmatter parses cleanly, instructions read clearly, and any referenced files exist and are readable.
+2. Call `skills` with `action: search` and a realistic `query` and confirm the skill surfaces near the top.
+3. Call `skills` with `action: load` and the exact skill `name` and verify the frontmatter parses cleanly, instructions read clearly, and any referenced files exist and are readable.

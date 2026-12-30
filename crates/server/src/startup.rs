@@ -224,6 +224,15 @@ impl ServerServices {
             client_gateway: runtime_state.client_gateway().clone(),
         });
 
+        let telegram_enabled = crate::workspace_services::enabled_plugin_ids(&state.pool())
+            .await?
+            .iter()
+            .any(|id| id == "telegram");
+        state
+            .telegram
+            .set_plugin_enabled(&state, telegram_enabled)
+            .await?;
+
         // A replacement owns the home lock. Retire the old foreground process's
         // admission lease before serving work. The launcher owns managed leases.
         if state.hosted_update.is_some() {

@@ -1,6 +1,6 @@
 ---
 name: visual-design
-description: Research, plan, build, critique, iterate, and hand off visual work including interfaces, websites, slides, documents, diagrams, charts, and graphics. Use for layout, typography, color, composition, art direction, accessibility, and visual verification.
+description: Research, plan, build, critique, iterate, and hand off visual work including interfaces, websites, slides, documents, diagrams, charts, posters, thumbnail graphics and brand assets. Use for layout, typography, color, composition, art direction, accessibility, and visual verification.
 metadata:
   category: design
   tags: visual, design, art direction, research, critique, iteration, handoff, review, ui, interface, presentation, slides, diagram, chart, graphic, typography, layout, accessibility
@@ -29,7 +29,7 @@ Make visual work clear, coherent, and fit for its audience, medium, and purpose.
 
 ## 4. Critique, iterate, and hand off
 
-- Render or open the actual artifact (`view_image`, `preview_html`, or `browser` screenshot) at representative narrow and wide sizes and relevant states. A file path alone is not visual proof.
+- Render or open the actual artifact (`view_image`, a local render via `bash`, or `browser_user` screenshot) at representative narrow and wide sizes and relevant states. A file path alone is not visual proof.
 - Check for clipping, overflow, collisions, weak contrast, misaligned spacing, unreadable type, distorted assets, and broken interactions.
 - When refining prior work, compare before and after at matched sizes, fix material issues, preserve what worked, and re-inspect the updated result.
 - For handoffs, share the chosen reference render, key tokens/constraints, and remaining tradeoffs, then verify the integrated result against the reference. Report what was visually checked and any unverified states.

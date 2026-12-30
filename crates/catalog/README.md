@@ -1,6 +1,6 @@
 # RushDino prompt and tool catalog
 
-Edit the files here and rebuild the server. Rust embeds prompt text, screen guides and official plugin bundles. The server syncs bundled skills separately from their published manifest.
+Edit the files here and rebuild the server. Rust embeds prompt text and built-in plugin bundles. The server syncs bundled skills separately from their published manifest.
 
 ## Prompts
 
@@ -32,7 +32,7 @@ permitted list. Searching a connector group returns candidates. A search by exac
 tool name loads its schema for that turn. New schemas append to the existing
 menu, keeping earlier definitions stable.
 
-The [tool directory](tools/) is the index. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations. For example, [artifact](tools/artifact.yaml) is registered by the server and implemented by [ArtifactTool](../server/src/agent_tools/artifact.rs).
+Core declarations live in [tools](tools/). Plugin declarations live in `plugins/<id>/tools/`. The build compiles both into one lookup and rejects duplicate names. [Agent registrations](../agent/src/tools/mod.rs) and [server registrations](../server/src/agent_tools/mod.rs) bind those tools to their implementations.
 
 ## Designing a tool
 
@@ -82,7 +82,7 @@ Ranking weights and the three-result limit are RushDino choices.
 
 ## Plugins and skills
 
-Each [official plugin](plugins/) declares its skills in `plugin.json`. Build and install use the same [manifest types](src/plugin_manifest.rs). The [bundled skill manifest](skills/manifest.json) supplies the file paths and checksums. Update it when changing a shipped skill.
+Each [built-in plugin](plugins/) declares its skills, tools and views in `plugin.json`. Place plugin workflows and their relative references under `plugins/<id>/skills/<name>/`. Only compiled manifests establish runtime tool ownership. Keep `default_enabled` in [plugins.rs](src/plugins.rs) aligned with the built-in set. Build and install use the same [manifest types](src/plugin_manifest.rs). The [bundled skill manifest](skills/manifest.json) supplies the file paths and checksums. Update it when changing a shipped skill.
 
 ## Editing and verification
 

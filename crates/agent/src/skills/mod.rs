@@ -115,6 +115,7 @@ struct DiskSkillsCache {
 pub struct SkillManager {
     skills_dir: PathBuf,
     plugins_dir: Option<PathBuf>,
+    pub(crate) enabled_plugins: Arc<RwLock<Vec<String>>>,
     /// Installed skills the live configuration leaves out of the prompt.
     disabled: Vec<String>,
     /// Cached on-disk skills, invalidated on `save`/`delete` or mtime change.
@@ -127,6 +128,7 @@ impl SkillManager {
         Self {
             skills_dir,
             plugins_dir,
+            enabled_plugins: Default::default(),
             disabled: Vec::new(),
             disk_cache: Arc::new(RwLock::new(None)),
         }
@@ -141,36 +143,54 @@ impl SkillManager {
         self.disabled.iter().any(|disabled| disabled == name)
     }
 
-    /// Enabled plugin `(plugin_id, plugin_skills_dir)` pairs, in sorted order.
-    fn enabled_plugin_skill_dirs(&self) -> Vec<(String, PathBuf)> {
-        let Some(plugins_dir) = &self.plugins_dir else {
-            return Vec::new();
-        };
-        let Ok(entries) = fs::read_dir(plugins_dir) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let Some(plugin_id) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            if skill_format::validate_name(&plugin_id).is_err() {
-                continue;
-            }
-            if path.join(".disabled").exists() {
-                continue;
-            }
-            let skills_subdir = path.join("skills");
-            if skills_subdir.is_dir() {
-                out.push((plugin_id, skills_subdir));
+    /// Publish the workspace selection to both discovery and live tool registries.
+    pub fn set_enabled_plugins(&self, mut ids: Vec<String>) {
+        ids.retain(|id| skill_format::validate_name(id).is_ok());
+        ids.sort();
+        ids.dedup();
+        *self
+            .enabled_plugins
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = ids;
+        self.invalidate_cache();
+    }
+
+    /// Materialize bundled references so read can resolve paths next to SKILL.md.
+    /// Keep this cache separate from external packages and user overrides.
+    pub fn prepare_builtin_plugins(home: &std::path::Path) -> Result<()> {
+        for plugin in rushdino_common::plugins::PLUGINS {
+            let root = home.join("builtin-plugins").join(plugin.id);
+            for file in plugin.files {
+                if !file.path.starts_with("skills/") {
+                    continue;
+                }
+                let path = root.join(file.path);
+                if fs::read(&path).as_deref().ok() != Some(file.contents) {
+                    fs::create_dir_all(path.parent().expect("bundled file parent"))?;
+                    rushdino_common::fs_atomic::write_atomic(&path, file.contents)?;
+                }
             }
         }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
+        Ok(())
+    }
+
+    fn enabled_plugin_skill_dirs(&self) -> Vec<(String, PathBuf)> {
+        let Some(root) = &self.plugins_dir else {
+            return Vec::new();
+        };
+        self.enabled_plugins
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|id| {
+                let base = if rushdino_common::plugins::find_plugin(id).is_some() {
+                    root.with_file_name("builtin-plugins")
+                } else {
+                    root.clone()
+                };
+                (id.clone(), base.join(id).join("skills"))
+            })
+            .collect()
     }
 
     pub fn load(&self, name: &str) -> Result<Skill> {
@@ -337,6 +357,11 @@ impl SkillManager {
             return Ok(Some((doc, path, bytes, None)));
         }
         for (plugin_id, root) in self.enabled_plugin_skill_dirs() {
+            if rushdino_common::plugins::find_plugin(&plugin_id)
+                .is_some_and(|p| !p.skills.contains(&name))
+            {
+                continue;
+            }
             if let Some((doc, path, bytes)) = Self::read_document_from_root(&root, name)? {
                 return Ok(Some((doc, path, bytes, Some(plugin_id))));
             }
@@ -424,6 +449,13 @@ impl SkillManager {
                                 continue;
                             }
                             let dir_name = entry.file_name().to_string_lossy().into_owned();
+                            if plugin_id
+                                .as_deref()
+                                .and_then(rushdino_common::plugins::find_plugin)
+                                .is_some_and(|p| !p.skills.contains(&dir_name.as_str()))
+                            {
+                                continue;
+                            }
                             if seen.contains(&dir_name) {
                                 continue;
                             }

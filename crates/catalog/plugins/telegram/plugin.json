@@ -1,0 +1,10 @@
+{
+  "id": "telegram",
+  "name": "Telegram",
+  "version": "1.0.0",
+  "description": "Prepare and verify Telegram messages and interactive choices.",
+  "category": "communication",
+  "skills": ["telegram-delivery"],
+  "tools": [],
+  "views": ["telegram"]
+}

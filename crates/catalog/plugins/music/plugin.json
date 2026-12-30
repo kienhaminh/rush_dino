@@ -1,0 +1,10 @@
+{
+  "id": "music",
+  "name": "Music",
+  "version": "1.0.0",
+  "description": "Compose and edit linked song projects.",
+  "category": "media",
+  "skills": ["song-authoring"],
+  "tools": ["music"],
+  "views": ["song"]
+}

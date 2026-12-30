@@ -49,6 +49,7 @@ fn parse_trusted_proxies(config: &AppConfig) -> Arc<[IpNet]> {
 }
 
 pub struct RuntimeState {
+    pub(crate) skills: rushdino_agent::SkillManager,
     pub(crate) refresh_lock: tokio::sync::Mutex<()>,
     /// Activation survives unavailable providers and engine swaps. Changed under refresh_lock.
     pub(crate) engine_background_enabled: std::sync::atomic::AtomicBool,
@@ -146,6 +147,7 @@ impl RuntimeState {
             initial_config.data_dir.join("blobs"),
         ));
         let catalogs = Arc::new(GatewayCatalogs::new(&initial_config));
+        let skills = rushdino_agent::SkillManager::new(initial_config.data_dir.join("skills"));
         let snapshot = Arc::new(ArcSwap::from_pointee(RuntimeSnapshot {
             config: initial_config,
             engine: None,
@@ -153,6 +155,7 @@ impl RuntimeState {
             trusted_proxies,
         }));
         Self {
+            skills,
             background_processes,
             browser,
             refresh_lock: tokio::sync::Mutex::new(()),

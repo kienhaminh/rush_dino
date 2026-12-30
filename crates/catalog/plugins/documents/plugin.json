@@ -1,0 +1,10 @@
+{
+  "id": "documents",
+  "name": "Documents",
+  "version": "1.0.0",
+  "description": "Create slides, work with Office files and spreadsheets, and inspect PDFs.",
+  "category": "productivity",
+  "skills": ["office-documents", "spreadsheets", "slide-decks"],
+  "tools": ["documents"],
+  "views": ["slides", "document", "spreadsheet", "pdf"]
+}

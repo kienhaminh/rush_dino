@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Plugins: Enable built-in tools, skills and views together across your workspace.
+
 * Board: Track personal work in Backlog and assign it later from chat.
 
 * Tools: Bots run Git and GitHub CLI commands directly in Bash.

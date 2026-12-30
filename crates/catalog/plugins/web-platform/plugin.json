@@ -5,6 +5,5 @@
   "description": "Modern HTML, CSS, accessibility, layout, and browser JavaScript guides.",
   "category": "development",
   "skills": ["modern-web-guidance"],
-  "connectors": [],
-  "botTemplates": []
+  "connectors": []
 }

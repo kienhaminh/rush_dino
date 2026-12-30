@@ -3,7 +3,7 @@ name: manage-bots
 description: Create RushDino teammates or teams and edit a bot's name, job title, duties, instructions, skills or settings. Verify saved profiles. Use when the operator wants a new teammate or a lasting change to an existing one.
 metadata:
   category: team
-  tags: bot, teammate, roster, create bot, update bot, edit bot, rename bot, tạo bot, sửa bot, đổi tên, đổi chức danh, đổi nghiệp vụ, tạo nhóm bot, chỉnh vai trò
+  tags: team role, bot, teammate, roster, create bot, update bot, edit bot, rename bot, tạo bot, sửa bot, đổi tên, đổi chức danh, đổi nghiệp vụ, tạo nhóm bot, chỉnh vai trò
 ---
 
 # Manage bots
@@ -14,7 +14,7 @@ Treat a new role like hiring for a recurring responsibility. Start from the oper
 
 Before a substantial creation or redesign, agree on the outcome, working approach, scope of independent decisions and when to involve the operator or another bot. A reply describing the work is context, not consent to save. Respect explicit discretion, already approved plans and clear routine edits. Do not ask twice. Keep one-off work in the current task. Use `tasks` for an independent assignment and private or group messages for questions.
 
-Use `manage_bots` with `action: list` to find the target and avoid unintended duplicates. Every bot follows the same access checks. Use the operator’s direct request. Keep project status, deliverables and temporary assignments on the Board or in Space, outside the bot profile. For edits, `get` the exact `bot_id` and keep `profile`, `system_prompt`, `temperament` and the top-level `revision`. Clarify only gaps that affect the target, work or authority. Skip writes when the profile already meets the request.
+Use `manage_bots` with `action: list` to find the target and avoid unintended duplicates. Every bot follows the same access checks. Use the operator’s direct request. Keep project status, deliverables and temporary assignments in the relevant task or conversation, outside the bot profile. For edits, `get` the exact `bot_id` and keep `profile`, `system_prompt`, `temperament` and the top-level `revision`. Clarify only gaps that affect the target, work or authority. Skip writes when the profile already meets the request.
 
 ## Suggest a specialist
 
@@ -63,7 +63,7 @@ State each duty once. Omit the generated identity, temperament and shared guidan
 - `create` with an unused lowercase ASCII `slug` (hyphens allowed), a personal `display_name` and a `team_role`. Keep defaults unless requested. Set permanent temperament only at creation.
 - `description` is one public line about when to involve the bot. Directory metadata stays out of its instructions.
 - `update` with `bot_id`, `expected_revision` from `get` and changed fields only. Replace the affected wording in place. Send each revised field in full, preserving unrelated text, language and examples. Clear fields only on explicit request.
-- Keep procedures in skills. Verify installed names with `skill_search`. Merge changes into comma-separated `profile.skills` and send the complete array.
+- Keep procedures in skills. Verify installed names with `skills` using `action: search`. Merge changes into comma-separated `profile.skills` and send the complete array.
 
 ## Verify
 

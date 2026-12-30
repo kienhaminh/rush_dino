@@ -117,11 +117,10 @@ async fn online_sync_installs_verifies_checksum_and_preserves_user_edits() {
         std::fs::read_to_string(catalog_skills_dir().join("manage-bots/SKILL.md")).unwrap()
     );
 
-    let video_path = home.path().join("skills/video/SKILL.md");
-    let video = std::fs::read_to_string(&video_path).unwrap();
-    let document = crate::skill_format::parse_installed("video", &video).unwrap();
-    assert!(document.frontmatter.description.contains("video"));
-    assert!(crate::skills::is_bundled("video"));
+    for name in ["video", "space-authoring"] {
+        assert!(!home.path().join("skills").join(name).exists());
+        assert!(!crate::skills::is_bundled(name));
+    }
 
     // Modify one skill locally; subsequent sync must preserve the user edit.
     let customized = "---\nname: manage-bots\ndescription: local\n---\ncustom";
@@ -145,6 +144,9 @@ async fn stale_catalog_does_not_shadow_plugins_or_publish_incomplete_skills() {
     let manifest = serde_json::json!({"files": [
         entry("modern-web-guidance/SKILL.md"),
         entry("verify-work/SKILL.md"),
+        entry("video/SKILL.md"),
+        entry("video/references/editing.md"),
+        entry("space-authoring/SKILL.md"),
         entry("z-sample/SKILL.md"),
         entry("z-sample/references/missing.md")
     ]});
@@ -219,4 +221,58 @@ async fn online_sync_does_not_fall_back_on_non_404_manifest_error() {
 
     primary_server.abort();
     fallback_server.abort();
+}
+
+#[test]
+fn plugin_migration_retires_pristine_skills_and_keeps_custom_video_references() {
+    let paths = [
+        "video/SKILL.md",
+        "video/references/editing.md",
+        "space-authoring/SKILL.md",
+    ];
+    for customized in [None, Some(paths[0]), Some(paths[1]), Some(paths[2])] {
+        let home = tempfile::tempdir().unwrap();
+        let skills = home.path().join("skills");
+        let mut manifest = BundledManifest::default();
+        for path in paths {
+            let file = skills.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "shipped").unwrap();
+            manifest
+                .files
+                .insert(path.to_owned(), sha256_hex(b"shipped"));
+        }
+        if let Some(path) = customized {
+            std::fs::write(skills.join(path), "custom").unwrap();
+        }
+        manifest.save(&skills).unwrap();
+        for _ in 0..2 {
+            ensure_bundled_core_skills(home.path()).unwrap();
+            assert!(BundledManifest::load(&skills).files.is_empty());
+            for path in paths {
+                let keep =
+                    customized.is_some_and(|p| p.split('/').next() == path.split('/').next());
+                assert_eq!(skills.join(path).exists(), keep, "{customized:?}: {path}");
+            }
+            if let Some(path) = customized {
+                assert_eq!(
+                    std::fs::read_to_string(skills.join(path)).unwrap(),
+                    "custom"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_catalog_plugin_skill_parses_with_its_declared_name() {
+    for plugin in rushdino_catalog::plugins::PLUGINS {
+        for name in plugin.skills {
+            let path = format!("skills/{name}/SKILL.md");
+            let file = plugin.files.iter().find(|file| file.path == path).unwrap();
+            let raw = std::str::from_utf8(file.contents).unwrap();
+            crate::skill_format::parse_installed(name, raw)
+                .unwrap_or_else(|err| panic!("{}/{path}: {err}", plugin.id));
+        }
+    }
 }

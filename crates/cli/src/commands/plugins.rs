@@ -13,12 +13,12 @@ pub struct PluginsArgs {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum PluginsAction {
-    /// List official catalog and installed plugins
+    /// List built-in catalog and installed plugins
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Install a plugin from the official catalog ID or a local directory path
+    /// Install a plugin from the built-in catalog ID or a local directory path
     Install {
         /// Catalog plugin ID (e.g. `software-factory`) or path to a folder containing `plugin.json`
         target: String,
@@ -37,7 +37,7 @@ pub enum PluginsAction {
         #[arg(long)]
         json: bool,
     },
-    /// Remove an installed plugin
+    /// Remove an installed plugin or disable one that is on by default
     Remove {
         id: String,
         #[arg(long)]
@@ -69,11 +69,17 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
                     (true, true) => "enabled".green(),
                     (true, false) => "disabled".yellow(),
                 };
+                let origin = if item["builtIn"] == true {
+                    "built-in"
+                } else {
+                    "local"
+                };
                 println!(
-                    "  {} ({}) {} {}",
+                    "  {} ({}) {} {} {}",
                     name.bold(),
                     id.dimmed(),
                     version.dimmed(),
+                    origin.dimmed(),
                     state
                 );
                 if !desc.is_empty() {
@@ -84,8 +90,10 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
         }
         PluginsAction::Install { target, json } => {
             let path = std::path::Path::new(&target);
-            let body = if path.exists() || target.contains('/') || target.contains('\\') {
-                json!({ "path": target })
+            let body = if rushdino_common::plugins::find_plugin(&target).is_some() {
+                json!({ "id": target })
+            } else if path.exists() || target.contains('/') || target.contains('\\') {
+                json!({ "path": path.canonicalize().unwrap_or_else(|_| path.to_owned()) })
             } else {
                 json!({ "id": target })
             };
@@ -94,7 +102,12 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
                 return print_json(&data);
             }
             let name = data["name"].as_str().unwrap_or(&target);
-            println!("{} installed plugin {}", "✔".green(), name.bold());
+            let suffix = if data["enabled"] == false {
+                " (disabled)"
+            } else {
+                ""
+            };
+            println!("{} installed plugin {}{suffix}", "✔".green(), name.bold());
         }
         PluginsAction::Enable { id, json } => {
             let data = client
@@ -127,7 +140,12 @@ pub async fn run(args: PluginsArgs) -> Result<()> {
             if json {
                 return print_json(&data);
             }
-            println!("{} removed plugin {}", "✔".green(), id.bold());
+            let action = if rushdino_common::plugins::default_enabled(&id) {
+                "disabled"
+            } else {
+                "removed"
+            };
+            println!("{} {action} plugin {}", "✔".green(), id.bold());
         }
     }
 

@@ -148,6 +148,9 @@ const RETIRED_SKILL_PATHS: &[&str] = &[
     "modern-web-guidance/guides/size-aware-styling.md",
     "modern-web-guidance/guides/typography.md",
     "product-marketing/SKILL.md",
+    "space-authoring/SKILL.md",
+    "video/SKILL.md",
+    "video/references/editing.md",
     "video-editing/SKILL.md",
     "video-understanding/SKILL.md",
     "visual-critique/SKILL.md",
@@ -513,10 +516,26 @@ fn retire_removed_skills(
 ) -> Result<(bool, usize)> {
     let mut changed = false;
     let mut retired_count = 0;
+    // Keep both halves of a customized video skill usable. Its entry point
+    // resolves editing.md relative to the old location.
+    let keep_video = RETIRED_SKILL_PATHS
+        .iter()
+        .filter(|p| p.starts_with("video/"))
+        .any(|path| {
+            let file = skills_dir.join(path);
+            file.exists()
+                && manifest
+                    .files
+                    .get(*path)
+                    .is_none_or(|hash| *hash != sha256_file(&file))
+        });
     for path in RETIRED_SKILL_PATHS {
         if let Some(retired_hash) = manifest.files.remove(*path) {
             let retired = skills_dir.join(path);
-            if retired.exists() && sha256_file(&retired) == retired_hash {
+            if !(keep_video && path.starts_with("video/"))
+                && retired.exists()
+                && sha256_file(&retired) == retired_hash
+            {
                 std::fs::remove_file(&retired)?;
                 if let Some(parent) = retired.parent() {
                     let _ = std::fs::remove_dir(parent);

@@ -17,7 +17,7 @@ Build native Rust/GPUI cards, calculators, dashboards, charts, tables, and diagr
 - **Data blocks (`csv`, `json`, `yaml`, `toml`)**: raw structured payloads or tabular datasets the operator may want to inspect or copy raw.
 - **Standalone Mermaid (` ```mermaid `)**: pure architecture, sequence, state, ER, or timeline diagrams without surrounding controls.
 - **Interactive UI (`send_user(ui: ...)` or ` ```ui `)**: KPI overviews, live calculators, tabbed comparisons, searchable/sortable tables, charts, clickable diagrams, or multi-part views.
-- **Blocking decisions**: use `request_user_input` when you need the user to pick one of a few choices before you can continue; ask for anything they would type in plain words and let them reply in the chat.
+- For a Desktop decision, ask with `send_user`, putting the question in `text` and the options in `choices`. If work depends on the answer, set `final: true`. The user can tap a choice or type a new chat message.
 
 ## Delivery channels
 

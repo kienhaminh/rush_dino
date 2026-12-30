@@ -224,6 +224,11 @@ async fn offline_app_smoke_covers_core_routes() {
         .iter()
         .filter_map(|path| path.strip_suffix("/SKILL.md"))
         .collect();
+    for plugin in rushdino_common::plugins::PLUGINS {
+        if rushdino_common::plugins::default_enabled(plugin.id) {
+            expected.extend(plugin.skills.iter().copied());
+        }
+    }
     expected.insert("smoke-skill");
     assert_eq!(skill_names, expected);
 

@@ -22,7 +22,7 @@ use rushdino_common::{skill_format, skills};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const BUNDLED_SKILLS: [&str; 4] = ["interactive-ui", "manage-bots", "skill-creator", "video"];
+const BUNDLED_SKILLS: [&str; 3] = ["interactive-ui", "manage-bots", "skill-creator"];
 
 async fn install_packs(h: &ToolHarness) {
     for id in ["design-studio", "web-platform"] {
@@ -70,7 +70,7 @@ async fn specialist_can_find_a_pack_and_read_its_local_reference() {
     let h = ToolHarness::start(home.path(), |_| {}).await;
     install_packs(&h).await;
     for (query, name, resource) in [
-        ("video editing", "video", "references/editing.md"),
+        ("video editing", "video-editing", "references/editing.md"),
         (
             "frontend composition",
             "frontend-design",
@@ -91,8 +91,11 @@ async fn specialist_can_find_a_pack_and_read_its_local_reference() {
             .steps(
                 "desktop",
                 vec![
-                    vec![("skill_search", json!({"query":query, "limit":1}))],
-                    vec![("skill_load", json!({"name":name}))],
+                    vec![(
+                        "skills",
+                        json!({"action":"search","query":query, "limit":1}),
+                    )],
+                    vec![("skills", json!({"action":"load","name":name}))],
                 ],
             )
             .await;
@@ -104,9 +107,9 @@ async fn specialist_can_find_a_pack_and_read_its_local_reference() {
         let dir = std::path::Path::new(skill["path"].as_str().unwrap())
             .parent()
             .unwrap();
-        if name != "video" {
+        {
             assert!(
-                dir.starts_with(home.path().join("plugins").canonicalize().unwrap()),
+                dir.starts_with(home.path().join("builtin-plugins").canonicalize().unwrap()),
                 "expected the installed plugin's skill, got {}",
                 dir.display()
             );
@@ -160,7 +163,11 @@ fn turn_context(request: &Value) -> String {
 
 async fn system_prompt(h: &ToolHarness, conversation: &str) -> String {
     let (_, request) = h
-        .tool_request(conversation, "skill_search", json!({"query": "glossary"}))
+        .tool_request(
+            conversation,
+            "skills",
+            json!({"action":"search","query": "glossary"}),
+        )
         .await;
     turn_context(&request)
 }
@@ -267,6 +274,13 @@ async fn bundled_skills_install_and_survive_restarts() {
             "{skill}"
         );
     }
+    for (name, id) in [
+        ("video", "video"),
+        ("video-editing", "video"),
+        ("space-authoring", "space"),
+    ] {
+        assert_eq!(by_name(name).expect("plugin skill")["pluginId"], id);
+    }
     let release = by_name("release-notes").expect("migrated skill listed");
     assert_eq!(release["tools"], json!(["read", "grep"]));
     assert_eq!(release["isBuiltIn"], false);
@@ -287,7 +301,7 @@ async fn bundled_skills_install_and_survive_restarts() {
             Method::POST,
             "/api/skills",
             Some(json!({"name": "standup", "description": "Summarise yesterday: done, next, blocked.",
-                        "instructions": "# Standup", "tools": ["conversation_history"]})),
+                        "instructions": "# Standup", "tools": ["history"]})),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
@@ -296,7 +310,7 @@ async fn bundled_skills_install_and_survive_restarts() {
     let standup = skill_format::parse_installed("standup", &written).unwrap();
     assert_eq!(
         standup.frontmatter.allowed_tools.as_deref(),
-        Some("conversation_history")
+        Some("history")
     );
 
     // A skill lists the teammates that have it.
@@ -417,14 +431,15 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
     let id = peer["id"].as_str().unwrap();
     for (query, name, evidence) in [
         ("screen recording motion", "video", "frame_times"),
-        ("trim montage", "video", "references/editing.md"),
+        ("trim montage", "video-editing", "references/editing.md"),
+        ("space-authoring", "space-authoring", "rush.call"),
     ] {
         let results = h
             .steps(
                 "desktop",
                 vec![
-                    vec![("skill_search", json!({"query":query,"limit":1}))],
-                    vec![("skill_load", json!({"name":name}))],
+                    vec![("skills", json!({"action":"search","query":query,"limit":1}))],
+                    vec![("skills", json!({"action":"load","name":name}))],
                 ],
             )
             .await;
@@ -498,11 +513,24 @@ async fn video_skills_load_on_demand_and_main_and_a_peer_discover_the_same_actio
             &matches[0]["function"]
         };
         let hint = definition("tool_search")["description"].as_str().unwrap();
-        assert!(hint.split_whitespace().any(|s| s == "video"), "{hint}");
+        assert_eq!(
+            hint.split_whitespace().filter(|s| *s == "video").count(),
+            1,
+            "{hint}"
+        );
+        let space = definition("space")["description"].as_str().unwrap();
+        assert_eq!(space.matches("space-authoring").count(), 1, "{space}");
+        assert!(
+            !space.contains("rush.call"),
+            "authoring guide leaked into menu"
+        );
         let wait = definition("space")["parameters"]["properties"]["wait_ms"]["description"]
             .as_str()
             .unwrap();
-        assert_eq!(wait.matches("60000 for MP4 renders").count(), 1);
+        assert!(!wait.contains("MP4"), "{wait}");
+        let fields = &definition("space")["parameters"]["properties"];
+        assert!(fields.get("page").is_none() && fields.get("cells").is_none());
+        assert!(!fields["kind"].to_string().contains("slides"));
         let actions = definition("video")["parameters"]["properties"]["action"]["oneOf"]
             .as_array()
             .unwrap();

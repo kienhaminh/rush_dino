@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: Shape the visual direction and build distinctive web interfaces, product pages, dashboards and frontend components. Use for new designs, redesigns and critiques of generic UI, composition, identity, type and hierarchy.
+description: Shape the visual direction and build distinctive web interfaces, a landing page, product pages, dashboards and frontend components. Use for new designs, redesigns and critiques of generic UI, composition, identity, type and hierarchy.
 license: Apache-2.0 (see LICENSE.txt)
 metadata:
   category: design
@@ -13,7 +13,7 @@ Start with the user's decision. What should they see, understand and do? Inspect
 
 ## Before choosing a layout
 
-For an original direction, use `art-direction` to compare rendered studies when work begins. Use `visual-research` if you need stronger references. In a read-only phase, leave the visual choice open until the designer can make and see the studies.
+For an original direction, use `visual-design` to gather references and compare rendered studies when work begins. In a read-only phase, leave the visual choice open until the designer can make and see the studies.
 
 Find a subject specific to this product, such as a real workflow, document, comparison or control. Pick the state that best demonstrates its value. Sketch two materially different ways to present it. Compare what each makes immediately legible, what the user can try and what survives a narrow screen. Choose the stronger direction. If replacing the name and logo would make it work just as well for another product, improve the subject or composition.
 
@@ -21,7 +21,7 @@ When specialists are involved, let the designer shape that choice before freezin
 
 ## Build and inspect
 
-Share a working reference with the next owner (`design-handoff`). Discover `preview_html` for offline static HTML or `view_image` for captured screens using `tool_search`. For live interactions inspect the running state. Use `visual-critique` for review or `design-iteration` for a revision where relevant.
+Share a working reference with the next owner. Discover a local render command via `bash` for offline static HTML or `view_image` for captured screens using `tool_search`. For live interactions inspect the running state. Use `visual-critique` to review the design and verify revisions.
 
 Implement the primary interaction with credible content. Mark illustrative data clearly. Prefer a recognizable product detail over decoration that could belong anywhere. Reuse existing type and spacing where they serve the design. Check glyph coverage, wrapping, optical alignment, density, contrast and the next visible action at realistic sizes.
 
