@@ -135,6 +135,12 @@ pub(crate) struct MessageAuthor {
     pub badge: Option<SharedString>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThreadSide {
+    User,
+    Bot,
+}
+
 /// Slack-style full-width workplace message row with avatar/gutter, sender header,
 /// smooth hover tint, compact continuation support, and one floating toolbar across its top edge.
 /// The toolbar stays while the pointer is on it or its menu is open; right-clicking the message
@@ -143,6 +149,7 @@ pub(crate) struct MessageAuthor {
 pub(crate) struct SlackMessageRow {
     id: SharedString,
     author: MessageAuthor,
+    thread: Option<ThreadSide>,
     body: AnyElement,
     rush: RushTheme,
     compact: bool,
@@ -174,6 +181,7 @@ impl SlackMessageRow {
             author,
             body,
             rush,
+            thread: None,
             compact: false,
             timestamp: None,
             header_aside: None,
@@ -183,6 +191,11 @@ impl SlackMessageRow {
             menu: None,
             more: false,
         }
+    }
+
+    pub(super) fn in_thread(mut self, side: Option<ThreadSide>) -> Self {
+        self.thread = side;
+        self
     }
 
     pub(crate) fn compact(mut self, compact: bool) -> Self {
@@ -232,9 +245,11 @@ impl RenderOnce for SlackMessageRow {
         let author = self.author;
         let body = self.body;
         let rush = self.rush;
+        let threaded = self.thread.is_some();
+        let from_user = self.thread == Some(ThreadSide::User);
         let compact = self.compact;
         let timestamp = self.timestamp;
-        let header_aside = self.header_aside;
+        let mut header_aside = self.header_aside;
         let meta_line = self.meta_line;
         let footer = self.footer;
         let mut actions = self.actions;
@@ -309,10 +324,11 @@ impl RenderOnce for SlackMessageRow {
         };
 
         let right_col = v_flex()
-            .flex_1()
+            .when(!from_user, |col| col.flex_1())
+            .when(from_user, |col| col.max_w(gpui::relative(0.86)))
             .min_w_0()
             .gap_1()
-            .when(!compact, |col| {
+            .when(!compact && !threaded, |col| {
                 col.child(
                     h_flex()
                         .w_full()
@@ -347,10 +363,17 @@ impl RenderOnce for SlackMessageRow {
                                     .child(ts),
                             )
                         })
-                        .when_some(header_aside, |hdr, aside| {
+                        .when_some(header_aside.take(), |hdr, aside| {
                             hdr.child(div().min_w_0().self_center().child(aside))
                         }),
                 )
+            })
+            .when(threaded, |col| col.children(header_aside))
+            .when(from_user, |col| {
+                col.rounded(crate::theme::RADIUS_CAPSULE)
+                    .bg(rush.inset())
+                    .px_3()
+                    .py_2p5()
             })
             .when_some(meta_line, |col, meta| col.child(meta))
             .child(div().w_full().min_w_0().child(body))
@@ -367,10 +390,9 @@ impl RenderOnce for SlackMessageRow {
             .w_full()
             .min_w_0()
             .rounded(RADIUS_MD)
-            .px_2p5()
-            .when(!compact, |d| d.py_1p5())
-            .when(compact, |d| d.py(px(3.0)))
-            .bg(row_bg)
+            .when(!threaded, |d| {
+                d.px_2p5().py(px(if compact { 3. } else { 6. })).bg(row_bg)
+            })
             .on_hover(move |hovered, _, cx| {
                 let hovered = *hovered;
                 row_state.update(cx, |s, cx| {
@@ -386,7 +408,8 @@ impl RenderOnce for SlackMessageRow {
                     .min_w_0()
                     .items_start()
                     .gap(px(MESSAGE_GUTTER_GAP))
-                    .child(gutter)
+                    .when(!threaded, |row| row.child(gutter))
+                    .when(from_user, |row| row.justify_end())
                     .child(right_col),
             )
             .when(has_actions && (active || progress > 0.01), |row| {

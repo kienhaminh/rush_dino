@@ -2,6 +2,8 @@
 //! done with it; the editor or the viewer for its kind; and the file's team chat at the side,
 //! where the user writes and the bots split the work.
 
+mod artifact;
+pub(crate) use artifact::{check_artifact_edits, is_artifact_window, open_artifact};
 mod buffer;
 mod canvas;
 mod cursors;
@@ -386,6 +388,7 @@ pub(crate) fn spawn_api<V: 'static, F, T>(
 }
 
 pub struct FilePage {
+    artifact: Option<artifact::Panel>,
     app_state: Entity<AppState>,
     space_id: String,
     path: String,
@@ -440,6 +443,18 @@ impl FilePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::build(app_state, space_id, path, kind, None, window, cx)
+    }
+
+    fn build(
+        app_state: Entity<AppState>,
+        space_id: String,
+        path: String,
+        kind: FileKind,
+        artifact: Option<artifact::Panel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let connection = app_state.read(cx).server_identity();
         let team = Self::team_chat(&app_state, (&space_id, &path), kind, window, cx);
         let document = document::DocumentState::new(kind, window, cx);
@@ -462,6 +477,7 @@ impl FilePage {
             }
         });
         let mut this = Self {
+            artifact,
             app_state,
             space_id,
             path,
@@ -496,9 +512,13 @@ impl FilePage {
             _subscriptions: document_sub,
         };
         let weak = cx.entity().downgrade();
-        this.app_state.update(cx, |state, _| {
-            state.open_file_page = Some(weak);
-        });
+        if this.artifact.is_some() {
+            this.reveal_artifact_thread();
+            artifact::register(window, cx);
+        } else {
+            this.app_state
+                .update(cx, |state, _| state.open_file_page = Some(weak));
+        }
         let self_id = cx.entity_id();
         cx.on_release(move |this, cx| {
             this.app_state.update(cx, |state, _| {
@@ -783,7 +803,11 @@ impl Focusable for FilePage {
 impl Render for FilePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        self.width = f32::from(crate::shell::page_width(self.app_state.read(cx), window));
+        self.width = f32::from(if self.artifact.is_some() {
+            window.viewport_size().width
+        } else {
+            crate::shell::page_width(self.app_state.read(cx), window)
+        });
         let panel = self.panel(cx);
         let share = crate::theme::side_panel_share("file-panel", panel.open, window, cx);
         let taken = if panel.docked {

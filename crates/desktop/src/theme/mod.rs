@@ -143,6 +143,17 @@ pub const TYPE_SECONDARY: Pixels = px(13.0);
 pub const TYPE_MICRO: Pixels = px(12.0);
 pub const TYPE_EYEBROW: Pixels = px(11.0);
 
+/// Editorial type for the document itself, shared by chat previews and reading windows.
+pub const DOCUMENT_SERIF: &str = if cfg!(target_os = "macos") {
+    "Georgia"
+} else if cfg!(windows) {
+    "Cambria"
+} else {
+    "DejaVu Serif"
+};
+pub const DOCUMENT_TITLE: Pixels = px(32.);
+pub const DOCUMENT_BODY: Pixels = px(16.);
+
 /// The line a UI text size sits on (labels, titles, rows, tags, one-line notes).
 pub fn line_height(size: Pixels) -> Pixels {
     match f32::from(size).round() as u32 {

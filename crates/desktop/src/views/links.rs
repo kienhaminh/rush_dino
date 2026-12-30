@@ -266,6 +266,11 @@ pub fn open_message_link(href: &str, cx: &mut App) {
             let Some(target) = cx.try_global::<LinkTarget>().map(|t| t.0.clone()) else {
                 return;
             };
+            if let Some(state) = target.upgrade()
+                && super::file_page::open_artifact(state, &space_id, &path, cx)
+            {
+                return;
+            }
             let _ = target.update(cx, |state, cx| state.open_file(&space_id, &path, cx));
         }
         MessageLink::LocalFile(path) => {

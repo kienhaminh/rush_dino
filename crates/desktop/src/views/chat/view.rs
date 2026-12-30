@@ -125,7 +125,22 @@ impl Render for ChatInspectorView {
     }
 }
 
+struct ThreadOrigin {
+    server: Option<crate::state::ServerIdentity>,
+    bot: String,
+    conversation: String,
+}
+
+impl ThreadOrigin {
+    fn matches(&self, state: &AppState) -> bool {
+        self.server == state.server_identity()
+            && self.bot == state.active_bot_id.as_deref().unwrap_or("main")
+            && (self.bot != "main" || self.conversation == state.active_conversation_id)
+    }
+}
+
 pub struct ChatView {
+    thread: Option<ThreadOrigin>,
     app_state: Entity<AppState>,
     search_input: Entity<InputState>,
     composer: Entity<Composer>,
@@ -185,6 +200,31 @@ pub struct ChatView {
 
 impl ChatView {
     pub fn new(app_state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::build(app_state, false, window, cx)
+    }
+
+    pub(crate) fn thread(
+        app_state: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(app_state, true, window, cx)
+    }
+
+    fn build(
+        app_state: Entity<AppState>,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let thread = compact.then(|| {
+            let state = app_state.read(cx);
+            ThreadOrigin {
+                server: state.server_identity(),
+                bot: state.active_bot_id.clone().unwrap_or_else(|| "main".into()),
+                conversation: state.active_conversation_id.clone(),
+            }
+        });
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search bots…"));
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(
@@ -195,7 +235,12 @@ impl ChatView {
                 cx,
             )
             .optimistic_text();
-            composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
+            // The secondary input must never overwrite the main window's draft.
+            if compact {
+                composer = composer.artifact_thread();
+            } else {
+                composer.set_draft_scope(app_state.read(cx).chat_draft_scope(), window, cx);
+            }
             composer
         });
 
@@ -203,6 +248,10 @@ impl ChatView {
         let last_message_count = app_state.read(cx).messages.len();
 
         let state_sub = cx.observe_in(&app_state, window, |this, state, window, cx| {
+            if this.thread.is_some() {
+                cx.notify();
+                return;
+            }
             let scope = state.read(cx).chat_draft_scope();
             this.composer.update(cx, |composer, cx| {
                 composer.set_draft_scope(scope, window, cx)
@@ -225,13 +274,28 @@ impl ChatView {
             }
         });
 
-        let composer_sub = cx.subscribe(&composer, |this, _, event: &ComposerEvent, cx| {
-            if let ComposerEvent::Send(message) = event {
-                this.send_composed(message.clone(), cx);
-            }
-        });
+        let composer_sub = cx.subscribe_in(
+            &composer,
+            window,
+            |this, composer, event: &ComposerEvent, window, cx| {
+                if let ComposerEvent::Send(message) = event {
+                    if !this.thread_selected(cx) {
+                        composer.update(cx, |composer, cx| {
+                            composer.finish_send_for(&message.request_id, false, window, cx)
+                        });
+                        return;
+                    }
+                    this.send_composed(message.clone(), cx);
+                }
+            },
+        );
 
-        let transcript_list = ListState::new(0, ListAlignment::Top, px(300.0));
+        let alignment = if compact {
+            ListAlignment::Bottom
+        } else {
+            ListAlignment::Top
+        };
+        let transcript_list = ListState::new(0, alignment, px(300.0));
         transcript_list.set_follow_mode(FollowMode::Tail);
         let weak_for_scroll = cx.weak_entity();
         transcript_list.set_scroll_handler(move |event, _, cx| {
@@ -264,6 +328,7 @@ impl ChatView {
         });
 
         Self {
+            thread,
             app_state,
             search_input,
             composer,
@@ -287,8 +352,8 @@ impl ChatView {
             markdown_style: None,
             search_open: false,
             model_picker,
-            inspector_open: true,
-            inspector_share: 1.0,
+            inspector_open: !compact,
+            inspector_share: if compact { 0.0 } else { 1.0 },
             suggested_hidden: false,
             bot_editor: None,
             bot_editor_dialog_open: false,
@@ -309,6 +374,24 @@ impl ChatView {
             drag_label: String::new(),
             _subscriptions: vec![state_sub, search_sub, composer_sub, picker_sub],
         }
+    }
+
+    fn thread_selected(&self, cx: &gpui::App) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(|origin| origin.matches(self.app_state.read(cx)))
+    }
+
+    pub(super) fn content_padding(&self, window: &Window) -> Pixels {
+        if self.is_thread() {
+            px(14.)
+        } else {
+            crate::theme::page_content_padding(window)
+        }
+    }
+
+    pub(super) fn is_thread(&self) -> bool {
+        self.thread.is_some()
     }
 
     pub(crate) fn app_state(&self) -> &Entity<AppState> {
@@ -687,6 +770,9 @@ impl ChatView {
     }
 
     pub(crate) fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
+        if !self.thread_selected(cx) {
+            return;
+        }
         self.follow_tail = true;
         self.app_state.update(cx, |state, cx| {
             state.send_message(
@@ -825,6 +911,31 @@ impl ChatView {
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(origin) = &self.thread
+            && !origin.matches(self.app_state.read(cx))
+        {
+            let bot = origin.bot.clone();
+            let conversation = origin.conversation.clone();
+            let same_server = origin.server == self.app_state.read(cx).server_identity();
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .when(same_server, |row| {
+                    row.child(
+                        primary_button("return-to-thread")
+                            .label("Return to Original Chat")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if bot == "main" {
+                                    this.show_conversation(conversation.clone(), cx);
+                                } else {
+                                    this.show_bot(bot.clone(), cx);
+                                }
+                            })),
+                    )
+                })
+                .into_any_element();
+        }
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
             self.transcript_list.set_follow_mode(FollowMode::Tail);
@@ -840,7 +951,11 @@ impl Render for ChatView {
                 .map(|a| a.name.trim())
                 .filter(|n| !n.is_empty())
                 .unwrap_or(if bot_id == "main" { "Dino" } else { bot_id });
-            format!("Message {bot_name}…")
+            if self.is_thread() {
+                format!("Ask {bot_name} for a change…")
+            } else {
+                format!("Message {bot_name}…")
+            }
         };
         if next_placeholder != self.last_composer_placeholder {
             self.last_composer_placeholder = next_placeholder.clone();
@@ -1005,7 +1120,7 @@ impl Render for ChatView {
         } else {
             self.render_work_status(cx)
         };
-        let padding = crate::theme::page_content_padding(window);
+        let padding = self.content_padding(window);
         let view = cx.weak_entity();
         let composer = (!provider_in_center).then(|| {
             v_flex()
@@ -1075,89 +1190,99 @@ impl Render for ChatView {
         let drop_icon = self.drag_icon;
         let drop_label = self.drag_label.clone();
 
-        div().size_full().relative().child(
-            h_flex()
-                .size_full()
-                .child(crate::shell::work_area(
-                    v_flex()
-                        .id("chat-drop-zone")
-                        .relative()
-                        .size_full()
-                        .when(!needs_provider, |pane| {
-                            pane.on_drag_move::<gpui::ExternalPaths>(cx.listener(
-                                |this, event: &gpui::DragMoveEvent<gpui::ExternalPaths>, _, cx| {
-                                    let over = event.bounds.contains(&event.event.position);
-                                    let (icon, label) = crate::views::composer::drop_overlay_copy(
-                                        event.drag(cx).paths(),
-                                    );
-                                    if over != this.drag_over
-                                        || icon != this.drag_icon
-                                        || label != this.drag_label
-                                    {
-                                        this.drag_over = over;
-                                        this.drag_icon = icon;
-                                        this.drag_label = label;
+        div()
+            .size_full()
+            .relative()
+            .child(
+                h_flex()
+                    .size_full()
+                    .child(crate::shell::work_area(
+                        v_flex()
+                            .id("chat-drop-zone")
+                            .relative()
+                            .size_full()
+                            .when(!needs_provider, |pane| {
+                                pane.on_drag_move::<gpui::ExternalPaths>(cx.listener(
+                                    |this,
+                                     event: &gpui::DragMoveEvent<gpui::ExternalPaths>,
+                                     _,
+                                     cx| {
+                                        let over = event.bounds.contains(&event.event.position);
+                                        let (icon, label) =
+                                            crate::views::composer::drop_overlay_copy(
+                                                event.drag(cx).paths(),
+                                            );
+                                        if over != this.drag_over
+                                            || icon != this.drag_icon
+                                            || label != this.drag_label
+                                        {
+                                            this.drag_over = over;
+                                            this.drag_icon = icon;
+                                            this.drag_label = label;
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .on_file_drop_exit(cx.listener(|this, _, _, cx| {
+                                    if this.drag_over {
+                                        this.drag_over = false;
+                                        this.drag_icon = gpui_kit_assets::IconName::Upload;
+                                        this.drag_label.clear();
                                         cx.notify();
                                     }
-                                },
-                            ))
-                            .on_file_drop_exit(cx.listener(|this, _, _, cx| {
-                                if this.drag_over {
-                                    this.drag_over = false;
-                                    this.drag_icon = gpui_kit_assets::IconName::Upload;
-                                    this.drag_label.clear();
-                                    cx.notify();
+                                }))
+                                .on_drop(cx.listener(
+                                    |this, paths: &gpui::ExternalPaths, _, cx| {
+                                        this.drag_over = false;
+                                        this.drag_icon = gpui_kit_assets::IconName::Upload;
+                                        this.drag_label.clear();
+                                        let items: Vec<_> = paths.paths().to_vec();
+                                        this.composer.update(cx, |composer, cx| {
+                                            composer.add_attachments(items, cx);
+                                        });
+                                        cx.notify();
+                                    },
+                                ))
+                            })
+                            .child(transcript)
+                            .children(composer)
+                            .when(show_drop_overlay, |pane| {
+                                pane.child(
+                                    h_flex()
+                                        .absolute()
+                                        .inset_3()
+                                        .rounded(crate::theme::RADIUS_LG)
+                                        .border_1()
+                                        .border_color(rush.accent)
+                                        .bg(rush.accent_surface.opacity(0.92))
+                                        .gap_2()
+                                        .items_center()
+                                        .justify_center()
+                                        .type_size(crate::theme::TYPE_SECONDARY)
+                                        .text_color(rush.accent_text)
+                                        .child(Icon::new(drop_icon).size(crate::theme::ICON_LG))
+                                        .child(drop_label),
+                                )
+                            })
+                            .into_any_element(),
+                        rush,
+                    ))
+                    .children(inspector)
+                    .when(self.thread.is_none(), |row| {
+                        row.child(crate::shell::details_toggle(
+                            &self.app_state,
+                            "chat-details-toggle",
+                            show_inspector,
+                            {
+                                let chat = cx.weak_entity();
+                                move |_, cx| {
+                                    let _ = chat.update(cx, |this, cx| this.toggle_inspector(cx));
                                 }
-                            }))
-                            .on_drop(cx.listener(
-                                |this, paths: &gpui::ExternalPaths, _, cx| {
-                                    this.drag_over = false;
-                                    this.drag_icon = gpui_kit_assets::IconName::Upload;
-                                    this.drag_label.clear();
-                                    let items: Vec<_> = paths.paths().to_vec();
-                                    this.composer.update(cx, |composer, cx| {
-                                        composer.add_attachments(items, cx);
-                                    });
-                                    cx.notify();
-                                },
-                            ))
-                        })
-                        .child(transcript)
-                        .children(composer)
-                        .when(show_drop_overlay, |pane| {
-                            pane.child(
-                                h_flex()
-                                    .absolute()
-                                    .inset_3()
-                                    .rounded(crate::theme::RADIUS_LG)
-                                    .border_1()
-                                    .border_color(rush.accent)
-                                    .bg(rush.accent_surface.opacity(0.92))
-                                    .gap_2()
-                                    .items_center()
-                                    .justify_center()
-                                    .type_size(crate::theme::TYPE_SECONDARY)
-                                    .text_color(rush.accent_text)
-                                    .child(Icon::new(drop_icon).size(crate::theme::ICON_LG))
-                                    .child(drop_label),
-                            )
-                        })
-                        .into_any_element(),
-                    rush,
-                ))
-                .children(inspector)
-                .child(crate::shell::details_toggle(
-                    &self.app_state,
-                    "chat-details-toggle",
-                    show_inspector,
-                    {
-                        let chat = cx.weak_entity();
-                        move |_, cx| {
-                            let _ = chat.update(cx, |this, cx| this.toggle_inspector(cx));
-                        }
-                    },
-                )),
-        )
+                            },
+                        ))
+                    }),
+            )
+            .into_any_element()
     }
 }
 

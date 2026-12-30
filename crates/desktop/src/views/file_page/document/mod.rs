@@ -8,6 +8,7 @@ mod hotkeys;
 mod notion;
 mod outline;
 mod page;
+mod reading;
 pub mod readonly;
 mod round_trip;
 #[cfg(target_os = "macos")]
@@ -68,6 +69,7 @@ pub(super) struct DocumentState {
     pub(super) buffer: FileBuffer,
     note: Option<String>,
     source_mode: bool,
+    reading: reading::Reading,
     preview: bool,
     rich_unavailable: bool,
     shortcuts_open: bool,
@@ -117,6 +119,7 @@ impl DocumentState {
             buffer: FileBuffer::default(),
             note: None,
             source_mode: false,
+            reading: Default::default(),
             preview: false,
             rich_unavailable: false,
             shortcuts_open: false,
@@ -1229,6 +1232,27 @@ impl FilePage {
         let mut named = Vec::new();
         let partial = self.document.is_partial();
         if self.kind == FileKind::Doc
+            && self.artifact.is_some()
+            && self.document.is_loaded()
+            && self.document.earlier_text().is_none()
+            && !self.document.rich_unavailable
+            && !partial
+        {
+            let reading = self.artifact.as_ref().is_some_and(|a| a.reading);
+            named.push(
+                toolbar_button("artifact-edit", &rush)
+                    .label(if reading { "Edit" } else { "Reading View" })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(panel) = &mut this.artifact {
+                            panel.reading = !panel.reading;
+                        }
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if self.kind == FileKind::Doc
             && self.document.is_loaded()
             && (self.document.rich_unavailable || partial)
         {
@@ -1315,6 +1339,20 @@ impl FilePage {
             (input, truncated) = (earlier, true);
         }
         let preview = is_doc && self.document.preview;
+        if is_doc
+            && self.document.is_loaded()
+            && self.artifact.as_ref().is_some_and(|panel| {
+                if self.document.earlier_text().is_some() {
+                    true
+                } else if self.document.rich_unavailable || truncated {
+                    preview
+                } else {
+                    panel.reading
+                }
+            })
+        {
+            return self.read_artifact(input.read(cx).value(), width, rush, cx);
+        }
         let rich_mode = is_doc && !self.document.source_mode && !preview && !truncated;
         let loaded = self.document.saved.is_some();
         let raw_text = loaded.then(|| input.read(cx).value().to_string());
@@ -1423,7 +1461,7 @@ impl FilePage {
                 let blocks_snapshot = self.document.page_blocks.clone();
                 let space_id = self.space_id.clone();
                 let path = self.path.clone();
-                let outline = self.render_outline(rush, width, cx);
+                let outline = if self.artifact.is_some() {None} else {self.render_outline(rush, width, cx)};
                 // Under the block being written, where the reader already looks.
                 let mut slash_menu = slash.map(|(suffix_len, items)| {
                                         floating_surface(v_flex(), &rush)

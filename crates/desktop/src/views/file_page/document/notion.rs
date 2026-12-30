@@ -140,6 +140,16 @@ pub(super) fn render_notion_markdown_body(
     rush: RushTheme,
     on_link: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
 ) -> AnyElement {
+    markdown_body(id, markdown, rush, TYPE_BODY, on_link)
+}
+
+pub(super) fn markdown_body(
+    id: &'static str,
+    markdown: String,
+    rush: RushTheme,
+    size: Pixels,
+    on_link: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
+) -> AnyElement {
     let style = TextViewStyle {
         is_dark: rush.is_dark,
         highlight_theme: if rush.is_dark {
@@ -151,7 +161,7 @@ pub(super) fn render_notion_markdown_body(
     };
     div()
         .w_full()
-        .prose_size(TYPE_BODY)
+        .prose_size(size)
         .text_color(rush.text)
         .child(
             TextView::markdown(id, markdown)

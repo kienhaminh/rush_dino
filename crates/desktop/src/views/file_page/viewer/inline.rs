@@ -10,11 +10,11 @@ use crate::{
     client::context_sources::source_link_id,
     models::{
         media::sound,
-        spaces::{MessageLink, canonical_space_id, message_link},
+        spaces::{MessageLink, canonical_space_id, file_name, file_stem, message_link},
     },
     theme::{
-        ActiveRushTheme as _, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY, TypeScale as _, action_icon,
-        playback_track, round_icon,
+        ActiveRushTheme as _, KeyboardStop as _, RADIUS_LG, TYPE_MICRO, TYPE_SECONDARY,
+        TypeScale as _, action_icon, playback_track, round_icon, skeleton_text,
     },
     views::{
         composer::{AttachmentCategory, attachment_category},
@@ -25,7 +25,7 @@ use crate::{
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px, relative,
 };
 use gpui_component::{
     h_flex,
@@ -82,10 +82,21 @@ impl InlineMedia {
     }
 
     pub(crate) fn new(id: SharedString, name: &str, href: &str) -> Option<Self> {
-        let kind = if source_link_id(href).is_some() {
-            attachment_category(name, false)
+        let (kind, name) = if source_link_id(href).is_some() {
+            (attachment_category(name, false), name.to_owned())
         } else if let MessageLink::SpaceFile { path, .. } = message_link(href) {
-            attachment_category(&path, false)
+            // A preloaded link and its mounted artifact must use the same title and key.
+            let label = name.trim();
+            let title = if label.is_empty()
+                || label == path
+                || label == file_name(&path)
+                || label == href
+            {
+                file_stem(&path)
+            } else {
+                label
+            };
+            (attachment_category(&path, false), title.to_owned())
         } else {
             return None;
         };
@@ -96,7 +107,7 @@ impl InlineMedia {
         };
         Some(Self {
             id,
-            name: name.into(),
+            name,
             href: href.into(),
             video,
         })
@@ -186,29 +197,23 @@ impl Row {
         cx.on_release(|this, cx| this.clear(cx)).detach();
         // Let the chat finish rendering before reading its connection. Offscreen rows
         // disappear before the debounce while scrolling through a long transcript.
-        let preview = source_link_id(&item.href).is_some();
-        if preview {
-            cx.spawn(async move |this, cx| {
-                if !preload {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(180))
-                        .await;
+        cx.spawn(async move |this, cx| {
+            if !preload {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(180))
+                    .await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if matches!(this.media, Media::PreviewPending) {
+                    this.load(true, cx);
+                    cx.notify();
                 }
-                let _ = this.update(cx, |this, cx| {
-                    if matches!(this.media, Media::PreviewPending) {
-                        this.load(true, cx);
-                    }
-                });
-            })
-            .detach();
-        }
+            });
+        })
+        .detach();
         Self {
             item,
-            media: if preview {
-                Media::PreviewPending
-            } else {
-                Media::Idle
-            },
+            media: Media::PreviewPending,
             download: None,
             progress,
             dragging: None,
@@ -351,7 +356,12 @@ impl Row {
 impl Render for Row {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let mut body = v_flex().w_full().min_w_0().gap_2().py_2();
+        let mut body = v_flex()
+            .w_full()
+            .max_w(px(if self.item.video { 448. } else { 352. }))
+            .min_w_0()
+            .gap_2()
+            .py_2();
         // Reserve the preview before decoding so controls below it stay under the pointer.
         let loading = matches!(self.media, Media::PreviewPending | Media::Loading);
         let frame = |ratio: f32| {
@@ -372,6 +382,7 @@ impl Render for Row {
                 body = body.child(
                     frame(v.player.shape())
                         .id("picture")
+                        .keyboard_stop()
                         .cursor_pointer()
                         .children(v.player.rounded_image(RADIUS_LG))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
@@ -402,6 +413,7 @@ impl Render for Row {
         let open = href.clone();
         let title = div()
             .id("open")
+            .keyboard_stop()
             .flex_1()
             .min_w_0()
             .truncate()
@@ -410,7 +422,8 @@ impl Render for Row {
             .type_size(TYPE_SECONDARY)
             .text_color(rush.text)
             .cursor_pointer()
-            .hover(|el| el.text_color(rush.accent_text))
+            .hover(|el| el.text_color(rush.accent_text).underline())
+            .focus_visible(|el| el.text_color(rush.accent_text).underline())
             .child(self.item.name.clone())
             .on_click(move |_, _, cx| links::open_message_link(&href, cx));
         let ready = len > 0. && !failed;
@@ -455,12 +468,20 @@ impl Render for Row {
                 peaks,
                 &rush,
             ));
+        } else if loading {
+            detail = detail.child(skeleton_text(
+                "track",
+                relative(1.),
+                TYPE_SECONDARY,
+                &rush,
+                cx,
+            ));
         }
         let controls = h_flex()
             .min_h(px(42.))
             .items_center()
             .w_full()
-            .gap_3()
+            .gap_2()
             .min_w_0()
             .child(
                 round_icon("play", icon, format!("{tip} {}", self.item.name), &rush)
@@ -471,13 +492,26 @@ impl Render for Row {
                 action_icon("open-file", KitIcon::ExternalLink, "Open file")
                     .on_click(move |_, _, cx| links::open_message_link(&open, cx)),
             );
-        body.child(controls)
+        if self.item.video {
+            body.child(controls)
+        } else {
+            body.child(controls.p_3().rounded(RADIUS_LG).bg(rush.inset()))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn space_preload_matches_mounted_artifact() {
+        let href = "rushdino://space/s1/voice/talk.wav";
+        let key = |name| InlineMedia::new("row".into(), name, href).unwrap().key();
+        assert_eq!(key("talk.wav"), key("talk"));
+        assert_eq!(key(href), key("talk"));
+        assert_ne!(key("Interview"), key("talk"));
+    }
+
     #[test]
     fn only_play_attached_media() {
         let row =

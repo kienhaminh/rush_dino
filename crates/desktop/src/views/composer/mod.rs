@@ -109,8 +109,8 @@ pub(crate) fn attachment_category(name: &str, is_dir: bool) -> AttachmentCategor
         | "fish" | "ps1" | "css" | "scss" | "sass" | "less" | "html" | "htm" | "vue" | "svelte"
         | "astro" | "dart" | "lua" | "zig" | "r" | "ex" | "exs" | "erl" | "hs" | "scala" | "pl"
         | "cs" | "fs" => AttachmentCategory::Code,
-        "mp3" | "wav" | "m4a" | "flac" | "ogg" | "opus" | "aac" | "aiff" | "wma" | "mid"
-        | "midi" => AttachmentCategory::Audio,
+        "mp3" | "wav" | "m4a" | "flac" | "ogg" | "opus" | "aac" | "aiff" | "aif" | "wma"
+        | "mid" | "midi" => AttachmentCategory::Audio,
         "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" | "wmv" | "flv" | "mpg" | "mpeg" => {
             AttachmentCategory::Video
         }
@@ -564,6 +564,13 @@ impl PendingText {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComposerLayout {
+    Standard,
+    OneRow,
+    ArtifactThread,
+}
+
 pub struct Composer {
     app_state: Entity<AppState>,
     pub(crate) input: Entity<TextareaState>,
@@ -598,8 +605,7 @@ pub struct Composer {
     drag_over: bool,
     drag_icon: KitIcon,
     drag_label: String,
-    /// The text and its buttons stand in one row, without the tools for files and tags.
-    one_row: bool,
+    layout: ComposerLayout,
     /// The box lies on a sheet of the system's glass.
     on_glass: bool,
     id: SharedString,
@@ -698,7 +704,7 @@ impl Composer {
             drag_over: false,
             drag_icon: KitIcon::Upload,
             drag_label: "Drop to attach".to_owned(),
-            one_row: false,
+            layout: ComposerLayout::Standard,
             on_glass: false,
             id: id.into(),
             dictation_phase: DictationPhase::Idle,
@@ -749,7 +755,13 @@ impl Composer {
     /// A box as small as a box can be, for a few quick words. Files still come in by pasting and
     /// dropping them.
     pub(crate) fn one_row(mut self) -> Self {
-        self.one_row = true;
+        self.layout = ComposerLayout::OneRow;
+        self
+    }
+
+    /// Keep attachments, dictation and sending available beside the document.
+    pub(crate) fn artifact_thread(mut self) -> Self {
+        self.layout = ComposerLayout::ArtifactThread;
         self
     }
 
@@ -1382,7 +1394,7 @@ impl Composer {
             && !text
                 .get(..cursor)
                 .is_some_and(|before| before.contains('@'));
-        let query = if self.one_row || no_tag {
+        let query = if self.layout == ComposerLayout::OneRow || no_tag {
             None
         } else {
             mention_query(text, cursor)
@@ -2171,9 +2183,10 @@ impl Composer {
         v_flex()
             .w_full()
             .gap_0p5()
-            .when(!self.one_row || self.has_text, |rows| {
-                rows.child(self.render_textarea(rush))
-            })
+            .when(
+                self.layout != ComposerLayout::OneRow || self.has_text,
+                |rows| rows.child(self.render_textarea(rush)),
+            )
             .child(
                 h_flex()
                     .h(px(ROUND))
@@ -2277,7 +2290,7 @@ impl Render for Composer {
         }
         let body = if self.dictation_phase.is_active() {
             self.render_dictation(rush, cx)
-        } else if self.one_row {
+        } else if self.layout != ComposerLayout::Standard {
             v_flex()
                 .w_full()
                 .gap_0p5()
@@ -2289,13 +2302,36 @@ impl Render for Composer {
                         .w_full()
                         .gap_0p5()
                         .items_end()
-                        .child(self.render_textarea(rush).flex_1().pl_2().pb_1())
-                        // One button: to speak while there is nothing to send, then to send.
-                        .child(if self.has_content() || self.working {
-                            self.render_send(rush, cx)
-                        } else {
-                            self.render_mic(rush, cx)
-                        }),
+                        .when(self.layout == ComposerLayout::ArtifactThread, |row| {
+                            row.child(
+                                self.tool_button(
+                                    "attach",
+                                    Icon::new(KitIcon::Plus),
+                                    "Attach files",
+                                    rush,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.attach_with_picker(window, cx),
+                                )),
+                            )
+                        })
+                        .child(
+                            self.render_textarea(rush)
+                                .flex_1()
+                                .pb_1()
+                                .when(self.layout == ComposerLayout::OneRow, |field| field.pl_2()),
+                        )
+                        .when(
+                            self.layout == ComposerLayout::ArtifactThread
+                                || !(self.has_content() || self.working),
+                            |row| row.child(self.render_mic(rush, cx)),
+                        )
+                        .when(
+                            self.layout == ComposerLayout::ArtifactThread
+                                || self.has_content()
+                                || self.working,
+                            |row| row.child(self.render_send(rush, cx)),
+                        ),
                 )
                 .into_any_element()
         } else {
@@ -2332,7 +2368,17 @@ impl Render for Composer {
             .relative()
             .w_full()
             .map(|field| {
-                if self.one_row {
+                if self.layout == ComposerLayout::ArtifactThread {
+                    field
+                        .bg(rush.surface)
+                        .rounded(RADIUS_SHEET)
+                        .p_1()
+                        .shadow(rush.shadow_control())
+                        .when(
+                            !self.on_glass && !crate::theme::glass_box::on_glass_box(window, cx),
+                            |field| field.border_1(),
+                        )
+                } else if self.layout == ComposerLayout::OneRow {
                     crate::theme::capsule_field(field, &rush).p_1()
                 } else {
                     // Its corners turn around the centres of the round buttons in them.
@@ -2428,7 +2474,7 @@ impl Render for Composer {
                         .gap_2()
                         .items_center()
                         .justify_center()
-                        .rounded(if self.one_row {
+                        .rounded(if self.layout != ComposerLayout::Standard {
                             crate::theme::RADIUS_CAPSULE
                         } else {
                             RADIUS_LG
@@ -2532,7 +2578,7 @@ impl Render for Composer {
                     ),
                 )
             })
-            .child(if self.one_row {
+            .child(if self.layout != ComposerLayout::Standard {
                 field.into_any_element()
             } else {
                 EmbeddedField::new(field, self.input.clone())

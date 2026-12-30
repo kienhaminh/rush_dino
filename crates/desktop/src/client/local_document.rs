@@ -120,13 +120,7 @@ pub(super) fn line_of_page(text: &str, number: u32) -> Result<usize, String> {
     })
 }
 
-/// Page `number` (from 1) of the PDF at `path`, `width` pixels wide, from `top` down.
-pub(super) fn look(
-    root: &Path,
-    path: &str,
-    number: u32,
-    (width, height, top): (u32, u32, u32),
-) -> Result<Seen, String> {
+fn read_pdf(root: &Path, path: &str) -> Result<pdf::Document, String> {
     // What a bot may not read it is not shown either. A scan has no text to ask.
     match text(root, path) {
         Err(why) if why.contains("private credentials") => return Err(why),
@@ -140,7 +134,50 @@ pub(super) fn look(
     if data.len() as u64 > MAX_FILE {
         return Err(too_large());
     }
-    let document = pdf::of(data)?;
+    pdf::of(data)
+}
+
+/// A thumbnail of the top of the paper, or the whole slide. Work off the UI
+/// thread, and never hand a converter a path into the user's Space.
+pub(super) fn cover(root: &Path, path: &str) -> Result<(Arc<gpui::RenderImage>, String), String> {
+    let revision = local_disk::inspect(root, path)?;
+    let mut page = if FileKind::from_name(path) == FileKind::Pdf {
+        read_pdf(root, path)?.picture(0, 964.)?
+    } else {
+        let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let copy = folder.path().join(crate::models::spaces::file_name(path));
+        local_disk::stage_render_source(
+            root,
+            path,
+            &copy,
+            Some(MAX_FILE),
+            &AtomicBool::new(false),
+        )?;
+        if let Err(why) = text(root, path)
+            && why.contains("private credentials")
+        {
+            return Err(why);
+        }
+        office::cover(&copy).ok_or("No cover available")?
+    };
+    if revision != local_disk::inspect(root, path)? {
+        return Err("File changed during preview".into());
+    }
+    if page.height() > page.width() {
+        let height = (page.width() * 512 / 964).max(1);
+        page = image::imageops::crop_imm(&page, 0, 0, page.width(), height).to_image();
+    }
+    Ok((crate::models::media::picture::drawable(page), revision.2))
+}
+
+/// Page `number` (from 1) of the PDF at `path`, `width` pixels wide, from `top` down.
+pub(super) fn look(
+    root: &Path,
+    path: &str,
+    number: u32,
+    (width, height, top): (u32, u32, u32),
+) -> Result<Seen, String> {
+    let document = read_pdf(root, path)?;
     let count = document.pages.len();
     let index = number as usize - 1;
     if index >= count {
@@ -234,6 +271,10 @@ mod tests {
             let picture = image::load_from_memory(&seen.picture).unwrap();
             (picture.width(), picture.height())
         };
+        let (preview, _) = cover(&root, "a.pdf").unwrap();
+        let bounds = preview.size(0);
+        assert_eq!((bounds.width.0, bounds.height.0), (964, 512));
+        assert!(preview.as_bytes(0).unwrap().iter().any(|&v| v < 128));
         let whole = look(&root, "a.pdf", 1, (1224, 1920, 0)).unwrap();
         assert_eq!((size(&whole), whole.page_height), ((1224, 1584), 1584));
         let end = look(&root, "a.pdf", 1, (1224, 1000, 1500)).unwrap();

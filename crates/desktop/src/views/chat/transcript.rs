@@ -38,7 +38,7 @@ use crate::views::chat::helpers::{
 use crate::views::chat::input_requests::render_pending_input_request;
 use crate::views::chat::message_row::{
     MESSAGE_AVATAR_SIZE, MESSAGE_GROUP_GAP, MESSAGE_GUTTER_GAP, MessageAuthor, SlackMessageRow,
-    bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
+    ThreadSide, bot_message_avatar, copy_action_button, message_clock_time, operator_avatar,
     should_group_consecutive,
 };
 use crate::views::chat::motion::{EnterMotion, ReplyPacer, animate_enter};
@@ -1088,6 +1088,7 @@ fn render_transcript_row(
                 ),
                 rush,
             )
+            .in_thread(view.is_thread().then_some(ThreadSide::User))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
@@ -1162,6 +1163,7 @@ fn render_transcript_row(
                 body,
                 rush,
             )
+            .in_thread(view.is_thread().then_some(ThreadSide::Bot))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .header_aside(team_summary)
@@ -1210,6 +1212,7 @@ fn render_transcript_row(
                 ),
                 rush,
             )
+            .in_thread(view.is_thread().then_some(ThreadSide::User))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .actions(actions)
@@ -1276,6 +1279,7 @@ fn render_transcript_row(
                 body,
                 rush,
             )
+            .in_thread(view.is_thread().then_some(ThreadSide::Bot))
             .compact(*compact)
             .timestamp(message_clock_time(created_at.as_deref()).map(SharedString::from))
             .header_aside(team_summary)
@@ -1291,11 +1295,13 @@ fn render_transcript_row(
     };
 
     let top_pad = if ix == 0 {
-        if rush.native_toolbar {
+        if rush.native_toolbar || view.is_thread() {
             padding
         } else {
             WINDOW_HEADER_HEIGHT + padding
         }
+    } else if view.is_thread() {
+        px(if starts_group { 16. } else { 6. })
     } else if starts_group {
         MESSAGE_GROUP_GAP
     } else {
@@ -1435,7 +1441,7 @@ pub fn render_transcript_area(
     cx: &mut Context<ChatView>,
 ) -> (AnyElement, bool) {
     let rush = *cx.rush_theme();
-    let padding = crate::theme::page_content_padding(window);
+    let padding = view.content_padding(window);
     let smooth_composer_height =
         if view.composer_height > px(0.0) && crate::theme::motion_allowed(cx) {
             px(gpui_base::motion::transition(
@@ -1766,7 +1772,9 @@ pub fn render_transcript_area(
     // A native toolbar is below the Metal view. Keep scrolling text out of its bounds.
     let transcript = v_flex()
         .size_full()
-        .when(rush.native_toolbar, |page| page.pt(WINDOW_HEADER_HEIGHT))
+        .when(rush.native_toolbar && !view.is_thread(), |page| {
+            page.pt(WINDOW_HEADER_HEIGHT)
+        })
         .relative()
         .child(
             div()
@@ -1883,7 +1891,7 @@ pub fn render_transcript_area(
                 .top_0()
                 .left_0()
                 .right_0()
-                .when(!rush.native_toolbar, |row| {
+                .when(!rush.native_toolbar && !view.is_thread(), |row| {
                     row.child(
                         div()
                             .absolute()
@@ -1924,6 +1932,9 @@ fn render_transcript_header(
     rush: RushTheme,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
+    if view.is_thread() {
+        return div().into_any_element();
+    }
     let accent = bot_accent(agent, bot_id, rush.is_dark);
 
     // Window header row: blank area drags the window; the pill sits on the traffic lights'

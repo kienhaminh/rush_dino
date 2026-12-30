@@ -61,10 +61,18 @@ impl FilePage {
                 width: self.canvas_editor.panel.width(),
             };
         }
+        let width = if self.artifact.is_some() {
+            (self.width * 0.39).clamp(304., 372.)
+        } else {
+            super::team::TEAM_WIDTH
+        };
         SidePanel {
-            open: self.app_state.read(cx).file_panel,
-            docked: self.width - super::team::TEAM_WIDTH >= room(self.kind),
-            width: super::team::TEAM_WIDTH,
+            open: self
+                .artifact
+                .as_ref()
+                .map_or_else(|| self.app_state.read(cx).file_panel, |panel| panel.open),
+            docked: self.artifact.is_some() || self.width - width >= room(self.kind),
+            width,
         }
     }
 
@@ -90,16 +98,35 @@ impl FilePage {
             .child(open_step(file_name(&self.path).to_owned(), &rush))
             .into_any_element();
         let page = cx.entity().downgrade();
-        let place = trail(
-            &folder,
-            title,
-            self.width < TRAIL_COMPACT,
-            &rush,
-            move |path, window, cx| {
-                let to = Leave::Folder(path.to_owned());
-                let _ = page.update(cx, |this, cx| this.leave(to, window, cx));
-            },
-        );
+        let place = if self.artifact.is_some() {
+            gpui_component::v_flex()
+                .min_w_0()
+                .child(
+                    crate::theme::section_heading(div())
+                        .truncate()
+                        .text_color(rush.text)
+                        .child(file_name(&self.path).to_owned()),
+                )
+                .children(self.edits_line(cx).map(|line| {
+                    div()
+                        .type_size(TYPE_MICRO)
+                        .text_color(rush.text_muted)
+                        .child(line)
+                }))
+                .into_any_element()
+        } else {
+            trail(
+                &folder,
+                title,
+                self.width < TRAIL_COMPACT,
+                &rush,
+                move |path, window, cx| {
+                    let to = Leave::Folder(path.to_owned());
+                    let _ = page.update(cx, |this, cx| this.leave(to, window, cx));
+                },
+            )
+            .into_any_element()
+        };
         let KindActions { tools, named } = self.kind_actions(rush, cx);
         window_drag(h_flex().id("file-header"))
             .relative()
@@ -108,24 +135,38 @@ impl FilePage {
             .flex_shrink_0()
             .items_center()
             .gap_2()
-            .pl(row_start(px(12.0), self.app_state.read(cx), window))
+            .pl(if self.artifact.is_some() {
+                crate::shell::lights_padding(
+                    px(12.),
+                    px(0.),
+                    crate::shell::traffic_lights_hidden(window),
+                )
+            } else {
+                row_start(px(12.0), self.app_state.read(cx), window)
+            })
             .pr(crate::shell::HEADER_EDGE_INSET)
-            .child(toolbar_group(
-                [
-                    header_icon_button("file-back", KitIcon::ChevronLeft, "Back").on_click(
-                        cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
-                    ),
-                ],
-                &rush,
-            ))
+            .when(self.artifact.is_none(), |row| {
+                row.child(toolbar_group(
+                    [
+                        header_icon_button("file-back", KitIcon::ChevronLeft, "Back").on_click(
+                            cx.listener(|this, _, window, cx| this.leave(Leave::Back, window, cx)),
+                        ),
+                    ],
+                    &rush,
+                ))
+            })
             .child(place)
-            .children(self.edits_line(cx).map(|line| {
-                div()
-                    .flex_shrink_0()
-                    .type_size(TYPE_MICRO)
-                    .text_color(rush.text_muted)
-                    .child(line)
-            }))
+            .children(
+                self.edits_line(cx)
+                    .filter(|_| self.artifact.is_none())
+                    .map(|line| {
+                        div()
+                            .flex_shrink_0()
+                            .type_size(TYPE_MICRO)
+                            .text_color(rush.text_muted)
+                            .child(line)
+                    }),
+            )
             .when(self.width >= TRAIL_COMPACT, |row| {
                 row.children(self.viewer.facts().into_iter().map(|fact| {
                     div()
@@ -158,7 +199,16 @@ impl FilePage {
             return Some("Exporting…".to_owned());
         }
         let saved = self.document.saved_at()?;
-        (self.width >= TRAIL_COMPACT).then(|| format!("Saved {}", ago(saved, chrono::Utc::now())))
+        let when = ago(saved, chrono::Utc::now());
+        if self.artifact.is_some() {
+            return match when.as_str() {
+                "" => None,
+                "now" => Some("Updated just now".into()),
+                "yesterday" => Some("Updated yesterday".into()),
+                _ => Some(format!("Updated {when} ago")),
+            };
+        }
+        (self.width >= TRAIL_COMPACT).then(|| format!("Saved {when}"))
     }
 
     fn saving(&self) -> bool {
@@ -222,7 +272,11 @@ impl FilePage {
                     (
                         Panel::Team,
                         KitIcon::MessagesSquare,
-                        "team chat",
+                        if self.artifact.as_ref().is_some_and(|a| a.thread.is_some()) {
+                            "thread"
+                        } else {
+                            "team chat"
+                        },
                         "canvas-team",
                     ),
                 ]
@@ -251,15 +305,16 @@ impl FilePage {
             action_icon(
                 "file-team",
                 KitIcon::MessagesSquare,
-                if open {
-                    "Hide team chat"
-                } else {
-                    "Show team chat"
-                },
+                if open { "Hide chat" } else { "Show chat" },
             )
             .selected(open)
             .toggled(open)
             .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(panel) = &mut this.artifact {
+                    panel.open = !open;
+                    cx.notify();
+                    return;
+                }
                 this.app_state.update(cx, |state, cx| {
                     state.file_panel = !open;
                     cx.notify();

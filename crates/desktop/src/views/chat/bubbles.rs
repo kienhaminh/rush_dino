@@ -170,7 +170,50 @@ pub(crate) fn segment_message_bubbles(markdown: &str) -> Vec<MessageBubble> {
         i = block_end;
     }
 
+    if markdown.contains("rushdino://space/") {
+        append_inline_artifacts(&mut out);
+    }
     out
+}
+
+// Keep the sentence and its inline link. Add one preview below the reply even if
+// the bot mentions the same document several times or also attaches it.
+fn append_inline_artifacts(parts: &mut Vec<MessageBubble>) {
+    use markdown::mdast::Node;
+    fn collect(node: &Node, links: &mut Vec<(String, String)>) {
+        if let Node::Link(link) = node
+            && super::artifact_card::artifact_link(&link.url)
+        {
+            links.push((node.to_string(), link.url.clone()));
+        } else if let Node::Image(image) = node
+            && super::artifact_card::artifact_link(&image.url)
+        {
+            links.push((image.alt.clone(), image.url.clone()));
+        } else if let Some(children) = node.children() {
+            for child in children {
+                collect(child, links);
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut links = Vec::new();
+    for part in parts.iter() {
+        match part {
+            MessageBubble::LinkAttachment { items } => {
+                seen.extend(items.iter().map(|(_, url)| url.clone()))
+            }
+            MessageBubble::Prose(text) if text.contains("rushdino://space/") => {
+                if let Ok(tree) = markdown::to_mdast(text, &markdown::ParseOptions::default()) {
+                    collect(&tree, &mut links);
+                }
+            }
+            _ => {}
+        }
+    }
+    links.retain(|(_, url)| seen.insert(url.clone()));
+    if !links.is_empty() {
+        parts.push(MessageBubble::LinkAttachment { items: links });
+    }
 }
 
 fn push_prose(out: &mut Vec<MessageBubble>, chunk: &str) {
@@ -370,8 +413,10 @@ fn parse_standalone_link(line: &str) -> Option<(String, String)> {
         .strip_prefix("- ")
         .map(str::trim_start)
         .unwrap_or(trimmed);
-    if rest.starts_with("![") {
-        return None;
+    if let Some(image) = rest.strip_prefix('!') {
+        let (label, target) = split_markdown_bracket_pair(image)?;
+        let url = extract_image_target(target)?;
+        return super::artifact_card::artifact_link(&url).then(|| (attachment_label(label), url));
     }
     let (label_raw, url_raw) = split_markdown_bracket_pair(rest)?;
     let label = label_raw.trim();
@@ -408,9 +453,7 @@ pub(super) fn preload_reply(id: &str, markdown: &str, window: &Window, cx: &mut 
             MessageBubble::LinkAttachment { items } => {
                 for (link, (name, url)) in items.into_iter().enumerate() {
                     let key = SharedString::from(format!("md-{id}-seg-{ix}-link-{link}"));
-                    if source_link_id(&url).is_some()
-                        && let Some(media) =
-                            crate::views::file_page::InlineMedia::new(key, &name, &url)
+                    if let Some(media) = crate::views::file_page::InlineMedia::new(key, &name, &url)
                     {
                         media.preload(window, cx);
                         return;
@@ -1329,6 +1372,9 @@ fn render_link_attachment_bubble(
         .min_w_0()
         .children(items.into_iter().enumerate().map(|(ix, (label, url))| {
             let row_id = SharedString::from(format!("{element_id}-link-{ix}"));
+            if let Some(card) = super::artifact_card::card(row_id.clone(), &label, &url) {
+                return card;
+            }
             if let Some(media) =
                 crate::views::file_page::InlineMedia::new(row_id.clone(), &label, &url)
             {
@@ -2072,6 +2118,30 @@ mod tests {
             assert!(!is_supported_image_target(invalid));
             assert!(!is_openable_message_link(invalid));
         }
+    }
+
+    #[test]
+    fn artifact_previews_keep_prose_and_skip_code_and_duplicates() {
+        let link = "[Kế hoạch](rushdino://space/personal/plan.md)";
+        let text = format!("Xem {link} và {link}. `[Code](rushdino://space/personal/code.rs)`");
+        let parts = segment_message_bubbles(&text);
+        assert!(
+            matches!(&parts[..], [MessageBubble::Prose(body), MessageBubble::LinkAttachment {items}] if body == &text && items.len() == 1 && items[0].0 == "Kế hoạch")
+        );
+        assert_eq!(segment_message_bubbles(&format!("{text}\n{link}")).len(), 2);
+    }
+
+    #[test]
+    fn artifact_inline_media_and_projects_have_one_card_each() {
+        let single = segment_message_bubbles("![Map](rushdino://space/s/map.png)");
+        assert!(
+            matches!(&single[..], [MessageBubble::LinkAttachment { items }] if items.len() == 1)
+        );
+        let text = "![Map](rushdino://space/s/map.png) and [Map](rushdino://space/s/map.png) plus [Deck](rushdino://space/s/a.slides) and [Video](rushdino://space/s/a.mp4)";
+        let parts = segment_message_bubbles(text);
+        assert!(
+            matches!(parts.last(), Some(MessageBubble::LinkAttachment { items }) if items.len() == 3)
+        );
     }
 
     #[test]

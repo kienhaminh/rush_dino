@@ -166,6 +166,23 @@ fn extension(file: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// First page or cover slide of a private, staged copy. Quick Look's workbook
+/// thumbnail shows only the leftmost cells, so spreadsheets use the table view.
+pub(crate) fn cover(file: &Path) -> Option<image::RgbaImage> {
+    let out = tempfile::tempdir().ok()?;
+    let mut command = std::process::Command::new("/usr/bin/qlmanage");
+    command
+        .args(["-t", "-s", "1280", "-o"])
+        .arg(out.path())
+        .arg(file);
+    if !ran(command) {
+        return None;
+    }
+    let mut name = file.file_name()?.to_os_string();
+    name.push(".png");
+    Some(image::open(out.path().join(name)).ok()?.into_rgba8())
+}
+
 /// Quick Look's page of the file, in `into`. Its exit code says nothing; the page does.
 fn quick_look(file: &Path, into: &Path) -> bool {
     let mut command = std::process::Command::new("/usr/bin/qlmanage");

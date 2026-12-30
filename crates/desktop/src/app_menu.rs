@@ -115,7 +115,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &About, _| crate::macos_app::show_about_panel());
     cx.on_action(|_: &Quit, cx| {
         // Only without a window in front: the main window answers for itself.
-        if !crate::menu_bar::quit(cx) {
+        if !crate::views::file_page::check_artifact_edits(cx) && !crate::menu_bar::quit(cx) {
             cx.quit();
         }
     });

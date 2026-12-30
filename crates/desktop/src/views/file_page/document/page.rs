@@ -42,7 +42,7 @@ pub(super) struct PageState {
 
 pub(super) struct Earlier {
     expected: Option<String>,
-    version: PageVersion,
+    pub(super) version: PageVersion,
     pub(super) text: String,
     /// Its source, once it is on screen.
     input: Option<Entity<TextareaState>>,
@@ -196,7 +196,19 @@ impl FilePage {
     }
 
     /// Puts a version on screen; the newest one is the file itself.
-    fn look_at_version(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(in crate::views::file_page) fn artifact_versions(&self) -> (&[PageVersion], Option<&str>) {
+        let state = &self.document.page;
+        (
+            &state.versions,
+            state.earlier.as_ref().map(|e| e.version.id.as_str()),
+        )
+    }
+
+    pub(in crate::views::file_page) fn look_at_version(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) {
         let state = &mut self.document.page;
         let place = state.versions.iter().position(|version| version.id == id);
         let Some(version) = place.filter(|at| *at > 0).map(|at| &state.versions[at]) else {
@@ -269,7 +281,7 @@ impl FilePage {
             return actions;
         }
         let state = &self.document.page;
-        if state.versions.len() > 1 {
+        if state.versions.len() > 1 && !self.has_thread_history() {
             actions.push(history_menu(
                 state.earlier.is_some(),
                 |this| {

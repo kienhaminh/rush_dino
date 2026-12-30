@@ -15,7 +15,15 @@ To save a new document, name the destination, for example `Marketing/Ideas.md`. 
 
 ## Open a file
 
-Click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
+In a direct chat, every My Space file that Desktop can display opens in a separate window with the original **Thread** on the right. Click the preview for a document, spreadsheet, web page, code file, picture, PDF, canvas, slide deck, song or video project.
+
+PDFs show the top of the first page. On macOS, Word files and PowerPoint decks show a page or cover slide when available. Excel and CSV previews show the first few rows as a table.
+
+Use **Play** on an audio or video preview to listen or watch in chat. Pause or drag along the track to seek. Click the file name or **Open file** beside the player to open the full viewer. In a canvas or slide deck, switch between **Properties** and **Thread** using the header buttons. Your messages appear on the right and the bot replies on the left. Ask for changes in the box below the conversation, use **+** to attach a file or the microphone to dictate. Use the chat button to hide the thread. If you switch chats in the main window, choose **Return to Original Chat** to resume. Files opened from group replies use the file’s team chat.
+
+Markdown opens in a centered reading view. Choose **Edit** to change the document, then **Reading View** to read it again. When the editor cannot preserve the formatting, use **Edit Source** instead. For documents, tables and web pages, choose **History** beside **Thread** to review saved versions. Select **Thread** to return to the conversation.
+
+In My Space, click a file to open it in the same window. The file takes the whole window: the sidebar steps aside while you work on it and comes back when you leave. The back arrow and `⌘W` take you back to where you were, and the path in the page header opens the folders above the file.
 
 - **Documents, tables, canvases, slides, songs, and video projects** open in their own editor. Longer documents list their headings beside the text.
 - **Web pages** (`.html`) open running. See [Pages](#pages).

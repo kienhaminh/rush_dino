@@ -12,8 +12,8 @@ use crate::models::canvas::deck::Slide;
 use crate::models::canvas::index::Place;
 use crate::models::cursors::FileCursor;
 use crate::models::spaces::{
-    FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SavedBy, SpacePresence,
-    SpaceTree,
+    FileBody, FileContent, FileDetail, FileMessageRequest, FolderSpace, NewFileKind, SavedBy,
+    SpacePresence, SpaceTree,
 };
 
 #[derive(Deserialize)]
@@ -71,6 +71,73 @@ impl ApiClient {
             ))
             .await?
             .into_vec())
+    }
+
+    /// Read a still thumbnail without loading the full animation into the transcript.
+    pub(crate) async fn artifact_image(
+        &self,
+        id: &str,
+        path: &str,
+        svg: gpui::SvgRenderer,
+    ) -> Result<std::sync::Arc<gpui::RenderImage>, ApiError> {
+        let path = path.to_owned();
+        self.disk(id, false, move |root| {
+            use std::io::Read as _;
+            const LIMIT: u64 = 32 * 1024 * 1024;
+            let mut data = Vec::new();
+            local_disk::file(root, &path)?
+                .take(LIMIT + 1)
+                .read_to_end(&mut data)
+                .map_err(|e| e.to_string())?;
+            if data.len() as u64 > LIMIT {
+                return Err("Image too large for a chat preview".into());
+            }
+            crate::models::media::picture::thumbnail(
+                &data,
+                path.to_ascii_lowercase().ends_with(".svg"),
+                &svg,
+            )
+        })
+        .await
+    }
+
+    /// Run slow document converters separately from the Space's queue of file edits.
+    pub(crate) async fn artifact_cover(
+        &self,
+        id: &str,
+        path: &str,
+    ) -> Option<(std::sync::Arc<gpui::RenderImage>, String)> {
+        static CONVERTERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let permit = CONVERTERS.acquire().await.ok()?;
+        let (api, space, path) = (self.clone(), id.to_owned(), path.to_owned());
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let root = api.local_space_root(&space).ok()?;
+            super::local_document::cover(&root, &path).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    /// A chat preview uses the same linked-folder boundary as the editor.
+    pub(crate) async fn artifact_text(&self, id: &str, path: &str) -> Result<FileBody, ApiError> {
+        let path = path.to_owned();
+        self.disk(id, false, move |root| {
+            if super::local_document::is_document(&path) {
+                let (_, size, revision) = local_disk::inspect(root, &path)?;
+                let text = super::local_document::text(root, &path)?;
+                return Ok(FileBody {
+                    path,
+                    size,
+                    modified_at: Some(revision),
+                    content: Some(text.chars().take(4096).collect()),
+                    ..Default::default()
+                });
+            }
+            Ok(local_disk::read(root, &path)?.file)
+        })
+        .await
     }
 
     pub async fn space_read_file(&self, id: &str, path: &str) -> Result<FileContent, ApiError> {

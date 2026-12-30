@@ -1,3 +1,4 @@
+mod artifact_card;
 pub(crate) mod avatar;
 mod avatar_picker;
 mod bot_editor;

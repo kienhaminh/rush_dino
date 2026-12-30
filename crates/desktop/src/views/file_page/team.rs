@@ -1,8 +1,8 @@
 //! The panel at a file page's side: the file's team chat, or a canvas's properties.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
@@ -11,8 +11,8 @@ use super::canvas::Panel;
 use super::{FileKind, FilePage, spawn_api};
 use crate::models::spaces::PendingCheck;
 use crate::state::AppState;
-use crate::theme::TypeScale as _;
 use crate::theme::menu::{DropdownMenu as _, Menu, MenuItem};
+use crate::theme::{KeyboardStop as _, TypeScale as _};
 use crate::theme::{RushTheme, TYPE_MICRO, ghost_button, section_heading};
 use crate::views::chat::avatar::render_bot_avatar;
 use crate::views::groups::feed::{COLUMN_INSET, FileChat, GroupFeed};
@@ -75,15 +75,116 @@ impl FilePage {
         self.song.dirty() || self.video.dirty() || self.canvas_editor.dirty()
     }
 
+    pub(super) fn has_thread_history(&self) -> bool {
+        self.artifact.as_ref().is_some_and(|a| a.thread.is_some())
+            && matches!(self.kind, FileKind::Doc | FileKind::Table | FileKind::Text)
+            && crate::models::spaces::has_versions(&self.path)
+            && !self.document.is_partial()
+    }
+
+    fn version_list(&self, rush: RushTheme, cx: &mut Context<Self>) -> AnyElement {
+        let (versions, shown) = self.artifact_versions();
+        if versions.is_empty() {
+            return div()
+                .px_4()
+                .py_3()
+                .type_size(crate::theme::TYPE_SECONDARY)
+                .text_color(rush.text_muted)
+                .child("Saved versions will appear here.")
+                .into_any_element();
+        }
+        div()
+            .id("artifact-versions")
+            .size_full()
+            .overflow_y_scroll()
+            .p_2()
+            .children(versions.iter().enumerate().map(|(ix, version)| {
+                let selected = shown.map_or(ix == 0, |id| id == version.id);
+                let label = super::document::version_label(version, self, cx);
+                let id = version.id.clone();
+                let row = h_flex()
+                    .id(("artifact-revision", ix))
+                    .w_full()
+                    .keyboard_stop()
+                    .px_3()
+                    .py_2()
+                    .gap_2()
+                    .type_size(crate::theme::TYPE_SECONDARY)
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .children((ix == 0).then(|| {
+                        crate::theme::tag("Current", crate::theme::TagTone::Neutral, &rush)
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.look_at_version(&id, cx)));
+                crate::theme::pick_row(row, selected, &rush)
+            }))
+            .into_any_element()
+    }
+
     pub(super) fn render_panel(
         &mut self,
         rush: RushTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let content = if self.kind.holds_frames() && self.canvas_editor.panel == Panel::Properties {
+        let properties = self.kind.holds_frames() && self.canvas_editor.panel == Panel::Properties;
+        let content = if properties {
             self.render_canvas_inspector(rush, window, cx)
                 .into_any_element()
+        } else if let Some(chat) = self.artifact.as_ref().and_then(|a| a.thread.as_ref()) {
+            let tabs = self.has_thread_history();
+            let history = tabs && self.artifact.as_ref().is_some_and(|a| a.history);
+            let page = cx.weak_entity();
+            let header = if tabs {
+                crate::theme::segmented_control(
+                    "artifact-panel",
+                    &[(false, "Thread"), (true, "History")],
+                    history,
+                    &rush,
+                    move |history, _, cx| {
+                        let _ = page.update(cx, |this, cx| {
+                            if let Some(panel) = &mut this.artifact {
+                                panel.history = history;
+                            }
+                            cx.notify();
+                        });
+                    },
+                )
+            } else {
+                section_heading(div())
+                    .text_color(rush.text)
+                    .child("Thread")
+                    .into_any_element()
+            };
+            let body = if history {
+                self.version_list(rush, cx)
+            } else {
+                chat.clone().into_any_element()
+            };
+            return div()
+                .size_full()
+                .pr_2()
+                .pb_2()
+                .child(
+                    v_flex()
+                        .size_full()
+                        .bg(rush.canvas)
+                        .rounded(crate::theme::RADIUS_SHEET)
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(rush.hair)
+                        .child(
+                            h_flex()
+                                .h(px(44.))
+                                .px_3()
+                                .flex_none()
+                                .items_center()
+                                .border_b_1()
+                                .border_color(rush.hair)
+                                .child(header),
+                        )
+                        .child(div().flex_1().min_h_0().child(body)),
+                )
+                .into_any_element();
         } else {
             self.render_team(rush, cx)
         };

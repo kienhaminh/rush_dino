@@ -28,6 +28,41 @@ pub struct Picture {
     pub light: Arc<RenderImage>,
 }
 
+/// A chat card at twice its displayed resolution. Only the first frame is needed.
+pub(crate) fn thumbnail(
+    data: &[u8],
+    drawing: bool,
+    svg: &SvgRenderer,
+) -> Result<Arc<RenderImage>, String> {
+    if drawing {
+        let tree = svg.parse_svg(data).map_err(|e| e.to_string())?;
+        let size = usvg::Tree::from_data(data, &usvg::Options::default())
+            .map_err(|e| e.to_string())?
+            .size();
+        let scale = (964. / size.width()).min(512. / size.height());
+        let side = |value: f32| gpui::DevicePixels(((value * scale).round() as i32).max(1));
+        return svg
+            .render_parsed(
+                &tree,
+                gpui::SvgSize::ExactSize(gpui::size(side(size.width()), side(size.height()))),
+            )
+            .map_err(|e| e.to_string());
+    }
+    let mut reader = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(unreadable)?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
+    picture.apply_orientation(orientation);
+    Ok(drawable(picture.thumbnail(964, 512).into_rgba8()))
+}
+
 /// Reads and decodes the picture at `path`.
 pub fn read(path: &Path, svg: &SvgRenderer) -> Result<Picture, String> {
     let bytes = std::fs::metadata(path)
@@ -205,6 +240,20 @@ mod tests {
 
     fn svg() -> SvgRenderer {
         SvgRenderer::new(Arc::new(()))
+    }
+
+    #[test]
+    fn artifact_thumbnails_fit_the_card_in_both_orientations() {
+        let svg = svg();
+        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="200"><rect width="100" height="200"/></svg>"#;
+        let portrait = thumbnail(drawing, true, &svg).unwrap().size(0);
+        assert_eq!((portrait.width.0, portrait.height.0), (256, 512));
+        let (_dir, path) = saved("wide.png", &DynamicImage::new_rgba8(1928, 512));
+        let wide = thumbnail(&std::fs::read(path).unwrap(), false, &svg)
+            .unwrap()
+            .size(0);
+        assert_eq!((wide.width.0, wide.height.0), (964, 256));
+        assert!(thumbnail(b"broken", false, &svg).is_err());
     }
 
     // Failure cases: red and blue arrive swapped, the size is the texture's rather than the

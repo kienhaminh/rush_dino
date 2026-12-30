@@ -508,7 +508,9 @@ impl Render for RootShell {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if this.may_leave(Leave::Quit, window, cx) {
+                if !crate::views::file_page::check_artifact_edits(cx)
+                    && this.may_leave(Leave::Quit, window, cx)
+                {
                     cx.quit();
                 }
             }))
