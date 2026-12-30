@@ -10,7 +10,7 @@ mod cli_routes;
 mod devices_cli;
 mod domain_cli;
 mod headless_setup;
-mod legacy_config;
+mod invalid_config;
 mod operator_auth_cli;
 mod pair_cli;
 mod parent_lifeline;

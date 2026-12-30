@@ -35,7 +35,7 @@ fn run(home: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn legacy_config_fails_with_a_recovery_hint() {
+fn invalid_config_fails_with_a_recovery_hint_and_preserves_the_file() {
     let home = tempfile::tempdir().expect("temp home");
     let home = home.path();
     init::ensure_rushdino_dir_at(home).expect("create home");
@@ -53,10 +53,14 @@ fn legacy_config_fails_with_a_recovery_hint() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    std::fs::write(&config_path, legacy).expect("write legacy config");
+    std::fs::write(&config_path, &legacy).expect("write legacy config");
 
     let args = ["start", "--foreground"];
     let output = run(home, &args);
+    assert_eq!(
+        std::fs::read_to_string(&config_path).expect("config retained"),
+        legacy
+    );
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let transcript = serde_json::json!({
         "args": args,
