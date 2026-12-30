@@ -329,6 +329,92 @@ async fn private_turns_keep_rules_but_never_inject_unrequested_team_or_skill_dat
 }
 
 #[tokio::test]
+async fn graph_reply_requires_a_private_chat_recipient_and_matching_anchor() {
+    let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+    let mut bot = crate::agent_manager::default_main_template();
+    bot.id = rushdino_common::bot_identity::main_id(&pool).await.unwrap();
+    let reply = "Review `crates/agent/src/lib.rs` for the missing export.";
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO bot_messages(id,from_agent,to_agent,content,state,created_at,kind,root_chat_conversation_id)
+            VALUES ('review','qa',?,?,'processed','now','reply','desktop')")
+        .bind(&bot.id).bind(reply).execute(&mut *tx).await.unwrap();
+    rushdino_context::sync_agent_message_in(
+        &mut tx,
+        &rushdino_context::AgentMessageGraphRecord {
+            id: "review".into(),
+            from_agent: "qa".into(),
+            to_agent: bot.id.clone(),
+            content: reply.into(),
+            kind: "reply".into(),
+            reply_to_message_id: None,
+            mission_id: None,
+            artifact_refs: vec![],
+            root_chat_conversation_id: Some("desktop".into()),
+            created_at: "now".into(),
+        },
+        &rushdino_context::AnchorExtractor::default(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let query = "Recheck `crates/agent/src/lib.rs`";
+    let mut previous = None;
+    for (chat, audience, request, duplicate, expected) in [
+        ("desktop", Audience::DesktopMain, query, false, true),
+        ("desktop", Audience::DesktopMain, query, true, false),
+        (
+            "desktop",
+            Audience::DesktopMain,
+            "Recheck `docs/setup.md`",
+            false,
+            false,
+        ),
+        ("other", Audience::Personal, query, false, false),
+        ("desktop", Audience::Team, query, false, false),
+        ("desktop", Audience::Outside, query, false, false),
+    ] {
+        let mut history = Vec::new();
+        if duplicate {
+            history.push(Message::new("old", Role::Assistant, reply));
+        }
+        history.push(Message::new("user", Role::User, request));
+        let turn = TurnContext {
+            bot: &bot,
+            scope: TurnEnvelope {
+                policy_key: &format!("review-{chat}-{audience:?}-{duplicate}-{request}"),
+                chat,
+                mission: None,
+                space: &NO_SPACE,
+                receipt: None,
+                audience,
+            },
+            source: Some("desktop"),
+            selected: &[],
+        };
+        let system = turn
+            .prepare(
+                &pool,
+                PinnedInstructions::new(pool.clone(), 1000),
+                &mut history,
+            )
+            .await
+            .unwrap();
+        assert!(!system.content.contains(reply));
+        if matches!(turn.scope.audience, Audience::DesktopMain) {
+            assert_eq!(
+                previous.get_or_insert(system.content.clone()),
+                &system.content
+            );
+        }
+        let notes: Vec<_> = history
+            .iter()
+            .filter(|m| m.is_ephemeral == Some(true) && m.content.contains(reply))
+            .collect();
+        assert_eq!(notes.len(), usize::from(expected), "{chat} {request}");
+    }
+}
+
+#[tokio::test]
 async fn channel_relay_receives_channel_memory_without_receipt() {
     let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
     sqlx::query(

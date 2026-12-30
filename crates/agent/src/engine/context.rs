@@ -59,6 +59,46 @@ fn selected_skills_prompt(skills: &[LoadedSkill]) -> Option<String> {
 }
 
 impl TurnContext<'_> {
+    /// An explicit file, symbol or PR can reconnect a private chat to a peer reply.
+    /// Bound the indexed chat window before following graph edges. A team node
+    /// alone never proves that the bot received it in this conversation.
+    async fn related_reply(&self, pool: &SqlitePool, query: &str) -> Result<Option<String>> {
+        if !matches!(self.source, Some("desktop" | "desktop_peer" | "session"))
+            || self.scope.chat.is_empty()
+            || self.scope.receipt.is_some()
+        {
+            return Ok(None);
+        }
+        let anchors: Vec<_> = rushdino_context::AnchorExtractor::default()
+            .extract(&query[..query.floor_char_boundary(4096)], &[])
+            .into_iter()
+            .take(4)
+            .map(|a| a.id)
+            .collect();
+        if anchors.is_empty() {
+            return Ok(None);
+        }
+        Ok(sqlx::query_scalar(
+            "WITH recent AS (
+                SELECT id, content, created_at, to_agent, kind, state, mission_id, outside_sources_json
+                FROM bot_messages WHERE root_chat_conversation_id=?1 ORDER BY created_at DESC LIMIT 32
+            )
+            SELECT r.content FROM recent r
+            JOIN kg_nodes n ON n.id='msg:'||r.id AND n.kind='msg' AND n.scope_kind='team'
+            WHERE r.to_agent=?2 AND r.mission_id IS ?3 AND r.outside_sources_json IS NULL
+              AND r.state='processed' AND r.kind IN ('reply','deliverable')
+              AND length(r.content) BETWEEN 1 AND 400
+              AND EXISTS (SELECT 1 FROM kg_edges e WHERE e.active=1 AND e.src=n.id
+                          AND e.dst IN (SELECT value FROM json_each(?4)))
+            ORDER BY r.created_at DESC LIMIT 1",
+        )
+        .bind(self.scope.chat)
+        .bind(&self.bot.id)
+        .bind(self.scope.mission)
+        .bind(sqlx::types::Json(anchors))
+        .fetch_optional(pool).await?)
+    }
+
     pub async fn prepare(
         &self,
         pool: &SqlitePool,
@@ -105,12 +145,24 @@ impl TurnContext<'_> {
             use crate::memory::unified;
             let scopes = unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await;
             let items = unified::relevant(pool, &scopes, query, 8, jev, false, environment).await?;
-            let notes: Vec<_> = items
+            let mut notes: Vec<_> = items
                 .into_iter()
                 .filter(|item| item.content.chars().count() <= 600)
                 .take(3)
                 .map(|item| item.content)
                 .collect();
+            if personal && notes.len() < 3 {
+                if let Some(reply) = self.related_reply(pool, query).await? {
+                    let reply = reply.trim();
+                    if !reply.is_empty()
+                        && !query.contains(reply)
+                        && !history.iter().any(|m| m.content.contains(reply))
+                        && !notes.iter().any(|note| note.contains(reply))
+                    {
+                        notes.push(reply.to_owned());
+                    }
+                }
+            }
             if !notes.is_empty()
                 && ((!group && jev.is_none())
                     || unified::turn_scopes(pool, bot, scope.mission, scope.chat, true).await
