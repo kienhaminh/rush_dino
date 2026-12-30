@@ -113,23 +113,20 @@ impl TypedTool for SkillSearchTool {
                         .iter()
                         .filter_map(|v| v["name"].as_str().map(str::to_owned))
                         .collect();
-                    let mut device_matches = Vec::new();
+                    let mut device_matches = query.ranker();
                     for (device_name, skill) in runtimes.device_skills(runtime_scope.as_deref()) {
                         if self.skills.is_disabled(&skill.name) || seen.contains(&skill.name) {
                             continue;
                         }
-                        let score = query.score(&skill.name, &skill.description, None);
-                        if score > 0 {
-                            seen.insert(skill.name.clone());
-                            device_matches.push((score, device_name, skill));
-                        }
+                        seen.insert(skill.name.clone());
+                        device_matches.add(
+                            &skill.name,
+                            &skill.description,
+                            None,
+                            (device_name, skill.clone()),
+                        );
                     }
-                    device_matches.sort_by(|(a_score, _, a), (b_score, _, b)| {
-                        b_score.cmp(a_score).then_with(|| a.name.cmp(&b.name))
-                    });
-                    for (_, device_name, skill) in
-                        device_matches.into_iter().take(limit - results.len())
-                    {
+                    for (device_name, skill) in device_matches.finish(limit - results.len()) {
                         results.push(json!({
                             "name": skill.name,
                             "description": skill.description,

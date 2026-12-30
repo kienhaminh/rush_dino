@@ -16,6 +16,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Chat: Answer optional choices whenever you like without blocking the bot.
 
+* Skills: Search recognizes English word variants and prioritizes more specific matches.
+
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
 
 * Desktop: removed the pointer above the macOS menu bar panel.

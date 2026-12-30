@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs,
     io::Read,
     path::PathBuf,
@@ -253,7 +253,7 @@ impl SkillManager {
         }
         let names: Vec<String> = seen.into_iter().collect();
 
-        let mut matches = Vec::new();
+        let mut ranker = query.ranker();
         for name in names {
             let (document, _, _, plugin_id) = match self.read_document(&name) {
                 Ok(document) => document,
@@ -262,33 +262,20 @@ impl SkillManager {
                     continue;
                 }
             };
-            let score = query.score(
-                &document.frontmatter.name,
-                &document.frontmatter.description,
-                document
-                    .frontmatter
-                    .metadata
-                    .get("tags")
-                    .map(String::as_str),
+            let front = &document.frontmatter;
+            ranker.add(
+                &front.name,
+                &front.description,
+                front.metadata.get("tags").map(String::as_str),
+                SkillSummary {
+                    name: front.name.clone(),
+                    description: front.description.clone(),
+                    playbook: front.playbook(),
+                    plugin_id,
+                },
             );
-            if score > 0 {
-                matches.push((
-                    score,
-                    SkillSummary {
-                        name: document.frontmatter.name.clone(),
-                        description: document.frontmatter.description.clone(),
-                        playbook: document.frontmatter.playbook(),
-                        plugin_id,
-                    },
-                ));
-            }
         }
-
-        matches.sort_by(|(a_score, a), (b_score, b)| {
-            b_score.cmp(a_score).then_with(|| a.name.cmp(&b.name))
-        });
-        matches.truncate(limit.min(MAX_SEARCH_RESULTS));
-        Ok(matches.into_iter().map(|(_, summary)| summary).collect())
+        Ok(ranker.finish(limit.min(MAX_SEARCH_RESULTS)))
     }
 
     fn read_document(&self, name: &str) -> Result<LoadedSkillDocument> {
@@ -487,58 +474,6 @@ impl SkillManager {
     }
 }
 
-pub(crate) struct SkillQuery {
-    normalized: String,
-    terms: HashSet<String>,
-}
-
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-}
-
-impl SkillQuery {
-    pub(crate) fn parse(query: &str) -> Result<Self> {
-        let query = query.trim();
-        if query.is_empty() {
-            return Err(AppError::Validation(
-                "query must be a nonempty string".into(),
-            ));
-        }
-        if query.chars().count() > MAX_SEARCH_QUERY_CHARS {
-            return Err(AppError::Validation(format!(
-                "query must be at most {MAX_SEARCH_QUERY_CHARS} characters"
-            )));
-        }
-        let normalized = query.to_lowercase();
-        let terms: HashSet<_> = words(&normalized).map(str::to_owned).collect();
-        if terms.is_empty() {
-            return Err(AppError::Validation(
-                "query must contain at least one letter or digit".into(),
-            ));
-        }
-        Ok(Self { normalized, terms })
-    }
-
-    pub(crate) fn score(&self, name: &str, description: &str, tags: Option<&str>) -> usize {
-        let name = name.to_lowercase();
-        if name == self.normalized {
-            return usize::MAX;
-        }
-
-        // Tags supplement the description. Repeating a word in either field adds no weight.
-        let description = description.to_lowercase();
-        let tags = tags.unwrap_or_default().to_lowercase();
-        let matches = |word: &&str| self.terms.contains(*word);
-        let name_hits: HashSet<_> = words(&name).filter(matches).collect();
-        let detail_hits: HashSet<_> = words(&description)
-            .chain(words(&tags))
-            .filter(matches)
-            .collect();
-        3 * name_hits.len() + detail_hits.len()
-    }
-}
-
 fn skill_io_error(name: &str, error: std::io::Error) -> rushdino_common::AppError {
     if error.kind() == std::io::ErrorKind::NotFound {
         rushdino_common::AppError::Validation(format!("skill {name} is not installed"))
@@ -546,6 +481,9 @@ fn skill_io_error(name: &str, error: std::io::Error) -> rushdino_common::AppErro
         error.into()
     }
 }
+
+mod rank;
+pub(crate) use rank::SkillQuery;
 
 #[cfg(test)]
 #[path = "skill_manager_tests.rs"]
