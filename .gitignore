@@ -47,6 +47,7 @@ yarn-error.log*
 
 # Git worktrees
 /.worktrees/
+/.rushdino/worktrees/
 
 # Agent and tool state
 /.rushdino/qa-evidence/
