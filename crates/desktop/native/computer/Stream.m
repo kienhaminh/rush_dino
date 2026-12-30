@@ -85,14 +85,16 @@ static BOOL comparePixels(CVPixelBufferRef a, CVPixelBufferRef b, BOOL allowCare
                 self.error = @"Invalid screen capture format.";
                 return;
             }
-            if (self.window && !self.invalidatedID) {
+            if (self.window) {
                 if (!self.firstSample) self.firstSample = NSProcessInfo.processInfo.systemUptime;
                 // A transient dialog can disappear before the model responds.
                 // Compare against the issued frame while a decision is pending
                 // and against the previous sample while waiting for UI updates.
                 id reference = self.frameID ? self.baseline : self.latest;
                 if (!comparePixels((__bridge CVPixelBufferRef)reference, pixels, YES, self.titleRows)) {
-                    self.invalidatedID = self.frameID;
+                    // Keep tracking animation for the next read without losing
+                    // the invalidation if the original view returns.
+                    if (self.frameID) self.invalidatedID = self.frameID;
                     self.frameID = nil;
                     self.lastChange = reference ? NSProcessInfo.processInfo.systemUptime : self.firstSample;
                 }
@@ -438,6 +440,23 @@ void RDWindowChrome(NSDictionary *entry, NSArray<NSValue *> *buttons) {
     }
 }
 
+API_AVAILABLE(macos(14.0))
+static BOOL windowSettled(RDFrames *frames, RDWindowObservation mode, BOOL starting,
+                          NSTimeInterval now, NSTimeInterval elapsed) {
+    // An idle sample alone does not prove the app has processed an AX mutation.
+    BOOL afterAction = mode != RDWindowRead && mode != RDWindowWatch;
+    BOOL pending = afterAction && frames.lastChange <= frames.actionStarted;
+    // A streamed press can arrive as quickly as the next local sequence step.
+    // Also let transitions finish when replacing an invalidated observation.
+    BOOL transition = mode == RDWindowInSequence || mode == RDWindowRealtimePress || frames.invalidatedID;
+    // The sharing indicator may animate again a second after capture starts.
+    BOOL settling = starting && frames.lastChange > frames.firstSample;
+    if (settling && now - frames.firstSample < 1.2) pending = YES;
+    double limit = settling ? 1.45 : starting ? 0.35 : (transition ? 0.45 : 0.12);
+    double quiet = starting ? 0.18 : (transition ? 0.14 : 1.0 / 30.0);
+    return elapsed >= limit || (!pending && now - frames.lastChange >= quiet);
+}
+
 NSDictionary *RDWindowObserve(NSDictionary *entry, RDWindowObservation mode, RDInterrupted interrupted) {
     if (interrupted()) return RDFailure(@"Window observation interrupted.");
     if (!CGPreflightScreenCaptureAccess())
@@ -446,7 +465,7 @@ NSDictionary *RDWindowObserve(NSDictionary *entry, RDWindowObservation mode, RDI
     BOOL watch = mode == RDWindowWatch;
     BOOL afterAction = mode != RDWindowRead && !watch;
     if (mode == RDWindowRead) RDPrimeWindow(entry);
-    BOOL starting;
+    BOOL starting, refreshing;
     @synchronized(RDFrames.class) {
         if (![active.window isEqual:entry])
             return RDFailure(@"Window capture stopped. Check the action before retrying.");
@@ -454,13 +473,14 @@ NSDictionary *RDWindowObserve(NSDictionary *entry, RDWindowObservation mode, RDI
         if (watch && (!frames.invalidatedID || !frames.baseline))
             return RDFailure(@"Window frame is no longer available.");
         starting = !frames.baseline;
+        refreshing = frames.invalidatedID != nil;
     }
     // Wait for a post-action sample before testing stability. A static window
     // can stop producing samples, so measure quiet time on the host clock.
     uint64_t since = afterAction ? mach_absolute_time() : 0;
     NSDictionary *failure = watch ? nil : waitForFrame(frames, since, interrupted);
     if (failure) return failure;
-    if (starting || afterAction) {
+    if (starting || afterAction || refreshing) {
         NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
         while (YES) {
             if (interrupted()) return RDFailure(@"Window observation interrupted.");
@@ -468,19 +488,7 @@ NSDictionary *RDWindowObserve(NSDictionary *entry, RDWindowObservation mode, RDI
                 if (active != frames || frames.error || !frames.latest)
                     return RDFailure(@"Window capture stopped.");
                 NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-                // Bound the wait on animated windows. An idle sample alone
-                // does not prove the app has processed an AX mutation.
-                BOOL pending = afterAction && frames.lastChange <= frames.actionStarted;
-                // No model round trip separates two local presses. Wait for
-                // the transition to settle before pinning the next frame.
-                BOOL intermediate = mode == RDWindowInSequence;
-                // macOS can animate the sharing indicator again about a second
-                // after capture starts. Only extend startup on a changing window.
-                BOOL settling = starting && frames.lastChange > frames.firstSample;
-                if (settling && now - frames.firstSample < 1.2) pending = YES;
-                double limit = settling ? 1.45 : starting ? 0.35 : (intermediate ? 0.45 : 0.12);
-                double quiet = starting ? 0.18 : (intermediate ? 0.14 : 1.0 / 30.0);
-                if (now - start >= limit || (!pending && now - frames.lastChange >= quiet))
+                if (windowSettled(frames, mode, starting, now, now - start))
                     break;
             }
             [NSThread sleepForTimeInterval:0.01];

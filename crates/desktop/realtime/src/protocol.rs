@@ -1,11 +1,11 @@
 //! Skydive v1. Never execute partial commands or arbitrary text.
-use super::{peer::Peer, reviewer::Reviewer};
+use super::peer::Peer;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub async fn signal(peer: &Peer, review: &mut Reviewer) -> Result<String> {
+pub async fn signal(peer: &Peer, token: String) -> Result<String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
@@ -18,7 +18,7 @@ pub async fn signal(peer: &Peer, review: &mut Reviewer) -> Result<String> {
         "transport":{"type":"webrtc","dcid":0,"sdp":peer.offer()}});
     let response = client
         .post("https://chatgpt.com/realtime/sd")
-        .bearer_auth(review.token().await?)
+        .bearer_auth(token)
         .json(&body)
         .send()
         .await?;
@@ -280,6 +280,25 @@ mod tests {
         assert!(events.take().is_none());
         events.handle(&command("b", 2), "fixture")?;
         assert!(events.take().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_capture_time_never_reuses_another_commands_frame() -> Result<()> {
+        let mut events = accepted()?;
+        events.handle(&command("first", 10), "fixture")?;
+        assert!(events.take().is_some());
+        let mut untimed = command("missing", 11);
+        untimed["updates"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("input_video_capture_ntp_ms");
+        let rejected = events.handle(&untimed, "fixture")?;
+        assert_eq!(rejected[0]["code"], "stale_frame");
+        assert!(events.take().is_none());
+        assert_eq!(events.missing_frames, 1);
+        events.handle(&command("fresh", 11), "fixture")?;
+        assert_eq!(events.take(), Some(("fresh".into(), "1".into())));
         Ok(())
     }
 

@@ -10,7 +10,8 @@ void RDPrimeWindow(NSDictionary *entry) API_AVAILABLE(macos(14.0));
 void RDWindowChrome(NSDictionary *entry, NSArray<NSValue *> *buttons) API_AVAILABLE(macos(14.0));
 
 typedef NS_ENUM(NSUInteger, RDWindowObservation) {
-    RDWindowRead, RDWindowWatch, RDWindowAfterAction, RDWindowInSequence, RDWindowEndSequence, RDWindowEndIfChanged
+    RDWindowRead, RDWindowWatch, RDWindowAfterAction, RDWindowRealtimePress,
+    RDWindowInSequence, RDWindowEndSequence, RDWindowEndIfChanged
 };
 
 // A live observation authorizes one mutation of the same background window.

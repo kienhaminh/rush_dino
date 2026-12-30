@@ -4,6 +4,7 @@ use std::{
     ffi::c_void,
     ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
+    time::SystemTime,
 };
 use tokio::sync::mpsc;
 
@@ -17,8 +18,10 @@ unsafe extern "C" {
     fn rd_live_stop(handle: *mut c_void);
 }
 
+pub(super) type Frame = (SystemTime, Bytes);
+
 struct Producer {
-    frames: mpsc::Sender<Bytes>,
+    frames: mpsc::Sender<Frame>,
     failed: AtomicBool,
     need_key: AtomicBool,
 }
@@ -33,17 +36,20 @@ extern "C" fn receive(ctx: *mut c_void, bytes: *const u8, len: usize, key: bool)
     if !key && state.need_key.load(Ordering::Relaxed) {
         return;
     }
+    // Timestamp at the native callback, before an AX action can delay delivery.
+    let captured_at = SystemTime::now();
     // SAFETY: VideoToolbox's Annex B buffer is live for this callback. Copy before returning.
     let data = Bytes::copy_from_slice(unsafe { std::slice::from_raw_parts(bytes, len) });
-    state
-        .need_key
-        .store(state.frames.try_send(data).is_err(), Ordering::Relaxed);
+    state.need_key.store(
+        state.frames.try_send((captured_at, data)).is_err(),
+        Ordering::Relaxed,
+    );
 }
 
 pub(super) struct Capture {
     handle: NonNull<c_void>,
     producer: Box<Producer>,
-    pub frames: mpsc::Receiver<Bytes>,
+    pub frames: mpsc::Receiver<Frame>,
 }
 
 impl Capture {

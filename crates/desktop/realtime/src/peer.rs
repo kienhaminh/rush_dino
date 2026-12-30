@@ -1,7 +1,7 @@
 //! Skydive's screen stream and ordered JSON control channel.
 use std::{
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -24,9 +24,35 @@ use webrtc::{
         RTCPeerConnection, peer_connection_state::RTCPeerConnectionState,
         sdp::session_description::RTCSessionDescription,
     },
-    rtp_transceiver::rtp_codec::{RTCRtpCodecCapability, RTCRtpCodecParameters, RTPCodecType},
+    rtp::extension::{HeaderExtension, abs_send_time_extension::unix2ntp},
+    rtp_transceiver::rtp_codec::{
+        RTCRtpCodecCapability, RTCRtpCodecParameters, RTCRtpHeaderExtensionCapability, RTPCodecType,
+    },
     track::track_local::track_local_static_sample::TrackLocalStaticSample,
+    util::{Marshal, MarshalSize},
 };
+
+const ABS_CAPTURE_TIME: &str = "http://www.webrtc.org/experiments/rtp-hdrext/abs-capture-time";
+
+// The short form carries a single 64-bit NTP timestamp in network byte order.
+// Capture and sender reports share the same clock, so no clock offset is needed.
+struct CaptureTime(SystemTime);
+
+impl MarshalSize for CaptureTime {
+    fn marshal_size(&self) -> usize {
+        8
+    }
+}
+
+impl Marshal for CaptureTime {
+    fn marshal_to(&self, buf: &mut [u8]) -> webrtc::util::Result<usize> {
+        let out = buf
+            .get_mut(..self.marshal_size())
+            .ok_or(webrtc::util::Error::ErrBufferShort)?;
+        out.copy_from_slice(&unix2ntp(self.0).to_be_bytes());
+        Ok(out.len())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum State {
@@ -96,12 +122,19 @@ impl Peer {
                 ..Default::default()
             },
         )?;
-        // The first decision needs a capture clock mapping before the first second.
+        media.register_header_extension(
+            RTCRtpHeaderExtensionCapability {
+                uri: ABS_CAPTURE_TIME.into(),
+            },
+            RTPCodecType::Video,
+            None,
+        )?;
+        // Peers without abs-capture-time need multiple RTP/NTP pairs during warmup.
         use webrtc::interceptor::report::{receiver::ReceiverReport, sender::SenderReport};
         let mut interceptors = configure_nack(Registry::new(), &mut media);
         interceptors.add(Box::new(ReceiverReport::builder()));
         interceptors.add(Box::new(
-            SenderReport::builder().with_interval(Duration::from_millis(200)),
+            SenderReport::builder().with_interval(Duration::from_millis(100)),
         ));
         let interceptors = configure_twcc_receiver_only(interceptors, &mut media)?;
         let api = APIBuilder::new()
@@ -205,13 +238,21 @@ impl Peer {
     }
 
     /// One Annex B access unit per frame, paced by the capture loop at 10 fps.
-    pub(super) async fn video(&self, bytes: Bytes) -> Result<()> {
+    pub(super) async fn video(&self, bytes: Bytes, captured_at: SystemTime) -> Result<()> {
+        // AX operations can delay sends. Stamp all fragments with the frame's
+        // pre-queue time. The track emits only negotiated header extensions.
         self.screen
-            .write_sample(&Sample {
-                data: bytes,
-                duration: Duration::from_millis(100),
-                ..Default::default()
-            })
+            .write_sample_with_extensions(
+                &Sample {
+                    data: bytes,
+                    duration: Duration::from_millis(100),
+                    ..Default::default()
+                },
+                &[HeaderExtension::Custom {
+                    uri: ABS_CAPTURE_TIME.into(),
+                    extension: Box::new(CaptureTime(captured_at)),
+                }],
+            )
             .await?;
         Ok(())
     }
@@ -312,12 +353,27 @@ async fn silence(audio: Arc<TrackLocalStaticSample>) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn capture_time_uses_ntp_seconds_and_fraction() -> Result<()> {
+        let time = CaptureTime(SystemTime::UNIX_EPOCH + Duration::from_millis(500));
+        let mut buf = [0; 8];
+        assert!(time.marshal_to(&mut buf[..7]).is_err());
+        assert_eq!(time.marshal_to(&mut buf)?, 8);
+        assert_eq!(buf, [0x83, 0xaa, 0x7e, 0x80, 0x80, 0, 0, 0]);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn offers_screen_audio_and_ordered_events_and_closes_on_drop() -> Result<()> {
         let peer = Peer::new().await?;
         let offer = peer.offer();
         assert!(offer.contains("a=rtpmap:102 H264/90000"));
         assert!(offer.contains("a=msid:skydive screen"));
+        assert!(
+            offer
+                .lines()
+                .any(|line| { line.starts_with("a=extmap:") && line.ends_with(ABS_CAPTURE_TIME) })
+        );
         assert!(offer.contains("a=rtpmap:111 opus/48000/2"));
         assert!(offer.contains("m=application"));
         assert!(peer.channel.negotiated());

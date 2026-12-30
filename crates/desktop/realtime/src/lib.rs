@@ -197,8 +197,52 @@ struct Video {
     frames: usize,
     size: usize,
     last_video: Instant,
+    restarted: bool,
 }
 impl Video {
+    fn needs_restart(&self, now: Instant, queue_empty: bool) -> Result<bool> {
+        let stalled = queue_empty && now.duration_since(self.last_video) >= Duration::from_secs(2);
+        ensure!(!stalled || !self.restarted, "Video stalled again");
+        Ok(stalled)
+    }
+
+    async fn send(&mut self, peer: &Peer, (captured_at, bytes): capture::Frame) -> Result<()> {
+        self.size += bytes.len();
+        peer.video(bytes, captured_at).await?;
+        self.last_video = Instant::now();
+        self.frames += 1;
+        Ok(())
+    }
+
+    // Recreate only the encoder and capture, never the peer, decision or
+    // action. The replacement must start with a fresh keyframe.
+    async fn recover(
+        &mut self,
+        capture: &mut Capture,
+        peer: &Peer,
+        window: &mut impl Window,
+        task: &Task<'_>,
+        frame: &str,
+    ) -> Result<()> {
+        ensure!(
+            !window.cancelled() && peer.open() && window.current(frame)?,
+            "Stale target"
+        );
+        capture.check()?;
+        self.restarted = true;
+        *capture = Capture::start(task.window, task.pid)?;
+        let bytes = timeout(Duration::from_secs(2), capture.frames.recv())
+            .await
+            .context("Video restart timed out")?
+            .context("Capture ended")?;
+        capture.check()?;
+        ensure!(
+            !window.cancelled() && peer.open() && window.current(frame)?,
+            "Stale target"
+        );
+        self.send(peer, bytes).await
+    }
+
     async fn flush(
         &mut self,
         capture: &mut Capture,
@@ -213,10 +257,7 @@ impl Video {
                 .context("No post-action video")?;
             ensure!(!window.cancelled() && peer.open(), "Session interrupted");
             capture.check()?;
-            self.size += sample.len();
-            peer.video(sample).await?;
-            self.last_video = Instant::now();
-            self.frames += 1;
+            self.send(peer, sample).await?;
         }
 
         Ok(())
@@ -236,14 +277,23 @@ async fn run_inner(task: Task<'_>, window: &mut impl Window) -> Result<Value> {
     let (targets, evidence, jpeg) = proposal(&task, &initial)?;
     ensure!(!window.cancelled(), "Cancelled");
     let review_start = Instant::now();
-    let (mut peer, (mut reviewer, mut total_review_ms)) = tokio::try_join!(Peer::new(), async {
-        let mut reviewer = Reviewer::start().await?;
-        reviewer.review(&evidence, &jpeg).await?;
-        Ok::<_, anyhow::Error>((reviewer, review_start.elapsed().as_millis()))
-    })?;
+    // Establish an empty peer while the reviewer decides. No capture or
+    // commands until both finish and the reviewed window is revalidated.
+    let mut reviewer = Reviewer::start().await?;
+    let token = reviewer.token().await?;
     ensure!(!window.cancelled(), "Cancelled");
-    let session = protocol::signal(&peer, &mut reviewer).await?;
-    ensure!(!window.cancelled(), "Cancelled");
+    let ((mut peer, session, connect_ms), mut total_review_ms) = tokio::try_join!(
+        async {
+            let peer = Peer::new().await?;
+            let session = protocol::signal(&peer, token).await?;
+            Ok::<_, anyhow::Error>((peer, session, review_start.elapsed().as_millis()))
+        },
+        async {
+            reviewer.review(&evidence, &jpeg).await?;
+            Ok::<_, anyhow::Error>(review_start.elapsed().as_millis())
+        }
+    )?;
+    ensure!(!window.cancelled() && peer.open(), "Session interrupted");
     let refreshed = !window.current(
         initial["frame_id"]
             .as_str()
@@ -278,6 +328,7 @@ async fn run_inner(task: Task<'_>, window: &mut impl Window) -> Result<Value> {
         frames: 0,
         size: 0,
         last_video: Instant::now(),
+        restarted: false,
     };
     let mut sent = None;
     let mut metrics = vec![];
@@ -303,14 +354,14 @@ async fn run_inner(task: Task<'_>, window: &mut impl Window) -> Result<Value> {
                 let bytes=bytes.context("No video")?;
                 ensure!(!window.cancelled() && peer.open(), "Session interrupted");
                 capture.check()?;
-                video.size+=bytes.len();
-                peer.video(bytes).await?;
-                video.frames+=1;
-                video.last_video=Instant::now();
+                video.send(&peer, bytes).await?;
             }
             result=events.next(&mut peer,&session)=>result?,
             _=tick.tick()=>{
-                ensure!(video.last_video.elapsed()<Duration::from_secs(3),"Video stalled");
+                if video.needs_restart(Instant::now(), capture.frames.is_empty())? {
+                    video.recover(&mut capture, &peer, window, &task, frame).await?;
+                    continue;
+                }
                 if !window.current(frame)? {
                     ensure!(navigation && !metrics.is_empty() && visual_refreshes<3 && events.idle(),"Window changed or control stopped");
                     let fresh=window.observe()?;
@@ -384,17 +435,17 @@ async fn run_inner(task: Task<'_>, window: &mut impl Window) -> Result<Value> {
                         verdict=&mut pending => break verdict?,
                         _=tick.tick(), if !stale => {
                             ensure!(!window.cancelled() && peer.open(), "Session interrupted");
-                            ensure!(video.last_video.elapsed()<Duration::from_secs(3),"Video stalled");
+                            if video.needs_restart(Instant::now(), capture.frames.is_empty())? {
+                                video.recover(&mut capture, &peer, window, &task, frame).await?;
+                                continue;
+                            }
                             stale = !window.current(frame)?;
                         }
                         bytes=capture.frames.recv(), if !stale =>{
                             let bytes=bytes.context("No video during review")?;
                             capture.check()?;
                             ensure!(!window.cancelled() && peer.open(),"Session interrupted");
-                            video.size+=bytes.len();
-                            peer.video(bytes).await?;
-                            video.frames+=1;
-                            video.last_video=Instant::now();
+                            video.send(&peer, bytes).await?;
                         }
                     }
                 }
@@ -488,7 +539,7 @@ async fn run_inner(task: Task<'_>, window: &mut impl Window) -> Result<Value> {
         }
     }
     drop(capture);
-    last["realtime"] = json!({"model_wait_ms":model_wait_ms,"settle_ms":settle_ms,"visual_refreshes":visual_refreshes,"early_proposals":events.early,"stale_proposals":stale_proposals,"model_done":done,"refreshed":refreshed,"reviewer":"ChatGPT","elapsed_ms":start.elapsed().as_millis(),"review_ms":total_review_ms,"ready_ms":ready_ms,"steps":metrics,"frames":video.frames,"encoded_bytes":video.size,"untimed_rejections":events.missing_frames});
+    last["realtime"] = json!({"model_wait_ms":model_wait_ms,"settle_ms":settle_ms,"visual_refreshes":visual_refreshes,"early_proposals":events.early,"stale_proposals":stale_proposals,"model_done":done,"refreshed":refreshed,"reviewer":"ChatGPT","capture_restarted":video.restarted,"connect_ms":connect_ms,"elapsed_ms":start.elapsed().as_millis(),"review_ms":total_review_ms,"ready_ms":ready_ms,"steps":metrics,"frames":video.frames,"encoded_bytes":video.size,"untimed_rejections":events.missing_frames});
     peer.close().await;
     Ok(last)
 }
@@ -611,6 +662,25 @@ fn proposal(task: &Task<'_>, initial: &Value) -> Result<(Vec<Value>, Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_only_once_for_an_empty_stalled_stream() -> Result<()> {
+        let start = Instant::now();
+        let mut video = Video {
+            frames: 1,
+            size: 1,
+            last_video: start,
+            restarted: false,
+        };
+        let deadline = start + Duration::from_secs(2);
+        assert!(!video.needs_restart(deadline - Duration::from_millis(1), true)?);
+        assert!(!video.needs_restart(deadline, false)?);
+        assert!(video.needs_restart(deadline, true)?);
+        video.restarted = true;
+        assert!(!video.needs_restart(deadline, false)?);
+        assert!(video.needs_restart(deadline, true).is_err());
+        Ok(())
+    }
 
     #[test]
     fn new_frame_must_keep_the_entire_surface() {

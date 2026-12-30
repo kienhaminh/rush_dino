@@ -11,7 +11,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 * Desktop: Preview files, play videos with overlay controls, and open artifacts alongside chat.
 * Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
 * Desktop: Navigate a shared Mac window in realtime by goal or ordered buttons.
-* Desktop: Realtime navigation tolerates subtle brightness shifts and switches between unrelated apps.
+* Desktop: Realtime navigation handles brightness shifts, unrelated app switches and brief video stalls.
 
 * Desktop: GPT-6 can revise a pending action when the background window changes.
 

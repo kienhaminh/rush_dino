@@ -75,6 +75,24 @@ static void benchmark(CVPixelBufferRef a, CVPixelBufferRef b, BOOL changed) {
     CVPixelBufferUnlockBaseAddress(b, kCVPixelBufferLock_ReadOnly);
 }
 
+static void settling(void) {
+    RDFrames *frames = [RDFrames new];
+    frames.actionStarted = 10;
+    frames.lastChange = 10;
+    // A post-press idle sample is insufficient. Bound even endless animations.
+    assert(!windowSettled(frames, RDWindowRealtimePress, NO, 10.20, 0.20));
+    assert(windowSettled(frames, RDWindowRealtimePress, NO, 10.46, 0.46));
+    frames.lastChange = 10.02;
+    assert(windowSettled(frames, RDWindowAfterAction, NO, 10.08, 0.08));
+    assert(!windowSettled(frames, RDWindowRealtimePress, NO, 10.08, 0.08));
+    frames.lastChange = 10.10;
+    assert(!windowSettled(frames, RDWindowRealtimePress, NO, 10.18, 0.18));
+    assert(windowSettled(frames, RDWindowRealtimePress, NO, 10.25, 0.25));
+    frames.invalidatedID = @"old";
+    assert(!windowSettled(frames, RDWindowRead, NO, 10.18, 0.01));
+    assert(windowSettled(frames, RDWindowRead, NO, 10.25, 0.01));
+}
+
 static void liveWindow(CVPixelBufferRef a, CVPixelBufferRef b) {
     RDInterrupted go = ^BOOL { return NO; };
     NSDictionary *entry = @{@"window_id":@27, @"pid":@42};
@@ -193,7 +211,9 @@ static void liveWindow(CVPixelBufferRef a, CVPixelBufferRef b) {
     deliver(frames, stream, a, SCFrameStatusComplete, 4);
     assert(!frames.frameID);
     // Even if the original view returns, the earlier decision is stale.
+    frames.lastChange = 0;
     deliver(frames, stream, b, SCFrameStatusComplete, 5);
+    assert(frames.lastChange > 0);
     assert(RDWindowFrameChanged(entry, same[@"frame_id"]));
     assert(!RDWindowFrameChanged(entry, @"wrong"));
     assert(!RDWindowFrameChanged(@{@"window_id":@28}, same[@"frame_id"]));
@@ -251,6 +271,7 @@ int main() { @autoreleasepool {
     deliver(frames,stream,b,SCFrameStatusComplete,6);
     assert(!frames.latest && !frames.baseline && !active);
     assert(RDPrime(@{},^BOOL{return YES;})[@"error"]);
+    settling();
     liveWindow(a, b);
     CVPixelBufferRelease(a); CVPixelBufferRelease(b);
 } }

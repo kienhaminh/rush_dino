@@ -493,8 +493,10 @@ NSDictionary *RDBackground(NSDictionary *args, RDInterrupted interrupted) {
         tree = buttonTree;
         buttonTree = nil;
     });
+    BOOL realtimePress = [args[@"_realtime"] boolValue] && [args[@"operation"] isEqual:@"click"];
     NSDictionary *result = [args[@"operation"] isEqual:@"clicks"]
-        ? orderedClicks(args, tree, interrupted) : background(args, interrupted, nil, RDWindowAfterAction);
+        ? orderedClicks(args, tree, interrupted)
+        : background(args, interrupted, nil, realtimePress ? RDWindowRealtimePress : RDWindowAfterAction);
     if (result[@"error"] || interrupted()) RDStopStream();
     return result;
 }
