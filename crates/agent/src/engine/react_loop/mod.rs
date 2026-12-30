@@ -593,10 +593,9 @@ async fn drive(
             last_sent_user_content = Some(content);
         }
         if !board_owns_reply
-            && outcome
-                .timing
-                .iter()
-                .any(|r| r.tool_name == "tasks" && !r.is_error && r.arguments["action"] == "create")
+            && outcome.timing.iter().any(|r| {
+                !r.is_error && crate::tools::tasks::starts_work(&r.tool_name, &r.arguments)
+            })
         {
             if let (Some(pool), Some(run)) = (&exec_ctx.run_pool, &exec_ctx.run_id) {
                 board_owns_reply = crate::tasks::TaskStore::new(pool.clone())

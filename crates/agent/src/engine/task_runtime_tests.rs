@@ -5,11 +5,11 @@ use serde_json::{json, Value};
 fn board_delivery_preserves_space_link_when_fallback_omits_it() {
     let url = "rushdino://space/00000000-0000-4000-8000-000000000001/QA%2Fdemo.html";
     let rich = RichContent::from_markdown(format!("See [demo]({url})"));
-    let receipt = board_text(&rich.fallback_text, Some(&rich));
+    let receipt = task_result_text(&rich.fallback_text, Some(&rich));
     assert!(receipt.contains(url));
     let msg = delivery_message("delivery", &receipt);
     assert!(msg.rich_content.unwrap().markdown().contains(url));
-    assert_eq!(board_text("plain", None), "plain");
+    assert_eq!(task_result_text("plain", None), "plain");
 }
 
 fn assignment() -> Task {
@@ -174,7 +174,7 @@ fn blocked_updates_preview_progress_without_replaying_completed_reports() {
     let data: Value = serde_json::from_str(data).unwrap();
     assert_eq!(data["operator_message"], "Original request");
     assert!(data.get("working_draft").is_none());
-    assert!(!instructions.contains("artifact("));
+    assert!(!instructions.contains("space(action=create_artifact"));
     assert_eq!(data["children"][0]["waiting_reason"], "Which date?");
     let child = &data["children"][1];
     assert_eq!(child["goal_excerpt"], report.goal);
@@ -212,8 +212,8 @@ fn final_delivery_guidance_tracks_the_live_scope() {
         let (instructions, data) = request.content.split_once('\n').unwrap();
         assert!(instructions.contains(instruction));
         assert_eq!(
-            instructions.matches("artifact(").count(),
-            usize::from(auto_delivery || path.is_some())
+            instructions.matches("space(action=create_artifact").count(),
+            0
         );
         let data: Value = serde_json::from_str(data).unwrap();
         assert_eq!(data["delivery_path"].as_str(), path);

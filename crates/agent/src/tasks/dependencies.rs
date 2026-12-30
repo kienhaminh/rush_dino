@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct TaskSpec<'a> {
+    pub mode: TaskMode,
     pub review_mode: Option<ReviewMode>,
     pub delivery: Option<&'a str>,
     pub title: Option<&'a str>,
@@ -32,7 +33,10 @@ pub(super) async fn link(
         AppError::NotFound(_) => access::denied(),
         _ => err,
     })?;
-    if task.origin != producer.origin || task.space_id != producer.space_id {
+    if producer.mode == TaskMode::Tracking
+        || task.origin != producer.origin
+        || task.space_id != producer.space_id
+    {
         return Err(access::denied());
     }
     let cycle: bool = sqlx::query_scalar(

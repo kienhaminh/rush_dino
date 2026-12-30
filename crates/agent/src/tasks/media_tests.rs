@@ -273,7 +273,7 @@ async fn scoped_discovery_offers_only_assigned_read_actions_without_other_device
     let base = SessionToolContext::with_external(Vec::new(), registry.clone());
     for name in [
         "tasks",
-        "bot_search",
+        "manage_bots",
         "video",
         "space",
         "bash",
@@ -291,7 +291,7 @@ async fn scoped_discovery_offers_only_assigned_read_actions_without_other_device
             .iter()
             .map(|d| d.name.as_str())
             .collect::<Vec<_>>(),
-        ["bot_search", "tasks", "tool_search"]
+        ["manage_bots", "tasks", "tool_search"]
     );
     assert!(registry.get("web_fetch").is_none());
     assert!(registry.get("bash").is_none());
@@ -357,7 +357,10 @@ async fn task_dispatch_pins_revision_lease_and_child_subset() {
     let mut call = invocation(&store, &lease);
     let video = Fake("video");
     assert!(!allows(&Fake("web_fetch"), &call).await);
-    assert!(allows(&Fake("bot_search"), &call).await);
+    call.arguments = json!({"action":"create"});
+    assert!(!allows(&Fake("manage_bots"), &call).await);
+    call.arguments = json!({"action":"search"});
+    assert!(allows(&Fake("manage_bots"), &call).await);
     assert!(allows(&Fake("tool_search"), &call).await);
     for action in VIDEO {
         call.arguments = json!({"action":action,"path":FILE});
@@ -368,6 +371,7 @@ async fn task_dispatch_pins_revision_lease_and_child_subset() {
     for (name, action, path) in [
         ("video", "look", SECOND),
         ("video", "verify", "../Take.mp4"),
+        ("video", "render", FILE),
         ("video", "cut", FILE),
         ("video", "extract_audio", FILE),
         ("video", "retouch", FILE),
@@ -413,31 +417,40 @@ async fn coordinator_can_create_only_its_reserved_output_without_tool_search() {
         .unwrap();
     let mut call = invocation(&store, &lease);
     call.context.trigger = crate::runtime_context::RunTrigger::TaskCoordinator;
-    call.tool_name = "artifact".into();
+    call.tool_name = "space".into();
     let allowed = task_tools(&store.pool, &lease.task).await.unwrap();
-    assert_eq!(allowed, ["tasks", "artifact"]);
+    assert_eq!(allowed, ["tasks", "space"]);
     let registry = Arc::new(ToolRegistry::new());
     let base = SessionToolContext::with_external(Vec::new(), registry.clone());
-    for name in ["artifact", "space", "tasks", "web_search", "bot_search"] {
+    for name in ["space", "tasks", "web_search", "manage_bots"] {
         registry.register(Fake(name));
     }
     let (registry, mut turn) = base.for_task(allowed).for_turn(&registry);
     let menu = context_tools::prepare(&mut turn, &call.context, &registry, true).await;
     let defs = menu.definitions();
-    let artifact = defs.iter().find(|d| d.name == "artifact").unwrap();
+    let artifact = defs.iter().find(|d| d.name == "space").unwrap();
     assert!(artifact.description.contains(".md") && !artifact.description.contains(".html"));
-    assert!(!defs.iter().any(|d| d.name == "space"));
+    assert!(!defs.iter().any(|d| d.name == "tool_search"));
     for (args, permit) in [
-        (json!({"path":path,"content":"draft"}), true),
-        (json!({"path":path,"content":"   "}), false),
-        (json!({"path":"wrong.md","content":"draft"}), false),
+        (
+            json!({"action":"create_artifact","path":path,"content":"draft"}),
+            true,
+        ),
+        (
+            json!({"action":"create_artifact","path":path,"content":"   "}),
+            false,
+        ),
+        (
+            json!({"action":"create_artifact","path":"wrong.md","content":"draft"}),
+            false,
+        ),
         (
             json!({"path":path,"content":"draft","action":"write_file"}),
             false,
         ),
     ] {
         call.arguments = args;
-        assert_eq!(allows(&Fake("artifact"), &call).await, permit);
+        assert_eq!(allows(&Fake("space"), &call).await, permit);
     }
     call.tool_name = "space".into();
     assert!(!allows(&Fake("space"), &call).await);
@@ -467,4 +480,21 @@ async fn private_inputs_also_restrict_network_for_referencing_tasks() {
         .await
         .unwrap()
         .contains(&"web_fetch"));
+}
+
+#[tokio::test]
+async fn mixed_artifact_and_source_grants_preserve_reference_tools() {
+    let store = fixture().await.unwrap();
+    let task = store
+        .create_task_with_files(task(), direct(&[FILE.into()], &operator()), Some("Review"))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO task_artifact_access (task_id,revision,path,region,local_id,grant_hash) VALUES (?,?, 'summary.md','','','grant')")
+        .bind(&task.task_id).bind(task.revision).execute(store.pool.as_ref()).await.unwrap();
+    let tools = task_tools(&store.pool, &task).await.unwrap();
+    for name in ["space", "documents", "canvas", "music", "video"] {
+        assert!(tools.contains(&name), "{name}");
+    }
+    assert!(!tools.contains(&"web_fetch"));
+    assert!(!tools.contains(&"bash"));
 }

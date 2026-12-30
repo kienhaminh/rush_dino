@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Board: Track personal work in Backlog and assign it later from chat.
+
 * Tools: Bots run Git and GitHub CLI commands directly in Bash.
 
 * Chat: An animated avatar replaces the default Thinking label.

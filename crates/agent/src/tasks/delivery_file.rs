@@ -322,7 +322,7 @@ pub(super) mod tests {
                 assert!(!media::task_tools(&store.pool, &worker)
                     .await
                     .unwrap()
-                    .contains(&"artifact"));
+                    .contains(&"space"));
             }
         }
     }
@@ -359,7 +359,7 @@ pub(super) mod tests {
             let ctx = synthesis_context(&store, root);
             assert_eq!(
                 media::task_tools(&store.pool, root).await.unwrap(),
-                ["tasks", "artifact"]
+                ["tasks", "space"]
             );
             for bad in [
                 "Old.md",

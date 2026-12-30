@@ -639,7 +639,7 @@ async fn coordinator_addresses_one_blocker_and_fences_stale_updates() {
     let run = claim(&store, &root).await;
     let snapshot = store.team_snapshot(&root).await.unwrap();
     assert_eq!(snapshot[0].task_id, b.task_id);
-    assert!(store.desktop_questions().await.unwrap().is_empty());
+    assert!(store.attention(None).await.unwrap().is_empty());
     assert!(store
         .board(None)
         .await
@@ -662,7 +662,7 @@ async fn coordinator_addresses_one_blocker_and_fences_stale_updates() {
     assert_eq!(outbox.len(), 1);
     assert_eq!(outbox[0].text, "Reviewed question");
     assert_eq!(
-        store.desktop_questions().await.unwrap()[0]
+        store.attention(None).await.unwrap()[0]
             .waiting_reason
             .as_deref(),
         Some("Reviewed question")
@@ -811,7 +811,16 @@ fn operator_and_worker_task_actions_share_only_list() {
     );
     assert_eq!(
         operator.parameters["properties"]["action"]["enum"],
-        json!(["create", "list", "cancel", "revise", "reassign", "resume"])
+        json!([
+            "create",
+            "activate",
+            "mark_done",
+            "list",
+            "cancel",
+            "revise",
+            "reassign",
+            "resume"
+        ])
     );
     assert_eq!(
         worker.parameters["properties"]["action"]["enum"],
@@ -943,7 +952,11 @@ async fn group_worker_and_child_assignee_must_still_be_members() {
         .result_page(&lease, &child.task_id, child.revision, 0)
         .await
         .is_ok());
-    assert!(!store.visible_tasks(&root.origin).await.unwrap().is_empty());
+    assert!(!store
+        .visible_tasks(&root.origin, None, 0)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(store.renew(&lease).await.unwrap());
     sqlx::query("DELETE FROM group_members WHERE group_id='chat' AND bot_id='luna'")
         .execute(store.pool.as_ref())
@@ -954,7 +967,7 @@ async fn group_worker_and_child_assignee_must_still_be_members() {
         .await
         .is_err());
     assert!(store.worker_tasks(&lease).await.is_err());
-    assert!(store.visible_tasks(&root.origin).await.is_err());
+    assert!(store.visible_tasks(&root.origin, None, 0).await.is_err());
     assert!(!store.renew(&lease).await.unwrap());
     assert!(store
         .create_child(&lease, "3", "check", "reader")
@@ -1008,7 +1021,7 @@ async fn nested_worker_returns_a_technical_gap_to_its_parent_without_a_question(
     assert_eq!(ready[0].task_id, worker.task_id);
     let children = store.children(&worker.task_id).await.unwrap();
     assert_eq!(children[0].result.as_deref(), Some(gap));
-    assert!(store.desktop_questions().await.unwrap().is_empty());
+    assert!(store.attention(None).await.unwrap().is_empty());
     assert!(store.pending_deliveries().await.unwrap().is_empty());
 }
 
@@ -1320,7 +1333,7 @@ async fn cancelled_sibling_does_not_hide_a_targeted_question() {
         .report_team(&claim(&store, &root).await, &snapshot, "Which date?")
         .await
         .unwrap();
-    assert_eq!(store.desktop_questions().await.unwrap().len(), 1);
+    assert_eq!(store.attention(None).await.unwrap().len(), 1);
     assert!(store.ready().await.unwrap().is_empty());
     let mut origin = asked.origin;
     origin.source_message_id = "date-reply".into();
@@ -1566,6 +1579,11 @@ async fn user_review_preserves_history_and_supersedes_unsent_drafts() {
         .await
         .unwrap();
     assert_eq!(draft.status, TaskStatus::InReview);
+    let pending = store.attention(None).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].result.is_none());
+    let detail = store.attention(Some(id)).await.unwrap();
+    assert_eq!(detail[0].result.as_deref(), Some("draft"));
     assert!(!draft.blocked);
     assert!(store.resume(id, 1).await.is_err());
     assert!(store.review(id, 1, None, Some("  ")).await.is_err());
@@ -1746,9 +1764,6 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
         .await.unwrap();
     let root = store.create_task(task).await.unwrap();
     let lease = claim(&store, &root).await;
-    let directory = crate::tools::bot_search::BotSearchTool {
-        pool: store.pool.clone(),
-    };
     let context = crate::runtime_context::ToolExecutionContext {
         actor_id: worker.into(),
         conversation_id: Some(root.execution_conversation_id.clone()),
@@ -1757,12 +1772,8 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
         turn: crate::caller::TurnAuthority::Background,
         ..Default::default()
     };
-    use crate::tool_contract::Tool;
-    let found = directory
-        .execute_with_context(&context, serde_json::json!({}))
-        .await
-        .unwrap();
-    let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+    let directory = || crate::tools::manage_bots::search(&context, &store.pool, None, None);
+    let found = directory().await.unwrap();
     assert_eq!(found["items"].as_array().unwrap().len(), 1);
     assert_eq!(found["items"][0]["bot_id"], root.origin.reply_bot_id);
     let msg = store
@@ -1794,10 +1805,7 @@ async fn channel_assignment_requires_current_seat_and_original_return_address() 
     .execute(pool)
     .await
     .unwrap();
-    assert!(directory
-        .execute_with_context(&context, serde_json::json!({}))
-        .await
-        .is_err());
+    assert!(directory().await.is_err());
     assert!(store
         .recall(
             &lease,
@@ -1961,3 +1969,6 @@ async fn board_review_learns_only_verified_corrections_for_the_worker() {
         }
     }
 }
+
+#[path = "tracking_tests.rs"]
+mod tracking_tests;

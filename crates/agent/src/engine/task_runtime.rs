@@ -136,14 +136,14 @@ fn task_request(
         if !blocked {
             data["working_draft"] = handoff.draft.into();
             if let Some(path) = handoff.delivery_path {
-                output = " Complete the entire agreed document at delivery_path via artifact(path,content) before answering. If the exact file already has a confirmed link, reuse it. Return the verified link and one sentence. A folder or pending job is insufficient.";
+                output = " Complete the entire agreed document at delivery_path before answering. If the exact file already has a confirmed link, reuse it. Return the verified link and one sentence. A folder or pending job is insufficient.";
                 if let Some(draft) = handoff.repair_draft {
                     data["unconfirmed_attempt"] = draft.into();
-                    output = " The previous answer lacked a confirmed file. Finish the missing save now with artifact(path,content) at delivery_path using the prior work. Reuse an already confirmed link. Return the verified link or explain the blocker.";
+                    output = " The previous answer lacked a confirmed file. Finish the missing save now at delivery_path using the prior work. Reuse an already confirmed link. Return the verified link or explain the blocker.";
                 }
                 data["delivery_path"] = path.into();
             } else if handoff.auto_delivery {
-                output = " Honor agreed chat or file delivery. If open, prefer chat for short answers and My Space for long, reusable work. Reuse confirmed outputs or save one complete document with artifact(path,content) at a new relative .md path. Link once without reprinting.";
+                output = " Honor agreed chat or file delivery. If open, prefer chat for short answers. For long, reusable work, use a file when available and link once. If the requested destination is unavailable, explain the blocker.";
             } else {
                 output = " Deliver in chat.";
             }
@@ -181,9 +181,9 @@ fn task_request(
     )
 }
 
-// Board receipts travel as text. Preserve the destinations that plain-text
+// Task receipts travel as text. Preserve the destinations that plain-text
 // fallback strips, including across a restart between completion and delivery.
-pub(super) fn board_text(plain: &str, rich: Option<&RichContent>) -> String {
+pub(super) fn task_result_text(plain: &str, rich: Option<&RichContent>) -> String {
     rich.map(RichContent::markdown)
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| plain.to_owned())
@@ -518,7 +518,7 @@ impl AgentEngine {
             }
         };
         if let Some(lease) = lease {
-            let text = board_text(&result.content, result.rich_content.as_ref());
+            let text = task_result_text(&result.content, result.rich_content.as_ref());
             if coordinating {
                 store.report_team(lease, &children, &text).await?;
             } else if store.renew(lease).await? {

@@ -41,7 +41,10 @@ pub(crate) use review::ReviewLesson;
 pub use review::{ReviewMode, TaskReview};
 #[cfg(test)]
 mod tests;
+mod tracking;
 mod tree;
+pub use tracking::TaskMode;
+pub(crate) use tracking::TrackingAction;
 
 pub use delivery::{DeliveryStatus, TaskDelivery};
 
@@ -116,6 +119,8 @@ pub struct TaskOutput {
 #[derive(Clone, Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
+    #[serde(default)]
+    pub mode: TaskMode,
     #[sqlx(default)]
     #[serde(default)]
     pub reviews: Json<Vec<TaskReview>>,
@@ -235,22 +240,22 @@ impl TaskStore {
         )
     }
 
-    /// Only unresolved operator questions can appear in the Desktop reply menu.
-    pub async fn desktop_questions(&self) -> Result<Vec<Task>> {
-        Ok(sqlx::query_as(
-            "SELECT * FROM operator_task_state
-             WHERE status='waiting' AND question_id IS NOT NULL
-               AND json_extract(origin, '$.channel')='desktop'
-             ORDER BY created_at DESC, task_id",
-        )
-        .fetch_all(self.pool.as_ref())
-        .await?)
+    /// The operator can review submissions even when the Kanban view is hidden.
+    pub async fn attention(&self, detail: Option<&str>) -> Result<Vec<Task>> {
+        self.operator_tasks(detail, true).await
     }
 
-    /// The Board polls status, but only the open detail needs the result body.
     pub async fn board(&self, detail: Option<&str>) -> Result<Vec<Task>> {
+        self.operator_tasks(detail, false).await
+    }
+
+    async fn operator_tasks(
+        &self,
+        detail: Option<&str>,
+        attention_only: bool,
+    ) -> Result<Vec<Task>> {
         Ok(sqlx::query_as(
-            "SELECT task_id, origin, objective_key, created_by, created_at, title, files, goal,
+            "SELECT task_id, mode, origin, objective_key, created_by, created_at, title, files, goal,
                     assignee_bot_id, execution_conversation_id, revision, status, parent_task_id,
                     space_id, due_at, wake_at, scheduled_waits, acceptance, depends_on, reference_ids, blocked, waiting_reason, question_id, answer,
                     CASE WHEN task_id=?1 THEN result END AS result,
@@ -265,9 +270,14 @@ impl TaskStore {
                      LEFT JOIN space_local_entries e ON e.space_id=g.space_id AND e.path=r.path
                         AND e.local_id=r.local_id AND e.active=1
                      WHERE r.task_id=t.task_id AND r.revision=t.revision) AS outputs
-             FROM operator_task_state t ORDER BY created_at DESC, task_id",
+             FROM operator_task_state t
+             WHERE NOT ?2 OR (status='waiting' AND question_id IS NOT NULL
+                   AND json_extract(origin, '$.channel')='desktop')
+                OR (status='in_review' AND review_mode='user')
+             ORDER BY created_at DESC, task_id",
         )
         .bind(detail)
+        .bind(attention_only)
         .fetch_all(self.pool.as_ref())
         .await?)
     }
@@ -315,6 +325,19 @@ async fn insert(
     files: media::Files<'_>,
     spec: TaskSpec<'_>,
 ) -> Result<Task> {
+    if spec.mode == TaskMode::Tracking
+        && (parent.is_some()
+            || input.assignee_bot_id != input.origin.reply_bot_id
+            || !files.paths.is_empty()
+            || !spec.artifacts.is_empty()
+            || !spec.reference_ids.is_empty()
+            || !spec.depends_on.is_empty()
+            || spec.delivery.is_some())
+    {
+        return Err(AppError::Validation(
+            "Tracked tasks cannot delegate work or grant access.".into(),
+        ));
+    }
     required(&input.objective_key)?;
     required(&input.goal)?;
     required(&input.assignee_bot_id)?;
@@ -339,19 +362,20 @@ async fn insert(
         mode => mode,
     };
     let created = sqlx::query("INSERT INTO tasks(task_id,source_key,objective_key,origin,created_by,assignee_bot_id,
-        execution_conversation_id,goal,space_id,due_at,parent_task_id,parent_revision,depth,files,title,acceptance,review_mode)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,coalesce((SELECT depth+1 FROM tasks WHERE task_id=?11),0),?13,?14,?15,?16)
+        execution_conversation_id,goal,space_id,due_at,parent_task_id,parent_revision,depth,files,title,acceptance,review_mode,mode)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,coalesce((SELECT depth+1 FROM tasks WHERE task_id=?11),0),?13,?14,?15,?16,?17)
         ON CONFLICT(source_key,objective_key) DO NOTHING")
         .bind(id()).bind(&key).bind(&input.objective_key).bind(Json(&input.origin)).bind(creator)
         .bind(&input.assignee_bot_id).bind(id()).bind(&input.goal).bind(&input.space_id).bind(input.due_at)
-        .bind(parent.map(|p| &p.task_id)).bind(parent.map(|p| p.revision)).bind(Json(files.paths)).bind(&stored_title).bind(spec.acceptance).bind(mode).execute(&mut *db).await?;
+        .bind(parent.map(|p| &p.task_id)).bind(parent.map(|p| p.revision)).bind(Json(files.paths)).bind(&stored_title).bind(spec.acceptance).bind(mode).bind(spec.mode).execute(&mut *db).await?;
     let task: Task =
         sqlx::query_as("SELECT * FROM task_state WHERE source_key=? AND objective_key=?")
             .bind(key)
             .bind(&input.objective_key)
             .fetch_one(&mut *db)
             .await?;
-    if task.origin != input.origin
+    if task.mode != spec.mode
+        || task.origin != input.origin
         || task.review_mode != mode
         || task.parent_task_id.as_ref() != parent.map(|p| &p.task_id)
         || task.goal != input.goal

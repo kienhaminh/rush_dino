@@ -159,18 +159,47 @@ impl TaskStore {
         Ok(std::iter::once(worker).chain(children).collect())
     }
 
-    pub(crate) async fn visible_tasks(&self, origin: &TaskOrigin) -> Result<Vec<Task>> {
+    pub(crate) async fn visible_tasks(
+        &self,
+        origin: &TaskOrigin,
+        mode: Option<TaskMode>,
+        offset: i64,
+    ) -> Result<Vec<Task>> {
+        if offset < 0 {
+            return Err(AppError::Validation(
+                "List offset cannot be negative.".into(),
+            ));
+        }
         let mut tx = self.pool.begin().await?;
         check_member(&mut tx, origin, &origin.reply_bot_id).await?;
-        let rows:Vec<Task>=sqlx::query_as("SELECT * FROM operator_task_state WHERE json_extract(origin,'$.conversationId')=? ORDER BY (status='waiting') DESC,created_at DESC")
-          .bind(&origin.conversation_id).fetch_all(&mut *tx).await?;
+        // Match same_source before paging, including nullable account and thread IDs.
+        let rows = sqlx::query_as(
+            "SELECT * FROM operator_task_state
+             WHERE json_extract(origin,'$.conversationId')=?1
+               AND json_extract(origin,'$.channel')=?2
+               AND json_extract(origin,'$.accountId') IS ?3
+               AND json_extract(origin,'$.threadId') IS ?4
+               AND json_extract(origin,'$.requesterId')=?5
+               AND json_extract(origin,'$.replyBotId')=?6
+               AND (?7 IS NULL OR mode=?7)
+             ORDER BY (status IN ('done','cancelled')), (status='waiting') DESC,
+                      created_at DESC, task_id
+             LIMIT 50 OFFSET ?8",
+        )
+        .bind(&origin.conversation_id)
+        .bind(&origin.channel)
+        .bind(&origin.account_id)
+        .bind(&origin.thread_id)
+        .bind(&origin.requester_id)
+        .bind(&origin.reply_bot_id)
+        .bind(mode)
+        .bind(offset)
+        .fetch_all(&mut *tx)
+        .await?;
         tx.commit().await?;
-        Ok(rows
-            .into_iter()
-            .filter(|t| same_source(origin, &t.origin))
-            .take(50)
-            .collect())
+        Ok(rows)
     }
+
     pub(crate) async fn current_lease(&self, c: &ToolContext) -> Result<TaskLease> {
         let run = c.run_id.as_deref().ok_or_else(denied)?;
         let row = sqlx::query(

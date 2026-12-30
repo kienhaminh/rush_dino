@@ -18,6 +18,7 @@ pub(crate) const VIDEO: &[&str] = &[
     "review_joins",
     "verify",
 ];
+pub(crate) const REFERENCE: &[&str] = &["read_file", "local_job_status"];
 pub(crate) const SPACE: &[&str] = &["read_file", "local_job_status", "edit_file", "write_file"];
 
 pub(super) fn valid_path(path: &str) -> bool {
@@ -198,13 +199,13 @@ pub(crate) async fn allows(tool: &dyn Tool, call: &ToolInvocation) -> bool {
     if c.turn != crate::caller::TurnAuthority::Background || !tool.metadata().source.is_core() {
         return false;
     }
-    if tool.name() == "artifact" {
+    if tool.name() == "space" && call.arguments["action"] == "create_artifact" {
         let args = &call.arguments;
         let (Some(pool), Some(path)) = (c.run_pool.as_deref(), args["path"].as_str()) else {
             return false;
         };
         if tool.metadata().source != ToolSource::ServerCore
-            || args.as_object().is_none_or(|fields| fields.len() != 2)
+            || args.as_object().is_none_or(|fields| fields.len() != 3)
             || args["content"]
                 .as_str()
                 .is_none_or(|text| text.trim().is_empty())
@@ -216,11 +217,17 @@ pub(crate) async fn allows(tool: &dyn Tool, call: &ToolInvocation) -> bool {
         };
         return delivery_file::authorize(&mut db, c, path).await.is_ok();
     }
+    if (tool.name() == "manage_bots" && call.arguments["action"] != "search")
+        || (tool.name() == "space"
+            && c.trigger == crate::runtime_context::RunTrigger::TaskCoordinator)
+    {
+        return false;
+    }
     let actions = match tool.name() {
         "video" => VIDEO,
         "space" => SPACE,
-        "tasks" | "bot_search" | "tool_search" | "skill_load" | "skill_search" | "web_search"
-        | "web_fetch" => {
+        "documents" | "canvas" | "music" => REFERENCE,
+        "tasks" | "manage_bots" | "tool_search" | "skills" | "web_search" | "web_fetch" => {
             let Some(pool) = &c.run_pool else {
                 return false;
             };
@@ -307,7 +314,7 @@ pub(crate) async fn task_tools(pool: &SqlitePool, task: &Task) -> Result<&'stati
               WHERE a.task_id=?1 AND a.revision=?2 AND g.space_id=?3 AND a.local_id='')")
             .bind(&task.task_id).bind(task.revision).bind(PERSONAL_SPACE_ID).fetch_one(pool).await?;
         return Ok(if available {
-            &["tasks", "artifact"]
+            &["tasks", "space"]
         } else {
             &["tasks"]
         });
@@ -319,13 +326,13 @@ pub(crate) async fn task_tools(pool: &SqlitePool, task: &Task) -> Result<&'stati
     .bind(task.revision)
     .fetch_one(pool)
     .await?;
-    if edits {
-        return Ok(&["tasks", "space", "skill_load", "skill_search", "bot_search"]);
+    if edits && task.files.is_empty() {
+        return Ok(&["tasks", "space", "skills", "manage_bots"]);
     }
     if (task.origin.channel == "group" && task.origin.requester_id == "local")
         || matches!(task.origin.channel.as_str(), "channel" | "telegram_dm")
     {
-        return Ok(&["tasks", "bot_search"]);
+        return Ok(&["tasks", "manage_bots"]);
     }
     if task.origin.channel != "desktop" || task.origin.requester_id != "local" {
         return Ok(&["tasks"]);
@@ -333,11 +340,13 @@ pub(crate) async fn task_tools(pool: &SqlitePool, task: &Task) -> Result<&'stati
     if !task.files.is_empty() {
         return Ok(&[
             "tasks",
-            "bot_search",
-            "skill_load",
-            "skill_search",
+            "manage_bots",
+            "skills",
             "space",
             "video",
+            "documents",
+            "canvas",
+            "music",
         ]);
     }
     // Follow actual inputs (including optional references) and the workers
@@ -358,23 +367,16 @@ pub(crate) async fn task_tools(pool: &SqlitePool, task: &Task) -> Result<&'stati
     .fetch_one(pool)
     .await?;
     if private || task.space_id.is_some() {
-        return Ok(&["tasks", "bot_search", "skill_load", "skill_search"]);
+        return Ok(&["tasks", "manage_bots", "skills"]);
     }
-    Ok(&[
-        "tasks",
-        "bot_search",
-        "skill_load",
-        "skill_search",
-        "web_search",
-        "web_fetch",
-    ])
+    Ok(&["tasks", "manage_bots", "skills", "web_search", "web_fetch"])
 }
 
 // Server-owned handlers cannot be linked into the agent's own test binary.
 #[cfg(feature = "test-support")]
-pub fn check_task_schema(mut def: ToolDefinition) {
+pub fn check_task_schema(mut def: ToolDefinition, coordinator: bool) {
     use crate::runtime_context::RunTrigger;
-    let coordinator = def.name == "artifact";
+
     let ctx = ToolContext {
         trigger: if coordinator {
             RunTrigger::TaskCoordinator
@@ -386,16 +388,17 @@ pub fn check_task_schema(mut def: ToolDefinition) {
     crate::engine::context::tools::narrow_schema(&mut def, &ctx, false, false);
     let fields = &def.parameters["properties"];
     if coordinator {
-        assert_eq!(fields.as_object().unwrap().len(), 2);
+        assert_eq!(fields.as_object().unwrap().len(), 3);
         assert_eq!(
             def.parameters["required"],
-            serde_json::json!(["path", "content"])
+            serde_json::json!(["action", "path", "content"])
         );
         return;
     }
     let expected = match def.name.as_str() {
         "video" => VIDEO,
         "space" => SPACE,
+        "documents" | "canvas" | "music" => REFERENCE,
         other => panic!("unknown task tool {other}"),
     };
     let actions = fields["action"]["oneOf"].as_array().unwrap();

@@ -185,7 +185,7 @@ async fn child_output_must_be_seen_before_publishing_parent_result() {
             && text.contains("parent-goal")
             && !text.contains("evidence-verified")
         {
-            return Some(json!({"tool":"bot_search","args":{"query":"editor"}}));
+            return Some(json!({"tool":"manage_bots","args":{"action":"search","query":"editor"}}));
         }
         if last["role"] != "tool" {
             return None;
@@ -477,7 +477,14 @@ async fn check_coordinator(mixed: bool) {
                     .iter()
                     .any(|tool| tool["function"]["name"] == "memory"));
                 let tools = request["tools"].as_array().unwrap();
-                assert!(tools.iter().any(|t| t["function"]["name"] == "bot_search"));
+                let directory = tools
+                    .iter()
+                    .find(|t| t["function"]["name"] == "manage_bots")
+                    .unwrap();
+                let fields = &directory["function"]["parameters"]["properties"];
+                assert_eq!(fields["action"]["oneOf"].as_array().unwrap().len(), 1);
+                assert_eq!(fields["action"]["oneOf"][0]["const"], "search");
+                assert!(fields.get("system_prompt").is_none());
                 let tasks = tools
                     .iter()
                     .find(|t| t["function"]["name"] == "tasks")

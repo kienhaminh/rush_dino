@@ -27,7 +27,7 @@ pub async fn list(
 ) -> Result<Json<Vec<Task>>> {
     let store = TaskStore::new(state.pool());
     let tasks = match query.view {
-        Some(View::Questions) => store.desktop_questions().await?,
+        Some(View::Questions) => store.attention(query.detail.as_deref()).await?,
         Some(View::Board) => store.board(query.detail.as_deref()).await?,
         None => store.list().await?,
     };

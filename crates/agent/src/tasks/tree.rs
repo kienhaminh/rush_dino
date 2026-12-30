@@ -141,6 +141,23 @@ impl TaskStore {
         {
             return Err(stale());
         }
+        if task.mode == TaskMode::Tracking {
+            match &change {
+                Change::Cancel => (),
+                Change::Revise(_, keep, files, spec)
+                    if keep.is_empty()
+                        && files.paths.is_empty()
+                        && spec.artifacts.is_empty()
+                        && spec.depends_on.is_empty()
+                        && spec.reference_ids.is_empty() => {}
+                _ => {
+                    return Err(AppError::Validation(
+                        "Activate the tracked task before assigning work or granting access."
+                            .into(),
+                    ))
+                }
+            }
+        }
         if !matches!(change, Change::Cancel) {
             let actor = match change {
                 Change::Reassign(next) => next,

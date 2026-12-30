@@ -3,7 +3,7 @@
 use crate::tasks::access::{denied, ensure_member, external_origin, same_source};
 use crate::{
     agent_manager::AgentManager,
-    tasks::{NewTask, ReviewMode, Task, TaskOrigin, TaskSpec, TaskStore},
+    tasks::{NewTask, ReviewMode, Task, TaskMode, TaskOrigin, TaskSpec, TaskStore, TrackingAction},
     tool_contract::{ToolCategory, ToolContext, ToolMetadata, TypedTool},
 };
 use async_trait::async_trait;
@@ -14,6 +14,13 @@ use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 
+/// Only execution can transfer final delivery from the current chat to Board.
+pub(crate) fn starts_work(name: &str, args: &Value) -> bool {
+    name == "tasks"
+        && (args["action"] == "activate"
+            || (args["action"] == "create" && args["mode"] != "tracking"))
+}
+
 pub struct TasksTool {
     pub pool: Arc<SqlitePool>,
     pub bots: Arc<AgentManager>,
@@ -23,6 +30,8 @@ pub struct TasksTool {
 #[serde(rename_all = "snake_case")]
 enum Action {
     Create,
+    Activate,
+    MarkDone,
     List,
     Cancel,
     Revise,
@@ -40,6 +49,7 @@ enum Action {
 #[serde(deny_unknown_fields)]
 pub struct Args {
     action: Action,
+    mode: Option<TaskMode>,
     task_id: Option<String>,
     revision: Option<i64>,
     offset: Option<i64>,
@@ -57,17 +67,8 @@ pub struct Args {
     timestamp: Option<i64>,
 }
 
-// The model cannot opt out of review or choose a different reviewer.
-fn review_mode(assigner: &str, assignee: &str) -> ReviewMode {
-    if assigner == assignee {
-        ReviewMode::User
-    } else {
-        ReviewMode::Bot
-    }
-}
-
 fn summary(t: &Task) -> Value {
-    json!({"task_id":t.task_id,"acceptance":t.acceptance,"depends_on":t.depends_on,"reference_ids":t.reference_ids,"blocked":t.blocked,"parent_task_id":t.parent_task_id,"goal":t.goal,"title":t.title,"files":t.files,"revision":t.revision,"bot_id":t.assignee_bot_id,"status":t.status,"review_mode":t.review_mode,"reviewer_bot_id":t.reviewer_bot_id,"question_id":t.question_id,"waiting_reason":t.waiting_reason,"delivery_status":t.delivery_status})
+    json!({"task_id":t.task_id,"mode":t.mode,"due_at":t.due_at,"acceptance":t.acceptance,"depends_on":t.depends_on,"reference_ids":t.reference_ids,"blocked":t.blocked,"parent_task_id":t.parent_task_id,"goal":t.goal,"title":t.title,"files":t.files,"revision":t.revision,"bot_id":(t.mode == TaskMode::Execution).then_some(&t.assignee_bot_id),"status":t.status,"review_mode":t.review_mode,"reviewer_bot_id":t.reviewer_bot_id,"question_id":t.question_id,"waiting_reason":t.waiting_reason,"delivery_status":t.delivery_status})
 }
 
 impl TasksTool {
@@ -168,7 +169,28 @@ impl TypedTool for TasksTool {
                 "Set user_delivery only on immediate creation.".into(),
             ));
         }
+        if a.mode.is_some() && (c.is_task() || !matches!(a.action, Action::Create | Action::List)) {
+            return Err(AppError::Validation(
+                "Use mode only on create or list.".into(),
+            ));
+        }
+        let mode = a.mode.unwrap_or_default();
+        if mode == TaskMode::Tracking
+            && matches!(a.action, Action::Create)
+            && (a.bot_id.is_some()
+                || a.brief.is_some()
+                || delivery.is_some()
+                || !files.is_empty()
+                || a.artifacts.is_some()
+                || a.depends_on.is_some()
+                || a.reference_ids.is_some())
+        {
+            return Err(AppError::Validation(
+                "Track personal work without assignment, dependencies or file access.".into(),
+            ));
+        }
         let mut spec = TaskSpec {
+            mode,
             review_mode: None,
             delivery,
             title,
@@ -235,7 +257,10 @@ impl TypedTool for TasksTool {
                 Action::Child => {
                     let assignee = bot()?;
                     ensure_member(&self.pool, &lease.task.origin, &assignee).await?;
-                    spec.review_mode = Some(review_mode(&lease.task.assignee_bot_id, &assignee));
+                    spec.review_mode = Some(ReviewMode::for_assignment(
+                        &lease.task.assignee_bot_id,
+                        &assignee,
+                    ));
                     store
                         .create_child_with_files(&lease, &key()?, &text()?, &assignee, files, spec)
                         .await?
@@ -284,7 +309,9 @@ impl TypedTool for TasksTool {
             };
             match a.action {
                 Action::List => {
-                    let rows = store.visible_tasks(&origin).await?;
+                    let rows = store
+                        .visible_tasks(&origin, a.mode, a.offset.unwrap_or_default())
+                        .await?;
                     return Ok(json!(rows.iter().map(summary).collect::<Vec<_>>()));
                 }
                 Action::Create => {
@@ -295,7 +322,10 @@ impl TypedTool for TasksTool {
                     }
                     let assignee_bot_id = bot()?;
                     ensure_member(&self.pool, &origin, &assignee_bot_id).await?;
-                    spec.review_mode = Some(review_mode(&origin.reply_bot_id, &assignee_bot_id));
+                    spec.review_mode = Some(ReviewMode::for_assignment(
+                        &origin.reply_bot_id,
+                        &assignee_bot_id,
+                    ));
                     let input = NewTask {
                         origin,
                         objective_key: key()?,
@@ -304,7 +334,9 @@ impl TypedTool for TasksTool {
                         space_id: c.space_binding.space_id().map(str::to_owned),
                         due_at: a.timestamp,
                     };
-                    if input.assignee_bot_id != input.origin.reply_bot_id || input.due_at.is_none()
+                    if mode == TaskMode::Execution
+                        && (input.assignee_bot_id != input.origin.reply_bot_id
+                            || input.due_at.is_none())
                     {
                         let created = store
                             .delegate(
@@ -330,6 +362,20 @@ impl TypedTool for TasksTool {
                         return Err(denied());
                     }
                     match a.action {
+                        Action::Activate | Action::MarkDone => {
+                            let assignee;
+                            let action = if matches!(a.action, Action::Activate) {
+                                assignee = bot()?;
+                                reply_owner = Some(false);
+                                TrackingAction::Activate {
+                                    bot: &assignee,
+                                    run: c.run_id.as_deref().ok_or_else(denied)?,
+                                }
+                            } else {
+                                TrackingAction::MarkDone
+                            };
+                            store.update_tracking(&origin, id, rev, action).await?
+                        }
                         Action::Cancel => store.cancel(id, rev).await?,
                         Action::Revise => {
                             store
@@ -349,7 +395,9 @@ impl TypedTool for TasksTool {
                 }
             }
         };
-        crate::engine::task_runtime::signal();
+        if task.mode == TaskMode::Execution {
+            crate::engine::task_runtime::signal();
+        }
         if let Some(coordinated) = reply_owner {
             // Board synthesis owns final delivery once this turn closes.
             let (owner, next) = if coordinated {
@@ -366,12 +414,90 @@ impl TypedTool for TasksTool {
             // The caller already has the assignment text and file list. The
             // full record remains available via list, including on retries.
             return Ok(json!({
-                "task_id": task.task_id, "parent_task_id": task.parent_task_id,
+                "task_id": task.task_id, "mode":task.mode, "parent_task_id": task.parent_task_id,
                 "title": task.title, "bot_id": task.assignee_bot_id,
                 "revision": task.revision, "status": task.status, "review_mode": task.review_mode,
                 "blocked": task.blocked, "reply_owner": owner, "next": next
             }));
         }
         Ok(summary(&task))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn tracking_operator_round_trip_without_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = Arc::new(rushdino_common::test_db::memory_pool().await.unwrap());
+        let bots = Arc::new(AgentManager::with_pool(
+            pool.clone(),
+            dir.path().join("agents"),
+        ));
+        bots.hydrate().await.unwrap();
+        bots.save_bot(&crate::agent_manager::default_main_template())
+            .await
+            .unwrap();
+        let ctx = ToolContext {
+            actor_id: bots.get_main().id,
+            actor_is_main: true,
+            turn: crate::caller::TurnAuthority::Operator,
+            desktop_turn: true,
+            conversation_id: Some("chat".into()),
+            ..Default::default()
+        };
+        ctx.operator_messages
+            .write()
+            .unwrap()
+            .push(crate::runtime_context::OperatorMessage {
+                id: "inbound".into(),
+                text: "Track groceries".into(),
+                conversation_id: "chat".into(),
+                said_at: chrono::Utc::now(),
+            });
+        let tool = TasksTool { pool, bots };
+        let args = |value| serde_json::from_value::<Args>(value).unwrap();
+        let mut create = json!({"action":"create","mode":"tracking","objective_key":"groceries","text":"Buy fruit"});
+        create["files"] = json!(["private.md"]);
+        assert!(tool.call(&ctx, args(create.clone())).await.is_err());
+        create.as_object_mut().unwrap().remove("files");
+        let item = tool.call(&ctx, args(create)).await.unwrap();
+        assert_eq!(item["mode"], "tracking");
+        assert!(item["bot_id"].is_null());
+        assert!(item.get("reply_owner").is_none());
+        let list = tool
+            .call(&ctx, args(json!({"action":"list","mode":"tracking"})))
+            .await
+            .unwrap();
+        assert_eq!(list[0], item);
+        let next = tool
+            .call(
+                &ctx,
+                args(json!({"action":"list","mode":"tracking","offset":1})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(next, json!([]));
+        assert!(tool
+            .call(&ctx, args(json!({"action":"list","offset":-1})))
+            .await
+            .is_err());
+        let completed = tool.call(&ctx,args(json!({"action":"mark_done","task_id":item["task_id"],"revision":item["revision"]}))).await.unwrap();
+        assert_eq!(completed["status"], "done");
+        assert!(TaskStore::new(tool.pool).ready().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn tracking_only_execution_transfers_chat_delivery() {
+        assert!(starts_work("tasks", &json!({"action":"create"})));
+        assert!(starts_work("tasks", &json!({"action":"activate"})));
+        assert!(!starts_work(
+            "tasks",
+            &json!({"action":"create","mode":"tracking"})
+        ));
+        assert!(!starts_work("tasks", &json!({"action":"mark_done"})));
+        assert!(!starts_work("other", &json!({"action":"activate"})));
     }
 }

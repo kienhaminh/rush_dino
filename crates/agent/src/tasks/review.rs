@@ -12,6 +12,17 @@ pub enum ReviewMode {
     User,
 }
 
+impl ReviewMode {
+    // The model cannot opt out of review or choose a different reviewer.
+    pub(crate) fn for_assignment(assigner: &str, assignee: &str) -> Self {
+        if assigner == assignee {
+            Self::User
+        } else {
+            Self::Bot
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskReview {

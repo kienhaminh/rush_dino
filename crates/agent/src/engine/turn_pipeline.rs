@@ -201,7 +201,7 @@ impl crate::runtime::AgentRuntime {
         // Keep tool history and any explicit progress already delivered to the operator.
         if timing
             .iter()
-            .any(|r| r.tool_name == "tasks" && !r.is_error && r.arguments["action"] == "create")
+            .any(|r| !r.is_error && crate::tools::tasks::starts_work(&r.tool_name, &r.arguments))
             && crate::tasks::TaskStore::new(self.database_pool())
                 .has_task_reply(run_id)
                 .await?
@@ -209,12 +209,14 @@ impl crate::runtime::AgentRuntime {
             let count = timing
                 .iter()
                 .filter(|r| {
-                    r.tool_name == "tasks" && !r.is_error && r.arguments["action"] == "create"
+                    !r.is_error && crate::tools::tasks::starts_work(&r.tool_name, &r.arguments)
                 })
                 .count();
             let receipt = format!("Board · {count} ⏳");
-            let draft =
-                super::task_runtime::board_text(&response.content, response.rich_content.as_ref());
+            let draft = super::task_runtime::task_result_text(
+                &response.content,
+                response.rich_content.as_ref(),
+            );
             board_draft = board_sources::private_draft(draft, &timing);
             response.content = receipt.clone();
             response.rich_content = None;

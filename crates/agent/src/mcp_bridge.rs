@@ -441,7 +441,7 @@ async fn handle_mcp_rpc(
             } else {
                 outcome.output
             };
-            if !outcome.is_error && executed_name == "tasks" && executed_args["action"] == "create"
+            if !outcome.is_error && crate::tools::tasks::starts_work(&executed_name, &executed_args)
             {
                 if let (Some(pool), Some(run)) = (&state.exec_ctx.run_pool, &state.exec_ctx.run_id)
                 {

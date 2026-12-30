@@ -1898,3 +1898,12 @@ route /api/tasks/{}/review
 
 [level 22]
 field PinnedInstruction.always_apply
+
+[level 23]
+field PluginRecord.built_in
+field PluginRecord.default_enabled
+field PluginRecord.tools
+field PluginRecord.views
+
+[level 24]
+field Task.mode

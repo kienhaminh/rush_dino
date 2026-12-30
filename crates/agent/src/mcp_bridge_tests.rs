@@ -619,7 +619,7 @@ async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
     #[async_trait]
     impl Tool for ImageTool {
         fn name(&self) -> &str {
-            "context_source"
+            "view_image"
         }
         fn description(&self) -> &str {
             "Returns a test image"
@@ -662,7 +662,7 @@ async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
         .unwrap(),
     );
     let def = ToolDefinition {
-        name: "context_source".into(),
+        name: "view_image".into(),
         description: "Returns a test image".into(),
         parameters: ImageTool.parameters(),
     };
@@ -695,7 +695,7 @@ async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": { "name": "context_source", "arguments": {} }
+            "params": { "name": "view_image", "arguments": {} }
         }))
         .send()
         .await
@@ -732,7 +732,7 @@ async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": { "name": "context_source", "arguments": { "fail": false } }
+            "params": { "name": "view_image", "arguments": { "fail": false } }
         }))
         .send()
         .await
@@ -755,7 +755,7 @@ async fn mcp_bridge_brings_a_picture_first_and_only_to_a_model_that_sees_it() {
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
-            "params": { "name": "context_source", "arguments": { "fail": true } }
+            "params": { "name": "view_image", "arguments": { "fail": true } }
         }))
         .send()
         .await

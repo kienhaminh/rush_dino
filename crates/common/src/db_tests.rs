@@ -186,6 +186,7 @@ async fn fresh_database_migrates_and_reopens() {
             20270126000027,
             20270126000028,
             20270126000029,
+            20270126000030,
         ]
     );
 

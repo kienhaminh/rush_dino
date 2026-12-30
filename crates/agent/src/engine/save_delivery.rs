@@ -1,6 +1,6 @@
 //! Publish confirmed Desktop receipts without waking a model. Both completion
 //! orders use the same durable query and the same transaction on restart.
-use super::{board_text, delivery_message, AgentEngine};
+use super::{delivery_message, task_result_text, AgentEngine};
 use crate::{
     conversation::ConversationManager,
     safety::link_check::{
@@ -92,7 +92,7 @@ async fn linked(
                     tracing::warn!(%error, "Checking plain text of unreadable Desktop message");
                     None
                 });
-        if links_personal_file(&board_text(&content, rich.as_ref()), path) {
+        if links_personal_file(&task_result_text(&content, rich.as_ref()), path) {
             return Ok(true);
         }
     }
