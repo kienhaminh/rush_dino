@@ -365,7 +365,6 @@ pub(crate) fn unavailable_in_space(space: &crate::space_binding::SpaceBinding, n
             "background_process"
                 | "glob"
                 | "grep"
-                | "git_remote"
                 | "github"
                 | "build"
                 | "codex_request_guide"

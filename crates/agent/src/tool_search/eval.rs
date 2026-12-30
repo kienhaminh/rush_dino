@@ -83,12 +83,12 @@ fn evaluate(label: &str, cases: &str, expected_count: usize, expected_tools: usi
 
 #[test]
 fn english_discovery_regression() {
-    evaluate("development", include_str!("cases.tsv"), 104, 31);
+    evaluate("development", include_str!("cases.tsv"), 104, 30);
 }
 
 #[test]
 fn independent_validation() {
-    evaluate("validation", include_str!("validation.tsv"), 36, 31);
+    evaluate("validation", include_str!("validation.tsv"), 36, 30);
 }
 
 #[test]

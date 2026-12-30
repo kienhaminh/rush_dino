@@ -153,6 +153,10 @@ A bot tests a result before it says the work is done, in the way that fits the w
 
 A bot picks its own checks, so ask for one when it matters: "Test it with an empty list too."
 
+### Git and GitHub commands
+
+Bots run `git` and `gh` through Bash. The commands use the tools, files and credentials available in the bot’s shell. If a command needs a sign-in or permission, the bot can report the CLI error. To commit or push, ask the bot explicitly.
+
 ### GitHub connector sign-in
 
 Bots can use GitHub tools through the GitHub connector in **Settings → Connectors** using the GitHub account signed in on the server's computer (or `RUSHDINO_GITHUB_TOKEN` when set). Choose **Sign in** on GitHub there, enter the one-time code on GitHub, and approve (or run `gh auth login`). Limit that account to the intended repositories and keep branch protection in place.

@@ -20,7 +20,7 @@ web_fetch	Extract the text from the public documentation URL I provided.
 skill_load	Open the full instructions of the installed git-worktrees skill.
 skill_search	Find an enabled skill suited to audio processing.
 channel_profile	Change my connected bot's public Telegram display name.
-git_remote	Sync the local Git branch by fetching from origin.
+bash	Sync the local Git branch by fetching from origin.
 github	Check the status of GitHub Actions for a pull request.
 write	Save this complete document in a new file.
 edit	Change an exact phrase in the existing file.

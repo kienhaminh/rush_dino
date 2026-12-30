@@ -1024,16 +1024,39 @@ async fn catalog_keeps_desktop_prompts_and_tools_stable_across_turns() {
                 1
             );
             let guide = rushdino_common::prompt!(tools.git).trim();
-            assert!(!system.content.contains(guide));
-            assert_eq!(
-                defs[0].description.matches(guide).count(),
-                usize::from(mission.is_none())
-            );
+            for instruction in [guide, "`git`", "`gh`"] {
+                assert!(!system.content.contains(instruction));
+                assert_eq!(
+                    defs[0].description.matches(instruction).count(),
+                    usize::from(mission.is_none())
+                );
+            }
             let prefix = (system.content, serde_json::to_value(defs).unwrap());
             if let Some(prior) = previous {
                 assert_eq!(prefix, prior);
             }
             previous = Some(prefix);
         }
+    }
+}
+
+#[tokio::test]
+async fn git_and_gh_reach_the_guarded_shell_unchanged() {
+    let home = tempfile::tempdir().unwrap();
+    let broker = Arc::new(MockBroker::default());
+    let tool = super::ShellExecTool::new(30, broker.clone(), home.path().to_owned());
+    for command in [
+        "git push -u origin HEAD",
+        "git fetch --prune && git status --short",
+        "gh pr list",
+        "gh issue list | head",
+    ] {
+        tool.execute(json!({"command": command, "cwd": "repo"}))
+            .await
+            .unwrap();
+        let request = broker.last_request.lock().unwrap().take().unwrap();
+        assert_eq!(request.command, command);
+        assert_eq!(request.host_cwd, Some(PathBuf::from("repo")));
+        assert!(request.os_guard);
     }
 }

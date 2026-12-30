@@ -53,8 +53,7 @@ pub(crate) const SHELL_READ_ONLY: [&str; 5] = [
 /// the daemons attached to the operator's Chrome.
 const BROWSER_SOCKETS: &str = ".agent-browser/namespaces/rushdino-";
 
-/// The operator's SSH agents (launchd's and 1Password's) and git's credential helpers, which
-/// would hand a bot the keys the server's `git_remote` tool keeps for it.
+/// The operator's SSH agents (launchd's and 1Password's) and git's credential helpers.
 const KEY_AGENTS: &str =
     "(deny network-outbound (regex #\"^/private/tmp/com\\.apple\\.launchd\\.[^/]+/Listeners$\"))\n\
      (deny network-outbound (regex #\"/2BUA8C4S2C\\.com\\.1password/t/agent\\.sock$\"))\n\
@@ -62,8 +61,7 @@ const KEY_AGENTS: &str =
      (deny process-exec (regex #\"/git-credential-[^/]+$\"))\n";
 
 /// Credential stores under the operator's home that a bot's shell may not open: SSH keys, git's
-/// and the GitHub CLI's sign-ins (bots push and use `gh` through the server's `git_remote` and
-/// `github` tools), cloud and cluster keys, signing keys, and browser profiles with their
+/// and the GitHub CLI's sign-ins, cloud and cluster keys, signing keys, and browser profiles with their
 /// cookies and saved passwords.
 pub const USER_CREDENTIAL_STORES: [&str; 28] = [
     ".codex/auth.json",
@@ -191,7 +189,7 @@ fn profile_inner(
                 quoted(root)?
             ));
             // Deny writes to `.git` metadata inside Space roots so a sandboxed command cannot
-            // rewrite hooks, config, or `gitdir:` pointers that brokered git/checkpoints read.
+            // rewrite hooks, config, or `gitdir:` pointers that checkpoints read.
             profile.push_str(&format!(
                 "(deny file-write* (subpath {}))\n",
                 quoted(&root.join(".git"))?

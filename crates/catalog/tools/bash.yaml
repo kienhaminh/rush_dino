@@ -1,7 +1,11 @@
 name: bash
 description: >-
-  Run shell commands for builds, tests and server files. Inspect before edits. Verify output and exit status.
-  Use the returned ID for background process logs or wait. Use git_remote for network Git and github for gh.
+  Run shell builds and tests, create new workspace files, save complete documents in the workspace,
+  edit or overwrite exact text, search source lines by regex,
+  list files by pattern or extension, and render responsive HTML pages.
+  Write and run shell commands here, including `git` for clone, fetch, pull and push
+  and `gh` for GitHub issues, pull requests, PR comments and workflow runs.
+  Inspect before edits. Check output and exit status. Use the returned ID for background process logs or wait.
   Never run coding CLIs on the server, even via scripts.
 fields:
   async_after_ms: >-
@@ -30,4 +34,7 @@ contexts:
   file_chat:
     description: >-
       Check output and exit status in the foreground. Writes are temporary. Read under
-      `../../../space/` or use space. Persist edits via space. Never run coding CLIs, even via scripts.
+      `../../../space/` or use an available file tool. Persist edits with the tool for this format. Never run coding CLIs, even via scripts.
+    fields:
+      command: Required shell command for the check.
+      cwd: Working directory within the temporary check folder.

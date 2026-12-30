@@ -77,8 +77,6 @@ async fn handle(mut client: TcpStream, bot: &str, recorder: &Recorder) {
     };
     let host = verdict::normalize(&target.host);
     if target.port == SSH_PORT {
-        // SSH would use the operator's keys through an agent or a key file the sandbox hides;
-        // git over SSH runs through the server's `git_remote` tool instead.
         let why = "SSH is not tunnelled for bots";
         recorder.refused(bot, &host, target.port, why, false).await;
         let _ = client.write_all(&ssh_refusal(&host)).await;
@@ -243,10 +241,7 @@ fn refusal(host: &str, why: &str) -> Vec<u8> {
 pub(super) const SSH_PORT: u16 = 22;
 
 fn ssh_refusal(host: &str) -> Vec<u8> {
-    let body = format!(
-        "RushDino's sandbox refused SSH to {host}. Push, fetch, pull or clone with the \
-         `git_remote` tool, which runs git with the operator's keys.\n"
-    );
+    let body = format!("RushDino's sandbox refused SSH to {host}. For Git, use an HTTPS remote.\n");
     format!(
         "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n\
          X-RushDino-Refused: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

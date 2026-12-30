@@ -280,7 +280,7 @@ async fn refused_hosts_get_a_403_that_says_how_to_widen_and_reach_the_bots_resul
 }
 
 #[tokio::test]
-async fn ssh_is_never_tunnelled_and_points_to_the_git_broker() {
+async fn ssh_is_never_tunnelled_and_suggests_https() {
     let (pool, proxy, cancel) = started().await;
     let since = std::time::Instant::now();
     let env = proxy.env_for("scout").await;
@@ -293,7 +293,7 @@ async fn ssh_is_never_tunnelled_and_points_to_the_git_broker() {
         .unwrap();
     let answer = read_all(&mut client).await;
     assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
-    assert!(answer.contains("`git_remote`"), "{answer}");
+    assert!(answer.contains("HTTPS remote"), "{answer}");
     assert!(
         proxy.blocked_since("scout", since).await.is_empty(),
         "widening a host does not open SSH"

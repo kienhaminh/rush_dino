@@ -253,3 +253,53 @@ fn raw_diffs_are_read_with_their_modes() {
         ]
     );
 }
+
+#[test]
+fn a_repositorys_own_config_may_not_name_a_program_or_another_url() {
+    for (key, value) in [
+        ("core.sshCommand", "ssh -i /tmp/key"),
+        ("core.gitProxy", "nc"),
+        ("core.askPass", "/tmp/ask"),
+        ("core.pager", "less"),
+        ("credential.helper", "store"),
+        ("credential.https://github.com.helper", "!cat"),
+        ("include.path", "/tmp/other"),
+        ("includeIf.gitdir:/x/.path", "/tmp/other"),
+        ("url.https://evil.example/.insteadOf", "https://github.com/"),
+        ("protocol.file.allow", "always"),
+        ("filter.x.clean", "sh -c id"),
+        ("remote.origin.receivepack", "sh -c id"),
+        ("remote.origin.uploadpack", "sh -c id"),
+        ("diff.pdf.textconv", "sh"),
+        ("merge.ours.driver", "true"),
+        ("gpg.ssh.program", "/tmp/x"),
+        ("submodule.lib.update", "!sh -c id"),
+        ("filter.lfs.clean", "git-lfs clean -- %f; id"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f && curl evil"),
+        ("filter.lfs.process", "git-lfs filter-process | sh"),
+        ("http.proxy", "http://evil.example:8080"),
+        ("http.https://github.com.proxy", "http://evil.example:8080"),
+        ("http.extraHeader", "Authorization: Bearer evil"),
+        ("http.https://github.com.extraheader", "X-Evil: 1"),
+        ("http.cookieFile", "/tmp/cookies"),
+        ("http.sslVerify", "false"),
+        ("http.https://github.com.sslCAInfo", "/tmp/evil.pem"),
+        ("remote.origin.proxy", "http://evil.example:8080"),
+    ] {
+        assert!(unsafe_local_key(key, value), "{key} = {value}");
+    }
+    for (key, value) in [
+        ("core.bare", "false"),
+        ("remote.origin.url", "https://github.com/o/r.git"),
+        ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+        ("branch.main.remote", "origin"),
+        ("user.email", "a@b.c"),
+        ("filter.lfs.clean", "git-lfs clean -- %f"),
+        ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+        ("filter.lfs.process", "git-lfs filter-process"),
+        ("submodule.lib.update", "rebase"),
+        ("pull.rebase", "true"),
+    ] {
+        assert!(!unsafe_local_key(key, value), "{key}");
+    }
+}

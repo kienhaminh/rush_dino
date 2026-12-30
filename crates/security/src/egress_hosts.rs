@@ -1,6 +1,5 @@
 //! Hosts a bot's network traffic is judged against: the ones coding work reaches every day and
-//! the ones made for receiving what a machine sends out. The egress proxy and the git broker
-//! both use them.
+//! the ones made for receiving what a machine sends out.
 
 /// Hosts (and their subdomains) that coding work reaches every day.
 pub const KNOWN: &[&str] = &[

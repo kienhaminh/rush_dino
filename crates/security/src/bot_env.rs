@@ -175,7 +175,7 @@ const PARTS: &[&str] = &[
 /// Never kept, whatever list matched: XDG's runtime folder and the session bus lead to keyrings
 /// and agents that hand out secrets.
 const NEVER: &[&str] = &[
-    // The operator's SSH agent: bots reach git remotes through the server's `git_remote` tool.
+    // Keep the operator's SSH agent out of bot shells.
     "SSH_AUTH_SOCK",
     "SSH_AGENT_PID",
     "XDG_RUNTIME_DIR",

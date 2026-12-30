@@ -21,7 +21,13 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use tokio::io::AsyncWriteExt;
 
-use crate::tools::git_remote::{refuse_unsafe_config, repo_top, SAFE_CONFIG};
+const SAFE_CONFIG: [(&str, &str); 5] = [
+    ("core.hooksPath", "/dev/null"),
+    ("core.fsmonitor", "false"),
+    ("protocol.ext.allow", "never"),
+    ("protocol.fd.allow", "never"),
+    ("protocol.file.allow", "never"),
+];
 
 /// How long taking a snapshot may hold up the bot's first change.
 const TAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -539,6 +545,93 @@ impl Drop for ScratchIndex {
 async fn drop_ref(top: &Path, id: &str) {
     let name = format!("{REF_PREFIX}{id}");
     let _ = git(top, &["update-ref", "-d", &name], &[], None).await;
+}
+
+async fn repo_top(path: &Path) -> Result<PathBuf> {
+    let top = git(path, &["rev-parse", "--show-toplevel"], &[], None).await?;
+    Ok(PathBuf::from(String::from_utf8_lossy(&top).trim()))
+}
+
+/// Checkpoints run outside the shell sandbox. Reject repository settings that could
+/// execute programs, load external configuration or redirect requests.
+fn unsafe_local_key(key: &str, value: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    let section_end = |section: &str, last: &[&str]| {
+        key.starts_with(&format!("{section}."))
+            && last.iter().any(|name| key.ends_with(&format!(".{name}")))
+    };
+    // Git LFS sets its own filters in the repositories that use it.
+    if (key.starts_with("filter.lfs.")
+        && matches!(
+            value.trim(),
+            "git-lfs clean -- %f" | "git-lfs smudge -- %f" | "git-lfs filter-process"
+        ))
+        || (key == "filter.lfs.required" && matches!(value.trim(), "true" | "false"))
+    {
+        return false;
+    }
+    matches!(
+        key.as_str(),
+        "core.sshcommand"
+            | "core.gitproxy"
+            | "core.askpass"
+            | "core.pager"
+            | "core.editor"
+            | "sequence.editor"
+            | "diff.external"
+            | "gpg.program"
+            | "uploadpack.packobjectshook"
+            | "include.path"
+            | "http.proxy"
+            | "http.extraheader"
+            | "http.cookiefile"
+    ) || key.starts_with("credential.") && key.ends_with("helper")
+        || key.starts_with("includeif.")
+        || key.starts_with("url.")
+        || key.starts_with("protocol.")
+        || key.starts_with("filter.")
+        || key.starts_with("mergetool.")
+        || key.starts_with("difftool.")
+        || key.starts_with("pager.")
+        || key.starts_with("http.ssl")
+        || section_end("http", &["proxy", "extraheader", "cookiefile"])
+        || (key.starts_with("http.")
+            && key
+                .rsplit('.')
+                .next()
+                .is_some_and(|last| last.starts_with("ssl")))
+        || section_end("remote", &["receivepack", "uploadpack", "vcs", "proxy"])
+        || section_end("diff", &["textconv", "command"])
+        || section_end("merge", &["driver"])
+        || section_end("gpg", &["program"])
+        || section_end("submodule", &["update"]) && value.trim_start().starts_with('!')
+}
+
+/// Refuses a repository whose own config (local or per-worktree) holds an [`unsafe_local_key`].
+async fn refuse_unsafe_config(top: &Path) -> Result<()> {
+    let raw = git(top, &["config", "--list", "--show-scope"], &[], None).await?;
+    let listed = String::from_utf8_lossy(&raw);
+    let mut found = Vec::new();
+    for line in listed.lines() {
+        let Some((scope, entry)) = line.split_once('\t') else {
+            continue;
+        };
+        if scope != "local" && scope != "worktree" {
+            continue;
+        }
+        let (key, value) = entry.split_once('=').unwrap_or((entry, ""));
+        if unsafe_local_key(key, value) && !found.contains(&key.to_owned()) {
+            found.push(key.to_owned());
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(AppError::Validation(format!(
+        "this repository's own git config sets {}, which could run a program with the \
+         operator's keys; the server does not run git here until the operator removes it",
+        found.join(", ")
+    )))
 }
 
 /// Runs a local git command in `top` under [`SAFE_CONFIG`] and returns its stdout.

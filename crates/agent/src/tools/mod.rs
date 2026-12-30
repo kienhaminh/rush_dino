@@ -9,7 +9,6 @@ mod file_mutation;
 pub mod file_read;
 pub mod file_write;
 pub mod generate_image;
-pub mod git_remote;
 pub mod glob_search;
 pub mod grep_search;
 pub mod group_chat;
@@ -53,7 +52,6 @@ use file_edit::FileEditTool;
 use file_read::FileReadTool;
 use file_write::FileWriteTool;
 use generate_image::GenerateImageTool;
-use git_remote::{GitRemoteTool, GithubTool};
 use glob_search::GlobSearchTool;
 use grep_search::GrepSearchTool;
 use manage_bots::ManageBotsTool;
@@ -142,8 +140,6 @@ impl ToolContributor for BuiltinToolContributor {
                 )
                 .with_process_launcher(self.process_launcher.clone()),
             ),
-            Arc::new(GitRemoteTool::new(self.home_dir.clone())),
-            Arc::new(GithubTool::new(self.home_dir.clone())),
             Arc::new(RequestUserInputTool::new(self.system_broker.clone())),
             Arc::new(RuntimeTool::new(self.runtimes.clone())),
             Arc::new(
@@ -236,8 +232,6 @@ fn yaml_matches_tool_arguments() {
     check_schema::<context_map::ContextMapTool>();
     check_schema::<file_edit::FileEditTool>();
     check_schema::<generate_image::GenerateImageTool>();
-    check_schema::<git_remote::GitRemoteTool>();
-    check_schema::<git_remote::GithubTool>();
     check_schema::<glob_search::GlobSearchTool>();
     check_schema::<grep_search::GrepSearchTool>();
     check_schema::<group_chat::GroupChatTool>();

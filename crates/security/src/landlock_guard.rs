@@ -315,9 +315,8 @@ fn fenced_plan(
         .collect::<Result<_, String>>()?;
     // Note: Landlock has no negative rules, so a writable Space root cannot deny writes to
     // `.git` (or newly created nested `.git` entries) without splitting `root` — which would
-    // block creating new top-level files directly in `root`. Brokered `git_remote` and
-    // `checkpoint` therefore enforce `.git` / `gitdir:` / `git-common-dir` containment and
-    // local config checks on both macOS and Linux.
+    // block creating new top-level files directly in `root`. Checkpoints therefore enforce
+    // `.git` / `gitdir:` / `git-common-dir` containment and local config checks on both macOS and Linux.
     let mut fenced = Vec::new();
     let mut allow_null = false;
     let null = Path::new("/dev/null");
