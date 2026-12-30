@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
+
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.
 
 * Desktop: removed the pointer above the macOS menu bar panel.

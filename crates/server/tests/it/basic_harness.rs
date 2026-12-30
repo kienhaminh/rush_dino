@@ -67,7 +67,7 @@ fn assert_main_chat_prompt(system: &str) {
     assert_eq!(system.matches(shared).count(), 1);
     assert_eq!(
         system
-            .matches("Start clear requests and assigned Board tasks directly")
+            .matches("Start clear requests and assigned tasks directly")
             .count(),
         1
     );

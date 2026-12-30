@@ -455,7 +455,7 @@ async fn main_gets_each_peer_reply_without_sibling_coordination() {
     assert_eq!(reviewer_system.matches(shared).count(), 1);
     assert_eq!(
         reviewer_system
-            .matches("Start clear requests and assigned Board tasks directly")
+            .matches("Start clear requests and assigned tasks directly")
             .count(),
         1
     );

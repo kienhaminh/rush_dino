@@ -33,8 +33,6 @@ Bots use `send_user` for these messages. Intelligent UI also works in Markdown w
 
 Ask any bot in its direct chat or a group to work in the background. For example, “Draft two independent versions of the product announcement and bring each back here.” A bot can work on two tasks at a time while you keep chatting. Quick questions can stay in chat.
 
-When a decision affects the outcome, your bot can inspect the source, recommend an approach and ask you to confirm it. Say “you decide” to delegate that choice. Routine checks continue without repeated questions.
-
 Bots can find available specialists by role and ask them to check a proposal or take on part of the work. In a group, they can only assign work to members. A bot working on an assignment can check its own progress and its direct assignments. The bot handling your request weighs conflicting recommendations and explains significant trade-offs.
 
 Open **Board** to track work across **To do**, **In progress**, **Waiting**, **In review** and **Done**. Each card shows one assignment and the bot handling it. Cards move automatically as bots work. Tasks needing attention appear first in their column. Select **Show Cancelled** to replace **Done** with cancelled tasks, then **Show Done** to switch back.
@@ -95,7 +93,9 @@ Dino reads the current profile, edits the requested fields and checks the saved 
 
 ## Agreeing on the work
 
-Dino and teammates start clear requests and assigned Board tasks directly. They ask when a missing answer would change the approach. They check important assumptions against the evidence and review the result against your request. A correction can change the conclusion when it changes the facts. For example, “Draft an announcement for our customers” lets Dino start writing. “Suggest a launch plan and wait for my approval” stops at the plan. Required approvals still apply to external or irreversible actions.
+Dino and teammates start clear requests and assigned tasks directly. When the goal is unclear, they ask a short, open question and wait for your answer before proposing solutions. Say “you decide” to delegate a choice. If a plan puts your goal at risk, they explain why and suggest an alternative.
+
+Bots check important assumptions against the evidence and review the result against your request. They respect agreed checkpoints. For example, “Draft an announcement for our customers” lets Dino start writing. “Suggest a launch plan and wait for my approval” stops at the plan. Required approvals still apply to external or irreversible actions.
 
 Dino keeps agreed goals when you change a detail and checks the evidence when you challenge a recommendation. Bots can involve specialists for independent work or a check that could change the outcome. Ask them to work alone if you prefer.
 
