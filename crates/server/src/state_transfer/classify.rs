@@ -185,9 +185,9 @@ pub(crate) const PATH_COLUMNS: &[(&str, &str)] = &[
     ("space_bindings", "retired_folder"),
 ];
 
-/// Runtime-home folders a bundle carries whole: the bots' workspaces, skills, documents and work
-/// folder.
-pub(crate) const CARRIED_DIRS: &[&str] = &["agents", "skills", "documents", "work"];
+/// Runtime-home folders a bundle carries whole: the bots' workspaces, skills, external plugins,
+/// documents and work folder.
+pub(crate) const CARRIED_DIRS: &[&str] = &["agents", "skills", "plugins", "documents", "work"];
 
 /// Runtime-home entries that stay with the server that has them. Together with
 /// [`CARRIED_DIRS`], `config.toml`, `credentials.toml` and the database, this names every entry

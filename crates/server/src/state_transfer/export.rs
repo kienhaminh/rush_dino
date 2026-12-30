@@ -133,7 +133,7 @@ pub async fn export_bundle(
     let home = home.to_path_buf();
     let out = out.to_path_buf();
     let manifest = tokio::task::spawn_blocking(move || -> Result<Manifest> {
-        let (mut files, skipped_links) = carried_files(&home)?;
+        let (mut files, skipped_links) = carried_files(&home, &prepared.external_plugins)?;
         let kept_files = match options.merge_hints {
             Some(hints) if options.compress => hints.omit_existing(&mut files)?,
             _ => Vec::new(),
@@ -279,7 +279,10 @@ pub(super) struct Item {
 
 /// Every folder and file under the carried folders of `home`, and how many symbolic links were
 /// left out (a link could point anywhere on this machine).
-pub(super) fn carried_files(home: &Path) -> io::Result<(Vec<Item>, u64)> {
+pub(super) fn carried_files(
+    home: &Path,
+    external_plugins: &[String],
+) -> io::Result<(Vec<Item>, u64)> {
     let mut items = Vec::new();
     let mut skipped = 0;
     for dir in classify::CARRIED_DIRS {
@@ -287,6 +290,24 @@ pub(super) fn carried_files(home: &Path) -> io::Result<(Vec<Item>, u64)> {
         match std::fs::symlink_metadata(&root) {
             Ok(meta) if meta.is_dir() => {}
             _ => continue,
+        }
+        if *dir == "plugins" {
+            // Ignore obsolete catalog copies, staging areas and unregistered folders.
+            for id in external_plugins {
+                if rushdino_common::skill_format::validate_name(id).is_err() {
+                    continue;
+                }
+                let package = root.join(id);
+                if std::fs::symlink_metadata(&package).is_ok_and(|meta| meta.is_dir()) {
+                    walk(
+                        &package,
+                        &format!("{HOME_PREFIX}/plugins/{id}"),
+                        &mut items,
+                        &mut skipped,
+                    )?;
+                }
+            }
+            continue;
         }
         walk(
             &root,
@@ -373,6 +394,7 @@ pub(super) fn strip_server_secrets(credentials: &mut CredentialsConfig, hand_ove
 }
 
 pub(super) struct Prepared {
+    external_plugins: Vec<String>,
     pub schema_version: i64,
     pub counts: BTreeMap<String, i64>,
 }
@@ -468,6 +490,13 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
             counts.insert((*label).to_owned(), count);
         }
     }
+    let external_plugins = if present.iter().any(|table| table == "installed_plugins") {
+        sqlx::query_scalar("SELECT id FROM installed_plugins WHERE source <> 'catalog' ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await?
+    } else {
+        Vec::new()
+    };
     let schema_version = schema_version(&mut tx).await?;
     tx.commit().await?;
     // Deletes and updates can leave their old content in free pages, so compact again
@@ -478,6 +507,7 @@ async fn prepare_snapshot(path: &Path, options: &ExportOptions) -> Result<Prepar
         .await?;
     conn.close().await?;
     Ok(Prepared {
+        external_plugins,
         schema_version,
         counts,
     })

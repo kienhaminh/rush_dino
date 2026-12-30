@@ -832,6 +832,47 @@ fn swap_database(
     Ok(())
 }
 
+/// A new database row must never take ownership of an existing directory.
+/// Otherwise a later uninstall could delete files the package never supplied.
+async fn verify_plugin_destinations(
+    home: &Path,
+    conn: &mut sqlx::SqliteConnection,
+    attached: bool,
+) -> Result<()> {
+    let query = if attached {
+        "SELECT id FROM src.installed_plugins WHERE source <> 'catalog'
+         EXCEPT SELECT id FROM main.installed_plugins WHERE source <> 'catalog'"
+    } else {
+        "SELECT id FROM installed_plugins WHERE source <> 'catalog'"
+    };
+    let ids: Vec<String> = sqlx::query_scalar(query).fetch_all(conn).await?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let root = home.join("plugins");
+    match std::fs::symlink_metadata(&root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(meta) if !meta.is_dir() => {
+            return Err(AppError::Conflict(
+                "Cannot merge into an invalid plugins directory".into(),
+            ))
+        }
+        Ok(_) => {}
+    }
+    for id in ids {
+        rushdino_common::skill_format::validate_name(&id)?;
+        match std::fs::symlink_metadata(root.join(&id)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => return Err(AppError::Conflict(format!(
+                "Cannot merge plugin {id}: its destination is already occupied by unregistered files"
+            ))),
+        }
+    }
+    Ok(())
+}
+
 /// Merges the staged bundle in `source` into the state in `home`: the database gets the rows it
 /// lacks, the carried folders the files they lack, the settings and secrets what they lack.
 /// What it changes is moved into `backup` first (the database, settings and secrets whole; the
@@ -871,6 +912,7 @@ async fn merge_state(
             .bind(incoming_db.to_string_lossy().into_owned())
             .execute(&mut conn)
             .await?;
+        verify_plugin_destinations(home, &mut conn, true).await?;
         let merged = merge::merge_database(&mut conn).await;
         sqlx::query("DETACH DATABASE src")
             .execute(&mut conn)
@@ -887,6 +929,7 @@ async fn merge_state(
     } else {
         std::fs::rename(&incoming_db, &merged_db)?;
         let mut conn = open_copy(&merged_db).await?;
+        verify_plugin_destinations(home, &mut conn, false).await?;
         strip_non_portable_rows(&mut conn).await?;
         sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&mut conn)

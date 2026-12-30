@@ -39,7 +39,7 @@ fn token(key: &hmac::Key, path: &str) -> String {
 pub(crate) async fn inventory(home: PathBuf, salt: String) -> Result<Vec<String>> {
     let key = path_key(&salt)?;
     tokio::task::spawn_blocking(move || {
-        let (mut files, _) = export::carried_files(&home)?;
+        let (mut files, _) = export::carried_files(&home, &[])?;
         files.retain(|file| file.source.is_some() && file.size >= MIN_BYTES);
         if files.len() > MAX_PATHS {
             files.select_nth_unstable_by_key(MAX_PATHS, |file| std::cmp::Reverse(file.size));

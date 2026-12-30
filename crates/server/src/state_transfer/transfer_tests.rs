@@ -139,6 +139,7 @@ async fn source() -> Server {
     let space = format!("{}/space-files/s1", server.real_home());
     std::fs::create_dir_all(&space).unwrap();
     for sql in [
+        "INSERT INTO installed_plugins (id,name,version,source,manifest_json,enabled) VALUES ('field-notes','Notes','1','local:/tmp/notes','{}',0)".to_owned(),
         "INSERT INTO bots (id, slug, display_name) VALUES ('22222222-2222-4222-8222-222222222222', 'scout', 'Scout')".to_owned(),
         "INSERT INTO conversations (id, title, source, created_at, updated_at) \
          VALUES ('c1', 'Plan', 'desktop', '2026-12-01', '2026-12-01')"
@@ -173,6 +174,10 @@ async fn source() -> Server {
     pool.close().await;
     server.write("work/notes.md", "from the source");
     server.write("space-files/s1/a.txt", "space file");
+    server.write("plugins/field-notes/plugin.json", "{}");
+    server.write("plugins/field-notes/skills/notes/SKILL.md", "local notes");
+    server.write("plugins/board/plugin.json", "obsolete");
+    server.write("plugins/.staging/secret", "temporary");
     server.write("skills/custom/SKILL.md", "---\nname: custom\n---\n");
     server.write(
         "config.toml",
@@ -465,6 +470,14 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     );
     assert_eq!(target.read("work/old.txt"), None);
     assert!(target.home.join("skills/custom/SKILL.md").is_file());
+    assert_eq!(
+        target
+            .read("plugins/field-notes/skills/notes/SKILL.md")
+            .as_deref(),
+        Some("local notes")
+    );
+    assert!(!target.home.join("plugins/board").exists());
+    assert!(!target.home.join("plugins/.staging").exists());
     // Folders `init` makes are there even when the source had none of them.
     assert!(target.home.join("documents").is_dir());
 
@@ -472,6 +485,14 @@ async fn an_import_replaces_the_state_keeps_the_servers_identity_and_undo_brings
     assert_eq!(
         scalar(&pool, "SELECT id FROM operator_devices").await,
         "dev_target"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT enabled FROM installed_plugins WHERE id='field-notes'"
+        )
+        .await,
+        0
     );
     let moved = format!("{}/space-files/s1", target.real_home());
     assert_eq!(scalar(&pool, "SELECT path FROM spaces").await, moved);
@@ -1255,4 +1276,41 @@ fn remove_export_rejects_running_job() {
         "{err:?}"
     );
     assert_eq!(jobs.get(&job.id).unwrap().status, JobStatus::Running);
+}
+
+#[tokio::test]
+async fn merging_plugins_cannot_claim_unregistered_destination_files() {
+    let source = source().await;
+    let target = target().await;
+    let key = random_key();
+    let bundle = export(&source, &key, ExportOptions::default()).await;
+    stage_import(
+        target.import(ImportMode::Merge),
+        &bundle,
+        BundleKey::Raw(key),
+    )
+    .await
+    .unwrap();
+    // A directory may appear after staging but before the restart.
+    target.write("plugins/field-notes/personal.txt", "keep");
+    let outcome = apply_pending(&target.home, &target.db()).await.unwrap();
+    assert!(
+        matches!(&outcome, ApplyOutcome::Failed(message) if message.contains("field-notes")),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        target.read("plugins/field-notes/personal.txt").as_deref(),
+        Some("keep")
+    );
+    assert!(target.read("plugins/field-notes/plugin.json").is_none());
+    let pool = target.pool().await;
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT COUNT(*) FROM installed_plugins WHERE id='field-notes'"
+        )
+        .await,
+        0
+    );
+    pool.close().await;
 }

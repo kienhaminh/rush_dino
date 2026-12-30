@@ -210,3 +210,29 @@ fn a_log_cut_short_names_only_the_moves_it_finished() {
     assert_eq!(logged(&path).unwrap(), vec!["agents/a", "work/b"]);
     assert!(logged(&dir.path().join("none.log")).unwrap().is_empty());
 }
+
+#[test]
+fn plugins_merge_as_whole_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (staged, home) = (dir.path().join("staged"), dir.path().join("home"));
+    write(&home, "plugins/local/plugin.json", "installed");
+    write(&staged, "plugins/local/plugin.json", "other");
+    write(
+        &staged,
+        "plugins/local/skills/extra/SKILL.md",
+        "other skill",
+    );
+    write(&staged, "plugins/new/plugin.json", "new");
+    let log_path = dir.path().join("files.log");
+    let mut log = MoveLog::create(&log_path, &staged, &home).unwrap();
+    assert_eq!(
+        merge_files(&staged, &home, &mut log).unwrap(),
+        FilesMerge { added: 1, kept: 2 }
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("plugins/local/plugin.json")).unwrap(),
+        "installed"
+    );
+    assert!(!home.join("plugins/local/skills").exists());
+    assert_eq!(logged(&log_path).unwrap(), vec!["plugins/new"]);
+}

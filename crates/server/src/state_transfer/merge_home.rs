@@ -96,13 +96,15 @@ fn merge_tree(
     log: &mut MoveLog,
     merged: &mut FilesMerge,
 ) -> io::Result<()> {
-    match std::fs::metadata(to) {
+    match std::fs::symlink_metadata(to) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let files = count_files(from)?;
             log.move_rel(rel)?;
             merged.added += files;
         }
         Err(error) => return Err(error),
+        // A package is one versioned unit. Never mix in files from another version.
+        Ok(_) if rel.starts_with("plugins/") => merged.kept += count_files(from)?,
         Ok(meta) if meta.is_dir() && from.is_dir() => {
             let mut entries: Vec<_> = std::fs::read_dir(from)?.collect::<io::Result<_>>()?;
             entries.sort_by_key(|entry| entry.file_name());
