@@ -26,9 +26,22 @@ pub(crate) const MESSAGE_GUTTER_GAP: f32 = 10.0;
 /// separates the groups: the avatar and name at the head of each already mark where it starts.
 pub(crate) const MESSAGE_GROUP_GAP: gpui::Pixels = px(10.0);
 pub(crate) const GROUP_WINDOW_SECS: i64 = 300;
-/// Half the toolbar's height: it sits across the message's top edge, as in Slack, so it covers
-/// the gap between messages rather than the message's first line.
-const TOOLBAR_LIFT: f32 = 13.0;
+// All message actions use icon_button_xs. Keep the hit targets at full size
+// without wrapping the group in a second padded surface.
+const ACTION_SIZE: f32 = 20.0;
+const ACTION_GAP: f32 = 2.0;
+
+fn actions_width(count: usize) -> gpui::Pixels {
+    px(count as f32 * ACTION_SIZE + count.saturating_sub(1) as f32 * ACTION_GAP)
+}
+
+fn header_inset(count: usize) -> gpui::Pixels {
+    if count == 0 {
+        return px(0.);
+    }
+    // The actions sit 2px inside the header edge. Leave 6px before them.
+    actions_width(count) + px(8.)
+}
 
 pub(crate) type MessageMenu = Rc<dyn Fn(Menu, &mut Window, &mut App) -> Menu>;
 
@@ -142,7 +155,7 @@ pub(super) enum ThreadSide {
 }
 
 /// Slack-style full-width workplace message row with avatar/gutter, sender header,
-/// smooth hover tint, compact continuation support, and one floating toolbar across its top edge.
+/// smooth hover tint, compact continuation support, and one set of message actions.
 /// The toolbar stays while the pointer is on it or its menu is open; right-clicking the message
 /// opens the same menu as its More button.
 #[derive(IntoElement)]
@@ -297,6 +310,7 @@ impl RenderOnce for SlackMessageRow {
             .interpolate(&SmoothColor(rush.message_hover()), progress)
             .0;
         let has_actions = !actions.is_empty();
+        let action_width = actions_width(actions.len());
 
         let gutter = if !compact {
             div()
@@ -335,7 +349,7 @@ impl RenderOnce for SlackMessageRow {
                         .min_w_0()
                         .items_baseline()
                         .gap_2()
-                        .pr(px(56.0))
+                        .pr(header_inset(actions.len()))
                         .child(
                             div()
                                 .type_size(TYPE_SECONDARY)
@@ -381,61 +395,79 @@ impl RenderOnce for SlackMessageRow {
                 col.child(div().w_full().min_w_0().pt_0p5().child(f))
             });
 
-        let row_state = pointer.clone();
-        let toolbar_state = pointer;
+        let mut toolbar = (has_actions && (active || progress > 0.01)).then(|| {
+            let pointer = pointer.clone();
+            h_flex()
+                .id((ElementId::Name(id.clone()), "message-toolbar"))
+                .items_center()
+                .gap(px(ACTION_GAP))
+                .opacity(progress)
+                .on_hover(move |hovered, _, cx| {
+                    pointer.update(cx, |state, cx| {
+                        if state.toolbar != *hovered {
+                            state.toolbar = *hovered;
+                            cx.notify();
+                        }
+                    });
+                })
+                .children(actions)
+        });
+
+        // A thread has no sender header. Reserve the action slot even while
+        // hidden so a hover never reflows the text or moves the next message.
+        let content = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(px(MESSAGE_GUTTER_GAP))
+            .when(!threaded, |row| row.child(gutter))
+            .when(from_user, |row| {
+                row.justify_end()
+                    .items_center()
+                    .gap_1p5()
+                    .when(has_actions, |row| {
+                        row.child(
+                            h_flex()
+                                .w(action_width)
+                                .flex_shrink_0()
+                                .children(toolbar.take()),
+                        )
+                    })
+            })
+            .child(right_col);
+
         let row = div()
             .id(ElementId::Name(id.clone()))
-            .group(crate::theme::MESSAGE_GROUP)
             .relative()
             .w_full()
             .min_w_0()
             .rounded(RADIUS_MD)
             .when(!threaded, |d| {
-                d.px_2p5().py(px(if compact { 3. } else { 6. })).bg(row_bg)
+                // Only tinted rows supply a hover surface to tables and diagrams.
+                d.group(crate::theme::MESSAGE_GROUP)
+                    .px_2p5()
+                    .py(px(if compact { 3. } else { 6. }))
+                    .bg(row_bg)
             })
             .on_hover(move |hovered, _, cx| {
-                let hovered = *hovered;
-                row_state.update(cx, |s, cx| {
-                    if s.row != hovered {
-                        s.row = hovered;
+                pointer.update(cx, |state, cx| {
+                    if state.row != *hovered {
+                        state.row = *hovered;
                         cx.notify();
                     }
                 });
             })
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap(px(MESSAGE_GUTTER_GAP))
-                    .when(!threaded, |row| row.child(gutter))
-                    .when(from_user, |row| row.justify_end())
-                    .child(right_col),
-            )
-            .when(has_actions && (active || progress > 0.01), |row| {
+            .child(content)
+            .when(threaded && !from_user && has_actions, |row| {
+                row.child(h_flex().mt_1().h(px(ACTION_SIZE)).children(toolbar.take()))
+            })
+            .when_some(toolbar, |row, bar| {
+                // The header already leaves space for these buttons. Occluding
+                // the row would also clear its descendant group-hover styles.
                 row.child(
-                    crate::theme::floating_toolbar(
-                        h_flex()
-                            .id((ElementId::Name(id.clone()), "message-toolbar"))
-                            .items_center()
-                            .gap_0p5()
-                            .p(px(3.0))
-                            .on_hover(move |hovered, _, cx| {
-                                let hovered = *hovered;
-                                toolbar_state.update(cx, |s, cx| {
-                                    if s.toolbar != hovered {
-                                        s.toolbar = hovered;
-                                        cx.notify();
-                                    }
-                                });
-                            })
-                            .children(actions),
-                        &rush,
-                        progress,
-                    )
-                    .absolute()
-                    .top(px(-TOOLBAR_LIFT))
-                    .right_3(),
+                    bar.absolute()
+                        .top(px(if compact { -ACTION_SIZE / 2. } else { 6. }))
+                        .right_3(),
                 )
             });
         match menu {
@@ -467,6 +499,72 @@ mod tests {
     use chrono::{FixedOffset, TimeZone as _, Utc};
 
     use super::*;
+
+    #[cfg(feature = "visual-snapshot")]
+    #[gpui::test]
+    fn thread_actions_stay_clear_of_the_body_without_reflow(cx: &mut gpui::TestAppContext) {
+        struct Probe(ThreadSide);
+        impl gpui::Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let body = div()
+                    .debug_selector(|| "body".into())
+                    .w(px(235.))
+                    .h(px(64.));
+                let button = div().debug_selector(|| "copy".into()).size(px(ACTION_SIZE));
+                div().w(px(336.)).child(
+                    SlackMessageRow::new(
+                        "thread-row",
+                        MessageAuthor {
+                            avatar: div().into_any_element(),
+                            name: "Dino".into(),
+                            name_muted: false,
+                            badge: None,
+                        },
+                        body.into_any_element(),
+                        RushTheme::light(),
+                    )
+                    .in_thread(Some(self.0))
+                    .actions(vec![button.into_any_element()]),
+                )
+            }
+        }
+
+        cx.update(|app| {
+            gpui_component::init(app);
+            crate::theme::init_theme(app);
+            app.set_reduce_motion(true);
+        });
+        for side in [ThreadSide::User, ThreadSide::Bot] {
+            let (_, cx) = cx.add_window_view(|_, _| Probe(side));
+            cx.run_until_parked();
+            let before = cx.debug_bounds("body").unwrap();
+            cx.simulate_mouse_move(before.center(), None, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("body"), Some(before));
+            let copy = cx.debug_bounds("copy").unwrap();
+            match side {
+                ThreadSide::User => assert!(copy.right() <= before.left()),
+                ThreadSide::Bot => assert!(copy.top() >= before.bottom()),
+            }
+        }
+    }
+
+    #[test]
+    fn thread_reserves_only_the_visible_button_widths_and_gaps() {
+        assert_eq!(actions_width(0), px(0.));
+        assert_eq!(actions_width(1), px(20.));
+        assert_eq!(actions_width(2), px(42.));
+    }
+
+    #[test]
+    fn header_only_reserves_the_actions_present() {
+        assert_eq!(header_inset(0), px(0.));
+        assert_eq!(header_inset(1), px(28.));
+        assert_eq!(header_inset(2), px(50.));
+        assert_eq!(header_inset(3), px(72.));
+    }
 
     fn rfc3339_local(year: i32, month: u32, day: u32, hour: u32, min: u32, sec: u32) -> String {
         Local

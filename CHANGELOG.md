@@ -6,6 +6,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 * Groups: See active bots together in one row above the message box.
 
+* Chat: Keep table backgrounds consistent on hover and Thread actions clear of text.
 * Chat: An animated avatar replaces the default Thinking label.
 
 * Chat: Bots describe their current step in your language during longer tasks.
