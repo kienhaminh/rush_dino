@@ -353,38 +353,51 @@ impl Row {
     }
 }
 
+// Keep the controls as wide as the picture. Extra-tall clips use the same
+// footprint as 9:16 with the full image contained inside it.
+fn video_layout(shape: f32) -> (f32, f32) {
+    let ratio = shape.max(9. / 16.);
+    ((480. * ratio).min(448.), ratio)
+}
+
 impl Render for Row {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rush = *cx.rush_theme();
-        let mut body = v_flex()
-            .w_full()
-            .max_w(px(if self.item.video { 448. } else { 352. }))
-            .min_w_0()
-            .gap_2()
-            .py_2();
+        let (width, ratio) = match &self.media {
+            Media::Video(v) => video_layout(v.player.shape()),
+            _ if self.item.video => video_layout(16. / 9.),
+            _ => (352., 1.),
+        };
+        let mut body = v_flex().w_full().max_w(px(width)).min_w_0().gap_2().py_2();
         // Reserve the preview before decoding so controls below it stay under the pointer.
         let loading = matches!(self.media, Media::PreviewPending | Media::Loading);
-        let frame = |ratio: f32| {
+        let frame = || {
             div()
                 .w_full()
-                .aspect_ratio(ratio.max(0.8))
-                .max_h(px(400.))
+                .aspect_ratio(ratio)
+                .relative()
                 .rounded(RADIUS_LG)
                 .overflow_hidden()
                 .bg(rush.sunken)
         };
         if self.item.video && loading {
-            body = body.child(frame(16. / 9.));
+            body = body.child(frame());
         }
         let (at, len, ticking, failed) = match &mut self.media {
             Media::Video(v) => {
                 let ticking = v.tick(cx);
                 body = body.child(
-                    frame(v.player.shape())
+                    frame()
                         .id("picture")
                         .keyboard_stop()
                         .cursor_pointer()
-                        .children(v.player.rounded_image(RADIUS_LG))
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .children(v.player.rounded_image(RADIUS_LG)),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
                 );
                 (
@@ -503,6 +516,21 @@ impl Render for Row {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn video_preview_fits_portrait_and_landscape() {
+        for (shape, width, height) in [
+            (9. / 16., 270., 480.),
+            (3. / 4., 360., 480.),
+            (1., 448., 448.),
+            (16. / 9., 448., 252.),
+            (1. / 3., 270., 480.),
+        ] {
+            let (limit, ratio) = video_layout(shape);
+            assert_eq!(limit, width);
+            assert!((limit / ratio - height).abs() < 0.01);
+        }
+    }
+
     #[test]
     fn space_preload_matches_mounted_artifact() {
         let href = "rushdino://space/s1/voice/talk.wav";
