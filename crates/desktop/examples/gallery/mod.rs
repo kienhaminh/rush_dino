@@ -550,6 +550,7 @@ impl Gallery {
                     }),
                 ),
             )
+            .child(row("Activity", r).child(t::live_label("Reading files", r)))
             .child(row("Loading", r).child(t::loading_line("Looking for servers…", r)))
             .child(
                 row("Skeleton", r).child(div().w(px(240.0)).children((0..2).map(|n| {

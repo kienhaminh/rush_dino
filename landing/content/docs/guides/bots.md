@@ -62,7 +62,7 @@ Select a bot in the left sidebar, then click its name above the chat, or the but
 
 Click the portrait to choose a dinosaur and skin color. Hover over an idle portrait for a greeting. While the bot works, the portrait shows what it's doing.
 
-A thought bubble means the bot is thinking. A magnifying glass means it's searching, and an open book means it's reading. When the bot writes, a pencil draws short strokes and lifts between them. Paired speech bubbles show a conversation or handoff. Chat shows the current step as text. On older servers, teammates may show the book while searching.
+A thought bubble means the bot is thinking. A magnifying glass means it's searching, and an open book means it's reading. When the bot writes, a pencil draws short strokes and lifts between them. Paired speech bubbles show a conversation or handoff. In a direct Desktop chat, press Enter to move text into the conversation immediately. You can type the next message while the server confirms delivery. The bot's avatar and current step appear below the latest message. A subtle highlight moves through the letters from left to right while the bot works, unless Reduce Motion is on. Scroll up and the step stays above the message box. Hover over the row for more detail. On older servers, teammates may show the book while searching.
 
 In the bot list, the small portraits of bots at work move, so you can see at a glance who is busy. Every other portrait keeps still until you hover over it. With **Reduce Motion** enabled, all portraits show a still pose for each activity. A badge in the bot list means a bot needs your attention.
 

@@ -3,8 +3,8 @@
 //! these instead of drawing their own, so one state looks the same everywhere.
 
 use gpui::{
-    AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, Div, ElementId, Hsla,
-    IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
+    AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, DefiniteLength, Div,
+    ElementId, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, spinner::Spinner, v_flex};
@@ -185,6 +185,110 @@ pub fn portrait_aura(
 
 /// A tag's height: a 16px line with a pixel above and below.
 pub const TAG_HEIGHT: gpui::Pixels = px(18.0);
+
+/// Lift the purple toward the lighter surface or ink in each appearance.
+pub(super) fn activity_peak(rush: &RushTheme) -> Hsla {
+    use gpui_base::motion::Interpolate as _;
+    let (light, amount) = if rush.is_dark {
+        (rush.text, 0.32)
+    } else {
+        (rush.canvas, 0.52)
+    };
+    super::SmoothColor(rush.live_text)
+        .interpolate(&super::SmoothColor(light), amount)
+        .0
+}
+
+/// One line of activity with a moving highlight. The text itself stays put.
+pub fn live_label(text: impl Into<SharedString>, rush: &RushTheme) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .max_w_full()
+        .h(line_height(TYPE_SECONDARY))
+        .child(ActivityLabel {
+            text: text.into(),
+            base: rush.live_text,
+            peak: activity_peak(rush),
+            dark: rush.is_dark,
+        })
+}
+
+#[derive(Clone, IntoElement)]
+struct ActivityLabel {
+    text: SharedString,
+    base: Hsla,
+    peak: Hsla,
+    dark: bool,
+}
+
+// Only the cached child requests frames. Observing that child directly would
+// invalidate the transcript on every tick, including while the user types.
+struct ActivitySlot(gpui::Entity<ActivityLabel>);
+
+impl gpui::RenderOnce for ActivityLabel {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!(
+            "activity-{}-{}-{}",
+            self.dark,
+            motion_allowed(cx),
+            self.text
+        ));
+        let slot = window.use_keyed_state(key, cx, |_, cx| ActivitySlot(cx.new(|_| self)));
+        slot.read(cx)
+            .0
+            .clone()
+            .cached(gpui::StyleRefinement::default().size_full())
+    }
+}
+
+impl gpui::Render for ActivityLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let label = self.clone();
+        if !motion_allowed(cx) {
+            return label.frame(0.0).into_any_element();
+        }
+        div()
+            .with_animation("activity-sweep", super::activity_sweep(), move |_, t| {
+                label.frame(t)
+            })
+            .into_any_element()
+    }
+}
+
+impl ActivityLabel {
+    fn frame(&self, t: f32) -> Div {
+        use gpui_base::motion::Interpolate as _;
+        let text = self.text.clone();
+        let base = super::SmoothColor(self.base);
+        let peak = super::SmoothColor(self.peak);
+        let center = super::sweep_center(t);
+        let highlights = text.char_indices().enumerate();
+        let count = text.chars().count().max(1) as f32;
+        let styled = gpui::StyledText::new(text.clone()).with_highlights(highlights.filter_map(
+            |(i, (start, ch))| {
+                let x = (i as f32 + 0.5) / count;
+                let weight = super::sweep_light(center, x);
+                (weight > 0.0).then(|| {
+                    (
+                        start..start + ch.len_utf8(),
+                        gpui::HighlightStyle {
+                            color: Some(base.interpolate(&peak, weight).0),
+                            ..Default::default()
+                        },
+                    )
+                })
+            },
+        ));
+        div()
+            .size_full()
+            .truncate()
+            .type_size(TYPE_SECONDARY)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(self.base)
+            .child(styled)
+    }
+}
 
 /// A state as a 6px dot: filled, or a `textSubtle` ring while idle.
 pub fn status_dot(tone: DotTone, rush: &RushTheme) -> AnyElement {

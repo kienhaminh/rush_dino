@@ -15,7 +15,7 @@ use gpui::{
 
 use crate::theme::{
     DAY_DIVIDER_ENTER, RECEIVED_MESSAGE_ENTER, ROW_ENTER_WINDOW, RowEnter, SENT_MESSAGE_ENTER,
-    ease_out_quart, motion_allowed,
+    ease_out_quart, motion_allowed, send_progress,
 };
 use crate::views::chat::transcript::TranscriptRow;
 
@@ -124,7 +124,10 @@ impl EnterMotion {
         } else {
             (elapsed.as_secs_f32() / duration_secs).clamp(0.0, 1.0)
         };
-        let eased = ease_out_quart(raw_t);
+        let eased = match self {
+            Self::Sent | Self::Divider => send_progress(raw_t),
+            Self::Received => ease_out_quart(raw_t),
+        };
         let (opacity, y_offset) = self.frame(eased);
         (eased, opacity, y_offset, raw_t >= 1.0)
     }
@@ -445,6 +448,22 @@ mod tests {
         assert!(offset > 0.0);
         assert_eq!(EnterMotion::Sent.frame(0.0), (0.0, 6.0));
         assert_eq!(EnterMotion::Sent.frame(1.0), (1.0, 0.0));
+    }
+
+    #[test]
+    fn sending_opens_gradually_even_after_a_measurement_frame() {
+        for motion in [EnterMotion::Sent, EnterMotion::Divider] {
+            let sample = |ms| motion.sample(Duration::from_millis(ms));
+            assert!(sample(33).0 < 0.07);
+            let mut previous = sample(0);
+            for ms in (16..=256).step_by(16) {
+                let next = sample(ms);
+                assert!((0.0..=0.11).contains(&(next.0 - previous.0)));
+                assert!(next.1 >= previous.1 && next.2 <= previous.2);
+                previous = next;
+            }
+            assert_eq!(previous, (1.0, 1.0, 0.0, true));
+        }
     }
 
     #[test]

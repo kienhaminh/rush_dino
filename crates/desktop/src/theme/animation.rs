@@ -53,13 +53,18 @@ pub fn next_face_frame(now: Instant) -> Duration {
 }
 
 /// How a new transcript row enters: its height opens and it lifts `rise` px into place over
-/// `duration` ([`ease_out_quart`]), solid after `fade_share` of the way, so it is readable before
+/// `duration`, solid after `fade_share` of the way, so it is readable before
 /// it finishes opening.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowEnter {
     pub duration: Duration,
     pub rise: f32,
     pub fade_share: f32,
+}
+
+/// Start gently while the transcript measures the incoming row, then coast to rest.
+pub fn send_progress(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The operator's own message rises into the stack.
@@ -83,6 +88,20 @@ pub const DAY_DIVIDER_ENTER: RowEnter = RowEnter {
 /// How long a new row stays marked as entering: the longest [`RowEnter`] plus slack for the
 /// first frame to land.
 pub const ROW_ENTER_WINDOW: Duration = Duration::from_millis(600);
+
+/// One left-to-right pass, including the fades beyond both ends of the text.
+pub fn activity_sweep() -> Animation {
+    Animation::new(Duration::from_millis(1750)).repeat_synced()
+}
+
+pub(super) fn sweep_center(t: f32) -> f32 {
+    1.6 * t - 0.3
+}
+
+pub(super) fn sweep_light(center: f32, x: f32) -> f32 {
+    let distance = ((x - center).abs() / 0.3).min(1.0);
+    (1.0 - distance * distance).powi(2)
+}
 
 /// One breath of a loading skeleton, from full to [`SKELETON_PULSE_LOW`] and back: slow, so a
 /// page that waits reads as waiting rather than alarmed.

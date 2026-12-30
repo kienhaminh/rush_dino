@@ -4,6 +4,7 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+* Desktop: Sent text appears immediately. Light sweeps across bot activity below messages.
 * Chat: Bots clarify key decisions and suggest alternatives when plans risk your goal.
 
 * Storage: preserve older data folders and manual backups during startup and scheduled cleanup.

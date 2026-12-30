@@ -1207,3 +1207,38 @@ fn a_dock_floats_over_the_bottom_of_its_stage() {
         assert!(inset.top.is_none(), "a dock takes no row from the stage");
     }
 }
+
+#[test]
+fn live_activity_fits_the_available_line_in_both_modes() {
+    for rush in [RushTheme::light(), RushTheme::dark()] {
+        let mut label = super::live_label("Đang đọc tài liệu", &rush);
+        assert!(label.style().max_size.width.is_some());
+        assert!(contrast_ratio(rush.live_text, rush.canvas) > 3.0);
+        let peak = super::activity_peak(&rush);
+        assert!(relative_luminance(peak) > relative_luminance(rush.live_text));
+        if rush.is_dark {
+            assert!(contrast_ratio(peak, rush.canvas) > 3.0);
+        } else {
+            // Only the moving crest gets this pale. Keep it distinct from both
+            // the resting purple and the white page.
+            assert!(contrast_ratio(peak, rush.live_text) > 2.5);
+            assert!(contrast_ratio(peak, rush.canvas) > 2.0);
+        }
+        let (red, green, blue) = hsla_to_srgb(peak);
+        assert!(blue > red && blue > green);
+    }
+}
+
+#[test]
+fn activity_light_crosses_the_label_once_and_wraps_invisibly() {
+    let sample = |t, x| super::sweep_light(super::sweep_center(t), x);
+    for x in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        assert_eq!(sample(0.0, x), 0.0);
+        assert!(sample(1.0, x) < f32::EPSILON);
+    }
+    for (t, x) in [(0.25, 0.1), (0.5, 0.5), (0.75, 0.9)] {
+        assert!(sample(t, x) > 0.99);
+        assert!(sample(t, x - 0.2) < sample(t, x));
+        assert!(sample(t, x + 0.2) < sample(t, x));
+    }
+}

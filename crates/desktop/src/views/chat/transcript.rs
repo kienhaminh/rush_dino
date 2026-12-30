@@ -739,7 +739,7 @@ pub(crate) fn build_transcript_plan_with_older(
             }
         }
     }
-    // Keep unused live-draft/working args acknowledged; status now renders pinned above Composer.
+    // Keep unused live-draft/working args acknowledged; the view places activity after the final row.
     let _ = (active_run, live_draft, bot_is_working);
     if active_bot.is_main && active_run.is_some_and(|r| r.is_failed()) {
         keys.push(format!(
@@ -1448,7 +1448,12 @@ pub fn render_transcript_area(
         } else {
             view.composer_height
         };
-    let composer_inset = smooth_composer_height + view.pinned_status_height + padding;
+    let pinned_height = if view.follow_tail {
+        px(0.0)
+    } else {
+        view.status_height
+    };
+    let composer_inset = smooth_composer_height + pinned_height + padding;
     let visible_turn_limit = view.visible_turn_limit();
     let (
         cache_key,
@@ -1596,8 +1601,6 @@ pub fn render_transcript_area(
             if view.transcript_sync_key != sync_key {
                 view.transcript_sync_key = sync_key;
                 view.transcript_entering.clear();
-                view.last_pinned_status = None;
-                view.pinned_status_height = px(0.0);
             }
         }
         view.transcript_cache_key = Some(cache_key);
@@ -1685,8 +1688,6 @@ pub fn render_transcript_area(
             view.transcript_sync_key = sync_key;
             // A conversation switch shows history as it is: nothing enters.
             view.transcript_entering.clear();
-            view.last_pinned_status = None;
-            view.pinned_status_height = px(0.0);
             view.transcript_list.reset(plan.rows.len());
             view.transcript_list.set_follow_mode(FollowMode::Tail);
             view.transcript_list.scroll_to_end();
@@ -1785,7 +1786,7 @@ pub fn render_transcript_area(
                         let agents_ref = agents_arc.clone();
                         let style = md_style.clone();
                         view_entity.update(cx, |this, cx| {
-                            render_transcript_row(
+                            let message = render_transcript_row(
                                 row,
                                 starts_group,
                                 padding,
@@ -1796,11 +1797,36 @@ pub fn render_transcript_area(
                                 rush,
                                 window,
                                 cx,
-                            )
+                            );
+                            // Keep activity outside the message's own entrance and hover toolbar.
+                            if this.follow_tail
+                                && ix + 1 == rows_arc.len()
+                                && let Some(status) = this.render_work_status(cx)
+                            {
+                                return v_flex()
+                                    .w_full()
+                                    .child(message)
+                                    .child(div().w_full().px(padding).child(status))
+                                    .into_any_element();
+                            }
+                            message
                         })
                     })
                     .size_full()
                     .pb(composer_inset + px(16.0)),
+                )
+                .when(
+                    view.follow_tail && view.transcript_rows.is_empty(),
+                    |area| {
+                        area.children(view.render_work_status(cx).map(|status| {
+                            div()
+                                .absolute()
+                                .left(padding)
+                                .right(padding)
+                                .bottom(composer_inset)
+                                .child(status)
+                        }))
+                    },
                 )
                 // What scrolls under the chat box fades out below it, as under the header.
                 .child(crate::theme::fade_below(composer_inset + px(16.0), &rush))

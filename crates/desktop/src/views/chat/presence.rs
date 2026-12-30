@@ -14,7 +14,7 @@ use gpui_component::tooltip::Tooltip;
 mod transition;
 use crate::models::{AgentActivity, AgentMood, AgentSummary, ConversationRun, ConversationState};
 use crate::theme::TypeScale as _;
-use crate::theme::{ActiveRushTheme as _, RADIUS_PILL, TYPE_SECONDARY};
+use crate::theme::{ActiveRushTheme as _, TYPE_SECONDARY};
 use crate::views::chat::message_row::{MESSAGE_AVATAR_SIZE, MESSAGE_GUTTER_GAP};
 use rushdino_dino::portrait::State;
 pub(super) use transition::static_presence_avatar;
@@ -437,7 +437,9 @@ pub fn render_presence_row(
         .into_any_element()
 }
 
-/// Compact live status bar pinned directly above the chat input box while a bot is busy.
+/// A single line in the same gutter as the bot's replies.
+pub(super) const STATUS_HEIGHT: gpui::Pixels = px(MESSAGE_AVATAR_SIZE + 12.0);
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_pinned_status_bar(
     element_id: impl Into<SharedString>,
@@ -460,59 +462,40 @@ pub fn render_pinned_status_bar(
             "chat-status-face",
             agent,
             id_hint,
-            24.0,
+            MESSAGE_AVATAR_SIZE,
             presence,
             work,
-            Moves::OnHover,
+            Moves::Always,
         )
     } else {
-        static_presence_avatar(agent, id_hint, 24.0, presence, cx)
+        static_presence_avatar(agent, id_hint, MESSAGE_AVATAR_SIZE, presence, cx)
     };
-    let line = div()
-        .min_w_0()
-        .truncate()
-        .type_size(TYPE_SECONDARY)
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if presence.needs_you() {
-            rush.attention
-        } else {
-            rush.text_muted
-        })
-        .child(status);
-    let pill = gpui_component::h_flex()
+    let line = if presence.is_busy() {
+        crate::theme::live_label(status, &rush)
+    } else {
+        div()
+            .min_w_0()
+            .truncate()
+            .type_size(TYPE_SECONDARY)
+            .text_color(if presence.needs_you() {
+                rush.attention
+            } else {
+                rush.text_muted
+            })
+            .child(status)
+    };
+    gpui_component::h_flex()
         .id(element_id)
-        .max_w_full()
+        .w_full()
         .min_w_0()
-        .h(px(30.0))
-        .pl(px(5.0))
-        .pr(px(12.0))
+        .h(STATUS_HEIGHT)
+        .px_2p5()
         .items_center()
-        .gap_1p5()
-        .rounded(RADIUS_PILL)
-        .bg(rush.surface)
-        .border_1()
-        .border_color(if presence.needs_you() {
-            rush.attention.opacity(0.45)
-        } else {
-            rush.hair
-        })
-        .shadow(rush.shadow_control())
+        .gap(px(MESSAGE_GUTTER_GAP))
         .cursor_default()
         .tooltip(move |window, cx| Tooltip::new(hover_line.clone()).build(window, cx))
         .child(avatar)
-        .when(presence != BotPresence::Idle, |this| this.child(line));
-    gpui_component::h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(
-            gpui_component::h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .child(pill),
-        )
+        .child(gpui_component::h_flex().flex_1().min_w_0().child(line))
         .children(trailing)
         .into_any_element()
 }
