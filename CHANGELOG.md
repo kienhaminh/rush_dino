@@ -4,6 +4,8 @@ All notable user-facing changes to RushDino are listed here. Add entries under `
 
 ## Unreleased
 
+## v0.2.1 (2026-12-30)
+
 * Groups: See active bots together in one row above the message box.
 
 * Chat: Keep table backgrounds consistent on hover and Thread actions clear of text.
